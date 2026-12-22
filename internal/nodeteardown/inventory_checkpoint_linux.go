@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Private, read-only input for a witness checkpoint or installation plan. One review
+// Private, read-only input for a checkpoint, installation plan or review record. One review
 // owns the descriptors until close. The file's SHA-256 and the witness key
 // still come from independent custody. Opening pins identity but reads no bytes.
 type inventoryInputFile struct {
@@ -47,7 +47,7 @@ func pinInventoryCheckpoint(ctx context.Context, root *fsys, path string) (*inve
 // inherit the planner's service-owned path exceptions. Use a protected local
 // directory and refuse mount substitution at the final name.
 func pinInventoryInput(ctx context.Context, root *fsys, path string, limit int64) (*inventoryInputFile, error) {
-	if limit <= 0 || limit > maxConfigFile {
+	if limit <= 0 || (limit > maxConfigFile && limit != int64(maxPairedRecordBytes)) {
 		return nil, errInventoryPreview
 	}
 	if !checkpointLive(ctx) || root == nil || root.rootUID != 0 || len(path) >= unix.PathMax {
@@ -120,7 +120,7 @@ func (p *inventoryInputFile) contents(ctx context.Context) ([]byte, error) {
 	if !p.matches(ctx) {
 		return nil, errInventoryPreview
 	}
-	buf := make([]byte, p.limit+1)
+	buf := make([]byte, p.held.st.Size+1)
 	n, err := unix.Pread(p.held.fd, buf, 0)
 	if err != nil || int64(n) != p.held.st.Size || !p.matches(ctx) {
 		return nil, errInventoryPreview

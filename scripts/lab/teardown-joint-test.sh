@@ -60,7 +60,7 @@ cid=$(engine run -d --cidfile "$PWD/cid-$$" --rm --pull=never --network none --r
   --memory 1g --cpus 2 --security-opt no-new-privileges \
   --tmpfs /root:exec,mode=0700,size=512m --tmpfs /tmp:exec,mode=1777,size=768m \
   --tmpfs /etc:mode=0700,size=16m --tmpfs /opt:mode=0700,size=8m \
-  --tmpfs /var/lib:mode=0700,size=8m \
+  --tmpfs /var/lib:mode=0700,size=512m \
   -e SHAPEBOX_TEST_REFRESH_KEY -e HOME=/root -e TMPDIR=/root -e SHAPEBOX_CHECKPOINT_TEST_PARENT=/root -e SHAPEBOX_TEST_ISOLATED_TEARDOWN=1 \
   "$image" sleep 180)
 trap 'engine rm -f "$cid" >/dev/null' EXIT

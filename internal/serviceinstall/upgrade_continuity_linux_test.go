@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/installer"
+	"github.com/shapehost/shapebox/internal/localhelper"
 	"golang.org/x/sys/unix"
 )
 
@@ -29,6 +31,10 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 			"forwarding static", "forwarding missing", "forwarding unloaded", "forwarding inactive",
 			"forwarding running", "forwarding pid", "forwarding enabled", "forwarding override",
 			"forwarding dropin", "forwarding late change", "unexpected forwarding",
+			"missing intent stamp", "missing helper stamp", "late inode", "late change time", "intent mismatch",
+			"probe missing", "probe failure", "probe cancellation", "probe expiry",
+			"probe stale", "probe future", "probe boot", "probe data", "probe ready",
+			"probe version", "probe scope", "probe status",
 		} {
 			t.Run("stage"+strconv.Itoa(prefix+2)+"/"+name, func(t *testing.T) {
 				f := newUpgradeFixture(t)
@@ -43,10 +49,10 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 				root, err := os.Open(dir)
 				journalOK(t, err)
 				defer root.Close()
-				original := upgradeHelperProcess{8501, 10, f.e.Generation.HelperSHA256}
+				original := upgradeHelperProcess{8501, 10, f.e.Generation.HelperSHA256, upgradeJournalStamp{Dev: 1, Ino: 100, Size: 3}}
 				proc := original
 				if prefix == 8 {
-					proc = upgradeHelperProcess{8502, 20, f.b.TargetAgentSHA256}
+					proc = upgradeHelperProcess{8502, 20, f.b.TargetAgentSHA256, upgradeJournalStamp{Dev: 1, Ino: 101, Size: 3}}
 				}
 				node := dir + nodeMemoryCgroup
 				helper := dir + helperMemoryCgroup
@@ -121,6 +127,16 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					o.forwarding.FragmentPath = "/run/systemd/system/" + networkUnitName
 				case "forwarding dropin":
 					o.forwarding.DropInPaths = "/run/override"
+				case "missing intent stamp":
+					original.executable = upgradeJournalStamp{}
+				case "missing helper stamp":
+					o.process.executable = upgradeJournalStamp{}
+				case "intent mismatch":
+					if prefix == 3 {
+						original.executable.Ino++
+					} else {
+						o.process.digest = original.digest
+					}
 				case "wrong helper":
 					o.process.digest = hash([]byte("other"))
 				case "ambiguous start":
@@ -196,10 +212,13 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 				}
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				calls := 0
+				calls, probes := 0, 0
 				r := upgradeResourceReview{original: original, clock: func() time.Time { return now }, observe: func(context.Context) (stoppedUpgradeUnits, error) {
 					calls++
 					if calls == 2 {
+						if probes != 1 {
+							t.Fatal("second observation without a single intervening probe")
+						}
 						o.meminfo += "MemFree: 1 kB\n"
 						switch name {
 						case "forwarding late change":
@@ -232,6 +251,10 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 							now = f.a.ExpiresAt
 						case "journal drift":
 							delete(tail.Records, "intent.json")
+						case "late inode":
+							o.process.executable.Ino++
+						case "late change time":
+							o.process.executable.Changed.Nsec++
 						case "late process":
 							o.process.start++
 						case "cancelled":
@@ -240,6 +263,46 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					}
 					return o, nil
 				}}
+				if name != "probe missing" {
+					r.probe = func(probeCtx context.Context, pid int) (localhelper.ProbeResponse, error) {
+						probes++
+						if _, bounded := probeCtx.Deadline(); !bounded || probeCtx.Err() != nil || calls != 1 || probes != 1 || pid != proc.pid {
+							t.Fatal("unexpected helper probe", calls, probes, pid)
+						}
+						response := localhelper.ProbeResponse{
+							Version: localhelper.ProtocolVersion, Scope: localhelper.ProbeScope,
+							Snapshot: installer.Snapshot{
+								BootID: g.BootID, DataDir: tail.Proof.Installed.Config.Installer.DataDir,
+								ObservedAt: now, Status: "Blocked",
+							},
+						}
+						switch name {
+						case "probe failure":
+							return response, os.ErrPermission
+						case "probe cancellation":
+							cancel()
+						case "probe expiry":
+							now = f.a.ExpiresAt
+						case "probe stale":
+							response.Snapshot.ObservedAt = now.Add(-time.Nanosecond)
+						case "probe future":
+							response.Snapshot.ObservedAt = now.Add(time.Nanosecond)
+						case "probe boot":
+							response.Snapshot.BootID = hiBootB
+						case "probe data":
+							response.Snapshot.DataDir += "/other"
+						case "probe ready":
+							response.Ready = true
+						case "probe version":
+							response.Version++
+						case "probe scope":
+							response.Scope = "generation"
+						case "probe status":
+							response.Snapshot.Status = "Unknown"
+						}
+						return response, nil
+					}
+				}
 				if name == "false hierarchy" {
 					if r.review(ctx, root, prior, tail) != ErrRecoveryRequired || calls != 0 {
 						t.Fatal("accepted fixture as unified hierarchy")
@@ -247,15 +310,29 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					return
 				}
 				err = r.compare(ctx, root, prior, tail)
+				if strings.HasPrefix(name, "probe ") {
+					want := 1
+					if name == "probe missing" {
+						want = 0
+					}
+					if err != ErrRecoveryRequired || calls != want || probes != want {
+						t.Fatalf("unexpected probe refusal boundary: %d observations, %d probes, %v", calls, probes, err)
+					}
+					return
+				}
 				switch name {
-				case "late supervisor replacement", "late certificate margin", "clock reversal", "forwarding late change":
+				case "wrong helper", "wrong start", "wrong supervisor", "intent mismatch", "missing helper stamp", "active", "boot drift":
+					if probes != 0 {
+						t.Fatal("unverified helper reached probe")
+					}
+				case "late supervisor replacement", "late certificate margin", "clock reversal", "forwarding late change", "late inode", "late change time":
 					if calls != 2 {
 						t.Fatalf("refused before the second observation: %d calls", calls)
 					}
 				}
 				if name == "empty" || name == "absent" || name == "forwarding static" || (prefix == 8 && name == "recreated helper") {
-					if err != nil || calls != 2 {
-						t.Fatalf("expected two checks, got %d: %v", calls, err)
+					if err != nil || calls != 2 || probes != 1 {
+						t.Fatalf("expected two checks and one probe, got %d and %d: %v", calls, probes, err)
 					}
 				} else if err != ErrRecoveryRequired {
 					t.Fatal("unexpected success", err)

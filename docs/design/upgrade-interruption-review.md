@@ -344,3 +344,69 @@ without skips. Package vet passed with and without the integration tag.
 
 The caller still needs independently protected installation and backup
 pins. No installed interruption, recovery write or restart was exercised.
+
+## Helper identity between observations on 17 December 2026
+
+Independent review of `63b8c1db3` found that a process could execute an
+identical replacement between observations while retaining its PID, start
+ticks and digest. At `075c1c7fa` the reader also carries the executable
+device, inode, change time and size through the comparison. Admission
+requires the original executable identity. After helper startup the new
+identity must stay constant across both observations.
+
+The process fixture compared the observed identity with the actual
+installed file in its temporary directory. The two synthetic stages
+rejected inode and change-time drift on the second observation and
+missing identity evidence. All nine executions of the three stopped-node
+tests passed without skips, along with both package vet checks.
+Independent review confirmed the correction. This is a sampled check.
+Installed ownership and recovery still require a live rehearsal.
+
+## Checking the helper socket on 17 December 2026
+
+At `336a9fa33` the Linux [probe client](../../internal/localhelper/client_linux.go)
+can require the independently observed helper PID as well as root UID.
+It compares both kernel credentials on the Unix connection that carries
+the HTTP request. Existing callers still use their original UID checks.
+
+The [fixture](../../internal/localhelper/client_process_linux_test.go)
+kept the original process alive while a second process under the same UID
+bound the socket name. The replacement saw EOF before any HTTP bytes.
+The public probe accepted a root listener with the expected PID and
+rejected a non-root listener with the correct PID. The non-root run used
+the internal transport with the test UID to exercise replacement too.
+Five tests passed three times each as root and as a non-root user on
+Linux ARM64. Both Linux vet checks and a macOS compile check passed.
+
+A listener PID alone cannot prove executable or start-time continuity.
+The installed probe still needs to run as the permitted node UID between
+process observations. The stopped-node reader does not invoke it yet.
+A successful probe cannot establish a running node generation or
+authorize a restart.
+
+## Node account and observation window on 17 December 2026
+
+At `7190b9e4e` the [stopped-node comparison](../../internal/serviceinstall/upgrade_continuity_linux.go)
+requires one probe between two validated process and resource samples.
+The first sample supplies the PID. The response must match the boot,
+configured DATA path and observation interval. Both samples and the
+probe share a 30-second limit and the original grant and certificate
+deadlines. A blocked preflight demonstrates a responding helper only.
+
+The synthetic comparison tested 12 probe refusals at each of the two
+journal stages. A missing observer stopped the first scan. Probe errors,
+cancellation, grant expiry, stale or future timestamps, a different boot
+or path and invalid protocol fields stopped the second scan.
+
+A separate [Linux fixture](../../internal/serviceinstall/helper_node_probe_linux_test.go)
+ran the helper server as root and the probe as UID and GID 61002 with
+no supplementary groups. The server refused the root client. The node
+client rejected a wrong PID and accepted the actual helper response
+through the same timestamp, boot and DATA checks. The socket was removed.
+
+The first container prohibited execution of the temporary process fixture.
+With an executable private temporary filesystem, all four tests passed
+three times each on Linux ARM64 without skips. Both package vet checks
+passed. The real socket test used a preflight-only configuration. The
+comparison used a synthetic observer. The installed launcher, systemd
+ownership, generation, interruption and rollback remain unverified.

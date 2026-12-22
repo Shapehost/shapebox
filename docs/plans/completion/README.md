@@ -1,6 +1,6 @@
 # Shapebox completion plan
 
-**16 December 2026 · Execution continues.** The installed disk test
+**17 December 2026 · Execution continues.** The installed disk test
 passed [100 cycles and cleanup](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification),
 closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
 remain held. No release gate has closed. The next installation on lab02 cannot
@@ -98,6 +98,46 @@ The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026
 matched two builds and both network inventories. The full inventory
 had 117,053 bytes to spare. Native Linux verification of this candidate
 remains outstanding.
+
+## Coordination review on 17 December
+
+At `075c1c7fa` all 50 [milestone IDs](milestones.csv) matched the tracker.
+Seven tasks were marked done. No gate decision changed. Of 72
+[assignments](assignments.csv), 42 were verified within their stated
+scope, 28 held and two blocked. The installed disk campaign remains the
+only completed installed role. Keep all 32 retained archives intact.
+
+| Proposed severity | Open | Needs lab evidence | Exception proposed |
+| --- | ---: | ---: | ---: |
+| Blocker | 5 | 4 | 0 |
+| High | 29 | 11 | 0 |
+| Medium | 59 | 29 | 1 |
+| Low | 28 | 6 | 0 |
+| Total | 121 | 50 | 1 |
+
+The [register](../../security/findings-register.md#summary) counts SEC-03
+separately as an accepted beta risk for disk publications only. It remains
+a blocker for wider release. The other nine blocker rows still require
+action or installed evidence.
+
+### Next assignments
+
+1. **S04** must verify independently retained [issuer and custody evidence](../../design/teardown-freshness.md#custody-reference-continuity-on-17-december-2026)
+   and the final control-plane check under the DATA lock. Each installation
+   requires its own two administrators and exact history. Unassigned history
+   still blocks teardown.
+2. **S08** must establish exclusive service ownership and installed
+   interruption and rollback evidence. The [helper checks](../../design/upgrade-interruption-review.md#helper-identity-between-observations-on-17-december-2026)
+   and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
+   used disposable files and processes.
+3. **M0-10** needs an available approved qualification host and verified
+   inputs before enrollment. Qualification alone cannot close the separate
+   Android cycle campaign.
+
+The release owner still needs to establish offline signing custody and
+independent verification. The [G0 decisions](../../reports/g0-decision-inputs-2026-12-16.md)
+need installed measurements before approval. The existing two-host time
+limit cannot supply the uninterrupted 72-hour soak required for OPS-01.
 
 ## Capability status
 

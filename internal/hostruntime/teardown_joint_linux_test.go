@@ -50,6 +50,19 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 		unix.Statfs("/root", &scratch) != nil || scratch.Type != unix.TMPFS_MAGIC || unix.Lstat("/root", &st) != nil || st.Mode != unix.S_IFDIR|0700 || st.Uid != 0 || st.Gid != 0 {
 		t.Fatal("requires read-only Linux container with private /root tmpfs")
 	}
+	paired := slices.ContainsFunc(histories, func(h jointHistory) bool { return h.paired })
+	if paired {
+		// Exercise the installed DATA path boundary while keeping the
+		// independent review records on the private /root mount.
+		var data, parent unix.Stat_t
+		var fs unix.Statfs_t
+		if os.TempDir() != "/root" || unix.Lstat("/var", &parent) != nil || parent.Mode&unix.S_IFMT != unix.S_IFDIR ||
+			unix.Lstat("/var/lib", &data) != nil || data.Mode != unix.S_IFDIR|0700 || data.Uid != 0 || data.Gid != 0 ||
+			data.Dev == parent.Dev || data.Dev == st.Dev || unix.Statfs("/var/lib", &fs) != nil || fs.Type != unix.TMPFS_MAGIC {
+			t.Fatal("requires separate private /var/lib and /root tmpfs mounts")
+		}
+		t.Setenv("SHAPEBOX_CHECKPOINT_TEST_PARENT", "/var/lib")
+	}
 	send := func(value any) {
 		t.Helper()
 		raw, err := json.Marshal(value)
@@ -119,7 +132,7 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 			t.Fatal("missing node review or changed workspace")
 		}
 	}
-	if !slices.ContainsFunc(histories, func(h jointHistory) bool { return h.paired }) {
+	if !paired {
 		run("", "")
 		return
 	}

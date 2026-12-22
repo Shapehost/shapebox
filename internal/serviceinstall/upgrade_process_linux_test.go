@@ -78,6 +78,10 @@ func TestUpgradeHelperProcess(t *testing.T) {
 		return observeUpgradeHelper(ctx, fd, pid, d)
 	}
 	got, err := observe(ctx, pid, digest)
+	var installed unix.Stat_t
+	if unix.Stat(path, &installed) != nil || got.executable != interruptedStamp(installed) {
+		t.Fatal("lost installed executable identity")
+	}
 	if err != nil || got.pid != pid || got.digest != digest || got.start == 0 {
 		t.Fatalf("helper observation %+v %v", got, err)
 	}

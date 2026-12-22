@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/localhelper"
 	"golang.org/x/sys/unix"
 )
 
@@ -21,6 +22,12 @@ type upgradeHelperProcess struct {
 	pid    int
 	start  uint64
 	digest string
+	// PID and start ticks survive exec, including into an identical copy.
+	executable upgradeJournalStamp
+}
+
+func (p upgradeHelperProcess) pinned() bool {
+	return p.pid > 1 && p.pid <= 1<<31-1 && p.start > 0 && p.executable.Ino != 0 && p.executable.Size > 0 && p.executable.Size <= 512<<20
 }
 
 type stoppedUpgradeUnits struct {
@@ -29,7 +36,12 @@ type stoppedUpgradeUnits struct {
 	bootID, meminfo, nodeMemory string
 }
 
+// The node-UID observer must use ProbeProcess on the installed socket
+// with the PID supplied by the first validated process observation.
+type upgradeNodeProbe func(context.Context, int) (localhelper.ProbeResponse, error)
+
 type upgradeResourceReview struct {
+	probe    upgradeNodeProbe
 	original upgradeHelperProcess
 	observe  func(context.Context) (stoppedUpgradeUnits, error)
 	clock    func() time.Time
@@ -58,7 +70,7 @@ func stoppedUpgradeRoot(root *os.File) bool {
 }
 
 func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail) error {
-	if upgradeReviewExpired(ctx) || root == nil || r.observe == nil || r.clock == nil || r.original.pid <= 1 || r.original.start == 0 {
+	if upgradeReviewExpired(ctx) || root == nil || r.observe == nil || r.probe == nil || r.clock == nil || !r.original.pinned() {
 		return ErrRecoveryRequired
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -105,11 +117,12 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 	if timer.sample().Before(tail.Proof.IntentTime) || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
 		return ErrRecoveryRequired
 	}
+	window := timer
 	var first stoppedUpgradeUnits
 	var identities [7]uint64
 	for pass := range 2 {
 		o, err := r.observe(ctx)
-		if err != nil || upgradeReviewExpired(ctx) || o.bootID != g.BootID || o.process.pid <= 1 || len(o.meminfo) > 65536 || len(o.nodeMemory) > 4096 {
+		if err != nil || upgradeReviewExpired(ctx) || o.bootID != g.BootID || !o.process.pinned() || len(o.meminfo) > 65536 || len(o.nodeMemory) > 4096 {
 			return ErrRecoveryRequired
 		}
 		total, err := memoryTotal([]byte(o.meminfo))
@@ -140,14 +153,29 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 			return ErrRecoveryRequired
 		}
 		identities = current
+		if pass == 0 {
+			// Keep the original monotonic deadline across both observations.
+			// The separate wall samples bound the helper's timestamp.
+			before := window.sample()
+			if before.IsZero() || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil || window.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
+				return ErrRecoveryRequired
+			}
+			reply, err := r.probe(ctx, o.process.pid)
+			after := window.sample()
+			if err != nil || after.IsZero() || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil ||
+				window.check(ctx, grant, tail.Proof.CertificateExpires) != nil ||
+				!validStoppedProbe(reply, before, after, o.bootID, tail.Proof.Installed.Config.Installer.DataDir) {
+				return ErrRecoveryRequired
+			}
+		}
 	}
 	// Include elapsed time through both scans and reject a wall-clock
 	// jump or journal change during observation.
-	if timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil || timer.sample().IsZero() {
+	if timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil || window.sample().IsZero() {
 		return ErrRecoveryRequired
 	}
 	again, err := classifyUpgradeInterruption(prior, tail)
-	if err != nil || again != disposition || len(tail.Records) != records || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
+	if err != nil || again != disposition || len(tail.Records) != records || window.check(ctx, grant, tail.Proof.CertificateExpires) != nil || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
 		return ErrRecoveryRequired
 	}
 	return nil
@@ -266,4 +294,14 @@ func stoppedGroupValue(fd int, name, want string) bool {
 	defer f.Close()
 	got, err := io.ReadAll(io.LimitReader(f, int64(len(want)+1)))
 	return err == nil && string(got) == want
+}
+
+// A blocked preflight can demonstrate liveness only. It cannot authorize
+// a restart or establish the generation of a running node.
+func validStoppedProbe(reply localhelper.ProbeResponse, before, after time.Time, boot, data string) bool {
+	s := reply.Snapshot
+	return reply.Version == localhelper.ProtocolVersion && reply.Scope == localhelper.ProbeScope && !reply.Ready &&
+		boot != "" && s.BootID == boot && data != "" && s.DataDir == data &&
+		!s.ObservedAt.Before(before) && !s.ObservedAt.After(after) &&
+		(s.Status == "PreflightPassed" || s.Status == "Blocked" || s.Status == "NeedsReboot")
 }

@@ -5412,6 +5412,20 @@ independent verification of DATA identity or executable continuity
 across observations. Installed apply remains unverified. No retained
 history was changed.
 
+At `21fd95427` all six joint scenarios passed again with PostgreSQL
+16.16 and the race detector after the reviewer began comparing the
+original locked DATA identity and holding the plan file across the
+signed check. In a disposable Linux ARM64 container, five helper
+client tests and six teardown tests passed with the reboot contract
+fixture. Four service installation tests passed three shuffled runs
+without skips. They exercised the node account socket probe, helper
+start time, executable identity and stopped resource comparison.
+
+The socket probe and comparison ran separately. The installed command
+still needs verification. The signer also needs the independently
+retained review digest and continuous access to the pinned custody
+files through the final witness reply and signature.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
@@ -5570,6 +5584,43 @@ refused a byte-identical reference replacement during verification. All
 21 race-test executions and six joint tests passed. Both disposable
 databases stopped and no fixture container remained. INS-46 stays open
 for independently retained evidence and installed verification.
+
+## Upgrade process continuity on 17 December
+
+At `075c1c7fa` the [helper comparison](../../design/upgrade-interruption-review.md#helper-identity-between-observations-on-17-december-2026)
+retained the executable identity across both observations. Independent
+review confirmed the correction and nine Linux executions passed.
+No service was restarted.
+
+## Paired installation identity on 17 December
+
+At `e7f5d5196` the [joint review](../../reports/joint-inventory-2026-12-16.md#paired-installation-identity-on-17-december-2026)
+refused a wrong DATA identity even with a matching commitment and file
+digest. All six joint tests passed. INS-46 remains open for independent
+custody and installed verification. The existing apply refusal remains.
+
+## Paired file continuity on 17 December
+
+At `adbc338f8` [joint review](../../reports/joint-inventory-2026-12-16.md#holding-the-paired-review-file-on-17-december-2026)
+refused a byte-identical file replacement during a signed challenge.
+Nine Linux checks and six joint tests passed. INS-46 remains open for
+independent custody and fresh installed checks under the DATA lock for
+each installation. Apply remains blocked.
+
+## Locked plan and helper observations on 17 December
+
+- INS-46 at `eefb6990d` [reopened the record under lock](../../reports/joint-inventory-2026-12-16.md#reopening-the-plan-under-lock-on-17-december-2026).
+  Six joint tests passed. Independent custody and installed apply remain open.
+- S08 at `336a9fa33` [checked the helper listener PID](../../design/upgrade-interruption-review.md#checking-the-helper-socket-on-17-december-2026).
+  Thirty Linux test executions passed. The installed node-UID probe,
+  interruption and rollback remain unverified.
+
+## Node account probe on 17 December
+
+At `7190b9e4e` the [helper observation](../../design/upgrade-interruption-review.md#node-account-and-observation-window-on-17-december-2026)
+passed under UID 61002. The stopped-node comparison exercised 24 probe
+refusals across two stages. Twelve Linux executions and both vet checks
+passed. S08 remains blocked on installed ownership and recovery evidence.
 
 ### Installation history review on 17 December 2026
 

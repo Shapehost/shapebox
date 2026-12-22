@@ -11,8 +11,8 @@ import (
 
 // reviewStoppedUpgradeLocked samples the host in its original PID and mount
 // namespaces. The caller holds DATA and supplies the independent intent pin.
-// This diagnostic never authorizes a restart or substitutes for a socket probe.
-func reviewStoppedUpgradeLocked(ctx context.Context, root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess) error {
+// The caller supplies the node-UID probe. This never authorizes a restart.
+func reviewStoppedUpgradeLocked(ctx context.Context, root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess, probe upgradeNodeProbe) error {
 	var plan upgradeJournalPlan
 	if !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) {
 		return ErrRecoveryRequired
@@ -24,7 +24,7 @@ func reviewStoppedUpgradeLocked(ctx context.Context, root *os.File, prior upgrad
 	observe := func(ctx context.Context) (stoppedUpgradeUnits, error) {
 		return observeStoppedUpgrade(ctx, digest, tail.Proof.Installed.Forwarding != nil)
 	}
-	return (upgradeResourceReview{original: original, observe: observe, clock: time.Now}).review(ctx, root, prior, tail)
+	return (upgradeResourceReview{probe: probe, original: original, observe: observe, clock: time.Now}).review(ctx, root, prior, tail)
 }
 
 func observeStoppedUpgrade(ctx context.Context, digest string, forwarding bool) (stoppedUpgradeUnits, error) {
@@ -111,5 +111,5 @@ func observeUpgradeHelper(ctx context.Context, releases, pid int, digest string)
 			return zero, ErrRecoveryRequired
 		}
 	}
-	return upgradeHelperProcess{pid: pid, start: start, digest: digest}, nil
+	return upgradeHelperProcess{pid: pid, start: start, digest: digest, executable: executable}, nil
 }

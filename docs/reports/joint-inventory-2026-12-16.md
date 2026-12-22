@@ -824,3 +824,67 @@ The parent still holds signing authority and simulates the witness.
 The direct negative checks for altered fields still run in that parent.
 This exercise grants no authority to apply a plan, change retained history
 or treat the test witness as independent.
+
+## Paired installation identity on 17 December 2026
+
+At `e7f5d5196` the [paired reviewer](../../internal/nodeteardown/inventory_plan_evidence_linux.go)
+reconstructed the original installation's DATA digest from the installer
+snapshot and compared it with the live host under the exclusive lock.
+It checked the completed journal, enrolled node, decision and workload
+teardown status on reopening the record and on both sides of the fresh
+plan challenge. The ordinary version 1 apply check still refused the
+inventory-backed plan.
+
+The [Linux fixture](../../internal/hostruntime/teardown_joint_linux_test.go)
+used a private temporary filesystem under `/var/lib` for paired, warm and
+four-owner histories. The handoff stayed on a separate private filesystem.
+In each case the [second reviewer](../../internal/nodeteardown/teardown_joint_linux_test.go)
+received a test record containing an incorrect DATA identity with a matching
+commitment and recomputed file digest. Both reload and confirmation refused
+it before the first plan-specific challenge. The original record passed.
+
+The six top-level tests in [the joint runner](../../scripts/lab/teardown-joint-test.sh)
+passed in 32.341 seconds with the race detector on the host. The disposable
+database stopped and the containers were removed. Independent review
+confirmed the test scope. The original tuple came from a synthetic installer
+snapshot. Production still requires independent historical custody and
+fresh approval checks for each installation under the DATA lock at apply.
+No retained history was changed and no apply authority was granted.
+
+## Holding the paired review file on 17 December 2026
+
+At `adbc338f8` the [reviewer](../../internal/nodeteardown/inventory_plan_evidence_linux.go)
+held the operator-selected record and installer plan open across the
+signed challenge. A missing record or wrong digest stopped the review
+before the challenge. In the paired, warm and mixed cases, replacing the
+record with an identical copy after signing stopped the second workspace
+check. Restoring the original required a new signed response. Demoting
+one administrator still blocked confirmation.
+
+Nine Linux checks passed, including the record size boundary and growth
+cases. All six joint tests passed in 34.846 seconds with PostgreSQL 16
+and the host race detector. The three paired scenarios received 27
+plan-specific signatures in total. The disposable database stopped and
+no test container remained. These tests used fixture installations and
+test signing keys. They establish neither independent custody of the
+operator pin nor installed teardown authority.
+
+## Reopening the plan under lock on 17 December 2026
+
+At `eefb6990d` confirmation derives the candidate plan and approval
+binding from the open record itself. The caller supplies the path,
+independently retained digest and original installation. It cannot
+substitute a previously decoded plan.
+
+The [Linux fixture](../../internal/nodeteardown/teardown_joint_linux_test.go)
+wrote two invalid records, each with a matching file digest. One had a
+damaged commitment and the other claimed a different DATA identity.
+Neither triggered a plan challenge. Replacing the record with identical
+bytes during the first workspace rebuild also stopped the request before
+signing. The unchanged record passed after restoration.
+
+All six joint tests passed in 35.280 seconds with the host race detector
+and disposable PostgreSQL 16. The server stopped and the containers
+were removed. Independent review found no blocker for this diagnostic.
+The fixture supplies the original installation and digest. Independent
+custody and installed apply checks remain outstanding.
