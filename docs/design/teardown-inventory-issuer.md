@@ -991,29 +991,6 @@ The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
 checks the candidate against the blocked plan, request and workspace graph.
 The current v1 plan does not bind the exact signed export. The
 [preview refresh](teardown-freshness.md) does not cover apply.
-Keep this path disabled until both requirements are implemented and
-verified on an installed candidate.
-
-### Binding and freshness before apply
-
-On 16 December 2026 the owner required the teardown plan to bind the
-exact signed export, the original installation and the reviewed workspace
-history. Immediately before apply, while holding the exclusive DATA lock,
-obtain a fresh control-plane check that both approving administrators
-remain active platform administrators and that the reviewed history
-remains unchanged. The decision grants no authority to alter archives.
-
-For verification, vary the signed body and signature separately. Keep the
-request and graph constant while substituting another installation or
-approval. Exercise loss of either administrator, a changed history,
-an expired or replayed response, an unreachable authority and loss of
-the original lock. Each case must stop before any mutation. A response
-from plan or check cannot be reused at apply.
-
-The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
-checks the candidate against the blocked plan, request and workspace graph.
-The current v1 plan does not bind the exact signed export. The
-[preview refresh](teardown-freshness.md) does not cover apply.
 [Check and apply refuse inventory-backed v1 plans](../reports/joint-inventory-2026-12-16.md#inventory-backed-v1-apply-refusal)
 even after an interruption. Completed receipt verification remains
 available. Keep inventory-backed apply disabled until both requirements

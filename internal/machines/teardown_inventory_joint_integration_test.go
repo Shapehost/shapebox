@@ -505,18 +505,22 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			if cold && i == 18 {
 				// The service wrote a different identity inode. Require three
 				// fresh walks before accepting its separate locked review.
-				for walk := range 3 {
-					c := nextChallenge()
-					if c.Plan != nil || c.Qualified != nil {
-						t.Fatal("unexpected service review challenge", walk)
+				answerServiceWalks := func() {
+					t.Helper()
+					for walk := range 3 {
+						c := nextChallenge()
+						if c.Plan != nil || c.Qualified != nil {
+							t.Fatal("unexpected service review challenge", walk)
+						}
+						before := len(nonces)
+						got, sig, err := refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, c.Nonce)
+						if err != nil || got != refresh.expected || len(sig) != ed25519.SignatureSize || len(nonces) != before+4 {
+							t.Fatal("service review refresh failed", walk, err)
+						}
+						send(jointtest.PairedRefreshResponse{Observation: got, Signature: sig})
 					}
-					before := len(nonces)
-					got, sig, err := refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, c.Nonce)
-					if err != nil || got != refresh.expected || len(sig) != ed25519.SignatureSize || len(nonces) != before+4 {
-						t.Fatal("service review refresh failed", walk, err)
-					}
-					send(jointtest.PairedRefreshResponse{Observation: got, Signature: sig})
 				}
+				answerServiceWalks()
 				var fresh jointtest.FreshReview
 				receive(&fresh)
 				want := reviewed
@@ -549,6 +553,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					t.Fatal("missing first service witness comparisons")
 				}
 				operator.check(t, 6, 12, 6)
+				answerServiceWalks()
+				t.Log("three additional history walks completed for the independent service plan review")
 				c := nextChallenge()
 				if c.Plan == nil || *c.Plan != selected.Plan || c.Qualified == nil || *c.Qualified != *selected.Qualified {
 					t.Fatal("service challenge differs from retained plan or client")
