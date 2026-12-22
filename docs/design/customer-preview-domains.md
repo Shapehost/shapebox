@@ -1,6 +1,6 @@
 # Customer-owned preview domains
 
-**Proposed, disabled by default.** A self-hosted operator can keep the
+**One reviewed assignment is opt-in on Unix.** A self-hosted operator can keep the
 existing product UI at its current origin. A customer supplies a subdomain
 of a dedicated site for that project's previews. The operator runs the
 gateway. The guest application still runs on the customer's machine.
@@ -9,7 +9,7 @@ origin, so site isolation matters even for a short test.
 
 ## Current limits
 
-The [configuration](../../internal/config/preview.go) supports one preview
+The shared [configuration](../../internal/config/preview.go) supports one preview
 base for the installation. For a single-customer trial, restrict that
 installation to the test customer. An existing product origin such as
 `https://example.com` and a base such as `https://preview.example.net`
@@ -681,8 +681,8 @@ the receipt and assignment expiry. A fresh signed operator decision sits
 between two database reads. A restored database alone cannot reinstate
 a withdrawn generation. Later requests still require their own checks.
 
-Only the integration fixture supplies these inputs. The installed
-configuration still selects the shared path. An operator needs a live
+On 17 December only the integration fixture supplied these inputs.
+The 22 December command rehearsal used a signed operator fixture. An operator needs a live
 assignment source and independent approval service before enabling
 customer routing. Multiple customer sites also need coordinated TLS
 selection, dashboard form destinations and shared capacity limits.
@@ -984,3 +984,10 @@ failure and stopped reporting a served certificate. This failure case
 ran in the test process. Separate child processes exercised normal expiry
 and SIGTERM. All three paths passed with PostgreSQL 16.16 and the race
 detector.
+
+At `01cc33ec6` both child processes sent a different valid route label
+in the HTTP/1.1 Host header over an existing TLS connection. The gateway
+returned 421 without setting a cookie. The matching host then received
+405 on the same connection at the reserved path. The three command,
+review and flag tests passed under the race detector with PostgreSQL
+16.16. This exercise covers loopback HTTP/1.1 only.

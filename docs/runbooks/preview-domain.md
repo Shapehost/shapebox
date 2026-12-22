@@ -12,8 +12,11 @@ Use a dedicated registrable domain for tenant content. A wildcard certificate al
 
 The preview gateway serves tenant-controlled web content. Its origin is the
 cookie boundary between that content and the dashboard, and between the
-previews of different tenants. The gateway is opt-in (`--preview` with a
-`preview` configuration block).
+previews of different tenants. For shared previews, use `--preview` with a
+`preview` configuration block. For [one reviewed customer assignment](../design/customer-preview-domains.md#single-assignment-startup-on-22-december-2026)
+on Unix, omit both shared inputs and supply `--customer-preview-review`
+and `--customer-preview-sha256` together. For dashboard-only operation,
+omit all three flags and the block.
 
 ## Check two proposed origins offline
 
@@ -134,7 +137,8 @@ SEC-08 row.
    ACME, DNS-01). Decide which system holds the DNS API credential and how
    narrowly it is scoped. The preview key must stay on the control-plane host
    in a protected file. Do not reuse the dashboard's key or certificate.
-6. **Rotation.** The gateway re-reads its certificate and key files every
+6. **Rotation.** Customer renewal requires a fresh review and restart.
+   In shared mode the gateway re-reads its certificate and key files every
    minute and serves a changed pair once it passes every startup check; no
    restart is needed ([SEC-74](../security/findings-register.md#sec-74),
    [reload](alerts.md#shapeboxpreviewcertificatereloadfailing)). Replace
@@ -176,7 +180,8 @@ No system trust settings, public DNS records or operator keys are involved.
   certificate issued by the chosen CA. Check that a browser bootstrap works,
   and that a non-route name, an IP address and the bare base all fail the TLS
   handshake.
-- Two tenants' previews open in one browser. Check that cookies stay separate
+- Open two tenants' previews in one browser. For customer mode use
+  separate assignments on separate installations. Check that cookies stay separate
   before and after PSL registration, and that cookie tossing and eviction
   behave as described above.
 - A DNS zone audit showing no dangling records under the base.
@@ -196,7 +201,8 @@ Choose distinct local TCP ports for `listen`, `preview.listen` and optional
 treats `08443` and `8443` as the same port. Both public HTTPS origins may still
 use port 443 on separate sites.
 
-The dashboard uses `external_origin`. The optional preview gateway uses
+This offline JSON check covers shared mode. The dashboard uses
+`external_origin`. The shared gateway uses
 `preview.base_origin`. Both this command and control-plane startup explain
 a shared browser site, nested hosts, an unsupported suffix or an invalid
 origin format without printing either address in the error. A sibling
@@ -205,7 +211,7 @@ the dashboard's browser site. Keep your dashboard address and use a
 separate registered domain you control for previews.
 
 If the installation only needs the dashboard, omit the entire `preview`
-configuration block and the `--preview` startup flag. The loader validates
+configuration block and all preview startup flags. The loader validates
 a supplied block even when the flag is absent. Removing a block from a
 deployment with active previews requires planning for service interruption.
 The offline check does not establish DNS ownership, wildcard certificate

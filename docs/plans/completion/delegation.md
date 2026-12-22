@@ -632,7 +632,7 @@ All these roles are held. One operator owns each mutable lab environment. The co
 ### L17 · LW17 preview trust
 
 - **Requires** — S21 S11 S33 · Owner-selected separate domain and public test endpoint, 4–6 h after setup
-- **Procedure** — [preview-domain](../../runbooks/preview-domain.md)
+- **Procedure** — [preview-domain](../../runbooks/preview-domain.md) and [customer startup](../../design/customer-preview-domains.md#single-assignment-startup-on-22-december-2026)
 - **Evidence routes** — BRW-23 SEC-08 BRW-01 BRW-15 SNP-26
 - **Assignment** — Verify wildcard TLS, browser trust, origin boundaries, renewal, revocation and session isolation on the approved endpoint. Confirm public exposure scope first.
 - **Return** — Record domain separation, browser matrix and renewal evidence without credentials. Local issuer results alone cannot pass.
