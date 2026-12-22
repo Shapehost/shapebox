@@ -185,7 +185,12 @@ No system trust settings, public DNS records or operator keys are involved.
   before and after PSL registration, and that cookie tossing and eviction
   behave as described above.
 - A DNS zone audit showing no dangling records under the base.
-- A renewal drill under the chosen rotation procedure.
+- A renewal drill under the chosen rotation procedure. Record the served
+  leaf serial and expiry before and after renewal. Compare the expiry with
+  `shapebox_preview_certificate_not_after_timestamp_seconds`. For customer
+  mode verify the fresh review digest and dashboard availability after
+  restart. The [loopback rehearsal](../design/customer-preview-domains.md#customer-renewal-rehearsal-on-22-december-2026)
+  also exercises a change of private issuer.
 
 ## Check an installation's configuration offline
 

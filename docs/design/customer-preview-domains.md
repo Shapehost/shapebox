@@ -991,3 +991,18 @@ returned 421 without setting a cookie. The matching host then received
 405 on the same connection at the reserved path. The three command,
 review and flag tests passed under the race detector with PostgreSQL
 16.16. This exercise covers loopback HTTP/1.1 only.
+
+## Customer renewal rehearsal on 22 December 2026
+
+At `2414388b5` the [command test](../../cmd/control-plane/customer_command_integration_test.go)
+restarted the same assignment on the same loopback address with a new
+wildcard key, issuer and later leaf expiry. The loader rejected the
+replacement review under the earlier digest. A client trusting only the
+previous preview root received an unknown-authority error. The dashboard
+still used that root. With the new preview root the client verified the
+replacement serial and expiry. On both runs the expiry gauge matched the
+served leaf. The command, flag and review tests passed with PostgreSQL
+16.16 and the race detector.
+
+Both issuers were private fixtures. Public trust, deployed DNS, installed
+renewal and independent approval remain open.
