@@ -197,3 +197,58 @@ func TestInventoryCheckpointFile(t *testing.T) {
 		})
 	}
 }
+
+func TestInventoryPairedRecordLimit(t *testing.T) {
+	requireRoot(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	root, err := os.MkdirTemp("/dev/shm", "paired-record-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	fs, err := openFS(root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.close()
+	const path = "/review"
+	const limit = int64(maxPairedRecordBytes)
+	if err := os.WriteFile(root+path, []byte{1}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	refuse := func(bound int64) {
+		t.Helper()
+		pin, err := pinInventoryInput(ctx, fs, path, bound)
+		if pin != nil {
+			pin.close()
+		}
+		if err != errInventoryPreview || pin != nil {
+			t.Fatal("unexpected file admission", bound, err)
+		}
+	}
+	// No general override for arbitrary larger configuration files.
+	refuse(maxConfigFile + 1)
+	refuse(limit + 1)
+	if err := os.Truncate(root+path, limit); err != nil {
+		t.Fatal(err)
+	}
+	refuse(maxConfigFile)
+	refuse(checkpointReadSize - 1)
+	pin, err := pinInventoryInput(ctx, fs, path, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pin.close()
+	b, err := pin.contents(ctx)
+	if err != nil || int64(len(b)) != limit || b[0] != 1 {
+		t.Fatal("maximum review file refused", err)
+	}
+	if err := os.Truncate(root+path, limit+1); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := pin.contents(ctx); err != errInventoryPreview || b != nil {
+		t.Fatal("grew beyond pinned limit")
+	}
+	refuse(limit)
+}

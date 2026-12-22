@@ -79,14 +79,14 @@ func (p *planner) reopenPairedRecord(raw []byte, expected [32]byte, original tea
 		return Plan{}, pairedPlanEvidence{}, errInventoryPreview
 	}
 	candidate, err := pairedRecordCandidate(raw, expected)
-	if err != nil || !p.installationLockMatches(candidate.Host) {
+	if err != nil || !p.pairedInstallationMatches(candidate, original) {
 		return Plan{}, pairedPlanEvidence{}, errInventoryPreview
 	}
 	fresh, err := p.pairedOutput.review.planEvidence(candidate, original)
 	if err != nil {
 		return Plan{}, pairedPlanEvidence{}, errInventoryPreview
 	}
-	if !matchesPairedRecord(raw, candidate, fresh) || !p.installationLockMatches(candidate.Host) {
+	if !matchesPairedRecord(raw, candidate, fresh) || !p.pairedInstallationMatches(candidate, original) {
 		return Plan{}, pairedPlanEvidence{}, errInventoryPreview
 	}
 	return candidate, fresh, nil
