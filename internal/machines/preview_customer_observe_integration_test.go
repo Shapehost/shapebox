@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/auth"
 )
@@ -369,5 +371,135 @@ func TestObserveCustomerProof(t *testing.T) {
 		}
 	case <-wait.Done():
 		t.Fatal("observation did not return after release")
+	}
+
+	// Once verification owns the review, withdrawal must wait through
+	// the audit, including rollback on a rejected event. Reuse the same
+	// challenge after rollback to prove that it was not consumed.
+	binding := reserve(next.Generation)
+	answer := issue(binding)
+	for _, outcome := range []string{"rollback", "commit"} {
+		t.Run("withdraw_during_audit_"+outcome, func(t *testing.T) {
+			wait, cancel := context.WithTimeout(request(admin), 6*time.Second)
+			defer cancel()
+			if outcome == "rollback" {
+				if _, err := db.ExecContext(wait, `ALTER TABLE audit_events ADD CONSTRAINT refuse_verify
+ CHECK (action <> 'preview.customer.verify') NOT VALID`); err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					cleanup, stop := context.WithTimeout(ctx, 5*time.Second)
+					defer stop()
+					if _, err := db.ExecContext(cleanup, "ALTER TABLE audit_events DROP CONSTRAINT refuse_verify"); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			gate, err := db.BeginTx(wait, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer gate.Rollback()
+			// On an early test failure cancel the observer before
+			// releasing the gate or removing the rejection constraint.
+			observation, stop := context.WithCancel(wait)
+			defer stop()
+			var blocker int
+			if err := gate.QueryRowContext(wait, "SELECT pg_backend_pid() FROM audit_chain_head FOR UPDATE").Scan(&blocker); err != nil {
+				t.Fatal(err)
+			}
+			var source customerReviewSource
+			review := source.publish(customerAuthoritySet{
+				installation: installation, project: project, binding: binding,
+				assignment: assignments[binding], origin: origin, servers: []netip.Addr{netip.MustParseAddr("192.0.2.1")},
+			})
+			type result struct {
+				receipt [32]byte
+				err     error
+			}
+			done := make(chan result, 1)
+			go func() {
+				got, err := s.observeReviewedCustomerProof(observation, admin, dashboard, shared, review, func(context.Context, string, []netip.Addr) (string, error) {
+					return answer, nil
+				})
+				done <- result{got, err}
+			}()
+			tick := time.NewTicker(5 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				var blocked bool
+				if err := db.QueryRowContext(wait, `SELECT EXISTS(SELECT FROM pg_stat_activity
+ WHERE application_name=current_setting('application_name') AND $1=ANY(pg_blocking_pids(pid)))`, blocker).Scan(&blocked); err != nil {
+					t.Fatal(err)
+				}
+				if blocked {
+					break
+				}
+				select {
+				case early := <-done:
+					t.Fatal("verification missed audit lock", early.err)
+				case <-wait.Done():
+					t.Fatal(wait.Err())
+				case <-tick.C:
+				}
+			}
+			if source.mu.TryLock() {
+				source.mu.Unlock()
+				t.Fatal("audit started without a held review")
+			}
+			withdrawn := make(chan struct{})
+			go func() {
+				source.withdraw()
+				close(withdrawn)
+			}()
+			// A queued writer prevents further TryRLock calls. Observe
+			// that state before releasing the database lock.
+			for review.current() {
+				select {
+				case <-wait.Done():
+					t.Fatal("withdrawal never queued")
+				case <-tick.C:
+				}
+			}
+			select {
+			case <-withdrawn:
+				t.Fatal("withdrawal completed while audit was blocked")
+			default:
+			}
+			if err := gate.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			var got result
+			select {
+			case got = <-done:
+			case <-wait.Done():
+				t.Fatal("verification did not finish")
+			}
+			select {
+			case <-withdrawn:
+			case <-wait.Done():
+				t.Fatal("verification did not release review")
+			}
+			if review.current() {
+				t.Fatal("withdrawn review still active")
+			}
+			var proofs, matching int
+			if err := db.QueryRowContext(wait, `SELECT count(*), count(*) FILTER (WHERE actor_id=$2 AND receipt_digest=$3)
+ FROM preview_customer_proofs WHERE binding_id=$1`, binding.BindingID, adminID, got.receipt[:]).Scan(&proofs, &matching); err != nil {
+				t.Fatal(err)
+			}
+			if outcome == "rollback" {
+				var pg *pgconn.PgError
+				if !errors.As(got.err, &pg) || pg.Code != "23514" || pg.ConstraintName != "refuse_verify" || got.receipt != ([32]byte{}) ||
+					proofs != 0 || len(auditEvents(t, wait, db, "preview.customer.verify", binding.BindingID)) != 0 {
+					t.Fatal("expected verification audit rejection without proof or event", got.err)
+				}
+				return
+			}
+			if got.err != nil || got.receipt == ([32]byte{}) || proofs != 1 || matching != 1 {
+				t.Fatal("missing committed proof", got.err)
+			}
+			wantAudit(t, wait, db, "preview.customer.verify", adminID, project, binding.BindingID, "")
+		})
 	}
 }

@@ -664,6 +664,14 @@ origins. The [gateway](../../internal/previewgateway/gateway.go) also
 checks both origins, including ports. Neither path retries a failed
 customer operation on the shared origin.
 
+Before serving requests, `EnableCustomerPreviewRelay` checks the HTTPS
+dashboard origin and the binding against the handler's store and both
+origins. It copies the policy and permits the customer wildcard with
+the configured port as a form destination on the existing dashboard.
+A failed first setup leaves form submissions restricted to the dashboard.
+A second setup cannot replace the original relay or its capacity pool,
+including a switch between shared and customer routing.
+
 Only the integration fixture constructs this binding. The installed
 configuration still selects the shared path. An operator needs a live
 assignment source and independent approval service before enabling

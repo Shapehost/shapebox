@@ -49,7 +49,7 @@ func (c *customerConnection) checkRoute(ctx context.Context, project, machine, k
 	if err != nil || expected != host || !l.bindingCurrent(ctx, ep) {
 		return ErrInvalid
 	}
-	if !s.valid(l.now()) || l.active.Load() != s {
+	if !s.valid(l.now()) || l.active.Load() != s || ctx.Err() != nil {
 		return ErrInvalid
 	}
 	return nil

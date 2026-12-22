@@ -301,6 +301,40 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 	testCustomerIdle(t, start, a, openIdle)
 	testCustomerDeadline(t, start, a, openIdle)
 	left, _, leftHost := open(a, 11, "", false)
+	for _, stage := range []string{"selection", "request"} {
+		t.Run("cancel_after_binding_"+stage, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			verified := false
+			// Cancel during the validity check after a successful proof lookup.
+			local := &customerTLS{
+				current: func(ctx context.Context, project, origin string, generation int64) bool {
+					verified = listener.current(ctx, project, origin, generation)
+					return verified
+				},
+				now: func() time.Time {
+					if verified {
+						cancel()
+					}
+					return listener.now()
+				},
+			}
+			local.active.Store(listener.active.Load())
+			if stage == "selection" {
+				if cfg, err := local.selectConfig(ctx, leftHost); cfg != nil || err != ErrInvalid {
+					t.Fatal("returned TLS configuration after cancellation")
+				}
+			} else {
+				c := customerConnection{listener: local, conn: left.conn, revision: left.revision}
+				if err := c.checkRoute(ctx, a, a, "app", 11, leftHost); err != ErrInvalid {
+					t.Fatal("accepted request after cancellation")
+				}
+			}
+			if !verified || ctx.Err() != context.Canceled {
+				t.Fatal("did not reach cancellation after proof lookup")
+			}
+		})
+	}
 	right, _, rightHost := open(b, 22, ":8443", false)
 	for _, err := range []error{
 		left.checkRoute(t.Context(), b, a, "app", 22, rightHost),
