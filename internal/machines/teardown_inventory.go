@@ -68,6 +68,21 @@ func (s *Store) teardownEvidenceAt(ctx context.Context, scope teardownReviewScop
 		if !ok {
 			return nil, ErrUnauthorized
 		}
+		if q := approved.qualified; q != nil {
+			// Keep the restricted reader's privileges unchanged. Only the
+			// issuer reads the original enrollment in this same snapshot.
+			if q.pin.InstallPlanSHA256 != scope.InstallPlanSHA256 || q.client.NodeID != node ||
+				q.client.ChallengeID != qualificationID || q.client.GenerationSHA256 != generation ||
+				q.client.ReceiptSHA256 != approved.qualification {
+				return nil, ErrConflict
+			}
+			if err := lockTeardownTables(ctx, tx, expectedSchema, []string{"enrollment_tickets", "node_certificates"}); err != nil {
+				return nil, err
+			}
+			if err := checkTeardownQualifiedClient(ctx, tx, q.pin, q.client); err != nil {
+				return nil, err
+			}
+		}
 		if err := audit.CheckAssignmentTip(ctx, tx, expectedSchema, tip.Seq, tip.Hash); err != nil {
 			return nil, err
 		}

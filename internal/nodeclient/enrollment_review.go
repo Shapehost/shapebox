@@ -10,8 +10,11 @@ import (
 	jsonv2 "encoding/json/v2"
 	"encoding/pem"
 	"net/url"
+	"strings"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
 // ReviewInitialIdentity checks the exact identity saved by an initial
@@ -19,6 +22,58 @@ import (
 // trusted inputs, protects and clears raw, and compares both DER fingerprints
 // with independent enrollment records. This does not check revocation.
 func ReviewInitialIdentity(raw, caPEM []byte, node, serverURL, serverCAHash string) (certificate, csr [32]byte, ok bool) {
+	return reviewIdentity(raw, caPEM, node, serverURL, serverCAHash, func(s *state) bool {
+		return s.Qualification == nil && s.Sequence == 0
+	})
+}
+
+// ReviewQualifiedIdentity describes historical Linux qualification under the
+// original enrollment. The caller protects and clears raw, independently pins
+// the helper provenance and compares the result with control-plane records.
+// The saved sequence precedes delivery and does not prove acknowledgment.
+func ReviewQualifiedIdentity(raw, caPEM []byte, node, serverURL, serverCAHash, provenanceSHA256 string) (teardownproof.QualifiedClient, bool) {
+	var pin teardownproof.QualifiedClient
+	if !qualificationHex64.MatchString(provenanceSHA256) || provenanceSHA256 == strings.Repeat("0", 64) {
+		return pin, false
+	}
+	cert, csr, ok := reviewIdentity(raw, caPEM, node, serverURL, serverCAHash, func(s *state) bool {
+		p := s.Qualification
+		if s.Sequence <= 0 || p == nil || p.ProvenanceUnavailable || p.ProvenanceSHA256 != provenanceSHA256 ||
+			p.Fence != nil || p.RetirementKey != "" || p.Retirement != nil ||
+			!p.Started || p.Challenge == nil || p.Receipt == nil || p.Accepted == nil {
+			return false
+		}
+		// The persistence validator also supports older smoke-only evidence.
+		if (&Client{state: *s}).validateQualification() != nil || !p.Receipt.ValidQualificationEvidence() {
+			return false
+		}
+		q, a := p.Challenge, p.Accepted
+		if a.AcceptedAt.Before(q.IssuedAt) || !a.AcceptedAt.Before(q.ExpiresAt) ||
+			p.Receipt.StartedAt.Before(q.IssuedAt) || p.Receipt.CompletedAt.After(q.ExpiresAt) ||
+			p.Receipt.CompletedAt.After(a.AcceptedAt.Add(5*time.Second)) || p.Receipt.CompletedAt.Sub(p.Receipt.StartedAt) > 2*time.Minute {
+			return false
+		}
+		for _, t := range [...]time.Time{q.IssuedAt, q.ExpiresAt, a.AcceptedAt, a.ValidUntil} {
+			if !time.UnixMicro(t.UnixMicro()).Equal(t) {
+				return false
+			}
+		}
+		pin = teardownproof.QualifiedClient{
+			NodeID: node, ChallengeID: q.ID, GenerationSHA256: p.Generation, ReceiptSHA256: a.ReceiptSHA256,
+			RequestKeySHA256: sha256.Sum256([]byte(p.Key)), Sequence: s.Sequence, Epoch: q.Epoch,
+			IssuedMicros: q.IssuedAt.UnixMicro(), ExpiresMicros: q.ExpiresAt.UnixMicro(),
+			AcceptedMicros: a.AcceptedAt.UnixMicro(), ValidUntilMicros: a.ValidUntil.UnixMicro(),
+		}
+		return true
+	})
+	pin.Certificate, pin.CSR = cert, csr
+	if !ok || !pin.Valid() {
+		return teardownproof.QualifiedClient{}, false
+	}
+	return pin, true
+}
+
+func reviewIdentity(raw, caPEM []byte, node, serverURL, serverCAHash string, accept func(*state) bool) (certificate, csr [32]byte, ok bool) {
 	// Match readStateSecretAt's bound before decoding any key material.
 	if len(raw) == 0 || len(raw) > 16384 || len(caPEM) > nodepki.MaxPEMBytes || len(node) != 32 || !validNodeID(node) || len(serverCAHash) != 64 || len(serverURL) > len(raw) {
 		return
@@ -40,12 +95,12 @@ func ReviewInitialIdentity(raw, caPEM []byte, node, serverURL, serverCAHash stri
 		return
 	}
 	caHash := sha256.Sum256(caPEM)
-	if err != nil || s.Qualification != nil || s.Sequence != 0 || s.NodeID != node || s.NodeCAHash != hex.EncodeToString(caHash[:]) || s.ServerURL != serverURL || s.ServerCAHash != serverCAHash {
+	if err != nil || s.NodeID != node || s.NodeCAHash != hex.EncodeToString(caHash[:]) || s.ServerURL != serverURL || s.ServerCAHash != serverCAHash {
 		return
 	}
 	canonical, err := json.Marshal(s)
 	defer clear(canonical)
-	if err != nil || !bytes.Equal(raw, canonical) {
+	if err != nil || !bytes.Equal(raw, canonical) || !accept(&s) {
 		return
 	}
 

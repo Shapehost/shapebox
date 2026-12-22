@@ -101,9 +101,9 @@ func startJointCommandServer(t *testing.T, cfg nodeclient.Config, pin jointtest.
 
 // Keep the wire on the test goroutine. Each client invocation closes its
 // state lock before the next one opens the ticketless directory.
-func runJointCommands(t *testing.T, ctx context.Context, cfg nodeclient.Config, pin jointtest.ClientPin, send, receive func(any)) jointtest.CommandRequest {
+func runJointCommands(t *testing.T, ctx context.Context, cfg nodeclient.Config, pin jointtest.ClientPin, calls <-chan jointCommandCall, send, receive func(any)) jointtest.CommandRequest {
 	t.Helper()
-	calls := startJointCommandServer(t, cfg, pin)
+
 	var receipt machines.CommandReceipt
 	for _, restart := range []bool{false, true} {
 		func() {

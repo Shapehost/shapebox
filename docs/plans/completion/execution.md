@@ -5797,6 +5797,27 @@ S04 at `48699d1f5` passed [six joint tests and 24 Linux inbox executions](../../
 The client saved the command before SQL acknowledgement and retained
 the receipt across reopen. Execution and installed apply remain open.
 
+## Qualified client comparison on 17 December
+
+S04 at `ddaebec88` passed [local and PostgreSQL qualification checks](../../design/teardown-freshness.md#qualified-client-comparison-on-17-december-2026).
+An accepted heartbeat during signing invalidated the response. The
+issuer and local reader used separate fixture inputs. Independent custody
+and the installed comparison through apply remain open.
+
+## Locked qualification comparison on 17 December
+
+S04 at `78d723998` passed [six joint tests and the locked comparison](../../design/teardown-freshness.md#locked-qualification-comparison-on-17-december-2026).
+The Linux reviewer compared synthetic saved state with signed helper
+records and a fresh issuer response. Actual client persistence, installed
+review and apply remain open. No retained history was changed.
+
+## Client qualification restart on 17 December
+
+S04 at `42f8e1873` passed [three Linux persistence runs and six joint tests](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026).
+A second process resumed the saved challenge without another ticket.
+The locked comparison used actual client bytes from private fixture
+storage. Installed custody, fresh helper authorization and apply remain open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
