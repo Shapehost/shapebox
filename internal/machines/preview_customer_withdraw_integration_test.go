@@ -193,8 +193,8 @@ func TestCustomerPreviewWithdrawal(t *testing.T) {
 	listener := func(b customerReservation, pin [32]byte) func(bool) {
 		t.Helper()
 		a := assignments[b]
-		return previeworigin.CustomerTLSFixture(t, project, origin, b.Generation, func(p, o string, g int64) bool {
-			return s.customerProofCurrent(ctx, a, b, pin, p, o, g)
+		return previeworigin.CustomerTLSFixture(t, project, origin, b.Generation, func(checkCtx context.Context, p, o string, g int64) bool {
+			return s.customerProofCurrent(checkCtx, a, b, pin, p, o, g)
 		})
 	}
 	fresh, receipt := verifyFresh(pending.Generation)
@@ -242,8 +242,8 @@ func TestCustomerPreviewWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	handshake(true)
-	proofCurrent := func(p, o string, g int64) bool {
-		return s.customerProofCurrent(ctx, a, fresh, receipt, p, o, g)
+	proofCurrent := func(checkCtx context.Context, p, o string, g int64) bool {
+		return s.customerProofCurrent(checkCtx, a, fresh, receipt, p, o, g)
 	}
 	batchClosed := previeworigin.CustomerBatchFixture(t, project, origin, fresh.Generation, proofCurrent)
 	requestClosed := previeworigin.CustomerRequestBatchFixture(t, project, origin, fresh.Generation, proofCurrent)

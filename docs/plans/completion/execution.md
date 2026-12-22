@@ -5313,6 +5313,89 @@ on disposable PostgreSQL 16.16. Both temporary servers stopped.
 The fixture used synthetic receipts and reports. M4-02 and M4-04 still
 require independent host and storage evidence.
 
+## Operator review and issuer recovery on 17 December
+
+At `541f2ca1c` the [DNS observation check](../../design/customer-preview-domains.md#local-operator-review-during-dns-observation)
+rejected a stale review before lookup and refused replacement, withdrawal
+and identical republication during lookup. A separate PostgreSQL lock
+held the proof insert after the answer. Withdrawal while the insert
+waited left no proof or verification event. The first audit timeout
+masked the expected commit-window refusal. The revised transaction
+budget preserved that refusal. The tests used an injected reader.
+No public DNS, certificate or gateway change was made.
+
+At `2d678fd14` a [paired reviewer](../../design/teardown-freshness.md#paired-histories-without-ordinary-assignments)
+reconstructed the original observation with fresh store instances over
+the existing pools. It refused a different installation, changed witness
+or successor, missing or duplicated approvals, administrator demotion
+and a restored reservation. A fresh challenge succeeded after the caller
+modified its original input buffers. The disclosure count stayed at one.
+This requires separately retained material and does not prove durable
+custody or authorize teardown.
+
+All ten selected preview and paired review tests passed with the race
+detector on disposable PostgreSQL 16.16. The server stopped. L17 and
+INS-46 remain open.
+
+## Paired responder process restart on 17 December
+
+At `16e982d80`, the [restart test](../../design/teardown-freshness.md#paired-reviewer-process-restart)
+passed on a private PostgreSQL socket. It then passed three shuffled
+race runs with the assignment reader and paired revalidation tests on
+loopback PostgreSQL 16.16. All nine tests ran without skips. Each restart
+test launched eight responders. Each of four successful answers required
+ten fresh witness challenges and four custody reads. The other four
+responders refused a changed graph, a changed commitment after signing
+or demotion of either administrator. The parent retained custody and the
+export count remained one. The disposable databases stopped.
+INS-46 remains open. No retained archive was used or changed.
+
+## Customer preview check deadlines on 17 December
+
+At `fb94548bd`, the [preview origin tests](../../../internal/previeworigin/customer_deadline_test.go)
+passed three times with the race detector. Both checks saw the same deadline.
+An earlier deadline or parent cancellation interrupted the proof lookup,
+and a late positive answer was refused. Cancellation during publication
+preserved the old snapshot and cancellation during selection returned
+no TLS configuration. Seven selected integration and connection tests
+passed under the race detector with disposable PostgreSQL 16.16, including
+withdrawal on an open connection. The server stopped. L17 remains open
+for installed gateway integration and public browser evidence.
+
+## Failed create settlement on 17 December
+
+At `1fc18c34d`, the [PostgreSQL test](../../../internal/machines/create_settlement_cancel_integration_test.go)
+interrupted the stopped report and later deletion receipt after each
+reservation update. PostgreSQL confirmed each lock wait. Both calls
+returned empty results on cancellation. Retrying the stopped report
+released compute only. Retrying deletion released the entire reservation
+without changing the original compute release time. Exact replays returned
+the same receipts and left event and transition counts unchanged.
+
+All three selected tests passed three shuffled runs under the race detector
+on disposable PostgreSQL 16.16. The server stopped. The 37 R8 review tests
+passed on Python 3.9.6 and 3.12.13, including the new
+[step 6 checks](../../../scripts/lab/test_r8_create_review.py).
+These tests used synthetic observations. LNX-25 still needs an installed
+interruption, measured timing and independent resource checks.
+
+## Pre-staging checks on 17 December
+
+At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
+passed 104 operator helper and 77 fresh-cycle tests on macOS with
+Python 3.9.6. Both browser and signal suites passed all 13 Node tests
+on v22.22.3. These were offline tests. They do not authorize staging
+or establish the installed runner result.
+
+At `6eba94464`, seven tests passed under the race detector. The
+[qualification capture](../../../scripts/lab/android-qualification-review/capture_integration_test.go)
+used a private PostgreSQL 16.16 cluster and a synthetic receipt. A Go
+overlay changed only the temporary directory used for that cluster.
+The Python receipt review, synthetic pending-write pipe exchange,
+pipe refusals and three launch and stop grant tests passed without
+skips. No Android node was qualified and no installed service was
+interrupted. BRW-25 remains open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).

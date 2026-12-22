@@ -111,7 +111,7 @@ func testCustomerRequestBatch(t *testing.T, now time.Time, project string, open 
 			if mode == "withdrawal" {
 				current := c.listener.current
 				defer func() { c.listener.current = current }()
-				c.listener.current = func(string, string, int64) bool { return false }
+				c.listener.current = func(context.Context, string, string, int64) bool { return false }
 			}
 			if mode == "blocked_guest" {
 				route.expires = now.Add(100 * time.Millisecond)

@@ -1,0 +1,303 @@
+//go:build integration
+
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/shapehost/shapebox/internal/teardownproof"
+)
+
+// Only synthetic data and disposable non-superuser logins cross the
+// private fixture pipe. The parent keeps the witness and signing keys.
+type restartInput struct {
+	OwnerURL, ReaderURL, Owner, Reader, Database string
+	Scope                                        teardownReviewScope
+	Pins                                         teardownExportPins
+	Inventory                                    teardownSignedReview
+	Approvals                                    [2][]byte
+	Expected                                     teardownproof.PairedRevalidation
+	Plan                                         teardownproof.PairedPlan
+	Witness, ResponseKey, Challenge              [32]byte
+}
+
+type restartFrame struct {
+	Kind, Node string
+	Nonce      [32]byte
+	Tip        teardownAssignmentAnchor
+	Data       []byte
+}
+
+func TestTeardownPairedIssuerRestart(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_PAIRED_RESPONDER") == "1" {
+		runPairedResponder(t)
+		return
+	}
+	f, role, pool, login := assignmentReaderLogin(t)
+	if f.OwnerURL == "" || login == "" {
+		t.Skip("child pools require a disposable PostgreSQL URL")
+	}
+	prior := machinesDatabase
+	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, t.Context() }
+	defer func() { machinesDatabase = prior }()
+	checkMixedSnapshotOwners(t, "authorized", func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, _ Command) {
+		authority, tip, nonces := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
+		pins, approve := testExportApprovals(t, f.Owner, scope, tip)
+		source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+		signed, err := s.reviewTeardownJournal(ctx, source, func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }, time.Now)
+		if err != nil || signed == nil {
+			t.Fatal("paired review failed")
+		}
+		out, state, err := s.releaseTeardownPairsWithRefresh(ctx, NewStore(pool), authority, pins, source, *signed, approve)
+		if err != nil || state == nil || out == nil {
+			t.Fatal("paired export failed")
+		}
+		public, private, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := restartInput{OwnerURL: f.OwnerURL, ReaderURL: login, Owner: f.OwnerRole, Reader: role, Database: f.Database,
+			Scope: scope, Pins: pins, Inventory: *out, Approvals: state.approvals, Expected: state.expected,
+			Witness: [32]byte(authority.Witness), ResponseKey: [32]byte(public)}
+		state = nil
+		// The parent models custody of an independently reviewed candidate.
+		// Plan, request and workspace graph are synthetic fixture digests.
+		installation := scope.Installation
+		input.Plan = teardownproof.PairedPlan{
+			Plan: sha256.Sum256([]byte("plan")), Request: sha256.Sum256([]byte("request")), Graph: sha256.Sum256([]byte("graph")),
+			Signature: sha256.Sum256(out.Signature), ResponseKey: input.ResponseKey, PlanFile: installation.PlanFile,
+			Intent: installation.Intent, Complete: installation.Complete, DataIdentity: installation.DataIdentity,
+		}
+		commitment, err := input.Expected.PlanCommitment(input.Plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		success := func() {
+			t.Helper()
+			before := len(nonces)
+			challengeResponder(t, input, authority, private, commitment, "answer")
+			if len(nonces) != before+10 {
+				t.Fatal("missing fresh witness observations")
+			}
+		}
+		// Each helper has exited and closed both pools before its successor starts.
+		success()
+		success()
+		changed := input
+		changed.Plan.Graph[0] ^= 1
+		challengeResponder(t, changed, authority, private, commitment, "changed graph")
+		challengeResponder(t, input, authority, private, commitment, "lost custody")
+		for _, admin := range []string{pins.Scope.Actor, pins.SecondAdmin} {
+			set := func(enabled bool) {
+				t.Helper()
+				res, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET platform_admin=$1 WHERE id=$2", enabled, admin)
+				if err != nil {
+					t.Fatal("changing fixture administrator")
+				}
+				if n, err := res.RowsAffected(); err != nil || n != 1 {
+					t.Fatal("missing fixture administrator")
+				}
+			}
+			set(false)
+			challengeResponder(t, input, authority, private, commitment, "demoted")
+			set(true)
+			success()
+		}
+		var count int
+		if err := f.Owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&count); err != nil || count != 1 {
+			t.Fatal("expected exactly one disclosure")
+		}
+	})
+}
+
+func challengeResponder(t *testing.T, input restartInput, authority teardownAssignmentAuthority, key ed25519.PrivateKey, commitment [32]byte, scenario string) {
+	t.Helper()
+	rand.Read(input.Challenge[:])
+	message, err := input.Expected.PlanMessage(input.Plan, input.Challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestTeardownPairedIssuerRestart$")
+	cmd.Env = []string{"SHAPEBOX_TEST_PAIRED_RESPONDER=1", "GORACE=atexit_sleep_ms=0"}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal("starting reviewer")
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			cmd.Wait()
+		}
+	}()
+	send := json.NewEncoder(in)
+	receive := json.NewDecoder(io.LimitReader(out, 1<<20))
+	if send.Encode(input) != nil {
+		t.Fatal("reviewer setup")
+	}
+	read := func(kind string) restartFrame {
+		t.Helper()
+		var m restartFrame
+		if receive.Decode(&m) != nil || m.Kind != kind {
+			t.Fatal("expected reviewer stage", kind)
+		}
+		return m
+	}
+	if scenario == "demoted" {
+		read("refused")
+	} else {
+		witness := func() {
+			t.Helper()
+			m := read("witness")
+			tip, sig, err := authority.Fetch(ctx, m.Node, m.Nonce)
+			if err != nil || send.Encode(restartFrame{Tip: tip, Data: sig}) != nil {
+				t.Fatal("witness observation")
+			}
+		}
+		// Recovery checks the witness twice. Each plan check then
+		// alternates a custody read with two fresh witness challenges.
+		witness()
+		witness()
+		custody := func(pin [32]byte) {
+			t.Helper()
+			read("custody")
+			if send.Encode(restartFrame{Data: pin[:]}) != nil {
+				t.Fatal("custody reply")
+			}
+		}
+		check := func() {
+			t.Helper()
+			for range 2 {
+				custody(commitment)
+				witness()
+				witness()
+			}
+		}
+		if scenario == "changed graph" {
+			custody(commitment)
+			read("plan refused")
+		} else {
+			check()
+			if !bytes.Equal(read("sign").Data, message) || send.Encode(restartFrame{Data: ed25519.Sign(key, message)}) != nil {
+				t.Fatal("unexpected response request")
+			}
+			if scenario == "lost custody" {
+				commitment[0] ^= 1
+				custody(commitment)
+				read("plan refused")
+			} else {
+				check()
+				if !ed25519.Verify(input.ResponseKey[:], message, read("answer").Data) {
+					t.Fatal("invalid challenge response")
+				}
+			}
+		}
+	}
+	in.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatal("reviewer did not exit cleanly")
+	}
+}
+
+func runPairedResponder(t *testing.T) {
+	receive := json.NewDecoder(io.LimitReader(os.Stdin, 8<<20))
+	var in restartInput
+	if receive.Decode(&in) != nil {
+		t.Fatal("missing fixture input")
+	}
+	ctx := t.Context()
+	open := func(url, role string) *sql.DB {
+		cfg, err := pgx.ParseConfig(url)
+		if err != nil || cfg.User != role {
+			t.Fatal("reviewer login")
+		}
+		cfg.Database = in.Database
+		cfg.RuntimeParams["search_path"] = in.Scope.Schema
+		db := stdlib.OpenDB(*cfg)
+		db.SetMaxOpenConns(1)
+		t.Cleanup(func() {
+			if db.Close() != nil {
+				t.Error("closing reviewer pool")
+			}
+		})
+		var ok bool
+		if err := db.QueryRowContext(ctx, `SELECT current_user=$1 AND current_database()=$2 AND current_schema()=$3 AND NOT rolsuper FROM pg_roles WHERE rolname=current_user`, role, in.Database, in.Scope.Schema).Scan(&ok); err != nil || !ok {
+			t.Fatal("wrong reviewer pool")
+		}
+		return db
+	}
+	owner, reader := open(in.OwnerURL, in.Owner), open(in.ReaderURL, in.Reader)
+	send := json.NewEncoder(os.Stdout)
+	call := func(m restartFrame) restartFrame {
+		var reply restartFrame
+		if owner.Stats().InUse != 0 || reader.Stats().InUse != 0 || send.Encode(m) != nil || receive.Decode(&reply) != nil {
+			t.Fatal("fixture exchange")
+		}
+		return reply
+	}
+	authority := teardownAssignmentAuthority{Retained: in.Pins.Tip, Witness: in.Witness[:],
+		Fetch: func(_ context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+			reply := call(restartFrame{Kind: "witness", Node: node, Nonce: nonce})
+			return reply.Tip, reply.Data, nil
+		}}
+	source := func(context.Context) (teardownReviewScope, error) { return in.Scope, nil }
+	issuer, restricted := NewStore(owner), NewStore(reader)
+	state, err := issuer.recoverPairedRevalidation(ctx, restricted, authority, source, in.Pins, in.Witness, in.Expected, in.Inventory, in.Approvals)
+	if errors.Is(err, ErrConflict) && state == nil {
+		if send.Encode(restartFrame{Kind: "refused"}) != nil {
+			t.Fatal("sending refusal")
+		}
+		return
+	}
+	if err != nil || state == nil {
+		t.Fatal("reconstructing reviewer")
+	}
+	sign := func(_ context.Context, raw []byte) ([]byte, error) {
+		return call(restartFrame{Kind: "sign", Data: raw}).Data, nil
+	}
+	custody := func(context.Context) ([32]byte, error) {
+		pin := call(restartFrame{Kind: "custody"}).Data
+		if len(pin) != 32 {
+			t.Fatal("missing commitment")
+		}
+		return [32]byte(pin), nil
+	}
+	got, sig, err := state.answerPlan(ctx, issuer, restricted, authority, source, in.ResponseKey, sign, in.Challenge, in.Plan, custody)
+	if errors.Is(err, ErrConflict) && got == (teardownproof.PairedRevalidation{}) && len(sig) == 0 {
+		if send.Encode(restartFrame{Kind: "plan refused"}) != nil {
+			t.Fatal("sending plan refusal")
+		}
+		return
+	}
+	if err != nil || got != in.Expected || send.Encode(restartFrame{Kind: "answer", Data: sig}) != nil {
+		t.Fatal("response failed")
+	}
+}

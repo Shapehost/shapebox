@@ -170,14 +170,23 @@ func (a customerProofAuthority) pending(ctx context.Context, tx *sql.Tx) (pendin
 
 // The observation must come from an independent authoritative resolver
 // before opening the transaction. A receipt does not enable traffic.
-func (s *Store) verifyCustomerProof(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, assignment customerPreviewAssignment, answer previeworigin.TXTObservation) ([32]byte, error) {
+func (s *Store) verifyReviewedCustomerProof(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview, answer previeworigin.TXTObservation) ([32]byte, error) {
 	var zero [32]byte
+	if !review.current() {
+		return zero, ErrConflict
+	}
+	// Bound the whole verification transaction, including time queued
+	// for the audit head. The database commit window may close earlier.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	set := review.set
+	b := set.binding
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return zero, err
 	}
 	defer tx.Rollback()
-	a, err := lockCustomerProof(ctx, tx, p, installation, dashboard, shared, project, b, assignment)
+	a, err := lockCustomerProof(ctx, tx, p, set.installation, dashboard, shared, set.project, b, set.assignment)
 	if err != nil {
 		return zero, err
 	}
@@ -201,6 +210,12 @@ func (s *Store) verifyCustomerProof(ctx context.Context, p auth.Principal, insta
 	if err != nil {
 		return zero, err
 	}
+	// The review may have changed while waiting for database locks.
+	// Serialize only the final audit and commit with local replacement.
+	if set.origin != a.scope.Origin || !review.acquire() {
+		return zero, ErrConflict
+	}
+	defer review.release()
 	if err = audit.RecordAndCommit(ctx, tx, a.event(p, "preview.customer.verify", expires)); err != nil {
 		return zero, err
 	}

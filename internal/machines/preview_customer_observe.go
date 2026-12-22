@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"net/netip"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/auth"
@@ -22,29 +24,75 @@ type customerAuthoritySet struct {
 	servers      []netip.Addr
 }
 
-func (s *Store) checkCustomerDNS(ctx context.Context, p auth.Principal, dashboard, shared string, set customerAuthoritySet) ([32]byte, error) {
-	return s.observeCustomerProof(ctx, p, set.installation, dashboard, shared, set.project, set.binding, set.assignment, func(ctx context.Context, origin string) (string, error) {
-		if set.origin != origin {
-			return "", ErrConflict
-		}
-		return previeworigin.ReadCustomerTXT(ctx, origin, set.servers)
-	})
+// One source belongs to one operator-managed binding. Always replace the
+// publication, even when reloading identical values. A reader retaining the
+// old pointer cannot mistake a withdrawal and reinstall for continuity.
+type customerReviewSource struct {
+	mu     sync.RWMutex
+	active *customerAuthoritySet
+}
+
+type customerDNSReview struct {
+	source *customerReviewSource
+	set    *customerAuthoritySet
+}
+
+func (r *customerReviewSource) publish(set customerAuthoritySet) customerDNSReview {
+	set.servers = slices.Clone(set.servers)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.active = &set
+	return customerDNSReview{r, &set}
+}
+
+func (r *customerReviewSource) withdraw() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.active = nil
+}
+
+// Fail closed rather than queue behind an operator update. A successful
+// caller must release the read lock, including on commit failure.
+func (r customerDNSReview) acquire() bool {
+	if r.source == nil || r.set == nil || !r.source.mu.TryRLock() {
+		return false
+	}
+	if r.source.active != r.set {
+		r.release()
+		return false
+	}
+	return true
+}
+
+func (r customerDNSReview) release() { r.source.mu.RUnlock() }
+
+func (r customerDNSReview) current() bool {
+	if !r.acquire() {
+		return false
+	}
+	r.release()
+	return true
+}
+
+func (s *Store) checkCustomerDNS(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview) ([32]byte, error) {
+	return s.observeReviewedCustomerProof(ctx, p, dashboard, shared, review, previeworigin.ReadCustomerTXT)
 }
 
 // Verify authority on both sides of the network wait. The read callback
-// receives only the stored canonical origin. Neither the session row nor
+// receives the stored canonical origin and a copy of the reviewed addresses. Neither the session row nor
 // the project's advisory lock should be held while the resolver is busy.
-func (s *Store) observeCustomerProof(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, assignment customerPreviewAssignment, read func(context.Context, string) (string, error)) ([32]byte, error) {
+func (s *Store) observeReviewedCustomerProof(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview, read func(context.Context, string, []netip.Addr) (string, error)) ([32]byte, error) {
 	var zero [32]byte
-	if read == nil {
+	if read == nil || !review.current() {
 		return zero, ErrInvalid
 	}
+	set := review.set
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return zero, err
 	}
 	defer tx.Rollback()
-	a, err := lockCustomerProof(ctx, tx, p, installation, dashboard, shared, project, b, assignment)
+	a, err := lockCustomerProof(ctx, tx, p, set.installation, dashboard, shared, set.project, set.binding, set.assignment)
 	if err != nil {
 		return zero, err
 	}
@@ -76,8 +124,11 @@ func (s *Store) observeCustomerProof(ctx context.Context, p auth.Principal, inst
 	}
 	lookup, cancel := context.WithDeadline(ctx, start.Add(remaining))
 	defer cancel()
-	value, err := read(lookup, a.scope.Origin)
-	if err != nil || lookup.Err() != nil {
+	if set.origin != a.scope.Origin || !review.current() {
+		return zero, ErrConflict
+	}
+	value, err := read(lookup, a.scope.Origin, slices.Clone(set.servers))
+	if err != nil || lookup.Err() != nil || !review.current() {
 		return zero, ErrConflict
 	}
 
@@ -95,5 +146,5 @@ func (s *Store) observeCustomerProof(ctx context.Context, p auth.Principal, inst
 		return zero, ErrInvalid
 	}
 	answer := previeworigin.TXTObservation{Name: name, Values: []string{value}, Authoritative: true, ObservedAt: observed.Unix()}
-	return s.verifyCustomerProof(ctx, p, installation, dashboard, shared, project, b, assignment, answer)
+	return s.verifyReviewedCustomerProof(ctx, p, dashboard, shared, review, answer)
 }

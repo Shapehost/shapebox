@@ -25,13 +25,13 @@ import (
 // CustomerTLSFixture publishes a single synthetic binding. Each call checks a
 // new handshake and an HTTP request on the first successful connection
 // against the same snapshot and the caller's current decision.
-func CustomerTLSFixture(t *testing.T, project, origin string, generation int64, current func(string, string, int64) bool) func(want bool) {
+func CustomerTLSFixture(t *testing.T, project, origin string, generation int64, current func(context.Context, string, string, int64) bool) func(want bool) {
 	return customerTLSFixture(t, project, origin, generation, current, nil)
 }
 
 // CustomerIdleFixture starts a separate dedicated connection. Call the
 // returned assertion after withdrawing the binding in the database.
-func CustomerIdleFixture(t *testing.T, project, origin string, generation int64, current func(string, string, int64) bool) func() {
+func CustomerIdleFixture(t *testing.T, project, origin string, generation int64, current func(context.Context, string, string, int64) bool) func() {
 	t.Helper()
 	var verify func()
 	customerTLSFixture(t, project, origin, generation, current, func(server *customerConnection, client *tls.Conn, route customerRoute) {
@@ -40,7 +40,7 @@ func CustomerIdleFixture(t *testing.T, project, origin string, generation int64,
 	return verify
 }
 
-func customerTLSFixture(t *testing.T, project, origin string, generation int64, current func(string, string, int64) bool, idle func(*customerConnection, *tls.Conn, customerRoute)) func(want bool) {
+func customerTLSFixture(t *testing.T, project, origin string, generation int64, current func(context.Context, string, string, int64) bool, idle func(*customerConnection, *tls.Conn, customerRoute)) func(want bool) {
 	t.Helper()
 	const base = "https://apps.example.org"
 	sites, err := reviewCustomerSites("https://example.com", []customerBase{{project, origin}},
@@ -100,7 +100,7 @@ func customerTLSFixture(t *testing.T, project, origin string, generation int64, 
 		keyPEM:     pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}),
 	}}
 	listener := &customerTLS{now: func() time.Time { return now }, current: current}
-	if err := listener.publish(1, sites, [][]byte{dashboard}, pairs, roots, now, now.Add(5*time.Minute)); err != nil {
+	if err := listener.publish(t.Context(), 1, sites, [][]byte{dashboard}, pairs, roots, now, now.Add(5*time.Minute)); err != nil {
 		t.Fatal("publish fixture", err)
 	}
 	machine := strings.Repeat("b", 32)
@@ -135,9 +135,11 @@ func customerTLSFixture(t *testing.T, project, origin string, generation int64, 
 			t.Fatal(err)
 		}
 		done := make(chan error, 1)
-		go func() { done <- server.conn.Handshake() }()
+		handshake, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		go func() { done <- server.conn.HandshakeContext(handshake) }()
 		client := tls.Client(cc, clientConfig)
-		clientErr := client.Handshake()
+		clientErr := client.HandshakeContext(handshake)
 		var serverErr error
 		select {
 		case serverErr = <-done:
@@ -192,7 +194,9 @@ func customerTLSFixture(t *testing.T, project, origin string, generation int64, 
 				if got.Host != host || got.Proto != "HTTP/1.1" || got.Close {
 					t.Fatal("unexpected preview request")
 				}
-				err = server.checkRoute(project, machine, "app", generation, got.Host)
+				requestCtx, stop := context.WithDeadline(t.Context(), deadline)
+				defer stop()
+				err = server.checkRoute(requestCtx, project, machine, "app", generation, got.Host)
 				if (err == nil) != allow {
 					t.Fatalf("existing connection: want allowed=%v, got %v", allow, err)
 				}
@@ -205,14 +209,14 @@ func customerTLSFixture(t *testing.T, project, origin string, generation int64, 
 func monitorFixture(t *testing.T, server *customerConnection, client *tls.Conn, route customerRoute) func() {
 	t.Helper()
 	// No further handshakes or requests share this fixture's listener.
-	attachment, cancel := context.WithCancel(context.Background())
+	attachment, cancel := context.WithCancel(t.Context())
 	check := server.listener.current
 	accepted, denied := make(chan struct{}, 1), make(chan struct{}, 1)
-	server.listener.current = func(p, o string, g int64) bool {
-		ok := check(p, o, g)
+	server.listener.current = func(ctx context.Context, p, o string, g int64) bool {
+		ok := check(ctx, p, o, g)
 		// A late database result after timer cancellation is not evidence
 		// of a live connection observing the proof decision.
-		if attachment.Err() != nil {
+		if ctx.Err() != nil || attachment.Err() != nil {
 			return false
 		}
 		ch := denied
@@ -225,7 +229,7 @@ func monitorFixture(t *testing.T, server *customerConnection, client *tls.Conn, 
 		}
 		return ok
 	}
-	parent, stop := context.WithCancel(context.Background())
+	parent, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

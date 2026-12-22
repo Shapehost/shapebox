@@ -192,6 +192,17 @@ connection stays open across signing. A changed scope, expired approval,
 missing witness, demoted administrator or restored reservation stops
 the response. These reads append no new export event.
 
+A replacement issuer can reconstruct this private responder only from
+the original signed paired inventory, both signed approvals, the retained
+observation and independently trusted pins for that installation and
+witness. It verifies those bytes and checks the exact successor and
+current history through both stores before returning any state. Recovery
+does not extend the validity interval, sign a new export or grant apply
+permission. A later plan challenge still requires the separate custody
+and freshness checks. The integration fixture uses fresh store instances
+over existing database pools and caller-retained inputs. Durable custody
+across a process restart remains open.
+
 The [node](../../internal/nodeteardown/inventory_paired_revalidation.go)
 chooses a fresh nonce under the installation lock before each walk.
 The signer must be distinct from the inventory key and installed active
@@ -201,3 +212,25 @@ and verification key independently. The [joint fixture](../reports/joint-invento
 uses one test parent for these roles. It proves neither independent
 custody nor authority after the final check. No live route or apply
 permission follows from this experiment.
+
+## Paired reviewer process restart
+
+The [PostgreSQL process test](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+starts a new responder for each challenge. Each responder opens its own
+issuer and restricted reader pools and verifies the database, schema and
+non-superuser roles. It recovers the original paired review, then requests
+the retained plan commitment and fresh witness observations on both sides
+of signing. The parent signs only the expected message for the new nonce.
+Each responder closes its pools and exits before the next one starts.
+
+Two successive responders return valid answers. A changed workspace graph
+stops before signing. Changing the retained commitment after signing
+withholds both the observation and signature. Demoting either administrator
+separately prevents recovery. Restoring that administrator permits a new
+challenge. There is still just one export event.
+
+The parent retains the original export, approvals, trusted pins, commitment
+and signing keys throughout. The plan, request and workspace graph digests
+are synthetic. This test needs a disposable PostgreSQL URL and skips
+keyword connection strings. It does not cover loss of the parent, durable
+independent custody, a live DATA lock or permission to apply a plan.

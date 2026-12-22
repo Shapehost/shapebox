@@ -5,6 +5,7 @@ package machines
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +108,117 @@ func TestObserveCustomerProof(t *testing.T) {
 	})
 	refuse(admin, first, nil)
 	value := issue(current)
+
+	// Keep the database generation and challenge fixed. A change to the
+	// operator's review alone must invalidate an in-flight observation.
+	for _, change := range []string{"stale", "replace", "withdraw", "reinstall"} {
+		t.Run("review_"+change, func(t *testing.T) {
+			server := netip.MustParseAddr("1.1.1.1")
+			other := netip.MustParseAddr("8.8.8.8")
+			set := customerAuthoritySet{
+				installation: installation, project: project, binding: current,
+				assignment: assignments[current], origin: origin, servers: []netip.Addr{server},
+			}
+			var source customerReviewSource
+			review := source.publish(set)
+			set.servers[0] = other
+			if change == "stale" {
+				source.publish(set)
+			}
+			// A failed read must not let the reader edit the addresses
+			// seen by a second lookup under the same published review.
+			for attempt := 1; attempt <= 2; attempt++ {
+				calls := 0
+				got, err := s.observeReviewedCustomerProof(request(admin), admin, dashboard, shared, review, func(c context.Context, base string, servers []netip.Addr) (string, error) {
+					calls++
+					if change == "stale" || calls != 1 || c.Err() != nil || base != origin || len(servers) != 1 || servers[0] != server {
+						t.Fatal("unexpected lookup or changed authority set")
+					}
+					servers[0] = other
+					if attempt == 1 {
+						return "", errors.New("incomplete lookup")
+					}
+					switch change {
+					case "replace":
+						source.publish(set)
+					case "withdraw":
+						source.withdraw()
+					case "reinstall":
+						source.withdraw()
+						set.servers[0] = server
+						source.publish(set)
+					}
+					return value, nil
+				})
+				if err == nil || got != ([32]byte{}) || (change != "stale" && calls != 1) {
+					t.Fatalf("unexpected observation result on attempt %d, calls=%d, error=%v", attempt, calls, err)
+				}
+			}
+			var clean bool
+			if err := db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT FROM preview_customer_proofs)
+ AND NOT EXISTS(SELECT FROM audit_events WHERE action='preview.customer.verify')`).Scan(&clean); err != nil || !clean {
+				t.Fatal("operator review refusal left a proof or audit event", err)
+			}
+		})
+	}
+
+	// SHARE allows both preflight reads, but stalls the proof INSERT.
+	// Withdraw after the answer was accepted, before the final audit.
+	t.Run("withdraw_at_insert", func(t *testing.T) {
+		wait, cancel := context.WithTimeout(request(admin), 5*time.Second)
+		defer cancel()
+		lock, err := db.BeginTx(wait, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Rollback()
+		if _, err := lock.ExecContext(wait, "LOCK TABLE preview_customer_proofs IN SHARE MODE"); err != nil {
+			t.Fatal(err)
+		}
+		var pid int
+		if err := lock.QueryRowContext(wait, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		var source customerReviewSource
+		review := source.publish(customerAuthoritySet{
+			installation: installation, project: project, binding: current,
+			assignment: assignments[current], origin: origin, servers: []netip.Addr{netip.MustParseAddr("192.0.2.1")},
+		})
+		done := make(chan error, 1)
+		go func() {
+			got, err := s.observeReviewedCustomerProof(wait, admin, dashboard, shared, review, func(context.Context, string, []netip.Addr) (string, error) {
+				return value, nil
+			})
+			if got != ([32]byte{}) {
+				err = errors.New("receipt escaped withdrawal")
+			}
+			done <- err
+		}()
+		for {
+			var blocked bool
+			if err := db.QueryRowContext(wait, "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))", pid).Scan(&blocked); err != nil {
+				t.Fatal(err)
+			}
+			if blocked {
+				break
+			}
+			select {
+			case early := <-done:
+				t.Fatal("proof insert did not wait", early)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		source.withdraw()
+		if err := lock.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, ErrConflict) {
+			t.Fatal("expected changed review refusal", err)
+		}
+		if len(auditEvents(t, ctx, db, "preview.customer.verify", current.BindingID)) != 0 {
+			t.Fatal("withdrawn review left a verification event")
+		}
+	})
 
 	for name, change := range map[string]func(*customerPreviewAssignment){
 		"origin":   func(a *customerPreviewAssignment) { a.Origin = "https://other.example.org:8443" },

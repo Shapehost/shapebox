@@ -15,7 +15,7 @@ import (
 // CustomerBatchFixture delivers a guest marker on a dedicated TLS connection.
 // Call the returned assertion after committing withdrawal of the binding.
 // Keep the attachment authorized independently to isolate proof refusal.
-func CustomerBatchFixture(t *testing.T, project, origin string, generation int64, current func(string, string, int64) bool) func() {
+func CustomerBatchFixture(t *testing.T, project, origin string, generation int64, current func(context.Context, string, string, int64) bool) func() {
 	t.Helper()
 	var verify func()
 	customerTLSFixture(t, project, origin, generation, current, func(server *customerConnection, client *tls.Conn, route customerRoute) {
@@ -30,11 +30,11 @@ func CustomerBatchFixture(t *testing.T, project, origin string, generation int64
 			}
 			guest := strings.NewReader(marker)
 			observed := false
-			server.listener.current = func(p, o string, g int64) bool {
-				ok := current(p, o, g)
+			server.listener.current = func(ctx context.Context, p, o string, g int64) bool {
+				ok := current(ctx, p, o, g)
 				// Neither the handshake nor a late check after cancellation
 				// proves that the queued bytes were checked before delivery.
-				if guest.Len() == 0 && attachment.Err() == nil && p == project && o == origin && g == generation && ok == allow {
+				if guest.Len() == 0 && ctx.Err() == nil && attachment.Err() == nil && p == project && o == origin && g == generation && ok == allow {
 					observed = true
 				}
 				return ok
@@ -78,7 +78,7 @@ func CustomerBatchFixture(t *testing.T, project, origin string, generation int64
 
 // CustomerRequestBatchFixture uses a second connection so closing a response
 // stream cannot mask delivery of a withdrawn request to the guest.
-func CustomerRequestBatchFixture(t *testing.T, project, origin string, generation int64, current func(string, string, int64) bool) func() {
+func CustomerRequestBatchFixture(t *testing.T, project, origin string, generation int64, current func(context.Context, string, string, int64) bool) func() {
 	t.Helper()
 	var verify func()
 	customerTLSFixture(t, project, origin, generation, current, func(server *customerConnection, client *tls.Conn, route customerRoute) {
@@ -93,9 +93,9 @@ func CustomerRequestBatchFixture(t *testing.T, project, origin string, generatio
 			}
 			var guest strings.Builder
 			observed := false
-			server.listener.current = func(p, o string, g int64) bool {
-				ok := current(p, o, g)
-				if guest.Len() == 0 && attachment.Err() == nil && p == project && o == origin && g == generation && ok == allow {
+			server.listener.current = func(ctx context.Context, p, o string, g int64) bool {
+				ok := current(ctx, p, o, g)
+				if guest.Len() == 0 && ctx.Err() == nil && attachment.Err() == nil && p == project && o == origin && g == generation && ok == allow {
 					observed = true
 				}
 				return ok
