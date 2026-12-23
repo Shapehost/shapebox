@@ -165,6 +165,16 @@ function renderRecovery(){el('recovery-list').replaceChildren();el('retry-recove
    }else{
     fields.push(['Cancellation status','Waiting for the node to release the export. Refresh recovery to check the remaining holds.']);
    }
+  }else if(pub.state==='canceled_dispatched'&&p.remote_reserved_mib>0&&p.retention!=='collected'){
+   let step;
+   if(p.retention==='tombstoned'||p.retention==='collecting'){
+    step='Deletion is pending. Refresh recovery after collection to verify the remote reservation reaches 0 MiB.';
+   }else if(!p.retention&&p.actions?.delete?.eligible===true){
+    step='The export stopped. To release the remaining remote reservation, choose Delete on this publication. Refresh recovery after collection to verify 0 MiB.';
+   }else{
+    step=p.actions?.delete?.reason||'The remote reservation remains. Ask an operator to check this publication.';
+   }
+   fields.push(['Next step',step]);
   }
   row('Publication '+pub.id,fields,p.actions,{restore:path+'/restore',cancel:path+'/cancel',delete:path+'/delete','delete-revoke':path+'/delete-revoke'});}
  for(const r of recoveryData.restores||[]){
@@ -185,7 +195,8 @@ function validRecoveryView(data,project){
 }
 async function refreshRecovery(){const id=projectID,g=projectEpoch,serial=++recoverySerial;if(!id)return;if(!canManage){clearRecovery();return;}el('recovery-area').hidden=false;try{const data=await api('/v1/projects/'+encodeURIComponent(id)+'/snapshot-recovery');if(!machineCurrent(g,id)||serial!==recoverySerial)return;
  if(!validRecoveryView(data,id))throw Error('The server returned an invalid project recovery view.');
- recoveryData=data;renderRecovery();if(!recoveryRequest)el('recovery-message').textContent='Observed '+dateText(data.observed_at)+'. Availability is advisory; admission rechecks authority, readiness and capacity.';}catch(error){if(!machineCurrent(g,id)||serial!==recoverySerial)return;recoveryData=null;renderRecovery();el('recovery-message').textContent='Recovery state unavailable: '+error.message;}}
+ recoveryData=data;renderRecovery();
+ el('recovery-message').textContent='Observed '+dateText(data.observed_at)+'. '+(recoveryRequest?'The previous request is still unconfirmed. Retry preserves this exact request and key.':'Availability is advisory; admission rechecks authority, readiness and capacity.');}catch(error){if(!machineCurrent(g,id)||serial!==recoverySerial)return;recoveryData=null;renderRecovery();el('recovery-message').textContent='Recovery state unavailable: '+error.message;}}
 function beginRecovery(action,path,eligibility){
  if(!canManage||recoveryBusy||recoveryRequest||!eligibility?.eligible)return;
  if(action==='delete'){
@@ -213,7 +224,9 @@ async function sendRecovery(){
   }
   recoveryRequest=null;
   const disclosure=/\/(snapshots|publications)\/[^/]+\/restore$/.test(request.path)?'Fork disclosure: '+forkDisclosureText(result?.fork_disclosure)+' ':'';
-  el('recovery-message').textContent=disclosure+'Request accepted; completion requires observed runtime or cleanup evidence. '+JSON.stringify(result);
+  el('recovery-message').textContent=request.action==='cancel'
+   ?'Request accepted. Check publication '+result.publication.id+' for cancellation status and remaining reservations.'
+   :disclosure+'Request accepted; completion requires observed runtime or cleanup evidence. '+JSON.stringify(result);
  }catch(error){
   if(!current())return;
   if(error.status&&error.status<500&&error.status!==408&&error.status!==429){

@@ -225,8 +225,8 @@ test('cold recovery tracks the requested operation and preserves the key on inco
 
 test('recovery shows only the current cancellation refusal and clears it after drain',async()=>{
  const a=app();await settle();
- const pub={id:'p',node_id:'node',cancel_operation_id:'cancel',state:'canceling'};
- const refusal={publication_id:'p',node_id:'node',cancel_operation_id:'cancel',reason:'node_journal_full',journal_records:1024,refusals:3,first_refused_at:'2026-12-01T10:00:00Z',last_refused_at:'2026-12-01T10:04:00Z',details:'private debug text'};
+ const pub={id:'1'.repeat(32),node_id:'node',cancel_operation_id:'2'.repeat(32),state:'canceling'};
+ const refusal={publication_id:pub.id,node_id:pub.node_id,cancel_operation_id:pub.cancel_operation_id,reason:'node_journal_full',journal_records:1024,refusals:3,first_refused_at:'2026-12-01T10:00:00Z',last_refused_at:'2026-12-01T10:04:00Z',details:'private debug text'};
  function render(refusal){
   const view={publications:[{publication:{...pub,cancellation_refusal:refusal},remote_reserved_mib:42}]};
   a.run("projectID='project';canManage=true;recoveryData="+JSON.stringify(view)+";renderRecovery()");
@@ -258,19 +258,81 @@ test('recovery shows only the current cancellation refusal and clears it after d
  assert.equal(field(released,'Current remote reservation'),'42 MiB');
 });
 
+test('cancel uses refreshed publication holds for cleanup guidance',async()=>{
+ const a=app();await settle();
+ const project='1'.repeat(32),id='2'.repeat(32);
+ const pub={id,project_id:project,snapshot_id:'3'.repeat(32),operation_id:'4'.repeat(32),state:'pending'};
+ const view=item=>({project_id:project,snapshots:[],restores:[],publications:[item]});
+ const pending=view({publication:pub,actions:{cancel:{eligible:true}},remote_reserved_mib:42,staging_reserved_mib:40,source_reference_held:true});
+ a.run("projectID='"+project+"';canManage=true;recoveryData="+JSON.stringify(pending)+";renderRecovery()");
+ const row=()=>a.get('recovery-list').children[0];
+ const accepted={...pub,state:'canceling',cancel_operation_id:'5'.repeat(32)};
+ const stopped={...accepted,state:'canceled_dispatched'};
+ const observed=(retention,remote,action)=>({status:200,ok:true,json:async()=>view({
+  publication:stopped,retention,remote_reserved_mib:remote,staging_reserved_mib:0,source_reference_held:false,actions:{delete:action}
+ })});
+ a.responses.push({status:202,ok:true,json:async()=>({publication:accepted})},observed('',42,{eligible:true}));
+ await row().children.find(c=>c.textContent==='Cancel').listeners.click();
+ assert.equal(a.calls.at(-2).options.method,'POST');
+ assert.equal(a.calls.at(-2).path,'/v1/projects/'+project+'/publications/'+id+'/cancel');
+ assert.equal(a.calls.at(-1).path,'/v1/projects/'+project+'/snapshot-recovery');
+ assert.match(a.get('recovery-message').textContent,/Request accepted/);
+ assert.doesNotMatch(a.get('recovery-message').textContent,/canceling/);
+ assert.equal(field(row(),'State'),'canceled_dispatched');
+ assert.equal(field(row(),'Current remote reservation'),'42 MiB');
+ assert.match(field(row(),'Next step'),/choose Delete on this publication/);
+ for(const [retention,remote,action,expected] of [
+  ['',42,{eligible:false,reason:'Reboot recovery fence'},/Reboot recovery fence/],
+  ['tombstoned',42,{eligible:false},/after collection/],
+  ['collecting',42,{eligible:false},/after collection/],
+  ['collected',0,{eligible:false},null],
+  ['',0,{eligible:false},null]
+ ]){
+  a.responses.push(observed(retention,remote,action));
+  await a.run('refreshRecovery()');
+  const step=field(row(),'Next step');
+  if(expected)assert.match(step,expected);
+  else assert.equal(step,undefined);
+ }
+});
+
+test('a successful manual refresh clears a read error but keeps the unconfirmed cancellation key',async()=>{
+ const a=app();await settle();
+ const project='1'.repeat(32),id='2'.repeat(32),path='/v1/projects/'+project+'/publications/'+id+'/cancel';
+ const unavailable={status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})};
+ const view={project_id:project,snapshots:[],restores:[],publications:[{publication:{id,project_id:project,state:'canceling'}}]};
+ a.responses.push(unavailable,unavailable,{status:200,ok:true,json:async()=>view},unavailable);
+ a.run("projectID='"+project+"';canManage=true");
+ await a.run("beginRecovery('cancel','"+path+"',{eligible:true})");
+ const first=a.calls.at(-1);
+ await a.run('refreshRecovery()');
+ assert.match(a.get('recovery-message').textContent,/Recovery state unavailable/);
+ await a.run('refreshRecovery()');
+ const notice=a.get('recovery-message').textContent;
+ assert.doesNotMatch(notice,/unavailable/);
+ assert.match(notice,/Retry preserves/);
+ assert.equal(a.get('recovery-list').children.length,1);
+ assert.equal(a.get('retry-recovery').hidden,false);
+ await a.get('retry-recovery').listeners.click();
+ assert.equal(a.calls.at(-1).path,path);
+ assert.equal(a.calls.at(-1).options.body,first.options.body);
+});
+
 test('recovery distinguishes counted failures, terminal import cleanup and publication retention',async()=>{
  const a=app();await settle();
- const view={snapshots:[],publications:[
-  {publication:{id:'a',state:'released'}},
-  {publication:{id:'b',state:'released'},retention:'collecting',remote_reserved_mib:17},
-  {publication:{id:'c',state:'released'},retention:'collected',remote_reserved_mib:0},
+ const view={project_id:'project',snapshots:[],publications:[
+  {publication:{id:'a'.repeat(32),project_id:'project',state:'released'}},
+  {publication:{id:'b'.repeat(32),project_id:'project',state:'released'},retention:'collecting',remote_reserved_mib:17},
+  {publication:{id:'c'.repeat(32),project_id:'project',state:'released'},retention:'collected',remote_reserved_mib:0},
  ],restores:[
-  {machine_id:'new',state:'pending'},
-  {machine_id:'retry',state:'pending',failure:{last_class:'timeout',terminal_failures:2,terminal:false,details:'private debug text'}},
-  {machine_id:'draining',state:'failed_releasing',staging_reserved_mib:32,reference_held:true,failure:{last_class:'store_missing',terminal_failures:5,terminal_class:'store_missing',terminal:true}},
-  {machine_id:'done',state:'failed',staging_reserved_mib:0,reference_held:false,failure:{last_class:'integrity_mismatch',terminal_failures:5,terminal_class:'integrity_mismatch',terminal:true}}
+  {machine_id:'1'.repeat(32),operation_id:'5'.repeat(32),publication_id:'a'.repeat(32),state:'pending'},
+  {machine_id:'2'.repeat(32),operation_id:'6'.repeat(32),publication_id:'a'.repeat(32),state:'pending',failure:{last_class:'timeout',terminal_failures:2,terminal:false,details:'private debug text'}},
+  {machine_id:'3'.repeat(32),operation_id:'7'.repeat(32),publication_id:'a'.repeat(32),state:'failed_releasing',staging_reserved_mib:40,reference_held:true,failure:{last_class:'store_missing',terminal_failures:5,terminal_class:'store_missing',terminal:true}},
+  {machine_id:'4'.repeat(32),operation_id:'8'.repeat(32),publication_id:'a'.repeat(32),state:'failed',staging_reserved_mib:0,reference_held:false,failure:{last_class:'integrity_mismatch',terminal_failures:5,terminal_class:'integrity_mismatch',terminal:true}}
  ]};
- a.run("projectID='project';canManage=true;recoveryData="+JSON.stringify(view)+";renderRecovery()");
+ a.run("projectID='project';canManage=true");
+ a.responses.push({status:200,ok:true,json:async()=>view});
+ await a.run('refreshRecovery()');
  const [retained,collecting,collected,fresh,retry,draining,done]=a.get('recovery-list').children;
  assert.deepEqual([retained,collecting,collected].map(r=>field(r,'Retention')),['Retained','collecting','collected']);
  assert.equal(field(collecting,'Current remote reservation'),'17 MiB');
@@ -280,7 +342,7 @@ test('recovery distinguishes counted failures, terminal import cleanup and publi
  assert.equal(field(retry,'Terminal failure'),undefined);
  assert.ok(retry.children[1].children.every(c=>!c.textContent.includes('private debug text')));
  assert.deepEqual([draining,done].map(r=>[field(r,'State'),field(r,'Terminal failure'),field(r,'Current staging reservation'),field(r,'Reference held')]),[
-  ['failed_releasing','store_missing','32 MiB','Yes'],['failed','integrity_mismatch','0 MiB','No']
+  ['failed_releasing','store_missing','40 MiB','Yes'],['failed','integrity_mismatch','0 MiB','No']
  ]);
 });
 

@@ -66,6 +66,16 @@ func printSnapshotRecovery(out io.Writer, raw json.RawMessage) error {
 			retention = "Retained"
 		}
 		fmt.Fprintf(out, "  Retention: %s\n", retention)
+		if state == "canceled_dispatched" && p.RemoteReservedMiB > 0 && p.Retention != "collected" {
+			switch deletion := p.Actions["delete"]; {
+			case p.Retention == "tombstoned" || p.Retention == "collecting":
+				fmt.Fprintln(out, "  Next step: Deletion is pending. Refresh recovery after collection to verify the remote reservation reaches 0 MiB.")
+			case p.Retention == "" && deletion.Eligible:
+				fmt.Fprintln(out, "  Next step: The export stopped. To release the remaining remote reservation, request deletion separately with shapebox user publication-delete. Refresh recovery after collection to verify 0 MiB.")
+			case deletion.Reason == "":
+				fmt.Fprintln(out, "  Next step: The remote reservation remains. Ask an operator to check this publication.")
+			}
+		}
 		actions(p.Actions)
 	}
 	for _, r := range v.Restores {

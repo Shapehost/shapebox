@@ -2,8 +2,16 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSnapshotRecoveryHumanCurrentCharges(t *testing.T) {
@@ -31,7 +39,7 @@ func TestSnapshotRecoveryHumanRetentionAndImportFailures(t *testing.T) {
 	],"restores":[
 		{"machine_id":"new","state":"pending"},
 		{"machine_id":"retry","state":"pending","failure":{"last_class":"timeout","terminal_failures":2,"terminal":false,"details":"private debug text"}},
-		{"machine_id":"draining","state":"failed_releasing","staging_reserved_mib":32,"reference_held":true,"failure":{"last_class":"store_missing","terminal_failures":5,"terminal_class":"store_missing","terminal":true}},
+		{"machine_id":"draining","state":"failed_releasing","staging_reserved_mib":40,"reference_held":true,"failure":{"last_class":"store_missing","terminal_failures":5,"terminal_class":"store_missing","terminal":true}},
 		{"machine_id":"done","state":"failed","failure":{"last_class":"integrity_mismatch","terminal_failures":5,"terminal_class":"integrity_mismatch","terminal":true}}
 	]}`)
 	var out bytes.Buffer
@@ -42,7 +50,7 @@ func TestSnapshotRecoveryHumanRetentionAndImportFailures(t *testing.T) {
 	for _, want := range []string{
 		"Retention: Retained", "Retention: collecting", "Retention: collected",
 		"Last import failure: timeout", "Failures counted toward automatic abort: 2",
-		"Import machine draining: failed_releasing", "Current staging: 32 MiB; reference held true", "Terminal failure: store_missing",
+		"Import machine draining: failed_releasing", "Current staging: 40 MiB; reference held true", "Terminal failure: store_missing",
 		"Import machine done: failed", "Current staging: 0 MiB; reference held false", "Terminal failure: integrity_mismatch",
 	} {
 		if !strings.Contains(s, want) {
@@ -154,6 +162,116 @@ func TestSnapshotRecoveryHumanCancellationRefusal(t *testing.T) {
 		mismatch := prefix + `"cancellation_refusal":` + strings.Replace(details, key, key+"other-", 1)
 		if err := printSnapshotRecovery(&out, []byte(mismatch)); err != nil || strings.Contains(out.String(), "Cancellation refused by node:") {
 			t.Fatalf("mismatched %s: %v, %s", field, err, out.String())
+		}
+	}
+}
+
+func TestSnapshotRecoveryHumanCanceledExport(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, retention string
+		remote                 int
+		eligible               bool
+		reason, want           string
+	}{
+		{"eligible", "canceled_dispatched", "", 256, true, "", "shapebox user publication-delete"},
+		{"fenced", "canceled_dispatched", "", 256, false, "Reboot recovery fence", "delete: unavailable — Reboot recovery fence"},
+		{"missing reason", "canceled_dispatched", "", 256, false, "", "Ask an operator to check this publication"},
+		{"waiting", "canceled_dispatched", "tombstoned", 256, false, "", "Deletion is pending"},
+		{"collecting", "canceled_dispatched", "collecting", 256, false, "", "Deletion is pending"},
+		{"collected", "canceled_dispatched", "collected", 256, false, "", ""},
+		{"released charge", "canceled_dispatched", "", 0, false, "", ""},
+		{"other state", "verified", "", 256, true, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := fmt.Sprintf(`{"publications":[{"publication":{"id":"pub","state":%q},"remote_reserved_mib":%d,"retention":%q,"actions":{"delete":{"eligible":%t,"reason":%q}}}]}`,
+				tc.state, tc.remote, tc.retention, tc.eligible, tc.reason)
+			var out bytes.Buffer
+			if err := printSnapshotRecovery(&out, []byte(raw)); err != nil {
+				t.Fatal(err)
+			}
+			s := out.String()
+			if !strings.Contains(s, tc.want) || (tc.want == "" && strings.Contains(s, "Next step:")) ||
+				strings.Contains(s, "shapebox user publication-delete") != (tc.name == "eligible") {
+				t.Fatal(s)
+			}
+		})
+	}
+}
+
+func TestSnapshotRecoveryCommandImportRelease(t *testing.T) {
+	machine, operation, publication := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
+	views := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/login":
+			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "cookie", Path: "/", HttpOnly: true})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "user"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects/project/snapshot-recovery":
+			select {
+			case view := <-views:
+				io.WriteString(w, view)
+			default:
+				t.Error("unexpected recovery read")
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	common := []string{"--origin", server.URL, "--dev-loopback", "--state-dir", dir}
+	login := append([]string{"login", "--email", "operator@example.test", "--password-stdin"}, common...)
+	if err = userCommandInput(login, strings.NewReader("password\n"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	args := append([]string{"snapshot-recovery", "--project", "project"}, common...)
+	for _, step := range []struct {
+		state   string
+		staging int
+		held    bool
+	}{{"failed_releasing", 40, true}, {"failed", 0, false}} {
+		view := fmt.Sprintf(`{"project_id":"project","snapshots":[],"publications":[],"restores":[
+			{"machine_id":%q,"operation_id":%q,"publication_id":%q,"state":%q,
+			"staging_reserved_mib":%d,"reference_held":%t,
+			"failure":{"last_class":"store_missing","terminal_failures":5,"terminal_class":"store_missing","terminal":true}}]}`,
+			machine, operation, publication, step.state, step.staging, step.held)
+		run := func(args []string) string {
+			t.Helper()
+			views <- view
+			var out bytes.Buffer
+			if err := userCommandInput(args, strings.NewReader(""), &out); err != nil {
+				t.Fatal(err)
+			}
+			if len(views) != 0 {
+				t.Fatal("command did not refresh recovery")
+			}
+			return out.String()
+		}
+		human := run(args)
+		for _, want := range []string{
+			fmt.Sprintf("Import machine %s: %s; publication %s; operation %s", machine, step.state, publication, operation),
+			fmt.Sprintf("Current staging: %d MiB; reference held %t", step.staging, step.held),
+			"Last import failure: store_missing", "Failures counted toward automatic abort: 5", "Terminal failure: store_missing",
+		} {
+			if !strings.Contains(human, want) {
+				t.Errorf("missing %q in %s", want, human)
+			}
+		}
+		var expected bytes.Buffer
+		if err := printUserResult(&expected, []byte(view)); err != nil {
+			t.Fatal(err)
+		}
+		if raw := run(append(args, "--json")); raw != expected.String() {
+			t.Errorf("unexpected JSON output %q", raw)
 		}
 	}
 }

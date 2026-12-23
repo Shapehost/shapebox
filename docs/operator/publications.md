@@ -590,6 +590,23 @@ reservation can fall to zero while the publication retains its remote
 reservation. Check both rows before deleting anything. After deleting a
 publication, follow its collection status until release is verified.
 
+A canceled export can still have a remote reservation. For
+`canceled_dispatched`, check the publication's **Next step** and available
+actions. If you intend to remove the remaining objects and deletion is
+available, choose **Delete** on the publication or use
+`shapebox user publication-delete`. If deletion is blocked, review the
+reason before proceeding. For `tombstoned` or `collecting`, wait for
+collection and refresh recovery to confirm the reservation reaches
+0 MiB. A successful refresh after a lost reply does not confirm the
+original request. In the dashboard, choose **Retry same recovery request** to resend the
+same request and key.
+
+Recovery checks the export's root and data disk sizes and digests against
+the captured manifest before offering restore. A verification mismatch
+keeps restore unavailable even when the publication and its receipt agree.
+Preserve existing reservations and ask the operator to compare the
+original capture and export records before retrying.
+
 ## Beta retention policy
 
 [The owner chose explicit deletion](../decisions-brief.md#storage-and-retention).
