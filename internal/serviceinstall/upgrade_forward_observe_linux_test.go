@@ -35,6 +35,10 @@ func TestUpgradeForwardObservations(t *testing.T) {
 		{"absent node", complete, true},
 		{"active node", "", false},
 		{"node pid", "", false},
+		{"node control mismatch", "", false},
+		{"node transition at intent", prepared, false},
+		{"helper transition during inventory", cleaned, false},
+		{"node transition during probe", complete, false},
 		{"unit limit", "", false},
 		{"changed boot", "", false},
 		{"helper restarted", "", false},
@@ -136,14 +140,16 @@ func TestUpgradeForwardObservations(t *testing.T) {
 				state = "enabled"
 			}
 			units := stoppedUpgradeUnits{
-				node:   ServiceState{LoadState: "loaded", ActiveState: "inactive", SubState: "dead", FragmentPath: unitPath(nodeUnitName), UnitFileState: state},
-				helper: ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "running", FragmentPath: unitPath(helperUnitName), UnitFileState: state, MainPID: proc.pid},
+				node:   upgradeUnitObservation{ServiceState: ServiceState{LoadState: "loaded", ActiveState: "inactive", SubState: "dead", FragmentPath: unitPath(nodeUnitName), UnitFileState: state}, control: control, changed: 101},
+				helper: upgradeUnitObservation{ServiceState: ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "running", FragmentPath: unitPath(helperUnitName), UnitFileState: state, MainPID: proc.pid}, control: helperMemoryCgroup, changed: 102},
 				bootID: g.BootID, process: proc, meminfo: "MemTotal: 8388608 kB\n",
 				nodeMemory: "MainPID=0\nControlGroup=" + control + "\nMemoryMax=268435456\nMemorySwapMax=0\n",
 			}
 			switch tc.name {
 			case "active node":
 				units.node.ActiveState = "active"
+			case "node control mismatch":
+				units.node.control = ""
 			case "node pid":
 				units.node.MainPID = 9000
 			case "unit limit":
@@ -205,6 +211,8 @@ func TestUpgradeForwardObservations(t *testing.T) {
 					return os.ErrPermission
 				case "replace during inventory":
 					replace()
+				case "helper transition during inventory":
+					units.helper.changed++
 				case "node active during inventory":
 					units.node.ActiveState = "active"
 				case "thaw during inventory":
@@ -221,6 +229,8 @@ func TestUpgradeForwardObservations(t *testing.T) {
 				switch tc.name {
 				case "replace during probe":
 					replace()
+				case "node transition during probe":
+					units.node.changed++
 				case "restart during probe":
 					units.process.start++
 				case "probe boot":
@@ -279,6 +289,8 @@ func TestUpgradeForwardObservations(t *testing.T) {
 				switch tc.name {
 				case "replace at intent":
 					replace()
+				case "node transition at intent":
+					units.node.changed++
 				case "restart at intent":
 					units.process.start++
 				case "limit at intent":
