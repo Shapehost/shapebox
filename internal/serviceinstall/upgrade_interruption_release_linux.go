@@ -24,9 +24,28 @@ func (w upgradeIssuerWitness) reviewInterruptedReleasesLocked(ctx context.Contex
 	return result, releases.present, nil
 }
 
+// This diagnostic requires independent pins for the intent-time helper
+// and the installed roots. Keep DATA locked for the whole call. A match
+// never grants permission to start, stop or replace a service.
+func (w upgradeIssuerWitness) reviewStoppedInterruptionLocked(ctx context.Context, data, opt, cgroups *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, original upgradeHelperProcess) error {
+	if opt == nil || opt.Name() != "/opt" || !original.pinned() || !stoppedUpgradeRoot(cgroups) {
+		return ErrRecoveryRequired
+	}
+	releases := &interruptedReleases{opt: opt, intentAgent: original.executable, stopped: func(ctx context.Context, history upgradeReplayHistory, tail upgradeInterruptedTail) error {
+		return reviewStoppedUpgradeLocked(ctx, cgroups, history, tail, original)
+	}}
+	_, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, releases, false)
+	if err != nil || !releases.present || !stoppedUpgradeRoot(cgroups) || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
 type interruptedReleases struct {
-	opt     *os.File
-	present bool
+	intentAgent upgradeJournalStamp
+	stopped     func(context.Context, upgradeReplayHistory, upgradeInterruptedTail) error
+	opt         *os.File
+	present     bool
 }
 
 type interruptedReleaseStamps struct {

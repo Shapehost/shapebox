@@ -5426,6 +5426,21 @@ still needs verification. The signer also needs the independently
 retained review digest and continuous access to the pinned custody
 files through the final witness reply and signature.
 
+At `712179ef6` eight focused PostgreSQL 16.16 tests passed under
+the race detector, including issuer restart and custody replacement
+during the final witness observation. The fixture still needs to
+check the original review digest and reject changes before signing.
+Installed apply remains unverified.
+
+A new workspace regression test at that revision accepted a probe
+after the profile's parent directory became group-writable. The file
+itself was unchanged. At `addff7dd3` the reviewer checked each
+protected path again and returned no observation in that case.
+Two CLI tests and eleven service installation tests passed three
+shuffled runs on Linux ARM64 without skips. The node account test
+used a freshly built CLI with the fixture helper. This leaves an
+installed service interruption and recovery drill outstanding.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
@@ -5621,6 +5636,29 @@ At `7190b9e4e` the [helper observation](../../design/upgrade-interruption-review
 passed under UID 61002. The stopped-node comparison exercised 24 probe
 refusals across two stages. Twelve Linux executions and both vet checks
 passed. S08 remains blocked on installed ownership and recovery evidence.
+
+## Node probe launcher on 17 December
+
+At `8a751432a` the [compiled CLI](../../design/upgrade-interruption-review.md#launching-the-node-probe-on-17-december-2026)
+queried a disposable helper as the node account. Eighteen Linux test
+executions passed. S08 still needs an installed caller, exclusive service
+ownership and interruption and rollback evidence.
+
+## Stopped upgrade review under lock on 17 December
+
+At `ecd7ad052` [26 cases](../../design/upgrade-interruption-review.md#stopped-observation-under-the-data-lock-on-17-december-2026)
+checked eligibility and evidence continuity across a test observer.
+All passed three times. S08 remains blocked on installed service ownership,
+interruption and rollback verification.
+
+## Workspace and custody continuity on 17 December
+
+- S08 at `cd1a3e57b` checked [workspace drain](../../design/upgrade-interruption-review.md#workspace-drain-around-the-node-probe-on-17-december-2026)
+  before and after the probe. Fourteen cases passed three times.
+  Exclusive ownership and installed recovery remain open.
+- INS-46 at `d27f9b645` checked [custody across the final witness reply](../../design/teardown-freshness.md#custody-through-the-final-witness-reply-on-17-december-2026).
+  All 21 race-enabled executions passed. Independent custody and installed
+  revalidation under the DATA lock remain open.
 
 ### Installation history review on 17 December 2026
 

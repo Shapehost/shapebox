@@ -11,8 +11,8 @@ import (
 
 // reviewStoppedUpgradeLocked samples the host in its original PID and mount
 // namespaces. The caller holds DATA and supplies the independent intent pin.
-// The caller supplies the node-UID probe. This never authorizes a restart.
-func reviewStoppedUpgradeLocked(ctx context.Context, root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess, probe upgradeNodeProbe) error {
+// The CLI probes as the node account. This never authorizes a restart.
+func reviewStoppedUpgradeLocked(ctx context.Context, root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess) error {
 	var plan upgradeJournalPlan
 	if !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) {
 		return ErrRecoveryRequired
@@ -24,7 +24,7 @@ func reviewStoppedUpgradeLocked(ctx context.Context, root *os.File, prior upgrad
 	observe := func(ctx context.Context) (stoppedUpgradeUnits, error) {
 		return observeStoppedUpgrade(ctx, digest, tail.Proof.Installed.Forwarding != nil)
 	}
-	return (upgradeResourceReview{probe: probe, original: original, observe: observe, clock: time.Now}).review(ctx, root, prior, tail)
+	return (upgradeResourceReview{probe: installedWorkspaceProbe(tail.Proof.Installed), original: original, observe: observe, clock: time.Now}).review(ctx, root, prior, tail)
 }
 
 func observeStoppedUpgrade(ctx context.Context, digest string, forwarding bool) (stoppedUpgradeUnits, error) {

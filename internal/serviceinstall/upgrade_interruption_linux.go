@@ -176,6 +176,35 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 			return refuse()
 		}
 	}
+	if releases != nil && releases.stopped != nil {
+		// Only the two authenticated prefixes with a stopped node and a
+		// running helper are eligible. A nearby stage is ambiguous.
+		_, closed := records["admission_closed.json"]
+		_, started := records["helper_started.json"]
+		admission := result == upgradeInspectAdmission && closed && len(records) == 4
+		restart := result == upgradeInspectBackups && started && len(records) == 9
+		// Even after the target starts, the prior agent must still be the
+		// original file observed at intent, including its inode and ctime.
+		if rollingBack || observe != nil || !initial.targetPresent || (!admission && !restart) ||
+			releases.intentAgent != initial.installed[1] {
+			return refuse()
+		}
+		// Both witness reads and the release hashes can take time. Do not
+		// probe a process for an already displaced journal.
+		current, err := scanInterruptedJournal(data)
+		if err != nil || !reflect.DeepEqual(before, current) {
+			return refuse()
+		}
+		if stamp, err := lockedUpgradeDataStamp(data); err != nil || stamp != root || upgradeReviewExpired(ctx) {
+			return refuse()
+		}
+		if releases.stopped(ctx, settled, tail) != nil || upgradeReviewExpired(ctx) {
+			return refuse()
+		}
+		if stamp, err := lockedUpgradeDataStamp(data); err != nil || stamp != root {
+			return refuse()
+		}
+	}
 	var forms map[string]bool
 	if observe != nil {
 		if upgradeReviewExpired(ctx) {
