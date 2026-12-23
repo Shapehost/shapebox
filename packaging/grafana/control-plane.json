@@ -2243,7 +2243,7 @@
           "legendFormat": "customer listener failed {{instance}}"
         }
       ],
-      "description": "Shared previews report reload failures and file load times. Customer previews report the reviewed cutoff and a failure flag. A value of 1 means the listener stopped unexpectedly. Normal expiry leaves the flag at 0.",
+      "description": "Shared previews report reload failures and file load times. Customer previews report the reviewed cutoff and a failure flag. A value of 1 means the listener stopped unexpectedly. Expiry and retirement after repeated approval failures both leave the flag at 0. If served certificate expiry is NaN before cutoff, check the control-plane log for early retirement.",
       "options": {
         "showHeader": true
       }

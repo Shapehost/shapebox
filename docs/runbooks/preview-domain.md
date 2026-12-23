@@ -18,6 +18,13 @@ on Unix, omit both shared inputs and supply `--customer-preview-review`
 and `--customer-preview-sha256` together. For dashboard-only operation,
 omit all three flags and the block.
 
+Customer admission requires live approval even when the previous check
+succeeded. A brief outage can refuse a handshake. The independent
+background check resets its failure count on success. Three consecutive
+misses close the publication and its connections while the dashboard
+continues serving. Follow the [early retirement checks](alerts.md#shapeboxpreviewcertificateexpiring)
+before restarting. Never fall back to shared mode to bypass a refusal.
+
 ## Check two proposed origins offline
 
 Run this before buying a domain or changing DNS. Supply the two HTTPS
