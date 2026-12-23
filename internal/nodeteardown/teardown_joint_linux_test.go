@@ -784,11 +784,6 @@ func jointComparator(t *testing.T, history jointHistory) {
 					client: *supplied.Qualified, acceptance: acceptance,
 					dir: dir, oldPin: recordPin, oldPlan: retained.binding,
 					locked: locked, send: send, receive: receive,
-					observe: func(p *planner, host Host) inventoryObservation {
-						observed := local
-						observed.Owners = jointPairedTerminals(t, p, host, root, q, graph, authority.Qualification, input.Receipt, capture)
-						return observed
-					},
 				}
 				next.compare(t, ctx)
 				if locks != 1 || builds != 12 || drains != 20 {
