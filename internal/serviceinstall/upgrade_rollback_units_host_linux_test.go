@@ -26,7 +26,7 @@ func TestRollbackHostUnits(t *testing.T) {
 			want := ServiceState{LoadState: "loaded", ActiveState: tc.active, SubState: tc.sub, FragmentPath: "/usr/lib/systemd/system/" + tc.name, UnitFileState: tc.state}
 			var prior uint64
 			for pass := range 2 {
-				raw, err := showRollbackUnit(t.Context(), tc.name)
+				raw, err := showUpgradeUnit(t.Context(), tc.name)
 				if err != nil {
 					t.Fatal(err)
 				}
