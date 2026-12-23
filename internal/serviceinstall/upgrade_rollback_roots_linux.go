@@ -42,3 +42,40 @@ func rollbackRootMatches(dir *os.File, expected string) bool {
 		rootPath(expected, true) == nil && unix.Lstat(expected, &named) == nil &&
 		interruptedStamp(named) == interruptedStamp(original)
 }
+
+// Keep the caller's pin separate from the descriptor we own. Closing
+// the latter must not unlock an unrelated caller or close its pin.
+type rollbackDirectoryLock struct {
+	pin, held   *os.File
+	stamp       upgradeJournalStamp
+	systemUnits bool
+}
+
+func lockRollbackConfig(pin *os.File, expected string) (rollbackDirectoryLock, error) {
+	return lockRollbackDirectory(pin, expected, false)
+}
+
+func lockRollbackDirectory(pin *os.File, expected string, systemUnits bool) (rollbackDirectoryLock, error) {
+	if !rollbackRootMatches(pin, expected) {
+		return rollbackDirectoryLock{}, ErrRecoveryRequired
+	}
+	held, err := lockData(expected)
+	if err != nil {
+		return rollbackDirectoryLock{}, ErrRecoveryRequired
+	}
+	stamp, err := lockedUpgradeDirectoryStamp(held, systemUnits)
+	lock := rollbackDirectoryLock{pin: pin, held: held, stamp: stamp, systemUnits: systemUnits}
+	if err != nil || !lock.intact() {
+		held.Close()
+		return rollbackDirectoryLock{}, ErrRecoveryRequired
+	}
+	return lock, nil
+}
+
+func (l rollbackDirectoryLock) intact() bool {
+	if l.held == nil || !rollbackRootMatches(l.pin, l.held.Name()) || !rollbackRootMatches(l.held, l.held.Name()) {
+		return false
+	}
+	stamp, err := lockedUpgradeDirectoryStamp(l.held, l.systemUnits)
+	return err == nil && stamp == l.stamp
+}
