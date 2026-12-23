@@ -33,6 +33,28 @@ func TestRollbackUnits(t *testing.T) {
 		t.Fatal("unexpected service", unit)
 		return nil, ErrRecoveryRequired
 	}
+	t.Run("forward helper", func(t *testing.T) {
+		active := strings.Replace(record(helperUnitName, helperMemoryCgroup, "enabled", "active", "running", "102"), "MainPID=0", "MainPID=123", 1)
+		read := func(helper string) (stoppedUpgradeUnits, error) {
+			return readForwardUnits(t.Context(), installed, func(ctx context.Context, unit string) ([]byte, error) {
+				if unit == helperUnitName {
+					return []byte(helper), nil
+				}
+				return show(ctx, unit)
+			})
+		}
+		if got, err := read(active); err != nil || got.helper.MainPID != 123 || got.node.changed != 101 || got.helper.changed != 102 || got.forwarding.changed != 31 {
+			t.Fatal("lost forward service observation", got, err)
+		}
+		for _, change := range [][2]string{
+			{"Job=", "Job=42"}, {"ControlPID=0", "ControlPID=8"}, {"TriggeredBy=", "TriggeredBy=helper.socket"},
+			{"StateChangeTimestampMonotonic=102\n", ""}, {"MainPID=123", "MainPID=0"}, {helperMemoryCgroup, ""},
+		} {
+			if got, err := read(strings.Replace(active, change[0], change[1], 1)); err != ErrRecoveryRequired || got != (stoppedUpgradeUnits{}) {
+				t.Fatal("accepted inconsistent forward helper", change[0], got, err)
+			}
+		}
+	})
 	want := rollbackUnits{bootID: hiBootA, nodeControl: nodeMemoryCgroup, forwardingControl: "/system.slice/" + networkUnitName,
 		nodeChanged: 101, helperChanged: 102, forwardingChanged: 31}
 	if got, err := readRollbackUnits(t.Context(), installed, hiBootA, show); err != nil || got != want {
