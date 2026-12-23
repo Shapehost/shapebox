@@ -6449,3 +6449,26 @@ an empty search path reproduced the failed optional file read before the
 fix. The observer now selects the absolute executable for each guest.
 The Go Android acceptance package passed on `35045ea58` with the same
 observer and tests. Installed guest verification remains open.
+
+## Hosted joint inventory and upgrade service locks on 23 December
+
+The [hosted joint inventory run](https://github.com/Shapehost/shapebox/actions/runs/51332215128/job/158582066099)
+on PR #1241 at `377f5a3c9` passed all six top-level tests on PostgreSQL
+16.16. Both ordinary subcases, paired, warm and four-owner inventory,
+and both enrolled handoffs passed. The race-enabled parent finished in
+66.779 seconds and the temporary database stopped. This run used the
+fixtures from `93e56922c`. It predates the new locked journal comparison
+in `b748c21df` and supplies no installed teardown approval.
+
+At `3b700aeaf` the [service locks](../../../internal/serviceinstall/upgrade_service_roots_linux.go)
+cover forward freeze, stopped interruption review and stopped rollback
+review. Each path requires an existing exclusive DATA lock, then takes
+the system unit and configuration locks in order. Only initial journal
+creation can refresh the DATA stamp during publication. Observed lock
+loss invalidates the attempt even after reacquisition.
+
+The Linux AMD64 integration test binary cross-compiled and vet passed
+here and on the earlier branch at `4259a2927`. The twelve new root
+fixture cases still require Linux execution. These private adapters
+require independent service and freezer control. Installed interruption
+and recovery remain unverified.
