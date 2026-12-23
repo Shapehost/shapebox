@@ -25,8 +25,6 @@ func bindForwardObservations(root *os.File, e upgradePlanEvidence, helper upgrad
 		return upgradeFreezeWindow{}, ErrRecoveryRequired
 	}
 	total := g.ResourceEnvelope.HostTotalBytes
-	node, service, forwarding := expectedStoppedUnits(e.Installed)
-	service.MainPID = helper.pid
 	var first stoppedUpgradeUnits
 	var ids [7]uint64
 	var control string
@@ -35,7 +33,7 @@ func bindForwardObservations(root *os.File, e upgradePlanEvidence, helper upgrad
 			return ErrRecoveryRequired
 		}
 		o, err := observe(ctx)
-		if err != nil || upgradeReviewExpired(ctx) || o.process != helper || o.node != node || o.helper != service || o.forwarding != forwarding ||
+		if err != nil || upgradeReviewExpired(ctx) || o.process != helper || !o.validServices(e.Installed, helper.pid) ||
 			o.bootID != g.BootID || len(o.meminfo) > 65536 || len(o.nodeMemory) > 4096 {
 			return ErrRecoveryRequired
 		}
@@ -45,7 +43,7 @@ func bindForwardObservations(root *os.File, e upgradePlanEvidence, helper upgrad
 		}
 		o.meminfo = ""
 		props, err := memoryProperties([]byte(o.nodeMemory))
-		if err != nil || props["MainPID"] != "0" || props["MemoryMax"] != groups[6].MemoryMax || props["MemorySwapMax"] != "0" {
+		if err != nil || props["MainPID"] != "0" || props["ControlGroup"] != o.node.control || props["MemoryMax"] != groups[6].MemoryMax || props["MemorySwapMax"] != "0" {
 			return ErrRecoveryRequired
 		}
 		current, err := readUpgradeGroups(root, groups, g.CgroupDevice, helper.pid, props["ControlGroup"], isFrozen)
