@@ -27,15 +27,48 @@ import (
 // Only synthetic data and disposable non-superuser logins cross the
 // private fixture pipe. The parent keeps the witness and signing keys.
 type restartInput struct {
+	AnchorPath                                   string
+	AnchorPin                                    [32]byte
 	OwnerURL, ReaderURL, Owner, Reader, Database string
 	Scope                                        teardownReviewScope
 	Pins                                         teardownExportPins
 	RecordPath                                   string
-	RecordPin                                    [32]byte
+	RecordPin, LockedReview                      [32]byte
 	Expected                                     teardownproof.PairedRevalidation
 	Plan                                         teardownproof.PairedPlan
 	Custody                                      jointCustody
 	Witness, ResponseKey, Challenge              [32]byte
+}
+
+// The responder receives a single external digest. Never copy the
+// parent's decoded observation, administrator keys or individual file pins.
+type restartWire struct {
+	OwnerURL, ReaderURL, Owner, Reader, Database string
+	RecordPath, Reference, Envelope, AnchorPath  string
+	AnchorPin, Challenge                         [32]byte
+	Plan                                         teardownproof.PairedPlan
+}
+
+func (in *restartInput) retainAnchor(t *testing.T) {
+	t.Helper()
+	a := pairedIssuerAnchor{Pins: in.Pins, Expected: in.Expected, RecordPin: in.RecordPin, ReferencePin: in.Custody.Pin, LockedReview: in.LockedReview, Witness: in.Witness, ResponseKey: in.ResponseKey}
+	raw, pin, err := a.encode()
+	if err != nil {
+		t.Fatal("encoding issuer anchor", err)
+	}
+	in.AnchorPath, in.AnchorPin = saveRestartRecord(t, raw), pin
+}
+
+// The private fixture pipe models a separate current-scope source.
+// Never turn the retained observation itself into a freshness check.
+func restartScopeDigest(t *testing.T, scope teardownReviewScope, nonce [32]byte) []byte {
+	t.Helper()
+	raw, err := json.Marshal(scope)
+	if err != nil || nonce == [32]byte{} {
+		t.Fatal("missing scope challenge")
+	}
+	digest := sha256.Sum256(append(nonce[:], raw...))
+	return digest[:]
 }
 
 type restartFrame struct {
@@ -43,6 +76,25 @@ type restartFrame struct {
 	Nonce      [32]byte
 	Tip        teardownAssignmentAnchor
 	Data       []byte
+}
+
+// Keep fault synchronization on the test pipe, outside the file reader.
+type restartCustody struct {
+	*pairedChallengeFiles
+	t        *testing.T
+	syncRead func() bool
+}
+
+func (c restartCustody) read(ctx context.Context) ([32]byte, error) {
+	alter := c.syncRead()
+	pin, err := c.pairedChallengeFiles.read(ctx)
+	if alter {
+		if err != nil {
+			c.t.Fatal("expected a successful custody read before substitution")
+		}
+		pin[0] ^= 1
+	}
+	return pin, err
 }
 
 // The private directory, record pin and observation are supplied by the
@@ -84,6 +136,9 @@ func readRestartRecord(path string, pin [32]byte, expected teardownproof.PairedR
 func disturbRestartRecord(t *testing.T, input restartInput, scenario string) func() {
 	t.Helper()
 	path, pin := input.RecordPath, input.RecordPin
+	if scenario == "replaced anchor" {
+		path, pin = input.AnchorPath, input.AnchorPin
+	}
 	if scenario == "replaced reference" {
 		path, pin = input.Custody.Reference, input.Custody.Pin
 	}
@@ -106,7 +161,7 @@ func disturbRestartRecord(t *testing.T, input restartInput, scenario string) fun
 	if err := os.Rename(path, path+".held"); err != nil {
 		t.Fatal(err)
 	}
-	if scenario == "replaced record" || scenario == "replaced reference" {
+	if scenario == "replaced anchor" || scenario == "replaced record" || scenario == "replaced reference" {
 		if err := os.WriteFile(path, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -181,10 +236,13 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The one-shot supervisor and signer must exit before the first
-		// responder opens the signed envelope. Only the reference pin,
-		// observation and paths cross the pipe, never the commitment.
-		record := sha256.Sum256([]byte("synthetic locked review"))
-		input.Custody = writeJointCustody(t, ctx, input.Expected, record, commitment)
+		// responder opens the signed envelope. The parent retains the locked review
+		// digest separately and never sends the commitment.
+		input.LockedReview = sha256.Sum256([]byte("synthetic locked review"))
+		input.Custody = writeJointCustody(t, ctx, input.Expected, input.LockedReview, commitment)
+		input.retainAnchor(t)
+		altered.LockedReview, altered.Custody = input.LockedReview, input.Custody
+		altered.retainAnchor(t)
 		success := func() {
 			t.Helper()
 			before := len(nonces)
@@ -197,7 +255,14 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		success()
 		success()
 		changed := input
+		changed.Scope.Installation.DataIdentity[0] ^= 1
+		challengeResponder(t, changed, authority, private, "foreign scope")
+		changed = input
+		changed.AnchorPin[0] ^= 1
+		challengeResponder(t, changed, authority, private, "wrong anchor pin")
+		changed = input
 		changed.RecordPin[0] ^= 1
+		changed.retainAnchor(t)
 		challengeResponder(t, changed, authority, private, "wrong record pin")
 		challengeResponder(t, altered, authority, private, "altered approval")
 		if err := os.Chmod(input.RecordPath, 0644); err != nil {
@@ -212,7 +277,25 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		challengeResponder(t, changed, authority, private, "changed graph")
 		changed = input
 		changed.Custody.Pin[0] ^= 1
+		changed.retainAnchor(t)
 		challengeResponder(t, changed, authority, private, "wrong reference")
+		// The envelope and its reference are valid for the same observation
+		// and plan, but the reviewed node record differs. Reject before signing.
+		changed = input
+		other := sha256.Sum256([]byte("different locked review"))
+		changed.Custody = writeJointCustody(t, ctx, input.Expected, other, commitment)
+		changed.retainAnchor(t)
+		challengeResponder(t, changed, authority, private, "different locked review")
+		changed = input
+		// Even a separately pinned file cannot omit the locked review.
+		missing := pairedIssuerAnchor{Pins: input.Pins, Expected: input.Expected, RecordPin: input.RecordPin, ReferencePin: input.Custody.Pin, Witness: input.Witness, ResponseKey: input.ResponseKey}
+		body, err := json.Marshal(missing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bad := append([]byte(pairedIssuerAnchorDomain), body...)
+		changed.AnchorPath, changed.AnchorPin = saveRestartRecord(t, bad), sha256.Sum256(bad)
+		challengeResponder(t, changed, authority, private, "missing locked review")
 		challengeResponder(t, input, authority, private, "changed commitment")
 		challengeResponder(t, input, authority, private, "lost custody")
 		success()
@@ -224,12 +307,20 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 			}
 			success()
 		}
-		before := len(nonces)
-		challengeResponder(t, input, authority, private, "late reference")
-		if len(nonces) != before+10 {
-			t.Fatal("reference changed before the final witness observation")
+		beforeSign := len(nonces)
+		challengeResponder(t, input, authority, private, "pre-sign reference")
+		if len(nonces) != beforeSign+6 {
+			t.Fatal("missing sixth witness observation")
 		}
 		success()
+		for _, late := range []string{"late reference", "late record", "late envelope", "late anchor", "late scope"} {
+			before := len(nonces)
+			challengeResponder(t, input, authority, private, late)
+			if len(nonces) != before+10 {
+				t.Fatal("missing final witness observation", late)
+			}
+			success()
+		}
 		for _, admin := range []string{pins.Scope.Actor, pins.SecondAdmin} {
 			set := func(enabled bool) {
 				t.Helper()
@@ -296,18 +387,40 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 	}()
 	send := json.NewEncoder(in)
 	receive := json.NewDecoder(io.LimitReader(out, 1<<20))
-	if send.Encode(input) != nil {
+	wire := restartWire{OwnerURL: input.OwnerURL, ReaderURL: input.ReaderURL, Owner: input.Owner, Reader: input.Reader, Database: input.Database, RecordPath: input.RecordPath, Reference: input.Custody.Reference, Envelope: input.Custody.Path, AnchorPath: input.AnchorPath, AnchorPin: input.AnchorPin, Challenge: input.Challenge, Plan: input.Plan}
+	if send.Encode(wire) != nil {
 		t.Fatal("reviewer setup")
 	}
+	seenScopes := make(map[[32]byte]bool)
 	read := func(kind string) restartFrame {
 		t.Helper()
-		var m restartFrame
-		if receive.Decode(&m) != nil || m.Kind != kind {
-			t.Fatal("expected reviewer stage", kind)
+		for {
+			var m restartFrame
+			if receive.Decode(&m) != nil {
+				t.Fatal("missing reviewer stage", kind)
+			}
+			if m.Kind != "scope" {
+				if m.Kind != kind {
+					t.Fatal("expected reviewer stage", kind, "got", m.Kind)
+				}
+				return m
+			}
+			if seenScopes[m.Nonce] || len(seenScopes) >= 5 {
+				t.Fatal("repeated or extra scope request")
+			}
+			seenScopes[m.Nonce] = true
+			current := input.Scope
+			if scenario == "late scope" && len(seenScopes) == 5 {
+				current.Installation.DataIdentity[0] ^= 1
+			}
+			if send.Encode(restartFrame{Kind: "scope", Data: restartScopeDigest(t, current, m.Nonce)}) != nil {
+				t.Fatal("sending current scope")
+			}
 		}
-		return m
 	}
-	if scenario == "wrong record pin" || scenario == "public record" {
+	if scenario == "wrong anchor pin" || scenario == "missing locked review" {
+		read("anchor refused")
+	} else if scenario == "wrong record pin" || scenario == "public record" {
 		read("record refused")
 	} else if scenario == "demoted" || scenario == "altered approval" {
 		read("refused")
@@ -342,9 +455,26 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 				witness()
 			}
 		}
-		if scenario == "changed graph" || scenario == "wrong reference" {
+		if scenario == "foreign scope" {
+			read("refused")
+			if len(seenScopes) != 1 {
+				t.Fatal("missing initial scope refresh")
+			}
+		} else if scenario == "changed graph" || scenario == "wrong reference" || scenario == "different locked review" {
 			custody("read")
 			read("plan refused")
+		} else if scenario == "pre-sign reference" {
+			custody("read")
+			witness()
+			witness()
+			custody("read")
+			witness()
+			last := read("witness")
+			defer disturbRestartRecord(t, input, "replaced reference")()
+			answerWitness(last)
+			if len(read("plan refused").Data) != 0 {
+				t.Fatal("released response after pre-sign substitution")
+			}
 		} else {
 			check()
 			if !bytes.Equal(read("sign").Data, message) || send.Encode(restartFrame{Data: ed25519.Sign(key, message)}) != nil {
@@ -361,7 +491,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 				defer disturbRestartRecord(t, input, scenario)()
 				custody("read")
 				read("plan refused")
-			case "late reference":
+			case "late reference", "late record", "late envelope", "late anchor", "late scope":
 				// Wait for the tenth witness request so all four custody
 				// reads have completed. Replace before releasing its reply.
 				custody("read")
@@ -370,10 +500,28 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 				custody("read")
 				witness()
 				last := read("witness")
-				defer disturbRestartRecord(t, input, "replaced reference")()
+				switch scenario {
+				case "late scope": // The fifth scope reply changes below.
+				case "late anchor":
+					defer disturbRestartRecord(t, input, "replaced anchor")()
+				case "late record":
+					defer disturbRestartRecord(t, input, "replaced record")()
+				case "late reference":
+					defer disturbRestartRecord(t, input, "replaced reference")()
+				case "late envelope":
+					path := input.Custody.Path
+					if err := os.Rename(path, path+".held"); err != nil {
+						t.Fatal(err)
+					}
+					defer func() {
+						if err := os.Rename(path+".held", path); err != nil {
+							t.Error(err)
+						}
+					}()
+				}
 				answerWitness(last)
 				if len(read("plan refused").Data) != 0 {
-					t.Fatal("signature released after reference replacement")
+					t.Fatal("signature released after file change", scenario)
 				}
 			case "lost custody":
 				// Pass the first post-sign check, then lose the file at
@@ -405,6 +553,9 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 			}
 		}
 	}
+	if (scenario == "answer" || scenario == "late scope") && len(seenScopes) != 5 {
+		t.Fatal("missing current scope comparisons")
+	}
 	in.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Fatal("reviewer did not exit cleanly")
@@ -414,18 +565,29 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 
 func runPairedResponder(t *testing.T) {
 	receive := json.NewDecoder(io.LimitReader(os.Stdin, 8<<20))
-	var in restartInput
+	var in restartWire
 	if receive.Decode(&in) != nil {
 		t.Fatal("missing fixture input")
 	}
 	ctx := t.Context()
+	send := json.NewEncoder(os.Stdout)
+	held, err := openPairedAnchor(ctx, in.AnchorPath, in.AnchorPin)
+	if err != nil {
+		if send.Encode(restartFrame{Kind: "anchor refused"}) != nil {
+			t.Fatal("sending anchor refusal")
+		}
+		return
+	}
+	defer held.close()
+	a := held.pins
+
 	open := func(url, role string) *sql.DB {
 		cfg, err := pgx.ParseConfig(url)
 		if err != nil || cfg.User != role {
 			t.Fatal("reviewer login")
 		}
 		cfg.Database = in.Database
-		cfg.RuntimeParams["search_path"] = in.Scope.Schema
+		cfg.RuntimeParams["search_path"] = a.Pins.Scope.Schema
 		db := stdlib.OpenDB(*cfg)
 		db.SetMaxOpenConns(1)
 		t.Cleanup(func() {
@@ -434,13 +596,13 @@ func runPairedResponder(t *testing.T) {
 			}
 		})
 		var ok bool
-		if err := db.QueryRowContext(ctx, `SELECT current_user=$1 AND current_database()=$2 AND current_schema()=$3 AND NOT rolsuper FROM pg_roles WHERE rolname=current_user`, role, in.Database, in.Scope.Schema).Scan(&ok); err != nil || !ok {
+		if err := db.QueryRowContext(ctx, `SELECT current_user=$1 AND current_database()=$2 AND current_schema()=$3 AND NOT rolsuper FROM pg_roles WHERE rolname=current_user`, role, in.Database, a.Pins.Scope.Schema).Scan(&ok); err != nil || !ok {
 			t.Fatal("wrong reviewer pool")
 		}
 		return db
 	}
 	owner, reader := open(in.OwnerURL, in.Owner), open(in.ReaderURL, in.Reader)
-	send := json.NewEncoder(os.Stdout)
+
 	call := func(m restartFrame) restartFrame {
 		var reply restartFrame
 		if owner.Stats().InUse != 0 || reader.Stats().InUse != 0 || send.Encode(m) != nil || receive.Decode(&reply) != nil {
@@ -448,18 +610,27 @@ func runPairedResponder(t *testing.T) {
 		}
 		return reply
 	}
-	authority := teardownAssignmentAuthority{Retained: in.Pins.Tip, Witness: in.Witness[:],
+	authority := teardownAssignmentAuthority{Retained: a.Pins.Tip, Witness: a.Witness[:],
 		Fetch: func(_ context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 			reply := call(restartFrame{Kind: "witness", Node: node, Nonce: nonce})
 			return reply.Tip, reply.Data, nil
 		}}
-	source := func(context.Context) (teardownReviewScope, error) { return in.Scope, nil }
+	source := func(ctx context.Context) (teardownReviewScope, error) {
+		var nonce [32]byte
+		rand.Read(nonce[:])
+		reply := call(restartFrame{Kind: "scope", Nonce: nonce})
+		if reply.Kind != "scope" || !bytes.Equal(reply.Data, restartScopeDigest(t, a.Pins.Scope, nonce)) || assignmentReviewExpired(ctx) {
+			return teardownReviewScope{}, ErrConflict
+		}
+		return a.Pins.Scope, nil
+	}
 	issuer, restricted := NewStore(owner), NewStore(reader)
-	record, err := openPairedRecord(ctx, in.RecordPath, in.RecordPin, in.Expected)
+	record, err := openPairedRecord(ctx, in.RecordPath, a.RecordPin, a.Expected)
+	files := &pairedChallengeFiles{record: record, source: pairedCustodyFiles{Path: in.Envelope, Reference: in.Reference, Pin: a.ReferencePin, Observation: a.Expected}, anchor: held}
 	var inventory teardownSignedReview
 	var approvals [2][]byte
 	if err == nil {
-		defer record.close()
+		defer files.close()
 		inventory, approvals, err = record.read(ctx)
 	}
 	if err != nil {
@@ -468,7 +639,7 @@ func runPairedResponder(t *testing.T) {
 		}
 		return
 	}
-	state, err := issuer.recoverPairedRevalidation(ctx, restricted, authority, source, in.Pins, in.Witness, in.Expected, inventory, approvals)
+	state, err := issuer.recoverPairedRevalidation(ctx, restricted, authority, source, a.Pins, a.Witness, a.Expected, inventory, approvals)
 	if errors.Is(err, ErrConflict) && state == nil {
 		if send.Encode(restartFrame{Kind: "refused"}) != nil {
 			t.Fatal("sending refusal")
@@ -481,59 +652,22 @@ func runPairedResponder(t *testing.T) {
 	sign := func(_ context.Context, raw []byte) ([]byte, error) {
 		return call(restartFrame{Kind: "sign", Data: raw}).Data, nil
 	}
-	// Keep the same reference and envelope open through both sides of
-	// signing. Even an identical replacement between reads invalidates
-	// this response. A new challenge must open and verify both again.
-	var pair *pairedCustodyRead
-	defer func() {
-		if pair != nil {
-			pair.close()
-		}
-	}()
-	commitment := func(ctx context.Context) ([32]byte, error) {
-		if pair == nil {
-			opened, err := pairedCustodyFiles(in.Custody).open(ctx)
-			if err != nil {
-				return [32]byte{}, ErrConflict
-			}
-			pair = opened
-		}
-		_, pin, err := pair.verify(ctx)
-		return pin, err
-	}
-	custody := func(ctx context.Context) ([32]byte, error) {
-		// Synchronize with the parent for fault injection only. Read and
-		// verify both files in this process on every custody request.
+	custody := restartCustody{files, t, func() bool {
 		reply := call(restartFrame{Kind: "custody"})
-		if (reply.Kind != "read" && reply.Kind != "alter result") || len(reply.Data) != 0 || in.Custody.Observation != in.Expected {
+		if (reply.Kind != "read" && reply.Kind != "alter result") || len(reply.Data) != 0 {
 			t.Fatal("invalid custody synchronization")
 		}
-		pin, err := record.checkedCommitment(ctx, in.Expected, commitment)
-		if reply.Kind == "alter result" {
-			if err != nil {
-				t.Fatal("expected a successful custody read before substitution")
-			}
-			pin[0] ^= 1
-		}
-		return pin, err
-	}
-	got, sig, err := state.answerPlan(ctx, issuer, restricted, authority, source, in.ResponseKey, sign, in.Challenge, in.Plan, custody)
+		return reply.Kind == "alter result"
+	}}
+	got, sig, err := state.answerHeldPlan(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody)
 	if errors.Is(err, ErrConflict) && got == (teardownproof.PairedRevalidation{}) && len(sig) == 0 {
 		if send.Encode(restartFrame{Kind: "plan refused"}) != nil {
 			t.Fatal("sending plan refusal")
 		}
 		return
 	}
-	if err != nil || got != in.Expected {
+	if err != nil || got != a.Expected {
 		t.Fatal("response failed")
-	}
-	// The last witness observation can block after the last custody read.
-	// Recheck all three file identities before releasing the signature.
-	if pair == nil || !record.intact() || !pair.reference.intact() || !pair.envelope.intact() || ctx.Err() != nil {
-		if send.Encode(restartFrame{Kind: "plan refused"}) != nil {
-			t.Fatal("sending final refusal")
-		}
-		return
 	}
 	if send.Encode(restartFrame{Kind: "answer", Data: sig}) != nil {
 		t.Fatal("response failed")

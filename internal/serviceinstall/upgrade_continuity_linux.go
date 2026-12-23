@@ -181,9 +181,13 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 	return nil
 }
 
-// readStoppedUpgradeGroups reads through the pinned hierarchy. ENOENT on
-// the node directory itself is distinct from a missing controller file.
 func readStoppedUpgradeGroups(root *os.File, groups [7]hostruntime.ResourceCgroup, device uint64, pid int, control string) ([7]uint64, error) {
+	return readUpgradeGroups(root, groups, device, pid, control, false)
+}
+
+// readUpgradeGroups reads through the pinned hierarchy. ENOENT on the
+// node directory itself is distinct from a missing controller file.
+func readUpgradeGroups(root *os.File, groups [7]hostruntime.ResourceCgroup, device uint64, pid int, control string, frozenHelper bool) ([7]uint64, error) {
 	defer runtime.KeepAlive(root)
 	var ids [7]uint64
 	var st unix.Stat_t
@@ -216,8 +220,19 @@ func readStoppedUpgradeGroups(root *os.File, groups [7]hostruntime.ResourceCgrou
 			}
 			continue
 		}
+		// Only the helper receives a freeze request. Its children inherit
+		// the frozen state, including the empty workload groups.
+		request, frozen := "0", "0"
+		if frozenHelper {
+			switch group.Path {
+			case helperMemoryCgroup:
+				request, frozen = "1", "1"
+			case helperMemoryCgroup + "/supervisor", helperMemoryCgroup + "/persistent", helperMemoryCgroup + "/smoke":
+				frozen = "1"
+			}
+		}
 		if !stoppedGroupValue(fd, "memory.max", group.MemoryMax+"\n") || !stoppedGroupValue(fd, "memory.swap.max", group.MemorySwapMax+"\n") ||
-			!stoppedGroupValue(fd, "cgroup.type", "domain\n") || !stoppedGroupValue(fd, "cgroup.freeze", "0\n") {
+			!stoppedGroupValue(fd, "cgroup.type", "domain\n") || !stoppedGroupValue(fd, "cgroup.freeze", request+"\n") {
 			return ids, ErrRecoveryRequired
 		}
 		// A freeze request can precede the frozen event. Check both even
@@ -226,7 +241,7 @@ func readStoppedUpgradeGroups(root *os.File, groups [7]hostruntime.ResourceCgrou
 		if group.Path == "/system.slice" || group.Path == helperMemoryCgroup || group.Path == helperMemoryCgroup+"/supervisor" {
 			populated = "1"
 		}
-		if !stoppedGroupValue(fd, "cgroup.events", "populated "+populated+"\nfrozen 0\n") {
+		if !stoppedGroupValue(fd, "cgroup.events", "populated "+populated+"\nfrozen "+frozen+"\n") {
 			return ids, ErrRecoveryRequired
 		}
 		if group.Path == "/system.slice" {

@@ -5441,6 +5441,18 @@ shuffled runs on Linux ARM64 without skips. The node account test
 used a freshly built CLI with the fixture helper. This leaves an
 installed service interruption and recovery drill outstanding.
 
+At `5aff49745` eleven issuer, assignment and custody tests and all
+six joint scenarios passed with PostgreSQL 16.16 and the race detector.
+The responder compared the original review digest and checked the four
+held files before signing and again before releasing the response.
+The supervisor supplied the anchor digest and scope in this fixture.
+Independent installed custody and authorization at apply remain open.
+
+Six Linux ARM64 tests covering thread inventory, group membership,
+freeze sequencing, DATA lock continuity and the workspace probe passed
+three shuffled runs without skips. The fixtures used simulated freezer
+operations. No installed service was frozen.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
@@ -5659,6 +5671,41 @@ interruption and rollback verification.
 - INS-46 at `d27f9b645` checked [custody across the final witness reply](../../design/teardown-freshness.md#custody-through-the-final-witness-reply-on-17-december-2026).
   All 21 race-enabled executions passed. Independent custody and installed
   revalidation under the DATA lock remain open.
+
+## Helper task inventory on 17 December
+
+S08 at `60b515f44` passed 21 [descriptor inventory cases](../../design/upgrade-interruption-review.md#helper-descriptor-inventory-on-17-december-2026)
+three times in a synthetic Linux fixture. The installed freeze, ownership,
+interruption and rollback checks remain open.
+
+## Frozen helper observations on 17 December
+
+S08 at `732780dc9` passed 25 [synthetic hierarchy checks](../../design/upgrade-interruption-review.md#frozen-helper-observations-on-17-december-2026)
+three times. The real process and device checks, exclusive freeze ownership,
+thaw and installed recovery remain unverified.
+
+## Upgrade cleanup and review identity on 17 December
+
+- S08 at `a36b517bc` passed [51 sequencing and lock cases](../../design/upgrade-interruption-review.md#forward-freeze-sequence-on-17-december-2026)
+  three times. Installed freeze ownership, cleanup and rollback remain open.
+- INS-46 at `0ec14874a` compared the [original locked review digest](../../design/teardown-freshness.md#locked-review-digest-on-17-december-2026)
+  on every custody read. All 21 PostgreSQL race executions and six joint
+  tests passed. Independent custody and installed apply remain open.
+
+## Issuer checks at signature boundaries on 17 December
+
+INS-46 at `b664d4784` refused [file changes during witness replies](../../design/teardown-freshness.md#issuer-checks-at-signature-boundaries-on-17-december-2026)
+before signing and before returning the result. The restart regression
+failed before the pre-sign check and passed afterward. No archive or
+installed teardown authority changed.
+
+## Issuer anchor on 17 December
+
+INS-46 at `751ff7ab2` loaded [the original issuer pins](../../design/teardown-freshness.md#issuer-anchor-on-17-december-2026)
+from a protected file and checked the current installation independently
+on each witnessed read in the fixture. All 24 race executions and six
+joint tests passed. Independent custody of the external digest and
+installed apply remain open.
 
 ### Installation history review on 17 December 2026
 

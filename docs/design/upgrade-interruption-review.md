@@ -487,3 +487,84 @@ alongside the profile and stopped-resource tests. Both vet checks passed.
 These samples cannot establish continuous exclusive ownership. A frozen
 task inventory, live systemd observations and installed interruption and
 rollback drills remain outstanding.
+
+## Helper descriptor inventory on 17 December 2026
+
+At `60b515f44` the [Linux reader](../../internal/serviceinstall/upgrade_frozen_linux.go)
+opens a fresh view of a held task directory. A worker can unshare its
+descriptor table, so checking the leader alone could miss a KVM device.
+The reader requires the leader and exact supervisor membership for every
+thread. It counts shared descriptors once per thread and refuses more
+than 512 threads or 16,384 entries in total. It checks both the link
+target for VM and vCPU names and the referenced character device for
+the supplied KVM device number. Unreadable entries require recovery.
+
+The [fixture](../../internal/serviceinstall/upgrade_frozen_linux_test.go)
+used synthetic task directories and the device number of /dev/zero.
+It accepted both limits together, refused one extra descriptor or task,
+and found a device alias added to a worker after the first scan.
+All 21 cases passed three times on Linux alongside stopped-resource and
+workspace checks. Both default and integration vet checks passed.
+
+On 23 December the [target check](../../internal/serviceinstall/upgrade_kvm.go)
+also began refusing anonymous KVM device handles. Linux 6.12 uses the
+[driver name](https://github.com/torvalds/linux/blob/v6.12/virt/kvm/kvm_main.c)
+for these handles. A worker can retain `kvm-vfio` or `kvm-arm-vgic-v3`
+without a VM or vCPU name on that descriptor. The portable test covered
+both anonymous inode formats and ordinary non-KVM targets. The expanded
+per-thread fixture cross-compiled for Linux ARM64. Execution of those
+new cases on Linux remains outstanding.
+
+This isolated reader cannot establish that the helper is frozen. Stage 5
+still needs a caller holding the installer lock to verify the real device,
+procfs, process identity and frozen cgroup membership around the scan,
+then thaw before the binding drain and authorization checks. No installed
+service was frozen or restarted.
+
+## Frozen helper observations on 17 December 2026
+
+At `732780dc9` the [read-only observer](../../internal/serviceinstall/upgrade_frozen_groups_linux.go)
+checks the helper subtree on both sides of the descriptor inventory.
+Only the helper has a freeze request. Its supervisor and both empty
+workload groups inherit the frozen state. The slice and any stopped
+node group must remain thawed. The reader compares the helper inode
+with the generation and all seven directory identities across the scan.
+The installed path checks the original executable and process start
+on both sides of the task scan and checks the KVM device again.
+
+The [fixture](../../internal/serviceinstall/upgrade_frozen_groups_linux_test.go)
+substituted an inventory callback in a synthetic hierarchy. All 25 cases
+passed three times, including an extra process, a replaced supervisor
+and a cleared request while the frozen event still read 1. The thawed
+reader, workspace and task tests passed alongside both vet checks.
+
+This verifies the group checks only. The installed path still needs
+a rehearsal with real procfs, KVM and systemd. The caller must own
+the freeze and DATA lock, verify admission closure and guarantee thaw
+on failure. A successful sample cannot prove uninterrupted ownership
+or authorize a stop, upgrade or rollback.
+
+## Forward freeze sequence on 17 December 2026
+
+At `a36b517bc` the [coordinator](../../internal/serviceinstall/upgrade_freeze_window_linux.go)
+checks the original installation path, device, inode and exclusive DATA
+lock around each step. It requires checks on both sides of recording
+intent. Cancellation at the last lock check leaves the request unissued
+and skips cleanup. Once the request starts, even an error can mean it
+took effect. Cleanup checks ownership and attempts thaw under a separate
+30-second deadline, including after cancellation or panic. If ownership
+is uncertain the coordinator refuses further operations. The binding
+drain and fresh authorization checks follow confirmed thaw.
+
+The [sequence fixture](../../internal/serviceinstall/upgrade_freeze_window_linux_test.go)
+passed 31 cases and the cancellation regression three times. The
+[lock fixture](../../internal/serviceinstall/upgrade_freeze_locked_linux_test.go)
+passed 19 cases three times with real directory locks. The freezer,
+ownership witness and service operations were callbacks. Both vet
+configurations passed.
+
+This forward sequence cannot be inferred from a journal found after
+interruption. Installed use still requires independent exclusion, a
+durable intent outside the exact v1 record set, recovery of an uncertain
+request and real freeze, thaw and post-thaw checks. No installed writer
+or service restart is enabled.
