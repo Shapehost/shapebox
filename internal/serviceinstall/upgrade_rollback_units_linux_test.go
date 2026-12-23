@@ -46,24 +46,41 @@ func TestRollbackUnits(t *testing.T) {
 		if got, err := read(active); err != nil || got.helper.MainPID != 123 || got.node.changed != 101 || got.helper.changed != 102 || got.forwarding.changed != 31 {
 			t.Fatal("lost forward service observation", got, err)
 		}
+		observe := func(ctx context.Context, unit string) ([]byte, error) {
+			if unit == helperUnitName {
+				return []byte(active), nil
+			}
+			return show(ctx, unit)
+		}
 		for _, last := range []string{helperUnitName, networkUnitName} {
-			t.Run("cancel during "+last, func(t *testing.T) {
-				plan := installed
-				if last == helperUnitName {
-					plan.Forwarding = nil
-					plan.Config.ManagedIPv4Forwarding = false
+			plan := installed
+			if last == helperUnitName {
+				plan.Forwarding = nil
+				plan.Config.ManagedIPv4Forwarding = false
+			}
+			if _, err := readForwardUnits(t.Context(), plan, observe); err != nil {
+				t.Fatal("invalid baseline", last, err)
+			}
+			t.Run("command failure during "+last, func(t *testing.T) {
+				reached := false
+				got, err := readForwardUnits(t.Context(), plan, func(ctx context.Context, unit string) ([]byte, error) {
+					raw, err := observe(ctx, unit)
+					if unit == last {
+						reached = true
+						return raw, errors.New("systemctl failed after writing output")
+					}
+					return raw, err
+				})
+				if !reached || t.Context().Err() != nil {
+					t.Fatal("did not exercise the final read with a live context")
 				}
+				if err != ErrRecoveryRequired || got != (stoppedUpgradeUnits{}) {
+					t.Fatal("retained observation from a failed command", got, err)
+				}
+			})
+			t.Run("cancel during "+last, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				observe := func(ctx context.Context, unit string) ([]byte, error) {
-					if unit == helperUnitName {
-						return []byte(active), nil
-					}
-					return show(ctx, unit)
-				}
-				if _, err := readForwardUnits(ctx, plan, observe); err != nil {
-					t.Fatal("invalid baseline", err)
-				}
 				got, err := readForwardUnits(ctx, plan, func(ctx context.Context, unit string) ([]byte, error) {
 					raw, err := observe(ctx, unit)
 					if unit == last {
