@@ -506,6 +506,15 @@ and found a device alias added to a worker after the first scan.
 All 21 cases passed three times on Linux alongside stopped-resource and
 workspace checks. Both default and integration vet checks passed.
 
+On 23 December the [target check](../../internal/serviceinstall/upgrade_kvm.go)
+also began refusing anonymous KVM device handles. Linux 6.12 uses the
+[driver name](https://github.com/torvalds/linux/blob/v6.12/virt/kvm/kvm_main.c)
+for these handles. A worker can retain `kvm-vfio` or `kvm-arm-vgic-v3`
+without a VM or vCPU name on that descriptor. The portable test covered
+both anonymous inode formats and ordinary non-KVM targets. The expanded
+per-thread fixture cross-compiled for Linux ARM64. Execution of those
+new cases on Linux remains outstanding.
+
 This isolated reader cannot establish that the helper is frozen. Stage 5
 still needs a caller holding the installer lock to verify the real device,
 procfs, process identity and frozen cgroup membership around the scan,
