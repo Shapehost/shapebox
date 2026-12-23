@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,9 @@ func TestSnapshotRecoveryHTTPProjectIsolation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	// Match the seeded publication so backend availability does not mask
+	// the source snapshot's missing boot prerequisite.
+	h.(*Handler).publicationBackend = machines.PublicationBackend{ID: "seeded-local", ConfigSHA256: strings.Repeat("a", 64), Scope: "local", Enabled: true}
 	server.Config.Handler = h
 	server.StartTLS()
 	defer server.Close()
@@ -97,6 +101,16 @@ func TestSnapshotRecoveryHTTPProjectIsolation(t *testing.T) {
 		items := map[string]machines.SnapshotRecoveryItem{}
 		for _, v := range view.Snapshots {
 			items[v.Snapshot.ID] = v
+		}
+		var released machines.PublicationRecoveryItem
+		for _, item := range view.Publications {
+			if item.Publication.ID == ids["released_publication"] {
+				released = item
+			}
+		}
+		if action := released.Actions["restore"]; action.Eligible || !strings.Contains(action.Reason, "pinned immutable initramfs") ||
+			released.RemoteReservedMiB != 256 || released.StagingReservedMiB != 0 || released.SourceReferenceHeld {
+			t.Fatal("released publication missing restore prerequisite or charge", action)
 		}
 		damaged, healthy := items[ids["held_snapshot"]], items[ids["ready_snapshot"]]
 		if !damaged.ManifestInvalid || damaged.Snapshot.Manifest != nil || damaged.Snapshot.ManifestSHA256 != "" || damaged.LocalAvailable || damaged.LocalReservedMiB != 256 || damaged.TransferReferences != 1 || damaged.Snapshot.ProjectID != project {
@@ -151,19 +165,16 @@ func TestSnapshotRecoveryHTTPProjectIsolation(t *testing.T) {
             'kernel',repeat('a',64),'rootfs',repeat('a',64),'data_disk',repeat('a',64)) WHERE pool='seeded'`); err != nil {
 			t.Fatal(err)
 		}
-		id := ids["ready_snapshot"]
-		for _, tc := range []struct {
-			session, csrf string
-			status        int
-		}{{viewer.SessionToken, viewer.CSRFToken, 403}, {admin.SessionToken, admin.CSRFToken, 409}, {admin.SessionToken, admin.CSRFToken, 409}} {
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/v1/projects/"+project+"/snapshots/"+id+"/restore", bytes.NewBufferString(`{"key":"no-initramfs"}`))
+		checkRefusal := func(kind, id, session, csrf string, status int) {
+			t.Helper()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/v1/projects/"+project+"/"+kind+"/"+id+"/restore", bytes.NewBufferString(`{"key":"no-initramfs"}`))
 			if err != nil {
 				t.Fatal(err)
 			}
-			req.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: tc.session})
+			req.AddCookie(&http.Cookie{Name: "__Host-shapebox", Value: session})
 			req.Header.Set("Origin", origin)
 			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-CSRF-Token", tc.csrf)
+			req.Header.Set("X-CSRF-Token", csrf)
 			resp, err := server.Client().Do(req)
 			if err != nil {
 				t.Fatal(err)
@@ -171,22 +182,45 @@ func TestSnapshotRecoveryHTTPProjectIsolation(t *testing.T) {
 			body, err := io.ReadAll(resp.Body)
 			resp.Body.Close()
 			var answer map[string]string
-			if err != nil || resp.StatusCode != tc.status || resp.Header.Get("Cache-Control") != "no-store" || json.Unmarshal(body, &answer) != nil {
-				t.Fatalf("restore status %d, want %d", resp.StatusCode, tc.status)
+			if err != nil || resp.StatusCode != status || resp.Header.Get("Cache-Control") != "no-store" || json.Unmarshal(body, &answer) != nil {
+				t.Fatalf("%s restore status %d, want %d", kind, resp.StatusCode, status)
 			}
-			if tc.status == 409 {
+			if status == 409 {
 				if len(answer) != 2 || answer["error"] != "no_capacity" || answer["reason"] != "snapshot_initramfs_required" {
-					t.Fatal("missing prerequisite", answer)
+					t.Fatal(kind, "missing prerequisite", answer)
 				}
 			} else if len(answer) != 1 || answer["error"] == "" || answer["error"] == "no_capacity" {
-				t.Fatal("viewer received placement details")
+				t.Fatal(kind, "viewer received placement details")
 			}
+		}
+		for _, tc := range []struct {
+			session, csrf string
+			status        int
+		}{{viewer.SessionToken, viewer.CSRFToken, 403}, {admin.SessionToken, admin.CSRFToken, 409}, {admin.SessionToken, admin.CSRFToken, 409}} {
+			id := ids["ready_snapshot"]
+			checkRefusal("snapshots", id, tc.session, tc.csrf, tc.status)
 			var refs, ops, held int
-			if err = db.QueryRowContext(ctx, `SELECT
+			if err := db.QueryRowContext(ctx, `SELECT
                 (SELECT count(*) FROM snapshot_restore_references WHERE snapshot_id=$1),
                 (SELECT count(*) FROM operations WHERE project_id=$2 AND action='machine.restore'),
                 (SELECT count(*) FROM snapshot_reservations WHERE snapshot_id=$1 AND disk_mib=256 AND released_at IS NULL)`, id, project).Scan(&refs, &ops, &held); err != nil || refs != 0 || ops != 0 || held != 1 {
 				t.Fatal("restore refusal changed reservations or admitted work", refs, ops, held, err)
+			}
+
+			pub := ids["released_publication"]
+			checkRefusal("publications", pub, tc.session, tc.csrf, tc.status)
+			var intact bool
+			if err := db.QueryRowContext(ctx, `SELECT
+                NOT EXISTS(SELECT FROM publication_restore_references WHERE publication_id=$1)
+                AND NOT EXISTS(SELECT FROM operations WHERE project_id=$2 AND action='machine.restore.publication')
+                AND EXISTS(SELECT FROM snapshot_publication_reservations
+                    WHERE publication_id=$1 AND remote_mib=256 AND remote_released_at IS NULL
+                    AND staging_mib=40 AND staging_released_at IS NOT NULL)
+                AND EXISTS(SELECT FROM snapshot_transfer_references
+                    WHERE publication_id=$1 AND snapshot_id=$3 AND released_at IS NOT NULL)
+                AND EXISTS(SELECT FROM snapshot_reservations WHERE snapshot_id=$3 AND released_at IS NOT NULL)`,
+				pub, project, ids["deleted_snapshot"]).Scan(&intact); err != nil || !intact {
+				t.Fatal("publication restore refusal changed reservations or admitted work", err)
 			}
 		}
 	})
