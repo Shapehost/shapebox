@@ -177,6 +177,10 @@ def identity(rt):
     inode = android_data_inode(rt, container)
     android = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/settings', 'get', 'secure', 'android_id',
                   allow_failure=True)
+    # Settings prints "null" for a missing value. Two missing observations
+    # must never count as a copied 64-bit hexadecimal identifier.
+    if not re.fullmatch(r'[0-9a-fA-F]{1,16}', android.strip()):
+        raise RuntimeError('Missing or invalid Android ID')
     adb_keys = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/cat', '/data/misc/adb/adb_keys',
                    allow_failure=True)
     return {
