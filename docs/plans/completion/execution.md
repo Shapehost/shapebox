@@ -6347,3 +6347,19 @@ and six CLI recovery tests passed. Both runs used the Go race detector.
 The dashboard asset and recovery suites passed 101 Node tests without
 skips. These checks cover separate fixtures. Installed queue progress
 and recovery after an interrupted node reply still require L02 and L09.
+
+## Android fork observation and restore prerequisites on 23 December
+
+At `dd75181da`, all 27 Python observer tests and the Go Android acceptance
+package passed. Synthetic fixtures distinguished a missing optional file
+or parent directory from a failed read. They also checked platform identity
+reset, copied identifiers and optional files absent on both sides. The
+[observer procedure](../../runbooks/android-managed-acceptance.md) still
+requires verification on an installed guest. These fixtures provide no
+cycle or sample app credit.
+
+At `5c8cf61c9`, `TestSnapshotRecoveryHTTPProjectIsolation` passed with
+PostgreSQL 16.16 and the Go race detector. Both local and publication
+restore reported the missing initramfs prerequisite to an authorized
+caller. The viewer received no placement detail. Repeated refusals left
+the reservations and restore references unchanged.

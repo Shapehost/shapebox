@@ -1,6 +1,6 @@
 # Shapebox completion plan
 
-**17 December 2026 · Execution continues.** The installed disk test
+**23 December 2026 · Execution continues.** The installed disk test
 passed [100 cycles and cleanup](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification),
 closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
 remain held. No release gate has closed. The next installation on lab02 cannot
@@ -98,6 +98,21 @@ The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026
 matched two builds and both network inventories. The full inventory
 had 117,053 bytes to spare. Native Linux verification of this candidate
 remains outstanding.
+
+## Local verification through 23 December
+
+The [23 December checks](execution.md#local-verification-on-23-december-2026)
+covered installation-specific review, idle deadlines and customer preview
+startup. S08 still needs installed service ownership and recovery evidence.
+The [independent client](../../design/independent-client-review.md#inventory-replay-and-sign-out-on-23-december-2026)
+verified replay, pagination and sign-out on loopback. X13 still requires a
+standalone installation, upgrade and recovery. The [preview checks](execution.md#customer-preview-integration-on-22-december-2026)
+leave L17 public DNS, TLS and installed traffic unverified.
+
+[Snapshot recovery](execution.md#snapshot-recovery-on-23-december-2026) now
+shows why a cancellation may be waiting. [Nine publication handoffs](../../reports/s22-publication-slot-2026-12-14.md#release-replay-after-another-project-acquires-the-slot)
+preserved the waiting project's reservation during release replay.
+S22 still requires installed queue progress and interruption evidence.
 
 ## Coordination review on 17 December
 
