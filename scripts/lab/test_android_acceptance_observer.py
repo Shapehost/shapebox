@@ -137,12 +137,32 @@ class ObserverTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, '^Missing or invalid Android ID$'):
                     observer.identity(rt)
 
+    def test_optional_file_read_uses_explicit_binary_without_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / 'sample data'
+            sample.write_bytes(b'synthetic public data\n')
+            link = Path(tmp) / 'link'
+            link.symlink_to(sample)
+
+            def read(path):
+                return subprocess.run(['/bin/sh', '-c', observer.OPTIONAL_FILE_READ, 'identity',
+                                       str(path), '/bin/cat'], env={'PATH': ''}, capture_output=True)
+
+            result = read(sample)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, sample.read_bytes())
+            for path in (link, Path(tmp), Path(tmp) / 'missing'):
+                with self.subTest(path=path):
+                    result = read(path)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, b'')
+
     def test_optional_identity_requires_confirmed_absence_or_complete_read(self):
         for listing, name, read, field in (
                 (SSH_LIST, 'ssh_host_test_key.pub', ('/bin/sh', '-c', observer.OPTIONAL_FILE_READ,
-                                                    'identity', '/etc/ssh/ssh_host_test_key.pub'), 'ssh_host_keys_sha256'),
+                                                    'identity', '/etc/ssh/ssh_host_test_key.pub', '/usr/bin/cat'), 'ssh_host_keys_sha256'),
                 (ADB_LIST, 'adb_keys', (*ADB_PREFIX, '/system/bin/sh', '-c', observer.OPTIONAL_FILE_READ,
-                                       'identity', '/data/misc/adb/adb_keys'), 'adb_keys_sha256')):
+                                       'identity', '/data/misc/adb/adb_keys', '/system/bin/cat'), 'adb_keys_sha256')):
             with self.subTest(field=field):
                 rt = self.identity_runtime('abcd')
                 del rt.outputs[listing]
