@@ -181,12 +181,14 @@ def optional_identity_digest(rt, container=None):
         listing = ('/usr/bin/ls', '-1A')
         pattern = r'ssh_host_.*_key[.]pub'
         shell = '/bin/sh'
+        cat = '/usr/bin/cat'
     else:
         directory = '/data/misc/adb'
         prefix = ('/usr/bin/docker', 'exec', '--user', '0', container)
         listing = ('/system/bin/toybox', 'ls', '-1A')
         pattern = 'adb_keys'
         shell = '/system/bin/sh'
+        cat = '/system/bin/cat'
 
     def checked(*argv):
         result = rt.command(*prefix, *argv, allow_failure=True)
@@ -221,14 +223,14 @@ def optional_identity_digest(rt, container=None):
             continue
         if not re.fullmatch(r'[a-zA-Z0-9_.-]+', name):
             raise RuntimeError('Unexpected identity file name')
-        value = checked(shell, '-c', OPTIONAL_FILE_READ, 'identity', directory + '/' + name)
+        value = checked(shell, '-c', OPTIONAL_FILE_READ, 'identity', directory + '/' + name, cat)
         if not value.strip():
             raise RuntimeError('Empty identity file')
         values.append(value)
     return digest(''.join(values))
 
 
-OPTIONAL_FILE_READ = 'test -f "$1" && test ! -L "$1" && cat "$1"'
+OPTIONAL_FILE_READ = 'test -f "$1" && test ! -L "$1" && "$2" "$1"'
 
 
 def identity(rt):
