@@ -929,16 +929,21 @@ the encoding with synthetic data.
   with file mode 0600. Pin its bytes in `AssignmentSHA256`.
 - Supply an absolute protected Unix `OperatorSocket`, the Ed25519
   public `OperatorKey` in lowercase hex and the retained
-  `MinimumInvalidThrough` withdrawal floor. Keep the signing key with
-  the independent operator. Never reconstruct these inputs from SQL.
-- `ReviewedSite` identifies the browser site. `Dedicated` must be true
-  after reviewing exclusive use of the registration. `RootDER` is the
-  base64 encoding of the customer CA certificate in DER form. If both
-  chains use that anchor, omit `DashboardRootDER` to preserve the original
-  review bytes. For a separate dashboard CA, put its base64 DER certificate
-  in `DashboardRootDER` immediately after `RootDER` and review the new
-  digest. Each chain must verify against its own anchor for the entire
-  window. The verifier never combines the two trust pools. Use
+  `MinimumInvalidThrough` withdrawal floor. Startup requires
+  `0 <= MinimumInvalidThrough < Generation <= 9007199254740991`.
+  Never lower the retained floor to allow startup. Keep the signing key
+  with the independent operator. Never reconstruct these inputs from SQL.
+- `ReviewedSite` must exactly match the browser site computed from the
+  preview base using the compiled Public Suffix List. For example, for
+  `https://apps.tenant.github.io` the site is `tenant.github.io` and the
+  registration is `github.io`. Set `Dedicated` to true only after reviewing
+  exclusive use of the registration.
+- `RootDER` is the base64 encoding of the customer CA certificate in DER
+  form. If both chains use that anchor, omit `DashboardRootDER` to preserve
+  the original review bytes. For a separate dashboard CA, put its base64
+  DER certificate in `DashboardRootDER` immediately after `RootDER` and
+  review the new digest. Each chain must verify against its own anchor
+  for the entire window. The verifier never combines the two trust pools. Use
   RFC 3339 UTC timestamps for `Start` and `End`. The current time must
   be inside the window and the assignment must cover its end.
 

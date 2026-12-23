@@ -18,6 +18,12 @@ on Unix, omit both shared inputs and supply `--customer-preview-review`
 and `--customer-preview-sha256` together. For dashboard-only operation,
 omit all three flags and the block.
 
+Before reading the database secret, the control plane checks the pinned
+customer review. `ReviewedSite` must match the browser site computed for
+the preview base using the compiled Public Suffix List. `Generation` must
+exceed the retained withdrawal floor (`MinimumInvalidThrough`). A mismatch
+or a withdrawn generation stops startup.
+
 Customer admission requires live approval even when the previous check
 succeeded. A brief outage can refuse a handshake. The independent
 background check resets its failure count on success. Three consecutive
@@ -59,8 +65,9 @@ shapebox diagnostics preview-origins --customer --dashboard https://example.com 
 The customer base must be a subdomain. Its registration, the dashboard
 registration and any shared preview registration must be distinct.
 Two browser sites under a private suffix can still share one registration.
-A successful check leaves domain control, exclusive use, DNS and TLS
-for independent review.
+The diagnostic checks only the supplied origins. It cannot validate the
+pinned review or confirm live approval. Domain control, exclusive use,
+DNS and TLS still require independent review.
 
 ## What the source enforces
 
