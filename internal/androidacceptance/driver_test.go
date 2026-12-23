@@ -1594,6 +1594,7 @@ func TestHundredCyclesClaimsM010AndReportsP95(t *testing.T) {
 	if !r.Passed || len(r.Cycles) != 100 || !slices.Contains(r.TrackerTasks, "M0-10") {
 		t.Fatalf("passed=%t cycles=%d tasks=%v failures=%v", r.Passed, len(r.Cycles), r.TrackerTasks, r.Failures)
 	}
+	requireNoM604Evidence(t, r)
 	for _, m := range r.Measurements {
 		if m.Metric == "checkpoint_resume" && (m.P95 == nil || m.Samples != 100 || m.Values != nil) {
 			t.Fatalf("resume measurement %+v", m)
