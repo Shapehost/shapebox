@@ -6409,3 +6409,21 @@ At `b27b389b0` the checkpoint retry fixture accepted a source at generation
 generation invalidated the history. The [reboot procedure](../../runbooks/release-n-reboot-replay.md)
 separates the initial inventory from the final pre-fault capture. L13
 remains held and no power action was taken.
+
+## Recovery guidance and acceptance boundaries on 23 December
+
+At `d66c5906c`, the [recovery CLI](../../../cmd/shapebox/user_recovery_test.go)
+withheld Undo for a missing or malformed deletion ID and after collection
+started, even when the response advertised eligibility. The new regression
+failed before the fix. The focused CLI tests and full user client package
+passed with the race detector. Older callers can still omit the optional
+deletion ID when submitting a request.
+
+At `985e3fc1d`, three Android report tests passed. A probe-only run of
+100 simulated cycles included no sample app credit. A two-cycle sample
+run claimed no 100-cycle credit. Installed qualification remains open.
+
+At `72009868a`, the Linux AMD64 service installation integration test
+binary cross-compiled and vet passed. The new final service read cases
+cover command failure with valid output, with and without managed
+forwarding. Execution on Linux remains open.
