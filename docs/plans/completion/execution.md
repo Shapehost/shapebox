@@ -6294,3 +6294,41 @@ The browser and command tests used separate loopback fixtures. The
 database stopped after the run. L17 remains held for an approved gateway,
 independent approval and assignment services, public DNS and TLS,
 installed guest traffic and public browser evidence.
+
+## Local verification on 23 December 2026
+
+The following database fixtures used PostgreSQL 16.16 and the Go race
+detector. They do not establish installed acceptance.
+
+- INS-46 at `74cd83865` passed ten checks covering the original selector,
+  export lifetime through signing and transport, issuer restart and
+  two-administrator review. At `989b2f095` the assignment digest and object
+  tests passed. Two nodes cannot claim one qualification receipt under
+  different challenges. Each installation still needs separate review
+  and a fresh check under its original DATA lock. Unassigned history
+  blocks teardown. The retained archives remain unchanged.
+- At `06ee3d034` seven checks passed after keepalive renewal began locking
+  the lease before checking its deadline. The regression previously
+  renewed an expired lease while the session was still valid.
+- At `5907f0060` all six idle row-wait cases passed after failing
+  before the fix. Expired sessions left policy, reporter and activity
+  state unchanged. Expired terminal input advanced neither the sequence
+  nor the activity timestamp. Five related tests passed, including
+  activity replay and commit confirmation.
+- X13 at `2a1aecf77` exercised operation event replay and cursor handling
+  with an independent Python client across four combinations of preview
+  and terminal settings. At `b6037bc19` both inventory compatibility and the
+  client matrix passed. The client followed three history pages, checked
+  the active view separately and required the final cursor to be absent.
+  Standalone installation, upgrade and recovery remain open.
+
+The L17 [offline checks](../../runbooks/preview-domain.md) at `aa6627b1e`
+and `9de1025ba` covered customer registration and DNS comparison scope.
+At `2a8646b6d` customer tests in the control plane and preview origin
+packages passed. Startup refused a mismatched browser site and a generation
+at or below the withdrawal floor. These tests made no public DNS changes.
+
+For S08 at `55019763f`, the Linux AMD64 integration tests cross-compiled
+and integration vet passed. The forward upgrade review checks pending
+systemd jobs and transition observations. Linux execution and exclusive
+ownership of the installed service remain unverified.
