@@ -1729,6 +1729,21 @@ the machine `suspended`/`suspended`:
 
 ### H. Same-boot handoff A → B (window W4)
 
+**23 December 2026 hold on new handoffs and automated recovery.**
+Before staging, run the [offline inventory check](../../scripts/lab/check_handoff_inventory.py)
+from the reviewed checkout with
+`python3 -IB scripts/lab/check_handoff_inventory.py`. Stop on any failure.
+The pinned tool at `407fc408beb5` accepted anonymous worker descriptors
+for `kvm-vfio`, `kvm-arm-vgic-v3` and `kvm-arm-vgic-its` in a synthetic
+frozen inventory. Both forward handoff and recovery of a running target
+use this check before killing the frozen group. Preserve any interrupted
+work directory for review. Do not retry or edit the sealed tool in place.
+
+A replacement needs a reviewed pin and a new frozen copy for its own
+installation. Preserve the historical copies and receipts. Passing this
+offline check alone cannot establish that the real group is frozen or
+authorize a lab window.
+
 H.1. Stage the handoff [G7] and read its pins:
 
 ```bash
@@ -1776,8 +1791,8 @@ Pass: `tool_exit=0`, `receipt_stage=completed`, `receipt_runtime_acceptance=fals
 `NODE_UNIT_B`, `helper_cgroup_inode_after` ≠ `helper_cgroup_inode_before`; helper and node active on
 `/opt/agents-cloud-services/releases/<HELPER_B>/node-agent`; release A's bytes,
 the other pinned configs and the installer journal unchanged; the helper
-cgroup's new inode recorded by `observe-runtime.sh`. The tool kills only a
-frozen helper cgroup whose inventory holds no KVM descriptor; with the machine
+cgroup's new inode recorded by `observe-runtime.sh`. The required precondition for killing the frozen helper cgroup is
+an inventory with no KVM descriptor; with the machine
 suspended, that is the expected state. `agents-cloud-network.service` keeps
 running from release A's path (oneshot, `RemainAfterExit`); it is not
 restarted.
