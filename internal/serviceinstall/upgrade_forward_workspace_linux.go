@@ -42,7 +42,7 @@ func runInstalledForwardFreeze(ctx context.Context, data, dir *os.File, reviewed
 		if !intact() {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
-		o, err := observeStoppedUpgrade(step, helper.digest, evidence.Installed.Forwarding != nil)
+		o, err := observeStoppedUpgrade(step, helper.digest, evidence.Installed)
 		if err != nil || !intact() {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
