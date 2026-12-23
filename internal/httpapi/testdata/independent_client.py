@@ -53,9 +53,25 @@ def main():
     assert get("/v1/version", 404)["error"] == "not_found"
     assert get(base + "/machines?limit=1&limit=2", 400)["error"] == "query_not_supported"
     machines = get(base + "/machines")["machines"]
-    assert len(machines) == 1
-    assert machines[0]["id"] == f["machine"] and machines[0]["project_id"] == f["project"]
+    assert sorted(m["id"] for m in machines) == sorted([f["machine"], *f["history"]])
+    assert all(m["project_id"] == f["project"] for m in machines)
     assert get(other + "/machines")["machines"] == []
+
+    def check_pages(view, expected):
+        query = {"view": view, "limit": 1}
+        for index, machine_id in enumerate(expected):
+            page = get(base + "/machines?" + urllib.parse.urlencode(query))
+            assert len(page["machines"]) == 1
+            machine = page["machines"][0]
+            assert machine["id"] == machine_id and machine["project_id"] == f["project"]
+            if index + 1 == len(expected):
+                assert "next_after" not in page
+            else:
+                assert page["next_after"] == machine_id
+                query["after"] = page["next_after"]
+
+    check_pages("active", [f["machine"]])
+    check_pages("history", f["history"])
     operation = "/operations/" + f["operation"]
     record = get(base + operation)
     assert record["ID"] == f["operation"] and record["ProjectID"] == f["project"]

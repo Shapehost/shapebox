@@ -70,7 +70,12 @@ func TestIndependentClientPreviewMatrix(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				history := []string{"hist-2", "hist-4", "hist-6"}
+				if err := insertInventoryHistory(t, f, machine, history...).Commit(); err != nil {
+					t.Fatal(err)
+				}
 				input, err := json.Marshal(map[string]any{
+					"history": history,
 					"address": f.server.URL, "cookie": f.handler.cookie + "=" + f.token,
 					"project": f.project, "other": other, "operation": f.operation, "machine": machine,
 					"route": route.ID, "host": host, "terminal": terminal, "preview": preview,
