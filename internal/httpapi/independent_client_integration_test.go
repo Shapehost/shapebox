@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/operations"
 	"github.com/shapehost/shapebox/internal/previeworigin"
 	"github.com/shapehost/shapebox/internal/previewrelay"
 	"github.com/shapehost/shapebox/internal/streamlimit"
@@ -24,6 +25,16 @@ func TestIndependentClientPreviewMatrix(t *testing.T) {
 		for _, preview := range []bool{false, true} {
 			t.Run(fmt.Sprintf("terminal_%t/preview_%t", terminal, preview), func(t *testing.T) {
 				f, machine, _ := terminalRunningFixture(t)
+				// Give the independent consumer a complete, replayable history.
+				store := operations.Store{DB: f.db}
+				for i, state := range []string{"running", "succeeded"} {
+					if _, _, err := store.Transition(f.ctx, operations.TransitionRequest{
+						ProjectID: f.project, OperationID: f.operation, Key: state,
+						ExpectedRevision: int64(i), Status: state,
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if !terminal {
 					f.handler.terminalBroker, f.handler.terminalContext, f.handler.terminalSlots = nil, nil, nil
 				}

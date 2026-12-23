@@ -1,9 +1,28 @@
 """Independent v1 loopback consumer. Receive only synthetic fixture data on stdin."""
+import base64
 import http.client
 import ipaddress
 import json
 import sys
 import urllib.parse
+
+
+def read_events(response):
+    assert response.getheader("Content-Type") == "text/event-stream"
+    # The fixture is terminal. Require EOF after at most three events and a comment.
+    limit = 4 * 2048
+    body = response.read(limit + 1)
+    assert len(body) <= limit and body.endswith(b"\n\n")
+    events = []
+    for frame in body[:-2].split(b"\n\n"):
+        assert len(frame) + 2 <= 2048
+        lines = [line for line in frame.decode().split("\n") if not line.startswith(":")]
+        if not lines:
+            continue
+        fields = dict(line.split(": ", 1) for line in lines)
+        assert len(lines) == 3 and fields["event"] == "operation"
+        events.append((fields["id"], json.loads(fields["data"])))
+    return events
 
 
 def main():
@@ -13,14 +32,14 @@ def main():
     cookie = {"Cookie": f["cookie"]}
     bearer = {"Authorization": "Bearer " + f["cookie"].split("=", 1)[1]}
 
-    def get(path, status=200, headers=cookie):
+    def get(path, status=200, headers=cookie, decode=json.load):
         client = http.client.HTTPConnection(url.hostname, url.port, timeout=4)
         try:
             client.request("GET", path, headers=headers)
             response = client.getresponse()
             assert response.status == status, (response.status, status)
             assert response.getheader("Cache-Control") == "no-store"
-            return json.load(response)
+            return decode(response)
         finally:
             client.close()
 
@@ -43,6 +62,29 @@ def main():
     assert {"Revision", "Status", "DesiredState", "ObservedState"} <= record.keys()
     assert get(other + operation, 404)["error"] == "not_found"
     assert get("/v1/projects/foreign" + operation, 404)["error"] == "not_found"
+
+    path = base + operation + "/events"
+    history = get(path, decode=read_events)
+    assert len(history) == 3
+    scope = ":".join(base64.urlsafe_b64encode(f[key].encode()).decode().rstrip("=")
+                     for key in ("project", "operation"))
+    for revision, (cursor, event) in enumerate(history):
+        assert cursor == f"v1:{scope}:{revision}"
+        assert set(event) == {"operation_id", "type", "revision", "created_at"}
+        assert event["operation_id"] == f["operation"] and event["revision"] == revision
+        assert event["type"] == ("operation.requested" if revision == 0 else "operation.transitioned")
+        assert isinstance(event["created_at"], str) and event["created_at"]
+
+    def resume(cursor):
+        return {**cookie, "Last-Event-ID": cursor}
+
+    for index in (0, 0, 1, 2):
+        assert get(path, headers=resume(history[index][0]), decode=read_events) == history[index + 1:]
+    assert get(path, 400, resume(f"v1:{scope}:01"))["error"] == "invalid_event_cursor"
+    assert get(other + operation + "/events", 400, resume(history[0][0]))["error"] == "invalid_event_cursor"
+    assert get(path, 409, resume(f"v1:{scope}:3"))["error"] == "event_cursor_ahead"
+    snapshot = get(base + operation)
+    assert snapshot["Revision"] == history[-1][1]["revision"] and snapshot["Status"] == "succeeded"
 
     route = "/machines/" + f["machine"] + "/previews/" + f["route"]
     assert get(base + route, 401, bearer)["error"] == "unauthorized"
