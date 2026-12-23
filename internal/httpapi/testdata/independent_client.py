@@ -7,22 +7,31 @@ import sys
 import urllib.parse
 
 
-def read_events(response):
+def operation_events(response):
     assert response.getheader("Content-Type") == "text/event-stream"
-    # The fixture is terminal. Require EOF after at most three events and a comment.
-    limit = 4 * 2048
-    body = response.read(limit + 1)
-    assert len(body) <= limit and body.endswith(b"\n\n")
-    events = []
-    for frame in body[:-2].split(b"\n\n"):
-        assert len(frame) + 2 <= 2048
-        lines = [line for line in frame.decode().split("\n") if not line.startswith(":")]
+    # Each fixture sends an initial comment and at most three event frames.
+    for frame_index in range(4):
+        frame = bytearray()
+        while True:
+            line = response.readline(2049 - len(frame))
+            if not line:
+                assert frame_index > 0 and not frame
+                return
+            frame.extend(line)
+            assert len(frame) <= 2048
+            if line == b"\n":
+                break
+        lines = [line for line in frame.decode().split("\n") if line and not line.startswith(":")]
         if not lines:
             continue
         fields = dict(line.split(": ", 1) for line in lines)
         assert len(lines) == 3 and fields["event"] == "operation"
-        events.append((fields["id"], json.loads(fields["data"])))
-    return events
+        yield fields["id"], json.loads(fields["data"])
+    assert response.read(1) == b""
+
+
+def read_events(response):
+    return list(operation_events(response))
 
 
 def main():
@@ -114,6 +123,25 @@ def main():
     else:
         assert get(base + route, 404)["error"] == "not_found"
         assert get(other + route, 404)["error"] == "not_found"
+
+    def sign_out_with_open_feed(response):
+        events = operation_events(response)
+        _, initial = next(events)
+        assert initial["operation_id"] == f["pending"] and initial["revision"] == 0
+        assert initial["type"] == "operation.requested"
+        client = http.client.HTTPConnection(url.hostname, url.port, timeout=4)
+        try:
+            headers = {**cookie, "Origin": f["address"], "Content-Type": "application/json",
+                       "X-CSRF-Token": session["csrf"]}
+            client.request("POST", "/v1/logout", body=b"{}", headers=headers)
+            with client.getresponse() as result:
+                assert result.status == 204 and result.read() == b""
+        finally:
+            client.close()
+        # The pending operation cannot end the stream. Wait for server-side EOF.
+        assert list(events) == []
+
+    get(base + "/operations/" + f["pending"] + "/events", decode=sign_out_with_open_feed)
 
 
 if __name__ == "__main__":

@@ -7,10 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os/exec"
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/operations"
 	"github.com/shapehost/shapebox/internal/previeworigin"
 	"github.com/shapehost/shapebox/internal/previewrelay"
@@ -24,9 +26,26 @@ func TestIndependentClientPreviewMatrix(t *testing.T) {
 	for _, terminal := range []bool{false, true} {
 		for _, preview := range []bool{false, true} {
 			t.Run(fmt.Sprintf("terminal_%t/preview_%t", terminal, preview), func(t *testing.T) {
-				f, machine, _ := terminalRunningFixture(t)
+				fixture := eventFixtureWithHandler(t, func(f *eventFixture, _ config.Config) http.Handler {
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.Method == http.MethodPost && r.URL.Path == "/v1/logout" {
+							if n, _, _ := f.handler.eventPool.InUse(); n != 1 {
+								t.Errorf("active operation streams at logout = %d, want 1", n)
+							}
+						}
+						f.handler.ServeHTTP(w, r)
+					})
+				})
+				f, machine, _ := terminalRunningOn(t, fixture)
 				// Give the independent consumer a complete, replayable history.
 				store := operations.Store{DB: f.db}
+				pending, _, err := store.Admit(f.ctx, operations.Request{
+					ProjectID: f.project, Action: "machine.create", IdempotencyKey: "live-feed",
+					DesiredState: json.RawMessage(`{}`),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
 				for i, state := range []string{"running", "succeeded"} {
 					if _, _, err := store.Transition(f.ctx, operations.TransitionRequest{
 						ProjectID: f.project, OperationID: f.operation, Key: state,
@@ -75,7 +94,7 @@ func TestIndependentClientPreviewMatrix(t *testing.T) {
 					t.Fatal(err)
 				}
 				input, err := json.Marshal(map[string]any{
-					"history": history,
+					"history": history, "pending": pending.ID,
 					"address": f.server.URL, "cookie": f.handler.cookie + "=" + f.token,
 					"project": f.project, "other": other, "operation": f.operation, "machine": machine,
 					"route": route.ID, "host": host, "terminal": terminal, "preview": preview,
@@ -91,6 +110,7 @@ func TestIndependentClientPreviewMatrix(t *testing.T) {
 				if out, err := cmd.CombinedOutput(); err != nil || string(out) != "ok\n" {
 					t.Fatalf("independent v1 probe: %v: %s", err, out)
 				}
+				waitStreamSlots(t, f.handler, 0)
 			})
 		}
 	}
