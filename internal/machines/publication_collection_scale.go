@@ -280,7 +280,7 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 	if enforce {
 		holder = collectorHolderSQL("$1", "t.project_id")
 	}
-	var publication string
+	var publication, pickedOperation string
 	if reported != nil && !reported.valid() {
 		// The publication columns' CHECK constraints are exactly valid(), so no
 		// tombstone matches. The node-supplied values never reach SQL: a NUL
@@ -291,9 +291,9 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 		// node reports no role).
 		e = sql.ErrNoRows
 	} else {
-		e = tx.QueryRowContext(ctx, `SELECT t.publication_id FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id WHERE t.collector_node_id=$1 AND t.revoked_at IS NULL AND t.collected_at IS NULL AND t.grace_until<=clock_timestamp() AND (t.collection_started_at IS NOT NULL OR t.next_check_at<=clock_timestamp())
+		e = tx.QueryRowContext(ctx, `SELECT t.publication_id,t.operation_id FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id WHERE t.collector_node_id=$1 AND t.revoked_at IS NULL AND t.collected_at IS NULL AND t.grace_until<=clock_timestamp() AND (t.collection_started_at IS NOT NULL OR t.next_check_at<=clock_timestamp())
  AND CASE WHEN $2::text IS NULL THEN t.collector_node_id=t.node_id ELSE p.backend_id=$2::text AND p.backend_config_sha256=$3::text AND p.backend_scope=$4::text END AND `+holder+`
- ORDER BY t.collection_started_at NULLS LAST,t.next_check_at,t.publication_id LIMIT 1`, node, reportedID, reportedConfig, reportedScope).Scan(&publication)
+ ORDER BY t.collection_started_at NULLS LAST,t.next_check_at,t.publication_id LIMIT 1`, node, reportedID, reportedConfig, reportedScope).Scan(&publication, &pickedOperation)
 	}
 	if errors.Is(e, sql.ErrNoRows) || !backend.Enabled || !backend.valid() {
 		if e = authenticate(ctx, tx, leaf, node); e != nil {
@@ -317,10 +317,33 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 		// Reassigned, or its holder row withdrawn, since the unlocked lookup.
 		return nil, nil, nil
 	}
+	if errors.Is(e, ErrConflict) && p.ID == publication {
+		// An undo can commit while lockCollection waits for the project.
+		// Do not hide a conflict decoding a still-live collection.
+		var revoked bool
+		if err := tx.QueryRowContext(ctx, `SELECT revoked_at IS NOT NULL FROM snapshot_publication_tombstones WHERE operation_id=$1`, pickedOperation).Scan(&revoked); err != nil {
+			return nil, nil, err
+		}
+		if revoked {
+			return nil, nil, tx.Commit()
+		}
+	}
 	if e != nil {
 		return nil, nil, e
 	}
-	if t.CollectedAt != nil {
+	if t.CollectedAt != nil || t.OperationID != pickedOperation {
+		return nil, nil, tx.Commit()
+	}
+	// The first query only selected a candidate. Another poll may have
+	// deferred it before we took the locks. Recheck the schedule against
+	// database time before changing a deferral or starting any work.
+	var due bool
+	if e = tx.QueryRowContext(ctx, `SELECT grace_until<=clock_timestamp()
+		AND (collection_started_at IS NOT NULL OR next_check_at<=clock_timestamp())
+		FROM snapshot_publication_tombstones WHERE operation_id=$1`, pickedOperation).Scan(&due); e != nil {
+		return nil, nil, e
+	}
+	if !due {
 		return nil, nil, tx.Commit()
 	}
 	if (reported == nil && t.CollectorNodeID != t.NodeID) || (reported != nil && (reported.ID != p.Backend.ID || reported.ConfigSHA256 != p.Backend.ConfigSHA256 || reported.Scope != p.Backend.Scope)) {
