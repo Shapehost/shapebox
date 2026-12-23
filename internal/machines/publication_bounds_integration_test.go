@@ -129,6 +129,92 @@ func TestPublicationRepeatedContention(t *testing.T) {
 	t.Logf("wins=%v longest consecutive refusals=%d", wins, longest)
 }
 
+func TestPublicationContentionAfterLostReleaseReply(t *testing.T) {
+	s, db, ctx, cert, first, other, backend := twoPublicationSources(t)
+	admitted := map[string]publicationContender{}
+	checkHolds := func(active string) {
+		t.Helper()
+		// Every verified export keeps its remote charge. Only the current
+		// export may still own the staging slot and source reference.
+		rows, err := db.QueryContext(ctx, `SELECT r.publication_id,r.project_id,f.snapshot_id,
+			r.remote_mib,r.staging_mib,r.remote_released_at IS NULL,
+			r.staging_released_at IS NULL,f.released_at IS NULL
+			FROM snapshot_publication_reservations r FULL JOIN snapshot_transfer_references f
+			USING (publication_id,project_id,node_id)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		seen := map[string]bool{}
+		for rows.Next() {
+			var id, project, snapshot string
+			var remote, staging int64
+			var charged, held, referenced bool
+			if err := rows.Scan(&id, &project, &snapshot, &remote, &staging, &charged, &held, &referenced); err != nil {
+				t.Fatal(err)
+			}
+			want, ok := admitted[id]
+			if !ok || seen[id] || project != want.project || snapshot != want.snapshot ||
+				remote != 256 || staging != PublicationStagingMiB || !charged || held != (id == active) || referenced != held {
+				t.Fatalf("unexpected accounting for %s: remote=%d staging=%d charged=%t held=%t referenced=%t", id, remote, staging, charged, held, referenced)
+			}
+			seen[id] = true
+		}
+		if err := rows.Err(); err != nil || len(seen) != len(admitted) {
+			t.Fatalf("accounted for %d of %d publications: %v", len(seen), len(admitted), err)
+		}
+	}
+	verify := func(id string) hostruntime.ExportStatus {
+		t.Helper()
+		c, err := s.NextPublication(ctx, cert, backend)
+		if err != nil || c == nil || c.PublicationID != id {
+			t.Fatal("dispatch", id, err)
+		}
+		v, replay, err := s.CompletePublication(ctx, cert, PublicationResult{Command: *c, ManifestSHA256: strings.Repeat("e", 64)})
+		if err != nil || replay || v.State != "verified" || !v.ValidFor(*c) {
+			t.Fatal("verification", id, replay, err)
+		}
+		return hostruntime.ExportStatus{Version: 1, Command: *c, CommandSHA256: c.SHA256(), State: "released", Decision: &v.Decision}
+	}
+	for i := 0; i < 3; i++ {
+		key := fmt.Sprintf("race-%d", i)
+		winner, denied := racePublicationRequests(t, s, ctx, backend,
+			publicationContender{"operator", "project", first.ID, key},
+			publicationContender{"foreign", "foreign-project", other.ID, key})
+		admitted[winner.publication.ID] = winner.publicationContender
+		release := verify(winner.publication.ID)
+		retry := func() (SnapshotPublication, bool, error) {
+			return s.CreatePublication(ctx, denied.actor, denied.project, denied.snapshot, denied.key, backend)
+		}
+		if p, replay, err := retry(); !errors.Is(err, ErrNoCapacity) || replay || p.ID != "" {
+			t.Fatal("verification freed the slot early", i, replay, err)
+		}
+		checkHolds(winner.publication.ID)
+		// Discard the committed reply. The waiting caller acquires the slot
+		// before the node retries its old release against the reopened store.
+		if _, replay, err := s.CompletePublicationRelease(ctx, cert, release); err != nil || replay {
+			t.Fatal("first release", i, replay, err)
+		}
+		s = NewStoreWithSigner(db, s.signer)
+		p, replay, err := retry()
+		if err != nil || replay || p.ID == "" || p.ProjectID != denied.project || p.SnapshotID != denied.snapshot {
+			t.Fatal("waiting caller did not progress", i, replay, err)
+		}
+		admitted[p.ID] = denied.publicationContender
+		checkHolds(p.ID)
+		old, replay, err := s.CompletePublicationRelease(ctx, cert, release)
+		if err != nil || !replay || old.State != "released" || !old.ValidFor(release.Command) {
+			t.Fatal("lost release replay", i, replay, err)
+		}
+		checkHolds(p.ID)
+		next := verify(p.ID)
+		if v, replay, err := s.CompletePublicationRelease(ctx, cert, next); err != nil || replay || v.State != "released" || !v.ValidFor(next.Command) {
+			t.Fatal("waiting caller release", i, replay, err)
+		}
+		checkHolds("")
+	}
+}
+
 func TestPublicationNodeBoundsAcrossProjects(t *testing.T) {
 	for _, name := range []string{"pending", "verified", "lifetime"} {
 		lifetime := name == "lifetime"
