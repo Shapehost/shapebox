@@ -4,11 +4,10 @@ import runpy
 import stat
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 
-def check():
-    tool = Path(__file__).with_name("checkpoint_transition_handoff.py")
+def check(tool=Path(__file__).with_name("checkpoint_transition_handoff.py")):
     handoff = runpy.run_path(str(tool))["Handoff"]
     obj = handoff.__new__(handoff)
     obj.r = {"freeze": {"identity": {"pid": 123}}}
@@ -33,21 +32,40 @@ def check():
     device = SimpleNamespace(st_mode=stat.S_IFCHR, st_rdev=7)
     descriptor = SimpleNamespace(st_mode=stat.S_IFREG)
     missed = []
+    # Stop at the first journal event. Never perform a kill or systemd action.
+    class Intent(Exception):
+        pass
+
+    obj.record = Mock(side_effect=Intent)
+    obj.command = Mock(side_effect=AssertionError("unexpected service action"))
     with patch("os.walk", return_value=[]), patch.object(Path, "read_text", read), \
             patch.object(Path, "stat", return_value=device), patch("os.scandir", scan), \
-            patch("os.stat", return_value=descriptor):
+            patch("os.stat", return_value=descriptor), \
+            patch.object(Path, "write_text", side_effect=AssertionError("unexpected write")):
         with patch("os.readlink", return_value="anon_inode:[eventfd]"):
             if obj.no_kvm() != 1:
                 raise RuntimeError("ordinary frozen inventory failed")
-        for name in ("kvm-vm", "kvm-vcpu:0", "kvm-vfio", "kvm-arm-vgic-v3", "kvm-arm-vgic-its"):
+            try:
+                obj.kill_frozen_empty_workload()
+            except Intent:
+                obj.record.assert_called_once_with("kill_intent", no_kvm_process_count=1)
+            else:
+                raise RuntimeError("ordinary inventory never reached the journal boundary")
+        names = ("kvm-vm", "kvm-vcpu:0", "kvm-vfio", "kvm-arm-vgic-v2",
+                 "kvm-arm-vgic-v3", "kvm-arm-vgic-its", "kvm-device")
+        for name in (*names, *("[" + label + "]" for label in names)):
+            obj.record.reset_mock()
             with patch("os.readlink", return_value="anon_inode:" + name):
                 try:
-                    obj.no_kvm()
+                    obj.kill_frozen_empty_workload()
+                except Intent:
+                    obj.record.assert_called_once_with("kill_intent", no_kvm_process_count=1)
+                    missed.append(name)
                 except RuntimeError as err:
                     if str(err) != "Active KVM workload prevents handoff":
                         raise
                 else:
-                    missed.append(name)
+                    raise RuntimeError("missing inventory decision")
     return missed
 
 

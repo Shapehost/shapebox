@@ -1744,6 +1744,18 @@ installation. Preserve the historical copies and receipts. Passing this
 offline check alone cannot establish that the real group is frozen or
 authorize a lab window.
 
+For offline review only, run
+`python3 -IB scripts/lab/test_m5_handoff_inventory.py`.
+The [regression test](../../scripts/lab/test_m5_handoff_inventory.py)
+applies a [candidate patch](../../scripts/lab/m5_handoff_inventory.patch)
+to a temporary copy. It compares both versions at the first journal
+event shared by forward handoff and recovery. On 23 December the original
+reached `kill_intent` for ten of fourteen simulated KVM handle forms.
+The candidate refused all fourteen before that event and accepted an
+ordinary event descriptor. Five existing handoff tests also passed on
+the candidate. No cgroup was modified. The candidate digest in the test
+is for reproduction only. The hold remains in effect.
+
 H.1. Stage the handoff [G7] and read its pins:
 
 ```bash
