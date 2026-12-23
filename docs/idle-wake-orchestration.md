@@ -98,3 +98,25 @@ At `18d90b01d` both [explicit suspension and foreign project tests](../internal/
 passed three times with the race detector on disposable PostgreSQL 16.16.
 BRW-15 covers the installed private flow only. A fresh candidate, public
 exposure and cross-host continuity still need their own evidence.
+
+## Expiry while waiting for a database row
+
+Keepalive renewal locks the matching lease before checking its deadline
+against the database clock. If the lease expires while the caller waits,
+renewal returns a conflict even when the session remains valid. Acquire a
+new lease if the workload still needs one. A successful renewal cannot
+extend the session or the machine's maximum runtime.
+
+Idle policy and activity transactions recheck session expiry before
+commit. Expired terminal input is ignored. If its deadline passes while
+the transaction waits, neither the input sequence nor the last activity
+timestamp advances.
+
+On 23 December 2026, twelve integration tests passed at `a8f183d68` with
+PostgreSQL 16.16 and the Go race detector. The [queued renewal test](../internal/machines/idle_authority_integration_test.go)
+held the lease past its deadline with the session still live. The
+[row wait tests](../internal/machines/idle_timing_integration_test.go)
+checked four session deadlines and two terminal deadlines and verified
+that the rejected writes left stored state unchanged. These were local
+database fixtures. Installed suspension and wake still require separate
+evidence.

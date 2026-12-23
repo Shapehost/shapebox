@@ -16,7 +16,7 @@ func TestFrozenUpgradeTasks(t *testing.T) {
 	journalOK(t, unix.Stat("/dev/zero", &device))
 	membership := "0::" + helperMemoryCgroup + "/supervisor\n"
 	for _, name := range []string{
-		"limits", "repeat", "late device", "leader device", "kvm-vm", "kvm-vcpu", "dangling", "not a link",
+		"limits", "repeat", "late device", "leader device", "kvm-vm", "kvm-vcpu", "kvm-vfio", "kvm-arm-vgic-v3", "kvm-arm-vgic-its", "dangling", "not a link",
 		"missing fd", "linked fd directory", "bad fd", "negative fd", "bad tid", "zero tid", "missing leader",
 		"wrong group", "extra group", "missing group", "unpinned", "canceled", "missing directory",
 	} {
@@ -87,7 +87,7 @@ func TestFrozenUpgradeTasks(t *testing.T) {
 				journalOK(t, os.Symlink(alias, filepath.Join(fds, "1")))
 			case "leader device":
 				journalOK(t, os.Symlink("/dev/zero", filepath.Join(leader, "fd", "1")))
-			case "kvm-vm", "kvm-vcpu":
+			case "kvm-vm", "kvm-vcpu", "kvm-vfio", "kvm-arm-vgic-v3", "kvm-arm-vgic-its":
 				target := filepath.Join(base, "anon_inode:["+name+"]")
 				journalOK(t, os.WriteFile(target, nil, 0600))
 				journalOK(t, os.Symlink(target, filepath.Join(fds, "1")))

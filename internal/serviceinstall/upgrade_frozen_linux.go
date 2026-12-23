@@ -5,7 +5,6 @@ import (
 	"os"
 	"runtime"
 	"strconv"
-	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -85,7 +84,7 @@ func scanFrozenUpgradeFDs(ctx context.Context, parent int, tid string, kvmRdev u
 			return 0, ErrRecoveryRequired
 		}
 		target := string(buf[:n])
-		if strings.Contains(target, "kvm-vm") || strings.Contains(target, "kvm-vcpu") {
+		if upgradeKVMTarget(target) {
 			return 0, ErrRecoveryRequired
 		}
 		// Follow only this procfs magic link to catch alternate device names.
