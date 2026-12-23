@@ -245,9 +245,13 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 			default:
 				// Use the admission checks on the original verified receipt.
 				// Release of staging is a separate event.
+				var receipt PublicationCompletion
 				export, err := decodePublicationCommand(p, command, hash)
 				if err == nil {
-					_, err = decodePublicationCompletion(export, completion, false)
+					receipt, err = decodePublicationCompletion(export, completion, false)
+				}
+				if err == nil {
+					_, err = verifiedRestoreSource(p, source.Manifest, receipt)
 				}
 				if err != nil {
 					restore = false

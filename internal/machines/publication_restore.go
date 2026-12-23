@@ -37,6 +37,27 @@ func (s *Store) RestorePublication(ctx context.Context, actor, project, publicat
 // publication restore placement (see createPlacementBudget).
 var restorePlacementBudget = 5 * time.Second
 
+// Both recovery and admission must bind the verified export to the captured
+// disk pair, including its lengths and digests, even after local deletion.
+func verifiedRestoreSource(p SnapshotPublication, manifest *hostruntime.SnapshotManifest, completion PublicationCompletion) (hostruntime.PublicationRestoreSource, error) {
+	if manifest == nil {
+		return hostruntime.PublicationRestoreSource{}, ErrConflict
+	}
+	source := hostruntime.PublicationRestoreSource{
+		PublicationFormat:         clonePublicationFormat(p.PublicationFormat),
+		PublicationID:             p.ID,
+		PublicationManifestSHA256: completion.Decision.ManifestSHA256,
+		BackendID:                 p.Backend.ID,
+		BackendConfigSHA256:       p.Backend.ConfigSHA256,
+		BackendScope:              p.Backend.Scope,
+		Snapshot:                  *manifest,
+	}
+	if !source.Valid() || source.SourceSpec() != p.Source {
+		return hostruntime.PublicationRestoreSource{}, ErrConflict
+	}
+	return source, nil
+}
+
 func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publication, key string, backend PublicationBackend) (Machine, bool, error) {
 	var empty Machine
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -260,9 +281,9 @@ func (s *Store) restorePublicationOnce(ctx context.Context, actor, project, publ
 	if e = publicationNotTombstoned(ctx, tx, p.ID); e != nil {
 		return empty, false, e
 	}
-	source := hostruntime.PublicationRestoreSource{PublicationFormat: clonePublicationFormat(p.PublicationFormat), PublicationID: p.ID, PublicationManifestSHA256: completion.Decision.ManifestSHA256, BackendID: p.Backend.ID, BackendConfigSHA256: p.Backend.ConfigSHA256, BackendScope: p.Backend.Scope, Snapshot: *r.Manifest}
-	if !source.Valid() || source.SourceSpec() != p.Source {
-		return empty, false, ErrConflict
+	source, e := verifiedRestoreSource(p, r.Manifest, completion)
+	if e != nil {
+		return empty, false, e
 	}
 	ids := make([]string, 4)
 	for i := range ids {
