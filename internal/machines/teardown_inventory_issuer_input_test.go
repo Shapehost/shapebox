@@ -126,6 +126,16 @@ func TestQualifiedIssuerInput(t *testing.T) {
 					if !files.bound() {
 						t.Fatal("fresh challenge lost its binding")
 					}
+					reopened, err := openQualifiedSelector(step, path, pin)
+					must(err)
+					defer reopened.close()
+					for label, replacement := range map[string]*qualifiedSelectorFile{"missing": nil, "reopened": reopened} {
+						other := files
+						other.selector = replacement
+						if other.bound() {
+							t.Errorf("%s selector retained qualified custody", label)
+						}
+					}
 					cancel()
 					if !pairedCustodyLive(step) || files.bound() {
 						t.Fatal("live request retained cancelled issuer authority")
