@@ -31,9 +31,18 @@ func (p upgradeHelperProcess) pinned() bool {
 }
 
 type stoppedUpgradeUnits struct {
-	node, helper, forwarding    ServiceState
+	node, helper, forwarding    upgradeUnitObservation
 	process                     upgradeHelperProcess
 	bootID, meminfo, nodeMemory string
+}
+
+func (o stoppedUpgradeUnits) validServices(installed Plan, helperPID int) bool {
+	node, helper, forwarding := expectedStoppedUnits(installed)
+	helper.MainPID = helperPID
+	return helperPID > 1 && o.helper.control == helperMemoryCgroup &&
+		o.node.changed != 0 && o.helper.changed != 0 &&
+		o.node.ServiceState == node && o.helper.ServiceState == helper &&
+		o.forwarding.ServiceState == forwarding && (installed.Forwarding == nil) == (o.forwarding.changed == 0)
 }
 
 // The node-UID observer must use ProbeProcess on the installed socket
@@ -99,7 +108,6 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 	if limit, ok := helperMemoryLimit(tail.Proof.Installed); ok && groups[2].MemoryMax != strconv.FormatUint(limit, 10) {
 		return ErrRecoveryRequired
 	}
-	node, helper, forwarding := expectedStoppedUnits(tail.Proof.Installed)
 	grant := plan.Authorization.Payload.ExpiresAt
 	timer := upgradeReviewClock{clock: r.clock}
 	if timer.sample().Before(tail.Proof.IntentTime) || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
@@ -119,8 +127,7 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 			return ErrRecoveryRequired
 		}
 		first = o
-		helper.MainPID = o.process.pid
-		if o.node != node || o.helper != helper || o.forwarding != forwarding {
+		if !o.validServices(tail.Proof.Installed, o.process.pid) {
 			return ErrRecoveryRequired
 		}
 		if started {
@@ -133,7 +140,7 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 			return ErrRecoveryRequired
 		}
 		properties, err := memoryProperties([]byte(o.nodeMemory))
-		if err != nil || properties["MainPID"] != "0" || properties["MemoryMax"] != groups[6].MemoryMax || properties["MemorySwapMax"] != "0" {
+		if err != nil || properties["MainPID"] != "0" || properties["ControlGroup"] != o.node.control || properties["MemoryMax"] != groups[6].MemoryMax || properties["MemorySwapMax"] != "0" {
 			return ErrRecoveryRequired
 		}
 		current, err := readStoppedUpgradeGroups(root, groups, g.CgroupDevice, o.process.pid, properties["ControlGroup"])

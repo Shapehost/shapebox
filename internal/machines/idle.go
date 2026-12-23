@@ -152,7 +152,7 @@ func (s *Store) GetIdlePolicy(ctx context.Context, p auth.Principal, project, ma
 	if e != nil {
 		return IdleState{}, e
 	}
-	return commitIdleState(ctx, tx, m)
+	return commitIdleState(ctx, tx, p, m)
 }
 func (s *Store) SetIdlePolicy(ctx context.Context, p auth.Principal, project, machine string, policy IdlePolicy) (IdleState, error) {
 	if !policy.Valid() {
@@ -174,16 +174,25 @@ func (s *Store) SetIdlePolicy(ctx context.Context, p auth.Principal, project, ma
 	if e != nil {
 		return IdleState{}, e
 	}
-	return commitIdleState(ctx, tx, m)
+	return commitIdleState(ctx, tx, p, m)
+}
+
+// A policy, reporter or terminal row can remain locked past session
+// expiry even after admission through the machine lock.
+func commitIdleAction(ctx context.Context, tx *sql.Tx, p auth.Principal) error {
+	if err := checkIdleExpiry(ctx, tx, p); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Policy deadlines, wake identity and lease expiry are one confirmed view.
-func commitIdleState(ctx context.Context, tx *sql.Tx, m Machine) (IdleState, error) {
+func commitIdleState(ctx context.Context, tx *sql.Tx, p auth.Principal, m Machine) (IdleState, error) {
 	out, err := idleState(ctx, tx, m)
 	if err != nil {
 		return IdleState{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = commitIdleAction(ctx, tx, p); err != nil {
 		return IdleState{}, err
 	}
 	return out, nil
@@ -211,7 +220,7 @@ func (s *Store) RecordActivity(ctx context.Context, p auth.Principal, project, m
 	if e != nil {
 		return e
 	}
-	return tx.Commit()
+	return commitIdleAction(ctx, tx, p)
 }
 
 func recordRunningInterval(ctx context.Context, tx *sql.Tx, machine string, generation int64) error {
@@ -240,18 +249,26 @@ func (s *Store) RecordTerminalInput(ctx context.Context, p auth.Principal, proje
 	if m.Generation != generation || m.DesiredState != "running" || m.ObservedState != "running" {
 		return ErrConflict
 	}
-	result, e := tx.ExecContext(ctx, `UPDATE terminal_sessions SET idle_input_sequence=$6 WHERE id=$1 AND machine_id=$2 AND user_id=$3 AND auth_session_id=$4 AND start_operation_id=$5 AND phase='open' AND expires_at>clock_timestamp() AND idle_input_sequence<$6`, terminal, machine, p.User.ID, p.SessionID, m.CurrentOperationID, int64(sequence))
+	// The UPDATE can evaluate its predicate before waiting for a row lock.
+	// Keep the locked terminal's deadline through the policy write as well.
+	var expires time.Time
+	e = tx.QueryRowContext(ctx, `UPDATE terminal_sessions SET idle_input_sequence=$6 WHERE id=$1 AND machine_id=$2 AND user_id=$3 AND auth_session_id=$4 AND start_operation_id=$5 AND phase='open' AND expires_at>clock_timestamp() AND idle_input_sequence<$6 RETURNING expires_at`, terminal, machine, p.User.ID, p.SessionID, m.CurrentOperationID, int64(sequence)).Scan(&expires)
+	if e == sql.ErrNoRows {
+		return commitIdleAction(ctx, tx, p)
+	}
 	if e != nil {
 		return e
 	}
-	changed, e := result.RowsAffected()
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies SET last_activity_at=clock_timestamp(),activity_generation=$2 WHERE machine_id=$1`, machine, generation); e != nil {
+		return e
+	}
+	checked, _, e := idleSessionWindow(ctx, tx, p)
 	if e != nil {
 		return e
 	}
-	if changed > 0 {
-		if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies SET last_activity_at=clock_timestamp(),activity_generation=$2 WHERE machine_id=$1`, machine, generation); e != nil {
-			return e
-		}
+	if !checked.Before(expires) {
+		// Ignore expired input and roll back both the sequence and activity.
+		return nil
 	}
 	return tx.Commit()
 }
@@ -283,7 +300,7 @@ func (s *Store) RecordApplicationActivity(ctx context.Context, p auth.Principal,
 	var prior int64
 	e = tx.QueryRowContext(ctx, `SELECT sequence FROM machine_activity_reporters WHERE machine_id=$1 AND auth_session_id=$2 AND reporter=$3`, machine, p.SessionID, reporter).Scan(&prior)
 	if e == nil && prior >= sequence {
-		return tx.Commit()
+		return commitIdleAction(ctx, tx, p)
 	}
 	if e != nil && e != sql.ErrNoRows {
 		return e
@@ -303,5 +320,5 @@ func (s *Store) RecordApplicationActivity(ctx context.Context, p auth.Principal,
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies SET last_activity_at=clock_timestamp(),activity_generation=$2 WHERE machine_id=$1`, machine, generation); e != nil {
 		return e
 	}
-	return tx.Commit()
+	return commitIdleAction(ctx, tx, p)
 }

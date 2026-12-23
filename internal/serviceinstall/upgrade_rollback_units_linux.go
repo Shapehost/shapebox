@@ -14,7 +14,7 @@ type rollbackUnits struct {
 	nodeChanged, helperChanged, forwardingChanged         uint64
 }
 
-const rollbackUnitProperties = "Id,LoadState,ActiveState,SubState,FragmentPath,DropInPaths,MainPID,UnitFileState,ControlPID,Job,TriggeredBy,ControlGroup,StateChangeTimestampMonotonic"
+const upgradeUnitProperties = "Id,LoadState,ActiveState,SubState,FragmentPath,DropInPaths,MainPID,UnitFileState,ControlPID,Job,TriggeredBy,ControlGroup,StateChangeTimestampMonotonic"
 
 func observeRollbackUnits(ctx context.Context, installed Plan) (rollbackUnits, error) {
 	if upgradeReviewExpired(ctx) {
@@ -24,12 +24,12 @@ func observeRollbackUnits(ctx context.Context, installed Plan) (rollbackUnits, e
 	if err != nil {
 		return rollbackUnits{}, ErrRecoveryRequired
 	}
-	return readRollbackUnits(ctx, installed, boot, showRollbackUnit)
+	return readRollbackUnits(ctx, installed, boot, showUpgradeUnit)
 }
 
-func showRollbackUnit(ctx context.Context, unit string) ([]byte, error) {
+func showUpgradeUnit(ctx context.Context, unit string) ([]byte, error) {
 	// --all preserves the empty Job, DropInPaths and ControlGroup values.
-	return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+rollbackUnitProperties)
+	return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+upgradeUnitProperties)
 }
 
 func readRollbackUnits(ctx context.Context, installed Plan, boot string, show func(context.Context, string) ([]byte, error)) (rollbackUnits, error) {
@@ -65,33 +65,55 @@ func readRollbackUnits(ctx context.Context, installed Plan, boot string, show fu
 }
 
 func parseRollbackUnit(raw []byte, name string, want ServiceState) (string, uint64, error) {
-	if len(raw) == 0 || len(raw) > 4096 || raw[len(raw)-1] != '\n' {
+	unit, err := parseUpgradeUnit(raw, name)
+	if err != nil || unit.MainPID != 0 || unit.ServiceState != want {
 		return "", 0, ErrRecoveryRequired
+	}
+	return unit.control, unit.changed, nil
+}
+
+// Preserve the control group and state transition alongside each service.
+// Only the forward helper may have a live main process.
+type upgradeUnitObservation struct {
+	ServiceState
+	control string
+	changed uint64
+}
+
+func parseUpgradeUnit(raw []byte, name string) (upgradeUnitObservation, error) {
+	if len(raw) == 0 || len(raw) > 4096 || raw[len(raw)-1] != '\n' {
+		return upgradeUnitObservation{}, ErrRecoveryRequired
 	}
 	values := make(map[string]string)
 	for line := range strings.SplitSeq(string(raw[:len(raw)-1]), "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if _, duplicate := values[k]; !ok || duplicate {
-			return "", 0, ErrRecoveryRequired
+			return upgradeUnitObservation{}, ErrRecoveryRequired
 		}
 		values[k] = v
 	}
-	for key := range strings.SplitSeq(rollbackUnitProperties, ",") {
+	for key := range strings.SplitSeq(upgradeUnitProperties, ",") {
 		if _, ok := values[key]; !ok {
-			return "", 0, ErrRecoveryRequired
+			return upgradeUnitObservation{}, ErrRecoveryRequired
 		}
 	}
 	group := values["ControlGroup"]
 	stamp := values["StateChangeTimestampMonotonic"]
 	changed, err := strconv.ParseUint(stamp, 10, 64)
-	if len(values) != strings.Count(rollbackUnitProperties, ",")+1 ||
-		values["Id"] != name || values["LoadState"] != want.LoadState ||
-		values["ActiveState"] != want.ActiveState || values["SubState"] != want.SubState ||
-		values["FragmentPath"] != want.FragmentPath || values["UnitFileState"] != want.UnitFileState ||
-		values["DropInPaths"] != "" || values["MainPID"] != "0" || values["ControlPID"] != "0" || values["Job"] != "" || values["TriggeredBy"] != "" ||
+	pid, pidErr := strconv.ParseUint(values["MainPID"], 10, 31)
+	if len(values) != strings.Count(upgradeUnitProperties, ",")+1 ||
+		values["Id"] != name || values["DropInPaths"] != "" ||
+		values["ControlPID"] != "0" || values["Job"] != "" || values["TriggeredBy"] != "" ||
 		group != "" && group != "/system.slice/"+name ||
+		pidErr != nil || strconv.FormatUint(pid, 10) != values["MainPID"] ||
 		err != nil || changed == 0 || changed == ^uint64(0) || strconv.FormatUint(changed, 10) != stamp {
-		return "", 0, ErrRecoveryRequired
+		return upgradeUnitObservation{}, ErrRecoveryRequired
 	}
-	return group, changed, nil
+	return upgradeUnitObservation{
+		ServiceState: ServiceState{
+			LoadState: values["LoadState"], ActiveState: values["ActiveState"], SubState: values["SubState"],
+			FragmentPath: values["FragmentPath"], MainPID: int(pid), UnitFileState: values["UnitFileState"],
+		},
+		control: group, changed: changed,
+	}, nil
 }
