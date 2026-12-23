@@ -91,7 +91,7 @@ func loadCustomerReview(cfg config.Config, path, digest string) (*customerReview
 	canonical, err := json.Marshal(r)
 	if err != nil || !bytes.Equal(raw, canonical) || r.Version != 1 || !r.Dedicated || r.ReviewedSite == "" ||
 		!customerID.MatchString(r.Project) || !customerID.MatchString(r.Binding) ||
-		r.Dashboard != cfg.ExternalOrigin || r.MinimumInvalidThrough < 0 || r.Generation == 0 || r.Generation > 1<<53-1 ||
+		r.Dashboard != cfg.ExternalOrigin || r.MinimumInvalidThrough < 0 || r.Generation <= uint64(r.MinimumInvalidThrough) || r.Generation > 1<<53-1 ||
 		customerPin(r.OperatorKey) == [32]byte{} || customerPin(r.AssignmentSHA256) == [32]byte{} || customerPin(r.Installation) == [32]byte{} ||
 		r.Start.Location() != time.UTC || r.End.Location() != time.UTC || !r.Start.Before(r.End) || time.Now().Before(r.Start) || !time.Now().Before(r.End) {
 		return nil, errCustomerStartup
@@ -113,7 +113,7 @@ func loadCustomerReview(cfg config.Config, path, digest string) (*customerReview
 	if cfg.Validate() != nil {
 		return nil, errCustomerStartup
 	}
-	if _, err := previeworigin.CustomerRegistration(r.Dashboard, r.Shared, r.Preview.BaseOrigin); err != nil {
+	if err := previeworigin.CheckCustomerReview(r.Dashboard, r.Shared, r.Preview.BaseOrigin, r.ReviewedSite); err != nil {
 		return nil, errCustomerStartup
 	}
 	return &r, nil

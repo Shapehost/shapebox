@@ -70,7 +70,23 @@ func TestCustomerReview(t *testing.T) {
 	dev.DevLoopback = true
 	refuse(dev, pin)
 	refuse(cfg, save(append([]byte(`{"Version":1,`), raw[1:]...)))
+	next := good
+	next.MinimumInvalidThrough, next.Generation = 1, 2
+	if got, err := loadCustomerReview(cfg, path, save(encode(next))); err != nil || got == nil {
+		t.Fatal("first generation after withdrawal", err)
+	}
+	private := good
+	private.Preview.BaseOrigin = "https://apps.tenant.github.io"
+	private.ReviewedSite = "tenant.github.io"
+	if got, err := loadCustomerReview(cfg, path, save(encode(private))); err != nil || got == nil {
+		t.Fatal("browser site under private suffix", err)
+	}
+	private.ReviewedSite = "github.io"
+	refuse(cfg, save(encode(private)))
 	for name, change := range map[string]func(*customerReview){
+		"wrong reviewed site":    func(r *customerReview) { r.ReviewedSite = "other.org" },
+		"at withdrawal floor":    func(r *customerReview) { r.MinimumInvalidThrough = 1 },
+		"below withdrawal floor": func(r *customerReview) { r.MinimumInvalidThrough = 2 },
 		"offset":                 func(r *customerReview) { r.End = r.End.In(time.FixedZone("east", 3*3600)) },
 		"expired":                func(r *customerReview) { r.End = now.Add(-time.Second) },
 		"wrong dashboard":        func(r *customerReview) { r.Dashboard = "https://other.example.com" },
