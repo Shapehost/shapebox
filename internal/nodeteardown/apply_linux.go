@@ -75,6 +75,20 @@ type applier struct {
 
 func refused(reason, path string) error { return &Refusal{Reason: reason, Path: path} }
 
+// lockTeardownUnitDirectory locks only the shared systemd unit directory.
+// The caller owns the returned descriptor until receipt publication.
+func lockTeardownUnitDirectory(fs *fsys) (int, error) {
+	units, err := fs.openDir(serviceinstall.TeardownUnitDir)
+	if err != nil {
+		return -1, refused(RefusalObservationFailed, serviceinstall.TeardownUnitDir)
+	}
+	if err := unix.Flock(units, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		unix.Close(units)
+		return -1, refused(RefusalInstallerLockBusy, serviceinstall.TeardownUnitDir)
+	}
+	return units, nil
+}
+
 // Apply runs one teardown-apply. It returns a typed *Refusal on every
 // refusal; a refusal before the journal exists changed nothing.
 func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, error) {
@@ -165,14 +179,11 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 	// Serialize writers after DATA, before re-derivation or resume, through
 	// receipt publication. Checks and completed receipts remain read-only.
 	if !in.Check {
-		units, err := fs.openDir(serviceinstall.TeardownUnitDir)
+		units, err := lockTeardownUnitDirectory(fs)
 		if err != nil {
-			return res, refused(RefusalObservationFailed, serviceinstall.TeardownUnitDir)
+			return res, err
 		}
 		defer unix.Close(units)
-		if err := unix.Flock(units, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-			return res, refused(RefusalInstallerLockBusy, serviceinstall.TeardownUnitDir)
-		}
 	}
 	if state != journalCommitted {
 		// Fresh run (or a crash before the journal was committed): the
