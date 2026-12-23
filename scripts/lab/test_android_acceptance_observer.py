@@ -108,18 +108,28 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(body['guest_interfaces'], ['docker0', 'lo'])
         self.assertEqual(body['runtime_network_mode'], 'isolated_no_nic')
 
-    def test_identity_prints_digests_only(self):
+    def identity_runtime(self, android_id):
         outputs = {('/usr/bin/cat', '/etc/machine-id'): 'machine\n', ('/usr/bin/cat', '/etc/hostname'): 'host\n',
                    ('/bin/sh', '-c', 'cat /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true'): '',
                    INSPECT: CONTAINER,
-                   ('/usr/bin/docker', 'exec', CONTAINER, '/system/bin/settings', 'get', 'secure', 'android_id'): 'abcdef\n'}
-        body = observer.identity(FakeRuntime({**outputs, **STORAGE}))
+                   ('/usr/bin/docker', 'exec', CONTAINER, '/system/bin/settings', 'get', 'secure', 'android_id'): android_id}
+        return FakeRuntime({**outputs, **STORAGE})
+
+    def test_identity_prints_digests_only(self):
+        body = observer.identity(self.identity_runtime('abcdef\n'))
         self.assertEqual(body['android_data_inode'], 1234)
         self.assertEqual(body['os_machine_id_sha256'], hashlib.sha256(b'machine').hexdigest())
         self.assertEqual(body['android_id_sha256'], hashlib.sha256(b'abcdef').hexdigest())
         self.assertEqual(body['ssh_host_keys_sha256'], '')
         self.assertEqual(body['adb_keys_sha256'], '')
         self.assertNotIn('abcdef', json.dumps(body))
+
+    def test_identity_rejects_missing_or_malformed_android_id(self):
+        for value in (None, '', '  ', 'null\n', 'error', '1234567890abcdef0', 'abcd\n1234'):
+            with self.subTest(value=value):
+                rt = self.identity_runtime(value)
+                with self.assertRaisesRegex(RuntimeError, '^Missing or invalid Android ID$'):
+                    observer.identity(rt)
 
     def test_identity_requires_a_container_before_any_exec(self):
         for outputs in ({}, {INSPECT: ''}, {INSPECT: 'not-an-id'}, {INSPECT: CONTAINER + '\n' + CONTAINER}):
