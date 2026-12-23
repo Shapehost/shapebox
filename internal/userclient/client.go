@@ -67,6 +67,11 @@ var tombstoneOperationID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var codePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
 
+// ValidTombstoneOperationID reports whether id can identify a reviewed deletion.
+func ValidTombstoneOperationID(id string) bool {
+	return tombstoneOperationID.MatchString(id)
+}
+
 func Open(cfg Config) (*Client, error) {
 	u, e := url.Parse(cfg.Origin)
 	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || strings.HasSuffix(u.Host, ":") {
@@ -445,7 +450,7 @@ func (c *Client) namedMutation(ctx context.Context, name, project, action, targe
 			return nil, errors.New("unsupported mutation")
 		}
 	case action == "publication-delete-revoke" && len(extra) != 0:
-		if len(extra) != 1 || !tombstoneOperationID.MatchString(extra["tombstone_operation_id"]) {
+		if len(extra) != 1 || !ValidTombstoneOperationID(extra["tombstone_operation_id"]) {
 			return nil, errors.New("tombstone operation ID must be 32 lowercase hex digits")
 		}
 	case len(extra) != 0:

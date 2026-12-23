@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 func printSnapshotRecovery(out io.Writer, raw json.RawMessage) error {
@@ -66,8 +67,12 @@ func printSnapshotRecovery(out io.Writer, raw json.RawMessage) error {
 			retention = "Retained"
 		}
 		fmt.Fprintf(out, "  Retention: %s\n", retention)
-		if p.Retention == "tombstoned" && p.Actions["delete-revoke"].Eligible && p.TombstoneOperationID != "" {
-			fmt.Fprintf(out, "  Undo delete targets this deletion. Use --tombstone-operation %q with publication-delete-revoke.\n", p.TombstoneOperationID)
+		if p.Actions["delete-revoke"].Eligible {
+			if p.Retention == "tombstoned" && userclient.ValidTombstoneOperationID(p.TombstoneOperationID) {
+				fmt.Fprintf(out, "  Undo delete targets this deletion. Use --tombstone-operation %q with publication-delete-revoke.\n", p.TombstoneOperationID)
+			} else {
+				p.Actions["delete-revoke"] = machines.RecoveryAction{Reason: "Cannot confirm the pending deletion. Refresh recovery."}
+			}
 		}
 		if state == "canceled_dispatched" && p.RemoteReservedMiB > 0 && p.Retention != "collected" {
 			switch deletion := p.Actions["delete"]; {

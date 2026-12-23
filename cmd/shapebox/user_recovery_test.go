@@ -291,3 +291,45 @@ func TestSnapshotRecoveryHumanReviewedUndo(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestSnapshotRecoveryHumanReviewedUndoRequiresValidOperation(t *testing.T) {
+	id := strings.Repeat("a1", 16)
+	for _, tc := range []struct {
+		name, retention, operation string
+		available                  bool
+	}{
+		{"current deletion", "tombstoned", id, true},
+		{"missing", "tombstoned", "", false},
+		{"short", "tombstoned", id[:31], false},
+		{"long", "tombstoned", id + "a", false},
+		{"uppercase", "tombstoned", strings.ToUpper(id), false},
+		{"nonhex", "tombstoned", "g" + id[1:], false},
+		{"collection started", "collecting", id, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			operation := ""
+			if tc.operation != "" {
+				operation = fmt.Sprintf(`"tombstone_operation_id":%q,`, tc.operation)
+			}
+			raw := fmt.Sprintf(`{"publications":[{"publication":{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","state":"released"},
+				"retention":%q,%s"actions":{"delete-revoke":{"eligible":true}}}]}`, tc.retention, operation)
+			var out bytes.Buffer
+			if err := printSnapshotRecovery(&out, []byte(raw)); err != nil {
+				t.Fatal(err)
+			}
+			s := out.String()
+			if tc.available {
+				if !strings.Contains(s, fmt.Sprintf("--tombstone-operation %q", id)) ||
+					!strings.Contains(s, "publication-delete-revoke") || !strings.Contains(s, "delete-revoke: request available") {
+					t.Fatal(s)
+				}
+				return
+			}
+			if strings.Contains(s, "--tombstone-operation") || strings.Contains(s, "publication-delete-revoke") ||
+				strings.Contains(s, "delete-revoke: request available") || !strings.Contains(s, "delete-revoke: unavailable") ||
+				!strings.Contains(strings.ToLower(s), "refresh") {
+				t.Fatal(s)
+			}
+		})
+	}
+}
