@@ -46,6 +46,22 @@ other. Follow the [deployment checklist](#operator-and-human-decisions)
 for ownership, browser support, DNS and TLS. Skip this check when previews
 are disabled.
 
+For a customer assignment, keep the existing product origin and add
+`--customer` to check the same registration rules as control-plane startup.
+Supply `--shared` with the operator's shared preview origin if one exists.
+Omit it only when there is no shared preview base. The command reads
+neither value from configuration.
+
+```sh
+shapebox diagnostics preview-origins --customer --dashboard https://example.com --base https://preview.example.net --shared https://shared.example.org
+```
+
+The customer base must be a subdomain. Its registration, the dashboard
+registration and any shared preview registration must be distinct.
+Two browser sites under a private suffix can still share one registration.
+A successful check leaves domain control, exclusive use, DNS and TLS
+for independent review.
+
 ## What the source enforces
 
 The dashboard uses the HTTPS origin returned when the route is admitted.
@@ -301,7 +317,7 @@ The [server integration](../plans/completion/integrations.md) needs its
 own authorization and compatibility tests. An origin check does not
 qualify an iframe, a path prefix or delegated access.
 
-For a single test customer with a dedicated site, set the candidate
+For a single test customer with a dedicated site, [check the customer origins offline](#check-two-proposed-origins-offline) and set the candidate
 base to `https://preview.example.net`. The current gateway has one
 base per installation. Restrict this test deployment to that customer.
 The [route API](../../internal/httpapi/preview.go) takes a key and port.

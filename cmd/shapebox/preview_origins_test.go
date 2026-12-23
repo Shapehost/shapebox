@@ -61,3 +61,54 @@ func TestPreviewDiagnosticExplainsSiteConflict(t *testing.T) {
 		}
 	}
 }
+
+func TestDiagnosticsPreviewOriginsCustomer(t *testing.T) {
+	const dashboard, base, shared = "https://example.com", "https://preview.example.net", "https://shared.example.org"
+	for _, tc := range []struct {
+		name, dashboard, base, shared string
+		allow                         bool
+	}{
+		{"existing product", dashboard, base, "", true},
+		{"separate shared registration", dashboard, base, shared, true},
+		{"registration apex", dashboard, "https://example.net", "", false},
+		{"same registration across browser sites", "https://a.github.io", "https://b.github.io", "", false},
+		{"shared registration", dashboard, base, "https://shared.example.net:9443", false},
+		{"shared dashboard registration", dashboard, base, "https://shared.example.com", false},
+		{"shared credentials", dashboard, base, "https://" + diagnosticsSentinel + "@shared.example.org", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"diagnostics", "preview-origins", "--customer", "--dashboard", tc.dashboard, "--base", tc.base}
+			if tc.shared != "" {
+				args = append(args, "--shared", tc.shared)
+			}
+			var out bytes.Buffer
+			err := run(args, &out)
+			if tc.allow {
+				if err != nil || !strings.Contains(out.String(), "registration separation") || !strings.Contains(out.String(), "DNS, ownership and TLS remain unchecked") {
+					t.Fatal("missing offline customer result", err, out.String())
+				}
+			} else {
+				if err == nil || out.Len() != 0 {
+					t.Fatal("accepted invalid customer origins")
+				}
+				assertNoDiagnosticsSecrets(t, err.Error(), tc.dashboard, tc.base, tc.shared)
+			}
+			assertNoDiagnosticsSecrets(t, out.String(), tc.dashboard, tc.base, tc.shared)
+		})
+	}
+	for _, extra := range [][]string{
+		{"--shared", shared},
+		{"--customer=false"},
+		{"--customer", "--customer"},
+		{"--customer", "--shared="},
+		{"--customer", "--shared", shared, "--shared", shared},
+	} {
+		var out bytes.Buffer
+		args := []string{"diagnostics", "preview-origins", "--dashboard", dashboard, "--base", base}
+		if err := run(append(args, extra...), &out); err == nil || out.Len() != 0 {
+			t.Fatal("accepted ambiguous customer flags", extra)
+		} else {
+			assertNoDiagnosticsSecrets(t, err.Error(), dashboard, base, shared)
+		}
+	}
+}
