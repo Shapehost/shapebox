@@ -6427,3 +6427,25 @@ At `72009868a`, the Linux AMD64 service installation integration test
 binary cross-compiled and vet passed. The new final service read cases
 cover command failure with valid output, with and without managed
 forwarding. Execution on Linux remains open.
+
+## Initial paired journal review on 23 December
+
+At `b748c21df` the [initial service identity comparison](../../../internal/nodeteardown/joint_fresh_linux_test.go)
+and [reopened review](../../../internal/nodeteardown/inventory_retained_linux.go)
+use the same owner reconstruction under the original DATA lock. Both
+derive deleted snapshot source and fork owners from the workspace. The
+initial fixture requires a different DATA identity or qualification
+receipt to fail before any authority request or plan rebuild. Checkpoint
+ownership still requires its separate evidence.
+
+The Linux AMD64 integration test binary cross-compiled and vet passed.
+The new joint cases still need execution with the isolated Linux fixture
+and PostgreSQL. Installed custody, the final check of both administrators
+and unchanged history under DATA before apply, and archive disposition
+remain open. The comparison cannot authorize teardown.
+
+At `1e33259b9` all 28 Android observer tests passed. A shell fixture with
+an empty search path reproduced the failed optional file read before the
+fix. The observer now selects the absolute executable for each guest.
+The Go Android acceptance package passed on `35045ea58` with the same
+observer and tests. Installed guest verification remains open.
