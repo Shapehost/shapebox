@@ -5467,6 +5467,17 @@ one missing the locked review even with a matching file digest.
 The fixture supervisor still supplied the initial trust and current
 scope. Installed authorization under the DATA lock remains unverified.
 
+## Custody and receipt review on 23 December
+
+At `b31bd020e`, ten tests passed in shuffled order with PostgreSQL 16.16
+and the Go race detector. The [custody window tests](../../../internal/machines/teardown_inventory_paired_challenge_test.go)
+rejected a future or expired export and expiry during signing or transit.
+The [enrollment history cases](../../../internal/machines/teardown_installation_audit_test.go)
+accepted an unrelated qualification and rejected a second node claiming
+the same receipt. The run covered paired issuer restart, enrollment
+history and two-admin review in fixtures. Independent installed custody
+and the final locked control-plane check remain open.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
