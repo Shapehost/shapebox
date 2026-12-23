@@ -43,6 +43,27 @@ The [history tests](../../internal/serviceinstall/upgrade_plan_archive_test.go)
 check both successor proposals and signed histories at the records before,
 at and after quiescence. These are offline checks with synthetic evidence.
 
+## Shared service directories
+
+Two installations with different DATA directories still manage the same
+systemd units. [Installation](../../internal/serviceinstall/apply.go)
+and [teardown writes](../../internal/nodeteardown/apply_linux.go) take
+the exclusive DATA lock first and the system unit directory lock second.
+Both locks are nonblocking. If the second lock is busy, the caller must
+retry after the competing operation finishes. A teardown check or a
+repeat read of a completed receipt needs no unit lock.
+
+The [stopped interruption diagnostic](../../internal/serviceinstall/upgrade_interruption_release_linux.go)
+also locks the forwarding configuration directory before its first
+issuer request. It checks the original directory pins around the service
+observation and before returning success. A changed pin or observed loss
+of a lock requires recovery. The caller retains the original DATA lock.
+
+Directory locks coordinate participating writers. Direct systemd commands,
+independent freezer writers and mount changes still require external
+control. This diagnostic grants no authority to restart a service, apply
+a teardown plan or change a retained archive.
+
 ## Locked Linux review
 
 The [private Linux reader](../../internal/serviceinstall/upgrade_interruption_linux.go)
