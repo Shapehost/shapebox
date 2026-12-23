@@ -498,6 +498,15 @@ typed refusal (`POST /v1/nodes/publications/cancellation-refused`, reason
   (`shapebox user publication`) shows `cancellation_refusal` with the reason,
   the node's record count, the number of refusals and the first and last
   refusal times, until the node drains the cancellation.
+  The dashboard and `shapebox user snapshot-recovery` show the same
+  details. In the recovery JSON, look for
+  `publications[].publication.cancellation_refusal`.
+  Ask the operator to check the node's publication journal, then refresh
+  recovery. The refusal disappears when the node drains the cancellation.
+  Staging and the source reference can remain held until the export is
+  released. Check the current reservations separately. A
+  `canceled_dispatched` publication can still carry a remote charge until
+  collection finishes.
 - `shapebox_publication_cancellations_refused{reason="node_journal_full"}`
   counts such publications.
 - The control plane hands out cancellations the node has not refused first,

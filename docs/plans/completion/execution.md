@@ -6332,3 +6332,18 @@ For S08 at `55019763f`, the Linux AMD64 integration tests cross-compiled
 and integration vet passed. The forward upgrade review checks pending
 systemd jobs and transition observations. Linux execution and exclusive
 ownership of the installed service remain unverified.
+
+## Snapshot recovery on 23 December 2026
+
+At `7d22bdc5c` the [recovery view](../../../internal/machines/snapshot_recovery.go)
+reported the same [journal refusal](../../operator/publications.md#a-cancellation-the-node-cannot-journal)
+as the individual publication. The PostgreSQL fixture observed two refusals
+in one project and none in the other. Drain cleared the refusal while
+staging remained held. Export release freed staging and the source
+reference, leaving the remote reservation charged.
+
+Thirteen recovery and cancellation tests passed with PostgreSQL 16.16,
+and six CLI recovery tests passed. Both runs used the Go race detector.
+The dashboard asset and recovery suites passed 101 Node tests without
+skips. These checks cover separate fixtures. Installed queue progress
+and recovery after an interrupted node reply still require L02 and L09.
