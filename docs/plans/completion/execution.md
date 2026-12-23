@@ -6387,3 +6387,25 @@ The forward service review at `84b69ea6b` also has cancellation cases
 for the last service read with and without managed forwarding. The
 Linux AMD64 integration test binary cross-compiled and vet passed on
 the rollback branch at `cc6d37b0b`. Linux execution remains open.
+
+## Publication retention and checkpoint retry on 23 December
+
+At `2c4d24dac` the [collector wait fixture](../../../internal/machines/publication_collection_pick_integration_test.go)
+passed four cases that previously failed. A deferred, rescheduled,
+replaced or revoked deletion produced no work from the stale selection.
+At `d79173076` recovery withheld deletion when a cancellation release
+receipt was absent. Restoring the fixture evidence made the same request
+eligible again. An [Undo request](../../operator/publications.md#delete-a-publication)
+bound to an earlier deletion could not undo its replacement.
+
+Eleven machines tests and three HTTP tests passed with PostgreSQL 16.16
+and the Go race detector. The selected CLI and user client race tests
+and all 105 dashboard asset and recovery tests passed. These checks cover
+local scheduling and accounting. Independent provider collection and
+installed interruption evidence remain open.
+
+At `b27b389b0` the checkpoint retry fixture accepted a source at generation
+1022, retired attempt 1023 and retry 1024. Changing only the source
+generation invalidated the history. The [reboot procedure](../../runbooks/release-n-reboot-replay.md)
+separates the initial inventory from the final pre-fault capture. L13
+remains held and no power action was taken.

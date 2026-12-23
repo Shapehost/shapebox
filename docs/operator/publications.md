@@ -15,12 +15,34 @@ publication. Deletion records a **tombstone**; it does not remove objects at onc
 ```sh
 shapebox user publication-delete --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID" --request "$DELETE_REQUEST"
 shapebox user publication-retention --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID"
-shapebox user publication-delete-revoke --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID" --request "$UNDO_REQUEST"
+```
+
+To undo a specific deletion, review the publication ID and set
+`TOMBSTONE_OPERATION_ID` to the deletion's `tombstone.operation_id` from
+the retention response. The recovery view also lists it as
+`tombstone_operation_id`. Check that the selected publication still
+offers **Undo delete**.
+
+```sh
+shapebox user publication-delete-revoke --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID" --request "$UNDO_REQUEST" --tombstone-operation "$TOMBSTONE_OPERATION_ID"
 ```
 
 `--request` names a locally persisted request. Reuse the same name to retry
 after a lost reply; the control plane replays the recorded result. A name
 already bound to other inputs is refused.
+
+The dashboard sends the reviewed deletion ID automatically. If that
+deletion has been undone and a new one created, a stale request fails
+with a conflict. An exact retry can return the original success without
+affecting the new deletion. Refresh recovery before deciding what to do
+next. Older clients that omit the ID target whichever deletion is active
+when the server acquires its lock. Do not remove the ID to retry a conflict.
+
+For an export canceled after dispatch, recovery withholds **Delete** if
+the cancellation release receipt is missing. Preserve the remote charge
+and have the operator reconcile the release evidence. Before starting
+collection, the collector rechecks the deletion operation, grace period
+and retry schedule after taking the project and publication locks.
 
 In the desktop dashboard, the project's snapshot-recovery list shows **Delete**
 and **Undo delete** on each publication when they are eligible. Delete asks for
