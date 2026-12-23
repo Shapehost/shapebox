@@ -60,6 +60,12 @@ STATS = '61b0 64768 5 1\n61b0 64784 5 2\n41ed 0 64768 2\n41ed 0 64784 2\n41f9 0 
 STORAGE = {MOUNTS: json.dumps([BIND]), DISKS: STATS, ANDROID: '64784 1234\n'}
 
 
+SSH_LIST = ('/usr/bin/ls', '-1A', '/etc/ssh/')
+ADB_PREFIX = ('/usr/bin/docker', 'exec', '--user', '0', CONTAINER)
+ADB_LIST = (*ADB_PREFIX, '/system/bin/toybox', 'ls', '-1A', '/data/misc/adb/')
+SETTINGS = ('/usr/bin/docker', 'exec', CONTAINER, '/system/bin/settings', 'get', 'secure', 'android_id')
+
+
 class ObserverTests(unittest.TestCase):
     def test_parse_requires_exact_identities(self):
         ok = observer.parse(['--workspace', '/var/lib/ws', 'readiness', '--machine', 'm1', '--owner-operation', OP, '--current-operation', OP])
@@ -110,9 +116,9 @@ class ObserverTests(unittest.TestCase):
 
     def identity_runtime(self, android_id):
         outputs = {('/usr/bin/cat', '/etc/machine-id'): 'machine\n', ('/usr/bin/cat', '/etc/hostname'): 'host\n',
-                   ('/bin/sh', '-c', 'cat /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true'): '',
+                   SSH_LIST: '', ADB_LIST: '',
                    INSPECT: CONTAINER,
-                   ('/usr/bin/docker', 'exec', CONTAINER, '/system/bin/settings', 'get', 'secure', 'android_id'): android_id}
+                   SETTINGS: android_id}
         return FakeRuntime({**outputs, **STORAGE})
 
     def test_identity_prints_digests_only(self):
@@ -130,6 +136,44 @@ class ObserverTests(unittest.TestCase):
                 rt = self.identity_runtime(value)
                 with self.assertRaisesRegex(RuntimeError, '^Missing or invalid Android ID$'):
                     observer.identity(rt)
+
+    def test_optional_identity_requires_confirmed_absence_or_complete_read(self):
+        for listing, name, read, field in (
+                (SSH_LIST, 'ssh_host_test_key.pub', ('/bin/sh', '-c', observer.OPTIONAL_FILE_READ,
+                                                    'identity', '/etc/ssh/ssh_host_test_key.pub'), 'ssh_host_keys_sha256'),
+                (ADB_LIST, 'adb_keys', (*ADB_PREFIX, '/system/bin/sh', '-c', observer.OPTIONAL_FILE_READ,
+                                       'identity', '/data/misc/adb/adb_keys'), 'adb_keys_sha256')):
+            with self.subTest(field=field):
+                rt = self.identity_runtime('abcd')
+                del rt.outputs[listing]
+                with self.assertRaisesRegex(RuntimeError, 'observation failed'):
+                    observer.identity(rt)
+                directory = Path(listing[-1])
+                parent = (*listing[:-1], str(directory.parent) + '/')
+                rt.outputs[parent] = directory.name + '\n'
+                with self.assertRaisesRegex(RuntimeError, 'observation failed'):
+                    observer.identity(rt)
+                rt.outputs[parent] = 'unrelated\n'
+                self.assertEqual(observer.identity(rt)[field], '')
+                del rt.outputs[parent]
+                ancestor = (*listing[:-1], str(directory.parent.parent).rstrip('/') + '/')
+                rt.outputs[ancestor] = 'unrelated\n'
+                self.assertEqual(observer.identity(rt)[field], '')
+                rt.outputs[ancestor] = directory.parent.name + '\n'
+                with self.assertRaisesRegex(RuntimeError, 'observation failed'):
+                    observer.identity(rt)
+                rt.outputs[listing] = 'unrelated\n'
+                self.assertEqual(observer.identity(rt)[field], '')
+                rt.outputs[listing] += name + '\n'
+                with self.assertRaisesRegex(RuntimeError, 'observation failed'):
+                    observer.identity(rt)
+                rt.outputs[read] = '  '
+                with self.assertRaisesRegex(RuntimeError, 'Empty identity file'):
+                    observer.identity(rt)
+                rt.outputs[read] = 'synthetic public data\n'
+                body = observer.identity(rt)
+                self.assertEqual(body[field], hashlib.sha256(b'synthetic public data').hexdigest())
+                self.assertNotIn('synthetic public data', json.dumps(body))
 
     def test_identity_requires_a_container_before_any_exec(self):
         for outputs in ({}, {INSPECT: ''}, {INSPECT: 'not-an-id'}, {INSPECT: CONTAINER + '\n' + CONTAINER}):

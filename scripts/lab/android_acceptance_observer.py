@@ -172,6 +172,65 @@ def android_data_inode(rt, container):
     return inode
 
 
+def optional_identity_digest(rt, container=None):
+    # A successful directory listing establishes absence. An unreadable
+    # directory, a disappearing file or a partial read invalidates the sample.
+    if container is None:
+        directory = '/etc/ssh'
+        prefix = ()
+        listing = ('/usr/bin/ls', '-1A')
+        pattern = r'ssh_host_.*_key[.]pub'
+        shell = '/bin/sh'
+    else:
+        directory = '/data/misc/adb'
+        prefix = ('/usr/bin/docker', 'exec', '--user', '0', container)
+        listing = ('/system/bin/toybox', 'ls', '-1A')
+        pattern = 'adb_keys'
+        shell = '/system/bin/sh'
+
+    def checked(*argv):
+        result = rt.command(*prefix, *argv, allow_failure=True)
+        if result['exit_code'] != 0 or result['timed_out'] or result['stderr']:
+            raise RuntimeError('Optional identity observation failed')
+        return result['stdout']
+
+    # Some images omit the whole optional directory. Walk up only after
+    # a failed listing. If the unreadable entry exists, refuse the sample.
+    path = Path(directory)
+    missing = None
+    while True:
+        result = rt.command(*prefix, *listing, str(path).rstrip('/') + '/', allow_failure=True)
+        if result['timed_out']:
+            raise RuntimeError('Optional identity observation failed')
+        if result['exit_code'] == 0:
+            if result['stderr']:
+                raise RuntimeError('Optional identity observation failed')
+            entries = result['stdout'].splitlines()
+            if missing is None:
+                break
+            if missing in entries:
+                raise RuntimeError('Optional identity observation failed')
+            return ''
+        if path == path.parent:
+            raise RuntimeError('Optional identity observation failed')
+        missing = path.name
+        path = path.parent
+    values = []
+    for name in sorted(entries):
+        if not re.fullmatch(pattern, name):
+            continue
+        if not re.fullmatch(r'[a-zA-Z0-9_.-]+', name):
+            raise RuntimeError('Unexpected identity file name')
+        value = checked(shell, '-c', OPTIONAL_FILE_READ, 'identity', directory + '/' + name)
+        if not value.strip():
+            raise RuntimeError('Empty identity file')
+        values.append(value)
+    return digest(''.join(values))
+
+
+OPTIONAL_FILE_READ = 'test -f "$1" && test ! -L "$1" && cat "$1"'
+
+
 def identity(rt):
     container = container_id(rt)
     inode = android_data_inode(rt, container)
@@ -181,15 +240,13 @@ def identity(rt):
     # must never count as a copied 64-bit hexadecimal identifier.
     if not re.fullmatch(r'[0-9a-fA-F]{1,16}', android.strip()):
         raise RuntimeError('Missing or invalid Android ID')
-    adb_keys = out(rt, '/usr/bin/docker', 'exec', container, '/system/bin/cat', '/data/misc/adb/adb_keys',
-                   allow_failure=True)
     return {
         'android_data_inode': inode,
         'os_machine_id_sha256': digest(out(rt, '/usr/bin/cat', '/etc/machine-id')),
         'hostname_sha256': digest(out(rt, '/usr/bin/cat', '/etc/hostname')),
-        'ssh_host_keys_sha256': digest(out(rt, '/bin/sh', '-c', 'cat /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true')),
+        'ssh_host_keys_sha256': optional_identity_digest(rt),
         'android_id_sha256': digest(android),
-        'adb_keys_sha256': digest(adb_keys),
+        'adb_keys_sha256': optional_identity_digest(rt, container),
         'container_id': container,
     }
 

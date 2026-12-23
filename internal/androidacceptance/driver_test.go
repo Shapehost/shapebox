@@ -507,6 +507,15 @@ func (a fakeAPI) RestoreSnapshot(ctx context.Context, name, snap string) (ForkRe
 	if a.w.on("fork_platform_kept") {
 		f.identity.OSMachineID = src.identity.OSMachineID
 	}
+	if a.w.on("fork_hostname_kept") {
+		f.identity.Hostname = src.identity.Hostname
+	}
+	if a.w.on("fork_ssh_keys_kept") {
+		f.identity.SSHHostKeys = src.identity.SSHHostKeys
+	}
+	if a.w.on("fork_adb_keys_changed") {
+		f.identity.ADBKeys = hexN(97, 64)
+	}
 	if a.w.on("fork_same_boot") {
 		f.boot = src.boot
 	}
@@ -999,6 +1008,12 @@ func (o fakeObserver) Identity(ctx context.Context, m MachineRef) (Identity, err
 	if o.w.hit("identity_empty_hostname") {
 		id.Hostname = ""
 	}
+	if o.w.hit("identity_no_ssh_keys") {
+		id.SSHHostKeys = ""
+	}
+	if o.w.hit("identity_no_adb_keys") {
+		id.ADBKeys = ""
+	}
 	return id, nil
 }
 
@@ -1254,7 +1269,14 @@ var failureCases = []struct {
 	{"M6-03.fork_identity", map[string]int{"identity_other_container": 2}},
 	{"M6-03.platform_identity_reset", map[string]int{"identity_empty_hostname": 2}},
 	{"M6-03.platform_identity_reset", map[string]int{"fork_platform_kept": -1}},
+	{"M6-03.platform_identity_reset", map[string]int{"fork_hostname_kept": -1}},
+	{"M6-03.platform_identity_reset", map[string]int{"fork_ssh_keys_kept": -1}},
+	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 1}},
+	{"M6-03.platform_identity_reset", map[string]int{"identity_no_ssh_keys": 2}},
 	{"M6-03.android_identifiers_copied", map[string]int{"fork_android_id_reset": -1}},
+	{"M6-03.android_identifiers_copied", map[string]int{"fork_adb_keys_changed": -1}},
+	{"M6-03.android_identifiers_copied", map[string]int{"identity_no_adb_keys": 1}},
+	{"M6-03.android_identifiers_copied", map[string]int{"identity_no_adb_keys": 2}},
 	{"M6-03.fork_delete", map[string]int{"name:fork-delete": -1}},
 	{"M6-03.snapshot_delete", map[string]int{"name:snapshot-delete": -1}},
 	{"M6-01.start", map[string]int{"name:start-1": -1}},
@@ -1374,6 +1396,23 @@ func TestEveryAssertionHasAFailureCase(t *testing.T) {
 	sort.Strings(missing)
 	if len(slices.Compact(missing)) > 0 {
 		t.Fatalf("assertions without a fail-path case: %v", slices.Compact(missing))
+	}
+}
+
+func TestAndroidForkOptionalKeysAbsentOnBothSides(t *testing.T) {
+	r := run(t, map[string]int{"identity_no_ssh_keys": -1, "identity_no_adb_keys": -1}, 2)
+	if !r.Passed {
+		t.Fatal(r.Failures)
+	}
+	for id, observation := range map[string]string{
+		"M6-03.platform_identity_reset":    "ssh_keys_present=false",
+		"M6-03.android_identifiers_copied": "adb_keys_present=false",
+	} {
+		if !slices.ContainsFunc(r.Assertions, func(a Assertion) bool {
+			return a.ID == id && a.Passed && strings.Contains(a.Observed, observation)
+		}) {
+			t.Errorf("%s did not record %s", id, observation)
+		}
 	}
 }
 

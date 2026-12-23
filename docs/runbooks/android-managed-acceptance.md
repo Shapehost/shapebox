@@ -205,6 +205,13 @@ Known limits of the M6-04 evidence:
    `current_operation` for the requested runtime. A machine ID and boot ID
    can remain unchanged across resumes.
    Refresh both observer and driver pins when staging this correction.
+   For M6-03, require a hexadecimal Android ID on both observations.
+   A missing settings value cannot establish a copy. Optional SSH host
+   public keys and ADB authorization files count as absent only when a
+   directory listing confirms absence. The observer uses GNU `ls` in the
+   guest and Toybox `ls` inside Android. If a listing or read fails and
+   absence cannot be confirmed, stop and check the observer environment.
+   An empty file also fails the observation. Keep raw values out of the report.
 8. **Vantage point.** The driver runs on a lab host that is *not* the node and can
    reach the CP origin and the node's addresses. Configure `external_adb_targets`
    with the node's IPv4 and IPv6 addresses on both ADB ports, for example
