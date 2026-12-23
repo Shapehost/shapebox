@@ -151,3 +151,22 @@ go test -tags integration -race -v -count=3 -run '^TestIndependentClientPreviewM
 The fixture injects brokers directly and performs HTTP reads. X13 still
 needs the enabled delegated listener, production TLS, upgrade and
 rollback evidence, and installed client compatibility checks.
+
+## Inventory, replay and sign-out on 23 December 2026
+
+At `1717c1a1a`, Python 3.12.13 exercised the v1 loopback handler under
+Go 1.27.3 on darwin/arm64 with PostgreSQL 16.16. Both
+`TestAPICompatibilityInventory` and `TestIndependentClientPreviewMatrix`
+passed with the race detector. Each of the four terminal and preview
+combinations used a fresh synthetic browser session.
+
+| Surface | Observed by the independent client | Still unverified |
+|---|---|---|
+| X03 inventory | One active machine and three history pages in order. The client followed each returned cursor and required its omission on the final page. | Consistency across concurrent writes and compatibility with older releases |
+| X07 operation events | Three revisions, replay after each cursor, empty replay at the end and explicit errors for malformed, foreign-project and ahead cursors | Project and pool feeds, restore epochs and failover |
+| X02 browser sign-out | The client received the pending operation's first event, signed out over a second connection, received HTTP 204 and observed EOF on the original connection. The Go fixture observed one stream at logout and zero afterward. | Registered client sign-out, delegated sessions and replica propagation |
+
+The pending operation stayed open throughout sign-out. This separates
+stream closure from normal operation completion. The fixture still uses
+injected brokers. Standalone installation, upgrade and recovery without
+integrations and a repeat at candidate freeze remain required for X13.
