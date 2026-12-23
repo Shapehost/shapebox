@@ -97,7 +97,7 @@ test('recovery verifies admitted operation before displaying a reply and retains
  const fork={machine:{id:'m',project_id:'project',operation_id:'op',current_operation_id:'op'}};
  const publication={publication:{id:'p',project_id:'project',snapshot_id:'s',operation_id:'op'}};
  const cancel={publication:{id:'p',project_id:'project',operation_id:'original',cancel_operation_id:'cancel'}};
- const tombstone={tombstone:{publication_id:'p',project_id:'project',operation_id:'delete'}};
+ const tombstone={tombstone:{publication_id:'p',project_id:'project',operation_id:'a'.repeat(32)}};
  const undo={tombstone:{...tombstone.tombstone,revoke_operation_id:'undo'}};
  const abort={abort:{command:{machine_id:'m',restore_project_id:'project',operation_id:'restore'},abort:{abort_operation_id:'abort',spec:{restore:{operation_id:'restore',project_id:'project',identity:{machine_id:'m'}}}}}};
  const deletion={operation:{action:'delete',snapshot_id:'s',operation_id:'op',command:{project_id:'project',action:'delete',snapshot_id:'s',operation_id:'op'}}};
@@ -114,7 +114,7 @@ test('recovery verifies admitted operation before displaying a reply and retains
   const a=app();await settle();a.run("projectID='project';canManage=true");
   const reply=body=>({status:202,ok:true,json:async()=>body});
   a.responses.push(reply(bad));
-  await a.run("beginRecovery('"+action+"','/v1/projects/project/"+path+"',{eligible:true})");
+  await a.run("beginRecovery('"+action+"','/v1/projects/project/"+path+"',{eligible:true},'a'.repeat(32))");
   const first=a.calls.at(-1);
   assert.equal(a.get('retry-recovery').hidden,false);
   assert.doesNotMatch(a.get('recovery-message').textContent,/accepted|foreign/);
@@ -293,6 +293,90 @@ test('cancel uses refreshed publication holds for cleanup guidance',async()=>{
   const step=field(row(),'Next step');
   if(expected)assert.match(step,expected);
   else assert.equal(step,undefined);
+ }
+});
+
+test('publication delete and undo follow refreshed retention and keep the reviewed deletion on retry',async()=>{
+ const project='1'.repeat(32),id='2'.repeat(32),original='3'.repeat(32),replacement='4'.repeat(32);
+ const pub={id,project_id:project,state:'released'};
+ const deletion={project_id:project,publication_id:id,operation_id:original};
+ const revoked={...deletion,revoke_operation_id:'5'.repeat(32)};
+ const reply=(value,status=200)=>({status,ok:status<400,json:async()=>value});
+ const observed=(retention,operation,undo={eligible:retention==='tombstoned'})=>reply({
+  project_id:project,snapshots:[],restores:[],publications:[{
+   publication:pub,remote_reserved_mib:42,retention,tombstone_operation_id:operation,
+   actions:{delete:{eligible:!retention},'delete-revoke':undo}
+  }]
+ });
+ for(const outcome of ['retained','conflict','replacement']){
+  const a=app();await settle();
+  const row=()=>a.get('recovery-list').children[0];
+  const button=label=>row().children.find(c=>c.textContent===label);
+  a.run("projectID='"+project+"';canManage=true");
+  a.responses.push(observed(''),reply({tombstone:deletion},202),observed('tombstoned',original));
+  await a.run('refreshRecovery()');
+  await button('Delete').listeners.click();
+  const post=a.calls.at(-2);
+  assert.equal(post.path,'/v1/projects/'+project+'/publications/'+id+'/delete');
+  assert.deepEqual(JSON.parse(post.options.body),{key:'stable-key'});
+  assert.match(field(row(),'Next step'),/Undo delete before collection/);
+  assert.equal(button('Undo delete').disabled,false);
+  assert.doesNotMatch(a.get('recovery-message').textContent,/operation_id/);
+  if(outcome==='conflict'){
+   a.responses.push(reply({error:'conflict'},409),observed('collecting',original));
+  }else if(outcome==='replacement'){
+   a.responses.push(reply({tombstone:{...revoked,operation_id:replacement}},202));
+  }else{
+   a.responses.push(reply({tombstone:revoked},202),observed(''));
+  }
+  const index=a.calls.length;
+  await button('Undo delete').listeners.click();
+  const undo=a.calls[index];
+  assert.equal(undo.path,post.path+'-revoke');
+  assert.deepEqual(JSON.parse(undo.options.body),{key:'stable-key',tombstone_operation_id:original});
+  if(outcome==='replacement'){
+   assert.equal(a.get('retry-recovery').hidden,false);
+   assert.doesNotMatch(a.get('recovery-message').textContent,/accepted/);
+   a.responses.push(observed('tombstoned',replacement),reply({tombstone:revoked,replayed:true},202),observed('tombstoned',replacement));
+   await a.run('refreshRecovery()');
+   await a.get('retry-recovery').listeners.click();
+   assert.equal(a.calls.at(-2).options.body,undo.options.body);
+   assert.equal(field(row(),'Retention'),'tombstoned');
+   assert.match(field(row(),'Next step'),/Undo delete before collection/);
+   assert.equal(button('Undo delete').disabled,false);
+   assert.doesNotMatch(a.get('recovery-message').textContent,/revoke_operation_id/);
+  }else if(outcome==='conflict'){
+   assert.match(a.get('recovery-message').textContent,/Request rejected/);
+   assert.match(field(row(),'Next step'),/no longer be undone/);
+   assert.equal(button('Undo delete').disabled,true);
+  }else{
+   assert.equal(field(row(),'Retention'),'Retained');
+   assert.equal(field(row(),'Next step'),undefined);
+   assert.equal(button('Undo delete').disabled,true);
+   assert.equal(button('Delete').disabled,false);
+  }
+  assert.equal(a.get('retry-recovery').hidden,true);
+  assert.equal(field(row(),'Current remote reservation'),'42 MiB');
+ }
+});
+
+test('undo requires an identified live deletion and respects the recovery fence',async()=>{
+ const a=app();await settle();
+ a.run("projectID='project';canManage=true");
+ for(const [retention,operation,eligible] of [
+  ['tombstoned',undefined,true],['tombstoned','A'.repeat(32),true],['tombstoned','1'.repeat(31),true],
+  ['tombstoned','2'.repeat(32),false],['collecting','3'.repeat(32),true]
+ ]){
+  const item={publication:{id:'1'.repeat(32),state:'released'},retention,tombstone_operation_id:operation,
+   actions:{'delete-revoke':{eligible,reason:'Reboot recovery fence'}}};
+  a.run('recoveryData='+JSON.stringify({publications:[item]})+';renderRecovery()');
+  const row=a.get('recovery-list').children[0];
+  const undo=row.children.find(c=>c.textContent==='Undo delete');
+  assert.equal(undo.disabled,true);
+  if(!eligible)assert.match(field(row,'Next step'),/Reboot recovery fence/);
+  const calls=a.calls.length;
+  await undo.listeners.click();
+  assert.equal(a.calls.length,calls);
  }
 });
 

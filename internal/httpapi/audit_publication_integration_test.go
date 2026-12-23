@@ -58,3 +58,44 @@ func TestPublicationRetentionRoutesFailClosedOnHeldHead(t *testing.T) {
 		t.Fatal(receipt, e)
 	}
 }
+
+func TestPublicationReviewedUndoRoute(t *testing.T) {
+	f := newAuthzFixture(t)
+	publication := f.resources["publication"]
+	if _, err := f.db.ExecContext(f.ctx, `UPDATE snapshot_publications SET state='released',dispatch_started_at=clock_timestamp() WHERE id=$1`, publication); err != nil {
+		t.Fatal(err)
+	}
+	post := func(action, body string, status int) string {
+		t.Helper()
+		route := authzRoute{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/" + action, Class: authzProject, Body: body, Resource: "publication"}
+		got := f.do(t, f.request(route, f.real(route, ""), f.owner.token))
+		if got.status != status {
+			t.Fatalf("%s returned %d, want %d", action, got.status, status)
+		}
+		return got.body
+	}
+	live := func() string {
+		t.Helper()
+		var operation string
+		if err := f.db.QueryRowContext(f.ctx, `SELECT operation_id FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL`, publication).Scan(&operation); err != nil {
+			t.Fatal(err)
+		}
+		return operation
+	}
+	post("delete", `{"key":"delete-1"}`, 202)
+	first := live()
+	for _, bad := range []string{`null`, `""`, `"bad"`, `123`} {
+		post("delete-revoke", `{"key":"invalid","tombstone_operation_id":`+bad+`}`, 400)
+	}
+	undo := `{"key":"undo-1","tombstone_operation_id":"` + first + `"}`
+	post("delete", undo, 400)
+	post("delete-revoke", undo, 202)
+	post("delete", `{"key":"delete-2"}`, 202)
+	second := live()
+	post("delete-revoke", strings.Replace(undo, "undo-1", "late", 1), 409)
+	post("delete-revoke", strings.Replace(undo, first, second, 1), 409)
+	got := post("delete-revoke", undo, 202)
+	if first == second || live() != second || !strings.Contains(got, `"replayed":true`) || !strings.Contains(got, `"operation_id":"`+first+`"`) {
+		t.Fatal("retry did not preserve the reviewed deletion and its replacement")
+	}
+}

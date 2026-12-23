@@ -66,6 +66,9 @@ func printSnapshotRecovery(out io.Writer, raw json.RawMessage) error {
 			retention = "Retained"
 		}
 		fmt.Fprintf(out, "  Retention: %s\n", retention)
+		if p.Retention == "tombstoned" && p.Actions["delete-revoke"].Eligible && p.TombstoneOperationID != "" {
+			fmt.Fprintf(out, "  Undo delete targets this deletion. Use --tombstone-operation %q with publication-delete-revoke.\n", p.TombstoneOperationID)
+		}
 		if state == "canceled_dispatched" && p.RemoteReservedMiB > 0 && p.Retention != "collected" {
 			switch deletion := p.Actions["delete"]; {
 			case p.Retention == "tombstoned" || p.Retention == "collecting":

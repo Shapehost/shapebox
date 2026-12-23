@@ -275,3 +275,19 @@ func TestSnapshotRecoveryCommandImportRelease(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotRecoveryHumanReviewedUndo(t *testing.T) {
+	raw := []byte(`{"publications":[
+		{"publication":{"id":"a"},"retention":"tombstoned","tombstone_operation_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","actions":{"delete-revoke":{"eligible":true}}},
+		{"publication":{"id":"b"},"retention":"tombstoned","tombstone_operation_id":"blocked","actions":{"delete-revoke":{"eligible":false}}},
+		{"publication":{"id":"c"},"retention":"collecting","tombstone_operation_id":"started"}
+	]}`)
+	var out bytes.Buffer
+	if err := printSnapshotRecovery(&out, raw); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	if strings.Count(s, "--tombstone-operation") != 1 || !strings.Contains(s, `--tombstone-operation "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"`) {
+		t.Fatal(s)
+	}
+}

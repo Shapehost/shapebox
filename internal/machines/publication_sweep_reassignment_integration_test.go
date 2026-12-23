@@ -49,6 +49,63 @@ func (b *sweepObjects) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+func TestCanceledSweepNeedsReleaseReceipt(t *testing.T) {
+	s, db, ctx, cert, _ := snapshotFixture(t, true, true)
+	if err := s.ConfigurePublicationQuota(ctx, "admin", "project", PublicationQuota{RemoteMiB: 2048, PendingLimit: 8}); err != nil {
+		t.Fatal(err)
+	}
+	backend := PublicationBackend{ID: "lab-store", ConfigSHA256: strings.Repeat("a", 64), Scope: "local", Enabled: true}
+	debt := cancelDispatched(t, s, ctx, cert, backend, "missing-release")
+	check := func(eligible bool, retention string) {
+		t.Helper()
+		view, err := s.SnapshotRecovery(ctx, "operator", "project", backend)
+		if err != nil || len(view.Publications) != 1 {
+			t.Fatal("recovery history", err)
+		}
+		item := view.Publications[0]
+		if item.Publication.ID != debt.ID || item.Publication.State != "canceled_dispatched" || item.Retention != retention ||
+			item.RemoteReservedMiB != debt.RemoteMiB || item.RemoteReleasedAt != nil || item.StagingReservedMiB != 0 || item.SourceReferenceHeld {
+			t.Fatal("unexpected cancellation debt or retention", item)
+		}
+		if action, ok := item.Actions["delete"]; !ok || action.Eligible != eligible {
+			t.Errorf("delete eligibility = %+v, want %t", action, eligible)
+		}
+	}
+	check(true, "")
+	// Simulate incomplete recovery of the cancellation row. The publication
+	// still says canceled_dispatched, but the helper release is unconfirmed.
+	var receipt, digest, completion []byte
+	if err := db.QueryRowContext(ctx, `SELECT release_receipt,release_sha256,released_completion
+		FROM snapshot_publication_cancellations WHERE publication_id=$1`, debt.ID).Scan(&receipt, &digest, &completion); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE snapshot_publication_cancellations
+		SET release_receipt=NULL,release_sha256=NULL,released_completion=NULL WHERE publication_id=$1`, debt.ID); err != nil {
+		t.Fatal(err)
+	}
+	request := func() (PublicationTombstone, bool, error) {
+		return s.TombstonePublication(ctx, "operator", "project", debt.ID, "delete-debt", time.Hour)
+	}
+	if tomb, replay, err := request(); !errors.Is(err, ErrConflict) || replay || tomb.OperationID != "" {
+		t.Fatal("accepted deletion without release evidence", replay, err)
+	}
+	var recorded bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE publication_id=$1)
+		OR EXISTS(SELECT 1 FROM snapshot_publication_collection_assignments WHERE publication_id=$1)`, debt.ID).Scan(&recorded); err != nil || recorded {
+		t.Fatal("refusal created a tombstone or assignment", recorded, err)
+	}
+	check(false, "")
+	if _, err := db.ExecContext(ctx, `UPDATE snapshot_publication_cancellations
+		SET release_receipt=$2,release_sha256=$3,released_completion=$4 WHERE publication_id=$1`, debt.ID, string(receipt), digest, string(completion)); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "")
+	if tomb, replay, err := request(); err != nil || replay || tomb.PublicationID != debt.ID {
+		t.Fatal("deletion after repair", replay, err)
+	}
+	check(false, "tombstoned")
+}
+
 func TestCanceledSweepResumesAfterReassignment(t *testing.T) {
 	t.Run("confirmed", func(t *testing.T) { testCanceledSweep(t, false) })
 	t.Run("lost-reply", func(t *testing.T) { testCanceledSweep(t, true) })

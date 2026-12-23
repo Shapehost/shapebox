@@ -458,7 +458,7 @@ test('publication delete requires its own confirmation and undo uses the revoke 
  await a.run("beginRecovery('delete','/v1/projects/p1/publications/pub1/delete',{eligible:true})");const first=a.calls.at(-1);assert.equal(first.path,'/v1/projects/p1/publications/pub1/delete');
  a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run('sendRecovery()');assert.equal(a.calls.at(-1).options.body,first.options.body);
  a.run("recoveryRequest=null;window.confirm=()=>{throw new Error('undo must not ask')}");a.responses.push(ok({tombstone:{},replayed:false}));
- await a.run("beginRecovery('delete-revoke','/v1/projects/p1/publications/pub1/delete-revoke',{eligible:true})");assert.equal(a.calls.at(-1).path,'/v1/projects/p1/publications/pub1/delete-revoke');
+ await a.run("beginRecovery('delete-revoke','/v1/projects/p1/publications/pub1/delete-revoke',{eligible:true},'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')");assert.equal(a.calls.at(-1).path,'/v1/projects/p1/publications/pub1/delete-revoke');
 });
 test('the product name in the page and the setup title is Shapebox',async()=>{
  assert.match(page,/<title>Shapebox<\/title>/);assert.match(page,/class="brand">Shapebox<\/a>/);

@@ -115,6 +115,16 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	checkpoint := flags.String("checkpoint", "", "checkpoint ID")
 	discoveryHash := flags.String("discovery-sha256", "", "exact discovery hash for compare-and-swap refresh")
 	publication := flags.String("publication", "", "publication ID")
+	var tombstoneOperation string
+	if action == "publication-delete-revoke" {
+		flags.Func("tombstone-operation", "require the exact deletion operation ID (32 lowercase hex digits)", func(id string) error {
+			if id == "" || tombstoneOperation != "" {
+				return errors.New("expected one nonempty tombstone operation ID")
+			}
+			tombstoneOperation = id
+			return nil
+		})
+	}
 	toNode := flags.String("to-node", "", "node that takes over remote collection (publication-collection-reassign)")
 	disposition := flags.String("source-disposition", "", "source_revoked or source_declared_lost (publication-collection-reassign)")
 	snapshot := flags.String("snapshot", "", "snapshot ID")
@@ -329,6 +339,17 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 			return e
 		}
 		return print(data)
+	case "publication-delete-revoke":
+		var data json.RawMessage
+		if tombstoneOperation == "" {
+			data, e = c.Mutate(ctx, *request, *project, action, *publication)
+		} else {
+			data, e = c.RevokePublicationDeletion(ctx, *request, *project, *publication, tombstoneOperation)
+		}
+		if e != nil {
+			return e
+		}
+		return print(data)
 	case "publication-collection-reassign":
 		data, e := c.ReassignPublicationCollection(ctx, *request, *project, *publication, *toNode, *disposition)
 		if e != nil {
@@ -344,7 +365,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		} else if action == "snapshot-delete" || action == "snapshot-restore" || action == "snapshot-publish" {
 			target = *snapshot
 		}
-		if action == "publication-cancel" || action == "publication-restore" || action == "publication-delete" || action == "publication-delete-revoke" {
+		if action == "publication-cancel" || action == "publication-restore" || action == "publication-delete" {
 			target = *publication
 		}
 		data, e := c.Mutate(ctx, *request, *project, action, target)
