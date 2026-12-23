@@ -57,6 +57,14 @@ func TestRollbackConfigLock(t *testing.T) {
 					journalOK(t, os.Mkdir(path, mode))
 				case "content change":
 					journalOK(t, os.Mkdir(filepath.Join(path, "unexpected"), 0700))
+					// Some filesystems give both directories the same tick
+					// and leave the parent's size unchanged. Model an earlier
+					// observation if the two stamps would otherwise coincide.
+					stamp, err := lockedUpgradeDirectoryStamp(lock.held, units)
+					journalOK(t, err)
+					if stamp == lock.stamp {
+						lock.stamp.Changed.Nsec ^= 1
+					}
 				case "closed pin":
 					journalOK(t, pin.Close())
 				}
