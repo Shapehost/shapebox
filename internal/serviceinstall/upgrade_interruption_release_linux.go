@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -25,17 +26,34 @@ func (w upgradeIssuerWitness) reviewInterruptedReleasesLocked(ctx context.Contex
 }
 
 // This diagnostic requires independent pins for the intent-time helper
-// and the installed roots. Keep DATA locked for the whole call. A match
-// never grants permission to start, stop or replace a service.
-func (w upgradeIssuerWitness) reviewStoppedInterruptionLocked(ctx context.Context, data, opt, cgroups *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, original upgradeHelperProcess) error {
-	if opt == nil || opt.Name() != "/opt" || !original.pinned() || !stoppedUpgradeRoot(cgroups) {
+// and the installed roots. The caller holds DATA and excludes service
+// transitions throughout. A match never authorizes a service change.
+func (w upgradeIssuerWitness) reviewStoppedInterruptionLocked(ctx context.Context, data, opt, cgroups, units, config *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, original upgradeHelperProcess) error {
+	if data == nil || !original.pinned() || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	// Match rollback's lock order before the first issuer challenge.
+	roots, err := lockUpgradeServiceRoots(data, units, config, TeardownUnitDir, configRoot)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	defer roots.close()
+	intact := func(step context.Context) bool {
+		return rollbackRootMatches(opt, "/opt") && stoppedUpgradeRoot(cgroups) && roots.intact() && !upgradeReviewExpired(step)
+	}
+	if !intact(ctx) {
 		return ErrRecoveryRequired
 	}
 	releases := &interruptedReleases{opt: opt, intentAgent: original.executable, stopped: func(ctx context.Context, history upgradeReplayHistory, tail upgradeInterruptedTail) error {
-		return reviewStoppedUpgradeLocked(ctx, cgroups, history, tail, original)
+		if !intact(ctx) || reviewStoppedUpgradeLocked(ctx, cgroups, history, tail, original) != nil || !intact(ctx) {
+			return ErrRecoveryRequired
+		}
+		return nil
 	}}
-	_, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, releases, false)
-	if err != nil || !releases.present || !stoppedUpgradeRoot(cgroups) || upgradeReviewExpired(ctx) {
+	_, _, err = w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, releases, false)
+	if err != nil || !releases.present || !intact(ctx) {
 		return ErrRecoveryRequired
 	}
 	return nil

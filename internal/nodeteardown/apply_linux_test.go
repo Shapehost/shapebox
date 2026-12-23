@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"golang.org/x/sys/unix"
 )
 
 // T3 apply/verify tests. They run as root in a disposable container on a
@@ -584,6 +585,66 @@ func TestApplyDoubleCrashResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.assertApplied(r, before)
+}
+
+func TestApplyUnitDirectoryLock(t *testing.T) {
+	f := newApplyFixture(t, applyOptions{})
+	probe, err := os.Open(f.host(serviceinstall.TeardownUnitDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+	flock := func(mode int) {
+		t.Helper()
+		if err := unix.Flock(int(probe.Fd()), mode|unix.LOCK_NB); err != nil {
+			t.Fatal(err)
+		}
+	}
+	busy := func() {
+		t.Helper()
+		before, calls := treeSnapshot(t, f.root), len(f.calls)
+		_, err := f.apply()
+		var r *Refusal
+		if !errors.As(err, &r) || r.Reason != RefusalInstallerLockBusy || r.Path != serviceinstall.TeardownUnitDir {
+			t.Fatalf("expected unit lock refusal, got %v", err)
+		}
+		if treeSnapshot(t, f.root) != before || len(f.calls) != calls {
+			t.Fatal("busy apply changed the installation")
+		}
+	}
+	flock(unix.LOCK_EX)
+	busy()
+	in := f.applyInput()
+	in.Check = true
+	if r, err := Apply(context.Background(), f.env, in); err != nil || r.Status != StatusChecked {
+		t.Fatal(r.Status, err)
+	}
+	flock(unix.LOCK_UN)
+	// Interrupt after journal commit and verify the writer still owns
+	// the directory even at the last fault point before the receipt.
+	f.env.Fault = func(point string) error {
+		if point == "receipt:before" {
+			if err := unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+				t.Fatalf("expected exclusive unit lock, got %v", err)
+			}
+			return errCrash
+		}
+		return nil
+	}
+	if _, err := f.apply(); !errors.Is(err, errCrash) {
+		t.Fatal(err)
+	}
+	f.env.Fault = nil
+	flock(unix.LOCK_EX)
+	busy()
+	flock(unix.LOCK_UN)
+	if r, err := f.apply(); err != nil || r.Status != StatusApplied {
+		t.Fatal(r.Status, err)
+	}
+	flock(unix.LOCK_EX)
+	if r, err := f.apply(); err != nil || r.Status != StatusAlreadyApplied {
+		t.Fatal(r.Status, err)
+	}
 }
 
 // A re-run after the receipt changes nothing and reports already_applied.

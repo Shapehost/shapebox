@@ -91,7 +91,7 @@ func inspect(ctx context.Context, unit string) (ServiceState, error) {
 	}
 	return ServiceState{m["LoadState"], m["ActiveState"], m["SubState"], m["FragmentPath"], m["DropInPaths"], pid, m["UnitFileState"]}, nil
 }
-func unitPath(name string) string { return "/etc/systemd/system/" + name }
+func unitPath(name string) string { return TeardownUnitDir + "/" + name }
 func runSystemctl(ctx context.Context, action string, units ...string) error {
 	if action != "daemon-reload" && action != "enable" && action != "start" {
 		return errors.New("unsupported service action")
@@ -132,11 +132,11 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	if e != nil || dataInfo.Mode().Perm() != 0700 {
 		return result, errors.New("DATA must retain root0700 boundary")
 	}
-	lock, e := lockData(p.Config.Installer.DataDir)
+	unlock, e := lockServiceInstall(p.Config.Installer.DataDir)
 	if e != nil {
 		return result, e
 	}
-	defer lock.Close()
+	defer unlock()
 	observed, e := installer.Observe(ctx, p.Config.Installer)
 	if e != nil {
 		return result, e
@@ -573,4 +573,22 @@ func generatedHelperConfig(p Plan) map[string]any {
 		helper["resume_retirement_policy"] = p.Config.ResumeRetirementPolicy
 	}
 	return helper
+}
+
+// Different installations still manage the same host service names.
+// Take DATA before the unit directory and unwind on contention.
+func lockServiceInstall(dataDir string) (func(), error) {
+	data, err := lockData(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	units, err := lockData(TeardownUnitDir)
+	if err != nil {
+		data.Close()
+		return nil, err
+	}
+	return func() {
+		units.Close()
+		data.Close()
+	}, nil
 }
