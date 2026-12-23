@@ -179,9 +179,13 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 	}
 	rows, e = tx.QueryContext(ctx, `SELECT p.*,CASE WHEN q.remote_released_at IS NULL THEN q.remote_mib ELSE 0 END,CASE WHEN q.staging_released_at IS NULL THEN q.staging_mib ELSE 0 END,EXISTS(SELECT 1 FROM snapshot_transfer_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),(SELECT count(*) FROM publication_restore_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),q.remote_released_at,q.staging_released_at,COALESCE((SELECT CASE WHEN t.collected_at IS NOT NULL THEN 'collected' WHEN t.collection_started_at IS NOT NULL THEN 'collecting' ELSE 'tombstoned' END FROM snapshot_publication_tombstones t WHERE t.publication_id=p.id AND t.revoked_at IS NULL),''),EXISTS(SELECT 1 FROM disk_snapshots d JOIN machine_reboot_retirements f ON f.machine_id=d.source_machine_id WHERE d.id=p.snapshot_id),
  CASE WHEN octet_length(d.command::text)<=65536 THEN d.command END,COALESCE(d.command_sha256,''),
- CASE WHEN octet_length(d.completion::text)<=65536 THEN d.completion END
+ CASE WHEN octet_length(d.completion::text)<=65536 THEN d.completion END,
+ COALESCE(r.cancel_operation_id,''),COALESCE(r.reason,''),COALESCE(r.journal_records,0),
+ COALESCE(r.refusals,0),r.first_refused_at,r.last_refused_at
  FROM (SELECT `+publicationColumns+` FROM snapshot_publications WHERE project_id=$1 ORDER BY created_at,id LIMIT 1025) p LEFT JOIN snapshot_publication_reservations q ON q.publication_id=p.id AND q.project_id=p.project_id
  LEFT JOIN snapshot_publication_dispatch d ON d.publication_id=p.id AND p.state IN ('verified','released')
+ LEFT JOIN snapshot_publication_cancellations c ON c.publication_id=p.id AND p.state='canceling' AND c.drained_completion IS NULL
+ LEFT JOIN snapshot_publication_cancellation_refusals r ON r.publication_id=c.publication_id AND r.node_id=p.node_id AND r.cancel_operation_id=c.cancel_operation_id
  ORDER BY p.created_at,p.id`, project)
 	if e != nil {
 		return SnapshotRecoveryView{}, e
@@ -193,10 +197,22 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 		var command, completion []byte
 		var hash string
 		var fenced bool
-		p, e := scanPublication(recoveryScan{rows, []any{&v.RemoteReservedMiB, &v.StagingReservedMiB, &v.SourceReferenceHeld, &v.RestoreReferences, &v.RemoteReleasedAt, &v.StagingReleasedAt, &v.Retention, &fenced, &command, &hash, &completion}})
+		var refusal PublicationCancellationRefusal
+		var first, last sql.NullTime
+		p, e := scanPublication(recoveryScan{rows, []any{
+			&v.RemoteReservedMiB, &v.StagingReservedMiB, &v.SourceReferenceHeld, &v.RestoreReferences,
+			&v.RemoteReleasedAt, &v.StagingReleasedAt, &v.Retention, &fenced, &command, &hash, &completion,
+			&refusal.CancelOperationID, &refusal.Reason, &refusal.JournalRecords, &refusal.Refusals, &first, &last,
+		}})
 		if e != nil {
 			rows.Close()
 			return SnapshotRecoveryView{}, e
+		}
+		// Draining ends a refusal even while the export still holds staging.
+		if first.Valid && last.Valid && refusal.CancelOperationID == p.CancelOperationID {
+			refusal.PublicationID, refusal.NodeID = p.ID, p.NodeID
+			refusal.FirstRefusedAt, refusal.LastRefusedAt = first.Time.UTC(), last.Time.UTC()
+			p.CancellationRefusal = &refusal
 		}
 		v.Publication = p
 		v.StorageLabel = "Independent storage — unqualified"

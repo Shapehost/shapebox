@@ -115,3 +115,45 @@ func TestSnapshotRecoveryHumanForkDisclosureBeforeActions(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotRecoveryHumanCancellationRefusal(t *testing.T) {
+	raw := []byte(`{"publications":[
+		{"publication":{"id":"a","node_id":"node","cancel_operation_id":"cancel","state":"canceling","cancellation_refusal":{
+			"publication_id":"a","node_id":"node","cancel_operation_id":"cancel",
+			"reason":"node_journal_full","journal_records":1024,"refusals":3,
+			"first_refused_at":"2026-12-23T09:00:00.123456Z","last_refused_at":"2026-12-23T09:01:00Z",
+			"details":"private debug text"}},"staging_reserved_mib":40,"source_reference_held":true},
+		{"publication":{"id":"b","state":"canceling"}},
+		{"publication":{"id":"c","state":"canceled","cancellation_refusal":{"reason":"stale"}}}
+	]}`)
+	var out bytes.Buffer
+	if err := printSnapshotRecovery(&out, raw); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	for _, want := range []string{
+		"Publication a: canceling", "staging 40 MiB; source reference held true",
+		`Cancellation refused by node: "node_journal_full"`, "Journal records: 1024", "Refusals: 3",
+		"First refusal: 2026-12-23T09:00:00.123456Z", "Last refusal: 2026-12-23T09:01:00Z",
+		"Cancellation is still pending. Run shapebox user snapshot-recovery again to refresh the status.",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in %s", want, s)
+		}
+	}
+	if strings.Count(s, "Cancellation refused by node:") != 1 || strings.Contains(s, "stale") || strings.Contains(s, "private debug text") {
+		t.Fatal(s)
+	}
+	prefix, details, ok := strings.Cut(string(raw), `"cancellation_refusal":`)
+	if !ok {
+		t.Fatal("missing refusal fixture")
+	}
+	for _, field := range []string{"publication_id", "node_id", "cancel_operation_id"} {
+		out.Reset()
+		key := `"` + field + `":"`
+		mismatch := prefix + `"cancellation_refusal":` + strings.Replace(details, key, key+"other-", 1)
+		if err := printSnapshotRecovery(&out, []byte(mismatch)); err != nil || strings.Contains(out.String(), "Cancellation refused by node:") {
+			t.Fatalf("mismatched %s: %v, %s", field, err, out.String())
+		}
+	}
+}

@@ -152,7 +152,21 @@ function renderRecovery(){el('recovery-list').replaceChildren();el('retry-recove
   const sizes=!s.manifest_invalid&&Number.isSafeInteger(root)&&root>0&&Number.isSafeInteger(data)&&data>0
    ?'Root '+root+' bytes, data '+data+' bytes':'Unavailable';
   row('Snapshot '+s.snapshot.id,[['State',s.snapshot.state],['Source machine',s.snapshot.source_machine_id||'Unavailable'],['Captured disk sizes',sizes],['Consistency',s.consistency],['Historical durability',s.durability],['Local available',s.local_available?'Yes':'No'],['Current local reservation',s.local_reserved_mib+' MiB'],['Restore references',s.restore_references],['Transfer references',s.transfer_references],['Fork disclosure',templateFork(s.snapshot.template_id)]],s.actions,{restore:path+'/restore',delete:path+'/delete',publish:path+'/publications'});}
- for(const p of recoveryData.publications||[]){const path=base+'/publications/'+encodeURIComponent(p.publication.id);const source=(recoveryData.snapshots||[]).find(v=>v?.snapshot?.id===p.publication.snapshot_id);row('Publication '+p.publication.id,[['State',recoveryState(p.publication.state)],['Source snapshot',p.publication.snapshot_id||'Unavailable'],['Storage',p.storage_label],['Off-host durability','Not qualified'],['Current remote reservation',p.remote_reserved_mib+' MiB'],['Current staging reservation',p.staging_reserved_mib+' MiB'],['Source reference held',p.source_reference_held?'Yes':'No'],['Restore references',p.restore_references],['Retention',p.retention||'Retained'],['Fork disclosure',templateFork(source?.snapshot?.template_id)]],p.actions,{restore:path+'/restore',cancel:path+'/cancel',delete:path+'/delete','delete-revoke':path+'/delete-revoke'});}
+ for(const p of recoveryData.publications||[]){const path=base+'/publications/'+encodeURIComponent(p.publication.id);const source=(recoveryData.snapshots||[]).find(v=>v?.snapshot?.id===p.publication.snapshot_id);
+  const fields=[['State',recoveryState(p.publication.state)],['Source snapshot',p.publication.snapshot_id||'Unavailable'],['Storage',p.storage_label],['Off-host durability','Not qualified'],['Current remote reservation',p.remote_reserved_mib+' MiB'],['Current staging reservation',p.staging_reserved_mib+' MiB'],['Source reference held',p.source_reference_held?'Yes':'No'],['Restore references',p.restore_references],['Retention',p.retention||'Retained'],['Fork disclosure',templateFork(source?.snapshot?.template_id)]];
+  const pub=p.publication;
+  if(pub.state==='canceling'){
+   const refusal=pub.cancellation_refusal;
+   if(refusal&&pub.id&&pub.node_id&&pub.cancel_operation_id&&refusal.publication_id===pub.id&&
+      refusal.node_id===pub.node_id&&refusal.cancel_operation_id===pub.cancel_operation_id){
+    fields.push(['Cancellation refusal',refusal.reason],['Journal records',refusal.journal_records],['Refusals',refusal.refusals],
+     ['First refusal',dateText(refusal.first_refused_at)],['Last refusal',dateText(refusal.last_refused_at)],
+     ['Cancellation status',refusal.reason==='node_journal_full'?'The node journal is full. Holds remain. Ask an operator to check the publication journal, then refresh recovery.':'The node refused cancellation. Holds remain. Ask an operator to check the publication.']);
+   }else{
+    fields.push(['Cancellation status','Waiting for the node to release the export. Refresh recovery to check the remaining holds.']);
+   }
+  }
+  row('Publication '+pub.id,fields,p.actions,{restore:path+'/restore',cancel:path+'/cancel',delete:path+'/delete','delete-revoke':path+'/delete-revoke'});}
  for(const r of recoveryData.restores||[]){
   const fields=[['State',r.state],['Publication',r.publication_id],['Operation',r.operation_id],['Current staging reservation',r.staging_reserved_mib+' MiB'],['Reference held',r.reference_held?'Yes':'No']];
   if(r.failure){

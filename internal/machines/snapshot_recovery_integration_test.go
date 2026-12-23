@@ -53,6 +53,72 @@ func TestSnapshotRecoveryProjectAuthorizationAndCurrentCharges(t *testing.T) {
 		t.Fatal("disabled member read", e)
 	}
 }
+
+func TestSnapshotRecoveryPublicationCancellationRefusal(t *testing.T) {
+	s, _, ctx, cert, snap, other, backend := twoPublicationSources(t)
+	// Keep an unrelated publication on the same node visible to its own project.
+	foreign, _, err := s.CreatePublication(ctx, "foreign", "foreign-project", other.ID, "other", backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CancelPublication(ctx, "foreign", "foreign-project", foreign.ID, "other-cancel"); err != nil {
+		t.Fatal(err)
+	}
+	p, command, cancel := journalCancelDispatched(t, s, ctx, cert, snap, "refusal", backend)
+	load := func(state string, held bool) *PublicationCancellationRefusal {
+		t.Helper()
+		view, err := s.SnapshotRecovery(ctx, "operator", "project", backend)
+		if err != nil || len(view.Publications) != 1 || len(view.Snapshots) != 1 {
+			t.Fatal("recovery catalog", err)
+		}
+		item := view.Publications[0]
+		if item.Publication.ID != p.ID || item.Publication.State != state ||
+			item.RemoteReservedMiB != p.RemoteMiB || item.RemoteReleasedAt != nil ||
+			item.SourceReferenceHeld != held || (item.StagingReleasedAt == nil) != held ||
+			item.Actions["restore"].Eligible || item.Actions["delete"].Eligible == held {
+			t.Fatal("unexpected cancellation state or holds", item)
+		}
+		var staging, refs int64
+		if held {
+			staging, refs = p.StagingMiB, 1
+		}
+		if item.StagingReservedMiB != staging || view.Snapshots[0].TransferReferences != refs {
+			t.Fatal("incorrect staging charge or transfer reference", item.StagingReservedMiB, view.Snapshots[0].TransferReferences)
+		}
+		return item.Publication.CancellationRefusal
+	}
+	if load("canceling", true) != nil {
+		t.Fatal("unexpected refusal before node report")
+	}
+	for i := int64(1); i <= 2; i++ {
+		want, err := s.RefusePublicationCancellation(ctx, cert, PublicationCancellationRefusalRequest{
+			Cancellation: cancel, Reason: "node_journal_full", JournalRecords: 1024,
+		})
+		if err != nil || want.Refusals != i {
+			t.Fatal("node refusal", i, err)
+		}
+		if got := load("canceling", true); got == nil || *got != want {
+			t.Fatal("recovery refusal differs from node report", got, want)
+		}
+	}
+	view, err := s.SnapshotRecovery(ctx, "foreign", "foreign-project", backend)
+	if err != nil || len(view.Publications) != 1 || view.Publications[0].Publication.ID != foreign.ID ||
+		view.Publications[0].Publication.CancellationRefusal != nil {
+		t.Fatal("unrelated project saw another publication or refusal", err)
+	}
+	drained, _, err := s.CompletePublicationDrain(ctx, cert, cancel)
+	if err != nil || load("canceling", true) != nil {
+		t.Fatal("refusal must clear at drain", err)
+	}
+	receipt := hostruntime.ExportStatus{Version: 1, Command: command, CommandSHA256: command.SHA256(), State: "released", Decision: &drained.Decision}
+	if _, _, err := s.CompletePublicationCancellationRelease(ctx, cert, cancel, receipt); err != nil {
+		t.Fatal(err)
+	}
+	if load("canceled_dispatched", false) != nil {
+		t.Fatal("refusal reappeared after release")
+	}
+}
+
 func TestSnapshotRecoveryReleasedPublicationRemainsChargedAfterLocalDelete(t *testing.T) {
 	s, db, ctx, cert, snap, p, backend := publicationRestoreFixture(t)
 	v, e := s.SnapshotRecovery(ctx, "operator", "project", backend)

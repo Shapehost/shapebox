@@ -223,6 +223,41 @@ test('cold recovery tracks the requested operation and preserves the key on inco
  }
 });
 
+test('recovery shows only the current cancellation refusal and clears it after drain',async()=>{
+ const a=app();await settle();
+ const pub={id:'p',node_id:'node',cancel_operation_id:'cancel',state:'canceling'};
+ const refusal={publication_id:'p',node_id:'node',cancel_operation_id:'cancel',reason:'node_journal_full',journal_records:1024,refusals:3,first_refused_at:'2026-12-01T10:00:00Z',last_refused_at:'2026-12-01T10:04:00Z',details:'private debug text'};
+ function render(refusal){
+  const view={publications:[{publication:{...pub,cancellation_refusal:refusal},remote_reserved_mib:42}]};
+  a.run("projectID='project';canManage=true;recoveryData="+JSON.stringify(view)+";renderRecovery()");
+  return a.get('recovery-list').children[0];
+ }
+ const blocked=render(refusal);
+ assert.equal(field(blocked,'Cancellation refusal'),'node_journal_full');
+ assert.equal(field(blocked,'Journal records'),'1024');
+ assert.equal(field(blocked,'Refusals'),'3');
+ assert.equal(field(blocked,'First refusal'),new Date(refusal.first_refused_at).toLocaleString());
+ assert.equal(field(blocked,'Last refusal'),new Date(refusal.last_refused_at).toLocaleString());
+ assert.match(field(blocked,'Cancellation status'),/journal is full/);
+ assert.ok(blocked.children[1].children.every(c=>!c.textContent.includes('private debug text')));
+ const hostile=render({...refusal,reason:'<img>'});
+ assert.equal(field(hostile,'Cancellation refusal'),'<img>');
+ assert.doesNotMatch(field(hostile,'Cancellation status'),/journal is full/);
+ for(const key of ['publication_id','node_id','cancel_operation_id']){
+  assert.equal(field(render({...refusal,[key]:'other'}),'Cancellation refusal'),undefined);
+ }
+ const drained=render();
+ assert.equal(field(drained,'Cancellation refusal'),undefined);
+ assert.equal(field(drained,'Last refusal'),undefined);
+ assert.match(field(drained,'Cancellation status'),/Waiting for the node/);
+ assert.equal(field(drained,'Current remote reservation'),'42 MiB');
+ pub.state='canceled_dispatched';
+ const released=render(refusal);
+ assert.equal(field(released,'Cancellation refusal'),undefined);
+ assert.equal(field(released,'Cancellation status'),undefined);
+ assert.equal(field(released,'Current remote reservation'),'42 MiB');
+});
+
 test('recovery distinguishes counted failures, terminal import cleanup and publication retention',async()=>{
  const a=app();await settle();
  const view={snapshots:[],publications:[

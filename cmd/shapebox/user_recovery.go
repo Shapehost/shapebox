@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/machines"
 )
@@ -52,6 +53,14 @@ func printSnapshotRecovery(out io.Writer, raw json.RawMessage) error {
 			state = "verified; source export released"
 		}
 		fmt.Fprintf(out, "Publication %s: %s; %s; off-host durability NOT qualified\n  Source snapshot: %s\n  Current remote reservation: %d MiB; staging %d MiB; source reference held %t; restore references %d\n", p.Publication.ID, state, p.StorageLabel, sourceID(p.Publication.SnapshotID), p.RemoteReservedMiB, p.StagingReservedMiB, p.SourceReferenceHeld, p.RestoreReferences)
+		pub := p.Publication
+		if refusal := pub.CancellationRefusal; state == "canceling" && refusal != nil &&
+			pub.ID != "" && pub.NodeID != "" && pub.CancelOperationID != "" &&
+			refusal.PublicationID == pub.ID && refusal.NodeID == pub.NodeID && refusal.CancelOperationID == pub.CancelOperationID {
+			fmt.Fprintf(out, "  Cancellation refused by node: %q\n  Journal records: %d\n  Refusals: %d\n  First refusal: %s\n  Last refusal: %s\n",
+				refusal.Reason, refusal.JournalRecords, refusal.Refusals, refusal.FirstRefusedAt.Format(time.RFC3339Nano), refusal.LastRefusedAt.Format(time.RFC3339Nano))
+			fmt.Fprintln(out, "  Cancellation is still pending. Run shapebox user snapshot-recovery again to refresh the status.")
+		}
 		retention := p.Retention
 		if retention == "" {
 			retention = "Retained"
