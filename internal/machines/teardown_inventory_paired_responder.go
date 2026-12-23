@@ -16,7 +16,7 @@ type pairedAnchorFile struct {
 	*pairedPrivateFile
 	pins pairedIssuerAnchor
 	// A qualified request can outlive its opening authority during witness reads.
-	issuerLive func() bool
+	issuerLive func(*qualifiedSelectorFile) bool
 }
 
 func openPairedAnchor(ctx context.Context, path string, pin [32]byte) (*pairedAnchorFile, error) {
@@ -61,7 +61,7 @@ func (s *qualifiedSelectorFile) openIssuerAnchor(ctx context.Context, path strin
 		anchor.close()
 		return nil, nil, ErrConflict
 	}
-	anchor.issuerLive = func() bool { return pairedCustodyLive(ctx) }
+	anchor.issuerLive = func(held *qualifiedSelectorFile) bool { return held == s && pairedCustodyLive(ctx) }
 	refresh := authority.source(anchor.pins)
 	source := func(step context.Context) (teardownReviewScope, error) {
 		if !live(step) {
@@ -125,7 +125,7 @@ func (f *pairedChallengeFiles) bound() bool {
 		return false
 	}
 	a := f.anchor.pins
-	if f.anchor.issuerLive != nil && !f.anchor.issuerLive() {
+	if f.anchor.issuerLive != nil && !f.anchor.issuerLive(f.selector) {
 		return false
 	}
 	if f.selector != nil && (f.anchor.issuerLive == nil || !f.selector.intact() || !f.selector.selector.matches(a)) {
