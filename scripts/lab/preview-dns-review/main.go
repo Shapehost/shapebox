@@ -25,6 +25,13 @@ type expected struct {
 	Addresses []string `json:"addresses"`
 }
 
+// Shared is mandatory in the pinned customer input, even when no shared
+// gateway exists. The command mode and the reviewed schema must agree.
+type customerExpected struct {
+	expected
+	Shared string `json:"shared"`
+}
+
 type record struct {
 	Name  string `json:"name"`
 	Type  string `json:"type"`
@@ -57,6 +64,10 @@ func pinned(line []byte, pin string, dst any) bool {
 }
 
 func review(args []string, in io.Reader) (report, bool) {
+	customer := len(args) == 3 && args[0] == "--customer"
+	if customer {
+		args = args[1:]
+	}
 	if len(args) != 2 {
 		return report{}, false
 	}
@@ -67,7 +78,21 @@ func review(args []string, in io.Reader) (report, bool) {
 	i := bytes.IndexByte(raw, '\n')
 	var want expected
 	var got inventory
-	if i < 0 || !pinned(raw[:i+1], args[0], &want) || !pinned(raw[i+1:], args[1], &got) {
+	if i < 0 || !pinned(raw[i+1:], args[1], &got) {
+		return report{}, false
+	}
+	scope := "offline_preview_dns_comparison"
+	if customer {
+		var assignment customerExpected
+		if !pinned(raw[:i+1], args[0], &assignment) {
+			return report{}, false
+		}
+		want = assignment.expected
+		if _, err := previeworigin.CustomerRegistration(want.Dashboard, assignment.Shared, want.Base); err != nil {
+			return report{}, false
+		}
+		scope = "offline_customer_preview_dns_comparison"
+	} else if !pinned(raw[:i+1], args[0], &want) {
 		return report{}, false
 	}
 	policy, err := previeworigin.New(want.Dashboard, want.Base)
@@ -79,7 +104,7 @@ func review(args []string, in io.Reader) (report, bool) {
 		return report{}, false
 	}
 	name := "*." + base.Hostname()
-	result := report{Scope: "offline_preview_dns_comparison", ExpectedSHA256: args[0],
+	result := report{Scope: scope, ExpectedSHA256: args[0],
 		InventorySHA256: args[1], BaseIsPublicSuffix: policy.BaseIsPublicSuffix(), Admission: false}
 
 	// Consume each approved address exactly once. Never resolve a name or

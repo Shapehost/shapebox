@@ -75,7 +75,7 @@ form and leaves it disabled.
 | Concern | Rule in source | Where | Tests |
 |---|---|---|---|
 | Hostname format and entropy | A route host is one label under the preview base: the first 128 bits of SHA-256 over `["agents-cloud-preview-origin-v1", project, machine, request key]`, as 32 lowercase hex characters. It is derived and stable, not secret: authorization comes from the bootstrap ticket and the preview cookie, never from knowing the name. The project and machine IDs are random 128-bit IDs, so another project cannot derive a colliding host | `internal/previeworigin/policy.go` (`RouteHost`, `IsRouteHost`) | `TestSeparateRegistrableOriginsAndCanonicalHosts`, `TestSEC08IsRouteHost` |
-| Separate site | The dashboard and preview base must have different registrable domains, and neither host may be equal to or under the other. A preview base listed in the **private** section of the Public Suffix List is accepted; an ICANN suffix is refused | `internal/previeworigin/policy.go` (`New`, `previewSite`); `internal/config/preview.go` | `TestSEC08PublicSuffixBaseAndNesting`, `TestPreviewConfigurationExplicitIsolatedAndLegacyOmitted` |
+| Separate site | The dashboard and preview base must have different registrable domains, and neither host may be equal to or under the other. Shared mode accepts a private suffix as the base. Both modes refuse ICANN suffixes. Customer mode also requires a subdomain under a registration separate from the dashboard and any shared preview base | `internal/previeworigin/policy.go` (`New`, `previewSite`), `internal/previeworigin/customer_registration.go`, `internal/config/preview.go` | `TestSEC08PublicSuffixBaseAndNesting`, `TestCustomerRegistration`, `TestPreviewConfigurationExplicitIsolatedAndLegacyOmitted` |
 | Lifecycle: create, rebind, release, reuse | A route row binds the host to one project, machine, incarnation and request key. `preview_routes.expected_host` is `UNIQUE` and no source deletes, truncates or rewrites a route's host, project or machine. A revoked or expired route keeps its row until session record retention prunes it ([BRW-05](../session-record-retention.md)); the database removes a route row only with a tombstone that holds its host in `session_record_tombstones.preview_host` (`UNIQUE`) and refuses any later insert of that host. So a host can never be issued again, to the same or another tenant. Replaying a request key with another host or port is a conflict | `migrations/0031_preview_authority.sql`, `migrations/0088_session_record_retention.sql`; `internal/machines/preview.go` (`CreatePreview`, `RevokePreview`) | `TestSEC08PreviewHostnamesAreNeverReleased` (source guard), `TestSEC08RevokedPreviewHostIsNeverReissued` and `TestPrunedPreviewHostIsNeverReissued` (PostgreSQL), `TestPreviewAuthorityBootstrapAttachmentsAndRevocation` |
 | Unknown hosts | The listener has exactly one handler, the gateway. A host that is not exactly one route host (bare base, dashboard, nested or uppercase label, trailing dot, wrong port, IP literal, absolute-form request, plaintext) gets a fixed `421 invalid preview host` before any request limit, database lookup, slot or node contact. A well-formed host with no route reaches only the host-bound ticket or cookie lookup and is refused | `internal/previewgateway/gateway.go` (`ServeHTTP`) | `TestSEC08UnknownHostsGetFixedRefusalWithoutBackend`, `TestIngressRejectsBeforeAttachment` |
 | SNI and Host | The TLS handshake offers the certificate only when the server name is exactly one route host. A missing server name (also an IP connection), the bare base, the dashboard and any other name fail the handshake, including a resumed TLS 1.3 handshake (`VerifyConnection`). Each request's `Host` must then equal the server name, otherwise `421` | `internal/previewgateway/gateway.go` (`TLSConfig`, `ServeHTTP`); `cmd/control-plane/main.go` | `TestSEC08TLSConfigRefusesNonRouteServerNames`, `TestSEC08ResumedHandshakeStillNeedsRouteServerName`, `TestSEC08ServerNameMustNameTheRouteHost`, `FuzzSEC08RouteHostNormalization` |
@@ -273,8 +273,19 @@ addresses. Obtain the expected origins and addresses independently from
 the approved deployment and verify every address against current allocation
 records. Keep the dashboard and preview certificate keys separate.
 
+For shared mode, use this format for `expected.json`.
+
 ```json
 {"dashboard":"https://console.example.com","base":"https://preview.example.net","addresses":["192.0.2.1"]}
+```
+
+For customer mode, include the independently reviewed shared origin in
+`expected.json` as the final field. Use `"shared":""` only if no shared
+preview base exists. The comparison applies the [customer registration
+rules](#check-two-proposed-origins-offline) to these pinned origins.
+
+```json
+{"dashboard":"https://example.com","base":"https://preview.example.net","addresses":["192.0.2.1"],"shared":"https://shared.example.org"}
 ```
 
 Export all pages of the provider zone. Include every record below the
@@ -296,6 +307,16 @@ of an export to make the comparison pass.
 
 Verify the SHA-256 of each file against the corresponding independent
 review, including its LF. The combined size limit is 1 MiB.
+
+For a customer assignment, require a receipt with scope
+`offline_customer_preview_dns_comparison`. A missing `shared` field or
+a mismatch between the mode and the pinned format causes refusal.
+
+```sh
+cat expected.json inventory.json | go run ./scripts/lab/preview-dns-review --customer "$EXPECTED_SHA256" "$INVENTORY_SHA256"
+```
+
+For shared mode, the scope is `offline_preview_dns_comparison`.
 
 ```sh
 cat expected.json inventory.json | go run ./scripts/lab/preview-dns-review "$EXPECTED_SHA256" "$INVENTORY_SHA256"
