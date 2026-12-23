@@ -6363,3 +6363,27 @@ PostgreSQL 16.16 and the Go race detector. Both local and publication
 restore reported the missing initramfs prerequisite to an authorized
 caller. The viewer received no placement detail. Repeated refusals left
 the reservations and restore references unchanged.
+
+## Restore eligibility and cancellation charges on 23 December
+
+The [disk mismatch fixture](../../../internal/machines/snapshot_recovery_receipt_integration_test.go)
+changed the exported root digest and kept the publication, command and
+verification receipt consistent with each other. Recovery previously
+offered restore. At `3c400d380` both recovery and admission compared the
+exported pair with the original capture. Admission refused the mismatch,
+the existing holds survived and restoring the fixture data made the
+action available again. Fourteen machines tests and the HTTP recovery
+test passed with PostgreSQL 16.16 and the Go race detector.
+
+At `f20317235` all eight CLI recovery tests passed under the race
+detector and 103 dashboard asset and recovery tests passed. The clients
+show when cancellation leaves a remote reservation and when collection
+is pending. The dashboard used the refreshed state after cancellation
+and retained the original request key across a lost reply and a failed
+refresh. These local fixtures do not establish installed collection or
+independent-host restore.
+
+The forward service review at `84b69ea6b` also has cancellation cases
+for the last service read with and without managed forwarding. The
+Linux AMD64 integration test binary cross-compiled and vet passed on
+the rollback branch at `cc6d37b0b`. Linux execution remains open.
