@@ -1047,3 +1047,19 @@ files before signing and before returning the result. Descriptor
 checks cannot exclude concurrent writers. Durable independent custody,
 installed verification and fresh confirmation under the original
 DATA lock remain required for each installation.
+
+### Assignment anchor recovery
+
+An issuer can recover those inputs from a third private file. The
+[anchor format](../../internal/machines/teardown_inventory_assignment_anchor.go)
+uses a versioned prefix and canonical JSON, together at most 16 KiB.
+Retain its whole-file digest independently at handoff. The issuer
+rejects a stale digest before contacting the witness. It checks the
+original descriptor, canonical path and decoded anchor alongside
+the plan and export through signing and disclosure. The digest
+authenticates content. It cannot distinguish an identical copy
+installed before the first open.
+
+The process fixture supplies the digest over a separate pipe.
+An operator still needs independent storage for the digest and
+a trusted source of current scope and witness responses.

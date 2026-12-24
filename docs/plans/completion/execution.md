@@ -7745,3 +7745,19 @@ reported 177 distinct service passes across 12 tests and 165 subtests.
 These results cover that revision only. The separate PostgreSQL
 integration job for other packages failed on its first attempt.
 Its available log tail did not identify a failing test.
+
+## Assignment anchor recovery on 25 December
+
+Seven shuffled race-enabled tests passed without skips on PostgreSQL
+16.16. Both fresh issuers read the [anchor](../../design/teardown-freshness.md#assignment-anchor-recovery)
+from a private file. Only its path and digest crossed the provisioning
+pipe for that record. The original signed export and plan each had
+a separate directory. A stale digest failed before witness contact.
+Replacing the anchor with identical bytes at witness four prevented
+signing. Replacement at witness eight withheld the signed response.
+
+The joint runner accepted the recorded restart results and refused
+each individual omission of the eleven cases and the recovery marker.
+The database stopped. Linux AMD64 integration compilation, vet and
+runner syntax checks passed. The full isolated Linux run and installed
+custody remain open. No retained archive was accessed.

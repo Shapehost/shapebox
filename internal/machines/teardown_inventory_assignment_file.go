@@ -74,7 +74,67 @@ func (r teardownRevalidation) answerWithRecords(ctx context.Context, issuer, rea
 
 // Reconstruct the private inputs for one challenge. The only output is
 // the result of a fresh witnessed comparison. Never repeat the export.
+// Only the separately retained digest selects an anchor. Neither the
+// challenge nor the two records it names can supply this digest.
+type assignmentAnchorFile struct {
+	*pairedPrivateFile
+	assignmentIssuerAnchor
+	pin [32]byte
+}
+
+func openAssignmentAnchor(ctx context.Context, path string, pin [32]byte) (*assignmentAnchorFile, error) {
+	if pin == [32]byte{} {
+		return nil, ErrConflict
+	}
+	file, err := openPairedPrivate(ctx, path, int64(len(assignmentIssuerAnchorDomain))+1, maxAssignmentAnchorSize)
+	if err != nil {
+		return nil, ErrConflict
+	}
+	f := &assignmentAnchorFile{pairedPrivateFile: file, pin: pin}
+	a, ok := f.readAnchor()
+	if !ok || ctx.Err() != nil {
+		file.close()
+		return nil, ErrConflict
+	}
+	f.assignmentIssuerAnchor = a
+	return f, nil
+}
+
+func (f *assignmentAnchorFile) readAnchor() (assignmentIssuerAnchor, bool) {
+	if f == nil || !f.intact() {
+		return assignmentIssuerAnchor{}, false
+	}
+	path := f.file.Name()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved != path {
+		return assignmentIssuerAnchor{}, false
+	}
+	raw := make([]byte, f.record.size)
+	defer clear(raw)
+	if n, err := f.file.ReadAt(raw, 0); err != nil || n != len(raw) {
+		return assignmentIssuerAnchor{}, false
+	}
+	a, err := decodeAssignmentIssuerAnchor(raw, f.pin)
+	return a, err == nil && f.intact()
+}
+
+func (f *assignmentAnchorFile) answerReopenedPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, issuerPath, planPath string) (teardownproof.Revalidation, []byte, error) {
+	a, ok := f.readAnchor()
+	if !ok || a != f.assignmentIssuerAnchor {
+		return teardownproof.Revalidation{}, nil, ErrConflict
+	}
+	check := func() bool {
+		got, ok := f.readAnchor()
+		return ok && got == a
+	}
+	return a.answerWithAnchor(ctx, issuer, reader, authority, source, sign, nonce, plan, issuerPath, planPath, check)
+}
+
 func (a assignmentIssuerAnchor) answerReopenedPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, issuerPath, planPath string) (teardownproof.Revalidation, []byte, error) {
+	return a.answerWithAnchor(ctx, issuer, reader, authority, source, sign, nonce, plan, issuerPath, planPath, nil)
+}
+
+func (a assignmentIssuerAnchor) answerWithAnchor(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, issuerPath, planPath string, anchorIntact func() bool) (teardownproof.Revalidation, []byte, error) {
 	var zero teardownproof.Revalidation
 	if ctx == nil || sign == nil || nonce == [32]byte{} || a.RecordSHA256 == [32]byte{} ||
 		!teardownRequesterMatches(ctx, a.Pins.Scope.Actor) ||
@@ -96,7 +156,7 @@ func (a assignmentIssuerAnchor) answerReopenedPlan(ctx context.Context, issuer, 
 			return false
 		}
 		n, err := file.file.ReadAt(raw, 0)
-		return err == nil && n == len(raw) && sha256.Sum256(raw) == a.RecordSHA256 && file.intact()
+		return err == nil && n == len(raw) && sha256.Sum256(raw) == a.RecordSHA256 && (anchorIntact == nil || anchorIntact()) && file.intact()
 	}
 	if !issuerIntact() {
 		return zero, nil, ErrConflict

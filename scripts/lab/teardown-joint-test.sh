@@ -114,9 +114,9 @@ createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
-go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
   tee "$tmp/result"
-for name in AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
+for name in AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
 done
 grep -Fq 'two fresh assignment issuers verified one retained export' "$tmp/result"
@@ -129,7 +129,8 @@ grep -Eq '^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_pl
 for scenario in stale_record different_request replace_at_witness_4 replace_at_witness_8 stable; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_plan/held_record/$scenario [(]" "$tmp/result"
 done
-for scenario in swapped_approvals wrong_enrollment wrong_witness changed_successor stale_plan_pin replace_at_witness_4 replace_at_witness_8 stable; do
+grep -Fq 'issuer anchor recovered from independently pinned file' "$tmp/result"
+for scenario in stale_anchor_pin replace_anchor_at_witness_4 replace_anchor_at_witness_8 swapped_approvals wrong_enrollment wrong_witness changed_successor stale_plan_pin replace_at_witness_4 replace_at_witness_8 stable; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_plan/issuer_restart/$scenario [(]" "$tmp/result"
 done
 for history in Mixed Ordinary; do

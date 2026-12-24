@@ -19,16 +19,9 @@ type assignmentIssuerAnchor struct {
 // separate it from the witnessed successor, leaving the projection intact.
 func (a assignmentIssuerAnchor) binds(review teardownAssignmentReview, approvals [2][]byte, plan teardownproof.AssignmentPlan) bool {
 	p, next := a.Pins, a.Expected.Successor
-	if !p.valid() || next.Anchor.Seq != p.Tip.Seq+1 || review.head.Anchor != p.Tip ||
-		review.head.AssignmentsSHA256 != next.AssignmentsSHA256 ||
-		a.Witness == [32]byte{} || a.ResponseKey == [32]byte{} || a.Witness == a.ResponseKey ||
+	if !a.validScope() || review.head.Anchor != p.Tip || review.head.AssignmentsSHA256 != next.AssignmentsSHA256 ||
 		a.ResponseKey != plan.ResponseKey || sha256.Sum256(review.inventory.Signature) != plan.Signature {
 		return false
-	}
-	for _, key := range [][32]byte{p.Scope.Key, p.Keys[0], p.Keys[1]} {
-		if a.Witness == key || a.ResponseKey == key {
-			return false
-		}
 	}
 	install := p.Scope.Installation
 	if plan.PlanFile != install.PlanFile || plan.Intent != install.Intent || plan.Complete != install.Complete || plan.DataIdentity != install.DataIdentity {

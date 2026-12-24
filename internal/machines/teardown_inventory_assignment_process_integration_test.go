@@ -13,7 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
+
 	"strings"
 	"testing"
 	"time"
@@ -25,10 +25,11 @@ import (
 	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
 )
 
-// Only the supervisor can provision the anchor, record locations and
+// The supervisor provisions the anchor digest, file locations and
 // disposable PostgreSQL logins. The challenge travels on a different pipe.
 type assignmentRestartSetup struct {
-	Anchor                                       assignmentIssuerAnchor
+	AnchorPin                                    [32]byte
+	AnchorPath                                   string
 	IssuerPath, PlanPath                         string
 	OwnerURL, ReaderURL, Owner, Reader, Database string
 }
@@ -65,16 +66,8 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 	set.Owners[0].CommandSHA256 = head.SHA256()
 	setup := assignmentRestartSetup{OwnerURL: f.OwnerURL, ReaderURL: login, Owner: f.OwnerRole, Reader: role, Database: f.Database}
 	var authority teardownAssignmentAuthority
+	var expected assignmentIssuerAnchor
 	var plan teardownproof.AssignmentPlan
-	save := func(raw []byte) string {
-		t.Helper()
-		defer clear(raw)
-		path, err := filepath.EvalSymlinks(saveRestartRecord(t, raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
 	inspectAssignmentExport(t, f.Owner, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
 		checkpoint, err := json.Marshal(p.Head)
 		if err != nil {
@@ -94,7 +87,13 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 		if err != nil || sha256.Sum256(record) != anchor.PlanSHA256 || sha256.Sum256(raw) != anchor.RecordSHA256 {
 			t.Fatal("retaining assignment plan")
 		}
-		setup.Anchor, setup.IssuerPath, setup.PlanPath = anchor, save(raw), save(record)
+		encoded, pin, err := anchor.encode()
+		if err != nil || pin == [32]byte{} || sha256.Sum256(encoded) != pin {
+			t.Fatal("retaining assignment anchor")
+		}
+		expected = anchor
+		setup.AnchorPin, setup.AnchorPath = pin, saveAssignmentRecord(t, encoded)
+		setup.IssuerPath, setup.PlanPath = saveAssignmentRecord(t, raw), saveAssignmentRecord(t, record)
 		authority = p.Authority
 	}, signer)
 
@@ -106,11 +105,11 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 		if challenge.Nonce == nonce || challenge.Nonce == [32]byte{} {
 			t.Fatal("expected a fresh plan challenge")
 		}
-		message, err := setup.Anchor.Expected.PlanMessage(plan, challenge.Nonce)
+		message, err := expected.Expected.PlanMessage(plan, challenge.Nonce)
 		if err != nil || previous != nil && ed25519.Verify(responseKey, message, previous) {
 			t.Fatal("invalid or replayed plan challenge")
 		}
-		previous = exchangeAssignmentChallenge(t, setup, challenge, scope, authority, signer, message)
+		previous = exchangeAssignmentChallenge(t, setup, expected, challenge, scope, authority, signer, message)
 		nonce = challenge.Nonce
 	}
 	var count int
@@ -118,9 +117,10 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 		t.Fatal("expected exactly one authorized export", count, err)
 	}
 	t.Log("two fresh assignment issuers verified one retained export")
+	t.Log("issuer anchor recovered from independently pinned file")
 }
 
-func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, request jointtest.OrdinaryChallenge, scope teardownReviewScope, authority teardownAssignmentAuthority, key ed25519.PrivateKey, message []byte) []byte {
+func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, expected assignmentIssuerAnchor, request jointtest.OrdinaryChallenge, scope teardownReviewScope, authority teardownAssignmentAuthority, key ed25519.PrivateKey, message []byte) []byte {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -176,7 +176,7 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, req
 			for range 2 {
 				m := read("witness")
 				tip, sig, err := authority.Fetch(ctx, m.Node, m.Nonce)
-				if err != nil || tip != setup.Anchor.Expected.Successor.Anchor || send.Encode(restartFrame{Tip: tip, Data: sig}) != nil {
+				if err != nil || tip != expected.Expected.Successor.Anchor || send.Encode(restartFrame{Tip: tip, Data: sig}) != nil {
 					t.Fatal("assignment witness")
 				}
 			}
@@ -192,7 +192,7 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, req
 	}
 	check()
 	sig := read("answer").Data
-	if !ed25519.Verify(setup.Anchor.ResponseKey[:], message, sig) {
+	if !ed25519.Verify(expected.ResponseKey[:], message, sig) {
 		t.Fatal("invalid assignment response")
 	}
 	in.Close()
@@ -218,14 +218,18 @@ func runAssignmentResponder(t *testing.T) {
 	if receive.Decode(&request) != nil || setup.Owner == setup.Reader {
 		t.Fatal("invalid assignment challenge or roles")
 	}
-	a := setup.Anchor
+	file, err := openAssignmentAnchor(ctx, setup.AnchorPath, setup.AnchorPin)
+	if err != nil || file == nil {
+		t.Fatal("opening assignment anchor")
+	}
+	defer file.close()
 	open := func(url, role string) *sql.DB {
 		cfg, err := pgx.ParseConfig(url)
 		if err != nil || cfg.User != role {
 			t.Fatal("assignment login")
 		}
 		cfg.Database = setup.Database
-		cfg.RuntimeParams["search_path"] = a.Pins.Scope.Schema
+		cfg.RuntimeParams["search_path"] = file.Pins.Scope.Schema
 		db := stdlib.OpenDB(*cfg)
 		db.SetMaxOpenConns(1)
 		t.Cleanup(func() {
@@ -234,7 +238,7 @@ func runAssignmentResponder(t *testing.T) {
 			}
 		})
 		var ok bool
-		if err := db.QueryRowContext(ctx, `SELECT current_user=$1 AND current_database()=$2 AND current_schema()=$3 AND NOT rolsuper FROM pg_roles WHERE rolname=current_user`, role, setup.Database, a.Pins.Scope.Schema).Scan(&ok); err != nil || !ok {
+		if err := db.QueryRowContext(ctx, `SELECT current_user=$1 AND current_database()=$2 AND current_schema()=$3 AND NOT rolsuper FROM pg_roles WHERE rolname=current_user`, role, setup.Database, file.Pins.Scope.Schema).Scan(&ok); err != nil || !ok {
 			t.Fatal("wrong assignment pool")
 		}
 		return db
@@ -251,7 +255,7 @@ func runAssignmentResponder(t *testing.T) {
 		call(restartFrame{Kind: "scope"}, &scope)
 		return scope, nil
 	}
-	authority := teardownAssignmentAuthority{Retained: a.Pins.Tip, Witness: a.Witness[:],
+	authority := teardownAssignmentAuthority{Retained: file.Pins.Tip, Witness: file.Witness[:],
 		Fetch: func(_ context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 			var reply restartFrame
 			call(restartFrame{Kind: "witness", Node: node, Nonce: nonce}, &reply)
@@ -264,8 +268,8 @@ func runAssignmentResponder(t *testing.T) {
 		call(restartFrame{Kind: "sign", Data: message}, &sig)
 		return sig, nil
 	}
-	got, sig, err := a.answerReopenedPlan(ctx, NewStore(owner), NewStore(reader), authority, source, sign, request.Nonce, request.Plan, setup.IssuerPath, setup.PlanPath)
-	if err != nil || signs != 1 || got != a.Expected || send.Encode(restartFrame{Kind: "answer", Data: sig}) != nil {
+	got, sig, err := file.answerReopenedPlan(ctx, NewStore(owner), NewStore(reader), authority, source, sign, request.Nonce, request.Plan, setup.IssuerPath, setup.PlanPath)
+	if err != nil || signs != 1 || got != file.Expected || send.Encode(restartFrame{Kind: "answer", Data: sig}) != nil {
 		t.Fatal("reopened assignment issuer failed")
 	}
 }

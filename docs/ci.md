@@ -555,8 +555,10 @@ unique ownership and evidence fields. Changing only enrollment must
 invalidate both the retained record and the signed plan response.
 Five issuer record cases check a stale digest, a different request,
 replacement at the fourth and eighth witness calls and a valid response.
-Eight restart cases cover approval order, enrollment, witness identity,
-successor and plan changes, two file replacements and a valid response.
+Eleven restart cases cover approval order, enrollment, witness identity,
+successor and plan changes, a stale anchor digest, replacement of either
+the export or anchor at two witness calls and a valid response.
+The runner requires the anchor codec test and the file recovery marker.
 The runner also requires both issuer record tests and the completion
 message from two fresh issuer processes. Each answers a different
 challenge against the same export. The supervisor checks replay

@@ -243,8 +243,12 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 					anchor.ResponseKey != pk || anchor.RecordSHA256 != sha256.Sum256(raw) || anchor.PlanSHA256 != sha256.Sum256(planRaw) {
 					t.Fatal("issuer did not retain the original independent pins")
 				}
-				// Separate parents keep an issuer replacement from changing
-				// the directory metadata of the held plan.
+				anchorRaw, anchorPin, err := anchor.encode()
+				if err != nil || anchorPin != sha256.Sum256(anchorRaw) {
+					t.Fatal("invalid saved anchor", err)
+				}
+				// Separate parents isolate the directory metadata checks
+				// for each of the three held records.
 				writePrivate := func(t *testing.T, data []byte) (string, os.FileInfo) {
 					t.Helper()
 					dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -275,6 +279,9 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 					{"stale_plan_pin", 0, 0, 0},
 					{"replace_at_witness_4", 4, 4, 0},
 					{"replace_at_witness_8", 8, 8, 1},
+					{"stale_anchor_pin", 0, 0, 0},
+					{"replace_anchor_at_witness_4", 4, 4, 0},
+					{"replace_anchor_at_witness_8", 8, 8, 1},
 					{"stable", 0, 8, 1},
 				} {
 					t.Run(tc.name, func(t *testing.T) {
@@ -304,9 +311,14 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 						}
 						issuerPath, issuerInfo := writePrivate(t, data)
 						planPath, planInfo := writePrivate(t, planRaw)
-						next := filepath.Join(filepath.Dir(issuerPath), "replacement")
+						anchorPath, anchorInfo := writePrivate(t, anchorRaw)
+						target, replacement := issuerPath, raw
+						if tc.name == "replace_anchor_at_witness_4" || tc.name == "replace_anchor_at_witness_8" {
+							target, replacement = anchorPath, anchorRaw
+						}
+						next := filepath.Join(filepath.Dir(target), "replacement")
 						if tc.replaceAt != 0 {
-							if err := os.WriteFile(next, raw, 0600); err != nil {
+							if err := os.WriteFile(next, replacement, 0600); err != nil {
 								t.Fatal(err)
 							}
 						}
@@ -319,7 +331,7 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 							}
 							calls++
 							if calls == tc.replaceAt {
-								if err := os.Rename(next, issuerPath); err != nil {
+								if err := os.Rename(next, target); err != nil {
 									t.Fatal(err)
 								}
 							}
@@ -327,7 +339,39 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 						}
 						nonce[0]++
 						before := signs
-						got, sig, err := held.answerReopenedPlan(ctx, s, reader, probe, source, sign, nonce, plan, issuerPath, planPath)
+						// Exercise deliberately altered in-memory pins directly.
+						// For the original pins, restart from the saved anchor.
+						answer := held.answerReopenedPlan
+						if held == anchor {
+							pin := anchorPin
+							if tc.name == "stale_anchor_pin" {
+								stale := plan
+								stale.Graph[0] ^= 1
+								_, old, err := response.retainAssignmentIssuer(stale)
+								if err != nil {
+									t.Fatal(err)
+								}
+								_, pin, err = old.encode()
+								if err != nil || pin == anchorPin {
+									t.Fatal("invalid stale anchor control", err)
+								}
+							}
+							file, err := openAssignmentAnchor(ctx, anchorPath, pin)
+							if file != nil {
+								defer file.close()
+							}
+							if tc.name == "stale_anchor_pin" {
+								if err == nil || file != nil || ctx.Err() != nil {
+									t.Fatal("expected rejection of stale anchor pin", err)
+								}
+								return
+							}
+							if err != nil || file == nil {
+								t.Fatal("valid anchor refused", err)
+							}
+							answer = file.answerReopenedPlan
+						}
+						got, sig, err := answer(ctx, s, reader, probe, source, sign, nonce, plan, issuerPath, planPath)
 						if calls != tc.witnesses || signs-before != tc.signs || ctx.Err() != nil {
 							t.Fatal("unexpected witness or signer count", calls, signs-before, err)
 						}
@@ -339,7 +383,8 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 								t.Fatal("unexpected retained file contents or identity", path, statErr, readErr)
 							}
 						}
-						checkFile(issuerPath, issuerInfo, data, tc.replaceAt == 0)
+						checkFile(issuerPath, issuerInfo, data, tc.replaceAt == 0 || target != issuerPath)
+						checkFile(anchorPath, anchorInfo, anchorRaw, tc.replaceAt == 0 || target != anchorPath)
 						checkFile(planPath, planInfo, planRaw, true)
 						if tc.name != "stable" {
 							if err == nil || got != (teardownproof.Revalidation{}) || sig != nil {

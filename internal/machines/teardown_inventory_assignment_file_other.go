@@ -15,3 +15,10 @@ func (r teardownRevalidation) answerHeldPlan(ctx context.Context, issuer, reader
 func (a assignmentIssuerAnchor) answerReopenedPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, issuerPath, planPath string) (teardownproof.Revalidation, []byte, error) {
 	return teardownproof.Revalidation{}, nil, ErrConflict
 }
+
+type assignmentAnchorFile struct{ assignmentIssuerAnchor }
+
+func openAssignmentAnchor(context.Context, string, [32]byte) (*assignmentAnchorFile, error) {
+	return nil, ErrConflict
+}
+func (*assignmentAnchorFile) close() {}

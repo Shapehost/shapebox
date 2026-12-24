@@ -32,7 +32,7 @@ type InventoryTestProjection struct {
 	Revalidate             func(context.Context, [32]byte) (teardownproof.Revalidation, []byte, error)
 	revalidatePlan         func(context.Context, [32]byte, teardownproof.AssignmentPlan, assignmentPlanCustody) (teardownproof.Revalidation, []byte, error)
 	retainIssuer           func(teardownproof.AssignmentPlan) ([]byte, assignmentIssuerAnchor, error)
-	revalidateReopenedPlan func(context.Context, [32]byte, teardownproof.AssignmentPlan, assignmentIssuerAnchor, string, string) (teardownproof.Revalidation, []byte, error)
+	revalidateReopenedPlan func(context.Context, [32]byte, teardownproof.AssignmentPlan, [32]byte, string, string, string) (teardownproof.Revalidation, []byte, error)
 }
 
 func (p InventoryTestProjection) RevalidatePlan(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan, custody func(context.Context) ([32]byte, error)) (teardownproof.Revalidation, []byte, error) {
@@ -173,7 +173,12 @@ func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx co
 	}
 	// Only the retention step may consult the in-memory export. Answer each
 	// plan challenge from independently pinned files and fresh SQL reads.
-	revalidateReopenedPlan := func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan, anchor assignmentIssuerAnchor, issuerPath, planPath string) (teardownproof.Revalidation, []byte, error) {
+	revalidateReopenedPlan := func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan, anchorPin [32]byte, anchorPath, issuerPath, planPath string) (teardownproof.Revalidation, []byte, error) {
+		anchor, err := openAssignmentAnchor(ctx, anchorPath, anchorPin)
+		if err != nil {
+			return teardownproof.Revalidation{}, nil, err
+		}
+		defer anchor.close()
 		if anchor.Pins != pins || anchor.Witness != [32]byte(authority.Witness) || anchor.ResponseKey != [32]byte(pub) {
 			t.Fatal("unexpected assignment issuer pins")
 		}

@@ -1045,23 +1045,11 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("unexpected ordinary issuer evidence", err)
 			}
 			recordPin := sha256.Sum256(record)
-			dir, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
+			encoded, anchorPin, err := anchor.encode()
+			if err != nil || anchorPin != sha256.Sum256(encoded) {
+				t.Fatal("invalid assignment anchor", err)
 			}
-			if err := os.Chmod(dir, 0700); err != nil {
-				t.Fatal(err)
-			}
-			issuerPath := filepath.Join(dir, "issuer.record")
-			planPath := filepath.Join(dir, "assignment.plan")
-			if err := os.WriteFile(issuerPath, issuer, 0600); err != nil {
-				t.Fatal(err)
-			}
-			clear(issuer)
-			if err := os.WriteFile(planPath, record, 0600); err != nil {
-				t.Fatal(err)
-			}
-			clear(record)
+			anchorPath, issuerPath, planPath := saveAssignmentRecord(t, encoded), saveAssignmentRecord(t, issuer), saveAssignmentRecord(t, record)
 			// R refreshes, W asks for the witness, P binds a refresh
 			// to the retained plan, and C checks the completed comparison.
 			const comparisons = "RWRWRWC" + "PWPWPWC"
@@ -1089,7 +1077,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 						t.Fatal("unexpected ordinary plan challenge", i)
 					}
 					seen[request.Nonce] = true
-					observation, sig, err := p.revalidateReopenedPlan(ctx, request.Nonce, request.Plan, anchor, issuerPath, planPath)
+					observation, sig, err := p.revalidateReopenedPlan(ctx, request.Nonce, request.Plan, anchorPin, anchorPath, issuerPath, planPath)
 					msg, messageErr := p.Revalidation.PlanMessage(retained, request.Nonce)
 					if err != nil || messageErr != nil || observation != p.Revalidation || !ed25519.Verify(refreshKey, msg, sig) {
 						t.Fatal("held plan refresh failed", i, err, messageErr)
@@ -1368,4 +1356,14 @@ func waitForLinuxTime(t *testing.T, ctx context.Context, state string, at time.T
 			t.Fatal(ctx.Err())
 		}
 	}
+}
+
+func saveAssignmentRecord(t *testing.T, raw []byte) string {
+	t.Helper()
+	defer clear(raw)
+	path, err := filepath.EvalSymlinks(saveRestartRecord(t, raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
