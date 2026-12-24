@@ -35,12 +35,17 @@ func restartCustodyFixture(t *testing.T) (qualifiedCustodyRestart, pairedIssuerA
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(t.TempDir(), "custody")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
+	// Replacing one file must leave the other file's parent stamp intact.
+	root := t.TempDir()
+	selectorDir := filepath.Join(root, "selectors")
+	anchorDir := filepath.Join(root, "anchors")
+	for _, dir := range []string{selectorDir, anchorDir} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r := qualifiedCustodyRestart{
-		SelectorPath: filepath.Join(dir, "selector"), AnchorPath: filepath.Join(dir, "anchor"),
+		SelectorPath: filepath.Join(selectorDir, "selector"), AnchorPath: filepath.Join(anchorDir, "anchor"),
 		Installation: selector.Installation, Challenge: selector.Challenge, Key: selector.Key,
 		Current: func(context.Context) ([32]byte, error) { return current, nil },
 		Scope:   func(context.Context) (teardownReviewScope, error) { return anchor.Pins.Scope, nil },
