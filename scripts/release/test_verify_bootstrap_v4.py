@@ -17,6 +17,7 @@ To also execute a trusted test build on Linux amd64, set SHAPEBOX_TEST_EXECUTE_C
 and SHAPEBOX_TEST_RELEASE_KEY to its independently trusted public PEM path.
 The README test uses a fresh protected copy under HOME for both cases.
 """
+import base64
 import hashlib
 import importlib.util
 import json
@@ -58,6 +59,7 @@ v3 = load(V3, 'bootstrap_v3')
 v1 = load(V1, 'bootstrap_v1')
 
 DER = DER_PREFIX + b'k' * 32
+PEM = b'-----BEGIN PUBLIC KEY-----\n' + base64.b64encode(DER) + b'\n-----END PUBLIC KEY-----\n'
 KEY_ID = hashlib.sha256(DER).hexdigest()
 PAYLOAD = b'nonexecuted verifier bytes'
 
@@ -80,8 +82,8 @@ ARGS = SimpleNamespace(trusted_key='key', manifest='manifest', signature='signat
 
 
 class MockedOpenSSL(unittest.TestCase):
-    def run_verify(self, raw, module=m, signature=b'x' * 64, companion=PAYLOAD, verified=True, der=DER):
-        inputs = {'key': b'key', 'manifest': raw, 'signature': signature, 'companion': companion}
+    def run_verify(self, raw, module=m, signature=b'x' * 64, companion=PAYLOAD, verified=True, der=DER, key=PEM):
+        inputs = {'key': key, 'manifest': raw, 'signature': signature, 'companion': companion}
         calls = []
 
         def openssl(argv, **kwargs):
@@ -180,6 +182,21 @@ class MockedOpenSSL(unittest.TestCase):
             parse.assert_not_called()
         with self.assertRaisesRegex(ValueError, 'signature size'):
             self.run_verify(self.encode(manifest()), signature=b'x' * 63)
+
+    def test_requires_one_headerless_public_key(self):
+        for key in (PEM + PEM, PEM + b'extra', b'prefix\n' + PEM, DER,
+                    PEM.replace(b'PUBLIC KEY', b'CERTIFICATE'),
+                    PEM.replace(b'\n', b'\nComment: publisher\n', 1),
+                    PEM.replace(b'\n', b'\n!', 1)):
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    self.run_verify(self.encode(manifest()), key=key)
+
+    def test_openssl_must_read_the_supplied_der(self):
+        other = DER_PREFIX + b'x' * 32
+        raw = self.encode(manifest(key_id=hashlib.sha256(other).hexdigest()))
+        with self.assertRaisesRegex(ValueError, 'Ed25519'):
+            self.run_verify(raw, der=other)
 
     def test_refuses_a_non_ed25519_key(self):
         for der in (b'', DER[:-1], DER + b'x', bytes.fromhex('302a300506032b6571032100') + b'k' * 32):
@@ -361,6 +378,17 @@ class RealOpenSSL(unittest.TestCase):
             self.assertEqual(self.code(helper, mp, sp).returncode, 1, helper.name)
         self.assertEqual(self.code(V4, mp, sp, 'v1.2.4').returncode, 1)
         self.assertFalse((self.dir / 'shapebox.ran').exists(), 'a helper executed the companion')
+
+    def test_v4_single_publisher_pem(self):
+        mp, sp = self.sign('pem', self.release(4), NEW_DOMAIN)
+        pem = self.pub.read_bytes()
+        self.pub.write_bytes(pem.replace(b'\n', b'\r\n'))
+        self.assertEqual(self.code(V4, mp, sp).returncode, 0)
+        _, other, _ = self.make_key('B')
+        for data in (pem + other.read_bytes(), pem + pem, pem + b'extra\n'):
+            self.pub.write_bytes(data)
+            self.assertEqual(self.code(V4, mp, sp).returncode, 1)
+        self.assertFalse((self.dir / 'shapebox.ran').exists())
 
     def test_v4_trusted_key(self):
         keys = {'A': (self.key, self.pub, self.key_id), 'B': self.make_key('B')}

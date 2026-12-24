@@ -12,6 +12,7 @@ executed. The format rules (SBOMs, licence files) are enforced by the authentica
 companion's `shapebox release verify`.
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -56,8 +57,22 @@ def unique(pairs):
         value[key] = item
     return value
 
+def public_key_der(key):
+    # OpenSSL can select one key from a bundle. Require one headerless
+    # PUBLIC KEY block and bind its entire body to the DER OpenSSL reads.
+    lines = key.replace(b'\r\n', b'\n').lstrip(b'\n').rstrip(b' \t\n').split(b'\n')
+    if (len(lines) < 3 or lines[0].rstrip(b' \t') != b'-----BEGIN PUBLIC KEY-----'
+            or lines[-1] != b'-----END PUBLIC KEY-----'):
+        raise ValueError('single public key PEM required')
+    body = b''.join(lines[1:-1]).translate(None, b' \t')
+    der = base64.b64decode(body, validate=True)
+    if base64.b64encode(der) != body:
+        raise ValueError('invalid public key encoding')
+    return der
+
 def verify(args):
     key = read_input(args.trusted_key, 16384)
+    expected_der = public_key_der(key)
     manifest = read_input(args.manifest, 65536)
     signature = read_input(args.signature, 64)
     if len(signature) != 64:
@@ -72,7 +87,8 @@ def verify(args):
                 f.write(data)
         encoded_key = subprocess.run([args.openssl,'pkey','-pubin','-in',str(root/'key.pem'),'-outform','DER'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
         der = encoded_key.stdout
-        if encoded_key.returncode or len(der) != 44 or not der.startswith(bytes.fromhex('302a300506032b6570032100')):
+        if (encoded_key.returncode or der != expected_der or len(der) != 44
+                or not der.startswith(bytes.fromhex('302a300506032b6570032100'))):
             raise ValueError('Ed25519 public key required')
         key_id = hashlib.sha256(der).hexdigest()
         completed = subprocess.run([args.openssl,'pkeyutl','-verify','-pubin','-inkey',str(root/'key.pem'),'-rawin','-in',str(root/'message'),'-sigfile',str(root/'signature')],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
