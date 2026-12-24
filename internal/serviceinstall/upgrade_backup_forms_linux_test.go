@@ -42,6 +42,7 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"rollback files final cancel", "swapped", true, false},
 		{"rollback files after confirmation transition", "swapped", true, false},
 		{"rollback files after confirmation displaced group", "swapped", true, false},
+		{"rollback files after confirmation group read error", "swapped", true, false},
 		{"rollback files after confirmation lock lost", "swapped", true, false},
 		{"rollback files after confirmation cancel", "swapped", true, false},
 		{"rollback files bad backup", "swapped", true, false},
@@ -267,6 +268,8 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 						// after the unit observation has already succeeded.
 						if calls == 4 {
 							switch tc.name {
+							case "rollback files after confirmation group read error":
+								return ids, ErrRecoveryRequired
 							case "rollback files after confirmation displaced group":
 								ids[1]++
 							case "rollback files after confirmation lock lost":

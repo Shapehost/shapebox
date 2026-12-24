@@ -260,7 +260,9 @@ identity cases, 16 rollback lock cases and the installer and teardown
 unit directory tests. It also checks both forwarding configurations in
 the unit reader, separate helper cgroup owner and group refusals, and
 rollback refusals for changed cgroup IDs or a failed read with matching
-IDs. A parent test can pass with skipped subtests.
+IDs before and after file confirmation. The fourth observation also
+checks service transitions, lock loss and cancellation. A parent test
+can pass with skipped subtests.
 These fixtures cover [cooperating service writers](design/upgrade-interruption-review.md#shared-service-directories).
 Installed interruption recovery still needs independent verification.
 
@@ -359,7 +361,10 @@ The [rollback runner](../scripts/lab/rollback-entry-test.sh) covers changes
 to `internal/serviceinstall`. It requires an explicit pass for
 `TestRollbackEntryUnavailable` in a separate container. The test checks
 forwarding lock contention at both issuer challenges, refusal without
-systemd and lock release. It cannot verify installed recovery.
+systemd and lock release. It also checks the stopped review and forward
+freeze entry points with busy unit and configuration directories and
+with both available. It stops before any freezer operation and cannot
+verify installed recovery.
 
 The [fixture runner](../scripts/lab/teardown-joint-test.sh) needs a
 non-root user for `initdb` and a local Docker socket. This job runs on

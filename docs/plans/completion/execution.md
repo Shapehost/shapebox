@@ -6278,3 +6278,17 @@ The runner rejected seven synthetic logs, each missing one required
 message. A hosted joint run on this revision remains pending. The
 fixture supplies owner evidence. It does not establish installed
 collection, independent custody or authorization to apply.
+
+## Unit directory exclusion and fourth observation on 24 December
+
+The [backup comparison](../../../internal/serviceinstall/upgrade_backup_forms_linux_test.go)
+now covers matching IDs with a cgroup read error on either side of file
+confirmation. The [isolated runner](../../../scripts/lab/rollback-entry-test.sh)
+requires explicit passes for both busy directories and the available
+control. Each of nine synthetic skips failed the corresponding CI check.
+
+The macOS serviceinstall suite, workflow lint, image pin checks, Linux
+AMD64 integration build and both Linux vet configurations passed.
+Execution of these cases on hosted Linux remains pending. The fixture
+stops before freezing and cannot verify control of independent service
+writers or an installed rollback.
