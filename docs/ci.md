@@ -318,7 +318,10 @@ The [interruption checks](../scripts/ci/interruption-tests.sh) run in
 the existing Linux jobs. The host runtime job requires a parent pass
 and eight cases that cancel a partial artifact copy before the second
 read or write. Two additional passes check the running helper digest and
-partial read failures. The node client job requires 52 individual passes.
+partial read failures. The installer lock fixture requires an existing
+exclusive lock for both teardown inventory paths. The node client job
+requires 53 individual passes. One checks that a gap in collection pages
+stops further requests before deletion.
 Ten cover rotation and certificate recovery across file and directory
 sync failures, both on retry and after reopening. The other 42 cover
 capture progress, deletion progress, restart with two failed captures

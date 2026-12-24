@@ -7,10 +7,11 @@ case "${1:-}" in
     required=(TestRecoveryProcessInterruptedPut{,/before_publish,/before_receipt,/receipt_renamed})
     ;;
   nodeclient)
-    pattern='^Test((Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
+    pattern='^Test(PublicationCollectionStopsFetchingAtFirstGap|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
+      TestPublicationCollectionStopsFetchingAtFirstGap
       Test{Rotation,CertificateRecovery}RequiresDurableIdentity{,/file_sync_retry,/directory_sync_retry,/file_sync_reopen,/directory_sync_reopen}
       "$capture" "$deletion" TestSnapshotRestartRotatesTwoFailedCaptures
       TestSnapshotRestartRecoversExactIntentOrSavedResult{,/lost_completion,/lost_helper}
@@ -21,8 +22,8 @@ case "${1:-}" in
     done
     ;;
   hostruntime)
-    pattern='^Test(LaunchArtifactCancelPartialCopy|GenerationHelperDigest|GenerationHelperReadFailure)$'
-    required=(TestGenerationHelperDigest TestGenerationHelperReadFailure TestLaunchArtifactCancelPartialCopy TestLaunchArtifactCancelPartialCopy/{firecracker,jailer,vmlinux,initrd}/{before_read,before_write})
+    pattern='^Test(TeardownInventoryInstallerLock|LaunchArtifactCancelPartialCopy|GenerationHelperDigest|GenerationHelperReadFailure)$'
+    required=(TestTeardownInventoryInstallerLock TestGenerationHelperDigest TestGenerationHelperReadFailure TestLaunchArtifactCancelPartialCopy TestLaunchArtifactCancelPartialCopy/{firecracker,jailer,vmlinux,initrd}/{before_read,before_write})
     ;;
   *) exit 2 ;;
 esac

@@ -7385,3 +7385,28 @@ At `2bdd81fc6` the [upload test](../../../internal/guestfilestream/recovery_proc
 compiled for Linux AMD64 and passed vet. The runner rejected each of four
 simulated skips. Execution on Linux, installed transfer recovery and
 power loss remain unverified. A process exit preserves kernel state.
+
+## Inventory pagination, collection pages and DATA lock review on 24 December
+
+At `6a50d3c18` the dashboard and CLI check every machine identifier
+against the API grammar. A null cursor fails the page. Omission and the
+empty string still end pagination. All 82 dashboard asset tests and
+three CLI inventory tests passed. The CLI ran under the race detector.
+
+At `6c1ca5379` the collector checks each page before requesting another.
+The [assembly tests](../../../internal/machines/publication_collection_scale_test.go)
+passed under the race detector, including an empty first page with later
+protectors, a cross-page duplicate and the valid empty plan. The node
+client fixture requires Linux openat2 and could not run on macOS.
+
+At `4f4a8ccaf` the [lock check](../../../internal/fsidentity/flock_linux.go)
+reads the exclusive flock from the borrowed descriptor. The installer
+and retained review still acquire their initial locks. Inventory checks
+cannot acquire a missing lock or upgrade a shared one. Host runtime
+checks before the walk and before returning a successful graph. These
+observations cannot establish continuous custody between checks.
+
+Linux AMD64 compilation and vet passed for fsidentity, hostruntime,
+nodeteardown and nodeclient. The runner rejected each of 53 simulated
+node client skips and 12 host runtime skips. Linux execution and
+installed review remain pending. INS-46 stays open.
