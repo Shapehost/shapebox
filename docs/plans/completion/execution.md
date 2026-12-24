@@ -6074,6 +6074,34 @@ needs the joint Linux run. The fixture checks initial enrollment only.
 Separate reviewer starts do not establish continuous DATA lock ownership
 through installed apply.
 
+The [hosted custodian run](https://github.com/Shapehost/shapebox/actions/runs/51618358084/job/159547690399)
+at `a01bf9908` passed all six inventory and handoff tests, both ordinary
+scenarios, stop disk sync and joint approval. Both PostgreSQL 16.16
+databases stopped. That run predates the new client bootstrap fixture.
+
+After merging that baseline, `63cfd6b9c` passed ten selected machine
+tests with PostgreSQL 16.16 and the initial identity test with all eleven
+refusals under the race detector. No tests skipped. Hosted Linux coverage
+of this enrollment revision is still pending.
+
+The [hosted enrollment run](https://github.com/Shapehost/shapebox/actions/runs/51624416597/job/159568004468)
+at `cb27e01a0` passed the Linux bootstrap, all eleven initial identity
+refusals, all six inventory and handoff tests, both ordinary scenarios,
+stop disk sync and joint approval. Both disposable databases stopped.
+This run predates the command receipt check.
+
+On the assignment branch, both portable identity tests and eleven
+assignment and handoff tests passed under the race detector with
+PostgreSQL 16.16 available. The command inbox run failed on macOS
+because journal directories require Linux openat2. The Linux unit job
+runs the node client package. The joint runner now requires confirmation
+of the original receipt and empty delivery after reopen.
+
+Linux AMD64 compilation of the service tests and integration vet passed.
+The service runner rejected synthetic skips of all three freezer suites
+and each of their 81 cases individually. Hosted execution remains pending.
+These checks cannot establish exclusive freezer control or installed apply.
+
 The [hosted stop run](https://github.com/Shapehost/shapebox/actions/runs/51606699391/job/159508507829)
 at `211967986` passed the disk sync case `issued_before_challenge` and
 the cross-process approval test. The six inventory and handoff tests
@@ -6196,3 +6224,146 @@ now exercises a bound customer session. It supplies the operator, DNS
 evidence, test CA and guest connection. The HTTP tests exercised shared
 routes. L17 still requires customer HTTP integration and an approved
 deployment for browser, renewal and gateway revocation checks.
+
+## Qualified identity and joint evidence on 24 December
+
+Twelve focused tests passed under the race detector with PostgreSQL
+16.16 available. The [client review](../../../internal/nodeclient/qualified_review_test.go)
+accepted completion exactly five seconds after acceptance and a smoke
+duration of exactly two minutes. Both returned the expected pins without
+changing the input. The longer intervals were refused.
+
+The [joint runner](../../../scripts/lab/teardown-joint-test.sh) selected
+the six joint fixtures and the SQL qualification comparison. Each of
+twelve synthetic omissions failed its evidence check independently.
+Both workflow files passed actionlint. Linux AMD64 compilation and
+integration vet passed. The new restart and heartbeat checks still need
+hosted execution. Historical qualification cannot establish current
+readiness or authorize installed teardown.
+
+## Publisher and installation separation on 24 December
+
+Nine focused tests passed without skips under the race detector with
+PostgreSQL 16.16. The [publisher test](../../../internal/machines/teardown_inventory_selector_publish_integration_test.go)
+ran separate child processes. Noncanonical input left an empty directory.
+A different valid selector could not replace the first publication.
+The original file retained its identity, mode and exact contents.
+
+With the export and history held constant, the [two-admin test](../../../internal/machines/teardown_inventory_approval_integration_test.go)
+refused complete and mixed approval transfers between installations in
+both directions. The SQL qualification comparison refused overlapping
+anchors and an older selection after a newer acceptance. These fixture
+results leave independent selector custody and installed revalidation
+under the original DATA lock open.
+
+## Rollback freezer file checks on 24 December
+
+The [stopped-service reader](../../../internal/serviceinstall/upgrade_rollback_groups_linux.go)
+now rejects untrusted freeze request and event files even with the expected
+contents. Five new cases cover helper ownership, node group, writable
+slice controls and an extra link to the helper event file.
+
+The macOS serviceinstall suite, Linux AMD64 test build and both Linux
+vet configurations passed. The runner rejected each synthetic skip
+among four rollback parents and twenty named subtests. The new cases
+still need hosted root execution. Installed cgroup behavior and
+exclusive service ownership remain open.
+
+## Customer approval after a fenced restore on 24 December
+
+Five shuffled, race-enabled machines tests passed on PostgreSQL 16.16.
+The [logical restore](../../design/customer-preview-domains.md#fenced-logical-restore-on-24-december)
+used two independent clusters. The copied administrator session failed
+and the operator refused the withdrawn proof despite its presence in the
+backup. Reconciliation succeeded with a fresh session and a new proof at
+a higher generation. Both restore tests rejected signed replies returned
+with errors. No target database remained. A separate negative run rejected
+a shared cluster and integration vet passed. Durable operator recovery and
+live gateway qualification remain open.
+
+## Joint worker reporting on 24 December
+
+The worker keeps its own diagnostics private. The supervising command
+now reports resumed provenance only after a successful worker exit,
+a second qualification check and the final locked identity check.
+Both Linux AMD64 integration packages compiled and passed vet. The
+runner accepted a complete synthetic log and rejected all fourteen
+single omissions. The combined worker still needs hosted execution.
+
+[Linux inventory job 159587276364](https://github.com/Shapehost/shapebox/actions/runs/51630186721/job/159587276364)
+on `13cf2f984` passed the six earlier joint tests, both ordinary
+subcases and both stop tests. It reported the matching enrollment
+receipt after reopen without redelivery and stopped both databases.
+That run predates the service worker.
+
+The service worker reader now reserves a byte to distinguish EOF from
+the one MiB limit. Six race-enabled cases passed, including an exact
+fit and a trailing frame hidden beyond the limit. The isolated runner's
+portable checks passed and require each case. The Linux AMD64 reviewer
+test binary compiled and integration vet passed.
+
+## Rollback and freezer evidence on 24 December
+
+The merged [service runner](../../../scripts/ci/service-lock-tests.sh)
+reports distinct required passes after checking every name. A synthetic
+log produced 12 top-level tests and 151 subtests, including 31 freezer
+pin, 31 control and 19 binding cases. Five separate substitutions of a
+skip for a pass each failed with the missing name. The macOS service
+suite passed. The Linux AMD64 integration package compiled and vet
+passed with and without integration tags. Hosted root execution of
+the combined cases and installed rollback remain open.
+
+## Pending route recovery on 24 December
+
+The [paired archive check](../../../internal/machines/preview_customer_route_restore_integration_test.go)
+passed on two PostgreSQL 16.16 clusters with schema 108. The route
+replayed before backup. Restored copies on either side of withdrawal
+rejected the copied session and refused fresh-session replay without
+a signer call. The complete route row stayed unchanged. No target
+database remained and both clusters stopped.
+
+Eleven machines tests and two migration tests passed with race
+detection and shuffling. Integration vet passed for both packages.
+All 13 Python release extraction tests passed. The independent
+generation floor was in memory. Installed recovery, durable operator
+state and public gateway qualification remain open.
+
+## Combined forwarding workflow on 24 December
+
+The joint job compares the pinned image in all three runners before
+pulling it. Shell syntax, workflow paths and pins matched. The rollback
+runner accepted a synthetic pass and refused a skip. The Linux AMD64
+integration binary contained `TestRollbackEntryUnavailable` and both
+vet configurations passed. Running the isolated Linux fixture still
+requires hosted evidence. Installed forwarding exclusion remains open.
+
+## Custody lookup errors after signing on 24 December
+
+The [restart fixture](../../../internal/machines/teardown_inventory_reopen_change_test.go)
+returned the matching scope or selector digest together with an error
+after signing. Both attempts returned a conflict, zero proof and no
+signature. The checks reached two scope observations and one signing
+call, with four digest reads for the scope error and five for the
+digest error.
+
+Twelve race-enabled tests passed without skips on PostgreSQL 16.16,
+including the publication test that launches the one-shot publisher.
+Linux AMD64 integration vet passed for machines, node teardown and host
+runtime. The joint runner refused each of sixteen single omissions in
+a synthetic log. Hosted Linux and installed custody remain open.
+
+## Customer access after restore on 24 December
+
+All three [archive checks](../../design/customer-preview-domains.md#fenced-logical-restore-on-24-december)
+passed under the race detector on two PostgreSQL 16.16 clusters. The
+ready route retained a matching proof and a live, unused ticket. The
+restore receipt counted three revoked login sessions and one revoked
+browser session. Neither a copied login nor a fresh login for the same
+operator could issue another ticket. Both ticket redemptions and the
+browser attachment failed before operator lookup. No target database
+remained and both servers stopped.
+
+Sixteen admission tests and both transfer inventories passed with
+shuffling and race detection. Integration vet passed for machines and
+migrations. The fixture used store calls and simulated discovery.
+Installed browser and gateway recovery remain open.
