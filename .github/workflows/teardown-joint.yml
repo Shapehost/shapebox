@@ -1,0 +1,61 @@
+name: Joint teardown fixtures
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/teardown-joint.yml
+      - scripts/lab/teardown-joint-test.sh
+      - internal/machines/teardown*.go
+      - internal/nodeteardown/**
+      - internal/teardownproof/**
+      - internal/hostruntime/*teardown*.go
+
+permissions:
+  contents: read
+
+concurrency:
+  group: joint-teardown-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  joint:
+    name: PostgreSQL 16 and isolated Linux inventory
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the non-root PostgreSQL parent
+        shell: bash
+        run: |
+          set -eu
+          test "$(id -u)" -ne 0
+          test "$(uname -m)" = x86_64
+          test -x /usr/lib/postgresql/16/bin/initdb
+          command -v gcc
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://go.dev/dl/go1.27.3.linux-amd64.tar.gz -o go.tar.gz
+          echo '65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40  go.tar.gz' | sha256sum --check
+          mkdir joint-tools
+          tar -xzf go.tar.gz -C joint-tools
+          echo "$RUNNER_TEMP/joint-tools/go/bin" >> "$GITHUB_PATH"
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - name: Run joint inventory and handoff fixtures
+        shell: bash
+        run: |
+          set -eu
+          test "$(go env GOVERSION)" = go1.27.3
+          test "$(go env CGO_ENABLED)" = 1
+          initdb --version
+          image=alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+          grep -Fxq "image=$image" scripts/lab/teardown-joint-test.sh
+          docker --context default pull "$image"
+          bash scripts/lab/teardown-joint-test.sh default
