@@ -28,14 +28,16 @@ cleanup() {
   if [[ -f $tmp/db/postmaster.pid ]]; then
     pg_ctl -D "$tmp/db" -m fast -w stop || return 1
   fi
-  rm -rf "$tmp"
+  rm -rf "$tmp" || failed=1
   return "$failed"
 }
-trap cleanup EXIT
+trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
 mkdir "$tmp/docker"
 arch=$(engine image inspect "$image" --format '{{.Architecture}}')
 [[ $arch == amd64 || $arch == arm64 ]]
 GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go test -tags stopverificationjoint -c -o "$tmp/hostruntime.test" ./internal/hostruntime
+# Keep cold race builds outside the Linux child's 180-second lifetime.
+go test -tags integration -race -c -o "$tmp/machines.test" ./internal/machines
 # Only a fixture executable enters the container. No host paths, database
 # connection details or private signing material are shared with the helper.
 cid=$(engine run -d --cidfile "$tmp/cid" --rm --init --pull=never --network none --read-only \
@@ -61,6 +63,7 @@ pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k '$tmp'" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_STOP_CHILD="$tmp/child"
-go test -tags integration -race -count=1 -v -timeout 3m -run '^TestStopVerificationJointApproval$' ./internal/machines |
+# Match the working directory used by go test for migration discovery.
+(cd internal/machines && "$tmp/machines.test" -test.v -test.timeout=3m -test.run='^TestStopVerificationJointApproval$') |
   tee "$tmp/result"
 grep -q '^--- PASS: TestStopVerificationJointApproval (' "$tmp/result"

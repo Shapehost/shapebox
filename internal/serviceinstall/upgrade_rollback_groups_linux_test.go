@@ -52,6 +52,7 @@ func TestRollbackGroups(t *testing.T) {
 		"node missing", "helper missing", "node unexpected", "helper unexpected", "node wrong path", "helper wrong path",
 		"node populated", "helper populated", "process", "thread", "threaded", "freezing", "frozen", "subgroup",
 		"delegated helper", "wrong helper uid", "wrong helper gid",
+		"helper freeze owner", "node freeze group", "slice freeze writable", "slice events writable", "helper events link",
 		"node symlink", "events symlink", "events missing", "threads missing", "trailing bytes",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -136,6 +137,16 @@ func TestRollbackGroups(t *testing.T) {
 				}
 				journalOK(t, os.Chmod(dir+helper, 0755))
 				journalOK(t, os.Chown(dir+helper, uid, gid))
+			case "helper freeze owner":
+				journalOK(t, os.Chown(dir+helper+"/cgroup.freeze", 1, 0))
+			case "node freeze group":
+				journalOK(t, os.Chown(dir+node+"/cgroup.freeze", 0, 1))
+			case "slice freeze writable":
+				journalOK(t, os.Chmod(dir+"/system.slice/cgroup.freeze", 0664))
+			case "slice events writable":
+				journalOK(t, os.Chmod(dir+"/system.slice/cgroup.events", 0646))
+			case "helper events link":
+				journalOK(t, os.Link(dir+helper+"/cgroup.events", dir+"/alias"))
 			case "node symlink":
 				link(node)
 			case "events symlink":
