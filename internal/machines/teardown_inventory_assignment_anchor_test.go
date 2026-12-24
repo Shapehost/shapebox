@@ -10,10 +10,11 @@ import (
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
-func TestAssignmentIssuerAnchor(t *testing.T) {
+func assignmentAnchorFixture(t *testing.T) assignmentIssuerAnchor {
+	t.Helper()
 	fixture := challengeAnchorFixture(t)
 	r := fixture.Expected
-	a := assignmentIssuerAnchor{
+	return assignmentIssuerAnchor{
 		Pins: fixture.Pins, Witness: fixture.Witness, ResponseKey: fixture.ResponseKey,
 		RecordSHA256: [32]byte{12}, PlanSHA256: [32]byte{13},
 		Expected: teardownproof.Revalidation{
@@ -25,6 +26,11 @@ func TestAssignmentIssuerAnchor(t *testing.T) {
 			Successor: teardownproof.AssignmentHead{Anchor: r.Successor, AssignmentsSHA256: strings.Repeat("c", 64)},
 		},
 	}
+}
+
+func TestAssignmentIssuerAnchor(t *testing.T) {
+	a := assignmentAnchorFixture(t)
+	r := a.Expected
 	const prefix = "shapebox/teardown-assignment-issuer-anchor/v1\x00"
 	wire := func(v assignmentIssuerAnchor) []byte {
 		t.Helper()

@@ -582,6 +582,10 @@ Two baseline replies and one reply after restoration must verify. Three
 other issuers must withhold their responses after signing when either
 administrator loses access or a released reservation becomes active.
 The supervisor checks replay refusal and counts one committed export.
+A separate custodian must answer 30 distinct challenges across the six
+issuers. The runner requires the single-record bootstrap check and all
+13 custody authority cases, including stale replies, mismatched selectors,
+key separation, unavailable custody and deadline expiry.
 The final custody lookup tests demotion of either administrator and
 a restored reservation. The runner checks that approvals cannot transfer
 between installations and that the SQL comparison refuses overlapping

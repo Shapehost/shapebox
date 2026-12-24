@@ -1060,9 +1060,22 @@ the plan and export through signing and disclosure. The digest
 authenticates content. It cannot distinguish an identical copy
 installed before the first open.
 
-The process fixture supplies the digest over a separate pipe.
-An operator still needs independent storage for the digest and
-a trusted source of current scope and witness responses.
+The [custodian fixture](../../internal/machines/teardown_inventory_assignment_custodian_integration_test.go)
+receives the original anchor digest, installation, review challenge and
+plan record digest once at publication. It generates a separate signing
+key and retains that record in memory across six serial issuer processes.
+The supervisor supplies its public key and the expected selectors to
+each issuer. The issuer sends fresh nonces over dedicated inherited
+pipes. It verifies a [signed response](../../internal/machines/teardown_inventory_assignment_custody.go)
+before opening the anchor and again at each of four live scope lookups.
+The first check also compares the canonical anchor and excludes reuse of
+the inventory, administrator, witness and response keys.
+
+This fixture exercises process separation under trusted provisioning.
+It loses its state when the custodian exits. Independent durable storage,
+trusted key distribution, live scope and witness services and installed
+DATA verification remain necessary. A failed lookup grants no authority
+to reconstruct the digest from the local files.
 
 ### Publishing the assignment evidence
 

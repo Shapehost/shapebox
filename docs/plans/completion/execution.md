@@ -7900,3 +7900,19 @@ static linkage. Hosted execution remains pending.
 L17 remains open. The fixture used loopback TLS and simulated operator
 approval. It exercised the shipped form and cookie isolation without
 publishing DNS or exposing a service.
+
+## Assignment digest custody across restarts on 25 December
+
+S04 INS-46 remains open. A separate [custodian](../../../internal/machines/teardown_inventory_assignment_custodian_integration_test.go)
+retained one published anchor digest in memory and answered 30 distinct
+challenges. Each of six issuer processes checked a signed reply before
+opening the anchor and at four scope lookups. The original authority
+change cases still withheld all three responses after signing. The
+database contained one export event.
+
+Ten race-enabled tests passed without skips on PostgreSQL 16.16. The
+joint runner accepted the custody authority log and rejected all 13
+individual omissions. The portable authority and anchor tests also
+passed with race detection. Linux AMD64 integration compilation and vet
+passed for machines. The supervisor still supplied the trusted public
+key and selectors. Durable custody and installed review remain open.

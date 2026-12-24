@@ -82,6 +82,35 @@ type assignmentAnchorFile struct {
 	pin [32]byte
 }
 
+// openIssuer obtains the anchor digest from a separately provisioned
+// custodian before SQL connections are opened. The returned scope source
+// refreshes custody on each lookup without replacing live scope checks.
+func (a assignmentCustodyAuthority) openIssuer(ctx context.Context, path string, planSHA [32]byte, source teardownReviewSource) (*assignmentAnchorFile, teardownReviewSource, error) {
+	if source == nil {
+		return nil, nil, ErrConflict
+	}
+	proof, err := a.resolve(ctx, planSHA)
+	if err != nil {
+		return nil, nil, ErrConflict
+	}
+	f, err := openAssignmentAnchor(ctx, path, proof.Anchor)
+	if err != nil {
+		return nil, nil, ErrConflict
+	}
+	if !proof.matches(f.assignmentIssuerAnchor, a.Key) || !teardownExportLive(ctx, f.Expected.IssuedAt, f.Expected.ExpiresAt, time.Now().Unix()) {
+		f.close()
+		return nil, nil, ErrConflict
+	}
+	refresh := func(step context.Context) (teardownReviewScope, error) {
+		current, err := a.resolve(step, planSHA)
+		if err != nil || current != proof || !f.intact() {
+			return teardownReviewScope{}, ErrConflict
+		}
+		return source(step)
+	}
+	return f, refresh, nil
+}
+
 func openAssignmentAnchor(ctx context.Context, path string, pin [32]byte) (*assignmentAnchorFile, error) {
 	if pin == [32]byte{} {
 		return nil, ErrConflict

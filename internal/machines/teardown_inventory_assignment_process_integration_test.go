@@ -25,16 +25,23 @@ import (
 	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
 )
 
-// The supervisor provisions the anchor digest, file locations and
+// The supervisor provisions the custody public key, selectors, paths and
 // disposable PostgreSQL logins. The challenge travels on a different pipe.
 type assignmentRestartSetup struct {
-	AnchorPin                                    [32]byte
+	CustodianKey, PlanSHA256                     [32]byte
+	Installation                                 teardownInstallationPins
+	Challenge                                    string
+	custody                                      *assignmentCustodyChannel
 	AnchorPath                                   string
 	IssuerPath, PlanPath                         string
 	OwnerURL, ReaderURL, Owner, Reader, Database string
 }
 
 func TestTeardownAssignmentIssuerRestart(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_ASSIGNMENT_CUSTODIAN") == "1" {
+		runAssignmentCustodian(t)
+		return
+	}
 	if os.Getenv("SHAPEBOX_TEST_ASSIGNMENT_RESPONDER") == "1" {
 		runAssignmentResponder(t)
 		return
@@ -157,7 +164,14 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 		checkFiles()
 		refuse(paths)
 		checkFiles()
-		setup.AnchorPin, setup.AnchorPath = published, paths.Anchor
+		setup.AnchorPath = paths.Anchor
+		setup.Installation, setup.Challenge, setup.PlanSHA256 = scope.Installation, scope.Challenge, anchor.PlanSHA256
+		proof := assignmentCustodyProof{Anchor: published, PlanSHA256: anchor.PlanSHA256, Installation: scope.Installation, Challenge: scope.Challenge}
+		setup.custody = startAssignmentCustodian(t, proof)
+		setup.CustodianKey = setup.custody.key
+		if !proof.matches(anchor, setup.CustodianKey) {
+			t.Fatal("invalid assignment custodian")
+		}
 		setup.IssuerPath, setup.PlanPath = paths.Issuer, paths.Plan
 		authority = p.Authority
 	}, signer)
@@ -238,7 +252,7 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, exp
 	}
 	defer selector.Close()
 	defer provision.Close()
-	cmd.ExtraFiles = []*os.File{selector}
+	cmd.ExtraFiles = []*os.File{selector, setup.custody.request, setup.custody.response}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -332,8 +346,17 @@ func runAssignmentResponder(t *testing.T) {
 	if receive.Decode(&request) != nil || setup.Owner == setup.Reader {
 		t.Fatal("invalid assignment challenge or roles")
 	}
-	file, err := openAssignmentAnchor(ctx, setup.AnchorPath, setup.AnchorPin)
-	if err != nil || file == nil {
+	channel := assignmentCustodyChannel{request: os.NewFile(4, "custody-request"), response: os.NewFile(5, "custody-response")}
+	defer channel.request.Close()
+	defer channel.response.Close()
+	custody := assignmentCustodyAuthority{Key: setup.CustodianKey, Installation: setup.Installation, Challenge: setup.Challenge, Fetch: channel.fetch}
+	var call func(restartFrame, any)
+	file, source, err := custody.openIssuer(ctx, setup.AnchorPath, setup.PlanSHA256, func(context.Context) (teardownReviewScope, error) {
+		var scope teardownReviewScope
+		call(restartFrame{Kind: "scope"}, &scope)
+		return scope, nil
+	})
+	if err != nil {
 		t.Fatal("opening assignment anchor")
 	}
 	defer file.close()
@@ -358,16 +381,11 @@ func runAssignmentResponder(t *testing.T) {
 		return db
 	}
 	owner, reader := open(setup.OwnerURL, setup.Owner), open(setup.ReaderURL, setup.Reader)
-	call := func(frame restartFrame, reply any) {
+	call = func(frame restartFrame, reply any) {
 		t.Helper()
 		if owner.Stats().InUse != 0 || reader.Stats().InUse != 0 || send.Encode(frame) != nil || receive.Decode(reply) != nil {
 			t.Fatal("assignment callback exchange")
 		}
-	}
-	source := func(context.Context) (teardownReviewScope, error) {
-		var scope teardownReviewScope
-		call(restartFrame{Kind: "scope"}, &scope)
-		return scope, nil
 	}
 	authority := teardownAssignmentAuthority{Retained: file.Pins.Tip, Witness: file.Witness[:],
 		Fetch: func(_ context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
