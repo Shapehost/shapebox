@@ -11,3 +11,7 @@ import (
 func (r teardownRevalidation) answerHeldPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, path string, pin [32]byte) (teardownproof.Revalidation, []byte, error) {
 	return teardownproof.Revalidation{}, nil, ErrConflict
 }
+
+func (a assignmentIssuerAnchor) answerReopenedPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, issuerPath, planPath string) (teardownproof.Revalidation, []byte, error) {
+	return teardownproof.Revalidation{}, nil, ErrConflict
+}

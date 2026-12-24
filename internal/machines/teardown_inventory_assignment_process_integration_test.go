@@ -1,0 +1,271 @@
+//go:build integration && unix
+
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/shapehost/shapebox/internal/teardownproof"
+	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
+)
+
+// Only the supervisor can provision the anchor, record locations and
+// disposable PostgreSQL logins. The challenge travels on a different pipe.
+type assignmentRestartSetup struct {
+	Anchor                                       assignmentIssuerAnchor
+	IssuerPath, PlanPath                         string
+	OwnerURL, ReaderURL, Owner, Reader, Database string
+}
+
+func TestTeardownAssignmentIssuerRestart(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_ASSIGNMENT_RESPONDER") == "1" {
+		runAssignmentResponder(t)
+		return
+	}
+	f, role, pool, login := assignmentReaderLogin(t)
+	if f.OwnerURL == "" || login == "" {
+		t.Skip("child pools require a disposable PostgreSQL URL")
+	}
+	prior := machinesDatabase
+	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, t.Context() }
+	defer func() { machinesDatabase = prior }()
+	s, first, head, _ := restartedAssignmentFixture(t)
+	ctx := t.Context()
+	if _, err := f.Owner.ExecContext(ctx, "UPDATE node_capacities SET maintenance=true WHERE node_id=$1", first.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	public, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseKey, signer, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := teardownReviewScope{Installation: fixtureInstallationPins(), Schema: f.Schema, Actor: "admin", NodeID: first.NodeID, GenerationSHA256: first.NodeGeneration,
+		QualificationChallengeID: teardownFixtureQualificationID, InstallPlanSHA256: strings.Repeat("a", 64), Challenge: strings.Repeat("b", 64), Snapshot: 1, Key: [32]byte(public)}
+	set, _ := fixtureAssignment(scope, first)
+	set.Owners[0].HeadOperationID = head.OperationID
+	set.Owners[0].CommandSHA256 = head.SHA256()
+	setup := assignmentRestartSetup{OwnerURL: f.OwnerURL, ReaderURL: login, Owner: f.OwnerRole, Reader: role, Database: f.Database}
+	var authority teardownAssignmentAuthority
+	var plan teardownproof.AssignmentPlan
+	save := func(raw []byte) string {
+		t.Helper()
+		defer clear(raw)
+		path, err := filepath.EvalSymlinks(saveRestartRecord(t, raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	inspectAssignmentExport(t, f.Owner, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
+		checkpoint, err := json.Marshal(p.Head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		install := scope.Installation
+		plan = teardownproof.AssignmentPlan{
+			Plan: [32]byte{1}, Request: [32]byte{2}, Graph: [32]byte{3}, ResponseKey: [32]byte(responseKey),
+			Signature: sha256.Sum256(signed.Signature), Checkpoint: sha256.Sum256(checkpoint),
+			PlanFile: install.PlanFile, Intent: install.Intent, Complete: install.Complete, DataIdentity: install.DataIdentity,
+		}
+		raw, anchor, err := p.retainIssuer(plan)
+		if err != nil || anchor.Expected != p.Revalidation || anchor.Pins.Scope != scope || anchor.Witness != [32]byte(p.Authority.Witness) {
+			t.Fatal("retaining assignment issuer")
+		}
+		record, err := p.Revalidation.EncodeAssignmentRecord(plan)
+		if err != nil || sha256.Sum256(record) != anchor.PlanSHA256 || sha256.Sum256(raw) != anchor.RecordSHA256 {
+			t.Fatal("retaining assignment plan")
+		}
+		setup.Anchor, setup.IssuerPath, setup.PlanPath = anchor, save(raw), save(record)
+		authority = p.Authority
+	}, signer)
+
+	var previous []byte
+	var nonce [32]byte
+	for range 2 {
+		challenge := jointtest.OrdinaryChallenge{Plan: plan}
+		rand.Read(challenge.Nonce[:])
+		if challenge.Nonce == nonce || challenge.Nonce == [32]byte{} {
+			t.Fatal("expected a fresh plan challenge")
+		}
+		message, err := setup.Anchor.Expected.PlanMessage(plan, challenge.Nonce)
+		if err != nil || previous != nil && ed25519.Verify(responseKey, message, previous) {
+			t.Fatal("invalid or replayed plan challenge")
+		}
+		previous = exchangeAssignmentChallenge(t, setup, challenge, scope, authority, signer, message)
+		nonce = challenge.Nonce
+	}
+	var count int
+	if err := f.Owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&count); err != nil || count != 1 {
+		t.Fatal("expected exactly one authorized export", count, err)
+	}
+	t.Log("two fresh assignment issuers verified one retained export")
+}
+
+func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, request jointtest.OrdinaryChallenge, scope teardownReviewScope, authority teardownAssignmentAuthority, key ed25519.PrivateKey, message []byte) []byte {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestTeardownAssignmentIssuerRestart$")
+	cmd.Env = []string{"SHAPEBOX_TEST_ASSIGNMENT_RESPONDER=1", "GORACE=atexit_sleep_ms=0"}
+	selector, provision, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer selector.Close()
+	defer provision.Close()
+	cmd.ExtraFiles = []*os.File{selector}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal("starting assignment responder")
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			cmd.Wait()
+		}
+	}()
+	selector.Close()
+	send := json.NewEncoder(in)
+	receive := json.NewDecoder(io.LimitReader(out, 1<<20))
+	if json.NewEncoder(provision).Encode(setup) != nil || provision.Close() != nil || send.Encode(request) != nil {
+		t.Fatal("provisioning assignment responder")
+	}
+	read := func(kind string) restartFrame {
+		t.Helper()
+		var frame restartFrame
+		if receive.Decode(&frame) != nil || frame.Kind != kind {
+			t.Fatal("missing assignment responder stage", kind)
+		}
+		return frame
+	}
+	// The witness fixture rejects duplicate challenges across both children.
+	check := func() {
+		t.Helper()
+		for range 2 {
+			for range 2 {
+				m := read("witness")
+				tip, sig, err := authority.Fetch(ctx, m.Node, m.Nonce)
+				if err != nil || tip != setup.Anchor.Expected.Successor.Anchor || send.Encode(restartFrame{Tip: tip, Data: sig}) != nil {
+					t.Fatal("assignment witness")
+				}
+			}
+			read("scope")
+			if send.Encode(scope) != nil {
+				t.Fatal("sending current scope")
+			}
+		}
+	}
+	check()
+	if !bytes.Equal(read("sign").Data, message) || send.Encode(ed25519.Sign(key, message)) != nil {
+		t.Fatal("unexpected assignment signature request")
+	}
+	check()
+	sig := read("answer").Data
+	if !ed25519.Verify(setup.Anchor.ResponseKey[:], message, sig) {
+		t.Fatal("invalid assignment response")
+	}
+	in.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatal("assignment responder did not exit cleanly")
+	}
+	return sig
+}
+
+func runAssignmentResponder(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	var setup assignmentRestartSetup
+	selector := os.NewFile(3, "assignment-issuer")
+	raw, err := io.ReadAll(io.LimitReader(selector, 65537))
+	if selector.Close() != nil || err != nil || len(raw) > 65536 || json.Unmarshal(raw, &setup) != nil {
+		t.Fatal("invalid assignment setup")
+	}
+	clear(raw)
+	receive := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20))
+	send := json.NewEncoder(os.Stdout)
+	var request jointtest.OrdinaryChallenge
+	if receive.Decode(&request) != nil || setup.Owner == setup.Reader {
+		t.Fatal("invalid assignment challenge or roles")
+	}
+	a := setup.Anchor
+	open := func(url, role string) *sql.DB {
+		cfg, err := pgx.ParseConfig(url)
+		if err != nil || cfg.User != role {
+			t.Fatal("assignment login")
+		}
+		cfg.Database = setup.Database
+		cfg.RuntimeParams["search_path"] = a.Pins.Scope.Schema
+		db := stdlib.OpenDB(*cfg)
+		db.SetMaxOpenConns(1)
+		t.Cleanup(func() {
+			if db.Close() != nil {
+				t.Error("closing assignment pool")
+			}
+		})
+		var ok bool
+		if err := db.QueryRowContext(ctx, `SELECT current_user=$1 AND current_database()=$2 AND current_schema()=$3 AND NOT rolsuper FROM pg_roles WHERE rolname=current_user`, role, setup.Database, a.Pins.Scope.Schema).Scan(&ok); err != nil || !ok {
+			t.Fatal("wrong assignment pool")
+		}
+		return db
+	}
+	owner, reader := open(setup.OwnerURL, setup.Owner), open(setup.ReaderURL, setup.Reader)
+	call := func(frame restartFrame, reply any) {
+		t.Helper()
+		if owner.Stats().InUse != 0 || reader.Stats().InUse != 0 || send.Encode(frame) != nil || receive.Decode(reply) != nil {
+			t.Fatal("assignment callback exchange")
+		}
+	}
+	source := func(context.Context) (teardownReviewScope, error) {
+		var scope teardownReviewScope
+		call(restartFrame{Kind: "scope"}, &scope)
+		return scope, nil
+	}
+	authority := teardownAssignmentAuthority{Retained: a.Pins.Tip, Witness: a.Witness[:],
+		Fetch: func(_ context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+			var reply restartFrame
+			call(restartFrame{Kind: "witness", Node: node, Nonce: nonce}, &reply)
+			return reply.Tip, reply.Data, nil
+		}}
+	signs := 0
+	sign := func(_ context.Context, message []byte) ([]byte, error) {
+		signs++
+		var sig []byte
+		call(restartFrame{Kind: "sign", Data: message}, &sig)
+		return sig, nil
+	}
+	got, sig, err := a.answerReopenedPlan(ctx, NewStore(owner), NewStore(reader), authority, source, sign, request.Nonce, request.Plan, setup.IssuerPath, setup.PlanPath)
+	if err != nil || signs != 1 || got != a.Expected || send.Encode(restartFrame{Kind: "answer", Data: sig}) != nil {
+		t.Fatal("reopened assignment issuer failed")
+	}
+}

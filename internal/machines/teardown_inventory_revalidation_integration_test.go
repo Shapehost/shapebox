@@ -226,6 +226,134 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 					})
 				}
 			})
+			t.Run("issuer_restart", func(t *testing.T) {
+				switch runtime.GOOS {
+				case "windows", "plan9", "js", "wasip1":
+					t.Skip("protected issuer records require Unix")
+				}
+				raw, anchor, err := response.retainAssignmentIssuer(plan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				planRaw, err := response.expected.EncodeAssignmentRecord(plan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if anchor.Pins != p || anchor.Expected != response.expected || anchor.Witness != [32]byte(authority.Witness) ||
+					anchor.ResponseKey != pk || anchor.RecordSHA256 != sha256.Sum256(raw) || anchor.PlanSHA256 != sha256.Sum256(planRaw) {
+					t.Fatal("issuer did not retain the original independent pins")
+				}
+				// Separate parents keep an issuer replacement from changing
+				// the directory metadata of the held plan.
+				writePrivate := func(t *testing.T, data []byte) (string, os.FileInfo) {
+					t.Helper()
+					dir, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Chmod(dir, 0700); err != nil {
+						t.Fatal(err)
+					}
+					path := filepath.Join(dir, "record")
+					if err := os.WriteFile(path, data, 0600); err != nil {
+						t.Fatal(err)
+					}
+					info, err := os.Stat(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return path, info
+				}
+				for _, tc := range []struct {
+					name                        string
+					replaceAt, witnesses, signs int
+				}{
+					{"swapped_approvals", 0, 0, 0},
+					{"wrong_enrollment", 0, 0, 0},
+					{"wrong_witness", 0, 0, 0},
+					{"changed_successor", 0, 0, 0},
+					{"stale_plan_pin", 0, 0, 0},
+					{"replace_at_witness_4", 4, 4, 0},
+					{"replace_at_witness_8", 8, 8, 1},
+					{"stable", 0, 8, 1},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						held, data := anchor, raw
+						switch tc.name {
+						case "swapped_approvals":
+							swapped := [2][]byte{response.approvals[1], response.approvals[0]}
+							encoded, digest, err := encodeAssignmentIssuerRecord(response.candidate.inventory, swapped)
+							if err != nil || digest == anchor.RecordSHA256 || digest != sha256.Sum256(encoded) {
+								t.Fatal("invalid swapped approval control", err)
+							}
+							data, held.RecordSHA256 = encoded, digest
+						case "wrong_enrollment":
+							held.Pins.Scope.Installation.Enrollment[0] ^= 1
+						case "wrong_witness":
+							held.Witness[0] ^= 1
+						case "changed_successor":
+							held.Expected.Successor.Anchor.Hash[0] ^= 1
+						case "stale_plan_pin":
+							stale := plan
+							stale.Graph[0] ^= 1
+							old, err := response.expected.EncodeAssignmentRecord(stale)
+							if err != nil {
+								t.Fatal(err)
+							}
+							held.PlanSHA256 = sha256.Sum256(old)
+						}
+						issuerPath, issuerInfo := writePrivate(t, data)
+						planPath, planInfo := writePrivate(t, planRaw)
+						next := filepath.Join(filepath.Dir(issuerPath), "replacement")
+						if tc.replaceAt != 0 {
+							if err := os.WriteFile(next, raw, 0600); err != nil {
+								t.Fatal(err)
+							}
+						}
+						probe := authority
+						calls := 0
+						probe.Fetch = func(step context.Context, node string, challenge [32]byte) (teardownAssignmentAnchor, []byte, error) {
+							head, sig, err := authority.Fetch(step, node, challenge)
+							if err != nil {
+								t.Fatal("witness failed", err)
+							}
+							calls++
+							if calls == tc.replaceAt {
+								if err := os.Rename(next, issuerPath); err != nil {
+									t.Fatal(err)
+								}
+							}
+							return head, sig, nil
+						}
+						nonce[0]++
+						before := signs
+						got, sig, err := held.answerReopenedPlan(ctx, s, reader, probe, source, sign, nonce, plan, issuerPath, planPath)
+						if calls != tc.witnesses || signs-before != tc.signs || ctx.Err() != nil {
+							t.Fatal("unexpected witness or signer count", calls, signs-before, err)
+						}
+						checkFile := func(path string, original os.FileInfo, want []byte, same bool) {
+							t.Helper()
+							info, statErr := os.Stat(path)
+							body, readErr := os.ReadFile(path)
+							if statErr != nil || readErr != nil || !bytes.Equal(body, want) || os.SameFile(original, info) != same {
+								t.Fatal("unexpected retained file contents or identity", path, statErr, readErr)
+							}
+						}
+						checkFile(issuerPath, issuerInfo, data, tc.replaceAt == 0)
+						checkFile(planPath, planInfo, planRaw, true)
+						if tc.name != "stable" {
+							if err == nil || got != (teardownproof.Revalidation{}) || sig != nil {
+								t.Fatal("returned a response for changed issuer custody")
+							}
+							return
+						}
+						message, encodeErr := response.expected.PlanMessage(plan, nonce)
+						if err != nil || encodeErr != nil || got != response.expected || !ed25519.Verify(public, message, sig) {
+							t.Fatal("valid reopened issuer refused", err, encodeErr)
+						}
+					})
+				}
+			})
 			reject := func(name string, candidate teardownproof.AssignmentPlan, read assignmentPlanCustody, signed int) {
 				t.Helper()
 				nonce[0]++

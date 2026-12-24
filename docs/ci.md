@@ -555,6 +555,12 @@ unique ownership and evidence fields. Changing only enrollment must
 invalidate both the retained record and the signed plan response.
 Five issuer record cases check a stale digest, a different request,
 replacement at the fourth and eighth witness calls and a valid response.
+Eight restart cases cover approval order, enrollment, witness identity,
+successor and plan changes, two file replacements and a valid response.
+The runner also requires both issuer record tests and the completion
+message from two fresh issuer processes. Each answers a different
+challenge against the same export. The supervisor checks replay
+refusal and counts exactly one committed export.
 The final custody lookup tests demotion of either administrator and
 a restored reservation. The runner checks that approvals cannot transfer
 between installations and that the SQL comparison refuses overlapping

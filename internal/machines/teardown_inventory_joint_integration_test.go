@@ -1038,6 +1038,12 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			issuer, anchor, err := p.retainIssuer(retained)
+			p.retainIssuer = nil
+			if err != nil || len(issuer) == 0 || anchor.Expected != p.Revalidation ||
+				anchor.RecordSHA256 != sha256.Sum256(issuer) || anchor.PlanSHA256 != sha256.Sum256(record) {
+				t.Fatal("unexpected ordinary issuer evidence", err)
+			}
 			recordPin := sha256.Sum256(record)
 			dir, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
@@ -1046,10 +1052,16 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			if err := os.Chmod(dir, 0700); err != nil {
 				t.Fatal(err)
 			}
-			path := filepath.Join(dir, "issuer.record")
-			if err := os.WriteFile(path, record, 0600); err != nil {
+			issuerPath := filepath.Join(dir, "issuer.record")
+			planPath := filepath.Join(dir, "assignment.plan")
+			if err := os.WriteFile(issuerPath, issuer, 0600); err != nil {
 				t.Fatal(err)
 			}
+			clear(issuer)
+			if err := os.WriteFile(planPath, record, 0600); err != nil {
+				t.Fatal(err)
+			}
+			clear(record)
 			// R refreshes, W asks for the witness, P binds a refresh
 			// to the retained plan, and C checks the completed comparison.
 			const comparisons = "RWRWRWC" + "PWPWPWC"
@@ -1077,7 +1089,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 						t.Fatal("unexpected ordinary plan challenge", i)
 					}
 					seen[request.Nonce] = true
-					observation, sig, err := p.revalidateHeldPlan(ctx, request.Nonce, request.Plan, path, recordPin)
+					observation, sig, err := p.revalidateReopenedPlan(ctx, request.Nonce, request.Plan, anchor, issuerPath, planPath)
 					msg, messageErr := p.Revalidation.PlanMessage(retained, request.Nonce)
 					if err != nil || messageErr != nil || observation != p.Revalidation || !ed25519.Verify(refreshKey, msg, sig) {
 						t.Fatal("held plan refresh failed", i, err, messageErr)

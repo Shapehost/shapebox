@@ -1031,8 +1031,19 @@ the held record before calling the signer and before returning the
 signature. A byte-identical replacement must fail both checks.
 
 The joint fixture keeps the issuer copy separate from the node copy.
-The issuer still needs the original signed export, two approvals,
-trusted witness and successor. A digest and record alone cannot
-reconstruct that state after restart. Descriptor checks do not exclude
-concurrent writers. Independent durable custody, installed verification
-and fresh confirmation under the original DATA lock remain required.
+For [restart](../../internal/machines/teardown_inventory_assignment_restart.go),
+retain a second private file with the exact export body, its detached
+signature and both administrator signatures in approval order. At
+handoff, independently retain the SHA-256 digest of each complete
+file, installation and review scope, administrator and inventory keys,
+prior audit tip, witnessed successor, witness key and response key.
+Neither file nor an incoming challenge can supply that trust.
+
+Reopening checks the original signatures and the installation binding.
+The export event must immediately follow the approved tip and leave
+the assignment projection unchanged. Each challenge still requires
+fresh witness, scope and database checks. The issuer rechecks both
+files before signing and before returning the result. Descriptor
+checks cannot exclude concurrent writers. Durable independent custody,
+installed verification and fresh confirmation under the original
+DATA lock remain required for each installation.

@@ -7723,3 +7723,25 @@ distinct synthetic passes across 13 tests and 231 subtests. It
 refused each of seven simulated journal skips. Linux execution and
 installed replay verification remain open. No retained archive was
 opened or changed.
+
+## Assignment issuer restart on 25 December
+
+Six shuffled race-enabled tests passed without skips on macOS with
+PostgreSQL 16.16. The [supervisor](../../../internal/machines/teardown_inventory_assignment_process_integration_test.go)
+started two fresh processes against one committed export. Each used
+separate owner and reader logins, eight witness challenges, four scope
+reads and one signature. The first response failed verification for
+the second nonce. All eight restart cases passed, including replacement
+before signing and before disclosure. The temporary server stopped.
+Linux AMD64 integration compilation, vet and joint runner syntax
+checks passed. The supervisor simulated witness and scope services.
+Joint Linux execution of this change, durable trust provisioning and
+installed review remain open. No archive or teardown authority changed.
+
+For the earlier revision `c7623e553`, the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51675308825/job/159737303012)
+passed with the rollback entry test required by its runner. The
+[unit job](https://github.com/Shapehost/shapebox/actions/runs/51675308691/job/159737302855)
+reported 177 distinct service passes across 12 tests and 165 subtests.
+These results cover that revision only. The separate PostgreSQL
+integration job for other packages failed on its first attempt.
+Its available log tail did not identify a failing test.
