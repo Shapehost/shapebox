@@ -27,6 +27,7 @@ import (
 // Only synthetic data and disposable non-superuser logins cross the
 // private fixture pipe. The parent keeps the witness and signing keys.
 type restartInput struct {
+	custodian                                    *restartCustodian
 	AnchorPath                                   string
 	AnchorPin                                    [32]byte
 	OwnerURL, ReaderURL, Owner, Reader, Database string
@@ -40,12 +41,11 @@ type restartInput struct {
 	Witness, ResponseKey, Challenge              [32]byte
 }
 
-// The responder receives a single external digest. Never copy the
-// parent's decoded observation, administrator keys or individual file pins.
+// The request supplies neither the trust selector nor the retained digest.
 type restartWire struct {
 	OwnerURL, ReaderURL, Owner, Reader, Database string
 	RecordPath, Reference, Envelope, AnchorPath  string
-	AnchorPin, Challenge                         [32]byte
+	Challenge                                    [32]byte
 	Plan                                         teardownproof.PairedPlan
 }
 
@@ -57,21 +57,11 @@ func (in *restartInput) retainAnchor(t *testing.T) {
 		t.Fatal("encoding issuer anchor", err)
 	}
 	in.AnchorPath, in.AnchorPin = saveRestartRecord(t, raw), pin
-}
-
-// The private fixture pipe models a separate current-scope source.
-// Never turn the retained observation itself into a freshness check.
-func restartScopeDigest(t *testing.T, scope teardownReviewScope, nonce [32]byte) []byte {
-	t.Helper()
-	raw, err := json.Marshal(scope)
-	if err != nil || nonce == [32]byte{} {
-		t.Fatal("missing scope challenge")
-	}
-	digest := sha256.Sum256(append(nonce[:], raw...))
-	return digest[:]
+	in.custodian = startRestartCustodian(t, a)
 }
 
 type restartFrame struct {
+	Proof      pairedCustodyProof
 	Kind, Node string
 	Nonce      [32]byte
 	Tip        teardownAssignmentAnchor
@@ -174,6 +164,10 @@ func disturbRestartRecord(t *testing.T, input restartInput, scenario string) fun
 }
 
 func TestTeardownPairedIssuerRestart(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_CUSTODIAN") == "1" {
+		runPairedCustodian(t)
+		return
+	}
 	if os.Getenv("SHAPEBOX_TEST_PAIRED_RESPONDER") == "1" {
 		runPairedResponder(t)
 		return
@@ -258,7 +252,10 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		changed.Scope.Installation.DataIdentity[0] ^= 1
 		challengeResponder(t, changed, authority, private, "foreign scope")
 		changed = input
-		changed.AnchorPin[0] ^= 1
+		changed.Scope.Schema += "other"
+		challengeResponder(t, changed, authority, private, "foreign scope")
+		changed = input
+		changed.AnchorPath = altered.AnchorPath // valid file, different retained commitment
 		challengeResponder(t, changed, authority, private, "wrong anchor pin")
 		changed = input
 		changed.RecordPin[0] ^= 1
@@ -295,6 +292,19 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		}
 		bad := append([]byte(pairedIssuerAnchorDomain), body...)
 		changed.AnchorPath, changed.AnchorPin = saveRestartRecord(t, bad), sha256.Sum256(bad)
+		// The separate custodian still supplies the original digest. Exercise
+		// the file reader directly with matching digests for both files.
+		validAnchor, err := openPairedAnchor(ctx, input.AnchorPath, input.AnchorPin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		validAnchor.close()
+		if held, err := openPairedAnchor(ctx, changed.AnchorPath, changed.AnchorPin); held != nil || !errors.Is(err, ErrConflict) {
+			if held != nil {
+				held.close()
+			}
+			t.Fatal("accepted a pinned anchor without the locked review", err)
+		}
 		challengeResponder(t, changed, authority, private, "missing locked review")
 		challengeResponder(t, input, authority, private, "changed commitment")
 		challengeResponder(t, input, authority, private, "lost custody")
@@ -367,6 +377,13 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestTeardownPairedIssuerRestart$")
 	cmd.Env = []string{"SHAPEBOX_TEST_PAIRED_RESPONDER=1", "GORACE=atexit_sleep_ms=0"}
+	selector, provision, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer selector.Close()
+	defer provision.Close()
+	cmd.ExtraFiles = []*os.File{selector}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -385,9 +402,13 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 			cmd.Wait()
 		}
 	}()
+	selector.Close()
+	if json.NewEncoder(provision).Encode(input.custodian.trust) != nil || provision.Close() != nil {
+		t.Fatal("provisioning reviewer")
+	}
 	send := json.NewEncoder(in)
 	receive := json.NewDecoder(io.LimitReader(out, 1<<20))
-	wire := restartWire{OwnerURL: input.OwnerURL, ReaderURL: input.ReaderURL, Owner: input.Owner, Reader: input.Reader, Database: input.Database, RecordPath: input.RecordPath, Reference: input.Custody.Reference, Envelope: input.Custody.Path, AnchorPath: input.AnchorPath, AnchorPin: input.AnchorPin, Challenge: input.Challenge, Plan: input.Plan}
+	wire := restartWire{OwnerURL: input.OwnerURL, ReaderURL: input.ReaderURL, Owner: input.Owner, Reader: input.Reader, Database: input.Database, RecordPath: input.RecordPath, Reference: input.Custody.Reference, Envelope: input.Custody.Path, AnchorPath: input.AnchorPath, Challenge: input.Challenge, Plan: input.Plan}
 	if send.Encode(wire) != nil {
 		t.Fatal("reviewer setup")
 	}
@@ -405,21 +426,21 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 				}
 				return m
 			}
-			if seenScopes[m.Nonce] || len(seenScopes) >= 5 {
+			if seenScopes[m.Nonce] || len(seenScopes) >= 6 {
 				t.Fatal("repeated or extra scope request")
 			}
 			seenScopes[m.Nonce] = true
-			current := input.Scope
-			if scenario == "late scope" && len(seenScopes) == 5 {
-				current.Installation.DataIdentity[0] ^= 1
-			}
-			if send.Encode(restartFrame{Kind: "scope", Data: restartScopeDigest(t, current, m.Nonce)}) != nil {
+			proof := input.custodian.challenge(t, ctx, m.Nonce, input.Scope, scenario == "late scope" && len(seenScopes) == 6)
+			if send.Encode(proof) != nil {
 				t.Fatal("sending current scope")
 			}
 		}
 	}
-	if scenario == "wrong anchor pin" || scenario == "missing locked review" {
+	if scenario == "foreign scope" || scenario == "wrong anchor pin" || scenario == "missing locked review" {
 		read("anchor refused")
+		if len(seenScopes) != 1 {
+			t.Fatal("expected refusal before SQL")
+		}
 	} else if scenario == "wrong record pin" || scenario == "public record" {
 		read("record refused")
 	} else if scenario == "demoted" || scenario == "altered approval" {
@@ -455,12 +476,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 				witness()
 			}
 		}
-		if scenario == "foreign scope" {
-			read("refused")
-			if len(seenScopes) != 1 {
-				t.Fatal("missing initial scope refresh")
-			}
-		} else if scenario == "changed graph" || scenario == "wrong reference" || scenario == "different locked review" {
+		if scenario == "changed graph" || scenario == "wrong reference" || scenario == "different locked review" {
 			custody("read")
 			read("plan refused")
 		} else if scenario == "pre-sign reference" {
@@ -501,7 +517,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 				witness()
 				last := read("witness")
 				switch scenario {
-				case "late scope": // The fifth scope reply changes below.
+				case "late scope": // The sixth custody reply changes below.
 				case "late anchor":
 					defer disturbRestartRecord(t, input, "replaced anchor")()
 				case "late record":
@@ -553,7 +569,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 			}
 		}
 	}
-	if (scenario == "answer" || scenario == "late scope") && len(seenScopes) != 5 {
+	if (scenario == "answer" || scenario == "late scope") && len(seenScopes) != 6 {
 		t.Fatal("missing current scope comparisons")
 	}
 	in.Close()
@@ -569,17 +585,51 @@ func runPairedResponder(t *testing.T) {
 	if receive.Decode(&in) != nil {
 		t.Fatal("missing fixture input")
 	}
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
 	send := json.NewEncoder(os.Stdout)
-	held, err := openPairedAnchor(ctx, in.AnchorPath, in.AnchorPin)
-	if err != nil {
+	var trust restartTrust
+	selector := os.NewFile(3, "custodian-selector")
+	if json.NewDecoder(io.LimitReader(selector, 4096)).Decode(&trust) != nil || selector.Close() != nil {
+		t.Fatal("missing selector")
+	}
+	var owner, reader *sql.DB
+	call := func(m restartFrame) restartFrame {
+		var reply restartFrame
+		if owner != nil && (owner.Stats().InUse != 0 || reader.Stats().InUse != 0) || send.Encode(m) != nil || receive.Decode(&reply) != nil {
+			t.Fatal("fixture exchange")
+		}
+		return reply
+	}
+	external := pairedCustodyAuthority{Key: trust.Key, Installation: trust.Installation, Challenge: trust.Challenge,
+		Fetch: func(_ context.Context, nonce [32]byte) (pairedCustodyProof, []byte, error) {
+			reply := call(restartFrame{Kind: "scope", Nonce: nonce})
+			if reply.Kind != "scope" {
+				return pairedCustodyProof{}, nil, ErrConflict
+			}
+			return reply.Proof, reply.Data, nil
+		}}
+	refuse := func() {
 		if send.Encode(restartFrame{Kind: "anchor refused"}) != nil {
 			t.Fatal("sending anchor refusal")
 		}
+	}
+	proof, err := external.refresh(ctx)
+	if err != nil {
+		refuse()
+		return
+	}
+	held, err := openPairedAnchor(ctx, in.AnchorPath, proof.Anchor)
+	if err != nil {
+		refuse()
 		return
 	}
 	defer held.close()
 	a := held.pins
+	if !proof.matches(a, external.Key) || assignmentReviewExpired(ctx) {
+		refuse()
+		return
+	}
 
 	open := func(url, role string) *sql.DB {
 		cfg, err := pgx.ParseConfig(url)
@@ -601,29 +651,13 @@ func runPairedResponder(t *testing.T) {
 		}
 		return db
 	}
-	owner, reader := open(in.OwnerURL, in.Owner), open(in.ReaderURL, in.Reader)
-
-	call := func(m restartFrame) restartFrame {
-		var reply restartFrame
-		if owner.Stats().InUse != 0 || reader.Stats().InUse != 0 || send.Encode(m) != nil || receive.Decode(&reply) != nil {
-			t.Fatal("fixture exchange")
-		}
-		return reply
-	}
+	owner, reader = open(in.OwnerURL, in.Owner), open(in.ReaderURL, in.Reader)
 	authority := teardownAssignmentAuthority{Retained: a.Pins.Tip, Witness: a.Witness[:],
 		Fetch: func(_ context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 			reply := call(restartFrame{Kind: "witness", Node: node, Nonce: nonce})
 			return reply.Tip, reply.Data, nil
 		}}
-	source := func(ctx context.Context) (teardownReviewScope, error) {
-		var nonce [32]byte
-		rand.Read(nonce[:])
-		reply := call(restartFrame{Kind: "scope", Nonce: nonce})
-		if reply.Kind != "scope" || !bytes.Equal(reply.Data, restartScopeDigest(t, a.Pins.Scope, nonce)) || assignmentReviewExpired(ctx) {
-			return teardownReviewScope{}, ErrConflict
-		}
-		return a.Pins.Scope, nil
-	}
+	source := external.source(a)
 	issuer, restricted := NewStore(owner), NewStore(reader)
 	record, err := openPairedRecord(ctx, in.RecordPath, a.RecordPin, a.Expected)
 	files := &pairedChallengeFiles{record: record, source: pairedCustodyFiles{Path: in.Envelope, Reference: in.Reference, Pin: a.ReferencePin, Observation: a.Expected}, anchor: held}

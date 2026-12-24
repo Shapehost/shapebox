@@ -5453,6 +5453,38 @@ freeze sequencing, DATA lock continuity and the workspace probe passed
 three shuffled runs without skips. The fixtures used simulated freezer
 operations. No installed service was frozen.
 
+At `91b2fae51` the post-thaw workspace review repeated a successful
+drain scan after the service check returned. Before the change the
+fixture accepted both a nested runtime and a checkpoint created during
+the last service observation. Both now require recovery. Eleven Linux
+ARM64 tests passed three shuffled runs without skips. The simulated
+service checks leave continuous exclusion and installed recovery open.
+
+At `681acd008` twelve tests passed with PostgreSQL 16.16 and the race
+detector, including a separate signed custodian challenge and paired
+issuer restart. The reader accepted the original anchor and refused
+one missing the locked review even with a matching file digest.
+The fixture supervisor still supplied the initial trust and current
+scope. Installed authorization under the DATA lock remains unverified.
+
+## Custody and receipt review on 23 December
+
+At `b31bd020e`, ten tests passed in shuffled order with PostgreSQL 16.16
+and the Go race detector. The [custody window tests](../../../internal/machines/teardown_inventory_paired_challenge_test.go)
+rejected a future or expired export and expiry during signing or transit.
+The [enrollment history cases](../../../internal/machines/teardown_installation_audit_test.go)
+accepted an unrelated qualification and rejected a second node claiming
+the same receipt. The run covered paired issuer restart, enrollment
+history and two-admin review in fixtures. Independent installed custody
+and the final locked control-plane check remain open.
+
+After integrating `93e56922c`, all ten tests passed again at `f4c47c4f0`
+with PostgreSQL 16.16 and the race detector (shuffle seed
+`1798030574276144000`). The run included the [paired issuer restart](../../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+and [two-administrator export review](../../../internal/machines/teardown_inventory_approval_integration_test.go).
+The disposable database shut down cleanly. The run used synthetic
+history and left the retained archives untouched.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
@@ -5706,6 +5738,40 @@ from a protected file and checked the current installation independently
 on each witnessed read in the fixture. All 24 race executions and six
 joint tests passed. Independent custody of the external digest and
 installed apply remain open.
+
+## Freeze intent file on 17 December
+
+S08 at `f0aebfc0a` passed [25 file persistence and refusal cases](../../design/upgrade-interruption-review.md#freeze-intent-file-on-17-december-2026)
+three times in a disposable Linux fixture. Installed durability, exclusive
+ownership, interruption and rollback remain open.
+
+## Forward freeze binding on 17 December
+
+S08 at `5d1fa0310` passed [26 forward cases](../../design/upgrade-interruption-review.md#forward-freeze-binding-on-17-december-2026)
+three times with locked Linux fixtures and simulated freezer callbacks.
+The tests include changed history during publication and loss of the
+intent during a drain refusal. Installed freeze and recovery remain open.
+
+## Binding drain on 17 December
+
+S08 at `ea39b75cb` passed [24 workspace cases](../../design/upgrade-interruption-review.md#binding-drain-on-17-december-2026)
+three times. The forward adapter retains the installed profile and
+workspace through the drain and repeats the scan after revalidation.
+Live freeze and installed recovery remain open.
+
+## Separate custody challenges on 17 December
+
+INS-46 at `05fca40f0` passed [signed custody challenges](../../design/teardown-freshness.md#signed-custody-checks-on-17-december-2026)
+across reviewer restarts. All 27 race executions and six joint tests
+passed. The custodian survived reviewer exits. Retention across loss of
+the supervisor and installed apply remain unverified.
+
+## Forward observations on 17 December
+
+S08 at `0e2ccb420` passed [41 observation and 26 workspace cases](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
+three times. The independent host preflight and original helper checks
+are wired into the private adapter. Exclusive freezer control, installed
+recovery and full post-start generation evidence remain open.
 
 ### Installation history review on 17 December 2026
 
