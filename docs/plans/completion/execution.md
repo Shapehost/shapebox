@@ -6359,11 +6359,40 @@ now rejects untrusted freeze request and event files even with the expected
 contents. Five new cases cover helper ownership, node group, writable
 slice controls and an extra link to the helper event file.
 
+At `2b4b9730b`, the [command output test](../../../internal/serviceinstall/account_test.go)
+accepted exactly 16 KiB and rejected both an additional byte and a
+single oversized copy. Before the fix, the copy accepted the extra byte
+because the embedded buffer offered its own read method. The service
+command and stopped helper probe now share the bounded writer.
+
 The macOS serviceinstall suite, Linux AMD64 test build and both Linux
 vet configurations passed. The runner rejected each synthetic skip
-among four rollback parents and twenty named subtests. The new cases
-still need hosted root execution. Installed cgroup behavior and
-exclusive service ownership remain open.
+among four rollback parents and twenty named subtests.
+The [hosted unit job](https://github.com/Shapehost/shapebox/actions/runs/51647038088/job/159643440916)
+passed on `49d1b93b4`. Its mandatory service lock step requires all
+four parents and twenty subtests, including the five freezer file
+cases. This run predates the subsequent service recheck and isolated
+entry fixture. Installed cgroup behavior and exclusive service
+ownership remain open.
+
+## Separate restore servers on 24 December
+
+At `528896faa`, five race-enabled tests passed using the
+[restore runner](../../../scripts/ci/restore-tests.sh) with its larger
+disaster recovery case excluded. The two PostgreSQL 16.16 clusters had
+distinct system identifiers. The tests checked audit ages, actor
+removal, seeded and restored customer approval, and upgrade history
+before and after a report. No restore target database remained and
+both servers stopped.
+
+Three negative controls supplied a missing pass, a skipped subtest
+and an extra target database. Each failed and stopped both servers.
+After resolving client tools beside the selected `initdb`, the five
+tests passed again. The runner accepted a complete synthetic log and
+rejected each of 45 individual omissions. Ten of those passes belong
+to the larger disaster recovery test and its subcases.
+Actionlint passed with ShellCheck disabled. The full hosted run,
+including interrupted restore, fencing and takeover, remains pending.
 
 ## Customer approval after a fenced restore on 24 December
 
@@ -6398,6 +6427,33 @@ fit and a trailing frame hidden beyond the limit. The isolated runner's
 portable checks passed and require each case. The Linux AMD64 reviewer
 test binary compiled and integration vet passed.
 
+## Worker completion checks on 24 December
+
+At `90b2a4a3a`, the [worker reader](../../../internal/nodeteardown/joint_worker_frames_test.go)
+required the exact JSON encoding of the completion body. An absent
+field, a duplicate field, a short certificate array and a completion
+from the other phase all failed. The parent discards child diagnostics
+and reports the exchange and exit status on failure.
+
+Four portable tests passed with race detection, including all fourteen
+completion cases and six frame boundaries. The Linux AMD64 reviewer
+compiled and passed integration vet. The isolated service worker still
+needs hosted execution. This fixture grants no teardown authority.
+
+## Service recheck after helper verification on 24 December
+
+The [forward reviewer](../../../internal/serviceinstall/upgrade_process_linux.go)
+compares all managed units again after checking the helper executable.
+The runner now checks 168 distinct passes. Synthetic logs with any
+one of the five new cases skipped failed. The cases cover a stable
+observation, a pending node job and changed transition times for the
+node, helper and forwarding service.
+
+The serviceinstall suite passed on macOS. Linux AMD64 compilation
+and both vet configurations passed. Actionlint ran without ShellCheck.
+Execution of the new Linux cases and the isolated rollback entry check
+is pending. The second sample cannot establish exclusive control.
+
 ## Rollback and freezer evidence on 24 December
 
 The merged [service runner](../../../scripts/ci/service-lock-tests.sh)
@@ -6418,6 +6474,12 @@ rejected the copied session and refused fresh-session replay without
 a signer call. The complete route row stayed unchanged. No target
 database remained and both clusters stopped.
 
+The separate-cluster runner now requires an explicit pass for
+`TestCustomerRouteFencedRestore`. Six restore tests passed under
+the race detector with the larger takeover case excluded. A separate
+run passed the migration and six route and stream tests without skips.
+Both runs stopped their disposable servers.
+
 Eleven machines tests and two migration tests passed with race
 detection and shuffling. Integration vet passed for both packages.
 All 13 Python release extraction tests passed. The independent
@@ -6426,12 +6488,37 @@ state and public gateway qualification remain open.
 
 ## Combined forwarding workflow on 24 December
 
+At `deb40af70`, forwarding preparation and recovery acquire the
+configuration lock before reading the DATA path and configuration
+digest. The [entry test](../../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
+checks contention before a file exists and at both issuer challenges
+with a valid file. Each refusal must preserve the exclusive lock and
+leave the separate forwarding directory empty. The macOS service suite
+passed. The Linux AMD64 build contained the entry test and both vet
+configurations passed. Execution in the isolated container remains open.
+
 The joint job compares the pinned image in all three runners before
 pulling it. Shell syntax, workflow paths and pins matched. The rollback
 runner accepted a synthetic pass and refused a skip. The Linux AMD64
 integration binary contained `TestRollbackEntryUnavailable` and both
 vet configurations passed. Running the isolated Linux fixture still
 requires hosted evidence. Installed forwarding exclusion remains open.
+
+## Custody files and expiry at the final lookup on 24 December
+
+At `fe05371a9`, the [final lookup test](../../../internal/machines/teardown_inventory_reopen_window_test.go)
+used a simulated clock with a live caller deadline. The proof passed
+one nanosecond before export expiry. At expiry the custodian returned
+a conflict, zero proof and no signature. Replacing either the selector
+or anchor during the fifth digest read also withheld the reply after
+two scope checks and one signing call. Each file had its own directory.
+
+Four race-enabled tests passed twice. The runner rejected each of 32
+individual substitutions of a skip for a pass. Five focused tests
+passed without skips on PostgreSQL 16.16, including paired issuer
+restart, publication and installation separation. Integration vet
+passed and the server stopped. Independent installed custody remains
+open.
 
 ## Custody lookup errors after signing on 24 December
 
@@ -6459,6 +6546,13 @@ operator could issue another ticket. Both ticket redemptions and the
 browser attachment failed before operator lookup. No target database
 remained and both servers stopped.
 
+The separate-cluster runner now checks for an explicit pass for
+`TestCustomerAccessFencedRestore` alongside the route and approval
+restores. Seven race-enabled restore tests passed with the larger
+takeover case excluded. A separate run covered eleven admission tests
+and both transfer inventories. Neither run skipped a case. The servers
+stopped and the target cluster had no leftover restore databases.
+
 Sixteen admission tests and both transfer inventories passed with
 shuffling and race detection. Integration vet passed for machines and
 migrations. The fixture used store calls and simulated discovery.
@@ -6472,8 +6566,8 @@ a different binding. Each read returned an empty route before operator
 lookup. The original session still read the route and a subsequent
 revocation during signing blocked the reply.
 
-Four machines tests, both HTTP management tests and both transfer
-inventories passed with race detection on PostgreSQL 16.16. Integration
+After integrating admission checks, six machines tests, both HTTP
+management tests and both transfer inventories passed with race detection on PostgreSQL 16.16. Integration
 vet passed for machines, HTTP and the gateway. The database stopped.
 The HTTP test used a simulated relay and does not qualify public access.
 
@@ -6494,6 +6588,12 @@ AMD64 integration binaries compiled and vet passed. The combined runner
 rejected all nineteen single omissions from a synthetic result log.
 This fixture still needs hosted execution.
 
+After integration, a separate timeout on the qualified plan challenge
+also returned no authority despite a valid signature and a live caller.
+All five reviewer and worker tests and four custody tests passed with
+race detection, including all eight qualified plan response cases.
+The Linux AMD64 reviewer compiled and integration vet passed for it.
+
 The earlier [hosted job](https://github.com/Shapehost/shapebox/actions/runs/51635340807/job/159604517227)
 at `16a49df07` passed the six joint tests, both ordinary subcases, the
 SQL qualification comparison and both stop tests. It reported resumed
@@ -6508,9 +6608,10 @@ now returns matching service values and an error on the fourth read.
 It requires refusal with no backup forms after four unit reads and
 three cgroup reads. The Linux runner requires an explicit pass.
 
-The combined runner recognized 169 distinct required passes in a
-synthetic log. It rejected each of six skipped observations after file
-confirmation. The isolated entry runner rejected all four simulated
+After integration the runner recognized 174 distinct required passes
+in a synthetic log. It rejected each of six skipped observations after
+file confirmation and each of five skipped forward helper cases.
+The isolated entry runner rejected all four simulated
 skips. The macOS service suite passed. The Linux AMD64 integration
 binary included the entry test and both vet configurations passed.
 The new Linux cases still need hosted execution. Installed service

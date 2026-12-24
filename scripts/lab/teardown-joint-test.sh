@@ -33,10 +33,13 @@ cleanup() {
 }
 trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
 # Check identity pins and qualified responses before starting any child or database.
-go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
+go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
   tee "$tmp/identity"
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
+for name in fresh replayed_response v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/$name [(]" "$tmp/identity"
+done
 grep -q '^--- PASS: TestPairedInventoryRevalidation (' "$tmp/identity"
 for name in valid changed_admin changed_approval changed_audit_tip demotion final_authority_outage final_signed_error; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryRevalidation/$name [(]" "$tmp/identity"
@@ -47,6 +50,24 @@ done
 grep -q '^--- PASS: TestJointWorkerFrames (' "$tmp/identity"
 for name in short exact extra malformed excess_space hidden_frame; do
   grep -Eq "^[[:space:]]+--- PASS: TestJointWorkerFrames/$name [(]" "$tmp/identity"
+done
+grep -q '^--- PASS: TestJointWorkerCompletion (' "$tmp/identity"
+for name in initial resumed null empty unknown malformed duplicate short_certificate early late certificate operation digest action; do
+  grep -Eq "^[[:space:]]+--- PASS: TestJointWorkerCompletion/$name [(]" "$tmp/identity"
+done
+# The process test starts its own children with private inputs.
+go test -race -count=1 -v -run '^TestQualifiedCustody(Process|Reopen|Changes|FinalLookup)$' ./internal/machines |
+  tee "$tmp/custody"
+for name in Process Reopen Changes FinalLookup \
+  Reopen/{wrong_key,wrong_digest,wrong_installation,wrong_challenge,missing_current,missing_scope,missing_signer,unavailable_current,stale_selector,different_anchor} \
+  Changes/{wrong_pin,pin_changed_while_signing,pin_changed_after_second_scope,stale_scope,scope_changed_while_signing,final_scope_error,final_digest_error} \
+  Changes/{selector,anchor}_replaced_during_{scope,signing,final_digest} \
+  Changes/{signer_failed,cancelled_before_reply,cancelled_during_signing} \
+  FinalLookup/{before_expiry,at_expiry}; do
+  grep -Eq "^[[:space:]]*--- PASS: TestQualifiedCustody$name [(]" "$tmp/custody" || {
+    echo "Missing pass for TestQualifiedCustody$name" >&2
+    exit 1
+  }
 done
 mkdir "$tmp/docker"
 arch=$(engine image inspect "$image" --format '{{.Architecture}}')
