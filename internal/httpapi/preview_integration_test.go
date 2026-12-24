@@ -383,9 +383,11 @@ const (
 	customerBrowser
 	customerSQLWithdrawal
 	customerOperatorWithdrawal
+	customerListenerCancel
 )
 
 func TestCustomerPreviewStreamWithdrawal(t *testing.T) {
+	t.Run("listener cancel", func(t *testing.T) { runPreviewScenario(t, customerListenerCancel) })
 	t.Run("sql", func(t *testing.T) { runPreviewScenario(t, customerSQLWithdrawal) })
 	t.Run("operator", func(t *testing.T) { runPreviewScenario(t, customerOperatorWithdrawal) })
 }
@@ -394,7 +396,8 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 	t.Helper()
 	customer := scenario != sharedManagement
 	browser := scenario == customerBrowser
-	streaming := scenario == customerSQLWithdrawal || scenario == customerOperatorWithdrawal
+	listenerOnly := scenario == customerListenerCancel
+	streaming := listenerOnly || scenario == customerSQLWithdrawal || scenario == customerOperatorWithdrawal
 	f, machine, _, identity := terminalRunningWithIdentity(t, newEventFixture(t))
 	timeout := 15 * time.Second
 	if browser {
@@ -713,14 +716,21 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		// Check the same attachment on both sides of withdrawal. Neither a
 		// route revoke nor an expired lease can explain the interruption.
 		var activeID string
-		customerStreamWithdrawal(t, ctx, gateway, host, cookie, func() {
+		customerStreamWithdrawal(t, ctx, gateway, host, cookie, listenerOnly, func() {
 			if err := f.db.QueryRowContext(ctx, `SELECT id FROM preview_attachments WHERE preview_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()+interval '4 seconds'`, route.ID).Scan(&activeID); err != nil {
 				t.Fatal("missing live attachment", err)
 			}
-			withdraw()
+			if !listenerOnly {
+				withdraw()
+			}
 		})
 		guest.verify(t)
-		denyPage(cookie)
+		if listenerOnly {
+			// The same customer route must still pass both approval checks.
+			get(base+"/"+route.ID, 200)
+		} else {
+			denyPage(cookie)
+		}
 		var released bool
 		if err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(a.id=$2 AND a.revoked_at IS NOT NULL AND a.expires_at>clock_timestamp()
  AND r.phase='ready' AND r.expires_at>clock_timestamp() AND b.revoked_at IS NULL AND b.expires_at>clock_timestamp())

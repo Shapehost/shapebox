@@ -5,6 +5,7 @@ package machines
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"net/netip"
@@ -123,6 +124,16 @@ func CustomerHTTPWithdrawalFixture(t *testing.T, s *Store, p auth.Principal, ctx
 		}
 		if got, err := reload(); err == nil || got != nil || probes.Load() != 1 || ctx.Err() != nil {
 			t.Fatal("withdrawn customer record must fail before operator lookup", err)
+		}
+		// Check the independent operator without consulting the withdrawn SQL row.
+		var nonce [32]byte
+		rand.Read(nonce[:])
+		decision, sig, err := authority.Fetch(ctx, nonce)
+		want := customerApproval{Installation: installation, Project: project, BindingID: b.BindingID,
+			Generation: b.Generation, Assignment: a.commitment(b.BindingID), Receipt: receipt}
+		msg, encodeErr := want.message(nonce)
+		if err != nil || encodeErr != nil || decision != want || !ed25519.Verify(public, msg, sig) || ctx.Err() != nil {
+			t.Fatal("SQL withdrawal lost independent approval", err, encodeErr)
 		}
 	}
 	return binding, withdraw

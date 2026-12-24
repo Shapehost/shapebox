@@ -884,3 +884,15 @@ returns 409 without another open.
 This uses a loopback HTTP/1.1 client, a simulated node and guest, and
 the real control and data WebSockets. The four seconds bound the test.
 They do not define a production latency guarantee.
+
+## Listener cancellation during an active response on 24 December
+
+The [stream test](../../internal/httpapi/preview_customer_connection_integration_test.go)
+also cancels just the listener lifetime during a pending read. New dials
+must receive connection refusal. The client can observe truncation before
+the gateway finishes its close exchange, so the test waits for the handler
+to return before inspecting the guest disconnect, matching node close and
+release of the original attachment. A dashboard read must still succeed
+through both approval checks. In the separate SQL withdrawal case a fresh
+signed challenge confirms that the operator still approves the same
+assignment and receipt.

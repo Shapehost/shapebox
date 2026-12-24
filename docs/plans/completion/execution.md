@@ -6516,3 +6516,18 @@ selection while a second project continued to work.
 The browser used loopback, test certificate pins and a simulated guest.
 Public DNS, trusted TLS, installed operator and gateway behavior and
 withdrawal during real guest traffic still need independent evidence.
+
+## Active preview relay on 24 December
+
+At the first listener cancellation the stream ended before the test
+observed the node close. After synchronizing on handler return, all
+[three interruptions](../../design/customer-preview-domains.md#listener-cancellation-during-an-active-response-on-24-december)
+passed three consecutive runs under the race detector. Each run checked
+the unexpired attachment, live route and session after release.
+
+All fifteen selected tests passed without skips with PostgreSQL 16.16
+and the race detector. Chromium 151.0.7922.34 submitted the panel ticket
+through the dashboard and reached the loopback guest via the relay.
+A separate HTTP client exercised active interruption. The node and guest
+were simulated. Installed enrollment, public trust, real guest traffic
+and public browser isolation remain open.
