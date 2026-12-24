@@ -6472,3 +6472,18 @@ here and on the earlier branch at `4259a2927`. The twelve new root
 fixture cases still require Linux execution. These private adapters
 require independent service and freezer control. Installed interruption
 and recovery remain unverified.
+
+On the updated #1241 branch at `aeb856b00`, the [hosted joint inventory run](https://github.com/Shapehost/shapebox/actions/runs/51337911936/job/158601480546)
+again passed the six top-level tests and the ordinary single and restart
+cases. The race-enabled PostgreSQL 16.16 parent finished in 46.605 seconds
+and the server stopped. This run still predates the locked journal change.
+
+At `f339fc01f` the [isolated rollback fixture](../../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
+also calls the stopped interruption and forward freeze entry points.
+The Linux AMD64 integration binary compiled with both entry points and
+passed integration vet. The runner accepted simulated complete output
+and rejected a missing parent or a skip in any of the three subcases.
+Linux execution of those subcases is pending. The stopped control
+checks issuer calls under both locks. The fixed grant can expire before
+service observation. The forward control refuses before freezer access.
+Neither control establishes an installed service transition.
