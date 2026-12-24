@@ -196,14 +196,6 @@ or any other refusal never counts, so a network attacker cannot stop a healthy
 node this way. Transient unavailability keeps the usual loop, which logs
 `Control plane unavailable; retrying with bounded backoff`.
 
-If the agent receives a valid rotated certificate but cannot persist it,
-it logs `Cannot persist rotated identity locally, retrying with bounded backoff`.
-Check free space and state directory access. The running agent retains the
-reply and retries the local write before the next heartbeat. Restarting it
-before the rename discards that reply and may require the previous certificate
-to still be valid for rotation. Explicit certificate recovery requires repeating
-the same redemption after a failed installation.
-
 On a verified revocation the agent:
 
 1. logs `node revoked by control plane; stopping`;
@@ -1423,3 +1415,13 @@ operations. Track [heartbeat timing and generation outcomes](../generation-measu
 separately. A missing generation or expired heartbeat can still remove
 readiness. Earlier scheduling gives no extra validity to existing
 receipts and does not retry failed operations.
+
+## Local write failure during certificate rotation
+
+If the agent receives a valid rotated certificate but cannot persist it,
+it logs `Cannot persist rotated identity locally, retrying with bounded backoff`.
+Check free space and state directory access. The running agent retains the
+reply and retries the local write before the next heartbeat. Restarting it
+before the rename discards that reply and may require the previous certificate
+to still be valid for rotation. Explicit certificate recovery requires repeating
+the same redemption after a failed installation.

@@ -232,7 +232,7 @@ row: "mTLS client certificate verified against node CA and current DB identity"
 | Fact | Evidence |
 |---|---|
 | Node trust roots are operator inputs, never fetched | `internal/nodeclient/client.go:387-393` |
-| The node authenticates the CP with a **separate** server CA (`server_ca_file`), not the node CA | `internal/nodeclient/client.go:576-580` |
+| The node authenticates the CP with a **separate** server CA (`server_ca_file`), not the node CA | `internal/nodeclient/client.go:397-399` and `internal/nodeclient/client.go:592-596` |
 | `identity.json` binds the server URL and the SHA-256 of **both** CA files. A changed file stops the agent with `node state trust mismatch` | `internal/nodeclient/client.go:343-344` at `9da8dd7f`, `:374-375` at `9da8dd7f` |
 | Enrollment and rotation require the first certificate of the returned `ca_pem` to equal the first certificate of the pinned file (DER compare of the first PEM block). Startup and every delivery path re-run the same check on the installed identity | `internal/nodeclient/client.go:697-700` at `9da8dd7f`; `internal/nodeclient/rotation.go:109-111` at `9da8dd7f`; `internal/nodeclient/client.go:419` at `9da8dd7f` |
 | The issued leaf must then verify under a root pool built from **every** certificate in the pinned file | `internal/nodeclient/rotation.go:122-126` at `9da8dd7f` |
