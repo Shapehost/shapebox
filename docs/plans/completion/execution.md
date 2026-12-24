@@ -7701,3 +7701,25 @@ Go test overlay ran the built control plane with the missing and
 substituted synthetic receipts. Both invocations exited with status 1
 and the exact receipt diagnostic. This did not exercise a restored
 database or the two-cluster schedule.
+
+## Issuer record and installer refusal on 25 December
+
+At `ce04bb207` the [issuer comparison](../../../internal/machines/teardown_inventory_revalidation_integration_test.go)
+passed all five held-record cases with PostgreSQL 16.16 and the race
+detector. Neither a stale record nor a mismatched request reached a
+witness. Identical replacement at witness four stopped signing. At
+witness eight one signature existed but the caller received no result.
+The unchanged control returned a verified signature. The two-admin
+and issuer snapshot tests passed and the temporary database stopped.
+The joint Linux fixture still needs to exercise its separate issuer
+copy. Durable issuer recovery and installed custody remain open.
+
+At `bb5fcc36e` the macOS service suite passed. The Linux AMD64 build
+included the [upgrade journal refusal cases](../../../internal/serviceinstall/install_lock_linux_test.go).
+The machines integration binary compiled. Linux vet passed for both
+integration packages and the ordinary service package. Both runner
+scripts passed syntax checks. The service runner recognized 244
+distinct synthetic passes across 13 tests and 231 subtests. It
+refused each of seven simulated journal skips. Linux execution and
+installed replay verification remain open. No retained archive was
+opened or changed.
