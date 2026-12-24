@@ -6046,6 +6046,21 @@ among four rollback parents and twenty named subtests. The new cases
 still need hosted root execution. Installed cgroup behavior and
 exclusive service ownership remain open.
 
+## Separate restore servers on 24 December
+
+At `528896faa`, five race-enabled tests passed using the
+[restore runner](../../../scripts/ci/restore-tests.sh) with its larger
+disaster recovery case excluded. The two PostgreSQL 16.16 clusters had
+distinct system identifiers. The tests checked audit ages, actor
+removal, seeded and restored customer approval, and upgrade history
+before and after a report. No restore target database remained and
+both servers stopped.
+
+Three negative controls supplied a missing pass, a skipped subtest
+and an extra target database. Each failed and stopped both servers.
+Actionlint passed with ShellCheck disabled. The full hosted run,
+including interrupted restore, fencing and takeover, remains pending.
+
 ## Customer approval after a fenced restore on 24 December
 
 Five shuffled, race-enabled machines tests passed on PostgreSQL 16.16.
