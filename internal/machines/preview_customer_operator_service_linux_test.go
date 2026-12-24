@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -22,11 +24,12 @@ import (
 
 // Only public client inputs and the expected approval cross into the gateway.
 type operatorGatewayCase struct {
-	Client  CustomerPreviewOperator
-	Want    customerApproval
-	UID     uint32
-	Approve bool
-	Silent  bool
+	Client   CustomerPreviewOperator
+	Want     customerApproval
+	Previous *customerApproval
+	UID      uint32
+	Approve  bool
+	Silent   bool
 }
 
 func checkOperatorGateway(t *testing.T) {
@@ -35,7 +38,8 @@ func checkOperatorGateway(t *testing.T) {
 	if err := json.NewDecoder(os.Stdin).Decode(&c); err != nil || c.UID == 0 || uint32(os.Geteuid()) != c.UID {
 		t.Fatal("invalid gateway fixture", err)
 	}
-	nonce := [32]byte{1}
+	var nonce [32]byte
+	rand.Read(nonce[:])
 	if c.Silent {
 		// A client-side signature refusal would not prove no bytes escaped.
 		conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: c.Client.Socket, Net: "unix"})
@@ -54,7 +58,7 @@ func checkOperatorGateway(t *testing.T) {
 		}
 		var one [1]byte
 		if n, err := conn.Read(one[:]); n != 0 || err != io.EOF && !errors.Is(err, unix.ECONNRESET) {
-			t.Fatal("expected closed stream without a reply under exclusive custody", n, err)
+			t.Fatal("expected closed stream without a reply", n, err)
 		}
 		return
 	}
@@ -65,9 +69,12 @@ func checkOperatorGateway(t *testing.T) {
 		}
 		return
 	}
-	msg, encodeErr := c.Want.message(nonce)
-	if err != nil || encodeErr != nil || got != c.Want || !ed25519.Verify(c.Client.Key[:], msg, sig) {
-		t.Fatal("operator did not return the expected signed approval", err, encodeErr)
+	authority := customerAuthority{Key: c.Client.Key, MinimumInvalidThrough: c.Client.MinimumInvalidThrough, Fetch: c.Client.fetch}
+	if err != nil || got != c.Want || !authority.accepts(nonce, c.Want, got, sig) {
+		t.Fatal("operator did not return the expected signed approval", err)
+	}
+	if c.Previous != nil && authority.accepts(nonce, *c.Previous, got, sig) {
+		t.Fatal("replacement approval authorized the withdrawn assignment")
 	}
 }
 
@@ -91,7 +98,7 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 	// stream as stdin, just like a service manager with per-connection activation.
 	const operator, gateway = 61021, 61022
 	t.Setenv("TMPDIR", "/tmp")
-	for _, name := range []string{"valid", "floor", "peer", "same_uid", "assignment", "key", "custody"} {
+	for _, name := range []string{"valid", "floor", "peer", "same_uid", "assignment", "key", "custody", "withdrawal"} {
 		t.Run(name, func(t *testing.T) {
 			must := func(err error) {
 				t.Helper()
@@ -143,6 +150,7 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 			must(os.Chmod(client.Socket, 0600))
 			must(os.Chown(client.Socket, int(uid), int(uid)))
 
+			var previous *customerApproval
 			request := func(approve, silent bool) {
 				t.Helper()
 				ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
@@ -156,7 +164,7 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 					cmd.Env = []string{"GORACE=atexit_sleep_ms=0"}
 					return cmd
 				}
-				raw, err := json.Marshal(operatorGatewayCase{Client: client, Want: want, UID: uid, Approve: approve, Silent: silent})
+				raw, err := json.Marshal(operatorGatewayCase{Client: client, Want: want, Previous: previous, UID: uid, Approve: approve, Silent: silent})
 				must(err)
 				gw := command(uid, exe, "-test.run=^TestCustomerPreviewOperatorService$")
 				gw.Env = append(gw.Env, "SHAPEBOX_TEST_OPERATOR_GATEWAY=1")
@@ -192,13 +200,61 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 			lock, err := os.Open(path)
 			must(err)
 			defer lock.Close()
-			if name == "custody" {
-				must(unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+			acquire := func() { must(unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)) }
+			release := func() { must(unix.Flock(int(lock.Fd()), unix.LOCK_UN)) }
+			switch name {
+			case "custody":
+				acquire()
 				request(false, true)
-				must(unix.Flock(int(lock.Fd()), unix.LOCK_UN))
+				release()
+				request(true, false)
+			case "withdrawal":
+				if want.Generation != 4 || floor != 3 {
+					t.Fatal("expected a generation four approval above floor three")
+				}
+				oldConfig, oldRecord, oldPin := cfg, record, pin
+				request(true, false)
+
+				// The service manager retains the floor outside the files.
+				// Unlock before probing so contention cannot explain refusal.
+				acquire()
+				floor = 4
+				release()
+				request(false, true)
+
+				// Rewrite in place so the exclusive lock still covers the
+				// named review. The gateway sends only a fresh nonce.
+				acquire()
+				record.Assignment.Generation = 5
+				record.Assignment.Revision[0]++
+				record.BindingID = strings.Repeat("c", 32)
+				record.Receipt[0]++
+				cfg.Scope.Generation, cfg.Scope.Binding = 5, record.BindingID
+				cfg.InvalidThrough = floor
+				cfg.AssignmentSHA256 = writeCustomerOperatorJSON(t, cfg.AssignmentFile, record)
+				pin = writeCustomerOperatorJSON(t, path, cfg)
+				release()
+				// Keep the gateway's original floor so stale scope rejection
+				// cannot be attributed to an updated client configuration.
+				oldApproval := want
+				previous = &oldApproval
+				want.BindingID, want.Receipt = record.BindingID, record.Receipt
+				want.Assignment = record.Assignment.commitment(record.BindingID)
+				want.Generation, want.InvalidThrough = 5, floor
+				request(true, false)
+
+				acquire()
+				if writeCustomerOperatorJSON(t, cfg.AssignmentFile, oldRecord) != oldConfig.AssignmentSHA256 ||
+					writeCustomerOperatorJSON(t, path, oldConfig) != oldPin {
+					t.Fatal("restored files differ from original review")
+				}
+				pin = oldPin
+				release()
+				request(false, true)
+			default:
+				request(name == "valid", false)
 			}
-			request(name == "valid" || name == "custody", false)
-			must(unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+			acquire()
 		})
 	}
 }

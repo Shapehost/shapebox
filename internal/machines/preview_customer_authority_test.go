@@ -2,6 +2,7 @@ package machines
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"strings"
 	"testing"
 )
@@ -60,5 +61,53 @@ func TestCustomerApprovalMessage(t *testing.T) {
 				t.Fatal("invalid approval returned a message", err)
 			}
 		})
+	}
+}
+
+func TestCustomerApprovalScope(t *testing.T) {
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(key)
+	a := customerAuthority{Key: [32]byte(pub), MinimumInvalidThrough: 3}
+	nonce := [32]byte{1}
+	got := customerApproval{
+		Installation: [32]byte{2}, Assignment: [32]byte{3}, Receipt: [32]byte{4},
+		Project: strings.Repeat("a", 32), BindingID: strings.Repeat("b", 32),
+		Generation: 5, InvalidThrough: 4,
+	}
+	msg, err := got.message(nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := ed25519.Sign(key, msg)
+	want := got
+	want.InvalidThrough = 0 // Independently retained minimum comes from the authority.
+	if !a.accepts(nonce, want, got, sig) {
+		t.Fatal("refused an advanced floor with a current assignment")
+	}
+	for name, change := range map[string]func(*customerApproval){
+		"installation": func(p *customerApproval) { p.Installation[0]++ },
+		"assignment":   func(p *customerApproval) { p.Assignment[0]++ },
+		"receipt":      func(p *customerApproval) { p.Receipt[0]++ },
+		"project":      func(p *customerApproval) { p.Project = strings.Repeat("c", 32) },
+		"binding":      func(p *customerApproval) { p.BindingID = strings.Repeat("d", 32) },
+		"generation":   func(p *customerApproval) { p.Generation++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := want
+			change(&other)
+			if a.accepts(nonce, other, got, sig) {
+				t.Fatal("signed response accepted for another scope")
+			}
+		})
+	}
+	if a.accepts([32]byte{9}, want, got, sig) || a.accepts(nonce, want, got, nil) {
+		t.Fatal("accepted replay or missing signature")
+	}
+	a.MinimumInvalidThrough = 5
+	if a.accepts(nonce, want, got, sig) {
+		t.Fatal("accepted withdrawn generation")
 	}
 }

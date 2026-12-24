@@ -35,16 +35,29 @@ func (s *Store) customerProofCurrent(ctx context.Context, authority customerAuth
 	var nonce [32]byte
 	rand.Read(nonce[:])
 	decision, sig, err := authority.Fetch(ctx, nonce)
-	if err != nil || ctx.Err() != nil || decision.Installation != a.Installation || decision.Project != project ||
-		decision.BindingID != b.BindingID || decision.Generation != generation || decision.Assignment != a.commitment(b.BindingID) ||
-		decision.Receipt != receipt || decision.InvalidThrough < authority.MinimumInvalidThrough {
+	if err != nil || ctx.Err() != nil {
 		return false
 	}
-	msg, err := decision.message(nonce)
-	if err != nil || !ed25519.Verify(authority.Key[:], msg, sig) || ctx.Err() != nil {
+	want := customerApproval{Installation: a.Installation, Project: project, BindingID: b.BindingID,
+		Generation: generation, Assignment: a.commitment(b.BindingID), Receipt: receipt}
+	if !authority.accepts(nonce, want, decision, sig) || ctx.Err() != nil {
 		return false
 	}
 	return s.customerProofMatches(ctx, a, b, receipt, project, origin, generation) && ctx.Err() == nil
+}
+
+// The operator may have advanced the floor since the client started.
+// Match every other field to the locally reviewed scope and receipt.
+func (authority customerAuthority) accepts(nonce [32]byte, want, got customerApproval, sig []byte) bool {
+	if authority.Key == [32]byte{} || authority.MinimumInvalidThrough < 0 || got.InvalidThrough < authority.MinimumInvalidThrough {
+		return false
+	}
+	want.InvalidThrough = got.InvalidThrough
+	if got != want {
+		return false
+	}
+	msg, err := got.message(nonce)
+	return err == nil && ed25519.Verify(authority.Key[:], msg, sig)
 }
 
 // customerProofMatches establishes database consistency only. A backup

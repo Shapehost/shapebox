@@ -302,6 +302,18 @@ status, category, anchor, ID width, duplicate ID and group. `register_counts.py 
 with `SHAPEBOX_REGISTER_COUNTS_STRICT=1`, also fails on stale counters
 ([scripts/ci/README.md](../scripts/ci/README.md#register_countspy)).
 
+### Customer preview operator
+
+The Linux unit job runs [preview operator checks](../scripts/ci/preview-operator.sh)
+in its disposable container. It requires 35 configuration passes under
+an unprivileged UID and the service test with all eight cases. The
+fixture passes a connected Unix stream to the compiled CLI and checks
+the signature, stale floor, peer identity, changed assignment and key,
+and exclusive custody. It rejects a shared UID. The withdrawal case
+advances the independent floor, replaces the binding and restores
+the original files and pin. The old review must stay silent. The
+fixture uses synthetic files and requires no live preview domain.
+
 ### The hostruntime guard selection
 
 `GUARD_PATTERN` in the workflow selects tests whose names contain `Guard`, the
@@ -715,11 +727,3 @@ The [LNX-24](reports/g2-lnx24-2026-12-15.md) and
 to 702 findings. The [16 December comparison](reports/g2-integration-delta-2026-12-16.md)
 checks 31 changed register entries and records further regression runs.
 It leaves the owner decision open.
-
-The Linux unit job runs [preview operator checks](../scripts/ci/preview-operator.sh)
-in its disposable container. It requires 35 configuration passes under
-an unprivileged UID and the service test with all seven cases. The
-fixture passes a connected Unix stream to the compiled CLI and checks
-the signature, stale floor, peer identity, changed assignment and key,
-and exclusive custody. It rejects a shared UID. These checks use
-synthetic files and require no live preview domain.
