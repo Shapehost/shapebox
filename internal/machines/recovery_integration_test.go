@@ -194,7 +194,9 @@ func newTarget(t *testing.T, admin *sql.DB, adminURL, schema, origin string) fre
 	t.Cleanup(func() {
 		c, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
-		admin.ExecContext(c, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+		if _, err := admin.ExecContext(c, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
+			t.Error("restore target cleanup failed", err)
+		}
 	})
 	dir := recoveryDir(t)
 	keys := filepath.Join(dir, "keys")

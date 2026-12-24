@@ -449,6 +449,7 @@ func operationBrowserReplay(t *testing.T, dashboard bool) {
 		t.Fatal("isolated loopback database required")
 	}
 	var streams atomic.Int32
+	var resumedLookup atomic.Bool
 	var replacement *Handler
 	f := eventFixtureWithHandler(t, func(f *eventFixture, cfg config.Config) http.Handler {
 		next, err := New(auth.NewService(f.db), cfg)
@@ -462,6 +463,17 @@ func operationBrowserReplay(t *testing.T, dashboard bool) {
 		done := make(chan struct{})
 		path := "/v1/projects/" + f.project + "/operations/" + f.operation
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == path || r.URL.Path == path+"/events" {
+				session := r.CookiesNamed("shapebox-dev")
+				if r.Method != http.MethodGet || len(session) != 1 || session[0].Value != f.token {
+					t.Error("operation request did not retain the browser session")
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				if r.URL.Path == path && streams.Load() == 2 {
+					resumedLookup.Store(true)
+				}
+			}
 			switch r.URL.Path {
 			case "/":
 				if dashboard {
@@ -539,7 +551,7 @@ func operationBrowserReplay(t *testing.T, dashboard bool) {
 		Passed         bool
 		Stage, Version string
 	}
-	if json.Unmarshal(out, &report) != nil || err != nil || !report.Passed || streams.Load() != 2 {
+	if json.Unmarshal(out, &report) != nil || err != nil || !report.Passed || streams.Load() != 2 || !resumedLookup.Load() {
 		t.Fatal("browser replay failed", report.Stage, streams.Load(), err)
 	}
 	waitStreamSlots(t, f.handler, 0)
