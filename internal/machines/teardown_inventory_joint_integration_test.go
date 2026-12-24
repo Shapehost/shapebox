@@ -1001,6 +1001,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			t.Log("heartbeat change withheld the signed response until a fresh sequence review")
 		}
 	} else {
+		var baseline jointtest.OrdinaryBaseline
+		receive(&baseline)
 		set, _ := fixtureAssignment(scope, first)
 		set.Owners[0].HeadOperationID = head.OperationID
 		set.Owners[0].CommandSHA256 = head.SHA256()
@@ -1017,12 +1019,56 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("wrong refresh signer")
 			}
 			seen := map[[32]byte]bool{}
-			// R requests a signed refresh and W requests the witness.
-			const sequence = "RWRWRW" + "R" + "RW" + "RWR"
+			// Fix custody before receiving any plan challenges. The child
+			// supplied only the local baseline before this export was signed.
+			checkpoint, err := json.Marshal(p.Head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			retained := teardownproof.AssignmentPlan{
+				Plan: baseline.Plan, Request: baseline.Request, Graph: baseline.Graph,
+				PlanFile: installation.PlanFile, Intent: installation.Intent, Complete: installation.Complete, DataIdentity: installation.DataIdentity,
+				Signature: sha256.Sum256(signed.Signature), ResponseKey: [32]byte(refreshKey), Checkpoint: sha256.Sum256(checkpoint),
+			}
+			pin, err := p.Revalidation.PlanCommitment(retained)
+			if err != nil || pin == [32]byte{} {
+				t.Fatal("missing ordinary plan pin", err)
+			}
+			// R refreshes, W asks for the witness, P binds a refresh
+			// to the retained plan, and C checks the completed comparison.
+			const comparisons = "RWRWRWC" + "PWPWPWC"
+			const sequence = comparisons + "RWRWRW" + "R" + "RW" + "RWR"
 			for i, kind := range sequence {
+				switch kind {
+				case 'C':
+					var got [32]byte
+					receive(&got)
+					if got != pin {
+						t.Fatal("wrong ordinary commitment", i)
+					}
+					if i == len(comparisons)-1 {
+						t.Logf("ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=%t", starts[0].Restart)
+					}
+					continue
+				case 'P':
+					var request jointtest.OrdinaryChallenge
+					receive(&request)
+					if request.Nonce == [32]byte{} || seen[request.Nonce] || request.Plan != retained {
+						t.Fatal("unexpected ordinary plan challenge", i)
+					}
+					seen[request.Nonce] = true
+					reads := 0
+					custody := func(context.Context) ([32]byte, error) { reads++; return pin, nil }
+					observation, sig, err := p.revalidatePlan(ctx, request.Nonce, request.Plan, custody)
+					if err != nil || reads != 4 || observation != p.Revalidation || len(sig) != ed25519.SignatureSize {
+						t.Fatal("plan refresh failed", i, reads, err)
+					}
+					send(jointtest.RefreshResponse{Observation: observation, Signature: sig})
+					continue
+				}
 				var challenge jointtest.Challenge
 				receive(&challenge)
-				if challenge.Qualified != nil || challenge.Refresh != (kind == 'R') || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
+				if challenge.Qualified != nil || challenge.Plan != nil || challenge.Refresh != (kind == 'R') || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
 					t.Fatal("unexpected challenge", i)
 				}
 				seen[challenge.Nonce] = true
