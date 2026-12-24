@@ -48,10 +48,13 @@ require_pass TestUpgradeFreezerControl/{success,delayed_events,existing_request,
   TestUpgradeFreezerControl/{ownership_lost_while_waiting,transient_ownership_loss_while_waiting,transient_state_read_failure,request_disappears_and_returns_while_waiting} \
   TestUpgradeFreezerControl/{inventory_failed,canceled_in_inventory,DATA_lost_in_inventory,ownership_lost_in_inventory,request_lost_in_inventory,owner_read_failed} \
   TestUpgradeFreezerControl/{thaw_rejected,ambiguous_thaw,thaw_read_failed,ownership_lost_after_thaw,request_replaced_after_thaw}
-require_pass TestUpgradeFreezerBinding/forward_unchanged \
+require_pass TestUpgradeFreezerBinding/{forward_unchanged,wait_grant_expired} \
   TestUpgradeFreezerBinding/{publish,final}_{request_changed,event_changed,grant_expired} \
   TestUpgradeFreezerBinding/{publish_DATA_unlocked,final_intent_replaced} \
   TestUpgradeFreezerBinding/{freeze,thaw}_{request_changed,grant_expired,intent_replaced,journal_replaced,DATA_unlocked}
+
+require_pass TestUpgradeForwardObservations/authority_before_{inventory,probe,host}
+require_pass TestUpgradeForwardWorkspace/grant_expired_{during_check,in_revalidate}
 
 # Keep the evidence visible in the hosted log tail.
 printf '%s\n' "${verified[@]}" | LC_ALL=C sort -u | awk '

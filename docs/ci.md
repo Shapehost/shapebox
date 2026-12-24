@@ -258,7 +258,12 @@ The unit job runs the full `internal/serviceinstall` and
 It requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
 unit directory tests. It also checks all 31 freezer pin cases, 31 control
-cases and 19 binding cases. A parent test can pass with skipped subtests.
+cases and 20 binding cases. Grant expiry during the freeze wait must
+prevent inventory. Expiry during either transition must allow cleanup
+with verified ownership and block the subsequent workspace scan.
+Five additional cases require fresh authority before inventory, the helper
+probe, the host observation and repeated workspace scans. A parent test
+can pass with skipped subtests.
 The runner also requires four rollback suites and 34 individual
 passes for service state, cgroup ownership and backup comparisons.
 The forward review compares the node, helper and any forwarding unit

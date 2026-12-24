@@ -32,6 +32,9 @@ func TestUpgradeForwardObservations(t *testing.T) {
 		success     bool
 	}{
 		{"stable", complete, true},
+		{"authority before inventory", attempted + " owner thaw", false},
+		{"authority before probe", drained, false},
+		{"authority before host", complete, false},
 		{"absent node", complete, true},
 		{"active node", "", false},
 		{"node pid", "", false},
@@ -192,11 +195,36 @@ func TestUpgradeForwardObservations(t *testing.T) {
 				},
 			}
 			var phases []string
+			// Refuse only after the preceding observation has returned. An
+			// earlier authority check cannot cover time spent in that call.
+			var next string
+			refused := false
+			if strings.HasPrefix(tc.name, "authority before ") {
+				w.control = &upgradeFreezerControl{barrier: func(ctx context.Context, forward bool) error {
+					if !forward || ctx.Err() != nil {
+						t.Fatal("expected current forward authority check")
+					}
+					if tc.name == "authority before "+next {
+						refused = true
+						return ErrRecoveryRequired
+					}
+					return nil
+				}}
+			}
 			observe := func(ctx context.Context) (stoppedUpgradeUnits, error) {
 				if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
 					t.Fatal("unbounded or canceled observation")
 				}
-				phases = append(phases, strings.Join(steps, " "))
+				phase := strings.Join(steps, " ")
+				phases = append(phases, phase)
+				switch phase {
+				case attempted:
+					next = "inventory"
+				case drained:
+					next = "probe"
+				default:
+					next = ""
+				}
 				return units, nil
 			}
 			inventory := func(ctx context.Context, got string) error {
@@ -248,6 +276,7 @@ func TestUpgradeForwardObservations(t *testing.T) {
 				case "cancel probe":
 					cancel()
 				}
+				next = "host"
 				return reply, nil
 			}
 			hostCalls := 0
@@ -312,6 +341,9 @@ func TestUpgradeForwardObservations(t *testing.T) {
 				return nil
 			}
 			err = bound.runChecked(ctx, func() bool { return true })
+			if strings.HasPrefix(tc.name, "authority before ") && (!refused || hostCalls != 0 || frozen) {
+				t.Fatalf("refused=%t hostCalls=%d frozen=%t", refused, hostCalls, frozen)
+			}
 			if (tc.success || strings.HasPrefix(tc.name, "host ")) && hostCalls != 1 {
 				t.Fatal("missing fresh host observation")
 			}

@@ -126,16 +126,20 @@ func withForwardWorkspace(ctx context.Context, installed Plan, path string, w up
 				return nil
 			}
 		}
+		// Both the service check and final revalidation can outlast the grant.
 		revalidate := w.revalidate
 		// Even a named refusal must still describe the original stopped node.
 		w.drained = func(step context.Context) error {
+			if !w.forwardAllowed(step) {
+				return ErrRecoveryRequired
+			}
 			err := drain(step)
 			if upgradeReviewExpired(step) || w.check != nil && w.check(step) != nil {
 				return ErrRecoveryRequired
 			}
 			// A service observation may block while nested files change
 			// without changing the pinned workspace directory itself.
-			if err == nil && w.check != nil && drain(step) != nil {
+			if err == nil && w.check != nil && (!w.forwardAllowed(step) || drain(step) != nil) {
 				return ErrRecoveryRequired
 			}
 			return err
