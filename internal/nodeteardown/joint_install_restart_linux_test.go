@@ -62,7 +62,7 @@ func jointInstall(t *testing.T, q hostruntime.RecoveryInventoryRequest, public s
 			t.Fatal(err)
 		}
 		return f
-	case phase == "first", phase == "second":
+	case phase == "first", phase == "second", phase == "command" && !warm:
 		guardedComposedPaths(t, data)
 	default:
 		t.Fatal("unexpected joint reviewer phase")

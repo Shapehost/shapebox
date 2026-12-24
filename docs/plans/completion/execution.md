@@ -5788,6 +5788,33 @@ All six joint tests and 21 Linux executions passed. The fixture used
 loopback TLS and disposable PostgreSQL. Installed service execution
 and a continuous locked check through apply remain open.
 
+## Forward freezer control on 17 December
+
+S08 at `5ffd73ad6` passed [42 Linux executions](../../design/upgrade-interruption-review.md#forward-freezer-control-on-17-december-2026).
+The controller refuses a changed request and rechecks authorization
+after ownership observations. Exclusive control and live recovery
+remain open. No installed service was changed.
+
+## Locked client review on 17 December
+
+S04 at `8f536adac` passed [six joint tests](../../design/teardown-freshness.md#locked-client-review-on-17-december-2026).
+The initial client identity stayed pinned through signed plan checks.
+The cold fixture rejected an identical replacement during a response.
+A running client's accepted heartbeat, independent custody and installed
+apply remain unverified.
+
+## Loss of freezer ownership on 17 December
+
+S08 at `3ca93ed8e` passed [42 Linux executions](../../design/upgrade-interruption-review.md#loss-of-freezer-ownership-on-17-december-2026).
+A matching request after observed ownership loss no longer permits thaw.
+Continuous exclusion of other writers still requires installed evidence.
+
+## Cold assignment receipt on 17 December
+
+S04 at `48699d1f5` passed [six joint tests and 24 Linux inbox executions](../../design/teardown-freshness.md#command-receipt-on-17-december-2026).
+The client saved the command before SQL acknowledgement and retained
+the receipt across reopen. Execution and installed apply remain open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
@@ -5835,6 +5862,24 @@ After merging that baseline, `63cfd6b9c` passed ten selected machine
 tests with PostgreSQL 16.16 and the initial identity test with all eleven
 refusals under the race detector. No tests skipped. Hosted Linux coverage
 of this enrollment revision is still pending.
+
+The [hosted enrollment run](https://github.com/Shapehost/shapebox/actions/runs/51624416597/job/159568004468)
+at `cb27e01a0` passed the Linux bootstrap, all eleven initial identity
+refusals, all six inventory and handoff tests, both ordinary scenarios,
+stop disk sync and joint approval. Both disposable databases stopped.
+This run predates the command receipt check.
+
+On the assignment branch, both portable identity tests and eleven
+assignment and handoff tests passed under the race detector with
+PostgreSQL 16.16 available. The command inbox run failed on macOS
+because journal directories require Linux openat2. The Linux unit job
+runs the node client package. The joint runner now requires confirmation
+of the original receipt and empty delivery after reopen.
+
+Linux AMD64 compilation of the service tests and integration vet passed.
+The service runner rejected synthetic skips of all three freezer suites
+and each of their 81 cases individually. Hosted execution remains pending.
+These checks cannot establish exclusive freezer control or installed apply.
 
 The [hosted stop run](https://github.com/Shapehost/shapebox/actions/runs/51606699391/job/159508507829)
 at `211967986` passed the disk sync case `issued_before_challenge` and

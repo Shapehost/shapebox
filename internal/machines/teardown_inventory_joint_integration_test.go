@@ -184,7 +184,11 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	var want teardownproof.Terminal
 	var pairs []jointPairEvidence
 	for i, start := range starts {
-		first = jointInventoryCreate(t, ctx, s, cert, q, template.ID, fmt.Sprintf("initial-%d", i))
+		var client *jointCommandClient
+		if cold {
+			client = &jointCommandClient{certificate: enrolled.pin.Certificate, send: send, receive: receive}
+		}
+		first = jointInventoryCreate(t, ctx, s, cert, q, template.ID, fmt.Sprintf("initial-%d", i), client)
 		owner := hostruntime.RecoveryOwnerClaim{OwnerOperationID: first.OperationID, MachineID: first.MachineID, ProjectID: execProject}
 		start.Owner, start.CommandSHA256 = owner, first.SHA256()
 		send(start)
@@ -309,7 +313,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		authority.Retained = pins.Tip
 		seen := map[[32]byte]bool{}
 		sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(refreshSigner, b), nil }
-		// Two reviews with three fresh walks each, then nine plan challenges
+		// Two reviews with three fresh walks each, then at least nine plan challenges
 		// covering fleet, journal, plan file and review file changes. Revoke
 		// one administrator between the first and second walks of another review.
 		var reviewed teardownproof.PairedPlan
@@ -332,7 +336,11 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("expected one administrator transition", err)
 			}
 		}
-		for i := 0; i < 17; i++ {
+		total := 17
+		if cold {
+			total += 2
+		} // Replace and restore the service identity across signed responses.
+		for i := 0; i < total; i++ {
 			if i == 3 {
 				// Keep the record digest outside the reviewer's scratch directory.
 				// Wait for the new process to identify the original installation
@@ -386,13 +394,13 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("unexpected paired refresh", i)
 			}
 			seen[challenge.Nonce] = true
-			if i == 16 {
+			if i == total-1 {
 				setAdmin(false)
 			}
 			var observation teardownproof.PairedRevalidation
 			var sig []byte
 			var err error
-			if (challenge.Plan != nil) != (i >= 6 && i <= 14) {
+			if (challenge.Plan != nil) != (i >= 6 && i < total-2) {
 				t.Fatal("wrong paired challenge type", i)
 			}
 			if challenge.Plan != nil {
@@ -440,7 +448,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			} else {
 				observation, sig, err = refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
 			}
-			if i == 16 {
+			if i == total-1 {
 				if err == nil || observation != (teardownproof.PairedRevalidation{}) || len(sig) != 0 || ctx.Err() != nil {
 					t.Fatal("paired demotion failed to stop disclosure", err)
 				}
@@ -892,18 +900,66 @@ func jointInventoryNode(t *testing.T, ctx context.Context, s *Store, db *sql.DB,
 	return template, cert
 }
 
-func jointInventoryCreate(t *testing.T, ctx context.Context, s *Store, cert *x509.Certificate, q jointtest.Qualification, templateID, key string) Command {
+// Only the enrolled cold pair drives first delivery through the Linux
+// client. Other histories keep their direct SQL fixture.
+type jointCommandClient struct {
+	certificate   [32]byte
+	send, receive func(any)
+}
+
+func (client *jointCommandClient) expect(t *testing.T, action, operation, digest string) {
+	t.Helper()
+	var got jointtest.CommandRequest
+	client.receive(&got)
+	if got != (jointtest.CommandRequest{Action: action, Certificate: client.certificate, OperationID: operation, CommandSHA256: digest}) {
+		t.Fatal("unexpected command request or enrolled peer", action)
+	}
+}
+
+func jointInventoryCreate(t *testing.T, ctx context.Context, s *Store, cert *x509.Certificate, q jointtest.Qualification, templateID, key string, client *jointCommandClient) Command {
 	t.Helper()
 	m, replay, err := s.Create(ctx, "operator", execProject, key, templateID)
 	if err != nil || replay {
 		t.Fatal("create", err)
 	}
+	if client != nil {
+		if client.certificate != sha256.Sum256(cert.Raw) {
+			t.Fatal("command peer differs from the enrolled certificate")
+		}
+		client.expect(t, "next", "", "")
+	}
 	c, err := s.NextCommand(ctx, cert)
 	if err != nil || c == nil || c.MachineID != m.ID || c.OperationID != m.CurrentOperationID || c.NodeID != q.NodeID || c.NodeGeneration != q.Receipt.GenerationSHA256 {
 		t.Fatal("delivery", err)
 	}
-	if _, err = s.AckCommand(ctx, cert, c.OperationID, c.SHA256()); err != nil {
+	type delivery struct {
+		Command *Command `json:"command"`
+	}
+	digest := c.SHA256()
+	if client != nil {
+		client.send(delivery{Command: c})
+		client.expect(t, "ack", c.OperationID, digest)
+	}
+	receipt, err := s.AckCommand(ctx, cert, c.OperationID, digest)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if client != nil {
+		if receipt.OperationID != c.OperationID || receipt.CommandSHA256 != digest || receipt.AssignmentID != c.AssignmentID ||
+			receipt.NodeID != q.NodeID || receipt.Scope != "assignment_received" || receipt.Executed || receipt.ReceivedAt.IsZero() {
+			t.Fatal("command receipt differs from delivered assignment")
+		}
+		client.send(receipt)
+		// Check before start authorization so only the committed receipt
+		// suppresses delivery when the Linux client reopens its state.
+		client.expect(t, "reopen", "", "")
+		next, err := s.NextCommand(ctx, cert)
+		if err != nil || next != nil {
+			t.Fatal("expected empty delivery after command receipt", err)
+		}
+		client.send(delivery{Command: next})
+		client.expect(t, "done", c.OperationID, digest)
+		t.Log("enrolled client reopened with the matching receipt and no redelivery")
 	}
 	if _, err = s.AuthorizeStart(ctx, cert, c.OperationID, c.SHA256()); err != nil {
 		t.Fatal("authorize start", err)

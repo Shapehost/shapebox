@@ -5,12 +5,10 @@ package nodeteardown
 import (
 	"bytes"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"testing"
 
+	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
 )
@@ -29,59 +27,11 @@ type jointClientState struct {
 }
 
 func jointIdentityPin(raw, caPEM []byte, node, serverURL, serverCAHash string) (jointtest.ClientPin, bool) {
-	var zero jointtest.ClientPin
-	var state jointClientState
-	err := json.Unmarshal(raw, &state)
-	defer clear(state.KeyPEM)
-	if err != nil || state.NodeID != node || len(node) != 32 || state.Sequence != 0 || state.NodeCAHash != FileSHA256(caPEM) ||
-		state.ServerURL != serverURL || state.ServerCAHash != serverCAHash {
-		return zero, false
+	certificate, csr, ok := nodeclient.ReviewInitialIdentity(raw, caPEM, node, serverURL, serverCAHash)
+	if !ok {
+		return jointtest.ClientPin{}, false
 	}
-	canonical, err := json.Marshal(state)
-	defer clear(canonical)
-	if err != nil || !bytes.Equal(raw, canonical) {
-		return zero, false
-	}
-	ca, err := nodepki.ParseCA(caPEM)
-	if err != nil {
-		return zero, false
-	}
-	csr, err := nodepki.ParseCSR(state.CSRPEM)
-	if err != nil {
-		return zero, false
-	}
-	// X509KeyPair alone tolerates trailing data. Match enrollment's
-	// single issued certificate and the persisted PKCS#8 key format.
-	certBlock, rest := pem.Decode(state.CertificatePEM)
-	if certBlock == nil || certBlock.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
-		return zero, false
-	}
-	keyBlock, rest := pem.Decode(state.KeyPEM)
-	if keyBlock == nil {
-		return zero, false
-	}
-	defer clear(keyBlock.Bytes)
-	if len(bytes.TrimSpace(rest)) != 0 {
-		return zero, false
-	}
-	if _, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes); err != nil {
-		return zero, false
-	}
-	pair, err := tls.X509KeyPair(state.CertificatePEM, state.KeyPEM)
-	if err != nil || len(pair.Certificate) != 1 {
-		return zero, false
-	}
-	leaf, err := x509.ParseCertificate(pair.Certificate[0])
-	if err != nil || leaf.IsCA || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://shapebox/nodes/"+node ||
-		!bytes.Equal(leaf.RawSubjectPublicKeyInfo, csr.RawSubjectPublicKeyInfo) {
-		return zero, false
-	}
-	roots := x509.NewCertPool()
-	roots.AddCert(ca)
-	if _, err = leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		return zero, false
-	}
-	return jointtest.ClientPin{NodeID: node, Certificate: sha256.Sum256(leaf.Raw), CSR: sha256.Sum256(csr.Raw)}, true
+	return jointtest.ClientPin{NodeID: node, Certificate: certificate, CSR: csr}, true
 }
 
 func TestJointClientIdentityPin(t *testing.T) {
