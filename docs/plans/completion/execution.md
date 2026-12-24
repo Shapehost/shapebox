@@ -7886,3 +7886,17 @@ Hosted execution of the new directory replacement and incomplete
 journal cases remains pending. Installed ownership, interruption and
 recovery still require separate evidence. No host configuration or
 network settings changed.
+
+## Customer preview browser coverage on 25 December
+
+The hosted Node job now requires the [Chromium fixture](../../../scripts/ci/customer-preview-browser.sh)
+to pass fresh admission and replay. Both passed locally with Node
+22.22.3, Playwright 1.62.1 and disposable PostgreSQL 16.16, including a
+second run with CGO disabled. The server stopped after each run. The
+runner rejected three individual skips and a failing process that
+printed passing results. The Linux AMD64 test binary compiled with
+static linkage. Hosted execution remains pending.
+
+L17 remains open. The fixture used loopback TLS and simulated operator
+approval. It exercised the shipped form and cookie isolation without
+publishing DNS or exposing a service.

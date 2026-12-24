@@ -75,6 +75,17 @@ When a listed file fails, the output has one `UNLISTED FAILURE <id>` or `LISTED 
 
 The tests get a private temporary directory under `TMPDIR`. Some tools under test refuse a directory with a group- or world-writable ancestor, which `/tmp` is; start the script with `TMPDIR` set to a directory that has none (CI uses the runner's temporary directory, macOS already has one).
 
+## customer-preview-browser.sh
+
+From the repository root, pass the absolute path of the compiled
+`internal/httpapi` integration test binary. Set
+`SHAPEBOX_PLAYWRIGHT_MODULE` to the installed Playwright entry point and
+`SHAPEBOX_TEST_DATABASE_URL` to a disposable `shapebox_test` database on
+a literal loopback address. See the [fixture setup](../../docs/design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026).
+The runner enables the browser test and requires explicit passes for
+the parent and both scenarios. Keep the test database separate from
+any installed service.
+
 ## node-tests.sh
 
 Runs every tracked Node test file (`*_test.mjs`, `*.test.mjs`, `test_*.mjs`); it is the hosted job `node-tests` ([docs/ci.md](../../docs/ci.md#node-tests)). Install the browser dependencies first.
