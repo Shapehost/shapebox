@@ -25,10 +25,17 @@ type upgradeGenesisDataLock struct {
 // let an old, still locked descriptor stand in for the current directory.
 // Inspect the existing lock without taking or upgrading a missing or shared one.
 func lockedUpgradeDataStamp(data *os.File) (upgradeJournalStamp, error) {
+	return lockedUpgradeDirectoryStamp(data, false)
+}
+
+// The system unit directory may be readable by other users. DATA and
+// configuration must retain their exact private mode.
+func lockedUpgradeDirectoryStamp(data *os.File, systemUnits bool) (upgradeJournalStamp, error) {
 	defer runtime.KeepAlive(data)
 	var opened, named unix.Stat_t
 	if unix.Fstat(int(data.Fd()), &opened) != nil || unix.Lstat(data.Name(), &named) != nil ||
-		opened.Mode != unix.S_IFDIR|0700 || opened.Uid != 0 || opened.Gid != 0 ||
+		opened.Mode&unix.S_IFMT != unix.S_IFDIR || opened.Mode&0022 != 0 ||
+		(!systemUnits && opened.Mode != unix.S_IFDIR|0700) || opened.Uid != 0 || opened.Gid != 0 ||
 		opened.Dev != named.Dev || opened.Ino != named.Ino || opened.Ctim != named.Ctim {
 		return upgradeJournalStamp{}, ErrRecoveryRequired
 	}
