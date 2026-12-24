@@ -172,6 +172,9 @@ func TestM604PassingRunInstallsAppSetProvesDurableDataAndProfiles(t *testing.T) 
 	if !r.Passed || len(r.Failures) != 0 || len(r.Skipped) != 0 {
 		t.Fatalf("expected pass, failures: %v skipped: %v", r.Failures, r.Skipped)
 	}
+	if slices.Contains(r.TrackerTasks, "M0-10") {
+		t.Fatalf("two-cycle sample run claimed M0-10: %v", r.TrackerTasks)
+	}
 	if !slices.Contains(r.TrackerTasks, "M6-04") || r.Identity["app_set"] != "proposed" || !strings.HasPrefix(r.Identity["app_arm-only"], "abi_refused com.agentscloud.armonly ") || r.Identity["concurrent_viewers"] != "2" {
 		t.Fatalf("tasks %v identity %v", r.TrackerTasks, r.Identity)
 	}
@@ -318,9 +321,13 @@ func TestM604InvalidSwipeFrameTimes(t *testing.T) {
 }
 
 func TestM604StepsAbsentWithoutConfig(t *testing.T) {
-	r := run(t, nil, 2)
-	if slices.Contains(r.TrackerTasks, "M6-04") || r.Identity["app_set"] != "" {
-		t.Fatalf("tasks %v", r.TrackerTasks)
+	requireNoM604Evidence(t, run(t, nil, 2))
+}
+
+func requireNoM604Evidence(t *testing.T, r *Report) {
+	t.Helper()
+	if appSet, present := r.Identity["app_set"]; present || slices.Contains(r.TrackerTasks, "M6-04") {
+		t.Fatalf("unexpected sample evidence without M6-04 config: tasks=%v app_set=%q", r.TrackerTasks, appSet)
 	}
 	for _, a := range r.Assertions {
 		if strings.HasPrefix(a.ID, "M6-04.") {

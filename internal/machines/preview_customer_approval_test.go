@@ -14,7 +14,7 @@ func TestCustomerApprovalPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(priv)
-	for _, tc := range []string{"valid", "withdraw before", "withdraw during", "replace during", "cancel during", "expired", "stale floor", "wrong project", "wrong installation", "wrong generation", "wrong origin", "empty signature", "signer failure"} {
+	for _, tc := range []string{"valid", "withdraw before", "withdraw during", "replace during", "cancel during", "expired", "stale floor", "wrong project", "wrong installation", "wrong generation", "wrong origin", "zero nonce", "zero receipt", "empty signature", "short signature", "signer failure"} {
 		t.Run(tc, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -50,6 +50,14 @@ func TestCustomerApprovalPublication(t *testing.T) {
 				expectSign = false
 			}
 			nonce, receipt := [32]byte{5}, [32]byte{6}
+			switch tc {
+			case "zero nonce":
+				nonce = [32]byte{}
+				expectSign = false
+			case "zero receipt":
+				receipt = [32]byte{}
+				expectSign = false
+			}
 			calls := 0
 			d, sig, err := review.answerCustomerApproval(ctx, receipt, floor, nonce, func(ctx context.Context, msg []byte) ([]byte, error) {
 				calls++
@@ -62,6 +70,8 @@ func TestCustomerApprovalPublication(t *testing.T) {
 					cancel()
 				case "empty signature":
 					return nil, nil
+				case "short signature":
+					return ed25519.Sign(priv, msg)[:ed25519.SignatureSize-1], nil
 				case "signer failure":
 					return ed25519.Sign(priv, msg), ErrConflict
 				}

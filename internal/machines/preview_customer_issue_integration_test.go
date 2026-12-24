@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -80,6 +81,19 @@ func TestCustomerRouteIssue(t *testing.T) {
 		t.Fatal("shared route setup", err)
 	}
 	refuse("shared", 8080)
+
+	// Model completed discovery while the route and session are still live.
+	result, err := json.Marshal(previewResult(route.Discovery))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE preview_routes SET phase='ready', discovery_result=$2,
+ discovery_expires_at=created_at+interval '1 microsecond' WHERE id=$1`, route.ID, string(result)); err != nil {
+		t.Fatal(err)
+	}
+	if got, replay, err := issue(key, 8080); err != nil || !replay || got.ID != route.ID || got.Phase != "ready" || got.Result == nil {
+		t.Fatal("ready route replay after discovery", err)
+	}
 	if revoked, err := s.RevokePreview(ctx, p, execProject, start.MachineID, route.ID); err != nil || revoked.RevokedAt == nil {
 		t.Fatal("customer route revocation", err)
 	}

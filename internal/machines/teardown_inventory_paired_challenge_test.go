@@ -6,12 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func challengeAnchorFixture(t *testing.T) pairedIssuerAnchor {
 	t.Helper()
 	r, inventory, approvals := pairedRecordFixture([]byte("export"))
+	r.IssuedAt = time.Now().Unix()
+	r.ExpiresAt = r.IssuedAt + 300
 	_, record, err := encodePairedRecord(r, inventory, approvals)
 	if err != nil {
 		t.Fatal(err)
@@ -280,4 +283,60 @@ func TestPairedCustodyChallenge(t *testing.T) {
 			t.Fatal("wrong domain or body")
 		}
 	})
+}
+
+func TestPairedCustodyWindow(t *testing.T) {
+	for _, stage := range []string{"future", "expired", "during signing", "in transit"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := challengeAnchorFixture(t)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+				defer cancel()
+				pub, priv, err := ed25519.GenerateKey(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				key := [32]byte(pub)
+				signs := 0
+				c := pairedCustodian{Key: key, Observe: func(context.Context) (pairedIssuerAnchor, teardownReviewScope, error) {
+					return a, a.Pins.Scope, nil
+				}, Sign: func(_ context.Context, b []byte) ([]byte, error) {
+					signs++
+					if stage == "during signing" {
+						time.Sleep(5 * time.Minute)
+					}
+					return ed25519.Sign(priv, b), nil
+				}}
+				switch stage {
+				case "future":
+					a.Expected.IssuedAt++
+					a.Expected.ExpiresAt++
+				case "expired":
+					time.Sleep(5 * time.Minute)
+				case "in transit":
+					auth := pairedCustodyAuthority{Key: key, Installation: a.Pins.Scope.Installation, Challenge: a.Pins.Scope.Challenge, Fetch: func(ctx context.Context, n [32]byte) (pairedCustodyProof, []byte, error) {
+						proof, sig, err := c.reply(ctx, n)
+						if err != nil {
+							t.Fatal(err)
+						}
+						time.Sleep(5 * time.Minute)
+						return proof, sig, nil
+					}}
+					scope, err := auth.source(a)(ctx)
+					if err != ErrConflict || scope != (teardownReviewScope{}) || signs != 1 || ctx.Err() != nil {
+						t.Fatal("expired scope after transport", err, signs)
+					}
+					return
+				}
+				proof, sig, err := c.reply(ctx, [32]byte{1})
+				want := 0
+				if stage == "during signing" {
+					want = 1
+				}
+				if err != ErrConflict || proof != (pairedCustodyProof{}) || sig != nil || signs != want || ctx.Err() != nil {
+					t.Fatal("custody escaped export window", err, signs)
+				}
+			})
+		})
+	}
 }
