@@ -79,6 +79,7 @@ run_cases ./internal/machines 'CustomerApproval(Archive)?Restore|Customer(Route|
   CustomerRouteFencedRestore CustomerAccessFencedRestore UpgradeReconcileFencedBackups{,/before-report,/after-report}
 run_cases ./internal/machines ControlPlaneDisasterRecovery \
   ControlPlaneDisasterRecovery{,/fenced_restore,/takeover_keeps_node_identities} \
+  ControlPlaneDisasterRecovery/{fenced_restore,takeover_keeps_node_identities}/pruned_runtime_replay \
   ControlPlaneDisasterRecovery/{refusals_leave_the_target_untouched,interrupted_restore_requires_a_fresh_target} \
   ControlPlaneDisasterRecovery/restore_reconciles_artifact_list_with_restored_publications \
   ControlPlaneDisasterRecovery/{post-restore_mismatch_fences_and_blocks_startup,fenced_restore_after_a_key_compromise} \
