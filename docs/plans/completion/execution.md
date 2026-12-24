@@ -7057,3 +7057,34 @@ cancellation, SQL withdrawal and operator withdrawal. Integration vet
 passed for HTTP, machines and gateway. PostgreSQL 16.16 stopped.
 The node and guest were simulated. Public DNS, trusted deployment TLS
 and installed withdrawal during guest traffic remain open.
+
+## Recovery integration and cancellation consistency on 24 December
+
+At `2641c840a`, the [recovery catalog](../../../internal/machines/snapshot_recovery.go)
+withheld restore on an unexpected cancellation. A release receipt from
+another cancellation operation could neither enable deletion nor create
+a tombstone. The remote reservation remained charged. Seventeen machine
+tests and six HTTP tests passed with race detection on PostgreSQL 16.16.
+A separate two-cluster run passed sixteen tests including ten reload
+subcases across seeded and restored approval histories. No restore target
+database remained. Both clusters stopped.
+
+The command refused duplicate and empty customer inputs. The offline
+DNS comparison refused an extra ownership TXT record even with a
+matching inventory digest. Command startup, CLI diagnostics, certificate
+windows and TLS handshakes passed. Before the cancellation and flag
+changes, the merged browser fixture passed fresh and replay admission
+in Chromium 151.0.7922.34 on loopback. Separate clients exercised all
+three stream interruptions. Public exposure remains untested.
+
+The snapshot restart test failed on macOS because journal access needs
+Linux `openat2`. The Linux AMD64 test binary contains
+`TestSnapshotRestartRotatesTwoFailedCaptures`. Execution on Linux is
+still required. The offline handoff regression, five handoff tests and
+ten Android capture tests passed. The sealed M5 handoff and automated
+recovery remain suspended.
+
+The [Linux inventory job for the publisher](https://github.com/Shapehost/shapebox/actions/runs/51641034958/job/159623513503)
+at `b88c88354` passed six joint fixtures, both ordinary subcases and both
+stop tests. Both servers stopped. This separate run does not establish
+independent installed custody or authorize teardown.
