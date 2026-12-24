@@ -7634,3 +7634,20 @@ For `b9943abea` the [hosted unit job](https://github.com/Shapehost/shapebox/acti
 reported 177 distinct service passes, including 12 top-level tests
 and 165 subtests. The freezer counts were 31 pin, 31 control and
 19 binding. This evidence predates the preview operator command.
+
+## Customer preview withdrawal and replacement on 24 December
+
+At `365e03d5a` the [scope test](../../../internal/machines/preview_customer_authority_test.go)
+and approval encoding test passed under the race detector. Each of six
+individual scope changes invalidated an otherwise signed approval.
+The focused machines run passed all nine selected tests, including
+withdrawal and rechecks for ticket, attachment, discovery, route issue
+and wake. The HTTP handshake passed. These runs used the race detector
+and a disposable PostgreSQL 16.16 instance, which stopped afterwards.
+
+The Linux AMD64 machines test binary compiled and vet passed. The
+[operator runner](../../../scripts/ci/preview-operator.sh) accepted a
+synthetic pass log and refused both missing and skipped withdrawal
+results. Hosted execution must still verify that the replacement
+approval fails against the old binding and restoring the old review
+and pin cannot bypass the retained floor. Live deployment remains open.
