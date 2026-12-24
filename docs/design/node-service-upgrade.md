@@ -137,7 +137,7 @@ one same-boot transition on installed lab02 services:
 - **Generation B beside A.** B is a second signed release whose binary differs from A's only
   by a marker (`docs/runbooks/m5-lab02-installed-transition.md:143-177`). It is staged into its own
   content-addressed release directory next to A's.
-- **Same-boot handoff** (H, `docs/runbooks/m5-lab02-installed-transition.md:1730-1829`;
+- **Same-boot handoff** (H, `docs/runbooks/m5-lab02-installed-transition.md:1730-1853`;
   `docs/runbooks/checkpoint-transition-handoff.md`). The tool:
   1. closes node admission;
   2. journals a temporary `Restart=no` on the helper;
@@ -159,7 +159,7 @@ one same-boot transition on installed lab02 services:
 - **Checkpoint transition.** Policy approval for the exact pair, preparation, node
   acceptance, admission, launch, continuity, collection and cleanup (I–K,
   `docs/checkpoint-transition-api.md`, `docs/checkpoint-transition-execution.md`).
-- **Node unit restart, route 2** (#599, #603; `docs/runbooks/m5-lab02-installed-transition.md:10536-10647`).
+- **Node unit restart, route 2** (#599, #603; `docs/runbooks/m5-lab02-installed-transition.md:10560-10671`).
   It runs `reset-failed` and `start` once on a `failed/failed` node unit. It refuses unless
   the helper is `active/running` and requires the helper's `MainPID` and `InvocationID`
   unchanged at the end (`helper_kept=yes`). It has a bounded monotonic observation, an
@@ -749,7 +749,7 @@ UpgradePlan {
   the class's allowlist refuses.
 - For class (ii), `preflight.json` may change only the node-agent self pin, to the target's
   own self pin. The version 2 preflight digest is then unchanged (the handoff rule,
-  `docs/runbooks/checkpoint-transition-handoff.md:27-34`). Any other preflight change makes
+  `docs/runbooks/checkpoint-transition-handoff.md:32-39`). Any other preflight change makes
   it a profile change, with its own generation consequences, which the plan prints.
 
 ### 3.4 Apply (class ii; the other classes are subsets)
