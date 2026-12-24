@@ -907,6 +907,12 @@ results. All 60 locked backup cases passed three shuffled Linux ARM64
 runs. Unit and group observations were synthetic. A transition that
 begins after sampling still requires exclusive service control.
 
+The fourth service sample can itself block. The diagnostic now compares
+the pinned files against the first scan again after that sample. A
+replacement with identical backup bytes or an in-place change to the
+helper unit or preflight configuration must return no file results.
+The comparison still requires exclusive service control.
+
 ## Cooperating service operations on 17 December 2026
 
 At `9bfb8177d` [installation and replay](../../internal/serviceinstall/apply.go),
