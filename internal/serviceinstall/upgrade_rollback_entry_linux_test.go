@@ -4,6 +4,7 @@ package serviceinstall
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,6 +13,9 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/shapehost/shapebox/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // Only scripts/lab/rollback-entry-test.sh should opt in. All installed
@@ -204,6 +208,39 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 		})
 	}
 
+	// With the CA absent, reading inputs before locking would return
+	// ENOENT instead of contention. Keep the agent state separate from DATA.
+	trust := nodeclient.TrustStageRequest{
+		NodeCAFile: configRoot + "/node-ca.pem", StateDirectory: rootFixture(t),
+		Step: nodepki.NodeTrustStepUnstage,
+	}
+	var state unix.Stat_t
+	journalOK(t, unix.Lstat(trust.StateDirectory, &state))
+	checkTrust := func(busy bool) {
+		t.Helper()
+		_, err := nodeclient.TrustStageApply(trust, hash([]byte("unavailable trust set")))
+		if busy {
+			if !errors.Is(err, nodeclient.ErrTrustStageBusy) {
+				t.Fatalf("expected trust staging contention, got %v", err)
+			}
+			requireRollbackExclusive(t, configRoot)
+		} else {
+			var missing *os.PathError
+			if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &missing) || missing.Path != trust.NodeCAFile {
+				t.Fatalf("expected missing CA after lock release, got %v", err)
+			}
+		}
+		var current unix.Stat_t
+		journalOK(t, unix.Lstat(trust.StateDirectory, &current))
+		entries, err := os.ReadDir(trust.StateDirectory)
+		journalOK(t, err)
+		if interruptedStamp(current) != interruptedStamp(state) || len(entries) != 0 {
+			t.Fatal("trust staging changed agent state")
+		}
+		if _, err := os.Lstat(trust.NodeCAFile); !os.IsNotExist(err) {
+			t.Fatal("expected CA to remain absent", err)
+		}
+	}
 	fetch := c.w.Fetch
 	checks := 0
 	c.w.Fetch = func(ctx context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
@@ -218,6 +255,7 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 		journalOK(t, err)
 		journalOK(t, other.Close())
 		blocked(ctx)
+		checkTrust(true)
 		checks++
 		return fetch(ctx, node, install, nonce)
 	}
@@ -225,6 +263,7 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 	if checks != 2 {
 		t.Fatalf("checked unit and configuration locks at %d issuer challenges, want 2", checks)
 	}
+	checkTrust(false)
 	// The missing systemd observer must leave both directories unlocked.
 	for _, path := range []string{units, configRoot} {
 		again, err := lockData(path)

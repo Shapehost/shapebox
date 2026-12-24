@@ -943,3 +943,18 @@ Fourteen Linux ARM64 tests passed three shuffled runs. A temporary Go
 overlay that returned the error without recording lost ownership allowed
 cleanup to thaw. The new test detected the extra write. This fixture uses
 simulated state. Exclusive control of installed services remains open.
+
+## Coordinating node trust changes on 25 December
+
+[Trust staging](../../internal/nodeclient/trust_stage.go) now takes
+the same exclusive directory lock as an upgrade review when the node
+CA is in the installed configuration directory. Apply refuses contention
+before reading the installed CA, identity or rebind record. It retains
+the lock through publication and synchronization of both files.
+A repeat of an already applied step must also acquire the lock.
+Read-only planning remains available.
+
+Only operations using the same directory inode participate. The lock
+does not exclude a direct service manager command, a different CA
+directory or an independent writer. Continue to require exclusive
+operator control and a fresh installed review.

@@ -367,6 +367,11 @@ func TestSEC90Slice4NodeClosesDescriptors(t *testing.T) {
 // node-ca.pem written the same way in its directory.
 func TestSEC90TrustStageBarriers(t *testing.T) {
 	x := newSEC90Trust(t)
+	probe, err := os.Open(x.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
 	state := x.n.cfg.StateDirectory
 	record, pem := filepath.Join(state, NodeCARebindFile), x.n.cfg.NodeCAFile
 	type barrier struct {
@@ -394,13 +399,17 @@ func TestSEC90TrustStageBarriers(t *testing.T) {
 		default:
 			return nil
 		}
+		// A second descriptor must be excluded until the CA directory sync.
+		if err := unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB); !errors.Is(err, unix.EWOULDBLOCK) {
+			return fmt.Errorf("configuration lock missing at %s (flock returned %v)", b.what, err)
+		}
 		mu.Lock()
 		out = append(out, b)
 		mu.Unlock()
 		return nil
 	}
 	before := sec90Ino(t, pem)
-	_, err := TrustStageApply(x.req, x.to)
+	_, err = TrustStageApply(x.req, x.to)
 	journalSyncHook = nil
 	if err != nil {
 		t.Fatal(err)

@@ -62,6 +62,8 @@ var (
 	// ErrTrustStagePlanChanged: the SHA-256 passed to apply is not the
 	// plan's.
 	ErrTrustStagePlanChanged = trustStageRefusal("plan_changed")
+	// ErrTrustStageBusy means a cooperating operation holds the CA directory.
+	ErrTrustStageBusy = trustStageRefusal("configuration_busy")
 	// ErrTrustStageInput: the step's input is missing or invalid.
 	ErrTrustStageInput = trustStageRefusal("invalid_input")
 )
@@ -413,6 +415,19 @@ func trustStagePlanAt(req TrustStageRequest, d *trustStageDirs) (TrustStagePlan,
 	return p, nil
 }
 
+// Use the same configuration directory lock as forwarding and upgrade
+// review. The caller closes the pinned directory after both syncs or
+// after a refusal, including a re-plan that discovers a completed step.
+func lockTrustStageDirectory(dir *os.File) error {
+	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return ErrTrustStageBusy
+		}
+		return &os.PathError{Op: "flock", Path: dir.Name(), Err: err}
+	}
+	return nil
+}
+
 // TrustStageApply re-plans and, when the plan's to_sha256 equals toSHA256,
 // writes the rebind record and then node-ca.pem, each atomically. A crash
 // between the two leaves the old file, which the agent keeps using, and a
@@ -424,6 +439,9 @@ func TrustStageApply(req TrustStageRequest, toSHA256 string) (TrustStagePlan, er
 		return TrustStagePlan{}, err
 	}
 	defer d.Close()
+	if err := lockTrustStageDirectory(d.ca); err != nil {
+		return TrustStagePlan{}, err
+	}
 	p, err := trustStagePlanAt(req, d)
 	if err != nil {
 		return TrustStagePlan{}, err

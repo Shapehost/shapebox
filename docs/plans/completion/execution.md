@@ -7778,3 +7778,18 @@ Linux AMD64 integration compilation, vet and joint runner syntax
 checks passed. The PostgreSQL fixture stopped. Installed execution,
 power loss testing and independent retention of the digest remain
 open. No retained archive was accessed.
+
+## Trust staging during service review on 25 December
+
+The [directory test](../../../internal/nodeclient/trust_stage_lock_test.go)
+and journal hook guard passed under the race detector on macOS.
+Shared and exclusive holders blocked the writer. Closing the writer
+released its exclusive lock. The non-Linux journal implementation
+refuses the state descriptor check before reaching trust staging.
+
+Linux AMD64 test compilation and vet passed for nodeclient and
+integration-tagged serviceinstall. The [Linux staging test](../../../internal/nodeclient/trust_stage_lock_linux_test.go)
+requires unchanged files during contention and a successful retry.
+The [rollback fixture](../../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
+requires contention at both issuer challenges and a missing CA error
+after release. Linux execution and installed ownership remain open.

@@ -1291,6 +1291,13 @@ only that plan: first the record `node-ca-rebind.json` in the agent state
 each atomically, keeping the file's owner and mode. It never writes
 `identity.json` and never reads the node's key.
 
+During apply, trust staging locks the directory containing
+`node-ca.pem` before it reads the installed files. If you see
+`configuration_busy`, let the other operation finish and check its
+outcome. Run the read-only plan again and compare the proposed change
+before applying. A plan obtained during contention can become stale.
+Keep the installed configuration directory in place throughout review.
+
 At start the agent accepts a `node-ca.pem` whose hash differs from the one
 bound in `identity.json` only when that record names exactly the bound hash
 and the file's hash, carries the old set, and the new set is the record's
