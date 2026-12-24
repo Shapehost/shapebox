@@ -1,0 +1,145 @@
+package serviceinstall
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestRollbackUnits(t *testing.T) {
+	var installed Plan
+	installed.Config.Installer.EnableService = true
+	installed.Config.ManagedIPv4Forwarding = true
+	installed.Forwarding = &ForwardingPlan{}
+	record := func(unit, group, state, active, sub, changed string) string {
+		return "Id=" + unit + "\nLoadState=loaded\nActiveState=" + active + "\nSubState=" + sub +
+			"\nFragmentPath=/etc/systemd/system/" + unit + "\nUnitFileState=" + state +
+			"\nDropInPaths=\nMainPID=0\nJob=\nTriggeredBy=\nControlPID=0\nControlGroup=" + group +
+			"\nStateChangeTimestampMonotonic=" + changed + "\n"
+	}
+	node := record(nodeUnitName, nodeMemoryCgroup, "enabled", "inactive", "dead", "101")
+	helper := record(helperUnitName, "", "enabled", "inactive", "dead", "102")
+	network := record(networkUnitName, "/system.slice/"+networkUnitName, "static", "active", "exited", "31")
+	show := func(_ context.Context, unit string) ([]byte, error) {
+		switch unit {
+		case nodeUnitName:
+			return []byte(node), nil
+		case helperUnitName:
+			return []byte(helper), nil
+		case networkUnitName:
+			return []byte(network), nil
+		}
+		t.Fatal("unexpected service", unit)
+		return nil, ErrRecoveryRequired
+	}
+	want := rollbackUnits{bootID: hiBootA, nodeControl: nodeMemoryCgroup, forwardingControl: "/system.slice/" + networkUnitName,
+		nodeChanged: 101, helperChanged: 102, forwardingChanged: 31}
+	if got, err := readRollbackUnits(t.Context(), installed, hiBootA, show); err != nil || got != want {
+		t.Fatal("stopped services and retained forwarding", got, err)
+	}
+	t.Run("disabled without forwarding", func(t *testing.T) {
+		got, err := readRollbackUnits(t.Context(), Plan{}, hiBootA, func(_ context.Context, unit string) ([]byte, error) {
+			switch unit {
+			case nodeUnitName:
+				return []byte(record(unit, "", "disabled", "inactive", "dead", "101")), nil
+			case helperUnitName:
+				return []byte(record(unit, helperMemoryCgroup, "disabled", "inactive", "dead", "102")), nil
+			default:
+				t.Fatal("queried unmanaged service", unit)
+				return nil, ErrRecoveryRequired
+			}
+		})
+		if err != nil || got != (rollbackUnits{bootID: hiBootA, helperControl: helperMemoryCgroup, nodeChanged: 101, helperChanged: 102}) {
+			t.Fatal("disabled services", got, err)
+		}
+	})
+	for _, name := range []string{nodeUnitName, helperUnitName, networkUnitName} {
+		t.Run(name, func(t *testing.T) {
+			got, err := readRollbackUnits(t.Context(), installed, hiBootA, func(ctx context.Context, unit string) ([]byte, error) {
+				raw, err := show(ctx, unit)
+				if unit == name {
+					raw = []byte(strings.Replace(string(raw), "Monotonic=", "Monotonic=7", 1))
+				}
+				return raw, err
+			})
+			if err != nil || got == want {
+				t.Fatal("missed transition", got, err)
+			}
+		})
+	}
+	for name, bad := range map[string]string{
+		"wrong service":     strings.Replace(helper, "Id="+helperUnitName, "Id="+nodeUnitName, 1),
+		"unloaded":          strings.Replace(helper, "loaded", "not-found", 1),
+		"helper running":    record(helperUnitName, helperMemoryCgroup, "enabled", "active", "running", "102"),
+		"failed":            strings.Replace(helper, "inactive", "failed", 1),
+		"exited":            strings.Replace(helper, "dead", "exited", 1),
+		"fragment":          strings.Replace(helper, "/etc/", "/run/", 1),
+		"enabled drift":     strings.Replace(helper, "enabled", "disabled", 1),
+		"drop-in":           strings.Replace(helper, "DropInPaths=", "DropInPaths=/etc/override", 1),
+		"main":              strings.Replace(helper, "MainPID=0", "MainPID=2", 1),
+		"control":           strings.Replace(helper, "ControlPID=0", "ControlPID=3", 1),
+		"noncanonical PID":  strings.Replace(helper, "MainPID=0", "MainPID=00", 1),
+		"activation source": strings.Replace(helper, "TriggeredBy=", "TriggeredBy=test.socket", 1),
+		"queued":            strings.Replace(helper, "Job=", "Job=123", 1),
+		"missing empty":     strings.Replace(helper, "Job=\n", "", 1),
+		"replaced empty":    strings.Replace(helper, "Job=", "Other=", 1),
+		"duplicate":         helper + "Job=\n",
+		"unknown":           helper + "Other=\n",
+		"foreign group":     strings.Replace(helper, "ControlGroup=", "ControlGroup="+nodeMemoryCgroup, 1),
+		"child group":       strings.Replace(helper, "ControlGroup=", "ControlGroup="+helperMemoryCgroup+"/smoke", 1),
+		"truncated":         strings.TrimSuffix(helper, "\n"),
+		"extra newline":     helper + "\n",
+		"oversize":          strings.Repeat("x", 4097) + "\n",
+		"empty":             "",
+		"zero":              strings.Replace(helper, "102", "0", 1),
+		"negative":          strings.Replace(helper, "102", "-1", 1),
+		"noncanonical":      strings.Replace(helper, "102", "0102", 1),
+		"infinity":          strings.Replace(helper, "102", "18446744073709551615", 1),
+		"overflow":          strings.Replace(helper, "102", "18446744073709551616", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := readRollbackUnits(t.Context(), installed, hiBootA, func(ctx context.Context, unit string) ([]byte, error) {
+				if unit == helperUnitName {
+					return []byte(bad), nil
+				}
+				return show(ctx, unit)
+			})
+			if err != ErrRecoveryRequired || got != (rollbackUnits{}) {
+				t.Fatal("returned partial observation", got, err)
+			}
+		})
+	}
+	for _, name := range []string{"bad boot", "command failure", "cancelled", "stopped forwarding", "running node"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			boot := hiBootA
+			if name == "bad boot" {
+				boot = "invalid"
+			}
+			got, err := readRollbackUnits(ctx, installed, boot, func(ctx context.Context, unit string) ([]byte, error) {
+				if name == "bad boot" {
+					t.Fatal("queried service on unknown boot")
+				}
+				if name == "running node" && unit == nodeUnitName {
+					return []byte(record(unit, nodeMemoryCgroup, "enabled", "active", "running", "101")), nil
+				}
+				if unit == networkUnitName {
+					switch name {
+					case "cancelled":
+						cancel()
+					case "command failure":
+						return []byte(network), errors.New("unavailable")
+					case "stopped forwarding":
+						return []byte(record(unit, "", "static", "inactive", "dead", "31")), nil
+					}
+				}
+				return show(ctx, unit)
+			})
+			if err != ErrRecoveryRequired || got != (rollbackUnits{}) {
+				t.Fatal("expected refusal", got, err)
+			}
+		})
+	}
+}

@@ -5858,6 +5858,16 @@ An independently republished file passed its local check and failed
 against the original custodian digest. The harness and custodian
 remained live. Installed recovery and apply remain open.
 
+## Stopped services during rollback on 17 December
+
+S08 at `7cadeb3fd` passed [three Linux runs of the rollback checks](../../design/upgrade-interruption-review.md#stopped-services-during-rollback-review-on-17-december-2026).
+A changed service transition or cgroup invalidated the file comparison.
+On 24 December the serviceinstall package passed on macOS. The Linux
+AMD64 integration build included separate helper cgroup UID and GID
+refusals with mode 0755. Both Linux vet configurations passed. These
+two new cases still need execution as root on Linux.
+Exclusive ownership and installed interruption and rollback remain open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
@@ -5996,3 +6006,22 @@ both directions. The SQL qualification comparison refused overlapping
 anchors and an older selection after a newer acceptance. These fixture
 results leave independent selector custody and installed revalidation
 under the original DATA lock open.
+
+## Rollback freezer file checks on 24 December
+
+The [stopped-service reader](../../../internal/serviceinstall/upgrade_rollback_groups_linux.go)
+now rejects untrusted freeze request and event files even with the expected
+contents. Five new cases cover helper ownership, node group, writable
+slice controls and an extra link to the helper event file.
+
+At `2b4b9730b`, the [command output test](../../../internal/serviceinstall/account_test.go)
+accepted exactly 16 KiB and rejected both an additional byte and a
+single oversized copy. Before the fix, the copy accepted the extra byte
+because the embedded buffer offered its own read method. The service
+command and stopped helper probe now share the bounded writer.
+
+The macOS serviceinstall suite, Linux AMD64 test build and both Linux
+vet configurations passed. The runner rejected each synthetic skip
+among four rollback parents and twenty named subtests. The new cases
+still need hosted root execution. Installed cgroup behavior and
+exclusive service ownership remain open.
