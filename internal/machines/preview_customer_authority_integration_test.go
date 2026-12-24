@@ -7,19 +7,72 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/cprecovery"
 	"github.com/shapehost/shapebox/internal/previeworigin"
 )
 
 func TestCustomerApprovalRestore(t *testing.T) {
+	checkCustomerApprovalRestore(t, nil)
+}
+
+func TestCustomerApprovalArchiveRestore(t *testing.T) {
+	checkCustomerApprovalRestore(t, customerArchive(t, 1))
+}
+
+func customerArchive(t *testing.T, sessions int64) func(context.Context, *sql.DB) func() *sql.DB {
+	t.Helper()
+	bin, url := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN"), os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL")
+	if bin == "" || url == "" {
+		t.Skip("requires PostgreSQL tools and a separate disposable restore server")
+	}
+	return func(ctx context.Context, db *sql.DB) func() *sql.DB {
+		admin := openTarget(t, url)
+		cluster := func(conn *sql.DB) string {
+			t.Helper()
+			var id string
+			if err := conn.QueryRowContext(ctx, "SELECT system_identifier::text FROM pg_catalog.pg_control_system()").Scan(&id); err != nil {
+				t.Fatal("cannot verify PostgreSQL cluster identity", err)
+			}
+			return id
+		}
+		if cluster(db) == cluster(admin) {
+			t.Fatal("source and restore must use independent PostgreSQL clusters")
+		}
+		var schema string
+		if err := db.QueryRowContext(ctx, "SELECT current_schema()").Scan(&schema); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := recoverySourceConfig(t, recoveryDir(t), schema)
+		backup := filepath.Join(recoveryDir(t), "backup")
+		if _, err := cprecovery.Backup(ctx, cprecovery.BackupOptions{Config: cfg, Output: backup, PostgresBin: bin}); err != nil {
+			t.Fatal("preview backup", err)
+		}
+		return func() *sql.DB {
+			target := newTarget(t, admin, url, schema, "https://restored.dr.test")
+			r, err := cprecovery.Restore(ctx, cprecovery.RestoreOptions{
+				Backup: backup, TargetConfigPath: target.configPath, PostgresBin: bin,
+				Mode: cprecovery.ModeFenced, SourceExecutionKey: cprecovery.SourceExecutionKeyRetained,
+			})
+			if err != nil || !r.Completed || r.Fencing == nil || r.Fencing.RevokedSessions != sessions {
+				t.Fatal("expected fenced restore with all fixture sessions revoked", err)
+			}
+			return openTarget(t, target.dsn)
+		}
+	}
+}
+
+func checkCustomerApprovalRestore(t *testing.T, backup func(context.Context, *sql.DB) func() *sql.DB) {
+	t.Helper()
 	sourceDB, sourceCtx := machinesDatabase(t)
-	backupDB, ctx := machinesDatabase(t)
-	source, restored := NewStore(sourceDB), NewStore(backupDB)
+	source := NewStore(sourceDB)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -34,8 +87,7 @@ func TestCustomerApprovalRestore(t *testing.T) {
 	commitment := assignment.commitment(old.BindingID)
 	scope := previeworigin.CustomerScope{Installation: installation, Project: project, Binding: old.BindingID, Generation: 1, Origin: origin}
 
-	// Model a backup taken before withdrawal with identical reservations,
-	// challenge commitments and proof receipts in two migrated schemas.
+	// Keep the proof valid across withdrawal and restore.
 	var now time.Time
 	must(sourceDB.QueryRowContext(sourceCtx, "SELECT clock_timestamp()").Scan(&now))
 	issued, expires := now.Unix()-1, now.Unix()+300
@@ -63,7 +115,42 @@ func TestCustomerApprovalRestore(t *testing.T) {
 		return admin
 	}
 	sourceAdmin := seed(sourceCtx, sourceDB)
-	admin := seed(ctx, backupDB)
+	pub, key, err := ed25519.GenerateKey(nil)
+	must(err)
+	defer clear(key)
+	sign := func(_ context.Context, msg []byte) ([]byte, error) { return ed25519.Sign(key, msg), nil }
+	oldReview := fixedCustomerReview(installation, project, old, assignment)
+	var floor int64
+	var originalNonce [32]byte
+	fetched := false
+	authority := customerAuthority{Key: [32]byte(pub), Fetch: func(c context.Context, nonce [32]byte) (customerApproval, []byte, error) {
+		if nonce == [32]byte{} || nonce == originalNonce {
+			t.Fatal("expected a fresh operator challenge")
+		}
+		fetched = true
+		if floor == 0 {
+			originalNonce = nonce
+			return oldReview.answerCustomerApproval(c, receipt, floor, nonce, sign)
+		}
+		return oldReview.answerCustomerApproval(c, receipt, floor, nonce, func(context.Context, []byte) ([]byte, error) {
+			t.Fatal("withdrawn generation reached signer")
+			return nil, nil
+		})
+	}}
+	if !source.customerProofCurrent(sourceCtx, authority, assignment, old, receipt, project, origin, old.Generation) || !fetched {
+		t.Fatal("operator did not approve the current proof before backup")
+	}
+
+	var restore func() *sql.DB
+	var admin auth.Principal
+	var backupDB *sql.DB
+	ctx := sourceCtx
+	if backup == nil {
+		backupDB, ctx = machinesDatabase(t)
+		admin = seed(ctx, backupDB)
+	} else {
+		restore = backup(sourceCtx, sourceDB)
+	}
 	request := func(c context.Context, p auth.Principal) context.Context {
 		return audit.WithRequest(c, audit.Request{UserID: p.User.ID, AuthnMethod: audit.AuthnSession, AuthSessionID: p.SessionID})
 	}
@@ -71,24 +158,33 @@ func TestCustomerApprovalRestore(t *testing.T) {
 		t.Fatal("original proof unavailable before withdrawal")
 	}
 	must(source.withdrawCustomerPreview(request(sourceCtx, sourceAdmin), sourceAdmin, installation, project, old, "revoked"))
+	// Retain the withdrawal independently before restoring the old SQL state.
+	floor = old.Generation
+	if restore != nil {
+		backupDB = restore()
+		var revoked bool
+		must(backupDB.QueryRowContext(ctx, "SELECT revoked_at IS NOT NULL FROM auth_sessions WHERE id=$1", sourceAdmin.SessionID).Scan(&revoked))
+		if !revoked {
+			t.Fatal("restored administrator session remains active")
+		}
+		if err := NewStore(backupDB).withdrawCustomerPreview(request(ctx, sourceAdmin), sourceAdmin, installation, project, old, "revoked"); !errors.Is(err, ErrUnauthorized) {
+			t.Fatal("copied session must not authorize reconciliation", err)
+		}
+		admin = terminalTestPrincipal(t, backupDB, ctx, adminID)
+		admin.User.PlatformAdmin = true
+	}
+	restored := NewStore(backupDB)
 	if source.customerProofMatches(sourceCtx, assignment, old, receipt, project, origin, old.Generation) ||
 		!restored.customerProofMatches(ctx, assignment, old, receipt, project, origin, old.Generation) {
 		t.Fatal("expected the backup alone to retain the withdrawn proof")
 	}
 
-	pub, key, err := ed25519.GenerateKey(nil)
-	must(err)
-	defer clear(key)
-	floor := old.Generation
-	oldReview := fixedCustomerReview(installation, project, old, assignment)
-	fetched := false
-	authority := customerAuthority{Key: [32]byte(pub), Fetch: func(c context.Context, nonce [32]byte) (customerApproval, []byte, error) {
-		fetched = true
-		return oldReview.answerCustomerApproval(c, receipt, floor, nonce, func(context.Context, []byte) ([]byte, error) {
-			t.Fatal("withdrawn generation reached signer")
-			return nil, nil
-		})
-	}}
+	fetched = false
+	local := authority
+	local.MinimumInvalidThrough = floor
+	if restored.customerProofCurrent(ctx, local, assignment, old, receipt, project, origin, old.Generation) || fetched {
+		t.Fatal("local generation floor must refuse before operator lookup")
+	}
 	if restored.customerProofCurrent(ctx, authority, assignment, old, receipt, project, origin, old.Generation) || !fetched {
 		t.Fatal("external withdrawal floor must exclude the backup generation")
 	}
@@ -111,7 +207,6 @@ func TestCustomerApprovalRestore(t *testing.T) {
 		return restored.customerProofCurrent(c, authz, a, b, fresh, project, origin, b.Generation)
 	}
 	review := fixedCustomerReview(installation, project, b, a)
-	sign := func(_ context.Context, msg []byte) ([]byte, error) { return ed25519.Sign(key, msg), nil }
 	var recorded [32]byte
 	var signature []byte
 	var decision customerApproval
@@ -127,7 +222,7 @@ func TestCustomerApprovalRestore(t *testing.T) {
 	unknown, other, err := ed25519.GenerateKey(nil)
 	must(err)
 	defer clear(other)
-	for _, name := range []string{"signature", "nonce replay", "unknown signer", "denied", "unavailable", "installation", "project", "binding", "generation", "assignment", "receipt", "cancelled"} {
+	for _, name := range []string{"signature", "nonce replay", "unknown signer", "denied", "unavailable", "signed error", "installation", "project", "binding", "generation", "assignment", "receipt", "cancelled"} {
 		t.Run(name, func(t *testing.T) {
 			c, cancel := context.WithCancel(ctx)
 			defer cancel()
@@ -169,6 +264,9 @@ func TestCustomerApprovalRestore(t *testing.T) {
 					t.Fatal("expected a well-formed approval", err)
 				}
 				sig := ed25519.Sign(key, msg)
+				if name == "signed error" {
+					return p, sig, errors.New("approval delivery failed")
+				}
 				if name == "signature" {
 					sig[0] ^= 1
 				}
