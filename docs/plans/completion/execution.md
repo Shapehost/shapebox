@@ -6058,3 +6058,19 @@ passes in turn failed the synthetic log check.
 The macOS serviceinstall suite, Linux AMD64 integration build and both
 Linux vet configurations passed. Linux root execution of these new cases,
 exclusive service ownership and installed rollback remain open.
+
+## Customer discovery deadlines on 24 December
+
+On `371a5f521` a [deferred trigger](../../../internal/machines/preview_customer_issue_integration_test.go)
+held commit past the discovery deadline. Both insertion and replay
+returned the expired pending route. After bringing the writer check
+from `633697eb9` into this branch, both returned conflicts and empty
+results. A ready route with simulated completed discovery still replayed.
+
+On PostgreSQL 16.16 the focused race runs passed 20 machines tests,
+eight migration and writer checks, the role-separated backup and restore
+round trip and the release compatibility test. The deadline and issuance
+tests passed again with the ready control. Integration vet passed for
+machines, migrations and control-plane recovery. The stream fixture used
+a shared session. Customer traffic admission and installed L17 browser
+and gateway checks remain open.

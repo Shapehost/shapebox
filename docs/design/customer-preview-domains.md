@@ -568,6 +568,13 @@ require fresh approval, the same binding and digest, a live route, current
 runtime and matching discovery challenge. A [withdrawal during approval](../../internal/machines/preview_customer_issue_race_integration_test.go)
 prevents insertion even when the operator returns a valid signature.
 
+Before commit, the issuer compares the database clock with the earliest
+session, route and proof deadline. Pending routes must also have time
+left for discovery. If that time runs out during commit, the row can
+persist but the caller receives a conflict, an empty route and no replay
+flag. Retrying the same key cannot revive expired discovery. A ready
+route can still replay while its other approvals remain valid.
+
 The issuer creates pending metadata only. The HTTP handler still needs
 to authorize the binding before wake. Customer discovery grants, node
 results, ticket issuance and traffic admission need their own checks.
