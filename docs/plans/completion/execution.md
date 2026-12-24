@@ -6034,6 +6034,12 @@ now rejects untrusted freeze request and event files even with the expected
 contents. Five new cases cover helper ownership, node group, writable
 slice controls and an extra link to the helper event file.
 
+At `2b4b9730b`, the [command output test](../../../internal/serviceinstall/account_test.go)
+accepted exactly 16 KiB and rejected both an additional byte and a
+single oversized copy. Before the fix, the copy accepted the extra byte
+because the embedded buffer offered its own read method. The service
+command and stopped helper probe now share the bounded writer.
+
 The macOS serviceinstall suite, Linux AMD64 test build and both Linux
 vet configurations passed. The runner rejected each synthetic skip
 among four rollback parents and twenty named subtests. The new cases
