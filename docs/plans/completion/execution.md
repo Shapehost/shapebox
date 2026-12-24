@@ -5896,6 +5896,34 @@ needs the joint Linux run. The fixture checks initial enrollment only.
 Separate reviewer starts do not establish continuous DATA lock ownership
 through installed apply.
 
+The [hosted custodian run](https://github.com/Shapehost/shapebox/actions/runs/51618358084/job/159547690399)
+at `a01bf9908` passed all six inventory and handoff tests, both ordinary
+scenarios, stop disk sync and joint approval. Both PostgreSQL 16.16
+databases stopped. That run predates the new client bootstrap fixture.
+
+After merging that baseline, `63cfd6b9c` passed ten selected machine
+tests with PostgreSQL 16.16 and the initial identity test with all eleven
+refusals under the race detector. No tests skipped. Hosted Linux coverage
+of this enrollment revision is still pending.
+
+The [hosted enrollment run](https://github.com/Shapehost/shapebox/actions/runs/51624416597/job/159568004468)
+at `cb27e01a0` passed the Linux bootstrap, all eleven initial identity
+refusals, all six inventory and handoff tests, both ordinary scenarios,
+stop disk sync and joint approval. Both disposable databases stopped.
+This run predates the command receipt check.
+
+On the assignment branch, both portable identity tests and eleven
+assignment and handoff tests passed under the race detector with
+PostgreSQL 16.16 available. The command inbox run failed on macOS
+because journal directories require Linux openat2. The Linux unit job
+runs the node client package. The joint runner now requires confirmation
+of the original receipt and empty delivery after reopen.
+
+Linux AMD64 compilation of the service tests and integration vet passed.
+The service runner rejected synthetic skips of all three freezer suites
+and each of their 81 cases individually. Hosted execution remains pending.
+These checks cannot establish exclusive freezer control or installed apply.
+
 The [hosted stop run](https://github.com/Shapehost/shapebox/actions/runs/51606699391/job/159508507829)
 at `211967986` passed the disk sync case `issued_before_challenge` and
 the cross-process approval test. The six inventory and handoff tests
@@ -5937,3 +5965,19 @@ digest until revocation. The run included the selector file, matching,
 custody and paired issuer restart tests. It did not exercise the separate
 publisher process in the Linux joint test. Installed custody and the
 fresh control-plane check under the original DATA lock remain open.
+
+## Qualified identity and joint evidence on 24 December
+
+Twelve focused tests passed under the race detector with PostgreSQL
+16.16 available. The [client review](../../../internal/nodeclient/qualified_review_test.go)
+accepted completion exactly five seconds after acceptance and a smoke
+duration of exactly two minutes. Both returned the expected pins without
+changing the input. The longer intervals were refused.
+
+The [joint runner](../../../scripts/lab/teardown-joint-test.sh) selected
+the six joint fixtures and the SQL qualification comparison. Each of
+twelve synthetic omissions failed its evidence check independently.
+Both workflow files passed actionlint. Linux AMD64 compilation and
+integration vet passed. The new restart and heartbeat checks still need
+hosted execution. Historical qualification cannot establish current
+readiness or authorize installed teardown.
