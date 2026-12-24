@@ -6285,6 +6285,15 @@ state and public gateway qualification remain open.
 
 ## Combined forwarding workflow on 24 December
 
+At `deb40af70`, forwarding preparation and recovery acquire the
+configuration lock before reading the DATA path and configuration
+digest. The [entry test](../../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
+checks contention before a file exists and at both issuer challenges
+with a valid file. Each refusal must preserve the exclusive lock and
+leave the separate forwarding directory empty. The macOS service suite
+passed. The Linux AMD64 build contained the entry test and both vet
+configurations passed. Execution in the isolated container remains open.
+
 The joint job compares the pinned image in all three runners before
 pulling it. Shell syntax, workflow paths and pins matched. The rollback
 runner accepted a synthetic pass and refused a skip. The Linux AMD64
