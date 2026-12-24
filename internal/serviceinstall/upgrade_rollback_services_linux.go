@@ -101,7 +101,10 @@ func (r rollbackServices) review(ctx context.Context, w upgradeIssuerWitness, da
 		if _, _, err := files.confirm(step, first); err != nil || !sample(step, false) {
 			return ErrRecoveryRequired
 		}
-		return nil
+		// The service reads can block too. Reject file changes during
+		// that interval against the original stamps and contents.
+		_, _, err := files.confirm(step, first)
+		return err
 	}}
 	_, forms, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, observe, releases, true)
 	return forms, err
