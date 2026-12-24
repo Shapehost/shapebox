@@ -7617,3 +7617,20 @@ reviewer and joint fixture cross-compiled for AMD64 and integration vet
 passed. The two-lock file comparison, incorrect digest and identical
 file replacement cases still need hosted Linux execution. No installed
 review or teardown was performed.
+
+## Customer preview operator and request identity on 24 December
+
+At `8876793e7` all 18 dashboard preview tests passed, including a
+mismatched request key, retry and stale callback handling. The CLI
+flag test passed under the race detector. On PostgreSQL 16.16 the
+focused operator, publication, command, review, flag conflict and HTTP
+handshake tests passed under race detection, including 21 responder
+cases. The temporary server stopped. Linux AMD64 test binaries for
+the CLI and machines compiled and vet passed. The [Linux job](../../../scripts/ci/preview-operator.sh)
+still needs to run the real command with separate accounts. Installed
+custody, browser, DNS and gateway evidence remain open.
+
+For `b9943abea` the [hosted unit job](https://github.com/Shapehost/shapebox/actions/runs/51670146053/job/159720257729)
+reported 177 distinct service passes, including 12 top-level tests
+and 165 subtests. The freezer counts were 31 pin, 31 control and
+19 binding. This evidence predates the preview operator command.
