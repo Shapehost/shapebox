@@ -11,7 +11,7 @@ import (
 
 func checkEnrollmentHistory(t *testing.T, history []audit.Row, records teardownAssignmentRecords, digest string, seal func([]audit.Row) teardownAssignmentAnchor) {
 	for _, tc := range []string{
-		"original", "renewal", "same plan other ticket", "same plan other CSR", "other issuer",
+		"original", "renewal", "unrelated qualification", "conflicting receipt owner", "same plan other ticket", "same plan other CSR", "other issuer",
 		"other generation", "different receipt", "missing issue", "cancelled", "second redemption", "changed certificate",
 		"admission before qualification", "duplicate challenge", "wrong node", "wrong authentication", "other assignments",
 		"changed chain", "reordered", "ambiguous CSR", "wrong ticket duration", "final rotation", "recovery", "unrelated rotation",
@@ -45,6 +45,15 @@ func checkEnrollmentHistory(t *testing.T, history []audit.Row, records teardownA
 					event.Details = fmt.Appendf(nil, `{"recovery_id":"%s","prior_fingerprint":"%x","fingerprint":"%x","csr_sha256":"%s","issuer_sha256":"%s"}`, strings.Repeat("a", 32), p.Certificate, event.NodeCertFingerprint, strings.Repeat("b", 64), strings.Repeat("c", 64))
 				}
 				rows = append(rows, event)
+			case "unrelated qualification", "conflicting receipt owner":
+				other := accept
+				other.ActorID, other.TargetID, other.NodeCertFingerprint = "other", "other", make([]byte, 32)
+				receipt := strings.Repeat("b", 64)
+				if tc == "conflicting receipt owner" {
+					receipt = p.ReceiptSHA256
+				}
+				other.Details = fmt.Appendf(nil, `{"challenge_id":"%s","receipt_sha256":"%s","generation_sha256":"%s"}`, strings.Repeat("a", 32), receipt, p.GenerationSHA256)
+				rows = append(rows, other)
 			case "renewal":
 				other := accept
 				other.Details = fmt.Appendf(nil, `{"challenge_id":"%s","receipt_sha256":"%s","generation_sha256":"%s"}`, strings.Repeat("a", 32), strings.Repeat("b", 64), p.GenerationSHA256)
@@ -101,7 +110,7 @@ func checkEnrollmentHistory(t *testing.T, history []audit.Row, records teardownA
 			if tc == "changed chain" {
 				rows[0].RequestID = "unexpected"
 			}
-			if got := p.matchesAssignments(head, rows, records); got != (tc == "original" || tc == "renewal" || tc == "unrelated rotation") {
+			if got := p.matchesAssignments(head, rows, records); got != (tc == "original" || tc == "unrelated qualification" || tc == "renewal" || tc == "unrelated rotation") {
 				t.Fatalf("matched = %v", got)
 			}
 		})
