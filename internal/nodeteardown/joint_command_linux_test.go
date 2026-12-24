@@ -116,6 +116,8 @@ func TestJointCommand(t *testing.T) {
 	var result any = done
 	if first {
 		result = "issued"
+	} else {
+		t.Log("resumed client bound the original qualification provenance")
 	}
 	_, err = fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, result))
 	must(err)

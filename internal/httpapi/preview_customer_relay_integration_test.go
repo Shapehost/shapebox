@@ -32,7 +32,7 @@ type customerGuest struct {
 	served            atomic.Bool
 }
 
-func newCustomerGuest(t *testing.T, ctx context.Context, client *http.Client, nodeURL, nodeHost, host string, streaming bool) *customerGuest {
+func newCustomerGuest(t *testing.T, ctx context.Context, client *http.Client, nodeURL, nodeHost string, routeHost func() string, streaming bool) *customerGuest {
 	t.Helper()
 	g := &customerGuest{client: client, ctx: ctx, nodeURL: nodeURL, nodeHost: nodeHost, joined: make(chan struct{})}
 	path := "/"
@@ -41,7 +41,7 @@ func newCustomerGuest(t *testing.T, ctx context.Context, client *http.Client, no
 		g.disconnected = make(chan struct{})
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if g.requests.Add(1) != 1 || r.Method != http.MethodGet || r.RequestURI != path || r.Host != host+":8443" ||
+		if g.requests.Add(1) != 1 || r.Method != http.MethodGet || r.RequestURI != path || r.Host != routeHost()+":8443" ||
 			r.Header.Get("X-Forwarded-Proto") != "https" || len(r.Header.Values("Cookie")) != 0 ||
 			len(r.Header.Values("Authorization")) != 0 || len(r.Header.Values("Referer")) != 0 {
 			w.WriteHeader(http.StatusForbidden)

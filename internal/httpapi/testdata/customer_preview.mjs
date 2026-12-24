@@ -13,18 +13,18 @@ try {
     assert.match(address,/^127\.0\.0\.1:[1-9]\d{0,4}$/);
     assert.ok(Number(address.split(':')[1])<=65535);
   }
-  assert.match(host,/^[a-f0-9]{32}\.apps\.example\.org$/);
+  if(host)assert.match(host,/^[a-f0-9]{32}\.apps\.example\.org$/);
   assert.ok(Array.isArray(pins) && pins.length===2 && pins[0]!==pins[1]);
   for (const pin of pins) {
     assert.match(pin,/^[A-Za-z0-9+/]{43}=$/);
     assert.equal(Buffer.from(pin,'base64').toString('base64'),pin);
   }
-  const dashboard='https://console.example.com', preview='https://'+host+':8443';
-  const bootstrap=preview+'/_agents/bootstrap';
+  const dashboard='https://console.example.com';
+  let preview;
   const {chromium}=await loadBrowser(process.env.SHAPEBOX_PLAYWRIGHT_MODULE);
   browser=await chromium.launch({headless:true,args:[
     '--no-proxy-server',
-    '--host-resolver-rules=MAP console.example.com '+dashboardAddr+', MAP '+host+' '+gatewayAddr+', MAP * ~NOTFOUND',
+    '--host-resolver-rules=MAP console.example.com '+dashboardAddr+', MAP '+(host||'*.apps.example.org')+' '+gatewayAddr+', MAP * ~NOTFOUND',
     '--ignore-certificate-errors-spki-list='+pins.join(','),
   ]});
   const context=await browser.newContext({serviceWorkers:'block'});
@@ -48,12 +48,26 @@ try {
   await row.getByRole('button',{name:'Web preview',exact:true}).click();
   stage='prepare';
   await page.locator('#preview-port').fill('8080');
-  // Replay the fixture's existing route using the panel opened by the dashboard.
-  const panel=await page.evaluateHandle(()=>{
-    previewPanel.pending={key:'first',port:8080};
+  // Leave the shipped panel untouched for fresh admission.
+  const panel=await page.evaluateHandle(replay=>{
+    if(replay)previewPanel.pending={key:'first',port:8080};
     return previewPanel;
-  });
-  await page.locator('#preview-prepare').click();
+  },Boolean(host));
+  const endpoint=dashboard+'/v1/projects/'+project+'/machines/'+machine+'/previews';
+  const [created]=await Promise.all([
+    page.waitForResponse(r=>r.url()===endpoint && r.request().method()==='POST'),
+    page.locator('#preview-prepare').click(),
+  ]);
+  assert.equal(created.status(),202);
+  const admitted=await created.json();
+  assert.equal(admitted.replayed,Boolean(host));
+  const selected=admitted.preview.expected_host;
+  assert.match(selected,/^[a-f0-9]{32}\.apps\.example\.org$/);
+  if(host)assert.equal(selected,host);
+  else assert.match(created.request().postDataJSON().key,/^[a-f0-9]{32}$/);
+  preview='https://'+selected+':8443';
+  assert.equal(admitted.origin,preview);
+  const bootstrap=preview+'/_agents/bootstrap';
   await page.waitForFunction(()=>!el('preview-open').disabled);
   assert.equal(await page.locator('#preview-open-form').getAttribute('action'),bootstrap);
   const ticket=await panel.evaluate(ui=>ui.ticket===el('preview-ticket').value ? ui.ticket : null);
@@ -86,7 +100,7 @@ try {
   const [session]=await context.cookies(preview);
   assert.equal(session.name,'__Host-shapebox-preview');
   assert.ok(session.secure && session.httpOnly && session.sameSite==='Strict');
-  assert.equal(session.domain,host);
+  assert.equal(session.domain,selected);
   assert.equal(session.path,'/');
   assert.ok(session.value && session.value!==token && session.value!==fields.get('token'));
   assert.deepEqual((await context.cookies(preview)).map(c=>c.name),[session.name]);

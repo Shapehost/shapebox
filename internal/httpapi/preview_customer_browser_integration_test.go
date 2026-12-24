@@ -34,10 +34,11 @@ func TestCustomerPreviewBrowser(t *testing.T) {
 	if err != nil || !oidcBrowserDatabaseAllowed(cfg) {
 		t.Fatal("isolated loopback database required")
 	}
-	runPreviewScenario(t, customerBrowser)
+	t.Run("fresh", func(t *testing.T) { runPreviewScenario(t, customerFreshBrowser) })
+	t.Run("replay", func(t *testing.T) { runPreviewScenario(t, customerBrowser) })
 }
 
-func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *previewgateway.Gateway, token, project, machine, host string) *http.Cookie {
+func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *previewgateway.Gateway, token, project, machine, replayHost string, routeHost func() string) *http.Cookie {
 	t.Helper()
 	material, leaf, dashboardKey := customerBrowserCertificates(t)
 	defer clear(material.KeyPEM)
@@ -79,7 +80,8 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 			unsafeRequest.Store(true)
 			w.WriteHeader(http.StatusForbidden)
 		}
-		if r.TLS == nil || r.TLS.ServerName != host || r.Host != host+":8443" || r.Header.Get("Authorization") != "" {
+		host := routeHost()
+		if host == "" || r.TLS == nil || r.TLS.ServerName != host || r.Host != host+":8443" || r.Header.Get("Authorization") != "" {
 			reject()
 			return
 		}
@@ -140,7 +142,7 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 	input, err := json.Marshal(map[string]any{
 		"dashboardAddr": dashboard.Listener.Addr().String(), "gatewayAddr": preview.Listener.Addr().String(),
 		"pins":  []string{pin(material.Dashboard[0]), pin(leaf)},
-		"token": token, "project": project, "machine": machine, "host": host,
+		"token": token, "project": project, "machine": machine, "host": replayHost,
 	})
 	if err != nil {
 		t.Fatal("browser input encoding failed")
