@@ -6124,3 +6124,16 @@ the one MiB limit. Six race-enabled cases passed, including an exact
 fit and a trailing frame hidden beyond the limit. The isolated runner's
 portable checks passed and require each case. The Linux AMD64 reviewer
 test binary compiled and integration vet passed.
+
+## Worker completion checks on 24 December
+
+At `90b2a4a3a`, the [worker reader](../../../internal/nodeteardown/joint_worker_frames_test.go)
+required the exact JSON encoding of the completion body. An absent
+field, a duplicate field, a short certificate array and a completion
+from the other phase all failed. The parent discards child diagnostics
+and reports the exchange and exit status on failure.
+
+Four portable tests passed with race detection, including all fourteen
+completion cases and six frame boundaries. The Linux AMD64 reviewer
+compiled and passed integration vet. The isolated service worker still
+needs hosted execution. This fixture grants no teardown authority.

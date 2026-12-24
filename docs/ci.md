@@ -374,6 +374,12 @@ requires the node client to retain its qualified identity across restart.
 It runs separately from the five required checks. A skipped job provides
 no evidence.
 
+Before starting the isolated worker, the joint runner checks all six
+frame boundaries and fourteen completion cases. An initial completion
+must encode the entire zero-valued request. A resumed completion must
+identify the pinned certificate, operation and command digest. The SQL
+parent compares the operation and digest against its expected values.
+
 The [fixture runner](../scripts/lab/teardown-joint-test.sh) needs a
 non-root user for `initdb` and a local Docker socket. This job runs on
 GitHub-hosted Ubuntu 24.04 directly. It verifies the Go 1.27.3 archive,
