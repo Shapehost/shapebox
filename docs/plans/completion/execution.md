@@ -5976,6 +5976,15 @@ attachment revocation, project ownership, Android access and host
 retention. The hostname guards and integration vet passed. No public
 handler, DNS record or installed gateway changed. L17 remains open.
 
+## Forwarding exclusion on 17 December
+
+At `6d4884f7d` the [stopped rollback diagnostic](../../design/upgrade-interruption-review.md#excluding-forwarding-recovery-during-rollback-review)
+and both forwarding entry points excluded each other in an isolated
+Linux fixture. Thirteen Linux ARM64 tests passed three shuffled runs
+without skips. Normal and integration vet passed. The fixture lacked
+systemd and verified refusal. S08 still needs exclusive control of
+service transitions and an installed interruption and rollback.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6102,6 +6111,16 @@ tests passed again with the ready control. Integration vet passed for
 machines, migrations and control-plane recovery. The stream fixture used
 a shared session. Customer traffic admission and installed L17 browser
 and gateway checks remain open.
+
+## Forwarding exclusion in CI on 24 December
+
+The [joint workflow](../../../.github/workflows/teardown-joint.yml) now
+selects service installation changes and invokes the isolated rollback
+runner. The macOS serviceinstall suite, workflow lint, script syntax
+and image pin checks passed. The Linux AMD64 integration build included
+`TestRollbackEntryUnavailable` and both Linux vet configurations passed.
+Execution of this revision on hosted Linux remains pending. Refusal
+without systemd cannot establish installed service ownership or rollback.
 
 ## Qualified identity and joint evidence on 24 December
 
@@ -6288,3 +6307,31 @@ detection and shuffling. Integration vet passed for both packages.
 All 13 Python release extraction tests passed. The independent
 generation floor was in memory. Installed recovery, durable operator
 state and public gateway qualification remain open.
+
+## Combined forwarding workflow on 24 December
+
+At `deb40af70`, forwarding preparation and recovery acquire the
+configuration lock before reading the DATA path and configuration
+digest. The [entry test](../../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
+checks contention before a file exists and at both issuer challenges
+with a valid file. Each refusal must preserve the exclusive lock and
+leave the separate forwarding directory empty. The macOS service suite
+passed. The Linux AMD64 build contained the entry test and both vet
+configurations passed. Execution in the isolated container remains open.
+
+On 25 December both PostgreSQL other runs at `c7623e553` failed the
+freezer timeout assertion. A disposable simulation delayed cancellation
+notification until after cleanup and reproduced the failure. The
+[fixture](../../../internal/serviceinstall/upgrade_freezer_control_linux_test.go)
+now recognizes expiry at the deadline and requires independent ownership
+verification before the thaw write. The same simulation passed after
+the change. Ten race-enabled repetitions of the extracted freezer
+control cases passed, as did Linux AMD64 integration compilation and vet
+for serviceinstall. Hosted confirmation remains pending.
+
+The joint job compares the pinned image in all three runners before
+pulling it. Shell syntax, workflow paths and pins matched. The rollback
+runner accepted a synthetic pass and refused a skip. The Linux AMD64
+integration binary contained `TestRollbackEntryUnavailable` and both
+vet configurations passed. Running the isolated Linux fixture still
+requires hosted evidence. Installed forwarding exclusion remains open.

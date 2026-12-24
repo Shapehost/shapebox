@@ -76,7 +76,9 @@ func TestUpgradeFreezerControl(t *testing.T) {
 				if !owned {
 					return fault
 				}
-				if ctx.Err() != nil && step.Err() == nil {
+				// The deadline can pass before the context timer signals Done.
+				// Recognize expiry exactly when the freezer stops waiting.
+				if upgradeReviewExpired(ctx) && !upgradeReviewExpired(step) {
 					deadline, ok := step.Deadline()
 					if !ok || !deadline.After(time.Now()) || time.Until(deadline) > 30*time.Second {
 						t.Fatal("cleanup needs an independent bounded deadline")
@@ -169,6 +171,12 @@ func TestUpgradeFreezerControl(t *testing.T) {
 					if writes != "1" || !request {
 						t.Fatal("unexpected thaw")
 					}
+					switch tc.name {
+					case "freeze timed out", "cancel in write", "cancel while waiting", "canceled in inventory":
+						if !cleanupVerified {
+							t.Fatal("cleanup did not verify ownership independently before thaw")
+						}
+					}
 					writes += "0"
 					if tc.name == "thaw rejected" {
 						return fault
@@ -231,9 +239,6 @@ func TestUpgradeFreezerControl(t *testing.T) {
 			}
 			if deadline, _ := ctx.Deadline(); tc.name == "freeze timed out" && time.Now().Before(deadline) {
 				t.Fatal("did not wait through the freeze deadline")
-			}
-			if ctx.Err() != nil && writes == "10" && !cleanupVerified {
-				t.Fatal("cleanup did not verify ownership independently")
 			}
 			if success && w.freeze(ctx) == nil {
 				t.Fatal("reused a completed attempt")

@@ -385,16 +385,19 @@ skipped test is not evidence.
 
 The [joint workflow](../.github/workflows/teardown-joint.yml) runs on
 same-repository pull requests to `main` that change the workflow, its
-runners or the listed teardown, service installation, enrollment, qualification and stop
-verification paths. It also supports manual dispatch. The Linux job
-requires the node client to retain its qualified identity across restart.
+runners or the listed teardown, service installation, enrollment,
+qualification and stop verification paths. It also supports manual
+dispatch. The Linux job requires the node client to retain its qualified
+identity across restart.
 It runs separately from the five required checks. A skipped job provides
 no evidence.
 
-The [rollback runner](../scripts/lab/rollback-entry-test.sh) requires
-`TestRollbackEntryUnavailable` to pass in a separate container. It
-checks that the reviewer refuses without systemd and preserves the
-journal, service files and releases.
+The [rollback runner](../scripts/lab/rollback-entry-test.sh) covers changes
+to `internal/serviceinstall`. It requires an explicit pass for
+`TestRollbackEntryUnavailable` in a separate container. The test checks
+forwarding lock contention at both issuer challenges, refusal without
+systemd and lock release. It also checks that a blocked forwarding
+transaction leaves its separate data directory empty. It cannot verify installed recovery.
 
 Before starting the isolated worker, the joint runner checks all six
 frame boundaries and fourteen completion cases. An initial completion
