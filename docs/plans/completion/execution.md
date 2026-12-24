@@ -6705,3 +6705,19 @@ skips. The macOS service suite passed. The Linux AMD64 integration
 binary included the entry test and both vet configurations passed.
 The new Linux cases still need hosted execution. Installed service
 ownership and recovery remain open.
+
+## Final rollback file comparison on 25 December
+
+The [rollback reviewer](../../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+now repeats file confirmation after the fourth service sample. The
+[fixture](../../../internal/serviceinstall/upgrade_backup_forms_linux_test.go)
+includes a preflight rewrite during the fourth cgroup read alongside
+a backup replacement and helper unit rewrite. Each requires a refusal
+after four unit and four cgroup reads.
+
+The merged service runner recognized 186 distinct required passes in
+synthetic output, including 46 rollback subtests. It rejected each of
+the nine skipped cases after file confirmation. The macOS service suite
+passed. The Linux AMD64 integration binary contained the backup forms
+and isolated entry tests. Both Linux vet configurations passed. Hosted
+Linux execution and installed rollback qualification remain open.

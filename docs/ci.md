@@ -259,9 +259,11 @@ It requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
 unit directory tests. It also checks all 31 freezer pin cases, 31 control
 cases and 19 binding cases. A parent test can pass with skipped subtests.
-The runner also requires four rollback suites and 43 individual
+The runner also requires four rollback suites and 46 individual
 passes for service state, cgroup ownership and backup comparisons.
-The forward review compares the node, helper and any forwarding unit
+Replacing a backup with identical content or rewriting a live unit
+or preflight file during the last cgroup read must withhold all file
+results. The forward review compares the node, helper and any forwarding unit
 again after hashing the helper executable. A pending job or changed
 transition timestamp invalidates the observation.
 Both forwarding configurations must pass. A changed cgroup ID or a failed
