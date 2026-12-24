@@ -742,3 +742,19 @@ original host.
 The test supplies DNS evidence, operator signatures and TLS metadata.
 It does not establish public DNS, certificate trust, a browser form
 submission or a live guest connection.
+
+### Cancellation and cleanup
+
+[Bootstrap](../../internal/previewgateway/bootstrap_cancel_test.go)
+checks request and gateway cancellation before calling the store.
+Gateway shutdown cancels outstanding redemption work. A late store
+reply or cancellation while updating the limiter must leave no cookie
+in the response. The gateway drops the new session hint if the final
+check fails. Redemption may already have committed, so the caller
+must obtain a new ticket if the first one was consumed.
+
+After withdrawal the [attachment test](../../internal/machines/preview_customer_attachment_integration_test.go)
+checks that another project or binding cannot release the first or discard the second
+attachment. With approval lookup unavailable, the original binding can
+discard an unsent open and release the other attachment. The released
+row remains for accounting.

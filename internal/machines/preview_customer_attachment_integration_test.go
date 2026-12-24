@@ -101,6 +101,13 @@ func TestCustomerAttachment(t *testing.T) {
 	if got, err := authorize(changed); err == nil || got != (executiongrant.Grant{}) {
 		t.Fatal("signed changed target")
 	}
+	// A second attachment never leaves the gateway. Only this one can
+	// be discarded. The first attachment still needs a retained row.
+	customer := CustomerPreview{store: s, authority: authority, proof: proof}
+	unsent, err := customer.AttachPreviewAdmitted(ctx, token, host, admit)
+	if err != nil || admitted != 2 || unsent.Identity.AttachmentID == id {
+		t.Fatal("second attachment", admitted, err)
+	}
 	withdraw()
 	for _, renewLease := range []bool{false, true} {
 		if got, err := check(renewLease); err == nil || got != (PreviewAttachment{}) {
@@ -110,7 +117,28 @@ func TestCustomerAttachment(t *testing.T) {
 	if got, err := authorize(renew.Request()); err == nil || got != (executiongrant.Grant{}) {
 		t.Fatal("signed withdrawn renewal")
 	}
-	if err := s.ReleasePreviewAttachment(ctx, token, host, id); err != nil {
+	customer.authority.Fetch = nil
+	for _, field := range []string{"project", "binding"} {
+		other := customer
+		if field == "project" {
+			other.proof.assignment.Project = "another-project"
+		} else {
+			other.proof.reservation.BindingID = "00000000000000000000000000000001"
+		}
+		if err := other.ReleasePreviewAttachment(ctx, token, host, id); !errors.Is(err, ErrUnauthorized) {
+			t.Fatal("release with different", field, err)
+		}
+		if err := other.DiscardPreviewAttachment(ctx, token, host, unsent.Identity.AttachmentID); !errors.Is(err, ErrUnauthorized) {
+			t.Fatal("discard with different", field, err)
+		}
+	}
+	if retained, live := sec60Rows(t, db, ctx, route.ID); retained != 2 || live != 2 {
+		t.Fatal("foreign cleanup changed rows", retained, live)
+	}
+	if err := customer.DiscardPreviewAttachment(ctx, token, host, unsent.Identity.AttachmentID); err != nil {
+		t.Fatal("discard after withdrawal", err)
+	}
+	if err := customer.ReleasePreviewAttachment(ctx, token, host, id); err != nil {
 		t.Fatal("release after withdrawal", err)
 	}
 	if retained, live := sec60Rows(t, db, ctx, route.ID); retained != 1 || live != 0 {

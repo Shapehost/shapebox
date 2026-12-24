@@ -128,3 +128,67 @@ func TestCustomerManagementRecheck(t *testing.T) {
 		t.Fatal("expected empty result after revocation during approval", calls, err)
 	}
 }
+
+func TestCustomerRouteSessionRevokedDuringApproval(t *testing.T) {
+	s, db, ctx, _, start, _ := execStoreFixture(t)
+	authority, a, b, receipt, _ := verifiedStreamBinding(t, s, db, ctx)
+	db.SetMaxOpenConns(1)
+	for _, operation := range []string{"issue", "replay", "read"} {
+		t.Run(operation, func(t *testing.T) {
+			p := terminalTestPrincipal(t, db, ctx, "operator")
+			key := "session-" + operation
+			issue := func(operator customerAuthority) (PreviewRoute, bool, error) {
+				return s.createCustomerPreview(ctx, p, execProject, start.MachineID, key, 8080, operator, a, b, receipt)
+			}
+			var id string
+			if operation != "issue" {
+				route, replay, err := issue(authority)
+				if err != nil || replay {
+					t.Fatal("create customer route", err)
+				}
+				id = route.ID
+			}
+			snapshot := func() string {
+				t.Helper()
+				var rows string
+				if err := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(r ORDER BY r.id), '[]')::text
+ FROM preview_routes r WHERE project_id=$1`, execProject).Scan(&rows); err != nil {
+					t.Fatal(err)
+				}
+				return rows
+			}
+			before := snapshot()
+			attempt := authority
+			calls := 0
+			attempt.Fetch = func(check context.Context, nonce [32]byte) (customerApproval, []byte, error) {
+				calls++
+				decision, sig, err := authority.Fetch(check, nonce)
+				if err != nil || len(sig) == 0 {
+					t.Fatal("operator approval", err)
+				}
+				// Leave the proof and route intact. Only the caller loses access.
+				var revoked string
+				if err := db.QueryRowContext(check, `UPDATE auth_sessions SET revoked_at=clock_timestamp()
+ WHERE id=$1 AND revoked_at IS NULL RETURNING id`, p.SessionID).Scan(&revoked); err != nil {
+					t.Fatal("revoke caller during approval", err)
+				}
+				return decision, sig, nil
+			}
+			var got PreviewRoute
+			var replay bool
+			var err error
+			if operation == "read" {
+				customer := CustomerPreview{store: s, authority: attempt, proof: customerRouteProof{a, b, receipt}}
+				got, err = customer.GetPreview(ctx, p, execProject, start.MachineID, id)
+			} else {
+				got, replay, err = issue(attempt)
+			}
+			if calls != 1 || !errors.Is(err, ErrUnauthorized) || replay || got != (PreviewRoute{}) {
+				t.Fatal("expected empty result after session revocation", calls, replay, err)
+			}
+			if snapshot() != before {
+				t.Fatal("session revocation during approval changed routes")
+			}
+		})
+	}
+}

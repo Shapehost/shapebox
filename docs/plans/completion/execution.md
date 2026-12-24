@@ -6560,3 +6560,19 @@ The HTTP test used a simulated relay and does not qualify public access.
 The [Linux host runtime job](https://github.com/Shapehost/shapebox/actions/runs/51635340808/job/159604515912)
 on `16a49df07` explicitly passed `TestVerifyAcceptedQualificationGenerationAt`.
 This covers the signed records in a disposable workspace.
+
+## Preview management cancellation on 25 December
+
+The prior gateway returned a cookie in all five simulated cancellation
+cases. The [updated gateway tests](../../../internal/previewgateway/bootstrap_cancel_test.go)
+cover cancellation of either the request or the gateway before and
+during redemption, plus shutdown while recording a session hint.
+All 57 gateway tests passed with race detection and shuffling.
+
+Nine machines tests, two HTTP management tests and both transfer
+inventories passed with PostgreSQL 16.16 and race detection. Invalidating
+the caller session during approval blocked issue, replay and read
+without changing routes. After withdrawal, cleanup distinguished the
+original binding from a different project or binding. Both HTTP cases
+checked the revoked route ID, phase and timestamp against the database.
+The relay and operator were fixtures. Public access remains unverified.
