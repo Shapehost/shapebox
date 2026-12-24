@@ -257,7 +257,10 @@ The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
 It requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
-unit directory tests. A parent test can pass with skipped subtests.
+unit directory tests. It also checks all 31 freezer pin cases, 31 control
+cases and 19 binding cases. A parent test can pass with skipped subtests.
+These freezer tests use disposable files and simulated state transitions.
+They do not establish exclusive control of a live kernel freezer.
 These fixtures cover [cooperating service writers](design/upgrade-interruption-review.md#shared-service-directories).
 Installed interruption recovery still needs independent verification.
 

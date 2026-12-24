@@ -22,3 +22,21 @@ require_pass TestUpgradeServiceRoots/{stable,unlocked_DATA,different_DATA_open,s
 require_pass TestRollbackRootMatches/{private,system,nil,closed,wrong_name,unclean,relative,file,missing,replacement} \
   TestRollbackRootMatches/{symlink,ancestor_symlink,ancestor_replacement,owner,group,writable,ancestor_owner,ancestor_writable}
 require_pass TestRollbackConfigLock/{config,units}/{stable,competing,unlock,downgrade,replacement,content_change,closed_pin,wrong_mode}
+
+# A successful parent alone does not establish that the root-owned fixture ran.
+require_pass TestUpgradeFreezer{Pin,Control,Binding}
+require_pass TestUpgradeFreezerPin/{independent_request_and_acknowledgement,closed_pin,empty_request,short_request,invalid_request,extra_request} \
+  TestUpgradeFreezerPin/{empty_events,unpopulated,invalid_frozen,short_events,duplicate_frozen,extra_bytes,wrong_device,wrong_inode,nil_root} \
+  TestUpgradeFreezerPin/{group,request,events}_{replacement,symlink,writable,owner} \
+  TestUpgradeFreezerPin/{request,events}_{group,hard_link}
+require_pass TestUpgradeFreezerControl/{success,delayed_events,existing_request,inherited_freeze,already_frozen} \
+  TestUpgradeFreezerControl/{initial_read_failed,initial_ownership_lost,cancel_in_initial_read,freeze_rejected} \
+  TestUpgradeFreezerControl/ambiguous_freeze_{pending,complete,ownership_lost} \
+  TestUpgradeFreezerControl/{cancel_in_write,cancel_while_waiting,cancel_during_ownership_check,freeze_timed_out} \
+  TestUpgradeFreezerControl/{ownership_lost_while_waiting,transient_ownership_loss_while_waiting,transient_state_read_failure,request_disappears_and_returns_while_waiting} \
+  TestUpgradeFreezerControl/{inventory_failed,canceled_in_inventory,DATA_lost_in_inventory,ownership_lost_in_inventory,request_lost_in_inventory,owner_read_failed} \
+  TestUpgradeFreezerControl/{thaw_rejected,ambiguous_thaw,thaw_read_failed,ownership_lost_after_thaw,request_replaced_after_thaw}
+require_pass TestUpgradeFreezerBinding/forward_unchanged \
+  TestUpgradeFreezerBinding/{publish,final}_{request_changed,event_changed,grant_expired} \
+  TestUpgradeFreezerBinding/{publish_DATA_unlocked,final_intent_replaced} \
+  TestUpgradeFreezerBinding/{freeze,thaw}_{request_changed,grant_expired,intent_replaced,journal_replaced,DATA_unlocked}

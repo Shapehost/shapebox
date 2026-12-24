@@ -5863,6 +5863,24 @@ tests with PostgreSQL 16.16 and the initial identity test with all eleven
 refusals under the race detector. No tests skipped. Hosted Linux coverage
 of this enrollment revision is still pending.
 
+The [hosted enrollment run](https://github.com/Shapehost/shapebox/actions/runs/51624416597/job/159568004468)
+at `cb27e01a0` passed the Linux bootstrap, all eleven initial identity
+refusals, all six inventory and handoff tests, both ordinary scenarios,
+stop disk sync and joint approval. Both disposable databases stopped.
+This run predates the command receipt check.
+
+On the assignment branch, both portable identity tests and eleven
+assignment and handoff tests passed under the race detector with
+PostgreSQL 16.16 available. The command inbox run failed on macOS
+because journal directories require Linux openat2. The Linux unit job
+runs the node client package. The joint runner now requires confirmation
+of the original receipt and empty delivery after reopen.
+
+Linux AMD64 compilation of the service tests and integration vet passed.
+The service runner rejected synthetic skips of all three freezer suites
+and each of their 81 cases individually. Hosted execution remains pending.
+These checks cannot establish exclusive freezer control or installed apply.
+
 The [hosted stop run](https://github.com/Shapehost/shapebox/actions/runs/51606699391/job/159508507829)
 at `211967986` passed the disk sync case `issued_before_challenge` and
 the cross-process approval test. The six inventory and handoff tests
