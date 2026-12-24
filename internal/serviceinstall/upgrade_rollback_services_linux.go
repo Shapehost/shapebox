@@ -3,7 +3,6 @@ package serviceinstall
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -16,26 +15,14 @@ func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, d
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	stamp, err := lockedUpgradeDataStamp(data)
+	locked, err := lockUpgradeServiceRoots(data, files.units, files.config, TeardownUnitDir, configRoot)
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	// All cooperating callers take DATA before the shared unit directory.
-	units, err := lockRollbackDirectory(files.units, filepath.Dir(unitPath(nodeUnitName)), true)
-	if err != nil {
-		return nil, ErrRecoveryRequired
-	}
-	defer units.held.Close()
-	// Forwarding recovery uses the configuration directory independently
-	// of DATA. Take its nonblocking lock before the first issuer challenge.
-	config, err := lockRollbackConfig(files.config, configRoot)
-	if err != nil {
-		return nil, ErrRecoveryRequired
-	}
-	defer config.held.Close()
+	defer locked.close()
 	roots := func() bool {
-		return rollbackRootMatches(opt, "/opt") && units.intact() &&
-			config.intact() && files.backups != nil && rollbackRootMatches(files.backups, files.backups.Name()) && stoppedUpgradeRoot(cgroups)
+		return rollbackRootMatches(opt, "/opt") && files.backups != nil &&
+			rollbackRootMatches(files.backups, files.backups.Name()) && stoppedUpgradeRoot(cgroups) && locked.intact()
 	}
 	if !roots() || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
@@ -48,9 +35,6 @@ func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, d
 	}}
 	forms, err := services.review(ctx, w, data, opt, s, prior, rows, reviewed, historical, files)
 	if err != nil || !roots() || upgradeReviewExpired(ctx) {
-		return nil, ErrRecoveryRequired
-	}
-	if final, err := lockedUpgradeDataStamp(data); err != nil || final != stamp || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}
 	return forms, nil

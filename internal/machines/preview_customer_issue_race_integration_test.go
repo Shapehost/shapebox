@@ -69,3 +69,48 @@ func TestCustomerRouteIssueRecheck(t *testing.T) {
 	refuse("signature", p, start.MachineID, receipt, 0, true, ErrConflict)
 	refuse("withdraw", p, start.MachineID, receipt, 0, true, ErrConflict)
 }
+
+func TestCustomerManagementRecheck(t *testing.T) {
+	s, db, ctx, _, start, _ := execStoreFixture(t)
+	p := terminalTestPrincipal(t, db, ctx, "operator")
+	authority, a, b, receipt, _ := verifiedStreamBinding(t, s, db, ctx)
+	route, replay, err := s.createCustomerPreview(ctx, p, execProject, start.MachineID, "read-recheck", 8080, authority, a, b, receipt)
+	if err != nil || replay {
+		t.Fatal("create customer route", err)
+	}
+	customer := CustomerPreview{store: s, authority: authority, proof: customerRouteProof{a, b, receipt}}
+	other := customer
+	id, err := randomPreviewID()
+	if err != nil || id == b.BindingID {
+		t.Fatal("generate distinct binding", err)
+	}
+	other.proof.reservation.BindingID = id
+	if got, err := other.RevokePreview(ctx, p, execProject, start.MachineID, route.ID); !errors.Is(err, ErrConflict) || got != (PreviewRoute{}) {
+		t.Fatal("revocation through a different binding", err)
+	}
+	if got, err := customer.GetPreview(ctx, p, execProject, start.MachineID, route.ID); err != nil || got != route {
+		t.Fatal("wrong binding changed the original route", err)
+	}
+
+	// Revoke on the only connection after signing but before returning the
+	// valid approval. The first read must have released its transaction.
+	db.SetMaxOpenConns(1)
+	calls := 0
+	customer.authority.Fetch = func(check context.Context, nonce [32]byte) (customerApproval, []byte, error) {
+		calls++
+		if calls != 1 || db.Stats().InUse != 0 {
+			t.Fatal("unexpected approval call or held connection", calls, db.Stats().InUse)
+		}
+		decision, sig, err := authority.Fetch(check, nonce)
+		if err != nil || len(sig) == 0 {
+			t.Fatal("operator approval", err)
+		}
+		if revoked, err := customer.RevokePreview(check, p, execProject, start.MachineID, route.ID); err != nil || revoked.RevokedAt == nil {
+			t.Fatal("owner revocation during approval", err)
+		}
+		return decision, sig, nil
+	}
+	if got, err := customer.GetPreview(ctx, p, execProject, start.MachineID, route.ID); calls != 1 || !errors.Is(err, ErrConflict) || got != (PreviewRoute{}) {
+		t.Fatal("expected empty result after revocation during approval", calls, err)
+	}
+}

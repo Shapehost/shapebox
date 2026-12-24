@@ -49,7 +49,7 @@ func reviewRetainedPairedRecord(ctx context.Context, env Environment, in Input, 
 	var current inventoryAuthority
 	review.observe = func(step context.Context) (inventoryAuthority, error) {
 		a, err := observe(step)
-		if err != nil || a.Qualification != record.qualification || !inventoryKeyPresent(a.PublicKey) {
+		if err != nil || !inventoryKeyPresent(a.PublicKey) {
 			return inventoryAuthority{}, errInventoryPreview
 		}
 		current = a
@@ -57,37 +57,8 @@ func reviewRetainedPairedRecord(ctx context.Context, env Environment, in Input, 
 		return a, nil
 	}
 	blocked, err := buildWithLockedReview(ctx, env, in, func(p *planner, h Host, rebuild func() bool) error {
-		// Identify the original installation before collecting its workspace
-		// history or requesting any remote observations. Confirmation repeats
-		// this comparison against the retained plan.
-		installed := Plan{Host: h, Install: p.installation, CP: p.cp}
-		if p.ip.SmokeProfile == nil || !p.pairedInstallationMatches(installed, record.original) {
-			return errInventoryPreview
-		}
-		raw := p.profileBytes(serviceinstall.TeardownConfigRoot+"/smoke-profile.json", *p.ip.SmokeProfile)
-		profile, err := inventorycodec.DecodeTeardownProfile(raw, maxConfigFile)
-		if err != nil {
-			return errInventoryPreview
-		}
-		pin, err := p.pinPairedRoot(h, profile.Workspace)
-		if err != nil {
-			return errInventoryPreview
-		}
-		defer pin.close()
-		owners, err := pin.journalEvidence(p.ctx, profile, p.cp.NodeID, record.qualification, record.receipt)
-		if err != nil || len(owners) == 0 || !p.installationLockMatches(h) {
-			return errInventoryPreview
-		}
-		local := inventoryObservation{
-			NodeID: p.cp.NodeID, Hostname: h.Hostname, MachineIDHash: h.MachineIDHash, InstallPlanSHA256: p.ip.Digest,
-			AcceptedGenerationSHA256: owners[0].GenerationSHA256, Decision: record.decision, Owners: owners,
-		}
-		if !pairedDecisionMatches(p.cp, local) {
-			return errInventoryPreview
-		}
-		if _, err := p.reviewPairedInventoryLocked(signed, review, local, h, rebuild); err != nil || !p.installationLockMatches(h) ||
-			p.pairedOutput == nil || p.pairedOutput.root == nil || p.pairedOutput.acceptance.ReceiptSHA256 != record.receipt ||
-			p.pairedOutput.root.mount != pin.mount || p.pairedOutput.root.descriptor.SHA256() != pin.descriptor.SHA256() {
+		pins := pairedJournalPins{original: record.original, qualification: record.qualification, receipt: record.receipt, decision: record.decision}
+		if _, err := p.reviewPairedJournalLocked(signed, review, pins, h, rebuild); err != nil {
 			return errInventoryPreview
 		}
 		// Confirmation reopens both files and repeats the blocked build and
@@ -101,4 +72,75 @@ func reviewRetainedPairedRecord(ctx context.Context, env Environment, in Input, 
 		return errInventoryPreview
 	}
 	return nil
+}
+
+// These inputs are independent of the export. No caller-supplied owner
+// list or previously saved plan participates in journal reconstruction.
+type pairedJournalPins struct {
+	original      teardownproof.Installation
+	qualification inventoryQualification
+	receipt       string
+	decision      []byte
+}
+
+// Both initial and reopened journal-only reviews start with the original
+// locked installation. Checkpoint ownership needs its separate evidence.
+func (p *planner) reviewPairedJournalLocked(signed inventoryExport, review inventoryReview, pins pairedJournalPins, h Host, rebuild func() bool) (pairedInventoryReview, error) {
+	if p == nil || p.pairedOutput == nil {
+		return pairedInventoryReview{}, errInventoryPreview
+	}
+	p.pairedOutput.close()
+	if !checkpointLive(p.ctx) || p.blockedDigest == "" || review.observe == nil || review.pairedRefresh == nil || rebuild == nil ||
+		!pins.qualification.valid() || !hexDigest.MatchString(pins.receipt) || len(pins.decision) > MaxDecisionBytes {
+		return pairedInventoryReview{}, errInventoryPreview
+	}
+	pins.decision = bytes.Clone(pins.decision)
+	decision, err := DecodeDecision(pins.decision)
+	if err != nil || decision.NodeID != pins.original.NodeID || FileSHA256(pins.decision) != p.cp.DecisionSHA256 {
+		return pairedInventoryReview{}, errInventoryPreview
+	}
+	observe := review.observe
+	review.observe = func(ctx context.Context) (inventoryAuthority, error) {
+		a, err := observe(ctx)
+		if err != nil || a.Qualification != pins.qualification {
+			return inventoryAuthority{}, errInventoryPreview
+		}
+		return a, nil
+	}
+	// Identify the original installation before collecting its workspace
+	// history or requesting any remote observations. Confirmation repeats
+	// this comparison against the retained plan.
+	installed := Plan{Host: h, Install: p.installation, CP: p.cp}
+	if p.ip.SmokeProfile == nil || !p.pairedInstallationMatches(installed, pins.original) {
+		return pairedInventoryReview{}, errInventoryPreview
+	}
+	raw := p.profileBytes(serviceinstall.TeardownConfigRoot+"/smoke-profile.json", *p.ip.SmokeProfile)
+	profile, err := inventorycodec.DecodeTeardownProfile(raw, maxConfigFile)
+	if err != nil {
+		return pairedInventoryReview{}, errInventoryPreview
+	}
+	pin, err := p.pinPairedRoot(h, profile.Workspace)
+	if err != nil {
+		return pairedInventoryReview{}, errInventoryPreview
+	}
+	defer pin.close()
+	owners, err := pin.journalEvidence(p.ctx, profile, p.cp.NodeID, pins.qualification, pins.receipt)
+	if err != nil || len(owners) == 0 || !p.installationLockMatches(h) {
+		return pairedInventoryReview{}, errInventoryPreview
+	}
+	local := inventoryObservation{
+		NodeID: p.cp.NodeID, Hostname: h.Hostname, MachineIDHash: h.MachineIDHash, InstallPlanSHA256: p.ip.Digest,
+		AcceptedGenerationSHA256: owners[0].GenerationSHA256, Decision: pins.decision, Owners: owners,
+	}
+	if !pairedDecisionMatches(p.cp, local) {
+		return pairedInventoryReview{}, errInventoryPreview
+	}
+	result, err := p.reviewPairedInventoryLocked(signed, review, local, h, rebuild)
+	if err != nil || !result.paired || !p.installationLockMatches(h) ||
+		p.pairedOutput.root == nil || p.pairedOutput.acceptance.ReceiptSHA256 != pins.receipt ||
+		p.pairedOutput.root.mount != pin.mount || p.pairedOutput.root.descriptor.SHA256() != pin.descriptor.SHA256() {
+		p.pairedOutput.close()
+		return pairedInventoryReview{}, errInventoryPreview
+	}
+	return result, nil
 }

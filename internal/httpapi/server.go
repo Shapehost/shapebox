@@ -141,7 +141,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// xterm creates dynamic style elements for terminal geometry and its palette.
 	// Inline scripts and style attributes remain disallowed by their own policies.
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
-	if h.previewBroker != nil && h.previewPolicy != nil {
+	if h.previewEnabled() && h.previewPolicy != nil {
 		source := strings.Replace(h.previewPolicy.BaseOrigin(), "https://", "https://*.", 1)
 		w.Header().Set("Content-Security-Policy", strings.Replace(w.Header().Get("Content-Security-Policy"), "form-action 'self'", "form-action 'self' "+source, 1))
 	}
@@ -230,7 +230,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.readyz(w, r)
 			return
 		case "/", "/login", "/setup":
-			if h.previewBroker != nil && h.previewPolicy != nil {
+			if h.previewEnabled() && h.previewPolicy != nil {
 				// Cross-origin bootstrap needs the dashboard Origin, never its path or query.
 				w.Header().Set("Referrer-Policy", "strict-origin")
 			}
@@ -326,7 +326,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.recognizeClient(r)
 		h.learnSession(result.SessionToken, result.User.ID)
 		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: result.SessionToken, Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: result.ExpiresAt})
-		writeJSON(w, 200, map[string]any{"user": result.User, "csrf": result.CSRFToken, "expires_at": result.ExpiresAt, "preview_enabled": h.previewBroker != nil, "file_stream_enabled": h.fileStreamBroker != nil, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
+		writeJSON(w, 200, map[string]any{"user": result.User, "csrf": result.CSRFToken, "expires_at": result.ExpiresAt, "preview_enabled": h.previewEnabled(), "file_stream_enabled": h.fileStreamBroker != nil, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
 		return
 	}
 	cookies := r.CookiesNamed(h.cookie)
@@ -367,7 +367,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/session":
-		writeJSON(w, 200, map[string]any{"user": principal.User, "csrf": auth.CSRF(token), "expires_at": principal.ExpiresAt, "preview_enabled": h.previewBroker != nil, "file_stream_enabled": h.fileStreamBroker != nil, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
+		writeJSON(w, 200, map[string]any{"user": principal.User, "csrf": auth.CSRF(token), "expires_at": principal.ExpiresAt, "preview_enabled": h.previewEnabled(), "file_stream_enabled": h.fileStreamBroker != nil, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/projects":
 		projects, err := h.service.Projects(ctx, token)
 		if err != nil {

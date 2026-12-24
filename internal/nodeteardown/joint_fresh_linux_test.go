@@ -33,7 +33,6 @@ type jointFreshReview struct {
 	oldPlan       teardownproof.PairedPlan
 	locked        func()
 	send, receive func(any)
-	observe       func(*planner, Host) inventoryObservation
 }
 
 // Keep the actual service-written inode installed from the first blocked
@@ -118,8 +117,28 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		if h != host || p.blockedDigest == r.before.Digest || !slices.Equal(p.unattributed, r.before.Unattributed) {
 			t.Fatal("unexpected service identity baseline")
 		}
-		local := r.observe(p, h)
-		result, e := p.reviewPairedInventoryLocked(r.signed, review, local, h, func() bool { r.locked(); checks++; return rebuild() })
+		pins := pairedJournalPins{
+			original: r.original, qualification: r.authority.Qualification,
+			receipt: r.acceptance.ReceiptSHA256, decision: dvJSON(t, r.in.Decision),
+		}
+		for _, field := range []string{"DATA identity", "receipt", "decision"} {
+			wrong := pins
+			switch field {
+			case "DATA identity":
+				wrong.original.DataIdentity[0] ^= 1
+			case "decision":
+				wrong.decision = append([]byte(" "), pins.decision...)
+			case "receipt":
+				wrong.receipt = sum([]byte("another qualification receipt"))
+			}
+			got, e := p.reviewPairedJournalLocked(r.signed, review, wrong, h, func() bool { checks++; return false })
+			if e != errInventoryPreview || !reflect.DeepEqual(got, pairedInventoryReview{}) || reads != 0 || walks != 0 || answers != 0 || checks != 0 {
+				t.Fatal("wrong journal pin exposed evidence or reached authority or rebuild", field, e, reads, walks, answers, checks)
+			}
+			r.locked()
+		}
+		t.Log("initial DATA identity receipt and decision substitutions refused before authority")
+		result, e := p.reviewPairedJournalLocked(r.signed, review, pins, h, func() bool { r.locked(); checks++; return rebuild() })
 		must(e)
 		if p.pairedOutput.acceptance != r.acceptance || reads != 3 || walks != 3 || checks != 1 {
 			t.Fatal("incomplete service identity walks", reads, walks, checks)
@@ -197,6 +216,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		}
 		r.locked()
 	}
+	t.Log("reopened challenge and execution key substitutions refused before authority")
 	wrong = record
 	wrong.receipt = sum([]byte("another qualification receipt"))
 	if err := reviewRetainedPairedRecord(ctx, r.env, r.in, wrong, r.signed, review, fetch); err != errInventoryPreview || reads != 3 || walks != 3 || answers != 0 {

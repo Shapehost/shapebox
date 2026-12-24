@@ -143,6 +143,34 @@ func TestTeardownQualifiedClient(t *testing.T) {
 	want.Sequence = current.Sequence
 	check(t, n.pin, want, original, true)
 
+	// Exercise inconsistent history without committing it. Each statement
+	// must change one row so a missing fixture cannot explain a refusal.
+	refuseHistory := func(t *testing.T, statement string) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		result, err := tx.ExecContext(ctx, statement, q.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rows, err := result.RowsAffected(); err != nil || rows != 1 {
+			t.Fatalf("changed %d rows, expected one: %v", rows, err)
+		}
+		if err := checkTeardownQualifiedClient(ctx, tx, n.pin, want, original); !errors.Is(err, ErrConflict) {
+			t.Fatalf("expected conflicting qualification history, got %v", err)
+		}
+	}
+	t.Run("overlapping anchor", func(t *testing.T) {
+		refuseHistory(t, `INSERT INTO node_qualification_anchors
+ (node_id,generation_sha256,host_generation,challenge_id,receipt_sha256,accepted_at)
+ SELECT node_id,generation_sha256,receipt->'host_generation',id,receipt_sha256,accepted_at
+ FROM node_qualifications WHERE id=$1`)
+	})
+	check(t, n.pin, want, original, true)
+
 	// Replace the selected challenge using normal acceptance. No mutation
 	// of the old receipt or its historical enrollment is required.
 	next, err := n.nodes.Challenge(ctx, n.cert, strings.Repeat("4", 32), want.GenerationSHA256)
@@ -150,6 +178,9 @@ func TestTeardownQualifiedClient(t *testing.T) {
 	if next.Epoch != want.Epoch || next.ID == want.ChallengeID {
 		t.Fatal("expected another challenge in the same epoch")
 	}
+	// Issuing a renewal does not replace the selected acceptance. Only
+	// the subsequent acceptance should displace the historical match.
+	check(t, n.pin, want, original, true)
 	receipt := n.receipt
 	receipt.OperationID = next.ID
 	receipt.StartedAt = next.IssuedAt.UTC().Add(time.Millisecond)
@@ -157,6 +188,10 @@ func TestTeardownQualifiedClient(t *testing.T) {
 	accepted, err := n.nodes.AcceptQualification(ctx, n.cert, receipt)
 	must(err)
 	check(t, n.pin, want, original, false)
+	t.Run("older selection with newer acceptance", func(t *testing.T) {
+		refuseHistory(t, `UPDATE nodes n SET qualification_id=q.id,qualification_valid_until=q.valid_until
+ FROM node_qualifications q WHERE q.id=$1 AND n.id=q.node_id AND n.qualification_id<>q.id`)
+	})
 	pin := n.pin
 	pin.ChallengeID, pin.ReceiptSHA256 = next.ID, accepted.ReceiptSHA256
 	want.RequestKeySHA256 = sha256.Sum256([]byte(strings.Repeat("4", 32)))

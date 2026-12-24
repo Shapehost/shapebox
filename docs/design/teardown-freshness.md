@@ -390,6 +390,20 @@ pipe models the current scope source. The supervisor still provides the
 trusted digest and test keys. Independent retention after supervisor loss,
 authenticated transport and installed revalidation remain unverified.
 
+## Custody window and selector continuity on 23 December 2026
+
+The [custodian tests](../../internal/machines/teardown_inventory_paired_challenge_test.go)
+used a simulated clock and a request deadline longer than the signed
+export window. The private responder previously signed before issuance
+and at expiry, returned a signature after expiry during signing and
+allowed a delayed reply to refresh scope at expiry. It now checks the
+export window around signing and the reviewer checks again after transport.
+
+The [issuer test](../../internal/machines/teardown_inventory_issuer_input_test.go)
+also reproduced loss of the original selector after the last refresh.
+Both omission and reopening the same pinned file now break the binding.
+These fixture checks confer no installed apply authority.
+
 ## Signed custody checks on 17 December 2026
 
 At `05fca40f0` a [separate fixture process](../../internal/machines/teardown_inventory_custodian_integration_test.go)
@@ -406,7 +420,7 @@ scope on both sides of signing. The reviewer checks the returned digest
 against the canonical anchor and excludes key reuse before opening either
 database pool. A successful response required six custody challenges,
 including five subsequent scope refreshes, plus ten assignment witness
-replies. Both administrators still undergo fresh checks.
+replies. The fixture rechecks both administrators against the database.
 
 Nine tests passed three shuffled runs with race detection on PostgreSQL
 16.16. All six joint inventory and handoff tests passed with the Linux

@@ -22,24 +22,46 @@ func reviewStoppedUpgradeLocked(ctx context.Context, root *os.File, prior upgrad
 		digest = plan.Binding.TargetAgentSHA256
 	}
 	observe := func(ctx context.Context) (stoppedUpgradeUnits, error) {
-		return observeStoppedUpgrade(ctx, digest, tail.Proof.Installed.Forwarding != nil)
+		return observeStoppedUpgrade(ctx, digest, tail.Proof.Installed)
 	}
 	return (upgradeResourceReview{probe: installedWorkspaceProbe(tail.Proof.Installed), original: original, observe: observe, clock: time.Now}).review(ctx, root, prior, tail)
 }
 
-func observeStoppedUpgrade(ctx context.Context, digest string, forwarding bool) (stoppedUpgradeUnits, error) {
+func readForwardUnits(ctx context.Context, installed Plan, show func(context.Context, string) ([]byte, error)) (stoppedUpgradeUnits, error) {
 	var o stoppedUpgradeUnits
-	var err error
-	if o.node, err = inspect(ctx, nodeUnitName); err != nil {
+	if upgradeReviewExpired(ctx) || show == nil {
 		return stoppedUpgradeUnits{}, ErrRecoveryRequired
 	}
-	if o.helper, err = inspect(ctx, helperUnitName); err != nil {
-		return stoppedUpgradeUnits{}, ErrRecoveryRequired
-	}
-	if forwarding {
-		if o.forwarding, err = inspect(ctx, networkUnitName); err != nil {
+	for _, unit := range []struct {
+		name string
+		dst  *upgradeUnitObservation
+	}{
+		{nodeUnitName, &o.node},
+		{helperUnitName, &o.helper},
+		{networkUnitName, &o.forwarding},
+	} {
+		if unit.name == networkUnitName && installed.Forwarding == nil {
+			continue
+		}
+		raw, err := show(ctx, unit.name)
+		if err != nil || upgradeReviewExpired(ctx) {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
+		*unit.dst, err = parseUpgradeUnit(raw, unit.name)
+		if err != nil {
+			return stoppedUpgradeUnits{}, ErrRecoveryRequired
+		}
+	}
+	if !o.validServices(installed, o.helper.MainPID) {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	return o, nil
+}
+
+func observeStoppedUpgrade(ctx context.Context, digest string, installed Plan) (stoppedUpgradeUnits, error) {
+	o, err := readForwardUnits(ctx, installed, showUpgradeUnit)
+	if err != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
 	}
 	if o.bootID, err = smallText("/proc/sys/kernel/random/boot_id"); err != nil {
 		return stoppedUpgradeUnits{}, ErrRecoveryRequired
