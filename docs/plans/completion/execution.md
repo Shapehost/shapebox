@@ -7651,3 +7651,25 @@ synthetic pass log and refused both missing and skipped withdrawal
 results. Hosted execution must still verify that the replacement
 approval fails against the old binding and restoring the old review
 and pin cannot bypass the retained floor. Live deployment remains open.
+
+## Enrollment, rollback floors and recovery receipts on 24 December
+
+At `5530d7c8f` three focused teardown tests passed with PostgreSQL
+16.16 and the race detector. Changing only enrollment invalidated
+the other review's [assignment record and response](../../../internal/machines/teardown_inventory_approval_integration_test.go)
+in both directions. The plan fields, successor and nonce stayed fixed.
+The successor and workspace inputs were synthetic. During the fourth
+custody read, demoting either administrator or restoring a reservation
+prevented release after signing. The same plan passed again after
+restoring the fixture state. The server stopped. This work grants
+no installed teardown authority.
+
+The local service suite and two race-enabled receipt substitution tests
+passed. The Linux AMD64 integration binaries included the scheduled
+startup and rollback comparison tests. Integration vet and shell
+syntax passed. With synthetic logs the service runner required 188
+distinct passes on this branch and rejected each of six skipped
+rollback floor cases. The scheduled and sealed restore selectors
+expanded to 14 required names. Execution of those Linux cases,
+including five [real startup refusals](../../../internal/cprecovery/scheduled_startup_integration_test.go),
+remains pending. Installed rollback and disaster recovery remain open.
