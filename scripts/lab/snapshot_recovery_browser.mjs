@@ -86,7 +86,7 @@ export async function main(args){
  const {chromium}=await loadBrowser(options['--playwright']);
  const browser=await chromium.launch({headless:true,args:['--ignore-certificate-errors-spki-list='+pin]});
  let ownedCLIState=null,stage="browser_context",failure=null;const cleanupOutcome={browser_closed:false,cli_state_removed:true};
- const report={scope:'seeded control-plane browser and CLI; no runtime or off-host durability proof',browser_certificate_qualification:false,cli_ca_validation:true,desktop:false,mobile:false,api:false,cli:false,stale_actions:false,manifest_damage:false,completed:false};
+ const report={scope:'seeded control-plane browser and CLI; no runtime or off-host durability proof',browser_certificate_qualification:false,cli_ca_validation:true,desktop:false,mobile:false,api:false,cli:false,stale_actions:false,restore_blocked:false,manifest_damage:false,completed:false};
  try{
  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}});
  let foreign=false;
@@ -114,7 +114,23 @@ export async function main(args){
  };
  // Historical durability survives deletion. Current availability must not.
  const localStates=[[ids.ready_snapshot,true],[ids.deleted_snapshot,false]];
+ // Both admitted captures lack an immutable initramfs. Check the real
+ // disabled controls without forcing a click or submitting a restore.
+ const prerequisite='This snapshot cannot be restored. Capture a new snapshot from a profile with a pinned immutable initramfs.';
  const checkLocalStates=async()=>{
+  for(const [id,item] of [[ids.ready_snapshot,snapshot(v,ids.ready_snapshot)],[ids.released_publication,released]]){
+   assert.equal(item.actions.restore.eligible,false);
+   assert.equal(item.actions.restore.reason,prerequisite);
+   assert.equal(item.restore_references,0);
+   assert.equal(await field(id,/^Restore references$/),'0');
+   const button=row(id).getByRole('button',{name:'Restore',exact:true});
+   const reason=button.locator('xpath=following-sibling::p[1]');
+   assert(await button.isVisible() && await button.isDisabled());
+   assert(await reason.isVisible());
+   assert.equal(await reason.innerText(),prerequisite);
+  }
+  // An unrelated action must remain usable by this operator.
+  assert(await row(ids.ready_snapshot).getByRole('button',{name:'Delete',exact:true}).isEnabled());
   for(const [id,available] of localStates){
    const item=snapshot(v,id);
    assert.equal(item.consistency,'offline');
@@ -137,6 +153,7 @@ export async function main(args){
  await page.addStyleTag({content:'#identity{visibility:hidden}'});
  stage='desktop_render';await page.screenshot({path:join(output,'desktop.png'),fullPage:true});report.desktop=true;
  stage='mobile_render';await page.setViewportSize({width:390,height:844});await checkLocalStates();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile horizontal overflow');await row(ids.released_publication).scrollIntoViewIfNeeded();await page.screenshot({path:join(output,'mobile.png'),fullPage:true});report.mobile=true;await page.setViewportSize({width:1440,height:900});
+ report.restore_blocked=true;
  // Keep CLI credentials in stdin and owner-only client state; never log output.
  stage='cli_setup';const state=join(output,'cli-state');await mkdir(state,{mode:0o700});ownedCLIState=state;cleanupOutcome.cli_state_removed=false;
  const flags=['--origin',h.origin,'--ca-file',h.ca_file,'--state-dir',state];

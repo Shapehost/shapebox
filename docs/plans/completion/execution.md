@@ -7262,3 +7262,29 @@ The writer inventory now names the private revocation function used by
 both reviewed and legacy undo. Both transfer inventories and five
 retention and audit tests passed. The local Go tests ran with race
 detection and integration vet passed for machines and migrations.
+
+## Snapshot progress and interrupted staging on 24 December
+
+The [independent source test](../../../internal/machines/snapshot_integration_test.go)
+completed the second capture while the first remained pending. Repeating
+the exact result after a simulated lost reply returned the same receipt.
+Polling without exclusions returned the first command with its original
+digest and authorization remained available. Each snapshot retained its
+own 256 MiB reservation. Five machine tests passed with race detection.
+
+The [recovery browser fixture](../../../scripts/lab/snapshot_recovery_browser.mjs)
+verified the disabled Restore controls and exact initramfs prerequisite
+on desktop and mobile for a ready snapshot and released publication.
+Delete stayed available on the snapshot. No restore operations or
+references appeared and both reservations remained charged. The
+separate API refusal, seed and private handoff checks passed, as did
+ten Node tests. The browser runner confirmed schema and credential
+cleanup. PostgreSQL 16.16 stopped after each run.
+
+The [Linux runner](../../../scripts/ci/interruption-tests.sh) rejected
+each of 51 simulated skips. Linux AMD64 cross-compilation and vet passed
+for the node client and host runtime. Workflow lint passed with ShellCheck
+disabled. The partial copy test covers cancellation after the first
+MiB of the kernel, initrd, VMM and jailer. Execution of those Linux
+tests is pending. Installed L04 cancellation and cleanup, L02 restore
+admission and the L02 and L09 queue drills remain open.

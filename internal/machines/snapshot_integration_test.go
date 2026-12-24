@@ -109,14 +109,7 @@ func snapshotReady(t *testing.T, s *Store, ctx context.Context, cert *x509.Certi
 
 func completeAdmittedSnapshot(t *testing.T, s *Store, ctx context.Context, cert *x509.Certificate, r Snapshot) Snapshot {
 	t.Helper()
-	// The command timestamp comes from PostgreSQL, which may run in a VM with
-	// a different wall clock than this test process. This synthetic completion
-	// must follow its issued command, independent of the caller's clock.
-	m := hostruntime.SnapshotManifest{Version: 1, Command: r.Command, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)}, Data: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)}, CreatedAt: r.Command.IssuedAt.Add(time.Millisecond)}
-	result := hostruntime.SnapshotResult{Version: 1, OperationID: r.CreateOperationID, CommandSHA256: r.Command.SHA256(), SnapshotID: r.ID, State: "ready", Manifest: &m, ManifestSHA256: m.SHA256()}
-	if e := result.ValidateFor(r.Command); e != nil {
-		t.Fatal("invalid synthetic snapshot completion", e)
-	}
+	result := admittedSnapshotResult(t, r)
 	if _, _, e := s.CompleteSnapshot(ctx, cert, result); e != nil {
 		t.Fatal("completion", e)
 	}
@@ -126,6 +119,20 @@ func completeAdmittedSnapshot(t *testing.T, s *Store, ctx context.Context, cert 
 	}
 	return r
 }
+
+func admittedSnapshotResult(t *testing.T, r Snapshot) hostruntime.SnapshotResult {
+	t.Helper()
+	// The command timestamp comes from PostgreSQL, which may run in a VM with
+	// a different wall clock than this test process. This synthetic completion
+	// must follow its issued command, independent of the caller's clock.
+	m := hostruntime.SnapshotManifest{Version: 1, Command: r.Command, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)}, Data: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)}, CreatedAt: r.Command.IssuedAt.Add(time.Millisecond)}
+	result := hostruntime.SnapshotResult{Version: 1, OperationID: r.CreateOperationID, CommandSHA256: r.Command.SHA256(), SnapshotID: r.ID, State: "ready", Manifest: &m, ManifestSHA256: m.SHA256()}
+	if e := result.ValidateFor(r.Command); e != nil {
+		t.Fatal("invalid synthetic snapshot completion", e)
+	}
+	return result
+}
+
 func TestSnapshotCaptureLocksQuotaReplayAndDeletion(t *testing.T) {
 	s, db, ctx, cert, c := snapshotFixture(t, false, true)
 	r, replay, e := s.CreateSnapshot(ctx, "operator", "project", c.MachineID, "snap")
@@ -582,9 +589,32 @@ func TestSnapshotNextIndependentSourcePreservesPendingCapture(t *testing.T) {
 			t.Fatal("original grant unavailable", err)
 		}
 	}
-	var count int
-	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM snapshot_reservations WHERE released_at IS NULL`).Scan(&count); err != nil || count != 2 {
-		t.Fatal("snapshot charges changed", count, err)
+	// Lose the second source's reply and deliver its exact result again.
+	result := admittedSnapshotResult(t, two)
+	receipt, replay, err := s.CompleteSnapshot(ctx, cert, result)
+	if err != nil || replay || receipt.State != "ready" || !receipt.DiskReservationHeld {
+		t.Fatal("independent completion", replay, err)
+	}
+	if got, replay, err := s.CompleteSnapshot(ctx, cert, result); err != nil || !replay || got != receipt {
+		t.Fatal("independent completion replay", replay, err)
+	}
+	next, err := s.NextSnapshotOutside(ctx, cert, nil)
+	if err != nil || next == nil || next.OperationID != one.CreateOperationID || next.CommandSHA256 != one.Command.SHA256() {
+		t.Fatal("original capture lost after independent completion", err)
+	}
+	if _, err := s.AuthorizeSnapshot(ctx, cert, next.OperationID, next.CommandSHA256); err != nil {
+		t.Fatal("original capture no longer retryable", err)
+	}
+	for _, snapshot := range []Snapshot{one, two} {
+		var held bool
+		err := db.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT FROM snapshot_reservations r JOIN snapshot_operations o USING(snapshot_id)
+ WHERE r.snapshot_id=$1 AND r.project_id=$2 AND r.node_id=$3 AND r.disk_mib=256 AND r.released_at IS NULL
+ AND o.operation_id=$4 AND (o.completed_at IS NOT NULL)=$5)`,
+			snapshot.ID, snapshot.ProjectID, snapshot.NodeID, snapshot.CreateOperationID, snapshot.ID == two.ID).Scan(&held)
+		if err != nil || !held {
+			t.Fatal("snapshot reservation or completion changed", snapshot.ID, err)
+		}
 	}
 }
 
