@@ -25,6 +25,7 @@ require_pass TestRollbackRootMatches/{private,system,nil,closed,wrong_name,uncle
   TestRollbackRootMatches/{symlink,ancestor_symlink,ancestor_replacement,owner,group,writable,ancestor_owner,ancestor_writable}
 require_pass TestRollbackConfigLock/{config,units}/{stable,competing,unlock,downgrade,replacement,content_change,closed_pin,wrong_mode}
 
+require_pass TestRollbackUnits/forward_helper/{stable,late_job,node_transition,helper_transition,forwarding_transition}
 require_pass TestRollbackUnits TestRollbackGroups TestUpgradeBackupFormsLocked TestUpgradeFormReplacement
 require_pass TestRollbackUnits/{forward_helper,disabled_without_forwarding,command_failure,cancelled,stopped_forwarding,running_node}
 require_pass TestRollbackGroups/{both_present,wrong_helper_uid,wrong_helper_gid,helper_freeze_owner,node_freeze_group} \

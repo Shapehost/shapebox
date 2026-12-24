@@ -38,7 +38,7 @@ func TestCustomerPreviewBrowser(t *testing.T) {
 	t.Run("replay", func(t *testing.T) { runPreviewScenario(t, customerBrowser) })
 }
 
-func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *previewgateway.Gateway, token, project, machine, replayHost string, routeHost func() string) *http.Cookie {
+func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *previewgateway.Gateway, token, project, machine, replayHost string, routeHost func() string) (*http.Cookie, string) {
 	t.Helper()
 	material, leaf, dashboardKey := customerBrowserCertificates(t)
 	defer clear(material.KeyPEM)
@@ -165,8 +165,8 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 	preview.Close()
 	cookie := visited.Load()
 	var report struct {
-		Passed         bool
-		Stage, Version string
+		Passed                     bool
+		Stage, Version, RequestKey string
 	}
 	if json.Unmarshal(out, &report) != nil || err != nil || !report.Passed || cookie == nil || unsafeRequest.Load() || !regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,4}$`).MatchString(report.Version) {
 		switch report.Stage {
@@ -177,5 +177,5 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 		t.Fatalf("customer browser failed at %s (bootstrap=%t navigation=%t unsafe=%t)", report.Stage, issued.Load() != nil, cookie != nil, unsafeRequest.Load())
 	}
 	t.Log("customer bootstrap and preview cookie verified in Chromium", report.Version)
-	return cookie
+	return cookie, report.RequestKey
 }
