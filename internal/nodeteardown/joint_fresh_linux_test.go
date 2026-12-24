@@ -1,0 +1,162 @@
+//go:build integration
+
+package nodeteardown
+
+import (
+	"context"
+	"crypto/sha256"
+	"os"
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/teardownproof"
+	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
+)
+
+type jointFreshReview struct {
+	env           Environment
+	in            Input
+	before        Plan
+	request       hostruntime.RecoveryInventoryRequest
+	authority     inventoryAuthority
+	refresh       pairedInventoryRevalidation
+	signed        inventoryExport
+	original      teardownproof.Installation
+	client        teardownproof.QualifiedClient
+	acceptance    hostruntime.QualificationProvenanceAcceptance
+	dir           string
+	oldPin        [32]byte
+	oldPlan       teardownproof.PairedPlan
+	locked        func()
+	send, receive func(any)
+	observe       func(*planner, Host) inventoryObservation
+}
+
+// Keep the actual service-written inode installed from the first blocked
+// build through the final rebuild. The previous review stays on disk.
+func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	host := r.before.Host
+	lock, err := r.env.Lock(host.DataDir)
+	must(err)
+	defer func() { must(lock.Close()) }()
+	r.env.heldData = lock.(*os.File)
+	r.env.Lock = nil
+	r.locked()
+	identity := host.DataDir + "/service-agent/identity.json"
+	saved := pinJointState(t, jointServiceState(t, host.DataDir))
+	defer saved.close()
+	prior, err := pairedRecordCandidate(readPairedRecord(t, r.dir), r.oldPin)
+	must(err)
+	// Reconstruct each expected plan independently from its predecessor.
+	// Copy only the slice and identity we change, keeping both originals intact.
+	withSavedFile := func(plan Plan) Plan {
+		t.Helper()
+		plan.Objects = slices.Clone(plan.Objects)
+		for i, obj := range plan.Objects {
+			if obj.Path != identity || obj.Identity == nil {
+				continue
+			}
+			id := *obj.Identity
+			if id.Device != uint64(saved.file.st.Dev) || id.Inode == saved.file.st.Ino {
+				t.Fatal("expected a separate saved file on the same device")
+			}
+			id.Inode = saved.file.st.Ino
+			plan.Objects[i].Identity = &id
+			plan.Digest = plan.digest()
+			return plan
+		}
+		t.Fatal("missing service identity in original plan")
+		return Plan{}
+	}
+	expectedBlocked, expectedCandidate := withSavedFile(r.before), withSavedFile(prior)
+	restore := exchangeJointQualified(t, identity, r.client, r.acceptance)
+	defer restore()
+
+	reads, checks, walks, answers := 0, 0, 0, 0
+	exchange := func(c jointtest.Challenge) (teardownproof.PairedRevalidation, []byte, error) {
+		r.locked()
+		r.send(c)
+		var response jointtest.PairedRefreshResponse
+		r.receive(&response)
+		r.locked()
+		return response.Observation, response.Signature, nil
+	}
+	r.refresh.fetch = func(step context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
+		walks++
+		if walks > 3 || step.Err() != nil {
+			t.Fatal("unexpected service identity refresh")
+		}
+		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true})
+	}
+	review := inventoryReview{pairedRefresh: &r.refresh, observe: func(context.Context) (inventoryAuthority, error) {
+		r.locked()
+		reads++
+		return r.authority, nil
+	}}
+	blocked, err := buildWithLockedReview(ctx, r.env, r.in, func(p *planner, h Host, rebuild func() bool) error {
+		r.locked()
+		if h != host || p.blockedDigest == r.before.Digest || !slices.Equal(p.unattributed, r.before.Unattributed) {
+			t.Fatal("unexpected service identity baseline")
+		}
+		result, e := p.reviewPairedInventoryLocked(r.signed, review, r.observe(p, h), h, func() bool { r.locked(); checks++; return rebuild() })
+		must(e)
+		if p.pairedOutput.acceptance != r.acceptance || reads != 3 || walks != 3 || checks != 1 {
+			t.Fatal("incomplete service identity walks", reads, walks, checks)
+		}
+		independent := r.env
+		independent.Inventory = ProductionEnvironment().Inventory
+		independent.InventoryRequest = &r.request
+		independent.InventoryRequestSHA256 = sum(dvJSON(t, r.request))
+		candidate, e := Build(ctx, independent, r.in)
+		must(e)
+		if !reflect.DeepEqual(candidate, expectedCandidate) {
+			t.Fatal("candidate changed beyond the service identity inode")
+		}
+		evidence, e := result.planEvidence(candidate, r.original)
+		must(e)
+		want := r.oldPlan
+		want.Plan = evidence.binding.Plan
+		if want != evidence.binding || want == r.oldPlan {
+			t.Fatal("expected only the reviewed plan digest to change")
+		}
+		raw, e := encodePairedRecord(candidate, evidence)
+		must(e)
+		pin := sha256.Sum256(raw)
+		if pin == r.oldPin {
+			t.Fatal("service identity reused original review")
+		}
+		path := r.dir + "/record/qualified"
+		must(WritePlanFile(path, raw, ForbiddenOutputRoots(h.DataDir)))
+		confirm := func(record string, digest [32]byte) error {
+			return p.confirmQualifiedPairedPlan(ctx, h, r.dir+"/install.json", record, digest, r.original, r.refresh, r.authority, func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+				answers++
+				if step.Err() != nil || binding != want || client != r.client || answers != 1 || checks != 2 {
+					t.Fatal("unexpected fresh plan challenge")
+				}
+				return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &client})
+			})
+		}
+		if confirm(r.dir+"/record/review", r.oldPin) != errInventoryPreview || confirm(path, r.oldPin) != errInventoryPreview || answers != 0 || checks != 1 {
+			t.Fatal("stale review reached fresh plan challenge")
+		}
+		commitment, e := evidence.authority.PlanCommitment(want)
+		must(e)
+		r.locked()
+		r.send(jointtest.FreshReview{Record: pin, Commitment: commitment, Plan: want})
+		return confirm(path, pin)
+	})
+	must(err)
+	r.locked()
+	if sha256.Sum256(readPairedRecord(t, r.dir)) != r.oldPin || !reflect.DeepEqual(blocked, expectedBlocked) || blocked.Applicable || checks != 3 || answers != 1 || ctx.Err() != nil {
+		t.Fatal("missing final service identity review", checks, answers)
+	}
+}

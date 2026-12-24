@@ -33,12 +33,20 @@ cleanup() {
 }
 trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
 # Check identity pins and qualified responses before starting any child or database.
-go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
+go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
   tee "$tmp/identity"
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
 for name in private_key CSR leaf_node CA server_URL server_CA duplicate_node sequence node_CA_hash trailing_certificate trailing_key; do
   grep -Eq "^[[:space:]]+--- PASS: TestJointClientIdentityPin/$name [(]" "$tmp/identity"
+done
+grep -q '^--- PASS: TestJointWorkerFrames (' "$tmp/identity"
+for name in short exact extra malformed excess_space hidden_frame; do
+  grep -Eq "^[[:space:]]+--- PASS: TestJointWorkerFrames/$name [(]" "$tmp/identity"
+done
+grep -q '^--- PASS: TestJointWorkerCompletion (' "$tmp/identity"
+for name in initial resumed null empty unknown malformed duplicate short_certificate early late certificate operation digest action; do
+  grep -Eq "^[[:space:]]+--- PASS: TestJointWorkerCompletion/$name [(]" "$tmp/identity"
 done
 mkdir "$tmp/docker"
 arch=$(engine image inspect "$image" --format '{{.Architecture}}')
@@ -75,6 +83,7 @@ trap 'engine rm -f "$cid" >/dev/null' EXIT
 COPYFILE_DISABLE=1 tar cf - hostruntime.test nodeteardown.test hostruntime nodeteardown |
   engine exec -i -w /tmp "$cid" tar xf -
 engine exec "$cid" sh -ec 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " " > /etc/machine-id'
+engine exec -w /tmp "$cid" chmod 0755 nodeteardown.test
 engine exec -i -w /tmp "$cid" "$binary" -test.run="^${fixture}$" -test.v -test.timeout=150s
 CHILD
 chmod 700 "$tmp/child"
@@ -90,6 +99,8 @@ for scenario in single restart; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointOrdinaryInventory/$scenario [(]" "$tmp/result"
 done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
+grep -q 'fresh service identity plan verified after prior selector refusal$' "$tmp/result"
+grep -q 'both qualified plans refused after administrator demotion$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownQualifiedClient (' "$tmp/result"
 grep -q 'resumed client bound the original qualification provenance$' "$tmp/result"
 grep -q 'heartbeat change withheld the signed response until a fresh sequence review$' "$tmp/result"

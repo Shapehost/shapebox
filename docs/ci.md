@@ -374,6 +374,12 @@ requires the node client to retain its qualified identity across restart.
 It runs separately from the five required checks. A skipped job provides
 no evidence.
 
+Before starting the isolated worker, the joint runner checks all six
+frame boundaries and fourteen completion cases. An initial completion
+must encode the entire zero-valued request. A resumed completion must
+identify the pinned certificate, operation and command digest. The SQL
+parent compares the operation and digest against its expected values.
+
 The [fixture runner](../scripts/lab/teardown-joint-test.sh) needs a
 non-root user for `initdb` and a local Docker socket. This job runs on
 GitHub-hosted Ubuntu 24.04 directly. It verifies the Go 1.27.3 archive,
@@ -384,7 +390,9 @@ for explicit passes from all six joint tests, the ordinary `single`
 and `restart` subcases and the SQL qualification comparison. It requires
 evidence that the resumed client bound the original provenance and that
 a heartbeat change during signing withheld the response until a fresh
-review. The regular PostgreSQL job skips the six joint tests without the
+review. The paired run must also reject the previous selector, verify
+a fresh service identity plan and refuse both plans after administrator
+demotion. The regular PostgreSQL job skips the six joint tests without the
 isolated child.
 
 The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds

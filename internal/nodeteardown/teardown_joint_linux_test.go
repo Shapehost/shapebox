@@ -245,7 +245,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 			// Reject a client replacement after one rebuild, then require
 			// both rebuilds again for a new successful challenge.
 			// The qualified comparison requires another pair of walks.
-			cases[1].checks += 5
+			cases[1].checks += 6
 			cases[1].walks += 5
 			total += 3
 		}
@@ -264,6 +264,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 		var previous jointtest.PairedRefreshResponse
 		var candidate Plan
 		var retained pairedPlanEvidence
+		var acceptance hostruntime.QualificationProvenanceAcceptance
 		refreshes := 0
 		if phase == "first" {
 			cases = cases[:1]
@@ -644,8 +645,8 @@ func jointComparator(t *testing.T, history jointHistory) {
 						}
 						locked()
 						scope := p.pairedOutput
-						restore := stageJointQualified(t, identity, *supplied.Qualified, scope.acceptance)
-						defer restore()
+						acceptance = scope.acceptance
+
 						qualified := func() error {
 							return p.confirmQualifiedPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, got teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
 								locked()
@@ -659,6 +660,19 @@ func jointComparator(t *testing.T, history jointHistory) {
 								return response.Observation, response.Signature, nil
 							})
 						}
+						// Even the real service-written file needs a fresh review when
+						// its inode differs from the one in the blocked plan.
+						priorChecks = checks
+						func() {
+							restore := exchangeJointQualified(t, identity, *supplied.Qualified, scope.acceptance)
+							defer restore()
+							if qualified() != errInventoryPreview || refreshes != 17 || checks != priorChecks+1 {
+								t.Fatal("qualified replacement refusal boundary", refreshes, checks-priorChecks)
+							}
+						}()
+						locked()
+						restore := stageJointQualified(t, identity, *supplied.Qualified, scope.acceptance)
+						defer restore()
 						// Removing the signed helper record must stop the read before
 						// a plan challenge, even with a matching client and SQL pin.
 						acceptedPath := ws + "/qualification-provenance/" + input.Challenge + ".accepted.json"
@@ -761,6 +775,27 @@ func jointComparator(t *testing.T, history jointHistory) {
 				}
 			} else if err != errInventoryPreview || !reflect.DeepEqual(plan, Plan{}) || !reflect.DeepEqual(result, pairedInventoryReview{}) {
 				t.Fatal("paired refusal exposed evidence", name, err)
+			}
+			if name == "fresh comparison" && !warm {
+				locks, builds, drains = 0, 0, 0
+				next := jointFreshReview{
+					env: env, in: in, before: before, request: q, authority: authority,
+					refresh: *review.pairedRefresh, signed: signed, original: originalInstall,
+					client: *supplied.Qualified, acceptance: acceptance,
+					dir: dir, oldPin: recordPin, oldPlan: retained.binding,
+					locked: locked, send: send, receive: receive,
+					observe: func(p *planner, host Host) inventoryObservation {
+						observed := local
+						observed.Owners = jointPairedTerminals(t, p, host, root, q, graph, authority.Qualification, input.Receipt, capture)
+						return observed
+					},
+				}
+				next.compare(t, ctx)
+				if locks != 1 || builds != 5 || drains != 10 {
+					t.Fatal("incomplete service identity review", locks, builds, drains)
+				}
+				must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+				must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
 			}
 			after, err := Build(ctx, f.env, in)
 			if err != nil || !reflect.DeepEqual(after, before) {

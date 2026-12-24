@@ -5911,6 +5911,24 @@ PostgreSQL 16.16 race tests passed for proof consumption, HTTP session
 boundaries, discovery and revocation, and the [independent client](../../design/independent-client-review.md#terminal-and-preview-combinations-on-16-december).
 Installed DNS, TLS and client qualification remain open.
 
+## Service account qualification on 17 December
+
+At `46e4bf70e` the [paired restart](../../design/teardown-freshness.md#service-account-restart-on-17-december-2026)
+ran under the service account and rejected a different identity inode
+before the issuer challenge. Six joint tests passed in 57.025 seconds
+with race detection on the PostgreSQL side. Linux ARM64 integration vet,
+four administrator guards and two paired message tests passed. S04 still
+requires a fresh installed review and independent custody.
+
+## Fresh qualification review on 17 December
+
+At `daa13b41b` the [saved identity comparison](../../design/teardown-freshness.md#fresh-review-of-the-saved-identity-on-17-december-2026)
+passed under one DATA lock. It required five builds and ten drain
+checks. The six joint tests passed in 57.985 seconds with race detection
+on the PostgreSQL side. Linux ARM64 integration vet, four administrator
+guards and both paired message tests passed. S04 remains open for
+independent custody and installed review before apply.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -5996,6 +6014,19 @@ custody and paired issuer restart tests. It did not exercise the separate
 publisher process in the Linux joint test. Installed custody and the
 fresh control-plane check under the original DATA lock remain open.
 
+## Service identity restart checks on 24 December
+
+At `9f78abba2` ten portable tests passed with race detection, including
+the eleven identity rejection cases. The Linux AMD64 integration build
+included the service worker and paired comparator. Integration vet passed
+for the client, reviewer, host runtime, machines and proof packages.
+
+The [fixture runner](../../../scripts/lab/teardown-joint-test.sh) now
+requires both the fresh service plan after stale selector refusal and
+refusal of both plans after administrator demotion. Removing either line
+from a synthetic log failed the check. The integrated Linux run remains
+pending. Independent custody and installed apply remain open.
+
 ## Qualified identity and joint evidence on 24 December
 
 Twelve focused tests passed under the race detector with PostgreSQL
@@ -6076,3 +6107,37 @@ a higher generation. Both restore tests rejected signed replies returned
 with errors. No target database remained. A separate negative run rejected
 a shared cluster and integration vet passed. Durable operator recovery and
 live gateway qualification remain open.
+
+## Joint worker reporting on 24 December
+
+The worker keeps its own diagnostics private. The supervising command
+now reports resumed provenance only after a successful worker exit,
+a second qualification check and the final locked identity check.
+Both Linux AMD64 integration packages compiled and passed vet. The
+runner accepted a complete synthetic log and rejected all fourteen
+single omissions. The combined worker still needs hosted execution.
+
+[Linux inventory job 159587276364](https://github.com/Shapehost/shapebox/actions/runs/51630186721/job/159587276364)
+on `13cf2f984` passed the six earlier joint tests, both ordinary
+subcases and both stop tests. It reported the matching enrollment
+receipt after reopen without redelivery and stopped both databases.
+That run predates the service worker.
+
+The service worker reader now reserves a byte to distinguish EOF from
+the one MiB limit. Six race-enabled cases passed, including an exact
+fit and a trailing frame hidden beyond the limit. The isolated runner's
+portable checks passed and require each case. The Linux AMD64 reviewer
+test binary compiled and integration vet passed.
+
+## Worker completion checks on 24 December
+
+At `90b2a4a3a`, the [worker reader](../../../internal/nodeteardown/joint_worker_frames_test.go)
+required the exact JSON encoding of the completion body. An absent
+field, a duplicate field, a short certificate array and a completion
+from the other phase all failed. The parent discards child diagnostics
+and reports the exchange and exit status on failure.
+
+Four portable tests passed with race detection, including all fourteen
+completion cases and six frame boundaries. The Linux AMD64 reviewer
+compiled and passed integration vet. The isolated service worker still
+needs hosted execution. This fixture grants no teardown authority.
