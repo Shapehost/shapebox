@@ -295,6 +295,12 @@ func stoppedGroupValue(fd int, name, want string) bool {
 	}
 	f := os.NewFile(uintptr(n), name)
 	defer f.Close()
+	if name == "cgroup.freeze" || name == "cgroup.events" {
+		var st unix.Stat_t
+		if unix.Fstat(n, &st) != nil || !trustedFreezerFile(st) {
+			return false
+		}
+	}
 	got, err := io.ReadAll(io.LimitReader(f, int64(len(want)+1)))
 	return err == nil && string(got) == want
 }

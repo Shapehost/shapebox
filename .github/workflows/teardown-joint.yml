@@ -1,4 +1,4 @@
-name: Joint teardown fixtures
+name: Joint teardown and stop fixtures
 
 on:
   workflow_dispatch:
@@ -7,10 +7,18 @@ on:
     paths:
       - .github/workflows/teardown-joint.yml
       - scripts/lab/teardown-joint-test.sh
+      - scripts/lab/stop-verification-joint-test.sh
+      - internal/executiongrant/stop_verification*.go
+      - internal/hostruntime/stop_verification*.go
+      - internal/machines/stop_verification*.go
       - internal/machines/teardown*.go
       - internal/nodeteardown/**
       - internal/teardownproof/**
       - internal/hostruntime/*teardown*.go
+      - internal/hostruntime/accepted_generation_linux*.go
+      - internal/nodeclient/enrollment_review*.go
+      - internal/nodeclient/qualified*.go
+      - internal/nodeclient/qualification*.go
 
 permissions:
   contents: read
@@ -55,7 +63,14 @@ jobs:
           test "$(go env GOVERSION)" = go1.27.3
           test "$(go env CGO_ENABLED)" = 1
           initdb --version
+          go test -count=1 -v -run '^TestQualifiedIdentityPersistsAcrossRestart$' ./internal/nodeclient |
+            tee "$RUNNER_TEMP/qualified-client.log"
+          grep -q '^--- PASS: TestQualifiedIdentityPersistsAcrossRestart (' "$RUNNER_TEMP/qualified-client.log"
           image=alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
           grep -Fxq "image=$image" scripts/lab/teardown-joint-test.sh
+          grep -Fxq "image=$image" scripts/lab/stop-verification-joint-test.sh
           docker --context default pull "$image"
           bash scripts/lab/teardown-joint-test.sh default
+      - name: Verify stop disk sync and cross-process approval
+        shell: bash
+        run: bash scripts/lab/stop-verification-joint-test.sh default
