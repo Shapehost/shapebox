@@ -325,6 +325,12 @@ capture progress, deletion progress, restart with two failed captures
 and restart after a lost helper or completion reply. The full node
 client package still runs. These fixtures use synthetic inputs.
 
+The unit job requires the guest file process test and all three exit
+points to pass. The child exits before publication, after publication
+before writing a receipt, or after receipt rename before directory sync.
+The parent reopens the transfer and checks payload identity, journal
+contents, replay and capacity on the same running kernel.
+
 After the source guards, the [workflow](../.github/workflows/ci.yml)
 requires an explicit pass for [the signed qualification reader](../internal/hostruntime/accepted_generation_linux_test.go).
 It uses a disposable root-owned workspace under the container's writable
@@ -362,7 +368,9 @@ the job. The source keeps its original empty test database until shutdown.
 
 The split-role round trip uses the source cluster. It requires refusal
 for the runtime role and a successful restore check with a non-superuser
-that can create databases. Scheduled takeover and fenced startup use
+that can create databases. It also checks operation replay and retained
+outbox rows after pruning one of two synthetic runtime observations.
+Scheduled takeover and fenced startup use
 the second cluster after removing the source database. The startup test
 builds the control plane and opens TLS and metrics listeners on loopback.
 It restores the newer point, the older point and the newer point again,

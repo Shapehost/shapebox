@@ -7363,3 +7363,25 @@ failed while the account was disabled. After reactivation, a fresh
 challenge produced a verified signature. The fixture kept the same plan,
 export and roles. Both disposable database runs stopped. Installed
 revalidation under the original DATA lock and teardown remain open.
+
+## Terminal expiry, upload interruption and outbox recovery on 24 December
+
+At `379b10c2d` both [terminal gateway tests](../../../internal/httpapi/terminal_revocation_integration_test.go)
+passed with race detection on PostgreSQL 16.16. Aging only the terminal
+during a dispatched read, input or resize closed the socket with
+`session_ended` before any output or acknowledgement. Login still worked,
+a new ticket returned 409 and there was no second dispatch. This accelerated
+case leaves the one-hour browser drill open for S18.
+
+At `104c8fee7` the [split-role round trip](../../../internal/cprecovery/role_split_restore_integration_test.go)
+passed twice with race detection. A synthetic older revision had the later
+timestamp. Pruning removed only that revision. The restored runtime role
+read the same command, both transitions and the latest runtime event.
+Admission and first-transition replay created no new events. A further
+prune removed zero rows. The focused runner confirmed database and role
+cleanup. This covers outbox retention for S36 with synthetic observations.
+
+At `2bdd81fc6` the [upload test](../../../internal/guestfilestream/recovery_process_linux_test.go)
+compiled for Linux AMD64 and passed vet. The runner rejected each of four
+simulated skips. Execution on Linux, installed transfer recovery and
+power loss remain unverified. A process exit preserves kernel state.
