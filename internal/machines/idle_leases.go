@@ -112,6 +112,19 @@ func (s *Store) changeKeepalive(ctx context.Context, p auth.Principal, project, 
 		if m.DesiredState != "running" || m.ObservedState != "running" {
 			return z, ErrConflict
 		}
+		// PostgreSQL can evaluate the expiry predicate before waiting on a
+		// row lock. Lock the owned lease first so the UPDATE uses a fresh clock.
+		var lockedID string
+		if e = tx.QueryRowContext(ctx, `SELECT id FROM machine_keepalive_leases
+			WHERE id=$1 AND machine_id=$2 AND auth_session_id=$3 AND user_id=$4
+			AND generation=$5 AND released_at IS NULL FOR UPDATE`, lease, machine, p.SessionID, p.User.ID, m.Generation).Scan(&lockedID); e == sql.ErrNoRows {
+			return z, ErrConflict
+		} else if e != nil {
+			return z, e
+		}
+		if e = checkIdleExpiry(ctx, tx, p); e != nil {
+			return z, e
+		}
 		result, e = scanLease(tx.QueryRowContext(ctx, `UPDATE machine_keepalive_leases SET expires_at=LEAST(clock_timestamp()+make_interval(secs=>$5::integer),(SELECT expires_at FROM auth_sessions WHERE id=$3)) WHERE id=$1 AND machine_id=$2 AND auth_session_id=$3 AND user_id=$4 AND generation=$6 AND released_at IS NULL AND expires_at>clock_timestamp() RETURNING `+leaseColumns, lease, machine, p.SessionID, p.User.ID, ttl, m.Generation))
 	}
 	if e == sql.ErrNoRows {

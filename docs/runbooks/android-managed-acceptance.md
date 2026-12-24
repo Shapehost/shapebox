@@ -8,14 +8,15 @@ a later lab run. **Nothing here has run against a managed node yet**: the driver
 observer and their unit tests are source evidence only, and the tracker keeps
 M6-01–05 and M0-10 open until a real run is reviewed.
 
-Run it in this order, each as a separate authorized run:
+Use the following order. Each run needs authorization.
 
 1. `cycles: 2` — M6-01 cold readiness plus the two-cycle managed gate.
 2. `cycles: 100` — M0-10 (the report claims M0-10 only when `cycles >= 100`).
 3. `cycles: 2` with an `m6_04` block — M6-04 representative apps, graphics
    profile and concurrent viewers (see [M6-04 steps](#m6-04-steps-optional-m6_04-block)).
-   It can be combined with run 1. Run it separately if run 1 has not passed
-   yet, so an app-set finding does not hide an M6-01 result.
+   If the pilot authorization includes M6-04, you can use the combined
+   configuration in run 1 and omit run 3. A separate pilot lets reviewers
+   assess readiness independently of app-set failures.
 
 `cycles` is limited to 300 so one run stays inside the client's durable request
 budget (1024 request records per state directory; each cycle records three).
@@ -204,6 +205,13 @@ Known limits of the M6-04 evidence:
    `current_operation` for the requested runtime. A machine ID and boot ID
    can remain unchanged across resumes.
    Refresh both observer and driver pins when staging this correction.
+   For M6-03, require a hexadecimal Android ID on both observations.
+   A missing settings value cannot establish a copy. Optional SSH host
+   public keys and ADB authorization files count as absent only when a
+   directory listing confirms absence. The observer uses GNU `ls` in the
+   guest and Toybox `ls` inside Android. If a listing or read fails and
+   absence cannot be confirmed, stop and check the observer environment.
+   An empty file also fails the observation. Keep raw values out of the report.
 8. **Vantage point.** The driver runs on a lab host that is *not* the node and can
    reach the CP origin and the node's addresses. Configure `external_adb_targets`
    with the node's IPv4 and IPv6 addresses on both ADB ports, for example
@@ -291,6 +299,26 @@ same configuration. The two-sample median is the midpoint of the two
 durations. Only cycle 2 collects an earlier checkpoint. Check the longer
 sample and allow for 99 collections, setup, teardown and timing variation
 before reserving a window. A failed trial or simulation cannot size it.
+
+For M6-04, copy the two-cycle configuration to
+`/ABS/PRIVATE/android-acceptance-m604.json` and add the top-level
+[`m6_04` block](#m6-04-steps-optional-m6_04-block) with the approved APK
+set and installed viewer limit. Use this command for the separate run or
+in place of the pilot command when combining them.
+
+```sh
+cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
+  /ABS/PRIVATE/bin/android-acceptance \
+    --config /ABS/PRIVATE/android-acceptance-m604.json \
+    --state-dir /ABS/PRIVATE/runs/android-m604-state \
+    --output /ABS/PRIVATE/runs/android-m604-out
+```
+
+Record the run ID against each gate it covers. A passing 100-cycle run
+without `m6_04` checks the probe on each resume and leaves M6-04 open.
+For M6-04, review the complete passing run, including the sample app
+assertions, graphics measurements, viewer checks, final source readback
+and cleanup. A combined pilot still contributes only two cycles.
 
 ## Expected output
 

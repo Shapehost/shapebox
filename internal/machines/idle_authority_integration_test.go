@@ -35,10 +35,10 @@ func TestIdleWakeCommitConfirmation(t *testing.T) {
 	}
 }
 
-// Hold either the machine lock through session expiry or an uncommitted
-// demotion through authorization. Verify the wait before releasing the gate.
+// Hold the machine or lease lock through expiry, or an uncommitted demotion
+// through authorization. Verify the wait before releasing the gate.
 func TestIdleQueuedAuthority(t *testing.T) {
-	for _, scenario := range []string{"expiry", "demotion", "lease expiry"} {
+	for _, scenario := range []string{"expiry", "demotion", "lease expiry", "lease deadline"} {
 		t.Run(scenario, func(t *testing.T) {
 			s, db, ctx, _, c, _ := execStoreFixture(t)
 			p := terminalTestPrincipal(t, db, ctx, "operator")
@@ -56,16 +56,25 @@ func TestIdleQueuedAuthority(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch scenario {
-			case "expiry", "lease expiry":
-				if scenario == "lease expiry" {
+			case "expiry", "lease expiry", "lease deadline":
+				if scenario == "lease deadline" {
+					// Commit the shorter deadline before taking the lock. The
+					// blocker must not create a new tuple when it releases it.
+					if err := db.QueryRowContext(ctx, `UPDATE machine_keepalive_leases SET expires_at=clock_timestamp()+interval '1 second' WHERE id=$1 RETURNING expires_at`, lease.ID).Scan(&lease.ExpiresAt); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if scenario != "expiry" {
 					if _, err := gate.ExecContext(ctx, `SELECT id FROM machine_keepalive_leases WHERE id=$1 FOR UPDATE`, lease.ID); err != nil {
 						t.Fatal(err)
 					}
 				} else if err := idleLock(ctx, gate, c.MachineID); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := db.ExecContext(ctx, `UPDATE auth_sessions SET expires_at=clock_timestamp()+interval '1 second' WHERE id=$1`, p.SessionID); err != nil {
-					t.Fatal(err)
+				if scenario != "lease deadline" {
+					if _, err := db.ExecContext(ctx, `UPDATE auth_sessions SET expires_at=clock_timestamp()+interval '1 second' WHERE id=$1`, p.SessionID); err != nil {
+						t.Fatal(err)
+					}
 				}
 			case "demotion":
 				if _, err := gate.ExecContext(ctx, `UPDATE project_memberships SET role='viewer' WHERE project_id=$1 AND user_id=$2`, execProject, p.User.ID); err != nil {
@@ -84,7 +93,7 @@ func TestIdleQueuedAuthority(t *testing.T) {
 					return err
 				},
 			}
-			if scenario == "lease expiry" {
+			if scenario == "lease expiry" || scenario == "lease deadline" {
 				actions = map[string]func() error{"renew": actions["renew"]}
 			}
 			type result struct {
@@ -109,7 +118,20 @@ func TestIdleQueuedAuthority(t *testing.T) {
 				case <-time.After(5 * time.Millisecond):
 				}
 			}
-			if scenario != "demotion" {
+			want := ErrUnauthorized
+			if scenario == "lease deadline" {
+				want = ErrConflict
+				var live bool
+				if err := db.QueryRowContext(ctx, `SELECT clock_timestamp() < $1`, lease.ExpiresAt).Scan(&live); err != nil || !live {
+					t.Fatal("renewal must queue before the lease expires", err)
+				}
+				if _, err := db.ExecContext(ctx, `SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM $1::timestamptz-clock_timestamp()))+0.01)`, lease.ExpiresAt); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.QueryRowContext(ctx, `SELECT $1::timestamptz <= clock_timestamp() AND clock_timestamp() < expires_at FROM auth_sessions WHERE id=$2`, lease.ExpiresAt, p.SessionID).Scan(&live); err != nil || !live {
+					t.Fatal("expected expired lease and live session", err)
+				}
+			} else if scenario != "demotion" {
 				if _, err := db.ExecContext(ctx, `SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM expires_at-clock_timestamp()))+0.01) FROM auth_sessions WHERE id=$1`, p.SessionID); err != nil {
 					t.Fatal(err)
 				}
@@ -119,7 +141,7 @@ func TestIdleQueuedAuthority(t *testing.T) {
 			}
 			for range actions {
 				r := <-done
-				if !errors.Is(r.err, ErrUnauthorized) {
+				if !errors.Is(r.err, want) {
 					t.Errorf("%s returned %v", r.name, r.err)
 				}
 			}

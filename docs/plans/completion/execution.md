@@ -5467,6 +5467,24 @@ one missing the locked review even with a matching file digest.
 The fixture supervisor still supplied the initial trust and current
 scope. Installed authorization under the DATA lock remains unverified.
 
+## Custody and receipt review on 23 December
+
+At `b31bd020e`, ten tests passed in shuffled order with PostgreSQL 16.16
+and the Go race detector. The [custody window tests](../../../internal/machines/teardown_inventory_paired_challenge_test.go)
+rejected a future or expired export and expiry during signing or transit.
+The [enrollment history cases](../../../internal/machines/teardown_installation_audit_test.go)
+accepted an unrelated qualification and rejected a second node claiming
+the same receipt. The run covered paired issuer restart, enrollment
+history and two-admin review in fixtures. Independent installed custody
+and the final locked control-plane check remain open.
+
+After integrating `93e56922c`, all ten tests passed again at `f4c47c4f0`
+with PostgreSQL 16.16 and the race detector (shuffle seed
+`1798030574276144000`). The run included the [paired issuer restart](../../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+and [two-administrator export review](../../../internal/machines/teardown_inventory_approval_integration_test.go).
+The disposable database shut down cleanly. The run used synthetic
+history and left the retained archives untouched.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
@@ -5868,3 +5886,60 @@ keys. Preview origin tests passed three shuffled race runs. Four
 PostgreSQL 16.16 race tests passed for proof consumption, HTTP session
 boundaries, discovery and revocation, and the [independent client](../../design/independent-client-review.md#terminal-and-preview-combinations-on-16-december).
 Installed DNS, TLS and client qualification remain open.
+
+## Enrollment and stop verification on 24 December
+
+At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
+tests passed without skips on PostgreSQL 16.16 with the Go race detector
+and shuffle seed `1798123546261319000`. The disposable database stopped.
+
+At `d9b058e0d`, the [identity fixture](../../../internal/nodeteardown/joint_client_identity_test.go)
+accepted the original client and rejected all eleven changed identities
+on macOS. Before the fix it accepted trailing data on either the private
+key or the issued certificate. The Linux AMD64 comparator and host
+fixture cross-compiled and passed integration vet. This revision still
+needs the joint Linux run. The fixture checks initial enrollment only.
+Separate reviewer starts do not establish continuous DATA lock ownership
+through installed apply.
+
+The [hosted stop run](https://github.com/Shapehost/shapebox/actions/runs/51606699391/job/159508507829)
+at `211967986` passed the disk sync case `issued_before_challenge` and
+the cross-process approval test. The six inventory and handoff tests
+also passed on that revision. Both disposable databases stopped.
+The stop remained pending with reservations held. LNX-24 still needs
+installed interruption recovery and a durable terminal result.
+
+## Qualification renewal review on 24 December
+
+At `72fa32292`, the [PostgreSQL comparison](../../../internal/machines/teardown_qualified_client_integration_test.go)
+still matched the selected acceptance after a new challenge in the same
+epoch. Once the renewal was accepted the old comparison failed. The new
+one passed until revocation. Thirteen PostgreSQL 16.16 tests passed
+without skips under the race detector (shuffle seed `1798124152750747000`).
+The disposable database shut down cleanly.
+
+Ten portable client, plan and review tests passed with race detection,
+including all eleven changed identity cases. The Linux AMD64 test
+binaries compiled and integration vet passed for the client, issuer,
+reviewer, helper and proof packages. The [CI job](../../ci.md#the-hostruntime-guard-selection)
+now requires an explicit pass for the signed acceptance reader. Execution
+on Linux for this revision remains pending.
+
+The [hosted custody run](https://github.com/Shapehost/shapebox/actions/runs/51607343317/job/159510668219)
+at `e37d78d92` passed six joint tests and the ordinary single and restart
+cases. Its race-enabled PostgreSQL 16.16 parent finished in 48.382 seconds
+and the database stopped. This earlier revision cannot verify the new
+qualification comparison or installed apply under continuous DATA lock.
+
+## Enrollment digest during renewal on 24 December
+
+At `6681bf586`, sixteen tests passed without skips on PostgreSQL 16.16
+with race detection and shuffle seed `1798124426136798000`. The
+[qualification comparison](../../../internal/machines/teardown_qualified_client_integration_test.go)
+accepted the original enrollment digest while renewal was pending.
+After acceptance it rejected the old observation and the new observation
+with the old digest. It accepted the new observation with a reconciled
+digest until revocation. The run included the selector file, matching,
+custody and paired issuer restart tests. It did not exercise the separate
+publisher process in the Linux joint test. Installed custody and the
+fresh control-plane check under the original DATA lock remain open.

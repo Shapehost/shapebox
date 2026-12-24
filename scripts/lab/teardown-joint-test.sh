@@ -28,10 +28,17 @@ cleanup() {
   if [[ -f $tmp/db/postmaster.pid ]]; then
     pg_ctl -D "$tmp/db" -m fast -w stop || return 1
   fi
-  rm -rf "$tmp"
+  rm -rf "$tmp" || failed=1
   return "$failed"
 }
-trap cleanup EXIT
+trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
+# Check public identity pins before starting any child or database.
+go test -tags integration -count=1 -v -run '^TestJointClientIdentityPin$' ./internal/nodeteardown |
+  tee "$tmp/identity"
+grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
+for name in private_key CSR leaf_node CA server_URL server_CA duplicate_node sequence node_CA_hash trailing_certificate trailing_key; do
+  grep -Eq "^[[:space:]]+--- PASS: TestJointClientIdentityPin/$name [(]" "$tmp/identity"
+done
 mkdir "$tmp/docker"
 arch=$(engine image inspect "$image" --format '{{.Architecture}}')
 [[ $arch == amd64 || $arch == arm64 ]]
