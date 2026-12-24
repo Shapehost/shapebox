@@ -7410,3 +7410,23 @@ Linux AMD64 compilation and vet passed for fsidentity, hostruntime,
 nodeteardown and nodeclient. The runner rejected each of 53 simulated
 node client skips and 12 host runtime skips. Linux execution and
 installed review remain pending. INS-46 stays open.
+
+## Reusing a machine or installation on 24 December
+
+At `beac378ce` the [route restore test](../../../internal/machines/preview_customer_route_restore_integration_test.go)
+checked the original request key and a new key against backups taken
+before and after withdrawal. The copied session failed authorization.
+The fresh session encountered a conflict with the independent generation
+floor or the restored withdrawal. All eight refusals left the original
+route as the only row for the machine and made no operator request.
+The race test passed on separate PostgreSQL 16 clusters. Both stopped
+after the target database and temporary roles were removed.
+
+At `6de69385d` the [paired review fixture](../../../internal/nodeteardown/joint_fresh_linux_test.go)
+keeps the same DATA identity and installation plan while changing only
+the expected intent or completion digest. Initial and reopened review
+must refuse each change before contacting the authority. Each reopened
+case adds one baseline build and drain check under the held lock. The
+fixture now expects 14 builds and 22 drain checks. Linux AMD64 integration
+compilation and vet passed. Hosted execution and independent review of
+each retained installation remain outstanding.
