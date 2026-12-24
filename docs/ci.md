@@ -264,8 +264,10 @@ with verified ownership and block the subsequent workspace scan.
 Five additional cases require fresh authority before inventory, the helper
 probe, the host observation and repeated workspace scans. A parent test
 can pass with skipped subtests.
-The runner also requires four rollback suites and 34 individual
-passes for service state, cgroup ownership and backup comparisons.
+The runner also requires four rollback suites and individual passes
+for service state, cgroup ownership and backup comparisons.
+Replacing a backup with identical content or rewriting a live unit
+during the last cgroup read must withhold all file results.
 The forward review compares the node, helper and any forwarding unit
 again after hashing the helper executable. A pending job or changed
 transition timestamp invalidates the observation.

@@ -33,6 +33,7 @@ require_pass TestRollbackGroups/{both_present,wrong_helper_uid,wrong_helper_gid,
 require_pass TestUpgradeBackupFormsLocked/rollback_files_{mixed,restart,reboot,displaced_group,pending_job,late_replacement,service_lock_lost}
 require_pass TestUpgradeBackupFormsLocked/rollback_files_final_{displaced_group,group_read_error}
 
+require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{backup_replacement,live_rewrite}
 require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{transition,displaced_group,lock_lost,cancel,unit_read_error,group_read_error}
 
 # A successful parent alone does not establish that the root-owned fixture ran.

@@ -40,6 +40,8 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"rollback files final pending job", "swapped", true, false},
 		{"rollback files final lock lost", "swapped", true, false},
 		{"rollback files final cancel", "swapped", true, false},
+		{"rollback files after confirmation backup replacement", "swapped", true, false},
+		{"rollback files after confirmation live rewrite", "swapped", true, false},
 		{"rollback files after confirmation transition", "swapped", true, false},
 		{"rollback files after confirmation displaced group", "swapped", true, false},
 		{"rollback files after confirmation unit read error", "swapped", true, false},
@@ -268,10 +270,15 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 							tc.name == "rollback files final displaced group" && calls == 3 {
 							ids[1]++
 						}
-						// Lose the lock or cancel during the last group read,
+						// Disturb the review during the last group read,
 						// after the unit observation has already succeeded.
 						if calls == 4 {
 							switch tc.name {
+							case "rollback files after confirmation backup replacement":
+								replace(files.backups, backups[helper])
+							case "rollback files after confirmation live rewrite":
+								path := filepath.Join(files.units.Name(), helperUnitName)
+								journalOK(t, os.WriteFile(path, []byte(live[helper].body+"\n"), 0644))
 							case "rollback files after confirmation group read error":
 								return ids, ErrRecoveryRequired
 							case "rollback files after confirmation displaced group":
