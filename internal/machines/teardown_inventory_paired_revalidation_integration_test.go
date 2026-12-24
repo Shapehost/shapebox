@@ -5,6 +5,7 @@ package machines
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"database/sql"
 	"testing"
 	"time"
@@ -186,6 +187,75 @@ func TestTeardownPairedRevalidation(t *testing.T) {
 		refuse("demoted", *state, [32]byte{12}, pk, 0)
 		rejectRecovery("demoted", *state)
 		change("UPDATE auth_users SET platform_admin=true WHERE id='second'")
+		// Keep the recovered export, plan, custody and platform roles fixed.
+		// Disable only the account during the last custody read on each side
+		// of signing. Neither a cached approval nor issuer restart may help.
+		installation := scope.Installation
+		plan := teardownproof.PairedPlan{
+			Plan: sha256.Sum256([]byte("plan")), Request: sha256.Sum256([]byte("request")), Graph: sha256.Sum256([]byte("graph")),
+			Signature: sha256.Sum256(state.candidate.inventory.Signature), ResponseKey: pk, PlanFile: installation.PlanFile,
+			Intent: installation.Intent, Complete: installation.Complete, DataIdentity: installation.DataIdentity,
+		}
+		commitment, err := state.expected.PlanCommitment(plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, tc := range []struct {
+			name, admin      string
+			read, signatures int
+		}{
+			{"requester_disabled_before_sign", p.Scope.Actor, 2, 0},
+			{"requester_disabled_before_reply", p.Scope.Actor, 4, 1},
+			{"second_disabled_before_sign", p.SecondAdmin, 2, 0},
+			{"second_disabled_before_reply", p.SecondAdmin, 4, 1},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				reads, signatures := 0, 0
+				set := func(q string) {
+					t.Helper()
+					result, err := f.Owner.ExecContext(ctx, q, tc.admin)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if n, err := result.RowsAffected(); err != nil || n != 1 {
+						t.Fatal("expected one administrator account transition", n, err)
+					}
+				}
+				custody := func(context.Context) ([32]byte, error) {
+					reads++
+					if reads == tc.read {
+						set("UPDATE auth_users SET disabled_at=clock_timestamp() WHERE id=$1 AND platform_admin AND disabled_at IS NULL")
+						t.Cleanup(func() {
+							if _, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET disabled_at=NULL WHERE id=$1 AND disabled_at IS NOT NULL", tc.admin); err != nil {
+								t.Error(err)
+							}
+						})
+					}
+					return commitment, nil
+				}
+				signer := func(_ context.Context, b []byte) ([]byte, error) {
+					signatures++
+					return ed25519.Sign(private, b), nil
+				}
+				nonce := [32]byte{16, byte(i)}
+				got, sig, err := state.answerPlan(ctx, s, reader, authority, source, pk, signer, nonce, plan, custody)
+				if err != ErrConflict || sig != nil || got != (teardownproof.PairedRevalidation{}) || ctx.Err() != nil ||
+					reads != tc.read || signatures != tc.signatures {
+					t.Fatal("account change did not stop the plan response", reads, signatures, err)
+				}
+				if saved, err := restore(*state); err == nil || saved != nil {
+					t.Fatal("issuer recovered with a disabled administrator", err)
+				}
+				set("UPDATE auth_users SET disabled_at=NULL WHERE id=$1 AND platform_admin AND disabled_at IS NOT NULL")
+				nonce[0]++
+				got, sig, err = state.answerPlan(ctx, s, reader, authority, source, pk, signer, nonce, plan, custody)
+				message, messageErr := state.expected.PlanMessage(plan, nonce)
+				if err != nil || messageErr != nil || got != state.expected || !ed25519.Verify(public, message, sig) ||
+					reads != tc.read+4 || signatures != tc.signatures+1 {
+					t.Fatal("missing fresh plan reply after account restoration", reads, signatures, err, messageErr)
+				}
+			})
+		}
 		during = func() {
 			change("UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1", origin.MachineID)
 		}

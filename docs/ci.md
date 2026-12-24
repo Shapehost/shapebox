@@ -426,6 +426,11 @@ and expiry while the caller still has time left. Separate directories
 let the test replace either custody file without changing the other
 file's parent.
 
+The PostgreSQL parent must also pass four account disablement cases.
+For each reviewer, disabling the account before signing or before the
+reply must prevent release and prevent recovery of the issuer state.
+Re-enabling the account requires a fresh challenge for a signed reply.
+
 Before starting the isolated worker, the joint runner checks all six
 frame boundaries and fourteen completion cases. An initial completion
 must encode the entire zero-valued request. A resumed completion must

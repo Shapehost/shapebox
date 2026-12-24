@@ -114,7 +114,7 @@ createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
-go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown(ExportTwoAdministrators|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown(PairedRevalidation|ExportTwoAdministrators|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
   tee "$tmp/result"
 for name in RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
@@ -123,6 +123,10 @@ for scenario in separate_installation_approvals prior_plan unassigned_plan other
   not_deleted reservation_held duplicate_row duplicate_machine reused_owner reused_head \
   missing_project missing_machine missing_owner missing_head missing_stop_digest missing_delete_digest; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownExportTwoAdministrators/$scenario [(]" "$tmp/result"
+done
+grep -q '^--- PASS: TestTeardownPairedRevalidation (' "$tmp/result"
+for scenario in {requester,second}_disabled_before_{sign,reply}; do
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownPairedRevalidation/$scenario [(]" "$tmp/result"
 done
 grep -q '^--- PASS: TestTeardownJointOrdinaryInventory (' "$tmp/result"
 for scenario in single restart; do
