@@ -6083,3 +6083,13 @@ tests passed again with the ready control. Integration vet passed for
 machines, migrations and control-plane recovery. The stream fixture used
 a shared session. Customer traffic admission and installed L17 browser
 and gateway checks remain open.
+
+## Forwarding exclusion in CI on 24 December
+
+The [joint workflow](../../../.github/workflows/teardown-joint.yml) now
+selects service installation changes and invokes the isolated rollback
+runner. The macOS serviceinstall suite, workflow lint, script syntax
+and image pin checks passed. The Linux AMD64 integration build included
+`TestRollbackEntryUnavailable` and both Linux vet configurations passed.
+Execution of this revision on hosted Linux remains pending. Refusal
+without systemd cannot establish installed service ownership or rollback.

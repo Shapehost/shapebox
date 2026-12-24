@@ -8,6 +8,8 @@ on:
       - .github/workflows/teardown-joint.yml
       - scripts/lab/teardown-joint-test.sh
       - internal/machines/teardown*.go
+      - scripts/lab/rollback-entry-test.sh
+      - internal/serviceinstall/**
       - internal/nodeteardown/**
       - internal/teardownproof/**
       - internal/hostruntime/*teardown*.go
@@ -58,4 +60,6 @@ jobs:
           image=alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
           grep -Fxq "image=$image" scripts/lab/teardown-joint-test.sh
           docker --context default pull "$image"
+          grep -Fxq "image=$image" scripts/lab/rollback-entry-test.sh
+          bash scripts/lab/rollback-entry-test.sh default
           bash scripts/lab/teardown-joint-test.sh default

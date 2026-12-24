@@ -350,9 +350,16 @@ skipped test is not evidence.
 
 The [joint workflow](../.github/workflows/teardown-joint.yml) runs on
 same-repository pull requests to `main` that change the workflow, its
-runner or the listed teardown paths. It also supports manual dispatch.
+runners or the listed teardown and service installation paths. It also
+supports manual dispatch.
 It runs separately from the five required checks. A skipped job provides
 no evidence.
+
+The [rollback runner](../scripts/lab/rollback-entry-test.sh) covers changes
+to `internal/serviceinstall`. It requires an explicit pass for
+`TestRollbackEntryUnavailable` in a separate container. The test checks
+forwarding lock contention at both issuer challenges, refusal without
+systemd and lock release. It cannot verify installed recovery.
 
 The [fixture runner](../scripts/lab/teardown-joint-test.sh) needs a
 non-root user for `initdb` and a local Docker socket. This job runs on
@@ -367,13 +374,14 @@ the previous selector and refusal of both qualified plans after one
 administrator loses access. The regular PostgreSQL job skips these
 tests without the isolated child.
 
-To reproduce all six tests, check out the tested revision on an approved
+To reproduce the fixtures, check out the tested revision on an approved
 disposable Linux host. Use a non-root account with Go 1.27.3, GCC, Git,
 tar, Bash and PostgreSQL 16 binaries on PATH. The default Docker context
 must use a local Unix socket. From the repository root, run
 
 ```sh
 docker --context default pull alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+bash scripts/lab/rollback-entry-test.sh default
 bash scripts/lab/teardown-joint-test.sh default
 ```
 
