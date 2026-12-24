@@ -128,7 +128,11 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 		}
 		// Both administrators can agree on bytes that still combine histories.
 		// Reject before treating the signed statement as a scoped approval.
-		for _, name := range []string{"prior plan", "unassigned plan", "other node", "unassigned node", "other generation", "no owners"} {
+		for _, name := range []string{
+			"prior plan", "unassigned plan", "other node", "unassigned node", "other generation", "no owners",
+			"not deleted", "reservation held", "duplicate row", "duplicate machine", "reused owner", "reused head",
+			"missing project", "missing machine", "missing owner", "missing head", "missing stop digest", "missing delete digest",
+		} {
 			t.Run(name, func(t *testing.T) {
 				var c teardownproof.Claims
 				if err := json.Unmarshal(review.inventory.Body, &c); err != nil || len(c.Machines) < 2 {
@@ -148,6 +152,36 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 					last.Evidence.GenerationSHA256 = strings.Repeat("8", 64)
 				case "no owners":
 					c.Machines = nil
+				case "not deleted":
+					last.Deleted = false
+				case "reservation held":
+					last.ReservationReleased = false
+				case "duplicate row":
+					*last = c.Machines[0]
+				case "duplicate machine":
+					last.Evidence.Owner.MachineID = c.Machines[0].Evidence.Owner.MachineID
+				case "reused owner", "reused head":
+					// Give the first row a distinct resumed head so only
+					// a cross-role operation collision can explain refusal.
+					first := &c.Machines[0].Evidence
+					first.HeadOperationID = strings.Repeat("f", 32)
+					if name == "reused owner" {
+						last.Evidence.Owner.OwnerOperationID = first.HeadOperationID
+					} else {
+						last.Evidence.HeadOperationID = first.Owner.OwnerOperationID
+					}
+				case "missing project":
+					last.Evidence.Owner.ProjectID = ""
+				case "missing machine":
+					last.Evidence.Owner.MachineID = ""
+				case "missing owner":
+					last.Evidence.Owner.OwnerOperationID = ""
+				case "missing head":
+					last.Evidence.HeadOperationID = ""
+				case "missing stop digest":
+					last.Evidence.StopSHA256 = ""
+				case "missing delete digest":
+					last.Evidence.DeleteSHA256 = ""
 				}
 				changed := review
 				body, err := json.Marshal(c)
