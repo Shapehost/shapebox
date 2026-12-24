@@ -5985,3 +5985,16 @@ digest until revocation. The run included the selector file, matching,
 custody and paired issuer restart tests. It did not exercise the separate
 publisher process in the Linux joint test. Installed custody and the
 fresh control-plane check under the original DATA lock remain open.
+
+## Service identity restart checks on 24 December
+
+At `9f78abba2` ten portable tests passed with race detection, including
+the eleven identity rejection cases. The Linux AMD64 integration build
+included the service worker and paired comparator. Integration vet passed
+for the client, reviewer, host runtime, machines and proof packages.
+
+The [fixture runner](../../../scripts/lab/teardown-joint-test.sh) now
+requires both the fresh service plan after stale selector refusal and
+refusal of both plans after administrator demotion. Removing either line
+from a synthetic log failed the check. The integrated Linux run remains
+pending. Independent custody and installed apply remain open.

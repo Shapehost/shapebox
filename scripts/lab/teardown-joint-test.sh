@@ -90,6 +90,8 @@ for scenario in single restart; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointOrdinaryInventory/$scenario [(]" "$tmp/result"
 done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
+grep -q 'fresh service identity plan verified after prior selector refusal$' "$tmp/result"
+grep -q 'both qualified plans refused after administrator demotion$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointWarmInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointFourOwnerInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointEnrolledOrdinaryHandoff (' "$tmp/result"

@@ -350,7 +350,10 @@ uses PostgreSQL 16 over a private Unix socket and pulls the pinned
 Alpine image before starting the tests. The Linux children have no
 network or host mounts. The parent runs with race detection and checks
 for explicit passes from all six top-level tests and the ordinary
-`single` and `restart` subcases. The regular PostgreSQL job skips these
+`single` and `restart` subcases.
+The paired run must report a fresh service identity plan after rejecting
+the previous selector and refusal of both qualified plans after one
+administrator loses access. The regular PostgreSQL job skips these
 tests without the isolated child.
 
 To reproduce all six tests, check out the tested revision on an approved
