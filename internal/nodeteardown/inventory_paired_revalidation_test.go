@@ -52,7 +52,7 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 	claims.Paired = &inventoryPairedProofs{Version: 1, Snapshots: []inventorySnapshotProof{pair}}
 	body := marshal(claims)
 	signed := inventoryExport{Body: body, Signature: ed25519.Sign(issuer, body)}
-	for name, want := range map[string]int{"valid": 3, "second replay": 1, "final replay": 2, "changed audit tip": 2, "changed approval": 2, "changed admin": 2, "demotion": 1, "final authority outage": 2, "canceled": 2, "failed fetch": 1, "wrong key": 0, "missing fetch": 0, "assignment witness": 0, "ordinary refresh": 0, "ordinary head": 0, "same admin": 0, "execution key": 0, "inventory key": 0, "different receipt": 0, "different generation": 0, "expiry extension": 0} {
+	for name, want := range map[string]int{"valid": 3, "second replay": 1, "final replay": 2, "changed audit tip": 2, "changed approval": 2, "changed admin": 2, "demotion": 1, "final authority outage": 2, "final signed error": 2, "canceled": 2, "failed fetch": 1, "wrong key": 0, "missing fetch": 0, "assignment witness": 0, "ordinary refresh": 0, "ordinary head": 0, "same admin": 0, "execution key": 0, "inventory key": 0, "different receipt": 0, "different generation": 0, "expiry extension": 0} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -105,6 +105,9 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 					t.Fatal(e)
 				}
 				sig := ed25519.Sign(signer, msg)
+				if name == "final signed error" && walks == 2 {
+					return reply, sig, context.DeadlineExceeded
+				}
 				if walks == 0 {
 					first = sig
 				}
@@ -150,6 +153,9 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 			}, func() bool { return true })
 			if name == "final authority outage" && (observations != 3 || len(seen) != 2 || ctx.Err() != nil) {
 				t.Fatal("expected final observation failure before refresh", observations, len(seen), ctx.Err())
+			}
+			if name == "final signed error" && (observations != 3 || len(seen) != 3 || ctx.Err() != nil) {
+				t.Fatal("expected a signed failure on the third fresh challenge", observations, len(seen), ctx.Err())
 			}
 			if walks != want {
 				t.Fatalf("walks = %d, want %d, error %v", walks, want, err)
