@@ -317,7 +317,10 @@ warning. A new source guard is picked up when its name matches the pattern;
 otherwise add its name to `GUARD_PATTERN`.
 
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
-the existing Linux jobs. The host runtime job requires a parent pass
+the existing Linux jobs. The unit job requires the six newest-backup
+retention cases, including sparse files up to 5 GiB, and checks both
+replacement refusals and successful cleanup of an incomplete entry.
+The host runtime job requires a parent pass
 and eight cases that cancel a partial artifact copy before the second
 read or write. Two additional passes check the running helper digest and
 partial read failures. The installer lock fixture requires an existing

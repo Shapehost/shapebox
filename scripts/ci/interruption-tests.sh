@@ -2,6 +2,21 @@
 # Run in the package's existing Linux job with its normal temporary directory.
 set -euo pipefail
 case "${1:-}" in
+  cprecovery)
+    pattern='^Test(RetentionNeverDeletesNewestVerified|PruneRefusesReplacementDuringDeletion|PruneIncompleteEntryWithMultipleFiles)$'
+    newest=TestRetentionNeverDeletesNewestVerified
+    required=(
+      "$newest"
+      "$newest/alone_over_the_size_bound"
+      "$newest/size_bound_removes_older_kept_entries_only"
+      "$newest/newest_by_snapshot,_not_by_name"
+      "$newest/this_run's_entry_survives_a_future-dated_record"
+      "$newest/failed_run_deletes_no_verified_entry"
+      "$newest/random_policies"
+      TestPruneRefusesReplacementDuringDeletion{,/payload_after_record,/directory_before_rmdir}
+      TestPruneIncompleteEntryWithMultipleFiles
+    )
+    ;;
   fsidentity)
     pattern='^TestExclusiveFlockHeld$'
     required=(TestExclusiveFlockHeld{,/exclusive,/duplicate,/missing,/shared,/other_holder,/released,/closed,/wrong_inode})
