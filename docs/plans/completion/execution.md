@@ -7088,3 +7088,13 @@ The [Linux inventory job for the publisher](https://github.com/Shapehost/shapebo
 at `b88c88354` passed six joint fixtures, both ordinary subcases and both
 stop tests. Both servers stopped. This separate run does not establish
 independent installed custody or authorize teardown.
+
+## Publisher and response coverage on 24 December
+
+Four identity and worker tests and six race-enabled machine tests
+passed without skips using the [joint runner](../../../scripts/lab/teardown-joint-test.sh)
+with its six isolated Linux fixtures excluded. PostgreSQL 16.16 stopped.
+The runner accepted a complete synthetic result and failed each of
+fifteen individual skips across seven qualified responses, five
+publisher and review tests, installation separation and two qualification
+history checks. Hosted execution of the expanded runner remains open.

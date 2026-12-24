@@ -37,6 +37,9 @@ go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWo
   tee "$tmp/identity"
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
+for name in fresh replayed_response v1_response different_certificate different_sequence different_challenge non-plan_refresh; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/$name [(]" "$tmp/identity"
+done
 grep -q '^--- PASS: TestPairedInventoryRevalidation (' "$tmp/identity"
 for name in valid changed_admin changed_approval changed_audit_tip demotion final_authority_outage final_signed_error; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryRevalidation/$name [(]" "$tmp/identity"
@@ -92,8 +95,13 @@ pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k '$tmp'" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
-go test -tags integration -race -count=1 -v -run '^TestTeardown(QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff))$' ./internal/machines |
+# TestRestartSelectorPublisher runs only as a child with private inputs.
+go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown(ExportTwoAdministrators|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
   tee "$tmp/result"
+for name in RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownExportTwoAdministrators; do
+  grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
+done
+grep -Eq '^[[:space:]]+--- PASS: TestTeardownExportTwoAdministrators/separate_installation_approvals [(]' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointOrdinaryInventory (' "$tmp/result"
 for scenario in single restart; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointOrdinaryInventory/$scenario [(]" "$tmp/result"
@@ -111,6 +119,9 @@ grep -q 'reopened challenge and execution key substitutions refused before autho
 grep -q 'wrong receipt and changed decision bytes refused before authority$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownQualifiedClient (' "$tmp/result"
+for name in overlapping_anchor older_selection_with_newer_acceptance; do
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownQualifiedClient/$name [(]" "$tmp/result"
+done
 grep -q 'resumed client bound the original qualification provenance$' "$tmp/result"
 grep -q 'heartbeat change withheld the signed response until a fresh sequence review$' "$tmp/result"
 grep -q 'enrolled client reopened with the matching receipt and no redelivery$' "$tmp/result"

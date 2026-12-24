@@ -397,6 +397,15 @@ must a timeout returned with a valid signature on the final challenge.
 The regular PostgreSQL job skips the six joint tests without the
 isolated child.
 
+The runner requires all seven qualified plan response cases before
+starting PostgreSQL. They cover a fresh response, replay, the old wire
+version, a different certificate, sequence or challenge, and a refresh
+without a plan. The race-enabled run also requires explicit passes for
+one-shot selector publication, file custody, selector decoding and
+anchor matching. It checks that administrator approvals cannot transfer
+between installations and that the SQL comparison refuses overlapping
+anchors and an older selection after a newer acceptance.
+
 The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
 the race-enabled parent before the Linux child's 180-second timer starts.
 It uses a fresh database and requires explicit passes for
