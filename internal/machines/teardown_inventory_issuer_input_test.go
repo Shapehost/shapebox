@@ -12,7 +12,7 @@ import (
 
 func TestQualifiedIssuerInput(t *testing.T) {
 	for _, name := range []string{
-		"fresh scope", "stale selector", "closed selector", "missing authority",
+		"fresh scope", "cancelled after refresh", "stale selector", "closed selector", "missing authority",
 		"authority error", "selector replaced during fetch", "closed anchor",
 		"selector lost during refresh", "anchor lost during refresh", "cancelled before refresh", "cancelled during refresh",
 	} {
@@ -113,9 +113,33 @@ func TestQualifiedIssuerInput(t *testing.T) {
 			step, stop := context.WithTimeout(t.Context(), time.Minute)
 			defer stop()
 			scope, err := source(step)
-			if name == "fresh scope" {
+			if name == "fresh scope" || name == "cancelled after refresh" {
 				if err != nil || calls != 2 || scope != expected.Pins.Scope {
 					t.Fatal("missing fresh scope", err, calls)
+				}
+				if name == "cancelled after refresh" {
+					files := pairedChallengeFiles{
+						selector: selector, anchor: anchor,
+						record: &pairedRecordFile{pin: expected.RecordPin, expected: expected.Expected},
+						source: pairedCustodyFiles{Pin: expected.ReferencePin, Observation: expected.Expected},
+					}
+					if !files.bound() {
+						t.Fatal("fresh challenge lost its binding")
+					}
+					reopened, err := openQualifiedSelector(step, path, pin)
+					must(err)
+					defer reopened.close()
+					for label, replacement := range map[string]*qualifiedSelectorFile{"missing": nil, "reopened": reopened} {
+						other := files
+						other.selector = replacement
+						if other.bound() {
+							t.Errorf("%s selector retained qualified custody", label)
+						}
+					}
+					cancel()
+					if !pairedCustodyLive(step) || files.bound() {
+						t.Fatal("live request retained cancelled issuer authority")
+					}
 				}
 				return
 			}

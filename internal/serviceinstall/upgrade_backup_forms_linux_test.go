@@ -34,6 +34,7 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"rollback files final intent replacement", "swapped", true, false},
 		{"rollback files final staged replacement", "swapped", true, false},
 		{"rollback files final displaced group", "swapped", true, false},
+		{"rollback files final group read error", "swapped", true, false},
 		{"rollback files final reboot", "swapped", true, false},
 		{"rollback files final transition", "swapped", true, false},
 		{"rollback files final pending job", "swapped", true, false},
@@ -41,6 +42,7 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"rollback files final cancel", "swapped", true, false},
 		{"rollback files after confirmation transition", "swapped", true, false},
 		{"rollback files after confirmation displaced group", "swapped", true, false},
+		{"rollback files after confirmation group read error", "swapped", true, false},
 		{"rollback files after confirmation lock lost", "swapped", true, false},
 		{"rollback files after confirmation cancel", "swapped", true, false},
 		{"rollback files bad backup", "swapped", true, false},
@@ -255,6 +257,9 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 							t.Fatal("unexpected group observation", groups, calls)
 						}
 						ids := [4]uint64{1, 2}
+						if tc.name == "rollback files final group read error" && calls == 3 {
+							return ids, ErrRecoveryRequired
+						}
 						if tc.name == "rollback files displaced group" && calls == 2 ||
 							tc.name == "rollback files final displaced group" && calls == 3 {
 							ids[1]++
@@ -263,6 +268,8 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 						// after the unit observation has already succeeded.
 						if calls == 4 {
 							switch tc.name {
+							case "rollback files after confirmation group read error":
+								return ids, ErrRecoveryRequired
 							case "rollback files after confirmation displaced group":
 								ids[1]++
 							case "rollback files after confirmation lock lost":
@@ -282,7 +289,8 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 				} else if strings.HasPrefix(tc.name, "rollback files final ") {
 					expected = 3
 				}
-				if calls != expected || (expected == 4 || tc.name == "rollback files final displaced group") && groups != expected {
+				checkGroups := expected == 4 || tc.name == "rollback files final displaced group" || tc.name == "rollback files final group read error"
+				if calls != expected || checkGroups && groups != expected {
 					t.Fatal("incomplete service comparison", calls, groups, err)
 				}
 			} else {

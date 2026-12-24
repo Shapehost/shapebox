@@ -157,30 +157,28 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 		}
 	}()
 
-	// A duplicate of the lock holder's descriptor would not test exclusion.
-	requireExclusive := func(path string) {
-		t.Helper()
-		probe, err := os.Open(path)
-		journalOK(t, err)
-		defer func() { journalOK(t, probe.Close()) }()
-		if err := unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
-			t.Fatalf("shared lock on %s: got %v, want contention", path, err)
-		}
-	}
 	// A competing unit writer must prevent even the first issuer read.
 	func() {
 		release, err := lockServiceInstall(network.DataDir)
 		journalOK(t, err)
 		defer release()
 		refuse(opt, 0)
-		requireExclusive(units)
+		requireRollbackExclusive(t, units)
 	}()
+
+	// Exercise the other two installed entry points on the same isolated
+	// mounts, with a separate admission-closed journal for each case.
+	for _, busy := range []string{"units", "config", "available"} {
+		t.Run(busy, func(t *testing.T) {
+			checkServiceEntryLocks(t, busy, opt, groups, files)
+		})
+	}
 
 	fetch := c.w.Fetch
 	checks := 0
 	c.w.Fetch = func(ctx context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
-		requireExclusive(units)
-		requireExclusive(configRoot)
+		requireRollbackExclusive(t, units)
+		requireRollbackExclusive(t, configRoot)
 		if release, err := lockServiceInstall(network.DataDir); err == nil {
 			release()
 			t.Fatal("second installation acquired shared units")
@@ -221,5 +219,121 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 	journalOK(t, err)
 	if stamp != last || before != after || !reflect.DeepEqual(journal, final) {
 		t.Fatal("rollback diagnostic changed DATA, journal or releases")
+	}
+}
+
+// A duplicate of the lock holder's descriptor would not test exclusion.
+func requireRollbackExclusive(t *testing.T, path string) {
+	t.Helper()
+	probe, err := os.Open(path)
+	journalOK(t, err)
+	defer func() { journalOK(t, probe.Close()) }()
+	if err := unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+		t.Fatalf("shared lock on %s: got %v, want contention", path, err)
+	}
+}
+
+func checkServiceEntryLocks(t *testing.T, busy string, opt, groups *os.File, files upgradeFormFiles) {
+	ctx := t.Context()
+	c := newLockedCatalogFixture(t, "initial")
+	data := c.j.data
+	tail := writeInterruptedPrefix(t, c, "admission_closed")
+	historical := string(upgradeJSON(t, tail.Proof))
+	before, err := scanInterruptedJournal(data)
+	journalOK(t, err)
+	stamp, err := lockedUpgradeDataStamp(data)
+	journalOK(t, err)
+	var agent unix.Stat_t
+	g := c.f.e.Generation
+	journalOK(t, unix.Lstat(filepath.Join(releaseRoot, "releases", g.HelperSHA256, "node-agent"), &agent))
+	helper := upgradeHelperProcess{pid: 8501, start: 10, digest: g.HelperSHA256, executable: interruptedStamp(agent)}
+	if !helper.pinned() || !g.ValidQualificationGeneration() {
+		t.Fatal("invalid helper or generation")
+	}
+
+	// Establish that the journal reaches a stopped observation with
+	// synthetic service facts before checking the real entry's refusal.
+	observations := 0
+	releases := &interruptedReleases{opt: opt, intentAgent: helper.executable, stopped: func(context.Context, upgradeReplayHistory, upgradeInterruptedTail) error {
+		observations++
+		return nil
+	}}
+	got, _, err := c.w.reviewInterruption(ctx, data, c.s, c.prior, c.rows, tail.Reviewed, historical, nil, releases, false)
+	if err != nil || got != upgradeInspectAdmission || observations != 1 || !releases.present || *c.reads != 4 {
+		t.Fatalf("admission control: result %v, error %v, observations %d, reads %d", got, err, observations, *c.reads)
+	}
+
+	checkLocks := func() {
+		t.Helper()
+		requireRollbackExclusive(t, TeardownUnitDir)
+		requireRollbackExclusive(t, configRoot)
+	}
+	challenges := 0
+	fetch := c.w.Fetch
+	c.w.Fetch = func(ctx context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
+		challenges++
+		checkLocks()
+		return fetch(ctx, node, install, nonce)
+	}
+	attempt := func(run func()) {
+		t.Helper()
+		if busy == "available" {
+			run()
+		} else {
+			path := TeardownUnitDir
+			if busy == "config" {
+				path = configRoot
+			}
+			func() {
+				other, err := lockData(path)
+				journalOK(t, err)
+				defer other.Close()
+				run()
+				requireRollbackExclusive(t, path)
+			}()
+		}
+		for _, path := range []string{TeardownUnitDir, configRoot} {
+			again, err := lockData(path)
+			journalOK(t, err)
+			journalOK(t, again.Close())
+		}
+	}
+	want := 0
+	if busy == "available" {
+		want = 1
+	}
+	attempt(func() {
+		start := *c.reads
+		err := c.w.reviewStoppedInterruptionLocked(ctx, data, opt, groups, files.units, files.config, c.s, c.prior, c.rows, tail.Reviewed, historical, helper)
+		if err != ErrRecoveryRequired || challenges != 2*want || *c.reads-start != 4*want {
+			t.Fatalf("stopped review: error %v, challenges %d, reads %d", err, challenges, *c.reads-start)
+		}
+	})
+
+	dir, err := os.Open(filepath.Join(data.Name(), "service-upgrade", tail.Directory))
+	journalOK(t, err)
+	defer dir.Close()
+	attempt(func() {
+		checks := 0
+		exclusive := func(context.Context) error {
+			checks++
+			checkLocks()
+			return ErrRecoveryRequired // stop before any freezer operation
+		}
+		publish := func(context.Context) error {
+			t.Fatal("unexpected publication")
+			return ErrRecoveryRequired
+		}
+		err := runInstalledForwardFreeze(ctx, data, dir, files.units, files.config, tail.Reviewed, before.upgradeJournalSnapshot, c.f.e, helper, publish, exclusive)
+		if err != ErrRecoveryRequired || checks != want {
+			t.Fatalf("forward freeze: error %v, authority checks %d", err, checks)
+		}
+	})
+	after, err := scanInterruptedJournal(data)
+	journalOK(t, err)
+	last, err := lockedUpgradeDataStamp(data)
+	journalOK(t, err)
+	if stamp != last || !reflect.DeepEqual(before, after) {
+		t.Fatal("entry changed DATA or journal")
 	}
 }
