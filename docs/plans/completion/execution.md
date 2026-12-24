@@ -7308,3 +7308,23 @@ Five host runtime, fifteen local helper and three publication configuration
 tests passed with race detection. Linux AMD64 compilation and vet passed.
 SNP-16 still needs workload measurements. SNP-18 still needs installed
 rotation and provider evidence.
+
+## Customer replay and forward upgrade expiry on 24 December
+
+At `3137a985a` Chromium 151.0.7922.34 passed both
+[customer browser scenarios](../../../internal/httpapi/preview_customer_browser_integration_test.go)
+with Go race detection and PostgreSQL 16.16. The submitted key matched
+the only stored route for that machine and project. Replay kept the
+original route ID. Each case recorded one discovery, one consumed ticket
+and one released attachment. The loopback database stopped after the run.
+L17 still requires public DNS, trusted TLS and installed gateway evidence.
+
+At `0f1df7da1` the [forward binding](../../../internal/serviceinstall/upgrade_freeze_binding_linux.go)
+checks authority again after the freeze wait and before the post-thaw
+workspace scan. The shared controller checks it again before inventory,
+helper and host probes and each nested drain. Expiry leaves the separate
+ownership and thaw checks in effect. Linux AMD64 compilation and vet
+passed. Synthetic pass lines exercised 180 distinct requirements in the
+[service runner](../../../scripts/ci/service-lock-tests.sh). It rejected
+each of seven simulated skips covering expiry and refusal. Execution of
+the new Linux fixtures and installed S08 interruption tests remains open.
