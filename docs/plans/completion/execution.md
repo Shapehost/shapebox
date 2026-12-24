@@ -6640,3 +6640,21 @@ SQL qualification comparison and both stop tests. It reported resumed
 provenance, matching enrollment without redelivery and a withheld reply
 until fresh heartbeat review. Both databases stopped. This predates
 the retained review and supplies no installed teardown approval.
+
+## Qualified plan binding on 25 December
+
+At `94316e0de` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51686707117/job/159774943325)
+reported 32 distinct custody passes. The paired fixture refused both
+plans after administrator demotion and verified the service plan again
+after the fixture restored the administrator. This run predates the
+retained reviewer cases below.
+
+The [portable reviewer](../../../internal/nodeteardown/inventory_paired_revalidation_test.go)
+refused a reply signed with the trusted key and fresh nonce after a
+single change to the plan digest, signature digest, plan file, intent,
+completion, DATA identity, request, graph or response key. All six
+selected tests passed with race detection and shuffling. Removing each
+of the seventeen response results or the review window pass from the
+actual log caused the runner checks to fail. Linux AMD64 integration
+compilation and vet passed for node teardown. Hosted retained review
+and installed pre-apply verification remain open.
