@@ -488,7 +488,10 @@ forwarding lock contention at both issuer challenges, refusal without
 systemd and lock release. It also checks the stopped review and forward
 freeze entry points with busy unit and configuration directories and
 with both available. A blocked forwarding transaction must leave its
-separate data directory empty. The test stops before any freezer
+separate data directory empty. Two additional required cases check
+a directory replaced between open and lock acquisition and a lost lock
+after the last simulated forwarding write. The latter must preserve the
+intent without publishing completion. The test stops before any freezer
 operation and cannot verify installed recovery.
 
 The joint runner requires explicit PostgreSQL passes for inventory

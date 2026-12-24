@@ -384,7 +384,7 @@ func TestForwardingRollbackRefusesPriorBoot(t *testing.T) {
 			initial := snapshot()
 			io := &fakeForwarding{s: now}
 			for range 2 {
-				err := forwardingJournalTransaction(t.Context(), networkConfig{DataDir: data}, sha, io, now, true)
+				err := forwardingJournalTransaction(t.Context(), networkConfig{DataDir: data}, sha, io, now, true, func() bool { return true })
 				if !errors.Is(err, ErrRecoveryRequired) || !strings.Contains(err.Error(), tc.want+" "+now.BootID) {
 					t.Fatalf("expected refusal naming current boot, got %v", err)
 				}

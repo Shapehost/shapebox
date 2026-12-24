@@ -182,3 +182,15 @@ func TestRollbackStopsAfterInterfaceReplacement(t *testing.T) {
 		t.Fatal("wrote after interface identity changed", f.writes)
 	}
 }
+
+func TestForwardingPreparationLosesLock(t *testing.T) {
+	for _, allowed := range []int{0, 1, 2} {
+		before := forwardingFixture()
+		io := &fakeForwarding{s: before}
+		checked := lockedForwardingIO{io, func() bool { return len(io.writes) < allowed }}
+		err := enableForwarding(t.Context(), checked, before)
+		if len(io.writes) != allowed || (allowed < 2 && !errors.Is(err, ErrRecoveryRequired)) || (allowed == 2 && err != nil) {
+			t.Fatalf("allowed %d writes, got %v, error %v", allowed, io.writes, err)
+		}
+	}
+}

@@ -5,9 +5,14 @@ package serviceinstall
 import (
 	"context"
 	"errors"
+	"os"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
+
+func networkTransactionWithLock(context.Context, string, bool, *os.File) error {
+	return errors.New("Linux required")
+}
 
 func newForwardingIO() (forwardingIO, error) { return nil, errors.New("Linux required") }
 

@@ -160,6 +160,8 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 		}
 		requireRollbackExclusive(t, configRoot)
 	}()
+	t.Run("forwarding_directory", checkForwardingDirectoryReplacement)
+	t.Run("forwarding_completion", checkForwardingCompletionLock)
 	checkTeardownForwardingRefusals(t, files.config, files.backups.Name())
 	journalOK(t, exclusive(networkConfigPath, upgradeJSON(t, network), 0600))
 	_, networkHash, err := loadNetworkConfig(networkConfigPath)
@@ -297,6 +299,60 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 	journalOK(t, err)
 	if stamp != last || before != after || !reflect.DeepEqual(journal, final) {
 		t.Fatal("rollback diagnostic changed DATA, journal or releases")
+	}
+}
+
+// The final observation can match even after the configuration lock is
+// lost. Leave the intent for recovery without publishing completion.
+func checkForwardingCompletionLock(t *testing.T) {
+	data := t.TempDir()
+	before := forwardingFixture()
+	io := &fakeForwarding{s: before}
+	intact := func() bool { return len(io.writes) < 2 }
+	err := forwardingJournalTransaction(t.Context(), networkConfig{DataDir: data}, strings.Repeat("a", 64), io, before, false, intact)
+	if !errors.Is(err, ErrRecoveryRequired) || !reflect.DeepEqual(io.s, forwardingTarget(before)) || len(io.writes) != 2 {
+		t.Fatal("expected loss of ownership after both simulated writes", err, io.writes)
+	}
+	entries, err := os.ReadDir(filepath.Join(data, "service-network", before.BootID))
+	journalOK(t, err)
+	if len(entries) != 1 || entries[0].Name() != "intent.json" {
+		t.Fatal("expected only the original forwarding intent")
+	}
+}
+
+// Simulate a standalone caller paused after opening the configuration
+// directory. Its flock succeeds after replacement, but covers the old inode.
+func checkForwardingDirectoryReplacement(t *testing.T) {
+	t.Helper()
+	stale, err := os.Open(configRoot)
+	journalOK(t, err)
+	defer func() { journalOK(t, stale.Close()) }()
+	const moved = configRoot + ".old"
+	journalOK(t, os.Rename(configRoot, moved))
+	defer func() { journalOK(t, os.Rename(moved, configRoot)) }()
+	journalOK(t, mkdirOwned(configRoot, 0700))
+	defer func() { journalOK(t, os.Remove(configRoot)) }()
+	journalOK(t, unix.Flock(int(stale.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+
+	for _, recover := range []bool{false, true} {
+		if err := networkTransactionWithLock(t.Context(), networkConfigPath, recover, stale); !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatalf("recover=%t: stale lock reached configuration lookup: %v", recover, err)
+		}
+		requireRollbackExclusive(t, moved)
+	}
+
+	// Neither directory contains network.json. Only the current lock
+	// should allow either transaction to reach the missing file.
+	current, err := lockData(configRoot)
+	journalOK(t, err)
+	defer func() { journalOK(t, current.Close()) }()
+	for _, recover := range []bool{false, true} {
+		var missing *os.PathError
+		err := networkTransactionWithLock(t.Context(), networkConfigPath, recover, current)
+		if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &missing) || missing.Path != networkConfigPath {
+			t.Fatalf("recover=%t: expected missing configuration under current lock, got %v", recover, err)
+		}
+		requireRollbackExclusive(t, configRoot)
 	}
 }
 

@@ -7871,3 +7871,18 @@ omission. Linux AMD64 integration compilation and vet passed for
 machines. The supervisor still supplied the signing key, scope,
 witness and anchor digest. Installed custody and confirmation under
 the original DATA lock remain open.
+
+## Standalone forwarding lock identity on 25 December
+
+S08 remains open. Standalone preparation and recovery now share the
+[configuration descriptor checks](../../../internal/serviceinstall/forwarding_teardown_lock_linux.go)
+used during teardown. The simulated writer refused loss before either
+write. Eight portable forwarding tests passed with race detection.
+Linux AMD64 integration compilation and vet passed for serviceinstall.
+The rollback runner accepted a synthetic log with all five subtests
+and refused each individual skip.
+
+Hosted execution of the new directory replacement and incomplete
+journal cases remains pending. Installed ownership, interruption and
+recovery still require separate evidence. No host configuration or
+network settings changed.

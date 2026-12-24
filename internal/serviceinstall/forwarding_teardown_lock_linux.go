@@ -10,6 +10,13 @@ import (
 // while teardown holds the installed configuration directory exclusively.
 // The caller retains the original descriptor and lock through receipt publication.
 func RecoverTeardownForwarding(ctx context.Context, config *os.File) error {
+	return networkTransactionWithLock(ctx, networkConfigPath, true, config)
+}
+
+// A caller paused between open and flock could hold a directory that
+// teardown has since archived. Check the original lock against the live
+// path before selecting DATA and keep checking it through the transaction.
+func networkTransactionWithLock(ctx context.Context, path string, recover bool, config *os.File) error {
 	if os.Geteuid() != 0 {
 		return errors.New("root required")
 	}
@@ -27,11 +34,9 @@ func RecoverTeardownForwarding(ctx context.Context, config *os.File) error {
 		current, err := lockedUpgradeDataStamp(config)
 		return err == nil && current == stamp && !upgradeReviewExpired(ctx)
 	}
-	if err := networkTransactionLocked(ctx, networkConfigPath, true, intact); err != nil {
-		return err
-	}
+	err = networkTransactionLocked(ctx, path, recover, intact)
 	if !intact() {
 		return ErrRecoveryRequired
 	}
-	return nil
+	return err
 }

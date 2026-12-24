@@ -973,7 +973,13 @@ new writer locks.
 [Forwarding recovery](../../internal/serviceinstall/forwarding_teardown_lock_linux.go)
 borrows the original exclusive lock. It checks the named directory and
 mount, the descriptor's exclusive lock and the original directory stamp
-before rollback writes. Standalone recovery still takes its own lock.
+before rollback writes. Standalone preparation and recovery take their own
+lock and verify it against the current directory before reading the
+configuration. A lock on a directory that teardown already archived
+cannot authorize work against its replacement. Preparation rechecks
+ownership before creating journal directories, recording intent, each
+sysctl write and completion. Loss after a write leaves the intent for
+recovery.
 After taking the configuration lock, the trust staging command compares
 the state and configuration paths with its original descriptors. This
 prevents a paused command from writing through a directory that teardown

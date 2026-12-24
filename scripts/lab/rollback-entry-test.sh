@@ -32,6 +32,6 @@ COPYFILE_DISABLE=1 tar -C "$tmp" -cf - review.test |
       exec ./review.test -test.run="^TestRollbackEntryUnavailable$" -test.v -test.timeout=30s
     ' | tee "$tmp/result"
 grep -q '^--- PASS: TestRollbackEntryUnavailable (' "$tmp/result"
-for name in units config available; do
+for name in forwarding_directory forwarding_completion units config available; do
   grep -Eq "^[[:space:]]+--- PASS: TestRollbackEntryUnavailable/$name [(]" "$tmp/result"
 done
