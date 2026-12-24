@@ -65,6 +65,9 @@ def _linked(doc, binary, commit, sums):
         elif key not in sums or row.get('sourceInfo') != (
                 'Go module hash ' + sums[key] + ' (go.sum h1, verified against the module cache).'):
             raise ValueError('Go package differs from the release source')
+        location = 'https://go.dev/dl/' if name == 'go' else 'NOASSERTION'
+        if row.get('downloadLocation') != location:
+            raise ValueError('unexpected Go download location')
         _check_go_purl(row, name, version)
         if row.get('licenseDeclared') != 'NOASSERTION' or row.get('licenseConcluded') != 'NOASSERTION':
             raise ValueError('unexpected Go licence assertion')

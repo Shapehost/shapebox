@@ -267,6 +267,13 @@ the dependency name and version. Go module paths use lowercase and
 `pkg:golang/stdlib`. The browser comparison checks noVNC against its
 GitHub package and pako and the two xterm packages against npm.
 
+The checker also compares each dependency's download location. The
+shipped programs have no external references. Their SPDX records must
+set `filesAnalyzed` to false and use `NOASSERTION` for the download
+location and copyright text. The noVNC comment must reproduce the
+archive digest and local patch description from the reviewed provenance.
+This checks the recorded claim without downloading the upstream archive.
+
 Each Go module must have its full module hash, a matching static link in each consuming
 program's SPDX document and a matching combined notice row. The standard
 library must appear for every program. The checker compares recognized

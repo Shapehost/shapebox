@@ -33,6 +33,12 @@ class SourceNotices(unittest.TestCase):
         packages = [{'name': 'bin/control-plane', 'SPDXID': root,
                      'sourceInfo': f'Go main module github.com/shapehost/shapebox built from source commit {COMMIT} with go1.27.3 (CGO disabled, trimpath).'}]
         files = []
+        locations = {
+            'noVNC': 'https://github.com/novnc/noVNC/releases/tag/v1.7.0',
+            'pako': 'https://github.com/nodeca/pako',
+            '@xterm/addon-fit': 'https://www.npmjs.com/package/@xterm/addon-fit/v/0.11.0',
+            '@xterm/xterm': 'https://www.npmjs.com/package/@xterm/xterm/v/6.0.0',
+        }
         for path, name, version, licence, purl in (
             ('novnc/LICENSE.txt', 'noVNC', '1.7.0', 'MPL-2.0', 'pkg:github/novnc/novnc@1.7.0'),
             ('novnc/vendor/pako/LICENSE', 'pako', '1.0.3', 'MIT', 'pkg:npm/pako@1.0.3'),
@@ -42,10 +48,16 @@ class SourceNotices(unittest.TestCase):
             inventory += f'{name} {version} [vendored-js] license: {licence}; used by: control-plane\n'.encode()
             owners[name] = 'SPDXRef-Package-' + str(len(packages))
             packages.append({'name': name, 'versionInfo': version, 'SPDXID': owners[name],
+                             'downloadLocation': locations[name],
                              'externalRefs': [{'referenceCategory': 'PACKAGE-MANAGER',
                                                'referenceType': 'purl', 'referenceLocator': purl}],
                              'licenseDeclared': licence if name == 'noVNC' else 'NOASSERTION',
                              'licenseConcluded': 'NOASSERTION'})
+            if name == 'noVNC':
+                packages[-1]['comment'] = (
+                    'License file(s) recognized by heuristic text match, not legal review: MPL-2.0. '
+                    f"Upstream release archive SHA-256 {self.provenance['archive_sha256']}. "
+                    f"Local patch to core/rfb.js: {self.provenance['local_patches'][0]['description']}")
             relationships.append(dict(spdxElementId=root, relationshipType='CONTAINS',
                                       relatedSpdxElement=owners[name]))
             text = self.public[check.VENDOR + path]
@@ -110,6 +122,45 @@ class SourceNotices(unittest.TestCase):
             self.public[check.PROVENANCE] = encoded({**self.provenance, 'files': files})
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.verify()
+
+    def test_novnc_archive_and_patch_comment(self):
+        def changed(**fields):
+            return {**self.public, check.PROVENANCE: encoded(dict(self.provenance, **fields))}
+
+        for digest in (None, 'a' * 63, 'A' * 64, '0' * 64 + '\n'):
+            with self.subTest(digest=digest), self.assertRaisesRegex(ValueError, 'archive digest'):
+                self.verify(public=changed(archive_sha256=digest))
+        patch, = self.provenance['local_patches']
+        with self.assertRaisesRegex(ValueError, 'patch description'):
+            self.verify(public=changed(local_patches=[dict(patch, description=None)]))
+        for public in (changed(archive_sha256='0' * 64),
+                       changed(local_patches=[dict(patch, description='different patch')])):
+            with self.assertRaisesRegex(ValueError, 'noVNC SPDX comment'):
+                self.verify(public=public)
+        novnc = self.spdx['packages'][1]
+        comment = novnc.pop('comment')
+        with self.assertRaisesRegex(ValueError, 'noVNC SPDX comment'):
+            self.verify()
+        for bad in (comment.replace(self.provenance['archive_sha256'], '0' * 64),
+                    comment.replace('core/rfb.js', 'other.js'), comment + ' Another claim.'):
+            novnc['comment'] = bad
+            with self.assertRaisesRegex(ValueError, 'noVNC SPDX comment'):
+                self.verify()
+
+    def test_browser_download_locations(self):
+        for package in self.spdx['packages'][1:]:
+            location = package.pop('downloadLocation')
+            with self.subTest(name=package['name']), self.assertRaisesRegex(ValueError, 'download location'):
+                self.verify()
+            package['downloadLocation'] = location + '/other'
+            with self.subTest(name=package['name']), self.assertRaisesRegex(ValueError, 'download location'):
+                self.verify()
+            package['downloadLocation'] = location
+        # A matching SPDX substitution cannot change the reviewed release URL.
+        source = self.provenance['source'].replace('v1.7.0', 'v1.7.1')
+        self.spdx['packages'][1]['downloadLocation'] = source
+        with self.assertRaisesRegex(ValueError, 'noVNC release source'):
+            self.verify(public={**self.public, check.PROVENANCE: encoded(dict(self.provenance, source=source))})
 
     def test_public_bytes(self):
         for path in (check.RFB, *check.LICENCES):

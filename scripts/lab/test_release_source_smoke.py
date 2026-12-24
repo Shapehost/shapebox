@@ -63,6 +63,7 @@ class LocalSource(unittest.TestCase):
         data = b'unit'
         root = dict(name='bin/' + binary, versionInfo='v0.0.0-offline', licenseDeclared='Apache-2.0',
                     licenseConcluded='NOASSERTION',
+                    downloadLocation='NOASSERTION', copyrightText='NOASSERTION', filesAnalyzed=False,
                     checksums=[dict(algorithm='SHA256', checksumValue=hashlib.sha256(data).hexdigest())])
         comment = ("Shipped binary, 4 bytes. The project's own source is licensed Apache-2.0 "
                    "(LICENSE and NOTICE at the archive root); the components below keep their own licences.")

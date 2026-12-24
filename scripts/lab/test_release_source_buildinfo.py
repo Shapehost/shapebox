@@ -130,9 +130,21 @@ class BuildInfo(unittest.TestCase):
                     with self.subTest(binary=binary, field=field), self.assertRaisesRegex(ValueError, 'program identity'):
                         compare(files=changed)
                 name = 'sbom/' + binary + '.spdx.json'
-                for field in ('licenseDeclared', 'licenseConcluded'):
+                for field, value in (
+                        ('licenseDeclared', 'MIT'), ('licenseConcluded', 'MIT'),
+                        ('downloadLocation', 'https://other.invalid/program'),
+                        ('copyrightText', 'other'), ('filesAnalyzed', True), ('filesAnalyzed', 0),
+                        ('externalRefs', None), ('externalRefs', []),
+                        ('externalRefs', [fixture.purl('pkg:golang/stdlib@go1.27.3')])):
                     changed = json.loads(self.files[name])
-                    changed['packages'][0][field] = 'MIT'
+                    changed['packages'][0][field] = value
+                    with self.subTest(binary=binary, field=field, value=value), \
+                            patch.dict(self.files, {name: json.dumps(changed).encode()}), \
+                            self.assertRaisesRegex(ValueError, 'program identity'):
+                        compare()
+                for field in ('downloadLocation', 'copyrightText', 'filesAnalyzed'):
+                    changed = json.loads(self.files[name])
+                    del changed['packages'][0][field]
                     with self.subTest(binary=binary, field=field), \
                             patch.dict(self.files, {name: json.dumps(changed).encode()}), \
                             self.assertRaisesRegex(ValueError, 'program identity'):

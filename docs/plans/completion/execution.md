@@ -7841,3 +7841,17 @@ documents from the Go builder to the independent subject and package URL
 checks. All 14 dependency entries matched, including the four browser
 entries in the control plane. Production release verification and
 approval remain outstanding.
+
+## Release source locations on 25 December
+
+S09 REL-11 remains open. The [release comparison](../../signed-release-archives.md)
+now checks program metadata, dependency download locations and the
+noVNC archive and patch claims. All 77 Python release source tests
+passed. The program and Go location checks accepted five signed fixture
+documents extracted by the Go release test.
+
+A separate temporary test used the Go producer with the vendored
+browser files at `10a720640` and synthetic control-plane binary metadata.
+The Python comparison accepted the generated notices, all four browser
+licences and the SPDX document. The noVNC archive digest came from Git.
+No upstream archive was fetched or production release verified.

@@ -33,12 +33,14 @@ def purl(locator):
 def inventory(name, *, with_dep=False):
     digest = 'c' * 64
     packages = [dict(name='bin/' + name, SPDXID='root', versionInfo='v1.0.0',
+                     downloadLocation='NOASSERTION', copyrightText='NOASSERTION', filesAnalyzed=False,
                      checksums=[dict(algorithm='SHA256', checksumValue=digest)],
                      sourceInfo=f'Go main module github.com/shapehost/shapebox built from source commit {REV} with go1.27.3 (CGO disabled, trimpath).'),
-                dict(name='go', versionInfo='go1.27.3', SPDXID='stdlib',
+                dict(name='go', versionInfo='go1.27.3', SPDXID='stdlib', downloadLocation='https://go.dev/dl/',
                      externalRefs=[purl('pkg:golang/stdlib@go1.27.3')])]
     if with_dep or name in ('node-agent', 'shapebox'):
         packages.append(dict(name='example.org/dep', versionInfo='v1.2.3', SPDXID='dep',
+                             downloadLocation='NOASSERTION',
                              externalRefs=[purl('pkg:golang/example.org/dep@v1.2.3')],
                              sourceInfo=f'Go module hash {H1} (go.sum h1, verified against the module cache).'))
     for package in packages[1:]:
@@ -81,6 +83,20 @@ class GoNotices(unittest.TestCase):
     def test_shared_licence_and_unused_sum(self):
         sums = SUMS + f'example.org/testonly v1.0.0 {H1}\n'.encode()
         self.assertEqual(self.check(sums=sums), {'binaries': 5, 'go_modules': 1})
+
+    def test_go_download_location(self):
+        for binary in BINS:
+            doc = inventory(binary)
+            for package in doc['packages'][1:]:
+                original = package.pop('downloadLocation')
+                with self.subTest(binary=binary, package=package['name'], case='absent'):
+                    with self.assertRaisesRegex(ValueError, 'download location'):
+                        self.check(**{binary: doc})
+                package['downloadLocation'] = ('NOASSERTION' if package['name'] == 'go' else 'https://go.dev/dl/')
+                with self.subTest(binary=binary, package=package['name'], case='swapped'):
+                    with self.assertRaisesRegex(ValueError, 'download location'):
+                        self.check(**{binary: doc})
+                package['downloadLocation'] = original
 
     def test_exact_go_package_references(self):
         for binary in BINS:
