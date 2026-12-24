@@ -149,16 +149,18 @@ jobs:
       # their own (optional, long) jobs for wall time. Skipped: m3purge
       # TestInventoryRefuses/nested_mount calls mount(2), which needs
       # CAP_SYS_ADMIN (EPERM without --privileged).
-      - name: go test (all packages but hostruntime, checkpoint and nodeclient)
+      - name: go test (unit packages without dedicated runs)
         run: |
           # go list on its own line so that its failure stops the step
           # (process substitution would hide it from -e and pipefail).
           all=$(go list ./...)
-          mapfile -t pkgs < <(grep -vE '/internal/(hostruntime|checkpoint|nodeclient)$' <<< "$all")
+          mapfile -t pkgs < <(grep -vE '/internal/(hostruntime|checkpoint|nodeclient|serviceinstall|nodeteardown)$' <<< "$all")
           if [ "${#pkgs[@]}" -eq 0 ]; then echo "::error::go list found no packages"; exit 1; fi
           go test -count=1 -timeout 45m \
             -skip '^TestInventoryRefuses$/^nested_mount$' \
             "${pkgs[@]}"
+      - name: Require Linux service lock fixture passes
+        run: bash scripts/ci/service-lock-tests.sh
 
   checkpoint:
     name: unit tests (internal/checkpoint)

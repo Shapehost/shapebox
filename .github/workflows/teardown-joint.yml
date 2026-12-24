@@ -1,4 +1,4 @@
-name: Joint teardown fixtures
+name: Joint teardown and stop fixtures
 
 on:
   workflow_dispatch:
@@ -7,6 +7,10 @@ on:
     paths:
       - .github/workflows/teardown-joint.yml
       - scripts/lab/teardown-joint-test.sh
+      - scripts/lab/stop-verification-joint-test.sh
+      - internal/executiongrant/stop_verification*.go
+      - internal/hostruntime/stop_verification*.go
+      - internal/machines/stop_verification*.go
       - internal/machines/teardown*.go
       - internal/nodeteardown/**
       - internal/teardownproof/**
@@ -57,5 +61,9 @@ jobs:
           initdb --version
           image=alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
           grep -Fxq "image=$image" scripts/lab/teardown-joint-test.sh
+          grep -Fxq "image=$image" scripts/lab/stop-verification-joint-test.sh
           docker --context default pull "$image"
           bash scripts/lab/teardown-joint-test.sh default
+      - name: Verify stop disk sync and cross-process approval
+        shell: bash
+        run: bash scripts/lab/stop-verification-joint-test.sh default
