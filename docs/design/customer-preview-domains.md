@@ -430,6 +430,41 @@ comparison. This models divergence after backup. It does not exercise
 a physical restore, independent durable signer storage, key distribution
 or coordinated recovery of deployed gateways.
 
+### Fenced logical restore on 24 December
+
+`TestCustomerApprovalArchiveRestore` ran the same comparison across two
+independent PostgreSQL 16.16 clusters. The operator approved the original
+proof before backup. The source then withdrew the binding. The fixture
+kept the invalidated generation outside the archive and restored the
+backup into a fresh database with fencing enabled.
+
+The restore revoked the copied administrator session. That session could
+no longer withdraw the binding, even though the restored proof still
+matched and had time left. A local generation check refused the proof
+before contacting the operator. With that local check set back to its
+earlier value, the operator independently refused a fresh challenge for
+the withdrawn generation.
+
+A fresh administrator session replayed the withdrawal. A new binding,
+higher generation and new TXT proof allowed a fresh signed comparison.
+A valid signature accompanied by a delivery error still failed. The
+fixture used simulated DNS and kept the operator state in memory.
+Deployed signer durability, public routing and physical recovery remain
+outside this test.
+
+The [route restore test](../../internal/machines/preview_customer_route_restore_integration_test.go)
+issued and replayed a pending route on schema 108. It backed up the
+database before and after withdrawal and restored each archive with
+session fencing. Both copies retained the same route and unexpired proof.
+Only the earlier database still matched the proof. In that copy an
+independent generation floor blocked replay. In the later copy the
+withdrawal record blocked replay with the local floor unset.
+
+Both copies rejected the original operator session. With a fresh
+session, both returned a conflict without contacting the signer or
+changing the route. This exercises route issuance and replay only.
+It grants no authority to resume traffic after recovery.
+
 ## Checking proof history during a handshake
 
 The [integration fixture](../../internal/previeworigin/customer_tls_contract_integration.go)
