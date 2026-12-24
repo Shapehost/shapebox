@@ -6254,13 +6254,38 @@ is pending. The second sample cannot establish exclusive control.
 ## Rollback and freezer evidence on 24 December
 
 The merged [service runner](../../../scripts/ci/service-lock-tests.sh)
-reports distinct required passes after checking every name. A synthetic
-log produced 12 top-level tests and 151 subtests, including 31 freezer
-pin, 31 control and 19 binding cases. Five separate substitutions of a
-skip for a pass each failed with the missing name. The macOS service
+reports distinct required passes after checking every name. Before the
+five additional forward helper cases, a synthetic log produced 12 top-level
+tests and 151 subtests. At `db8ea2a88` a new synthetic log confirmed
+168 required passes across 12 top-level tests and 156 subtests. Both
+counts include 31 freezer pin, 31 control and 19 binding cases. Five
+separate substitutions of a skip for a pass each failed with the
+missing name.
+
+The runner now requires all 11 final backup comparisons. Their names
+matched the Go fixture table. With the nine additional checks, a
+synthetic log produced 177 distinct passes across 12 top-level tests
+and 165 subtests. Replacing each final comparison with a skip in turn
+failed the runner and identified the missing case. The macOS service
 suite passed. The Linux AMD64 integration package compiled and vet
 passed with and without integration tags. Hosted root execution of
 the combined cases and installed rollback remain open.
+
+## Scheduled recovery and split roles on 24 December
+
+At `6430ff3fb` the seven new required passes in the
+[restore runner](../../../scripts/ci/restore-tests.sh) passed in a
+focused run with the race detector on PostgreSQL 16.16. The split-role
+test used one cluster. The runtime role could not restore and the
+non-superuser with CREATEDB completed the restore check.
+
+After source removal, scheduled takeover verified 132 tables and 116 rows
+on a second cluster. The fenced startup test opened two encrypted points
+in order 1, 0, 1. Each loopback control plane refused the old ticket and
+certificate and accepted fresh enrollment and a heartbeat. At compiled
+epoch zero, restored floors 1, 0, 1 produced 1, 0, 1 warnings respectively.
+Neither cluster retained temporary databases or test roles. Both stopped.
+The complete hosted job and installed recovery remain outstanding.
 
 ## Pending route recovery on 24 December
 

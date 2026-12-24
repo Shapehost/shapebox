@@ -65,6 +65,12 @@ run_cases() {
     }
   done
 }
+run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
+  RoleSplitBackupRestoreRoundTrip{,/runtime_role_cannot_restore,/restore_check_as_a_CREATEDB_non-superuser}
+# Build the control plane only for the loopback startup drill. Both
+# schedules remove the source before restoring to the second cluster.
+SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeoverAcrossClusters|ScheduledFencedStartup' \
+  Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule}
 run_cases ./internal/cprecovery 'RestoreAuditEventAges|RestoreBeforeActorRemoval' \
   Restore{AuditEventAges,BeforeActorRemoval}{,/source}
 run_cases ./internal/machines 'CustomerApproval(Archive)?Restore|CustomerRouteFencedRestore|UpgradeReconcileFencedBackups' \
@@ -79,3 +85,10 @@ run_cases ./internal/machines ControlPlaneDisasterRecovery \
 remaining=$(sql "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" "SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'")
 [[ $remaining == 0 ]]
 echo 'No restore target database left'
+remaining=$(sql "$SHAPEBOX_TEST_DATABASE_URL" "SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres','shapebox_test')")
+[[ $remaining == 0 ]]
+for cluster_url in "$SHAPEBOX_TEST_DATABASE_URL" "$SHAPEBOX_TEST_RESTORE_DATABASE_URL"; do
+  remaining=$(sql "$cluster_url" "SELECT count(*) FROM pg_roles WHERE rolname <> 'postgres' AND NOT starts_with(rolname,'pg_')")
+  [[ $remaining == 0 ]]
+done
+echo 'No temporary source database or test roles left'
