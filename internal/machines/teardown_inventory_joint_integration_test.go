@@ -1088,6 +1088,7 @@ func jointInventoryCreate(t *testing.T, ctx context.Context, s *Store, cert *x50
 		}
 		client.send(delivery{Command: next})
 		client.expect(t, "done", c.OperationID, digest)
+		t.Log("enrolled client reopened with the matching receipt and no redelivery")
 	}
 	if _, err = s.AuthorizeStart(ctx, cert, c.OperationID, c.SHA256()); err != nil {
 		t.Fatal("authorize start", err)
