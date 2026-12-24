@@ -393,18 +393,77 @@ and project checks on every request and close existing connections when a
 binding is withdrawn. Live HTTP/2 behavior, browser trust and rotation across
 gateways still need evidence.
 
+## Checking restored preview history
+
+At `292788c32`, the [internal comparison](../../internal/machines/preview_customer_current.go)
+requires a fresh operator response between two database checks. It releases
+the project lock and connection before requesting a signature. A withdrawal
+committed during the callback prevents acceptance at the second check.
+Use a bounded callback that honors cancellation. A late reply fails even
+when its signature verifies.
+
+The [operator](../../internal/machines/preview_customer_approval.go)
+receives a random challenge. It must obtain the reviewed binding, proof
+receipt and highest invalidated generation from independent storage.
+The [signed response](../../internal/machines/preview_customer_authority.go)
+covers the challenge, installation, project, assignment commitment,
+binding ID, receipt digest, generation and highest invalidated generation.
+The signer refuses an invalidated generation and checks that the original
+operator publication remains current after signing. The verifier checks
+a separately pinned public key and rejects a response that lowers its
+own independently retained minimum.
+
+Before a restore, fence customer traffic on all replicas. For each
+installation and project, independently account for every reservation
+and withdrawal through the last generation that might have been served.
+Invalidate all generations through that point. Keep previews off when
+that point is unknown or the restored history has gaps. Reconcile retained
+claims and withdrawals, then require a new assignment, a higher generation
+and a new proof. A successful comparison alone cannot lift the fence.
+
+The [restore test](../../internal/machines/preview_customer_authority_integration_test.go)
+seeded two migrated PostgreSQL schemas with the same original proof.
+After a withdrawal in one schema, the stale copy still matched the old
+receipt. The independent generation check refused it. Replaying the
+withdrawal and creating a new generation and proof allowed a fresh
+comparison. This models divergence after backup. It does not exercise
+a physical restore, independent durable signer storage, key distribution
+or coordinated recovery of deployed gateways.
+
+### Fenced logical restore on 24 December
+
+`TestCustomerApprovalArchiveRestore` ran the same comparison across two
+independent PostgreSQL 16.16 clusters. The operator approved the original
+proof before backup. The source then withdrew the binding. The fixture
+kept the invalidated generation outside the archive and restored the
+backup into a fresh database with fencing enabled.
+
+The restore revoked the copied administrator session. That session could
+no longer withdraw the binding, even though the restored proof still
+matched and had time left. A local generation check refused the proof
+before contacting the operator. With that local check set back to its
+earlier value, the operator independently refused a fresh challenge for
+the withdrawn generation.
+
+A fresh administrator session replayed the withdrawal. A new binding,
+higher generation and new TXT proof allowed a fresh signed comparison.
+A valid signature accompanied by a delivery error still failed. The
+fixture used simulated DNS and kept the operator state in memory.
+Deployed signer durability, public routing and physical recovery remain
+outside this test.
+
 ## Checking proof history during a handshake
 
 The [integration fixture](../../internal/previeworigin/customer_tls_contract_integration.go)
 connects a private test CA and an in-memory TLS client to the
 [proof check](../../internal/machines/preview_customer_current.go).
-The check takes a shared project lock without waiting for a writer.
+Each database comparison takes a shared project lock without waiting for a writer.
 It then reads the latest generation under a fresh statement snapshot.
 The installation, project, registration, origin, assignment commitment,
 binding ID and pinned receipt must match. A withdrawal disqualifies the
 binding even though the receipt remains in history.
 
-The check limits database work to two seconds and refuses a clock
+The check limits the entire exchange to two seconds and refuses a clock
 reading before verification. In this rehearsal the original challenge
 expiry also bounds proof use. The final database round trip counts
 against the remaining lifetime. This conservative limit does not set

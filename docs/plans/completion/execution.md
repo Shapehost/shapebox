@@ -5868,7 +5868,27 @@ refusals with mode 0755. Both Linux vet configurations passed. These
 two new cases still need execution as root on Linux.
 Exclusive ownership and installed interruption and rollback remain open.
 
-### Installation history review on 17 December 2026
+## Customer preview recovery on 17 December
+
+At `292788c32` the [independent approval check](../../design/customer-preview-domains.md#checking-restored-preview-history)
+refused a withdrawn generation that still matched the stale database.
+Seven PostgreSQL 16.16 tests passed with race detection. The restore
+and withdrawal cases passed three additional shuffled race runs.
+The TLS fixture refused operator withdrawal while SQL still matched
+and rejected the old publication after an identical reload. Message and
+signing tests passed three shuffled race runs. The preview origin race
+suite and both machines vet configurations passed.
+
+On 24 December all ten selected preview tests passed with race detection
+and PostgreSQL 16.16. A zero nonce or receipt prevented signing. A
+63-byte signature yielded no approval. At the retained generation floor
+the gateway refused the request without contacting the operator.
+
+The two schemas modeled divergence. The signer and its independent
+generation record were fixtures. L17 still requires deployed custody,
+replica coordination and installed browser and gateway qualification.
+
+## Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
 The focused PostgreSQL 16.16 race suite passed 42 executions. Five Linux
@@ -6025,3 +6045,34 @@ vet configurations passed. The runner rejected each synthetic skip
 among four rollback parents and twenty named subtests. The new cases
 still need hosted root execution. Installed cgroup behavior and
 exclusive service ownership remain open.
+
+## Separate restore servers on 24 December
+
+At `528896faa`, five race-enabled tests passed using the
+[restore runner](../../../scripts/ci/restore-tests.sh) with its larger
+disaster recovery case excluded. The two PostgreSQL 16.16 clusters had
+distinct system identifiers. The tests checked audit ages, actor
+removal, seeded and restored customer approval, and upgrade history
+before and after a report. No restore target database remained and
+both servers stopped.
+
+Three negative controls supplied a missing pass, a skipped subtest
+and an extra target database. Each failed and stopped both servers.
+After resolving client tools beside the selected `initdb`, the five
+tests passed again. The runner accepted a complete synthetic log and
+rejected each of 45 individual omissions. Ten of those passes belong
+to the larger disaster recovery test and its subcases.
+Actionlint passed with ShellCheck disabled. The full hosted run,
+including interrupted restore, fencing and takeover, remains pending.
+
+## Customer approval after a fenced restore on 24 December
+
+Five shuffled, race-enabled machines tests passed on PostgreSQL 16.16.
+The [logical restore](../../design/customer-preview-domains.md#fenced-logical-restore-on-24-december)
+used two independent clusters. The copied administrator session failed
+and the operator refused the withdrawn proof despite its presence in the
+backup. Reconciliation succeeded with a fresh session and a new proof at
+a higher generation. Both restore tests rejected signed replies returned
+with errors. No target database remained. A separate negative run rejected
+a shared cluster and integration vet passed. Durable operator recovery and
+live gateway qualification remain open.
