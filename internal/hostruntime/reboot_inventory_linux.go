@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -247,7 +248,12 @@ func inspectTeardownLocked(ctx context.Context, q RecoveryInventoryRequest, data
 	if data == nil || data.Name() != q.Root.AllowedParent.Path {
 		return RecoveryGraph{}, ErrInvalid
 	}
-	return inspectRecoveryInventoryWithStamp(ctx, q, fsidentity.ObserveFD, nil, &teardownInspection{data: data, previewForkRestarts: preview})
+	defer runtime.KeepAlive(data)
+	graph, err := inspectRecoveryInventoryWithStamp(ctx, q, fsidentity.ObserveFD, nil, &teardownInspection{data: data, previewForkRestarts: preview})
+	if err == nil && !fsidentity.ExclusiveFlockHeld(int(data.Fd()), q.Root.AllowedParent.Identity.Inode) {
+		return RecoveryGraph{}, ErrBusy
+	}
+	return graph, err
 }
 
 func inspectRecoveryInventoryWithStamp(ctx context.Context, q RecoveryInventoryRequest, observe func(int, uint64) (fsidentity.Stamp, error), complete func(RecoveryGraph, func() error) error, teardown *teardownInspection) (RecoveryGraph, error) {
@@ -288,7 +294,7 @@ func inspectRecoveryInventoryWithStamp(ctx context.Context, q RecoveryInventoryR
 			if err != nil || parent != identity {
 				return empty, inventoryFailure("installer lock identity")
 			}
-			if unix.Flock(parentFD, unix.LOCK_EX|unix.LOCK_NB) != nil {
+			if !fsidentity.ExclusiveFlockHeld(parentFD, parent.Inode) {
 				return empty, ErrBusy
 			}
 			continue

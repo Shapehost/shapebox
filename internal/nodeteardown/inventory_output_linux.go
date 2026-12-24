@@ -222,8 +222,6 @@ func openOutputExclusion(fs *fsys, tree string, required bool) (inventoryOutputE
 }
 
 // Match the freshly opened DATA exclusion to the borrowed lock descriptor.
-// Probe through the independent description first, as in pinInventoryRoot,
-// so a missing or shared lock cannot pass by being acquired or upgraded.
 func (p *inventoryOutputParent) dataLocked(named int) bool {
 	defer runtime.KeepAlive(p.heldData)
 	fd := int(p.heldData.Fd())
@@ -235,8 +233,7 @@ func (p *inventoryOutputParent) dataLocked(named int) bool {
 	mount, err := statxMountID(fd, "")
 	other, e := statxMountID(named, "")
 	return err == nil && e == nil && mount != 0 && mount == other &&
-		unix.Flock(named, unix.LOCK_SH|unix.LOCK_NB) == unix.EWOULDBLOCK &&
-		unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) == nil
+		fsidentity.ExclusiveFlockHeld(fd, held.Identity.Inode)
 }
 
 // Compare against the recorded identity as well as the still-open chain.

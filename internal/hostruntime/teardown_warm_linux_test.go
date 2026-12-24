@@ -203,6 +203,17 @@ func TestTeardownInventoryInstallerLock(t *testing.T) {
 	contender, err := os.Open(parent)
 	deletedPairCheck(t, err)
 	defer contender.Close()
+	if _, err := InspectTeardownInventoryLocked(ctx, q, held); !errors.Is(err, ErrBusy) {
+		t.Fatal("unlocked installer descriptor", err)
+	}
+	deletedPairCheck(t, unix.Flock(int(contender.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+	deletedPairCheck(t, unix.Flock(int(contender.Fd()), unix.LOCK_UN))
+	deletedPairCheck(t, unix.Flock(int(held.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+	if _, err := InspectTeardownPreviewLocked(ctx, q, held); !errors.Is(err, ErrBusy) {
+		t.Fatal("shared installer descriptor", err)
+	}
+	deletedPairCheck(t, unix.Flock(int(contender.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+	deletedPairCheck(t, unix.Flock(int(contender.Fd()), unix.LOCK_UN))
 	deletedPairCheck(t, unix.Flock(int(held.Fd()), unix.LOCK_EX|unix.LOCK_NB))
 	if _, err := InspectTeardownInventory(ctx, q); !errors.Is(err, ErrBusy) {
 		t.Fatal("uncoordinated read", err)

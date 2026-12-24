@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"golang.org/x/sys/unix"
 )
 
@@ -87,8 +88,7 @@ func withRetainedLock(ctx context.Context, env Environment, root *fsys, host Hos
 		unix.Flock(data, unix.LOCK_EX|unix.LOCK_NB) != nil {
 		return false
 	}
-	// Reopen by name. A shared probe must fail before reasserting the
-	// original lock, otherwise a dropped lock could be silently reacquired.
+	// Reopen by name for identity and inspect the original lock in place.
 	held := func() bool {
 		if !checkpointLive(ctx) {
 			return false
@@ -103,7 +103,7 @@ func withRetainedLock(ctx context.Context, env Environment, root *fsys, host Hos
 		original, e2 := mountIDAt(data, "")
 		return e == nil && e2 == nil && original == mount && strconv.FormatUint(mount, 10) == host.MountID &&
 			unix.Fstat(named, &now) == nil && now.Dev == st.Dev && now.Ino == st.Ino && now.Ctim == st.Ctim &&
-			unix.Flock(named, unix.LOCK_SH|unix.LOCK_NB) == unix.EWOULDBLOCK && unix.Flock(data, unix.LOCK_EX|unix.LOCK_NB) == nil
+			fsidentity.ExclusiveFlockHeld(data, st.Ino)
 	}
 	return held() && review(ctx, fs, data, held, o) && held()
 }
