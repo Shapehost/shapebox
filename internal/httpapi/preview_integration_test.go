@@ -330,17 +330,20 @@ func customerPreviewDashboard(t *testing.T, f *eventFixture, ctx context.Context
 	if !strings.HasSuffix(before, "form-action 'self'") {
 		t.Fatal("unexpected initial form destinations", before)
 	}
-	refuse := func(target *Handler, candidate previeworigin.Policy, customer *machines.CustomerPreview) {
+	refuse := func(lifetime context.Context, target *Handler, candidate previeworigin.Policy, customer *machines.CustomerPreview) {
 		t.Helper()
-		if EnableCustomerPreviewRelay(target, broker, ctx, &candidate, customer) == nil ||
+		if EnableCustomerPreviewRelay(target, broker, lifetime, &candidate, customer) == nil ||
 			target.previewBroker != nil || target.previewPolicy != nil || target.customerPreview != nil ||
 			target.previewManagementSlots != nil || target.previewControlSlots != nil || target.previewDataSlots != nil ||
 			target.previewContext != nil || target.revocations != nil || csp(target) != before {
 			t.Fatal("invalid customer setup accepted or changed the dashboard")
 		}
 	}
-	refuse(h, policy, nil)
-	refuse(newDashboard(machines.NewStore(f.db)), policy, binding)
+	refuse(ctx, h, policy, nil)
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	refuse(stopped, h, policy, binding)
+	refuse(ctx, newDashboard(machines.NewStore(f.db)), policy, binding)
 	for _, pair := range [][2]string{
 		{policy.DashboardOrigin(), "https://apps.example.net:8443"},
 		{policy.DashboardOrigin(), "https://apps.example.org"},
@@ -350,7 +353,7 @@ func customerPreviewDashboard(t *testing.T, f *eventFixture, ctx context.Context
 		if err != nil {
 			t.Fatal(err)
 		}
-		refuse(h, other, binding)
+		refuse(ctx, h, other, binding)
 	}
 	input := policy
 	if err := EnableCustomerPreviewRelay(h, broker, ctx, &input, binding); err != nil {
@@ -663,5 +666,49 @@ func testPreviewManagement(t *testing.T, customer bool) {
 	}
 	if sessions != 1 || attachments != 1 || revoked != 1 {
 		t.Fatalf("sessions=%d attachments=%d revoked=%d", sessions, attachments, revoked)
+	}
+}
+
+// End the relay after routing, while the handler is still decoding the body.
+type stopRelayBody struct {
+	io.Reader
+	stop context.CancelFunc
+}
+
+func (b stopRelayBody) Read(buf []byte) (int, error) {
+	b.stop()
+	return b.Reader.Read(buf)
+}
+
+func TestCustomerPreviewShutdownDuringUpload(t *testing.T) {
+	f, machine, _ := terminalRunningFixture(t)
+	ctx := t.Context()
+	p, err := f.service.Authenticate(ctx, f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dashboard, origin := "https://console.example.com", "https://apps.example.org:8443"
+	binding, _ := machines.CustomerHTTPFixture(t, f.handler.machines, p, ctx, f.project, dashboard, "https://apps.example.net:8443", origin)
+	policy, err := previeworigin.New(dashboard, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, path, body string }{
+		{"create", "", `{"key":"late","port":8080}`},
+		{"revoke", "/" + strings.Repeat("a", 32) + "/revoke", "{}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lifetime, stop := context.WithCancel(ctx)
+			defer stop()
+			h := customerPreviewDashboard(t, f, lifetime, previewrelay.New(lifetime), policy, binding)
+			path := dashboard + "/v1/projects/" + f.project + "/machines/" + machine + "/previews" + tc.path
+			body := stopRelayBody{strings.NewReader(tc.body), stop}
+			r := httptest.NewRequestWithContext(ctx, http.MethodPost, path, body)
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			if !h.previewRequest(w, r, p) || lifetime.Err() == nil || ctx.Err() != nil || w.Code != http.StatusNotFound {
+				t.Fatal("late upload reached management", w.Code, lifetime.Err(), ctx.Err())
+			}
+		})
 	}
 }

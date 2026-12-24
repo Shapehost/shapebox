@@ -6342,3 +6342,18 @@ AMD64 integration build and both Linux vet configurations passed.
 Execution of these cases on hosted Linux remains pending. The fixture
 stops before freezing and cannot verify control of independent service
 writers or an installed rollback.
+
+## Browser replay and relay shutdown on 24 December
+
+Both [browser replay tests](../../../internal/httpapi/operation_events_integration_test.go)
+passed under the race detector with Chromium 151.0.7922.34 and PostgreSQL
+16.16. Native EventSource and the dashboard reconnected through a replacement
+handler, observed revisions 0, 1 and 2 and confirmed terminal state by GET.
+The handlers shared a process. Installed recovery remains open.
+
+The [HTTP tests](../../../internal/httpapi/preview_integration_test.go)
+cover cancelled startup with a valid binding and relay cancellation during
+create and revoke uploads. Before the second lifecycle check these returned
+503 and 403 respectively. Both now return 404. Eleven HTTP tests and the
+proof observation and TLS handshake tests passed under the race detector.
+These fixtures do not establish public DNS, TLS or customer browser isolation.

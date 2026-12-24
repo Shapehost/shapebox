@@ -679,6 +679,11 @@ A failed first setup leaves form submissions restricted to the dashboard.
 A second setup cannot replace the original relay or its capacity pool,
 including a switch between shared and customer routing.
 
+When the relay stops, the dashboard drops the preview form destination
+and the management and socket endpoints return 404. The handler checks
+again after decoding a request body so a slow upload cannot start a
+management operation after shutdown.
+
 Only the integration fixture constructs this binding. The installed
 configuration still selects the shared path. An operator needs a live
 assignment source and independent approval service before enabling
