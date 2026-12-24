@@ -125,6 +125,12 @@ Original findings:
 
 ### 3.1 What a holder is
 
+[The rotation test](../../internal/publicationconfig/credential_rotation_test.go)
+uses a loopback store and synthetic credentials. After atomic replacement,
+the next report sees the new key ID fingerprint. The fixture refuses the old
+store's requests and a reopened store reads the same object. Operators still
+need to verify provider revocation and service restart on the installation.
+
 A **holder** is one row: (node, destination identity triple, role). The roles are:
 
 | Role | Credential (bucket-protection layout) | May be |
