@@ -145,6 +145,18 @@ def _check_browser_inventory(notices, versions):
         raise ValueError('missing browser component attribution')
 
 
+def check_purl(package, locator):
+    expected = {'referenceCategory': 'PACKAGE-MANAGER', 'referenceType': 'purl',
+                'referenceLocator': locator}
+    if package.get('externalRefs') != [expected]:
+        raise ValueError('unexpected SPDX package purl')
+
+
+def _check_browser_purl(package, name, version):
+    source = 'github/novnc/novnc' if name == 'noVNC' else 'npm/' + name.replace('@', '%40')
+    check_purl(package, f'pkg:{source}@{version}')
+
+
 def _check_browser_ownership(doc, packages, files, hashes, versions):
     # The format 4 builder emits one CONTAINS edge per browser package
     # and per file. A correct digest alone cannot identify the owner.
@@ -154,6 +166,7 @@ def _check_browser_ownership(doc, packages, files, hashes, versions):
     expected = set()
     for name in versions:
         package = packages[name]
+        _check_browser_purl(package, name, versions[name])
         declared = 'MPL-2.0' if name == 'noVNC' else 'NOASSERTION'
         if package.get('licenseDeclared') != declared or package.get('licenseConcluded') != 'NOASSERTION':
             raise ValueError('unexpected browser SPDX licence')

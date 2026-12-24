@@ -33,15 +33,17 @@ class SourceNotices(unittest.TestCase):
         packages = [{'name': 'bin/control-plane', 'SPDXID': root,
                      'sourceInfo': f'Go main module github.com/shapehost/shapebox built from source commit {COMMIT} with go1.27.3 (CGO disabled, trimpath).'}]
         files = []
-        for path, name, version, licence in (
-            ('novnc/LICENSE.txt', 'noVNC', '1.7.0', 'MPL-2.0'),
-            ('novnc/vendor/pako/LICENSE', 'pako', '1.0.3', 'MIT'),
-            ('addon-fit-LICENSE', '@xterm/addon-fit', '0.11.0', 'MIT'),
-            ('xterm-LICENSE', '@xterm/xterm', '6.0.0', 'MIT'),
+        for path, name, version, licence, purl in (
+            ('novnc/LICENSE.txt', 'noVNC', '1.7.0', 'MPL-2.0', 'pkg:github/novnc/novnc@1.7.0'),
+            ('novnc/vendor/pako/LICENSE', 'pako', '1.0.3', 'MIT', 'pkg:npm/pako@1.0.3'),
+            ('addon-fit-LICENSE', '@xterm/addon-fit', '0.11.0', 'MIT', 'pkg:npm/%40xterm/addon-fit@0.11.0'),
+            ('xterm-LICENSE', '@xterm/xterm', '6.0.0', 'MIT', 'pkg:npm/%40xterm/xterm@6.0.0'),
         ):
             inventory += f'{name} {version} [vendored-js] license: {licence}; used by: control-plane\n'.encode()
             owners[name] = 'SPDXRef-Package-' + str(len(packages))
             packages.append({'name': name, 'versionInfo': version, 'SPDXID': owners[name],
+                             'externalRefs': [{'referenceCategory': 'PACKAGE-MANAGER',
+                                               'referenceType': 'purl', 'referenceLocator': purl}],
                              'licenseDeclared': licence if name == 'noVNC' else 'NOASSERTION',
                              'licenseConcluded': 'NOASSERTION'})
             relationships.append(dict(spdxElementId=root, relationshipType='CONTAINS',
@@ -158,6 +160,16 @@ class SourceNotices(unittest.TestCase):
                 edge['spdxElementId'] = novnc if edge['spdxElementId'] == pako else pako
         with self.assertRaises(ValueError):
             self.verify()
+
+    def test_browser_purl_must_match_package(self):
+        packages = self.spdx['packages']
+        for i, package in enumerate(packages[1:], 1):
+            missing = {k: v for k, v in package.items() if k != 'externalRefs'}
+            other = packages[1 if i != 1 else 2]['externalRefs']
+            for case, changed in [('missing', missing), ('substituted', dict(package, externalRefs=other))]:
+                rows = packages[:i] + [changed] + packages[i + 1:]
+                with self.subTest(component=package['name'], case=case), self.assertRaisesRegex(ValueError, 'purl'):
+                    self.verify(spdx=encoded(dict(self.spdx, packages=rows)))
 
     def test_spdx_ambiguous_owner_and_licence(self):
         for package in self.spdx['packages'][1:]:

@@ -258,8 +258,16 @@ Each document must match the current producer's source statements in both
 revision in either statement fails comparison. The checker also compares
 the document name and namespace with the described program, version,
 target and SHA-256. It treats the namespace as an identifier and never
-requests its URL. Each Go module
-must have its full module hash, a matching static link in each consuming
+requests its URL.
+
+Each Go and browser dependency must have exactly one package manager
+reference of type `purl`. The checker reconstructs the package URL from
+the dependency name and version. Go module paths use lowercase and
+`+incompatible` becomes `%2Bincompatible`. The Go toolchain uses
+`pkg:golang/stdlib`. The browser comparison checks noVNC against its
+GitHub package and pako and the two xterm packages against npm.
+
+Each Go module must have its full module hash, a matching static link in each consuming
 program's SPDX document and a matching combined notice row. The standard
 library must appear for every program. The checker compares recognized
 licence labels across the SPDX comments, notice inventory and attribution

@@ -7825,3 +7825,19 @@ still need hosted execution. Forwarding recovery on an installed
 system, exclusive service control and authenticated teardown remain
 open. No service, network configuration or retained archive changed
 during these checks.
+
+## Independent package URL checks on 25 December
+
+S09 REL-11 remains open. The [Go comparison](../../../scripts/lab/release_source_go.py)
+and [browser comparison](../../../scripts/lab/release_source_notices.py)
+now reject missing or substituted package URLs even when the dependency
+name, version and licence still match. The Go cases also cover duplicate
+references, wrong categories and types, mixed-case paths and escaped
+versions across all five programs.
+
+All 74 Python release source tests and seven targeted Go release tests
+passed. A temporary test overlay passed the five extracted signed fixture
+documents from the Go builder to the independent subject and package URL
+checks. All 14 dependency entries matched, including the four browser
+entries in the control plane. Production release verification and
+approval remain outstanding.
