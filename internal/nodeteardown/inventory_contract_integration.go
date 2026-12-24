@@ -21,6 +21,7 @@ import (
 // retained command and simulated checkpoint. None of these inputs
 // is derived from the signed body by the node.
 type InventoryFixture struct {
+	Bound                                                                       *AssignmentPlanFixture
 	Revalidation                                                                teardownproof.Revalidation
 	RevalidationKey                                                             ed25519.PublicKey
 	Revalidate                                                                  func(context.Context, [32]byte) (teardownproof.Revalidation, []byte, error)
@@ -34,6 +35,13 @@ type InventoryFixture struct {
 	Ordinary                                                                    teardownproof.Assignment
 	Witness                                                                     ed25519.PublicKey
 	Fetch                                                                       func(context.Context, string, [32]byte) (teardownproof.AssignmentAnchor, []byte, error)
+}
+
+// AssignmentPlanFixture keeps the preselected commitment separate from the reply.
+type AssignmentPlanFixture struct {
+	Plan       teardownproof.AssignmentPlan
+	Commitment [32]byte
+	Fetch      func(context.Context, [32]byte, teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error)
 }
 
 // CheckMixedInventoryFixture exercises the portable reviewer only. The
@@ -97,8 +105,11 @@ func checkInventoryFixture(t *testing.T, signed teardownproof.SignedReview, f In
 			},
 		},
 	}
-	if f.Revalidation != (teardownproof.Revalidation{}) || f.RevalidationKey != nil || f.Revalidate != nil {
+	if f.Revalidation != (teardownproof.Revalidation{}) || f.RevalidationKey != nil || f.Revalidate != nil || f.Bound != nil {
 		review.revalidation = &inventoryRevalidation{expected: f.Revalidation, key: f.RevalidationKey, fetch: f.Revalidate}
+		if b := f.Bound; b != nil {
+			review.revalidation.bound = &assignmentPlanRefresh{plan: b.Plan, commitment: b.Commitment, fetch: b.Fetch}
+		}
 	}
 	// Reconstruct the simulated local journals and terminals independently
 	// of the export, including the restarted head when present.
@@ -135,6 +146,15 @@ func checkInventoryFixture(t *testing.T, signed teardownproof.SignedReview, f In
 				v.QualificationReceiptSHA256 == f.QualificationReceiptSHA256 && keys.inventoryQualification == authority.Qualification &&
 				pairedTerminalsMatch(v.NodeID, f.GenerationSHA256, local.Owners, records) && pairedAssignmentsMatch(v, journal, records, digest)
 		}, recheck)
+	}
+	if f.Bound != nil {
+		if want && (got.assignmentAuthority != f.Revalidation || got.responseKey != f.Bound.Plan.ResponseKey) {
+			t.Fatal("wrong authority or response key retained")
+		}
+		// Both bound refusal cases deliberately fail on the final response, before the rebuild.
+		if !want && (ctx.Err() != nil || reads != 3 || observations != 3 || len(nonces) != 2 || walks != 2 || rechecks != 0) {
+			t.Fatal("unexpected refusal boundary", ctx.Err(), reads, observations, len(nonces), walks, rechecks)
+		}
 	}
 	if !want {
 		if (!inventoryKeyPresent(f.Witness) && (reads != 0 || observations != 0)) || !inventoryKeyPresent(f.Key[:]) && len(nonces) != 0 {

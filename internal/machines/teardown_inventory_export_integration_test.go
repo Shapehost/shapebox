@@ -32,6 +32,11 @@ type InventoryTestProjection struct {
 	Revalidate      func(context.Context, [32]byte) (teardownproof.Revalidation, []byte, error)
 	revalidatePlan  func(context.Context, [32]byte, teardownproof.AssignmentPlan, assignmentPlanCustody) (teardownproof.Revalidation, []byte, error)
 }
+
+func (p InventoryTestProjection) RevalidatePlan(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan, custody func(context.Context) ([32]byte, error)) (teardownproof.Revalidation, []byte, error) {
+	return p.revalidatePlan(ctx, nonce, plan, custody)
+}
+
 type inventoryConsumer = func(teardownproof.SignedReview, InventoryTestProjection)
 
 func CheckMixedSnapshotExport(t *testing.T, consume inventoryConsumer) {

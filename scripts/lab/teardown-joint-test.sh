@@ -114,7 +114,7 @@ createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
-go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown(InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
   tee "$tmp/result"
 for name in RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
@@ -125,6 +125,12 @@ for scenario in separate_installation_approvals prior_plan unassigned_plan other
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownExportTwoAdministrators/$scenario [(]" "$tmp/result"
 done
 grep -Eq '^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_plan [(]' "$tmp/result"
+for history in Mixed Ordinary; do
+  grep -Eq "^--- PASS: TestTeardown${history}InventoryNodeReview [(]" "$tmp/result"
+  for scenario in bound last_custody_changed last_reply_plain; do
+    grep -Eq "^[[:space:]]+--- PASS: TestTeardown${history}InventoryNodeReview/$scenario [(]" "$tmp/result"
+  done
+done
 grep -q '^--- PASS: TestTeardownPairedRevalidation (' "$tmp/result"
 for scenario in {requester,second}_disabled_before_{sign,reply}; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownPairedRevalidation/$scenario [(]" "$tmp/result"
