@@ -222,13 +222,60 @@ func TestSnapshotRecoveryAgeAloneDoesNotExpireSnapshotOrPublication(t *testing.T
 	}
 }
 
+const insertUnexpectedPublicationCancellation = `INSERT INTO snapshot_publication_cancellations
+ (publication_id,cancel_operation_id,cancellation,cancellation_sha256,requested_at)
+ VALUES ($1,$2,'{}',decode(repeat('ab',32),'hex'),clock_timestamp())`
+
+func TestSnapshotRecoveryPendingPublicationUnexpectedCancellation(t *testing.T) {
+	s, db, ctx, cert, snap, backend := publicationFixture(t)
+	p, _, err := s.CreatePublication(ctx, "operator", "project", snap.ID, "pending-publish", backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A cancellation row references an existing dispatch.
+	command, err := s.NextPublication(ctx, cert, backend)
+	if err != nil || command == nil || command.PublicationID != p.ID {
+		t.Fatal("dispatch", command, err)
+	}
+	check := func(want RecoveryAction) {
+		t.Helper()
+		view, err := s.SnapshotRecovery(ctx, "operator", "project", backend)
+		if err != nil || len(view.Publications) != 1 || len(view.Snapshots) != 1 {
+			t.Fatal("recovery catalog", err)
+		}
+		item := view.Publications[0]
+		if item.Publication.ID != p.ID || item.Publication.State != "pending" || item.Publication.CancelOperationID != "" ||
+			item.RemoteReservedMiB != p.RemoteMiB || item.StagingReservedMiB != p.StagingMiB ||
+			item.RemoteReleasedAt != nil || item.StagingReleasedAt != nil || !item.SourceReferenceHeld ||
+			view.Snapshots[0].TransferReferences != 1 || item.Actions["cancel"] != want {
+			t.Fatal("unexpected pending publication or holds", item, view.Snapshots[0].TransferReferences)
+		}
+	}
+	check(recoveryAction(true, ""))
+	if _, err := db.ExecContext(ctx, insertUnexpectedPublicationCancellation, p.ID, p.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	blocked := RecoveryAction{Reason: unexpectedPublicationCancellation}
+	check(blocked)
+	if _, replay, err := s.CancelPublication(ctx, "operator", "project", p.ID, "blocked-cancel"); replay || !errors.Is(err, ErrConflict) {
+		t.Fatal("unexpected cancellation admission", replay, err)
+	}
+	check(blocked)
+	var unchanged bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM snapshot_publication_cancellations c JOIN operations o ON o.id=c.cancel_operation_id
+ WHERE c.publication_id=$1 AND o.id=$2 AND o.status='running' AND o.revision=1)
+ AND NOT EXISTS(SELECT 1 FROM operations WHERE project_id='project' AND action='snapshot.publish.cancel' AND idempotency_key='blocked-cancel')`,
+		p.ID, p.OperationID).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatal("refusal changed operation history", err)
+	}
+}
+
 func TestSnapshotRecoveryUnexpectedPublicationCancellation(t *testing.T) {
 	s, db, ctx, _, _, p, backend := publicationRestoreFixture(t)
 	// A released publication has a verified receipt and no cancellation.
 	// An inconsistent cancellation row must block the same actions as admission.
-	if _, err := db.ExecContext(ctx, `INSERT INTO snapshot_publication_cancellations
- (publication_id,cancel_operation_id,cancellation,cancellation_sha256,requested_at)
- VALUES ($1,$2,'{}',decode(repeat('ab',32),'hex'),clock_timestamp())`, p.ID, p.OperationID); err != nil {
+	if _, err := db.ExecContext(ctx, insertUnexpectedPublicationCancellation, p.ID, p.OperationID); err != nil {
 		t.Fatal(err)
 	}
 	view, err := s.SnapshotRecovery(ctx, "operator", "project", backend)

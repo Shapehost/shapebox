@@ -78,6 +78,7 @@ func recoveryAction(eligible bool, reason string) RecoveryAction {
 }
 
 const missingSnapshotInitramfs = "This snapshot cannot be restored. Capture a new snapshot from a profile with a pinned immutable initramfs."
+const unexpectedPublicationCancellation = "The publication has an unexpected cancellation record. Ask an operator to check the publication."
 
 func snapshotRecoveryActions(v SnapshotRecoveryItem, backend PublicationBackend) map[string]RecoveryAction {
 	ready := v.LocalAvailable
@@ -240,7 +241,7 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 		}
 		if restore && cancellationID.Valid {
 			restore = false
-			reason = "The publication has an unexpected cancellation record. Ask an operator to check the publication."
+			reason = unexpectedPublicationCancellation
 		}
 		if restore {
 			source := sources[p.SnapshotID]
@@ -288,7 +289,16 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 			deleteReason = "The source machine is under a reboot recovery fence; its publication is retained until a typed recovery action supports it."
 			revokeReason = deleteReason
 		}
-		v.Actions = map[string]RecoveryAction{"restore": recoveryAction(restore, reason), "cancel": recoveryAction(p.State == "pending", "Only a pending publication can be canceled."), "delete": recoveryAction(deletable, deleteReason), "delete-revoke": recoveryAction(revocable, revokeReason)}
+		cancel := recoveryAction(p.State == "pending", "Only a pending publication can be canceled.")
+		if cancel.Eligible && cancellationID.Valid {
+			cancel = recoveryAction(false, unexpectedPublicationCancellation)
+		}
+		v.Actions = map[string]RecoveryAction{
+			"restore":       recoveryAction(restore, reason),
+			"cancel":        cancel,
+			"delete":        recoveryAction(deletable, deleteReason),
+			"delete-revoke": recoveryAction(revocable, revokeReason),
+		}
 		out.Publications = append(out.Publications, v)
 	}
 	e = rows.Err()
