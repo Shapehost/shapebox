@@ -215,10 +215,11 @@ func TestRefusesSBOMNotDescribingItsBinary(t *testing.T) {
 }
 
 // refuseSBOMBytes signs a release whose shapebox SBOM is b (signed and hash-consistent)
-// and requires verify and extract to refuse it, publishing nothing.
+// and requires metadata verification, archive verification and extraction to refuse it.
 func refuseSBOMBytes(t *testing.T, b []byte) {
 	t.Helper()
-	f := sbomRelease(t, Format, merge(goodSBOMFiles(t), map[string][]byte{"sbom/shapebox.spdx.json": b}), nil, false)
+	f, dir := stagedMetadata(t, map[string][]byte{"sbom/shapebox.spdx.json": b})
+	rejectMetadata(t, t.Context(), f, dir, faultWant, ErrInvalid)
 	if _, e := Verify(context.Background(), f.mp, f.sp, f.ap, f.pub, faultWant); !errors.Is(e, ErrInvalid) {
 		t.Fatal("SBOM not describing its binary verified", e)
 	}
@@ -272,6 +273,8 @@ func TestRefusesTamperedSBOM(t *testing.T) {
 func TestRefusesAmbiguousSignedSBOM(t *testing.T) {
 	good := string(encodeSBOM(t, goodSBOM("shapebox")))
 	for name, edit := range map[string][2]string{
+		"null documentDescribes":      {`"packages":`, `"documentDescribes":null,"packages":`},
+		"empty documentDescribes":     {`"packages":`, `"documentDescribes":[],"packages":`},
 		"other described package":     {`"packages":`, `"documentDescribes":["SPDXRef-Component-sys"],"packages":`},
 		"multiple described packages": {`"packages":`, `"documentDescribes":["SPDXRef-Package-shapebox","SPDXRef-Component-sys"],"packages":`},
 		"inverse description":         {`"relationships": [`, `"relationships": [{"spdxElementId":"SPDXRef-Component-sys","relationshipType":"DESCRIBED_BY","relatedSpdxElement":"SPDXRef-DOCUMENT"},`},
@@ -303,7 +306,10 @@ func TestMatchingSPDXDescriptions(t *testing.T) {
 	id := doc.Packages[0].SPDXID
 	doc.Relationships = append(doc.Relationships, sbomRel{id, "DESCRIBED_BY", doc.SPDXID})
 	body := strings.Replace(string(encodeSBOM(t, doc)), `"packages":`, `"files":[{"SPDXID":"SPDXRef-File"}],"snippets":[{"SPDXID":"SPDXRef-Snippet"}],"documentDescribes":["`+id+`"],"packages":`, 1)
-	f := sbomRelease(t, Format, merge(goodSBOMFiles(t), map[string][]byte{"sbom/shapebox.spdx.json": []byte(body)}), nil, false)
+	f, dir := stagedMetadata(t, map[string][]byte{"sbom/shapebox.spdx.json": []byte(body)})
+	if _, err := VerifyMetadata(t.Context(), f.mp, f.sp, dir, f.pub, faultWant); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Verify(t.Context(), f.mp, f.sp, f.ap, f.pub, faultWant); err != nil {
 		t.Fatal(err)
 	}
