@@ -259,8 +259,13 @@ It requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
 unit directory tests. It also checks all 31 freezer pin cases, 31 control
 cases and 19 binding cases. A parent test can pass with skipped subtests.
-The runner also requires four rollback suites and twenty individual
+The runner also requires four rollback suites and 37 individual
 passes for service state, cgroup ownership and backup comparisons.
+The forward review compares the node, helper and any forwarding unit
+again after hashing the helper executable. A pending job or changed
+transition timestamp invalidates the observation.
+Both forwarding configurations must pass. A changed cgroup ID or a failed
+read with matching IDs must block rollback.
 These freezer tests use disposable files and simulated state transitions.
 They do not establish exclusive control of a live kernel freezer.
 These fixtures cover [cooperating service writers](design/upgrade-interruption-review.md#shared-service-directories).
@@ -368,11 +373,16 @@ skipped test is not evidence.
 
 The [joint workflow](../.github/workflows/teardown-joint.yml) runs on
 same-repository pull requests to `main` that change the workflow, its
-runners or the listed teardown, enrollment, qualification and stop
+runners or the listed teardown, service installation, enrollment, qualification and stop
 verification paths. It also supports manual dispatch. The Linux job
 requires the node client to retain its qualified identity across restart.
 It runs separately from the five required checks. A skipped job provides
 no evidence.
+
+The [rollback runner](../scripts/lab/rollback-entry-test.sh) requires
+`TestRollbackEntryUnavailable` to pass in a separate container. It
+checks that the reviewer refuses without systemd and preserves the
+journal, service files and releases.
 
 Before starting the isolated worker, the joint runner checks all six
 frame boundaries and fourteen completion cases. An initial completion
@@ -403,13 +413,14 @@ It uses a fresh database and requires explicit passes for
 ends with the stop pending and reservations held. LNX-24 still needs
 installed recovery and a durable terminal result after interruption.
 
-To reproduce both runs, check out the tested revision on an approved
+To reproduce all three runs, check out the tested revision on an approved
 disposable Linux host. Use a non-root account with Go 1.27.3, GCC, Git,
 tar, Bash and PostgreSQL 16 binaries on PATH. The default Docker context
 must use a local Unix socket. From the repository root, run
 
 ```sh
 docker --context default pull alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+bash scripts/lab/rollback-entry-test.sh default
 bash scripts/lab/teardown-joint-test.sh default
 bash scripts/lab/stop-verification-joint-test.sh default
 ```

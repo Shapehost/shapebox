@@ -5929,6 +5929,24 @@ on the PostgreSQL side. Linux ARM64 integration vet, four administrator
 guards and both paired message tests passed. S04 remains open for
 independent custody and installed review before apply.
 
+## Rollback review completion checks on 17 December
+
+At `980836be6` the [final comparison](../../design/upgrade-interruption-review.md#final-rollback-comparison-on-17-december-2026)
+rechecked the stopped services, cgroups and backup files between
+journal and release reads. Twelve Linux ARM64 tests passed three
+shuffled runs. Both vet configurations passed. S08 still requires
+exclusive service ownership and installed evidence. No service state
+was changed and no rollback was attempted.
+
+## Linux rollback readers on 17 December
+
+At `50021eb7d` the [read-only Linux checks](../../design/upgrade-interruption-review.md#linux-host-observations-on-17-december-2026)
+passed three times with systemd 255 and cgroup v2. The isolated
+entry test refused unavailable service observations after four issuer
+reads. Twelve fixture tests passed three shuffled runs and both Linux
+ARM64 vet checks passed. S08 still needs an installed interruption and
+rollback. No live service was changed.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6026,6 +6044,19 @@ requires both the fresh service plan after stale selector refusal and
 refusal of both plans after administrator demotion. Removing either line
 from a synthetic log failed the check. The integrated Linux run remains
 pending. Independent custody and installed apply remain open.
+
+## Rollback read errors on 24 December
+
+The non-forwarding backup fixture now returns unchanged cgroup IDs
+with a read error on the third observation. It requires refusal with
+no backup forms. The [Linux unit step](../../../scripts/ci/service-lock-tests.sh)
+also requires explicit passes for both helper ownership checks and the
+changed-ID case. Substituting a skip for each of the ten new required
+passes in turn failed the synthetic log check.
+
+The macOS serviceinstall suite, Linux AMD64 integration build and both
+Linux vet configurations passed. Linux root execution of these new cases,
+exclusive service ownership and installed rollback remain open.
 
 ## Qualified identity and joint evidence on 24 December
 
@@ -6141,3 +6172,37 @@ Four portable tests passed with race detection, including all fourteen
 completion cases and six frame boundaries. The Linux AMD64 reviewer
 compiled and passed integration vet. The isolated service worker still
 needs hosted execution. This fixture grants no teardown authority.
+
+## Service recheck after helper verification on 24 December
+
+The [forward reviewer](../../../internal/serviceinstall/upgrade_process_linux.go)
+compares all managed units again after checking the helper executable.
+The runner now checks 168 distinct passes. Synthetic logs with any
+one of the five new cases skipped failed. The cases cover a stable
+observation, a pending node job and changed transition times for the
+node, helper and forwarding service.
+
+The serviceinstall suite passed on macOS. Linux AMD64 compilation
+and both vet configurations passed. Actionlint ran without ShellCheck.
+Execution of the new Linux cases and the isolated rollback entry check
+is pending. The second sample cannot establish exclusive control.
+
+## Rollback and freezer evidence on 24 December
+
+The merged [service runner](../../../scripts/ci/service-lock-tests.sh)
+reports distinct required passes after checking every name. Before the
+five additional forward helper cases, a synthetic log produced 12 top-level
+tests and 151 subtests. At `db8ea2a88` a new synthetic log confirmed
+168 required passes across 12 top-level tests and 156 subtests. Both
+counts include 31 freezer pin, 31 control and 19 binding cases. Five
+separate substitutions of a skip for a pass each failed with the
+missing name.
+
+The runner now requires all 11 final backup comparisons. Their names
+matched the Go fixture table. With the nine additional checks, a
+synthetic log produced 177 distinct passes across 12 top-level tests
+and 165 subtests. Replacing each final comparison with a skip in turn
+failed the runner and identified the missing case. The macOS service
+suite passed. The Linux AMD64 integration package compiled and vet
+passed with and without integration tags. Hosted root execution of
+the combined cases and installed rollback remain open.

@@ -35,6 +35,7 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 			"probe missing", "probe failure", "probe cancellation", "probe expiry",
 			"probe stale", "probe future", "probe boot", "probe data", "probe ready",
 			"probe version", "probe scope", "probe status",
+			"node control mismatch", "late node transition", "late helper transition", "forwarding late transition",
 		} {
 			t.Run("stage"+strconv.Itoa(prefix+2)+"/"+name, func(t *testing.T) {
 				f := newUpgradeFixture(t)
@@ -101,18 +102,18 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					control = ""
 				}
 				o := stoppedUpgradeUnits{
-					node:   ServiceState{LoadState: "loaded", ActiveState: "inactive", SubState: "dead", FragmentPath: unitPath(nodeUnitName), UnitFileState: state},
-					helper: ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "running", FragmentPath: unitPath(helperUnitName), UnitFileState: state, MainPID: proc.pid},
+					node:   upgradeUnitObservation{ServiceState: ServiceState{LoadState: "loaded", ActiveState: "inactive", SubState: "dead", FragmentPath: unitPath(nodeUnitName), UnitFileState: state}, control: control, changed: 101},
+					helper: upgradeUnitObservation{ServiceState: ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "running", FragmentPath: unitPath(helperUnitName), UnitFileState: state, MainPID: proc.pid}, control: helperMemoryCgroup, changed: 102},
 					bootID: g.BootID, process: proc, meminfo: "MemTotal: 8388608 kB\n",
 					nodeMemory: "MainPID=0\nControlGroup=" + control + "\nMemoryMax=268435456\nMemorySwapMax=0\n",
 				}
 				now := f.now
 				if f.e.Installed.Forwarding != nil || name == "unexpected forwarding" {
-					o.forwarding = ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "exited", FragmentPath: unitPath(networkUnitName), UnitFileState: "static"}
+					o.forwarding = upgradeUnitObservation{ServiceState: ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "exited", FragmentPath: unitPath(networkUnitName), UnitFileState: "static"}, changed: 103}
 				}
 				switch name {
 				case "forwarding missing":
-					o.forwarding = ServiceState{}
+					o.forwarding = upgradeUnitObservation{}
 				case "forwarding unloaded":
 					o.forwarding.LoadState = "not-found"
 				case "forwarding inactive":
@@ -176,6 +177,8 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					for i := range 257 {
 						write(node+"/extra"+strconv.Itoa(i), "")
 					}
+				case "node control mismatch":
+					o.node.control = ""
 				case "node pid":
 					o.node.MainPID = 9000
 				case "active":
@@ -221,6 +224,12 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 						}
 						o.meminfo += "MemFree: 1 kB\n"
 						switch name {
+						case "late node transition":
+							o.node.changed++
+						case "late helper transition":
+							o.helper.changed++
+						case "forwarding late transition":
+							o.forwarding.changed++
 						case "forwarding late change":
 							o.forwarding.SubState = "dead"
 						case "late supervisor replacement":
@@ -321,11 +330,11 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					return
 				}
 				switch name {
-				case "wrong helper", "wrong start", "wrong supervisor", "intent mismatch", "missing helper stamp", "active", "boot drift":
+				case "node control mismatch", "wrong helper", "wrong start", "wrong supervisor", "intent mismatch", "missing helper stamp", "active", "boot drift":
 					if probes != 0 {
 						t.Fatal("unverified helper reached probe")
 					}
-				case "late supervisor replacement", "late certificate margin", "clock reversal", "forwarding late change", "late inode", "late change time":
+				case "late node transition", "late helper transition", "forwarding late transition", "late supervisor replacement", "late certificate margin", "clock reversal", "forwarding late change", "late inode", "late change time":
 					if calls != 2 {
 						t.Fatalf("refused before the second observation: %d calls", calls)
 					}

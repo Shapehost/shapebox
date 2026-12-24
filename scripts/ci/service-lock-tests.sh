@@ -5,6 +5,7 @@ results=$(mktemp)
 trap 'rm -f "$results"' EXIT
 go test -count=1 -timeout 45m -v ./internal/serviceinstall ./internal/nodeteardown 2>&1 | tee "$results"
 
+verified=()
 require_pass() {
   local name
   for name in "$@"; do
@@ -12,6 +13,7 @@ require_pass() {
       echo "Missing pass for $name" >&2
       exit 1
     fi
+    verified+=("$name")
   done
 }
 
@@ -23,11 +25,15 @@ require_pass TestRollbackRootMatches/{private,system,nil,closed,wrong_name,uncle
   TestRollbackRootMatches/{symlink,ancestor_symlink,ancestor_replacement,owner,group,writable,ancestor_owner,ancestor_writable}
 require_pass TestRollbackConfigLock/{config,units}/{stable,competing,unlock,downgrade,replacement,content_change,closed_pin,wrong_mode}
 
+require_pass TestRollbackUnits/forward_helper/{stable,late_job,node_transition,helper_transition,forwarding_transition}
 require_pass TestRollbackUnits TestRollbackGroups TestUpgradeBackupFormsLocked TestUpgradeFormReplacement
-require_pass TestRollbackUnits/{disabled_without_forwarding,command_failure,cancelled,stopped_forwarding,running_node}
+require_pass TestRollbackUnits/{forward_helper,disabled_without_forwarding,command_failure,cancelled,stopped_forwarding,running_node}
 require_pass TestRollbackGroups/{both_present,wrong_helper_uid,wrong_helper_gid,helper_freeze_owner,node_freeze_group} \
   TestRollbackGroups/{slice_freeze_writable,slice_events_writable,helper_events_link}
 require_pass TestUpgradeBackupFormsLocked/rollback_files_{mixed,restart,reboot,displaced_group,pending_job,late_replacement,service_lock_lost}
+require_pass TestUpgradeBackupFormsLocked/rollback_files_final_{backup,live,intent,staged}_replacement
+require_pass TestUpgradeBackupFormsLocked/rollback_files_final_{reboot,transition,pending_job,lock_lost,cancel}
+require_pass TestUpgradeBackupFormsLocked/rollback_files_final_{displaced_group,group_read_error}
 
 # A successful parent alone does not establish that the root-owned fixture ran.
 require_pass TestUpgradeFreezer{Pin,Control,Binding}
@@ -46,3 +52,14 @@ require_pass TestUpgradeFreezerBinding/forward_unchanged \
   TestUpgradeFreezerBinding/{publish,final}_{request_changed,event_changed,grant_expired} \
   TestUpgradeFreezerBinding/{publish_DATA_unlocked,final_intent_replaced} \
   TestUpgradeFreezerBinding/{freeze,thaw}_{request_changed,grant_expired,intent_replaced,journal_replaced,DATA_unlocked}
+
+# Keep the evidence visible in the hosted log tail.
+printf '%s\n' "${verified[@]}" | LC_ALL=C sort -u | awk '
+  /\// { subtests++ }
+  /^TestUpgradeFreezerPin\// { pins++ }
+  /^TestUpgradeFreezerControl\// { controls++ }
+  /^TestUpgradeFreezerBinding\// { bindings++ }
+  END {
+    printf "Verified %d distinct required passes (%d top-level tests, %d subtests)\n", NR, NR-subtests, subtests
+    printf "Freezer subtests passed (%d pin, %d control, %d binding)\n", pins, controls, bindings
+  }'

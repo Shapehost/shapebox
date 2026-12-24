@@ -140,7 +140,10 @@ action or installed evidence.
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
    used disposable fixtures. The [freezer controller](../../design/upgrade-interruption-review.md#forward-freezer-control-on-17-december-2026)
    used simulated files. The [stopped rollback comparison](../../design/upgrade-interruption-review.md#stopped-services-during-rollback-review-on-17-december-2026)
-   used synthetic unit and cgroup observations. Full generation measurement requires the
+   used synthetic unit and cgroup observations. The [final comparison](../../design/upgrade-interruption-review.md#final-rollback-comparison-on-17-december-2026)
+   also rejected late file and service changes. [Linux host checks](../../design/upgrade-interruption-review.md#linux-host-observations-on-17-december-2026)
+   covered real system units, absent Shapebox cgroups and a separate
+   refusal without systemd. Full generation measurement requires the
    running node after startup.
 3. **M0-10** needs an available approved qualification host and verified
    inputs before enrollment. Qualification alone cannot close the separate
