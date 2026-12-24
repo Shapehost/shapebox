@@ -3,7 +3,9 @@ package androidacceptance
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -48,6 +50,79 @@ func (r *Report) checkCycleEvidence() error {
 	return r.checkSequence(operations, r.samples["checkpoint_resume_to_frame"], r.minimumDwell)
 }
 
+var buttonDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func oppositeSwipe(direction string) string {
+	if direction == SwipeRight {
+		return SwipeLeft
+	}
+	return SwipeRight
+}
+
+// checkpointBaseline reconstructs the probe state left by the cold launch.
+// M6-04 adds alternating graphics swipes and one swipe seen by all viewers.
+func (r *Report) checkpointBaseline() (string, string, error) {
+	direction := SwipeRight
+	var button string
+	var setup []Assertion
+	started := false
+	for _, a := range r.Assertions {
+		started = started || a.Cycle != 0
+		switch a.ID {
+		case "M0-10.cold.tap", "M0-10.cold.swipe_right", "M0-10.cold.button_retained",
+			"M6-04.graphics_script", "M6-04.concurrent_same_state", "M6-04.concurrent_input_visible":
+			if started || !a.Passed || len(setup) >= 4+2*MaxConcurrentViewers {
+				return "", "", fmt.Errorf("invalid checkpoint setup assertion %s", a.ID)
+			}
+			if a.ID == "M0-10.cold.button_retained" {
+				button = a.Observed
+			}
+			setup = append(setup, a)
+		}
+	}
+	match := func(id, observed string) bool {
+		if len(setup) == 0 || setup[0].ID != id || setup[0].Observed != observed {
+			return false
+		}
+		setup = setup[1:]
+		return true
+	}
+	if !buttonDigest.MatchString(button) || !match("M0-10.cold.tap", "button "+button) ||
+		!match("M0-10.cold.swipe_right", "swipe "+direction) || !match("M0-10.cold.button_retained", button) {
+		return "", "", fmt.Errorf("inconsistent cold probe state")
+	}
+	if slices.Contains(r.TrackerTasks, "M6-04") {
+		swipes, err := strconv.Atoi(r.Identity["graphics_swipes"])
+		viewers, viewerErr := strconv.Atoi(r.Identity["concurrent_viewers"])
+		if err != nil || swipes < 1 || swipes > MaxGraphicsSwipes || strconv.Itoa(swipes) != r.Identity["graphics_swipes"] ||
+			viewerErr != nil || viewers < 1 || viewers > MaxConcurrentViewers || strconv.Itoa(viewers) != r.Identity["concurrent_viewers"] {
+			return "", "", fmt.Errorf("invalid graphics swipe or viewer count")
+		}
+		if swipes%2 == 1 {
+			direction = oppositeSwipe(direction)
+		}
+		if !match("M6-04.graphics_script", fmt.Sprintf("%d swipes, final %s", swipes, direction)) {
+			return "", "", fmt.Errorf("inconsistent graphics swipe state")
+		}
+		// All viewers see the graphics result, then the same single swipe.
+		for _, id := range []string{"M6-04.concurrent_same_state", "M6-04.concurrent_input_visible"} {
+			if id == "M6-04.concurrent_input_visible" {
+				direction = oppositeSwipe(direction)
+			}
+			for i := 1; i <= viewers; i++ {
+				scenario := fmt.Sprintf("M6-04 concurrent viewer %d of %d", i, viewers)
+				if len(setup) == 0 || setup[0].Scenario != scenario || !match(id, "swipe "+direction) {
+					return "", "", fmt.Errorf("inconsistent %s for viewer %d", id, i)
+				}
+			}
+		}
+	}
+	if len(setup) != 0 {
+		return "", "", fmt.Errorf("unexpected checkpoint setup assertion %s", setup[0].ID)
+	}
+	return direction, button, nil
+}
+
 // checkSequence checks the evidence shared by live and archived reports.
 func (r *Report) checkSequence(operations []string, frames []float64, minimumDwell float64) error {
 	if len(frames) != len(r.Cycles) {
@@ -84,6 +159,10 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		if step, ok := strings.CutPrefix(a.ID, "M0-10."); ok && a.Cycle == 0 && slices.Contains(steps, step) {
 			return fmt.Errorf("missing cycle number for %s", a.ID)
 		}
+	}
+	direction, button, err := r.checkpointBaseline()
+	if err != nil {
+		return err
 	}
 	finalSteps := []string{"teardown.checkpoint_delete", "teardown.deleted", "teardown.leaks"}
 	seen := map[string]bool{}
@@ -137,6 +216,14 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				return fmt.Errorf("expected %s at cycle %d", step, c.Cycle)
 			}
 			a := r.Assertions[cursor]
+			if step == "input_after_resume" {
+				direction = oppositeSwipe(direction)
+			}
+			if step == "app_state" || step == "input_after_resume" {
+				if !a.Passed || a.Observed != "swipe "+direction+" button "+button {
+					return fmt.Errorf("inconsistent %s probe state at cycle %d", step, c.Cycle)
+				}
+			}
 			switch step {
 			case "suspend":
 				suspendedAt = a.AtSecond
