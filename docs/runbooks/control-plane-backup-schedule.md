@@ -338,6 +338,11 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   diagnosis; older failures beyond that are deleted.
 - **A failed run deletes no verified entry.** It only applies the
   incomplete-entry rules.
+- **Root permissions** must remain exactly `0700` throughout the job.
+  The scheduler checks the root before scanning, before each entry
+  deletion and before writing status. If the root no longer qualifies,
+  check the job log before relying on an older `status.json`. Keep other
+  writers out of the root between checks.
 - **Foreign entries** are never touched: a `cp-…` path that is a symlink,
   not `0700`, owned by another user, holds any file other than the
   backup's own, or holds a file that fails the restore reader's protection

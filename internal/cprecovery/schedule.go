@@ -345,14 +345,14 @@ func (s ScheduleRun) log(event string, fields map[string]any) {
 	s.Log.Write(append(raw, '\n'))
 }
 
-// guardBackupRoot requires an existing private directory owned by the
+// guardBackupRoot requires an existing 0700 directory owned by the
 // effective user, outside any Git work tree.
 func guardBackupRoot(root string) error {
 	if !cleanAbs(root) {
 		return errors.New("backup root must be clean and absolute")
 	}
 	st, err := os.Lstat(root)
-	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0o077 != 0 {
+	if err != nil || st.Mode() != os.ModeDir|0o700 {
 		return errors.New("backup root must be an existing private (0700) directory")
 	}
 	if sys, ok := st.Sys().(*syscall.Stat_t); !ok || sys.Uid != uint32(os.Geteuid()) {
@@ -596,6 +596,9 @@ type backupEntry struct {
 // unexpected owner, mode, file type or file name is foreign: it is counted
 // but never deleted.
 func scanEntries(root string) ([]backupEntry, error) {
+	if err := guardBackupRoot(root); err != nil {
+		return nil, err
+	}
 	dirents, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
@@ -653,11 +656,11 @@ type entryFile struct {
 }
 
 // entryListing returns the entry's files; it fails for anything but a
-// private directory of the job's user holding only known protected files.
+// 0700 directory of the job's user holding only known protected files.
 // Run the same protection check during ranking and before deletion.
 func entryListing(path string) ([]entryFile, error) {
 	st, err := os.Lstat(path)
-	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0o077 != 0 {
+	if err != nil || st.Mode() != os.ModeDir|0o700 {
 		return nil, errors.New("entry is not a private directory")
 	}
 	if sys, ok := st.Sys().(*syscall.Stat_t); !ok || sys.Uid != uint32(os.Geteuid()) {
@@ -1004,6 +1007,9 @@ func deleteEntry(e backupEntry) error {
 	if !e.unchanged(current) {
 		return errors.New("backup entry changed after retention scan")
 	}
+	if err := guardBackupRoot(filepath.Dir(e.Path)); err != nil {
+		return err
+	}
 	files := current.files
 	sort.Slice(files, func(i, j int) bool { return files[i].name == recordFile && files[j].name != recordFile })
 	for i, f := range files {
@@ -1027,6 +1033,9 @@ func deleteEntry(e backupEntry) error {
 
 // writeStatus replaces status.json atomically.
 func writeStatus(root string, st ScheduleStatus) error {
+	if err := guardBackupRoot(root); err != nil {
+		return err
+	}
 	tmp := filepath.Join(root, "."+statusFile+".tmp")
 	if fi, err := os.Lstat(tmp); err == nil {
 		if !fi.Mode().IsRegular() {

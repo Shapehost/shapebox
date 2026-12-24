@@ -316,6 +316,69 @@ func TestPruneNeverTouchesForeignEntries(t *testing.T) {
 	}
 }
 
+func TestScheduledBackupDirectoryModes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+	}{
+		{"read_only", 0o500},
+		{"sticky", os.ModeSticky | 0o700},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			change := func(dir string) {
+				t.Helper()
+				if err := os.Chmod(dir, tc.mode); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := os.Chmod(dir, 0o700); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			badRoot := privateDir(t)
+			change(badRoot)
+			if err := guardBackupRoot(badRoot); err == nil || !strings.Contains(err.Error(), "private (0700)") {
+				t.Fatal("expected backup root mode refusal", err)
+			}
+
+			// A hook or a long scan can outlive the initial root check.
+			changed := privateDir(t)
+			pin := fakeEntry(t, changed, day0, day0, true, 1024)
+			entry := inspectEntry(filepath.Join(changed, pin.Name))
+			if !entry.Verified {
+				t.Fatal("expected a verified entry before the mode change")
+			}
+			change(changed)
+			if _, err := scanEntries(changed); err == nil {
+				t.Fatal("ranked entries under a changed root")
+			}
+			if err := deleteEntry(entry); err == nil || !entry.unchanged(inspectEntry(entry.Path)) {
+				t.Fatal("retention did not preserve the original entry")
+			}
+			if err := writeStatus(changed, ScheduleStatus{}); err == nil {
+				t.Fatal("published status under a changed root")
+			}
+
+			// A foreign entry must neither be pruned as an older copy nor
+			// displace the valid recovery point as a newer copy.
+			root := privateDir(t)
+			good := fakeEntry(t, root, day0, day0, true, 1024)
+			for _, at := range []time.Time{day0.Add(-time.Hour), day0.Add(time.Hour)} {
+				entry := fakeEntry(t, root, at, at, true, 1024)
+				change(filepath.Join(root, entry.Name))
+			}
+			run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{
+				BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 16},
+			}}
+			st := run.prune(true, backupEntry{})
+			if st.Foreign != 2 || st.Verified != 1 || st.NewestVerified != good.Name || st.Refused != 0 || len(st.Deleted) != 0 {
+				t.Fatalf("unexpected retention result: %+v", st)
+			}
+		})
+	}
+}
+
 func TestDamagedRecordIsNotVerified(t *testing.T) {
 	root := privateDir(t)
 	e := fakeEntry(t, root, day0, day0, true, 1<<20)
