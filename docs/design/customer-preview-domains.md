@@ -846,6 +846,11 @@ without waiting. The handshake context releases its slot on completion
 or failure. The server still needs deadlines for reading the ClientHello
 and finishing TLS.
 
+Gateway shutdown can occur after configuration selection while the
+handshake context is still live. The gateway checks its lifetime before
+and after certificate lookup and connection verification. A shutdown
+during either operator check invalidates the callback result.
+
 The [loopback test](../../internal/httpapi/preview_customer_connection_integration_test.go)
 kept one verified TLS 1.3 connection open for four HTTP/1.1 requests.
 A different Host returned 421. The correct Host redeemed the same

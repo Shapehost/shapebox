@@ -90,7 +90,17 @@ func observeStoppedUpgrade(ctx context.Context, digest string, installed Plan) (
 	if err != nil {
 		return stoppedUpgradeUnits{}, ErrRecoveryRequired
 	}
-	return o, nil
+	return confirmForwardUnits(ctx, installed, o, showUpgradeUnit)
+}
+
+// Hashing the helper can take long enough for a new job or a service
+// transition to invalidate the observations made before the hash.
+func confirmForwardUnits(ctx context.Context, installed Plan, before stoppedUpgradeUnits, show func(context.Context, string) ([]byte, error)) (stoppedUpgradeUnits, error) {
+	after, err := readForwardUnits(ctx, installed, show)
+	if err != nil || after.node != before.node || after.helper != before.helper || after.forwarding != before.forwarding {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	return before, nil
 }
 
 // A pidfd detects exit and reuse during the hash. It does not prevent exec,

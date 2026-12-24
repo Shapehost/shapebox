@@ -2,6 +2,7 @@ package previewgateway
 
 import (
 	"context"
+	"crypto/tls"
 	"testing"
 	"time"
 )
@@ -86,4 +87,53 @@ func TestCustomerHandshakeLimits(t *testing.T) {
 			t.Fatal("one cancellation released multiple slots")
 		}
 	})
+}
+
+func TestCustomerHandshakeLifetime(t *testing.T) {
+	for _, stage := range []string{"certificate", "verification"} {
+		for _, timing := range []string{"live", "before", "during"} {
+			t.Run(stage+"/"+timing, func(t *testing.T) {
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				calls := 0
+				check := func() {
+					calls++
+					if timing == "during" {
+						stop()
+					}
+				}
+				cert := &tls.Certificate{}
+				cfg, err := bindHandshakeLifetime(ctx, &tls.Config{
+					GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+						check()
+						return cert, nil
+					},
+					VerifyConnection: func(tls.ConnectionState) error {
+						check()
+						return nil
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantCalls := 1
+				if timing == "before" {
+					stop()
+					wantCalls = 0
+				}
+				if stage == "certificate" {
+					var got *tls.Certificate
+					got, err = cfg.GetCertificate(&tls.ClientHelloInfo{})
+					if timing == "live" && got != cert || timing != "live" && got != nil {
+						t.Fatal("unexpected certificate result")
+					}
+				} else {
+					err = cfg.VerifyConnection(tls.ConnectionState{})
+				}
+				if calls != wantCalls || timing == "live" && err != nil || timing != "live" && err != errUnavailable {
+					t.Fatalf("callbacks %d, error %v", calls, err)
+				}
+			})
+		}
+	}
 }
