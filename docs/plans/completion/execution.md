@@ -5947,6 +5947,35 @@ reads. Twelve fixture tests passed three shuffled runs and both Linux
 ARM64 vet checks passed. S08 still needs an installed interruption and
 rollback. No live service was changed.
 
+## Customer preview withdrawal on 17 December
+
+At `8d1078ab6` the [stream cases](../../design/customer-preview-domains.md#independent-withdrawal-during-a-stream),
+customer withdrawal and browser attachment tests passed three shuffled
+runs with PostgreSQL 16.16 and race detection. The preview origin,
+gateway and relay suites also passed with race detection. The fixture
+kept the unaffected authority valid in each case. L17 remains open.
+
+## Customer route preservation on 17 December
+
+At `ec192cfe5` eight PostgreSQL 16.16 tests passed with race detection,
+including the [binding migration](../../../migrations/preview_customer_route_integration_test.go),
+shared preview exclusion, host retention and role-separated restore.
+The first restore rejected a catalog mismatch. Moving the comparison
+into the trigger function preserved the catalog across restore and kept
+the original verification in place. Both hostname guards and the CI
+release compatibility test passed. The [route identity checks](../../design/customer-preview-domains.md#durable-route-identity)
+leave customer issuance and installed L17 verification open.
+
+## Pending customer routes on 17 December
+
+At `b155c377d` the [private issuer](../../design/customer-preview-domains.md#issuing-a-pending-customer-route)
+passed a focused run of 13 tests with race detection and PostgreSQL
+16.16. Coverage included both writer inventory checks, shared and
+customer replay, withdrawal during approval, stale backup approval,
+attachment revocation, project ownership, Android access and host
+retention. The hostname guards and integration vet passed. No public
+handler, DNS record or installed gateway changed. L17 remains open.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6057,6 +6086,22 @@ passes in turn failed the synthetic log check.
 The macOS serviceinstall suite, Linux AMD64 integration build and both
 Linux vet configurations passed. Linux root execution of these new cases,
 exclusive service ownership and installed rollback remain open.
+
+## Customer discovery deadlines on 24 December
+
+On `371a5f521` a [deferred trigger](../../../internal/machines/preview_customer_issue_integration_test.go)
+held commit past the discovery deadline. Both insertion and replay
+returned the expired pending route. After bringing the writer check
+from `633697eb9` into this branch, both returned conflicts and empty
+results. A ready route with simulated completed discovery still replayed.
+
+On PostgreSQL 16.16 the focused race runs passed 20 machines tests,
+eight migration and writer checks, the role-separated backup and restore
+round trip and the release compatibility test. The deadline and issuance
+tests passed again with the ready control. Integration vet passed for
+machines, migrations and control-plane recovery. The stream fixture used
+a shared session. Customer traffic admission and installed L17 browser
+and gateway checks remain open.
 
 ## Qualified identity and joint evidence on 24 December
 
@@ -6206,3 +6251,40 @@ failed the runner and identified the missing case. The macOS service
 suite passed. The Linux AMD64 integration package compiled and vet
 passed with and without integration tags. Hosted root execution of
 the combined cases and installed rollback remain open.
+
+## Scheduled recovery and split roles on 24 December
+
+At `6430ff3fb` the seven new required passes in the
+[restore runner](../../../scripts/ci/restore-tests.sh) passed in a
+focused run with the race detector on PostgreSQL 16.16. The split-role
+test used one cluster. The runtime role could not restore and the
+non-superuser with CREATEDB completed the restore check.
+
+After source removal, scheduled takeover verified 132 tables and 116 rows
+on a second cluster. The fenced startup test opened two encrypted points
+in order 1, 0, 1. Each loopback control plane refused the old ticket and
+certificate and accepted fresh enrollment and a heartbeat. At compiled
+epoch zero, restored floors 1, 0, 1 produced 1, 0, 1 warnings respectively.
+Neither cluster retained temporary databases or test roles. Both stopped.
+The complete hosted job and installed recovery remain outstanding.
+
+## Pending route recovery on 24 December
+
+The [paired archive check](../../../internal/machines/preview_customer_route_restore_integration_test.go)
+passed on two PostgreSQL 16.16 clusters with schema 108. The route
+replayed before backup. Restored copies on either side of withdrawal
+rejected the copied session and refused fresh-session replay without
+a signer call. The complete route row stayed unchanged. No target
+database remained and both clusters stopped.
+
+The separate-cluster runner now requires an explicit pass for
+`TestCustomerRouteFencedRestore`. Six restore tests passed under
+the race detector with the larger takeover case excluded. A separate
+run passed the migration and six route and stream tests without skips.
+Both runs stopped their disposable servers.
+
+Eleven machines tests and two migration tests passed with race
+detection and shuffling. Integration vet passed for both packages.
+All 13 Python release extraction tests passed. The independent
+generation floor was in memory. Installed recovery, durable operator
+state and public gateway qualification remain open.

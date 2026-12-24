@@ -24,11 +24,16 @@ func TestCustomerApprovalRestore(t *testing.T) {
 }
 
 func TestCustomerApprovalArchiveRestore(t *testing.T) {
+	checkCustomerApprovalRestore(t, customerArchive(t, 1))
+}
+
+func customerArchive(t *testing.T, sessions int64) func(context.Context, *sql.DB) func() *sql.DB {
+	t.Helper()
 	bin, url := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN"), os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL")
 	if bin == "" || url == "" {
 		t.Skip("requires PostgreSQL tools and a separate disposable restore server")
 	}
-	checkCustomerApprovalRestore(t, func(ctx context.Context, db *sql.DB) func() *sql.DB {
+	return func(ctx context.Context, db *sql.DB) func() *sql.DB {
 		admin := openTarget(t, url)
 		cluster := func(conn *sql.DB) string {
 			t.Helper()
@@ -56,12 +61,12 @@ func TestCustomerApprovalArchiveRestore(t *testing.T) {
 				Backup: backup, TargetConfigPath: target.configPath, PostgresBin: bin,
 				Mode: cprecovery.ModeFenced, SourceExecutionKey: cprecovery.SourceExecutionKeyRetained,
 			})
-			if err != nil || !r.Completed || r.Fencing == nil || r.Fencing.RevokedSessions != 1 {
-				t.Fatal("expected fenced restore with one revoked administrator session", err)
+			if err != nil || !r.Completed || r.Fencing == nil || r.Fencing.RevokedSessions != sessions {
+				t.Fatal("expected fenced restore with all fixture sessions revoked", err)
 			}
 			return openTarget(t, target.dsn)
 		}
-	})
+	}
 }
 
 func checkCustomerApprovalRestore(t *testing.T, backup func(context.Context, *sql.DB) func() *sql.DB) {

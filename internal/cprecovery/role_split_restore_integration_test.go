@@ -92,6 +92,26 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 		}
 	}
 	seedRetainedUpgrade(t, ctx, runtime)
+	// Reuse the retained node and policy. The machine and its incarnation
+	// have reciprocal foreign keys and must be seeded together.
+	if _, err := runtime.ExecContext(ctx, `
+ INSERT INTO machine_templates(id,issuer_user_id,request_key,request_sha256,name,pool,artifact_policy_id,
+ vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib)
+ VALUES('template','admin','template',sha256('template'),'Linux','lab',repeat('c',32),1,256,64,512,512);
+ INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status)
+ VALUES('create','project','machine.create','create',sha256('create'),'{}','succeeded');
+ INSERT INTO machines(id,project_id,template_id,operation_id,current_operation_id,assignment_id,node_id,
+ node_generation_sha256,generation,assignment_epoch,desired_state,observed_state)
+ VALUES('machine','project','template','create','create','assignment',repeat('b',32),repeat('d',64),1,1,'stopped','stopped');
+ INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256)
+ SELECT operation_id,id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256 FROM machines WHERE id='machine';
+ INSERT INTO preview_routes(id,project_id,machine_id,user_id,auth_session_id,node_id,start_operation_id,assignment_id,
+ expected_host,discovery,phase,request_key,request_sha256,created_at,expires_at,discovery_expires_at,customer_binding_id)
+ VALUES(repeat('3',32),'project','machine','admin','session',repeat('b',32),'create','assignment',
+ repeat('4',32)||'.app1.example.net','{}','pending_discovery','route',sha256('route'),
+ to_timestamp(1700000021),to_timestamp(1700000060),to_timestamp(1700000051),repeat('1',32))`); err != nil {
+		t.Fatal("seed historical customer preview route", err)
+	}
 	recordEvents(t, ctx, runtime, 1, 3)
 	dir := privateDir(t)
 	src := installation(t, dir, "https://cp.split.test")
@@ -198,6 +218,27 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
  AND reason='delegation_changed' AND withdrawn_at=TIMESTAMPTZ '2026-01-02 03:04:05.123456+00')=1
  FROM preview_customer_withdrawals`).Scan(&withdrawals); err != nil || !withdrawals {
 		t.Fatal("restored preview withdrawal history", err)
+	}
+	// The expired route still names generation one and its withdrawn proof.
+	// It cannot silently follow the newer reservation or become a shared route.
+	var bound bool
+	if err := tgtRuntimeDB.QueryRowContext(ctx, `SELECT r.project_id='project' AND r.machine_id='machine'
+ AND r.expected_host=repeat('4',32)||'.app1.example.net' AND r.customer_binding_id=repeat('1',32)
+ AND b.generation=1 AND b.origin='https://app1.example.net'
+ AND p.receipt_digest=sha256('receipt') AND w.reason='delegation_changed'
+ FROM preview_routes r JOIN preview_customer_reservations b
+ ON (r.customer_binding_id,r.project_id)=(b.binding_id,b.project_id)
+ JOIN preview_customer_proofs p ON p.binding_id=b.binding_id
+ JOIN preview_customer_withdrawals w ON w.binding_id=b.binding_id
+ WHERE r.id=repeat('3',32)`).Scan(&bound); err != nil || !bound {
+		t.Fatal("restored preview route lost its withdrawn binding", err)
+	}
+	for _, change := range []string{"customer_binding_id=NULL", "customer_binding_id=repeat('2',32)", "expected_host=repeat('4',32)||'.app2.example.net'"} {
+		var rejected *pgconn.PgError
+		if _, err := tgtRuntimeDB.ExecContext(ctx, "UPDATE preview_routes SET "+change+" WHERE id=repeat('3',32)"); !errors.As(err, &rejected) ||
+			rejected.Code != "23514" || rejected.ConstraintName != "preview_customer_route_immutable" {
+			t.Fatal("restored customer route identity protection", change, err)
+		}
 	}
 	var retained bool
 	if err := tgtRuntimeDB.QueryRowContext(ctx, `SELECT n.state='Revoked' AND h.sequence=1
