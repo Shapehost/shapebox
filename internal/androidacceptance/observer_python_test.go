@@ -60,10 +60,10 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, str(Path('../../scripts/lab').resolve()))
-from test_android_acceptance_observer import observer, FakeRuntime, INSPECT, CONTAINER, STORAGE
+from test_android_acceptance_observer import observer, FakeRuntime, INSPECT, CONTAINER, STORAGE, SETTINGS, SSH_LIST, ADB_LIST
 rt = FakeRuntime({**STORAGE, INSPECT: CONTAINER,
                   ('/usr/bin/cat', '/etc/machine-id'): 'machine', ('/usr/bin/cat', '/etc/hostname'): 'host',
-                  ('/bin/sh', '-c', 'cat /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true'): '',
+                  SETTINGS: 'abcdef', SSH_LIST: '', ADB_LIST: '',
                   ('/bin/busybox', 'date', '+%s'): '1800000000'})
 with patch.object(observer.os, 'geteuid', return_value=0), patch.object(observer, 'runtime', return_value=(rt, {})) as runtime, patch.object(observer, 'exposure', return_value={}):
     observer.main(['--workspace', '/workspace', *sys.argv[1:]])
