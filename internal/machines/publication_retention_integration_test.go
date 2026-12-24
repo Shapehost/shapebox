@@ -708,3 +708,35 @@ func TestPublicationCollectionWaitsForLastRestoreReceipt(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicationRetentionMismatchedCancellationOperation(t *testing.T) {
+	s, db, ctx, cert, _, _, backend := publicationRestoreFixture(t)
+	p := cancelDispatched(t, s, ctx, cert, backend, "mismatched-release")
+	// Keep the real release receipt, but associate it with a different operation.
+	if _, err := db.ExecContext(ctx, `UPDATE snapshot_publication_cancellations
+ SET cancel_operation_id=$2 WHERE publication_id=$1`, p.ID, p.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.SnapshotRecovery(ctx, "operator", "project", backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range view.Publications {
+		if item.Publication.ID == p.ID {
+			found = true
+			if item.Actions["delete"].Eligible || item.RemoteReservedMiB != p.RemoteMiB || item.Retention != "" {
+				t.Fatal("mismatched cancellation exposed deletion or changed retention", item)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing canceled publication")
+	}
+	if v, replay, err := s.TombstonePublication(ctx, "operator", "project", p.ID, "blocked-delete", time.Hour); !errors.Is(err, ErrConflict) || replay || v.OperationID != "" {
+		t.Fatal("accepted a release from another operation", v, replay, err)
+	}
+	if tombstone, err := s.GetPublicationTombstone(ctx, "operator", "project", p.ID); err != nil || tombstone != nil || !remoteHeld(t, db, ctx, p.ID) {
+		t.Fatal("refusal changed retention", tombstone, err)
+	}
+}

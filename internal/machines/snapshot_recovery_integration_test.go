@@ -221,3 +221,27 @@ func TestSnapshotRecoveryAgeAloneDoesNotExpireSnapshotOrPublication(t *testing.T
 		t.Fatal("old publication must remain charged and restorable", remote)
 	}
 }
+
+func TestSnapshotRecoveryUnexpectedPublicationCancellation(t *testing.T) {
+	s, db, ctx, _, _, p, backend := publicationRestoreFixture(t)
+	// A released publication has a verified receipt and no cancellation.
+	// An inconsistent cancellation row must block the same actions as admission.
+	if _, err := db.ExecContext(ctx, `INSERT INTO snapshot_publication_cancellations
+ (publication_id,cancel_operation_id,cancellation,cancellation_sha256,requested_at)
+ VALUES ($1,$2,'{}',decode(repeat('ab',32),'hex'),clock_timestamp())`, p.ID, p.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.SnapshotRecovery(ctx, "operator", "project", backend)
+	if err != nil || len(view.Publications) != 1 {
+		t.Fatal("recovery catalog", err)
+	}
+	item := view.Publications[0]
+	if item.Publication.ID != p.ID || item.RemoteReservedMiB != p.RemoteMiB ||
+		item.Actions["restore"].Eligible || item.Actions["delete"].Eligible ||
+		item.Actions["restore"].Reason != "The publication has an unexpected cancellation record. Ask an operator to check the publication." {
+		t.Fatal("unexpected cancellation did not block recovery", item)
+	}
+	if _, _, err := s.RestorePublication(ctx, "operator", "project", p.ID, "blocked-restore", backend); !errors.Is(err, ErrConflict) {
+		t.Fatal("unexpected cancellation allowed restore", err)
+	}
+}

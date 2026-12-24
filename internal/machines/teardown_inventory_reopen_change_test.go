@@ -13,7 +13,7 @@ import (
 func TestQualifiedCustodyChanges(t *testing.T) {
 	for _, name := range []string{
 		"wrong pin", "pin changed while signing", "pin changed after second scope",
-		"stale scope", "scope changed while signing",
+		"stale scope", "scope changed while signing", "final scope error", "final digest error",
 		"selector replaced during scope", "anchor replaced during scope",
 		"selector replaced during signing", "anchor replaced during signing",
 		"signer failed", "cancelled before reply", "cancelled during signing",
@@ -47,6 +47,12 @@ func TestQualifiedCustodyChanges(t *testing.T) {
 			r.Current = func(ctx context.Context) ([32]byte, error) {
 				reads++
 				pin, err := current(ctx)
+				if name == "final digest error" && scopes == 2 {
+					if err != nil {
+						t.Fatal(err)
+					}
+					return pin, errors.New("final selector lookup failed")
+				}
 				if name == "wrong pin" || name == "pin changed while signing" && signed ||
 					name == "pin changed after second scope" && scopes == 2 {
 					pin[0] ^= 1
@@ -69,6 +75,9 @@ func TestQualifiedCustodyChanges(t *testing.T) {
 				if name == "stale scope" || name == "scope changed while signing" && signed {
 					got.Snapshot++
 					changed = true
+				}
+				if name == "final scope error" && scopes == 2 {
+					return got, errors.New("final scope lookup failed")
 				}
 				return got, nil
 			}
@@ -100,6 +109,14 @@ func TestQualifiedCustodyChanges(t *testing.T) {
 				t.Fatal("custody change exposed signed material", err)
 			}
 			switch name {
+			case "final scope error", "final digest error":
+				want := 4
+				if name == "final digest error" {
+					want = 5
+				}
+				if changed || reads != want || scopes != 2 || signatures != 1 {
+					t.Fatal("expected lookup error with unchanged evidence after signing", changed, reads, scopes, signatures)
+				}
 			case "pin changed after second scope":
 				if !changed || reads != 5 || scopes != 2 || signatures != 1 {
 					t.Fatal("expected refusal after final digest read", changed, reads, scopes, signatures)

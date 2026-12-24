@@ -303,7 +303,7 @@ func (s *Store) TombstonePublication(ctx context.Context, actor, project, public
 	// canceled_dispatched is reached only after the node drained its worker and
 	// the helper released the export, so no writer remains for that upload.
 	var eligible bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_reservations WHERE publication_id=$1 AND remote_released_at IS NULL) AND (($2 AND EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1 AND release_receipt IS NOT NULL)) OR (NOT $2 AND NOT EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1))) AND NOT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL)`, p.ID, p.State == "canceled_dispatched").Scan(&eligible); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_reservations WHERE publication_id=$1 AND remote_released_at IS NULL) AND (($2 AND EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1 AND cancel_operation_id=$3 AND release_receipt IS NOT NULL)) OR (NOT $2 AND NOT EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1))) AND NOT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL)`, p.ID, p.State == "canceled_dispatched", p.CancelOperationID).Scan(&eligible); e != nil {
 		return empty, false, e
 	}
 	if !eligible {

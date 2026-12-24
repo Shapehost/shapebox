@@ -118,12 +118,30 @@ func TestCustomerReview(t *testing.T) {
 func TestCustomerPreviewFlagConflicts(t *testing.T) {
 	oldArgs, oldFlags := os.Args, flag.CommandLine
 	defer func() { os.Args, flag.CommandLine = oldArgs, oldFlags }()
-	for _, extra := range [][]string{nil, {"--preview"}} {
-		flag.CommandLine = flag.NewFlagSet("test", flag.ContinueOnError)
-		os.Args = append([]string{"control-plane", "--config", "/unused", "--customer-preview-review=", "--customer-preview-sha256="}, extra...)
-		if run() != errCustomerStartup {
-			t.Fatal("empty customer options accepted")
-		}
+	const file = "--customer-preview-review=/review"
+	pin := "--customer-preview-sha256=" + strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"empty pair", []string{"--customer-preview-review=", "--customer-preview-sha256="}},
+		{"empty shared fallback", []string{"--preview", "--customer-preview-review=", "--customer-preview-sha256="}},
+		{"missing review", []string{pin}},
+		{"missing digest", []string{file}},
+		{"empty first review", []string{"--customer-preview-review=", file, pin}},
+		{"empty first digest", []string{"--customer-preview-sha256=", file, pin}},
+		{"duplicate review", []string{file, pin, file}},
+		{"duplicate digest", []string{file, pin, pin}},
+		{"changed review", []string{file, pin, "--customer-preview-review", "/other"}},
+		{"changed digest", []string{file, pin, "--customer-preview-sha256", strings.Repeat("b", 64)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			flag.CommandLine = flag.NewFlagSet("test", flag.ContinueOnError)
+			os.Args = append([]string{"control-plane", "--config", "/unused"}, tc.args...)
+			if run() != errCustomerStartup {
+				t.Fatal("expected customer flag refusal before opening configuration")
+			}
+		})
 	}
 	for _, other := range []string{"--preview", "--historical-recovery"} {
 		flag.CommandLine = flag.NewFlagSet("test", flag.ContinueOnError)

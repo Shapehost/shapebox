@@ -53,8 +53,21 @@ func run() error {
 	path := flag.String("config", "", "path to control-plane JSON configuration")
 	historicalRecovery := flag.Bool("historical-recovery", false, "restrict API to historical checkpoint recovery and disable scheduled maintenance")
 	fileStreamEnabled := flag.Bool("file-stream-relay", false, "enable bounded authenticated file streaming")
-	customerFile := flag.String("customer-preview-review", "", "protected review file for one customer preview publication")
-	customerDigest := flag.String("customer-preview-sha256", "", "independently retained SHA-256 of the customer preview review")
+	var customerFile, customerDigest string
+	var invalidCustomerFlag bool
+	// Report only the fixed startup error, without echoing the supplied path or pin.
+	once := func(dst *string) func(string) error {
+		return func(value string) error {
+			if *dst != "" || value == "" {
+				invalidCustomerFlag = true
+			} else {
+				*dst = value
+			}
+			return nil
+		}
+	}
+	flag.Func("customer-preview-review", "protected review file for one customer preview publication", once(&customerFile))
+	flag.Func("customer-preview-sha256", "independently retained SHA-256 of the customer preview review", once(&customerDigest))
 	previewEnabled := flag.Bool("preview", false, "enable private previews on a separate registered domain using the preview configuration block")
 	desktopEnabled := flag.Bool("desktop-relay", false, "enable bounded authenticated desktop relay")
 	terminalEnabled := flag.Bool("terminal-relay", false, "enable bounded authenticated terminal relay")
@@ -62,13 +75,8 @@ func run() error {
 	if *path == "" || flag.NArg() != 0 {
 		return errors.New("use --config with a configuration file")
 	}
-	customerRequested := false
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "customer-preview-review" || f.Name == "customer-preview-sha256" {
-			customerRequested = true
-		}
-	})
-	if customerRequested && (*previewEnabled || *customerFile == "" || *customerDigest == "") {
+	customerRequested := customerFile != "" || customerDigest != ""
+	if invalidCustomerFlag || customerRequested && (*previewEnabled || customerFile == "" || customerDigest == "") {
 		return errCustomerStartup
 	}
 	if err := validateHistoricalRecoveryFlags(*historicalRecovery, *fileStreamEnabled, *previewEnabled || customerRequested, *desktopEnabled, *terminalEnabled); err != nil {
@@ -81,7 +89,7 @@ func run() error {
 	if err != nil {
 		return config.RedactLoadError(err, "invalid configuration")
 	}
-	review, err := loadCustomerReview(cfg, *customerFile, *customerDigest)
+	review, err := loadCustomerReview(cfg, customerFile, customerDigest)
 	if err != nil {
 		return err
 	}

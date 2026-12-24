@@ -54,6 +54,13 @@ func (p *upgradeFreezerPin) group(fd int) bool {
 	return unix.Fstat(fd, &st) == nil && stoppedGroupDir(st, p.device) && st.Gid == 0 && st.Ino == p.inode
 }
 
+// Both the freeze request and its acknowledgement must remain under
+// root control, including when a stopped-service review only reads them.
+func trustedFreezerFile(st unix.Stat_t) bool {
+	return st.Ino != 0 && st.Mode&unix.S_IFMT == unix.S_IFREG &&
+		st.Uid == 0 && st.Gid == 0 && st.Nlink == 1 && st.Mode&0022 == 0
+}
+
 func (p *upgradeFreezerPin) intact() bool {
 	if p == nil || p.root == nil || !p.group(p.dir) {
 		return false
@@ -75,8 +82,7 @@ func (p *upgradeFreezerPin) intact() bool {
 		defer unix.Close(named)
 		var a, b unix.Stat_t
 		return unix.Fstat(fd, &a) == nil && unix.Fstat(named, &b) == nil &&
-			uint64(a.Dev) == p.device && a.Ino != 0 && a.Mode&unix.S_IFMT == unix.S_IFREG &&
-			a.Uid == 0 && a.Gid == 0 && a.Nlink == 1 && a.Mode&0022 == 0 &&
+			uint64(a.Dev) == p.device && trustedFreezerFile(a) &&
 			a.Dev == b.Dev && a.Ino == b.Ino && a.Mode == b.Mode && a.Uid == b.Uid && a.Gid == b.Gid && a.Nlink == b.Nlink
 	}
 	return same(p.control, "cgroup.freeze") && same(p.events, "cgroup.events")

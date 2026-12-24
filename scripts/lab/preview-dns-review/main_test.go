@@ -169,6 +169,18 @@ func TestCustomerComparison(t *testing.T) {
 	}
 }
 
+func TestCustomerComparisonRejectsProofTXT(t *testing.T) {
+	e, i := sample()
+	first := line(t, customerExpected{expected: e})
+	second := line(t, i)
+	if _, ok := review([]string{"--customer", pin(first), pin(second)}, strings.NewReader(first+second)); !ok {
+		t.Fatal("expected the wildcard records alone to pass")
+	}
+	i.Records = append(i.Records, record{"_shapebox-preview.preview.example.net", "TXT", "shapebox-preview-v1=" + strings.Repeat("a", 64)})
+	second = line(t, i)
+	refuse(t, []string{"--customer", pin(first), pin(second)}, first+second)
+}
+
 func TestCustomerComparisonRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, dashboard, base, shared string }{
 		{"apex", "example.com", "example.net", ""},

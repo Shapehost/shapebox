@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -381,6 +382,7 @@ const (
 	sharedManagement previewScenario = iota
 	customerManagement
 	customerBrowser
+	customerFreshBrowser
 	customerSQLWithdrawal
 	customerOperatorWithdrawal
 	customerListenerCancel
@@ -395,7 +397,8 @@ func TestCustomerPreviewStreamWithdrawal(t *testing.T) {
 func runPreviewScenario(t *testing.T, scenario previewScenario) {
 	t.Helper()
 	customer := scenario != sharedManagement
-	browser := scenario == customerBrowser
+	fresh := scenario == customerFreshBrowser
+	browser := scenario == customerBrowser || fresh
 	listenerOnly := scenario == customerListenerCancel
 	streaming := listenerOnly || scenario == customerSQLWithdrawal || scenario == customerOperatorWithdrawal
 	f, machine, _, identity := terminalRunningWithIdentity(t, newEventFixture(t))
@@ -514,9 +517,25 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Fresh admission uses the dashboard's own random request key. Check
+	// the host against the stored binding before accepting any browser traffic.
+	routeHost := func() string {
+		if !fresh {
+			return expectedHost
+		}
+		var key, host string
+		err := f.db.QueryRowContext(ctx, `SELECT request_key,expected_host FROM preview_routes
+    WHERE project_id=$1 AND machine_id=$2 AND customer_binding_id IS NOT NULL AND phase='ready'`, f.project, machine).Scan(&key, &host)
+		want, e := policy.RouteHost(f.project, machine, key)
+		if err != nil || e != nil || want != host || len(key) != 32 {
+			return ""
+		}
+		return host
+	}
+	var discoveries atomic.Int32
 	var guest *customerGuest
 	if browser || streaming {
-		guest = newCustomerGuest(t, ctx, client, nodeURL, nodeHost, expectedHost, streaming)
+		guest = newCustomerGuest(t, ctx, client, nodeURL, nodeHost, routeHost, streaming)
 	}
 	done := make(chan struct{})
 	unexpectedOpen := make(chan struct{})
@@ -535,6 +554,7 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 			}
 			response := previewrelay.Response{ID: q.ID, RequestSHA256: hash, OK: true}
 			if q.Discovery != nil {
+				discoveries.Add(1)
 				result = guestpreview.DiscoveryResult{Version: 1, Discovery: *q.Discovery, RequestSHA256: hash, Epochs: guestpreview.Epochs{GuestBootID: "01234567-89ab-cdef-0123-456789abcdef", AgentEpoch: strings.Repeat("a", 32)}}
 				response.Discovery = &result
 			} else if guest == nil || !guest.handle(q, hash, result) {
@@ -555,6 +575,24 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		}
 	}
 	base := "/v1/projects/" + f.project + "/machines/" + machine + "/previews"
+	if fresh {
+		gateway, err := previewgateway.NewCustomer(ctx, policy, binding, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, "", routeHost)
+		guest.verify(t)
+		var ok bool
+		err = f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(r.expected_host=$3 AND r.customer_binding_id IS NOT NULL
+      AND r.phase='ready' AND r.revoked_at IS NULL
+      AND (SELECT count(*)=1 AND bool_and(consumed_at IS NOT NULL) FROM preview_tickets WHERE preview_id=r.id)
+      AND (SELECT count(*)=1 AND bool_and(revoked_at IS NOT NULL) FROM preview_attachments WHERE preview_id=r.id))
+      FROM preview_routes r WHERE project_id=$1 AND machine_id=$2`, f.project, machine, routeHost()).Scan(&ok)
+		if err != nil || !ok || discoveries.Load() != 1 {
+			t.Fatal("expected one bound browser route, discovery, consumed ticket and released attachment", discoveries.Load(), err)
+		}
+		return
+	}
 	var created struct {
 		Preview  machines.PreviewRoute `json:"preview"`
 		Origin   string                `json:"origin"`
@@ -658,7 +696,7 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		if customerHandler == nil {
 			t.Fatal("customer dashboard required")
 		}
-		browserCookie = runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, host)
+		browserCookie = runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, host, routeHost)
 		guest.verify(t)
 		// Inspect the browser attachment before withdrawal or revoke can release it.
 		var total, released int
@@ -834,6 +872,7 @@ func TestCustomerPreviewShutdownDuringUpload(t *testing.T) {
 	for _, tc := range []struct{ name, path, body string }{
 		{"create", "", `{"key":"late","port":8080}`},
 		{"revoke", "/" + strings.Repeat("a", 32) + "/revoke", "{}"},
+		{"bootstrap-tickets", "/" + strings.Repeat("a", 32) + "/bootstrap-tickets", "{}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lifetime, stop := context.WithCancel(ctx)

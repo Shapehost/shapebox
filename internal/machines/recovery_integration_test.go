@@ -305,15 +305,29 @@ func seedRecoverySource(t *testing.T, dir string) recoverySource {
 	if err = db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
 		t.Fatal(err)
 	}
-	caCert, caKey, _ := nodepki.GenerateCA()
-	signer, _ := executiongrant.GenerateKey()
+	cfg, caCert := recoverySourceConfig(t, dir, schema)
+	return recoverySource{dir: dir, db: db, ctx: ctx, schema: schema, cfg: cfg, caCert: caCert, backend: backend, mem: mem, pubBackend: pubBackend}
+}
+
+func recoverySourceConfig(t *testing.T, dir, schema string) (config.Config, []byte) {
+	t.Helper()
+	caCert, caKey, err := nodepki.GenerateCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(caKey)
+	signer, err := executiongrant.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(signer)
 	cfg := config.Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://original.dr.test", DatabaseURLFile: filepath.Join(dir, "database-url"), TLSCertFile: filepath.Join(dir, "tls.crt"), TLSKeyFile: filepath.Join(dir, "tls.key"),
 		NodeCACertFile: filepath.Join(dir, "node-ca.crt"), NodeCAKeyFile: filepath.Join(dir, "node-ca.key"), ExecutionSigningKeyFile: filepath.Join(dir, "execution.key")}
 	writePrivate(t, cfg.DatabaseURLFile, []byte(withSearchPath(t, os.Getenv("SHAPEBOX_TEST_DATABASE_URL"), "", schema)))
 	writePrivate(t, cfg.NodeCACertFile, caCert)
 	writePrivate(t, cfg.NodeCAKeyFile, caKey)
 	writePrivate(t, cfg.ExecutionSigningKeyFile, signer)
-	return recoverySource{dir: dir, db: db, ctx: ctx, schema: schema, cfg: cfg, caCert: caCert, backend: backend, mem: mem, pubBackend: pubBackend}
+	return cfg, caCert
 }
 
 // compactedRecoveryAnchor is §5 item 9 of

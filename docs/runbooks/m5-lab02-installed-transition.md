@@ -1782,15 +1782,15 @@ helper unit has a drop-in. It then runs the tool's read-only
 `target_node_unit_sha256` (`NODE_UNIT_B`, the `NODE_UNIT_SHA` of every delivery
 after the handoff). The tool runs as `python3 -I -B`.
 
-H.2. Under **M5-H6(d)**, and only right after a qualification renewal on A
-was accepted (newest acceptance at most 2 minutes old, no challenge pending),
-and only after a read-only `observe-holds.sh` shows that nothing is pending for
-daemon B's workers (every retirement and disposal completed, the checkpoint
-`resume_retryable`, no transition row: [H.2 precondition](#h2-nothing-may-be-pending-when-daemon-b-starts)),
-run the handoff once. A renewal's smoke microVM runs inside the helper cgroup;
-if one is running, the handoff refuses *after* freezing the cgroup ("Active KVM
-workload prevents handoff", `checkpoint_transition_handoff.py`, `no_kvm`), and
-the frozen state then needs the reviewed `--recover`:
+H.2. **Suspended for sealed tool `407fc408beb5`.** The command below
+records the historical procedure only. M5-H6(d) cannot lift the hold.
+The original procedure required a new qualification acceptance on A
+within the previous two minutes and no pending challenge. The read-only
+`observe-holds.sh` check also required [no pending work for daemon B](#h2-nothing-may-be-pending-when-daemon-b-starts),
+completed retirements and disposals, a `resume_retryable` checkpoint
+and no transition row. A renewal smoke microVM inside the
+helper cgroup can cause a refusal after freezing. Preserve the frozen
+state and escalate for review without invoking recovery.
 
 ```bash
 compose "$E/handoff-run.sh" "$X5/handoff-run.sh" TOOL8=${HT:0:8} DAY=$DAY TOOL_SHA=$HT CONFIG_SHA=<CONFIG_SHA> \
@@ -1809,13 +1809,10 @@ suspended, that is the expected state. `agents-cloud-network.service` keeps
 running from release A's path (oneshot, `RemainAfterExit`); it is not
 restarted.
 
-On any failure: keep the work directory, do not rerun (the payload refuses a
-second run). A refusal before admission reopened is rolled back by the tool
-itself (`receipt_stage=recovered`, `receipt_rollback_completed=true`, helper A
-thawed with the same PID). An interrupted run is recovered only after review,
-with the same composed values and `MODE=recover GATE=recover`, once; the tool
-refuses it once node admission may have reopened
-([handoff runbook](checkpoint-transition-handoff.md#interrupted-runs)).
+On any failure, preserve the entire work directory and the current
+service state. Record any existing rollback receipt. Do not retry the
+handoff or run `MODE=recover GATE=recover` with this pin, even before
+admission reopens. Escalate with the [interruption evidence](checkpoint-transition-handoff.md#interrupted-runs).
 
 H.3. Target qualification. The restarted node reports a new generation and
 qualifies automatically. Pass, within 10 minutes: `vmctl user nodes` shows
@@ -7077,7 +7074,7 @@ M-A's part L ran with the earlier pin, filled at `7dfe1681` (#556's merge) by #5
 | F.4 or I.2/I.5 capture-store check failed (REV_S2/REV_T2: `observe-qualification.sh` before F.4 or before the chain shows `unexpected_names` or `unreadable` other than 0, no readable `provenance_dir`, a `captures_omitted_oldest=` line, or a record line without the fields the [REV_S2 capture-store check](#rev_s2-capture-store-check) lists) | before F.4: F.3's claimed, never-launched attempt (fault cleared); before the chain: F.5's `resume_retryable` checkpoint on helper B2; nothing sent for the step | none: stop before the step and escalate with the output. Do not remove or edit anything in `qualification-provenance/` by hand: every source binding (F.4, I.2, I.5) would refuse with `ErrRecoveryRequired`. If the only fault is one `unreadable` capture of a renewal in flight (the known transient window), a later read-only observation after the renewal may be taken and recorded; the step proceeds only on a review decision |
 | F.4 retirement or I.5 launch refused with recovery required on REV_S2/REV_T2 after a clean capture-store check | F.4: claimed, never-launched attempt, retirement admitted, not executed; I.5: as the driver's printed `settlement_row` (`launch_uncertain` or `admitted_not_launched`) | known possible cause (fail-closed, changes nothing): the source binding scanned the capture directory while a renewal's new capture was still empty (written outside the fleet lock, `qualification_provenance_files.go:117-128`). Record the receipt and a read-only `observe-qualification.sh` after the renewal, then stop per the row that applies (F.4: escalate, never redeliver; I.5: its row). Never resend the payload by itself |
 | F.4 finished with a CLI failure on REV_S (W3c: `helper probe rejected`, retirement admitted, no execution) | machine `running`/`resuming`, checkpoint `resume_retiring`, ownership rev 2 `resume_claimed`, holds kept; the node retries on its own | no settlement on REV_S (PR #544): the abandon teardown [M-A](#m-a-abandon-teardown-of-the-w3c-stuck-installation-r4-abandon-mode-22-november), then the [re-freeze](#re-freeze-revision-22-november-rev_s2-after-the-f4-product-fix). Never redeliver, never restart helper A |
-| H.2 handoff failed before admission reopened | source restored or retained | `checkpoint_transition_handoff.py --recover` after review |
+| H.2 handoff failed before admission reopened | verify the existing receipt and preserve state | escalate without retry or automated recovery under the H.2 hold on `407fc408beb5` |
 | H.2 failed after admission may have reopened | unknown service state | manual investigation; no automated recovery |
 | H.3 target not Ready | B installed, checkpoint `resume_retryable` | no transition; stop and escalate (there is no reviewed reverse handoff) |
 | G14 driver stopped before I.2 (`settlement=none`: stale or pending target, clock, boot, checkpoint, W5 no-go) | nothing that changes state was sent | none; a new run once the precondition holds (for a stale target, after the next renewal) |

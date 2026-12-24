@@ -15,8 +15,8 @@ cookie boundary between that content and the dashboard, and between the
 previews of different tenants. For shared previews, use `--preview` with a
 `preview` configuration block. For [one reviewed customer assignment](../design/customer-preview-domains.md#single-assignment-startup-on-22-december-2026)
 on Unix, omit both shared inputs and supply `--customer-preview-review`
-and `--customer-preview-sha256` together. For dashboard-only operation,
-omit all three flags and the block.
+and `--customer-preview-sha256` together, each exactly once with a nonempty
+value. For dashboard-only operation, omit all three flags and the block.
 
 Before reading the database secret, the control plane checks the pinned
 customer review. `ReviewedSite` must match the browser site computed for
@@ -302,11 +302,17 @@ canonical address text. If any record cannot be represented, stop.
 Review the apex, parent delegation, CAA and DNSSEC separately. Preserve
 the original export privately for that review.
 
-A temporary DNS-01 challenge TXT record below the preview base also
-causes this wildcard-only comparison to fail. Wait for the authorized
-renewal process to finish its cleanup, then export every page again and
-review the new inventory and digest. Never filter challenge records out
-of an export to make the comparison pass.
+The wildcard-only comparison rejects both customer ownership and ACME
+DNS-01 challenge TXT records. For customer verification, keep
+`_shapebox-preview.<base>` in place until the authoritative check succeeds
+and the proof receipt is committed. Wait for the authorized owner to
+remove that challenge once it is no longer needed. Handle ACME cleanup
+separately through the certificate issuance or renewal process.
+
+After cleanup, export every page again and review the new inventory and
+digest. Never filter challenge records out of an export to make the
+comparison pass. If the customer proof expires, obtain a new generation
+and fresh proof before activation.
 
 ```json
 {"records":[{"name":"*.preview.example.net","type":"A","value":"192.0.2.1"}]}

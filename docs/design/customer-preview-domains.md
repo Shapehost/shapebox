@@ -430,6 +430,54 @@ comparison. This models divergence after backup. It does not exercise
 a physical restore, independent durable signer storage, key distribution
 or coordinated recovery of deployed gateways.
 
+### Fenced logical restore on 24 December
+
+`TestCustomerApprovalArchiveRestore` ran the same comparison across two
+independent PostgreSQL 16.16 clusters. The operator approved the original
+proof before backup. The source then withdrew the binding. The fixture
+kept the invalidated generation outside the archive and restored the
+backup into a fresh database with fencing enabled.
+
+The restore revoked the copied administrator session. That session could
+no longer withdraw the binding, even though the restored proof still
+matched and had time left. A local generation check refused the proof
+before contacting the operator. With that local check set back to its
+earlier value, the operator independently refused a fresh challenge for
+the withdrawn generation.
+
+A fresh administrator session replayed the withdrawal. A new binding,
+higher generation and new TXT proof allowed a fresh signed comparison.
+A valid signature accompanied by a delivery error still failed. The
+fixture used simulated DNS and kept the operator state in memory.
+Deployed signer durability, public routing and physical recovery remain
+outside this test.
+
+The [route restore test](../../internal/machines/preview_customer_route_restore_integration_test.go)
+issued and replayed a pending route on schema 108. It backed up the
+database before and after withdrawal and restored each archive with
+session fencing. Both copies retained the same route and unexpired proof.
+Only the earlier database still matched the proof. In that copy an
+independent generation floor blocked replay. In the later copy the
+withdrawal record blocked replay with the local floor unset.
+
+Both copies rejected the original operator session. With a fresh
+session, both returned a conflict without contacting the signer or
+changing the route. This exercises route issuance and replay only.
+It grants no authority to resume traffic after recovery.
+
+The [access restore test](../../internal/machines/preview_customer_route_restore_integration_test.go)
+completed discovery, exchanged one ticket for a browser session and
+left a second ticket unused. The fenced restore revoked the dashboard
+and browser sessions. The unused ticket remained unspent and within
+its 30-second lifetime. The binding proof still matched.
+
+Neither the original login nor a new login for the same operator could
+issue a ticket on the copied route. Neither ticket could open a session.
+The copied browser token could not attach. All attempts returned empty
+results before operator lookup or capacity admission. These are store
+calls with synthetic discovery data. Browser and gateway recovery still
+need deployed evidence.
+
 ## Checking proof history during a handshake
 
 The [integration fixture](../../internal/previeworigin/customer_tls_contract_integration.go)
@@ -811,8 +859,11 @@ termination of an active guest stream.
 
 The [browser test](../../internal/httpapi/preview_customer_browser_integration_test.go)
 runs the HTTPS dashboard and customer gateway on separate loopback ports.
-Chromium maps exactly two fixture hostnames to those addresses and
-accepts the two temporary public keys by their SHA-256 SPKI pins.
+Chromium maps the dashboard and preview names to those addresses.
+For a fresh route the name is unknown at launch, so the resolver maps
+the fixture preview suffix to loopback. The browser allows requests
+only to the dashboard and the exact admitted preview origin. The test
+pins both temporary public keys by their SHA-256 SPKI hashes.
 The test requires Node, Playwright, Chromium and a disposable
 `shapebox_test` database on a literal loopback address. Set
 `SHAPEBOX_TEST_DATABASE_URL` to that database before running the test.
@@ -824,9 +875,11 @@ SHAPEBOX_CUSTOMER_BROWSER=1 go test -tags integration -count=1 -v \
 
 The [driver](../../internal/httpapi/testdata/customer_preview.mjs) supplies
 a fixture session, selects the project and clicks Web preview on the
-matching machine row. It enters port 8080 and seeds the pending request
-with the existing route key so Prepare preview exercises a retry. The
-dashboard opens its own panel and handles CSRF and form submission.
+matching machine row. It enters port 8080. The fresh case leaves the
+dashboard to generate a request key. It requires a new admission and
+checks the host against the stored key, project and machine. The replay
+case supplies the existing key and requires a replay response. In both
+cases the dashboard handles CSRF and form submission.
 Chromium posts one ticket in a new tab. The gateway
 sees a cross-site POST with the dashboard Origin and no cookies. Its
 response sets one secure, HTTP-only, host-only Strict cookie. The next
@@ -834,8 +887,8 @@ request carries that exact cookie and no Referer. The new tab has no
 opener and cannot read the cookie. The dashboard clears the ticket and
 form destination and disables the open button. Dismiss hides the panel.
 
-The guest page is a fixture. The test bypasses interactive login and
-fresh route creation, simulates DNS proof and operator approval, and uses
+The guest page is a fixture. The test bypasses interactive login,
+simulates DNS proof and operator approval, and uses
 temporary certificate pins. It cannot establish public trust or show
 what an installed guest serves.
 
@@ -852,7 +905,7 @@ for both copy directions to finish before acknowledging the matching
 close. PostgreSQL shows the browser attachment released before the test
 withdraws the binding.
 
-After withdrawal, an in-process request with the cookie Chromium sent
+In the replay case, after withdrawal, a request with the cookie Chromium sent
 returns 409 without a new cookie or another open. The test checks this
 before revoking the route. Both node sockets
 use TLS 1.3. The loopback server requires a client certificate and
