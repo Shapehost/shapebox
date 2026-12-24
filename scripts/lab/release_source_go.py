@@ -27,7 +27,6 @@ def _sums(data):
 
 def _linked(doc, binary, commit, sums):
     packages = _index(doc.get('packages'), 'name')
-    _index([doc, *packages.values()], 'SPDXID')
     root = packages.pop('bin/' + binary, {})
     check_binary_source(doc, root, commit)
     # The current producer uses the program's SHA-256 in the namespace.

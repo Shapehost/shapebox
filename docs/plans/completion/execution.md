@@ -7793,3 +7793,19 @@ requires unchanged files during contention and a successful retry.
 The [rollback fixture](../../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
 requires contention at both issuer challenges and a missing CA error
 after release. Linux execution and installed ownership remain open.
+
+## Independent release inventory checks on 25 December
+
+The [independent reader](../../../scripts/lab/release_source_notices.py)
+now checks the SPDX subject before comparing Go dependencies and browser
+ownership. The first regression run exposed 124 accepted mutations
+across five binaries. All 71 release source tests passed after the
+change, including conflicting descriptions, identifier reuse and a
+second package claiming a binary name.
+
+Seven focused Go release and builder tests passed. A temporary test
+overlay saved the five SPDX documents from the builder's disposable
+signed fixture after verified extraction. The independent subject
+check accepted each one. The fixture used test inputs. Production
+signing custody, public source review and downgrade protection
+remain open.

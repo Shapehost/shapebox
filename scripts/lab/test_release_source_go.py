@@ -38,9 +38,10 @@ def inventory(name):
     for package in packages[1:]:
         package.update(licenseDeclared='NOASSERTION', licenseConcluded='NOASSERTION',
                        comment='License file(s) recognized by heuristic text match, not legal review: BSD-3-Clause.')
-    edges = [dict(relationshipType='STATIC_LINK', spdxElementId='root', relatedSpdxElement=p['SPDXID'])
-             for p in packages[1:]]
-    return dict(creationInfo=creation(REV), SPDXID='document', spdxVersion='SPDX-2.3',
+    edges = [dict(relationshipType='DESCRIBES', spdxElementId='SPDXRef-DOCUMENT', relatedSpdxElement='root')]
+    edges.extend(dict(relationshipType='STATIC_LINK', spdxElementId='root', relatedSpdxElement=p['SPDXID'])
+                 for p in packages[1:])
+    return dict(creationInfo=creation(REV), SPDXID='SPDXRef-DOCUMENT', spdxVersion='SPDX-2.3',
                 name=f'shapebox-v1.0.0-linux-amd64-{name}',
                 documentNamespace=f'https://spdx.invalid/shapebox/v1.0.0/{name}/{digest}',
                 packages=packages, relationships=edges)
@@ -129,13 +130,50 @@ class GoNotices(unittest.TestCase):
                 with self.subTest(binary=binary, bad=bad), self.assertRaises(ValueError):
                     self.check(**{binary: doc})
 
+    def test_document_must_describe_only_its_binary(self):
+        for binary in BINS:
+            doc = inventory(binary)
+            forward, *links = doc['relationships']
+            inverse = dict(relationshipType='DESCRIBED_BY', spdxElementId='root',
+                           relatedSpdxElement=doc['SPDXID'])
+            with self.subTest(binary=binary, case='matching descriptions'):
+                matching = dict(doc, documentDescribes=['root'], relationships=[*links, inverse, forward],
+                                files=[dict(SPDXID='file')], snippets=[dict(SPDXID='snippet')])
+                self.assertEqual(self.check(**{binary: matching}), {'binaries': 5, 'go_modules': 1})
+            for case, edges in (
+                    ('missing', []), ('inverse only', [inverse]), ('duplicate', [forward, forward]),
+                    ('wrong source', [dict(forward, spdxElementId='stdlib')]),
+                    ('empty target', [dict(forward, relatedSpdxElement='')]),
+                    ('malformed target', [dict(forward, relatedSpdxElement=['root'])]),
+                    ('wrong target', [dict(forward, relatedSpdxElement='stdlib')]),
+                    ('second subject', [forward, dict(forward, relatedSpdxElement='stdlib')]),
+                    ('wrong inverse', [forward, dict(inverse, spdxElementId='stdlib')]),
+                    ('malformed inverse', [forward, dict(inverse, spdxElementId=None)])):
+                with self.subTest(binary=binary, case=case), self.assertRaises(ValueError):
+                    self.check(**{binary: dict(doc, relationships=[*edges, *links])})
+            with self.subTest(binary=binary, case='wrong document ID'), self.assertRaises(ValueError):
+                other = dict(forward, spdxElementId='other')
+                self.check(**{binary: dict(doc, SPDXID='other', relationships=[other, *links])})
+            for subjects in (None, [], 'root', [None], ['stdlib'], ['root', 'root'], ['root', 'stdlib']):
+                with self.subTest(binary=binary, subjects=subjects), self.assertRaises(ValueError):
+                    self.check(**{binary: dict(doc, documentDescribes=subjects)})
+
+    def test_files_and_snippets_cannot_reuse_document_or_package_ids(self):
+        for binary in BINS:
+            doc = inventory(binary)
+            for field in ('files', 'snippets'):
+                for element in [doc, *doc['packages']]:
+                    identity = element['SPDXID']
+                    with self.subTest(binary=binary, field=field, identity=identity), self.assertRaises(ValueError):
+                        self.check(**{binary: dict(doc, **{field: [dict(SPDXID=identity)]})})
+
     def test_missing_duplicate_or_wrong_static_link(self):
         doc = inventory('shapebox')
-        std, dep = doc['relationships']
+        forward, std, dep = doc['relationships']
         for links in ([std], [std, dep, dep], [std, dict(dep, spdxElementId='stdlib')],
                       [std, dict(dep, relatedSpdxElement='other')], [std, None]):
             with self.subTest(links=links), self.assertRaises(ValueError):
-                self.check(shapebox=dict(doc, relationships=links))
+                self.check(shapebox=dict(doc, relationships=[forward, *links]))
 
     def test_notice_mapping_and_recognized_groups(self):
         row = NOTICE.splitlines(keepends=True)[3]

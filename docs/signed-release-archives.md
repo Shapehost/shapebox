@@ -248,8 +248,12 @@ release commit. It checks the source link, patch list, control-plane
 SPDX entries and attributed licence text in the notices.
 
 The [Go comparison](../scripts/lab/release_source_go.py) checks all five
-programs against `go.sum` from local Git at the release commit. Each
-document must match the current producer's source statements in both
+programs against `go.sum` from local Git at the release commit. The
+Go and browser checks require exactly one `DESCRIBES` relationship from
+`SPDXRef-DOCUMENT` to the shipped binary. Any `documentDescribes` list
+or inverse `DESCRIBED_BY` relationship for the document must agree.
+Packages, files, snippets and the document must have distinct IDs.
+Each document must match the current producer's source statements in both
 `creationInfo.comment` and the binary package's `sourceInfo`. A second
 revision in either statement fails comparison. The checker also compares
 the document name and namespace with the described program, version,

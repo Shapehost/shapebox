@@ -148,7 +148,6 @@ def _check_browser_inventory(notices, versions):
 def _check_browser_ownership(doc, packages, files, hashes, versions):
     # The format 4 builder emits one CONTAINS edge per browser package
     # and per file. A correct digest alone cannot identify the owner.
-    _index([doc, *packages.values(), *files.values()], 'SPDXID')
     if set(files) != {'./' + path for path in hashes}:
         raise ValueError('unexpected control-plane SPDX file inventory')
     root = packages['bin/control-plane']['SPDXID']
@@ -181,6 +180,39 @@ def _check_browser_ownership(doc, packages, files, hashes, versions):
         raise ValueError('missing browser SPDX ownership')
 
 
+def _check_subject(doc, binary):
+    # Package, file and snippet identifiers share the document namespace.
+    elements = [doc]
+    for field in ('packages', 'files', 'snippets'):
+        rows = doc.get(field, [])
+        if not isinstance(rows, list):
+            raise ValueError('invalid SPDX element list')
+        elements.extend(rows)
+    _index(elements, 'SPDXID')
+    if [p['name'] for p in doc['packages'] if p['name'].startswith('bin/')] != [binary['name']]:
+        raise ValueError('conflicting SPDX binary package')
+    document = doc['SPDXID']
+    subject = binary['SPDXID']
+    edges = doc.get('relationships')
+    if document != 'SPDXRef-DOCUMENT' or not isinstance(edges, list):
+        raise ValueError('invalid SPDX document or relationships')
+    described = []
+    for edge in edges:
+        if not isinstance(edge, dict):
+            raise ValueError('invalid SPDX relationship')
+        relation = edge.get('relationshipType')
+        source = edge.get('spdxElementId')
+        target = edge.get('relatedSpdxElement')
+        if not all(isinstance(value, str) and value for value in (relation, source, target)):
+            raise ValueError('invalid SPDX relationship fields')
+        if relation == 'DESCRIBES' and source == document:
+            described.append(target)
+        if relation == 'DESCRIBED_BY' and target == document and source != subject:
+            raise ValueError('conflicting inverse SPDX subject')
+    if described != [subject] or doc.get('documentDescribes', described) != described:
+        raise ValueError('missing or conflicting SPDX binary subject')
+
+
 def check_binary_source(doc, binary, commit):
     # The current producer records its revision twice. A substring match
     # would allow a second, conflicting revision in the same statement.
@@ -194,6 +226,7 @@ def check_binary_source(doc, binary, commit):
     if (doc.get('spdxVersion') != 'SPDX-2.3' or binary.get('sourceInfo') != expected
             or not isinstance(creation, dict) or creation.get('comment') != comment):
         raise ValueError('SPDX source mismatch')
+    _check_subject(doc, binary)
 
 
 def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: bytes) -> dict:

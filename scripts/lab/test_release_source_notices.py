@@ -62,6 +62,8 @@ class SourceNotices(unittest.TestCase):
                           'checksums': [{'algorithm': 'SHA256', 'checksumValue': digest}]})
             relationships.append(dict(spdxElementId=owners[owner], relationshipType='CONTAINS',
                                       relatedSpdxElement=file_id))
+        relationships.append(dict(spdxElementId='SPDXRef-DOCUMENT', relationshipType='DESCRIBES',
+                                  relatedSpdxElement=root))
         self.spdx = {'creationInfo': creation(COMMIT), 'spdxVersion': 'SPDX-2.3', 'SPDXID': 'SPDXRef-DOCUMENT',
                      'packages': packages, 'files': files, 'relationships': relationships}
 
@@ -127,9 +129,21 @@ class SourceNotices(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify(spdx=encoded(self.spdx).replace(COMMIT.encode(), b'0' * 40))
 
+    def test_document_must_describe_control_plane(self):
+        edges = self.spdx['relationships']
+        for target in (self.spdx['files'][0], self.spdx['packages'][1]):
+            changed = edges[:-1] + [dict(edges[-1], relatedSpdxElement=target['SPDXID'])]
+            with self.assertRaisesRegex(ValueError, 'SPDX binary subject'):
+                self.verify(spdx=encoded(dict(self.spdx, relationships=changed)))
+
+    def test_another_package_cannot_claim_a_binary(self):
+        packages = self.spdx['packages'] + [dict(name='bin/shapebox', SPDXID='SPDXRef-Other')]
+        with self.assertRaisesRegex(ValueError, 'conflicting SPDX binary package'):
+            self.verify(spdx=encoded(dict(self.spdx, packages=packages)))
+
     def test_spdx_file_and_package_ownership(self):
         edges = self.spdx['relationships']
-        for index in (0, 3, 4, len(edges) - 1):
+        for index in (0, 3, 4, len(edges) - 2):
             wrong = {**edges[index], 'spdxElementId': edges[index]['relatedSpdxElement']}
             for replacement in ([], [wrong], [edges[index], edges[index]],
                                 [edges[index], {**wrong, 'relationshipType': 'CONTAINED_BY'}]):
