@@ -122,18 +122,63 @@ func sameCollectionPageIdentity(a, b PublicationCollectionPage) bool {
 // contiguous pages of one hand-out and that they reassemble into exactly the
 // plan whose digest every page names. Nothing may be deleted on any doubt.
 func AssemblePublicationCollection(pages []PublicationCollectionPage) (PublicationCollectionRun, error) {
+	if len(pages) == 0 || pages[0].Pages != len(pages) {
+		return PublicationCollectionRun{}, ErrInvalid
+	}
+	return ReadPublicationCollection(pages[0], func(i int) (PublicationCollectionPage, error) {
+		return pages[i], nil
+	})
+}
+
+// ReadPublicationCollection validates each page before requesting another.
+// Retain at most the advertised protector count and hash the full plan once.
+// The caller supplies page zero and next supplies pages one through Pages-1.
+func ReadPublicationCollection(first PublicationCollectionPage, next func(int) (PublicationCollectionPage, error)) (PublicationCollectionRun, error) {
 	var run PublicationCollectionRun
-	if len(pages) == 0 {
+	if first.Pages < 1 || first.Pages > MaxPublicationCollectionPages || first.Pages > 1 && next == nil ||
+		first.Attempt < 1 || first.Attempt > 1000000 || first.ProtectorCount < 0 || first.ProtectorCount > snapshotpublication.MaxCollectionProtectors ||
+		!commandHash.MatchString(first.PlanSHA256) || !commandID.MatchString(first.PublicationID) || !commandID.MatchString(first.TombstoneOperationID) ||
+		!text(first.ProjectID, 128) || !text(first.NodeID, 128) || !first.Backend.valid() ||
+		first.Target.ID != first.PublicationID || first.Target.Source.ProjectID != first.ProjectID {
 		return run, ErrInvalid
 	}
-	first := pages[0]
-	if first.Index != 0 || first.Pages != len(pages) || first.Pages < 1 || first.Pages > MaxPublicationCollectionPages || first.Attempt < 1 || first.Attempt > 1000000 || first.ProtectorCount < 0 || first.ProtectorCount > snapshotpublication.MaxCollectionProtectors || !commandHash.MatchString(first.PlanSHA256) {
+	progress := snapshotpublication.CollectionProgress{Sweep: first.Sweep}
+	if first.Progress != nil {
+		progress = *first.Progress
+	}
+	if !progress.ValidFor(first.Sweep, first.ProjectID) {
 		return run, ErrInvalid
 	}
 	protectors := make([]snapshotpublication.ManifestRef, 0, first.ProtectorCount)
-	for i, page := range pages {
-		if !sameCollectionPageIdentity(first, page) || page.Index != i || page.Offset != len(protectors) || len(page.Protectors) > first.ProtectorCount-len(protectors) || (i > 0 && (len(page.Protectors) == 0 || page.Progress != nil)) {
+	seen := make(map[string]bool, first.ProtectorCount)
+	page := first
+	for i := 0; i < first.Pages; i++ {
+		if i > 0 {
+			var err error
+			page, err = next(i)
+			if err != nil {
+				return run, err
+			}
+		}
+		if !sameCollectionPageIdentity(first, page) || page.Index != i || page.Offset != len(protectors) || i > 0 && page.Progress != nil {
 			return run, ErrInvalid
+		}
+		// Every remaining page must carry at least one protector. Only
+		// an entire plan with no protectors can have an empty first page.
+		left := first.ProtectorCount - len(protectors)
+		if len(page.Protectors) > left-(first.Pages-i-1) || len(page.Protectors) == 0 && first.ProtectorCount != 0 {
+			return run, ErrInvalid
+		}
+		part := snapshotpublication.CollectionPlan{Target: first.Target, Protectors: page.Protectors, Sweep: first.Sweep}
+		if !part.Valid() {
+			return run, ErrInvalid
+		}
+		// A page can be valid by itself yet repeat an earlier protector.
+		for _, ref := range page.Protectors {
+			if seen[ref.ID] {
+				return run, ErrInvalid
+			}
+			seen[ref.ID] = true
 		}
 		protectors = append(protectors, page.Protectors...)
 	}
@@ -142,13 +187,6 @@ func AssemblePublicationCollection(pages []PublicationCollectionPage) (Publicati
 	}
 	c := PublicationCollection{PublicationID: first.PublicationID, TombstoneOperationID: first.TombstoneOperationID, ProjectID: first.ProjectID, NodeID: first.NodeID, Backend: first.Backend, Plan: snapshotpublication.CollectionPlan{Target: first.Target, Protectors: protectors, Sweep: first.Sweep}, PlanSHA256: first.PlanSHA256}
 	if !c.Valid() {
-		return run, ErrInvalid
-	}
-	progress := snapshotpublication.CollectionProgress{Sweep: c.Plan.Sweep}
-	if first.Progress != nil {
-		progress = *first.Progress
-	}
-	if !progress.ValidFor(c.Plan.Sweep, c.ProjectID) {
 		return run, ErrInvalid
 	}
 	return PublicationCollectionRun{Collection: c, Attempt: first.Attempt, Progress: progress}, nil
