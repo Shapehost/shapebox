@@ -341,7 +341,7 @@ skipped test is not evidence.
 
 The [joint workflow](../.github/workflows/teardown-joint.yml) runs on
 same-repository pull requests to `main` that change the workflow, its
-runner or the listed teardown paths. It also supports manual dispatch.
+runners or the listed teardown and stop verification paths. It also supports manual dispatch.
 It runs separately from the five required checks. A skipped job provides
 no evidence.
 
@@ -355,7 +355,15 @@ for explicit passes from all six top-level tests and the ordinary
 `single` and `restart` subcases. The regular PostgreSQL job skips these
 tests without the isolated child.
 
-To reproduce all six tests, check out the tested revision on an approved
+The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
+the race-enabled parent before the Linux child's 180-second timer starts.
+It uses a fresh database and requires explicit passes for
+`TestStopVerificationDiskSync/issued_before_challenge` and
+`TestStopVerificationJointApproval`. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
+ends with the stop pending and reservations held. LNX-24 still needs
+installed recovery and a durable terminal result after interruption.
+
+To reproduce both runs, check out the tested revision on an approved
 disposable Linux host. Use a non-root account with Go 1.27.3, GCC, Git,
 tar, Bash and PostgreSQL 16 binaries on PATH. The default Docker context
 must use a local Unix socket. From the repository root, run
@@ -363,6 +371,7 @@ must use a local Unix socket. From the repository root, run
 ```sh
 docker --context default pull alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 bash scripts/lab/teardown-joint-test.sh default
+bash scripts/lab/stop-verification-joint-test.sh default
 ```
 
 The fixtures use synthetic history. Installed authority, retained archive
