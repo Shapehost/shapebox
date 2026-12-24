@@ -1001,3 +1001,20 @@ and the commitment. A changed request or workspace graph fails review.
 These private comparisons cannot authorize apply. Production custody and
 installed verification remain open. Any future apply still requires fresh
 confirmation under the original lock without an intervening unlock.
+
+## Reopening ordinary assignment evidence
+
+The [assignment record](../../internal/teardownproof/assignment_record.go)
+contains a version header, the commitment and ten fixed-width fields.
+The 391 bytes contain no applicable plan, signed history or administrator
+names. Keep the whole-file digest independently. Decoding also requires
+the original observation and an exact match to the canonical encoding.
+
+The private Linux reviewer opens the record outside DATA under the
+original installation lock. It retains the descriptor and checks the
+named file and digest on both sides of each request for a signed response,
+around the rebuild and after the last checkpoint. Replacing the file
+with an identical copy must stop review. The joint test uses an independent
+calculation by its database parent from the earlier fixture baseline.
+This tests the record protocol only. A durable independent custodian
+and installed demonstration are still required.

@@ -7581,3 +7581,39 @@ epoch handling. The [Linux rehearsal](../../../scripts/ci/release-roundtrip.sh)
 now requires a separate nine-document receipt, floor refusals and rejection
 of a changed notice. Execution against the built Linux companion still
 requires hosted CI. These tests confer no release authority.
+
+## Hosted routes and recovery on 24 December
+
+For PR #1253 at `b9943abea` the [restore job](https://github.com/Shapehost/shapebox/actions/runs/51670146096/job/159720256932)
+recorded 53 distinct passes across ten tests and 43 subtests. The log
+included independent cluster verification, the customer route fence,
+split roles, scheduled takeover and startup after source removal.
+Restored floors 1, 0, 1 produced 1, 0, 1 warnings at compiled epoch zero.
+The source ticket and certificate were refused and fresh enrollment
+and heartbeat succeeded. Cleanup found no remaining restore targets,
+temporary source databases or test roles. Both servers stopped.
+
+The [Linux archive job](https://github.com/Shapehost/shapebox/actions/runs/51670146053/job/159720257358)
+reported the PR merge revision `ac0859a64`, 18 files, five programs,
+24 modules and the verify and extract receipts. This revision predates
+the separate metadata receipt check. Neither job qualifies a deployment.
+
+## Publisher keys, operator approvals and retained records on 24 December
+
+At `edc912902` 22 mocked and real OpenSSL bootstrap tests passed, including
+CRLF and refusal of multiple publisher keys. Nineteen release helper tests
+passed. The active helper digest changed. Historical receipts remain
+unchanged. Independent publisher custody still requires owner evidence.
+
+At `e8ad100fa` all 21 [responder cases](../../../internal/machines/preview_customer_operator_reply_test.go)
+passed under the race detector. The client and publication tests passed
+as well. The command, review, flag and handshake tests passed with
+PostgreSQL 16.16 and the race detector. The server stopped. The listener
+used local fixtures. Live DNS and deployed gateway checks remain open.
+
+At `454ec1b80` the proof package passed under race detection, including
+the assignment record round trip and substitution checks. The Linux
+reviewer and joint fixture cross-compiled for AMD64 and integration vet
+passed. The two-lock file comparison, incorrect digest and identical
+file replacement cases still need hosted Linux execution. No installed
+review or teardown was performed.

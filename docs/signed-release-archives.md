@@ -381,3 +381,12 @@ including full archive verification. The builder still emits the complete
 archive. A publisher can copy the entries above from a separately verified
 extraction. The [disposable rehearsal](reports/release-metadata-2026-12-16.md)
 checks this workflow without a production key.
+
+## Format 4 publisher key file
+
+Give the bootstrap helper a single Ed25519 public key in a headerless
+`PUBLIC KEY` PEM block. Use LF or CRLF line endings. Omit surrounding
+prose and extra blocks, even a second copy of the same key. The helper
+checks that the decoded bytes match the public key OpenSSL reads. Obtain
+the key independently of the release. A matching encoding alone cannot
+establish who published it.

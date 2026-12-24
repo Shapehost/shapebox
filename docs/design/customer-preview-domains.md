@@ -1137,3 +1137,20 @@ release of the original attachment. A dashboard read must still succeed
 through both approval checks. In the separate SQL withdrawal case a fresh
 signed challenge confirms that the operator still approves the same
 assignment and receipt.
+
+## Operator response on a protected Unix socket
+
+The [responder](../../internal/machines/preview_customer_operator_reply.go)
+handles one accepted connection for a single reviewed assignment. The
+request supplies a nonce and ends with a write half-close. The operator
+supplies the assignment, proof receipt, expiry, withdrawal floor and
+verification key. The responder checks the signed decision against them
+before it writes any bytes. Withdrawal or replacement during signing
+prevents the reply. The publication read lock covers only the final
+bounded response. The earlier of the proof expiry, caller deadline and
+two-second limit bounds the exchange.
+
+The integration fixture supplies the listener and signer. A deployment
+still needs independent operator custody, socket permissions, current
+DNS evidence and a qualified gateway. The responder exposes no public
+listener.
