@@ -2,7 +2,6 @@ package serviceinstall
 
 import (
 	"context"
-	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -43,11 +42,10 @@ func runUpgradeNodeProbe(ctx context.Context, pid int, binary *os.File) (localhe
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: UID, Gid: GID, Groups: []uint32{}}}
 	cmd.WaitDelay = time.Second
 	var out boundedOutput
-	// Expose Write only so io.Copy cannot use the embedded Buffer.ReadFrom.
-	cmd.Stdout = struct{ io.Writer }{&out}
+	cmd.Stdout = &out
 	var response localhelper.ProbeResponse
 	if cmd.Run() != nil || upgradeReviewExpired(ctx) || unix.Fstat(int(binary.Fd()), &after) != nil ||
-		interruptedStamp(before) != interruptedStamp(after) || !canonicalUpgradeRecord(out.String(), &response) {
+		interruptedStamp(before) != interruptedStamp(after) || !canonicalUpgradeRecord(out.buf.String(), &response) {
 		return zero, ErrRecoveryRequired
 	}
 	return response, nil

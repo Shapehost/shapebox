@@ -52,6 +52,37 @@ func TestRollbackUnits(t *testing.T) {
 			}
 			return show(ctx, unit)
 		}
+		before, err := readForwardUnits(t.Context(), installed, observe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before.bootID = "original"
+		for _, tc := range []struct {
+			name, unit, field, replacement string
+		}{
+			{"stable", "", "", ""},
+			{"late_job", nodeUnitName, "Job=", "Job=17"},
+			{"node_transition", nodeUnitName, "Monotonic=101", "Monotonic=201"},
+			{"helper_transition", helperUnitName, "Monotonic=102", "Monotonic=202"},
+			{"forwarding_transition", networkUnitName, "Monotonic=31", "Monotonic=32"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got, err := confirmForwardUnits(t.Context(), installed, before, func(ctx context.Context, unit string) ([]byte, error) {
+					raw, err := observe(ctx, unit)
+					if unit == tc.unit {
+						raw = []byte(strings.Replace(string(raw), tc.field, tc.replacement, 1))
+					}
+					return raw, err
+				})
+				if tc.unit == "" {
+					if err != nil || got != before {
+						t.Fatal("lost the original observation", err)
+					}
+				} else if err != ErrRecoveryRequired || got != (stoppedUpgradeUnits{}) {
+					t.Fatal("accepted a late service change", got, err)
+				}
+			})
+		}
 		for _, last := range []string{helperUnitName, networkUnitName} {
 			plan := installed
 			if last == helperUnitName {
