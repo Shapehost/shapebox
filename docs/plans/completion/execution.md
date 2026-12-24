@@ -7557,3 +7557,27 @@ reports without changing the saved history. The disposable databases
 stopped. The [restore runner](../../../scripts/ci/restore-tests.sh)
 passed shell syntax checking. Fenced and takeover replay on restored
 databases still need hosted evidence.
+
+## Runtime replay after source removal and release metadata on 24 December
+
+At `26e5bb925` the [runtime replay test](../../../internal/machines/runtime_replay_restore_integration_test.go)
+passed under the race detector on two independent PostgreSQL 16.16
+clusters, including a run through the restore runner’s case selector.
+The first attempt failed preflight because the target URL supplied a port
+parameter. Separate socket directories at the default port passed.
+
+After pruning the running notification and dropping the source schema,
+takeover returned the original running and stopped receipts. It rejected
+both altered reports. Fenced restore refused both original reports from
+the retired identity. Both targets retained the stopped revision and
+unchanged report and event history. No test schemas or target databases
+remained and both servers stopped. This covers the store and a database
+backup. It leaves the publication drill, mutual TLS and installed
+recovery open.
+
+At `73dadf611` all 16 extraction checker tests and four focused CLI tests
+passed. They cover receipt bytes, metadata without an archive and minimum
+epoch handling. The [Linux rehearsal](../../../scripts/ci/release-roundtrip.sh)
+now requires a separate nine-document receipt, floor refusals and rejection
+of a changed notice. Execution against the built Linux companion still
+requires hosted CI. These tests confer no release authority.

@@ -55,7 +55,14 @@ The [test declaration](../scripts/ci/testdata/compat.json) applies only
 to `v0.0.0-ci`. The builder inserts the checkout commit into the signed
 version 2 record. The [extraction check](../scripts/ci/check_release_extract.py)
 requires all 18 files, reconstructs the expected record independently
-and checks its exact bytes and digest against both CLI receipts.
+and checks its exact bytes and digest against the verify and extract
+receipts. The companion also verifies the nine metadata files in a
+separate directory. That receipt must identify the same manifest,
+signature and key, retain manifest order and say `archive_verified=false`.
+All three commands must reject epoch zero when the minimum is one.
+A changed NOTICE of the same size must fail metadata authentication
+with or without the minimum. Refusals must leave stdout empty and
+produce the exact diagnostic. Failed extraction must leave no tree.
 The conservative write flag allows helper startup changes. This test
 does not measure them. The separate lab rehearsal still requires the
 original 17 files.
@@ -405,6 +412,12 @@ runtime notifications. The runner requires a replay check in both
 restores. Takeover must return both original receipts and reject altered
 reports. Fencing must reject the old certificate. Neither may change the
 stopped revision, report history or surviving events.
+
+The separate [runtime replay test](../internal/machines/runtime_replay_restore_integration_test.go)
+uses a database-only backup. It verifies that the source schema is gone
+before either restore on a second cluster. CI requires the source,
+fenced and takeover cases to pass. The fixture invokes the store directly
+and does not test a client reconnecting over mutual TLS.
 
 The customer authority and artifact backend are fixtures. Installed
 recovery still needs separate evidence.
