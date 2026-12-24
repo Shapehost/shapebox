@@ -71,6 +71,33 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 			})
 		}
 		signed := sign(pins, review)
+		t.Run("separate installation approvals", func(t *testing.T) {
+			// Keep the signed export, plan, administrator keys and assignment
+			// history identical. Only the independent installation inputs differ.
+			reinstalled := pins
+			reinstalled.Scope.Installation.DataIdentity = sha256.Sum256([]byte("replacement DATA"))
+			reinstalled.Scope.Installation.Intent = sha256.Sum256([]byte("replacement intent"))
+			reinstalled.Scope.Installation.Complete = sha256.Sum256([]byte("replacement completion"))
+			reinstalled.Scope.Installation.Enrollment = sha256.Sum256([]byte("replacement enrollment"))
+			approvals := [2][2][]byte{signed, sign(reinstalled, review)}
+			var first *approvedTeardownExport
+			for i, installation := range []teardownExportPins{pins, reinstalled} {
+				got, err := installation.verify(review, approvals[i])
+				if err != nil || got == nil {
+					t.Fatalf("installation %d refused its own approval pair: %v", i, err)
+				}
+				if first != nil && (first.inventory != got.inventory || first.approval == got.approval) {
+					t.Fatal("expected distinct approvals for identical inventory bytes")
+				}
+				first = got
+				other := approvals[1-i]
+				for _, pair := range [][2][]byte{other, {other[0], approvals[i][1]}, {approvals[i][0], other[1]}} {
+					if out, err := installation.verify(review, pair); out != nil || !errors.Is(err, ErrUnauthorized) {
+						t.Fatalf("installation %d accepted transferred approvals: %v", i, err)
+					}
+				}
+			}
+		})
 		for name, field := range map[string]func(*teardownInstallationPins) *[32]byte{
 			"plan file":  func(p *teardownInstallationPins) *[32]byte { return &p.PlanFile },
 			"intent":     func(p *teardownInstallationPins) *[32]byte { return &p.Intent },

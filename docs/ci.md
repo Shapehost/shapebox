@@ -257,12 +257,17 @@ The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
 It requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
-unit directory tests. It also checks both forwarding configurations in
-the unit reader, separate helper cgroup owner and group refusals, and
-rollback refusals for changed cgroup IDs or a failed read with matching
-IDs before and after file confirmation. The fourth observation also
-checks service transitions, lock loss and cancellation. A parent test
-can pass with skipped subtests.
+unit directory tests. It also checks all 31 freezer pin cases, 31 control
+cases and 19 binding cases. A parent test can pass with skipped subtests.
+The runner also requires four rollback suites and twenty-nine individual
+passes for service state, cgroup ownership and backup comparisons.
+Both forwarding configurations must pass. A changed cgroup ID or a failed
+read with matching IDs must block rollback both before and after file
+confirmation. The fourth observation also checks service transitions,
+lock loss and cancellation. A unit read error must stop the review before
+another cgroup read even when the returned unit values match.
+These freezer tests use disposable files and simulated state transitions.
+They do not establish exclusive control of a live kernel freezer.
 These fixtures cover [cooperating service writers](design/upgrade-interruption-review.md#shared-service-directories).
 Installed interruption recovery still needs independent verification.
 
@@ -331,6 +336,7 @@ records the isolated setup, compiler memory limits and privileged test skip.
 | --- | --- | --- |
 | The rest of `internal/hostruntime` | The whole package runs for more than 100 minutes, its power-loss and I/O fault matrices alone for more than 30, and its root fixtures need `--privileged` (protected namespaces owned by uid 0, `/run` locks) | Lab host or Colima, by `-run` pattern, as in [the hostruntime test environment](testing/hostruntime-test-environment.md) |
 | `internal/m3purge` `TestInventoryRefuses/nested_mount` | It mounts a tmpfs with `mount(2)`, which needs `CAP_SYS_ADMIN`; an unprivileged container gets `EPERM` (`operation not permitted`). The other four refusal cases of the same test run | A privileged container |
+| `TestCustomerApprovalArchiveRestore`, `TestCustomerRouteFencedRestore` and `TestCustomerAccessFencedRestore` (`internal/machines`) | Requires `SHAPEBOX_TEST_DATABASE_URL`, a separate disposable cluster in `SHAPEBOX_TEST_RESTORE_DATABASE_URL` and client tools in `SHAPEBOX_TEST_POSTGRES_BIN`. Missing settings skip the test. Equal cluster identifiers fail it. | [Fenced logical restore](design/customer-preview-domains.md#fenced-logical-restore-on-24-december) on PostgreSQL 16.16 |
 | `TestControlPlaneDisasterRecovery`, `TestControlPlaneDisasterRecoveryDrillSeed` and `TestUpgradeReconcileFencedBackups` (`internal/machines`) | They need `SHAPEBOX_TEST_POSTGRES_BIN` (PostgreSQL client tools, which the Go image does not have) and a second server in `SHAPEBOX_TEST_RESTORE_DATABASE_URL`; unset, they skip | The local DR drill (`scripts/lab/control_plane_dr_drill.sh`) for the first two and the [fenced history rehearsal](reports/upgrade-fenced-history-2026-12-14.md#verification) for the third |
 | [`TestRestoreAuditEventAges`](../internal/cprecovery/audit_retention_restore_integration_test.go) | Requires a disposable database and `SHAPEBOX_TEST_POSTGRES_BIN`. Set `SHAPEBOX_TEST_RESTORE_DATABASE_URL` for the separate-cluster case. | On 15 December 2026 PostgreSQL 16.16 on Linux ARM64 passed three runs with separate clusters and three with separate databases on one cluster at `fe79ff8f9`. All six preserved the original timestamps and expired prefix after source removal. |
 | `internal/qualificationtest` with `-tags integration` | It has no test files | — |
@@ -352,8 +358,10 @@ skipped test is not evidence.
 
 The [joint workflow](../.github/workflows/teardown-joint.yml) runs on
 same-repository pull requests to `main` that change the workflow, its
-runners or the listed teardown and service installation paths. It also
-supports manual dispatch.
+runners or the listed teardown, service installation, enrollment,
+qualification and stop verification paths. It also supports manual
+dispatch. The Linux job requires the node client to retain its qualified
+identity across restart.
 It runs separately from the five required checks. A skipped job provides
 no evidence.
 
@@ -372,19 +380,32 @@ GitHub-hosted Ubuntu 24.04 directly. It verifies the Go 1.27.3 archive,
 uses PostgreSQL 16 over a private Unix socket and pulls the pinned
 Alpine image before starting the tests. The Linux children have no
 network or host mounts. The parent runs with race detection and checks
-for explicit passes from all six top-level tests and the ordinary
-`single` and `restart` subcases.
-The paired run must report a fresh service identity plan after rejecting
-the previous selector and refusal of both qualified plans after one
-administrator loses access. It must also confirm two service issuers,
-twelve fresh custody processes and a successful service plan check after
-the fixture restores the administrator role. The retained review must
-reject a different DATA identity, repeat three history checks and refuse
-an authority outage. The regular PostgreSQL job skips these tests
-without the isolated child. Before launching the fixture the runner also
-requires explicit refusal when the third authority observation times out.
+for explicit passes from all six joint tests, the ordinary `single`
+and `restart` subcases and the SQL qualification comparison. It requires
+evidence that the resumed client bound the original provenance and that
+a heartbeat change during signing withheld the response until a fresh
+review. The paired run must also reject the previous selector, verify
+a fresh service identity plan and refuse both plans after administrator
+demotion. It must confirm two service issuers, twelve fresh custody
+processes and successful service plan verification after the fixture
+restores the administrator role. The retained review must reject a
+different DATA identity, repeat three history checks and refuse an
+authority outage. Before launching the fixture the runner also requires
+the valid control and refusals for a changed administrator, approval,
+audit tip or role. A timeout on the third observation must fail, as
+must a timeout returned with a valid signature on the final challenge.
+The regular PostgreSQL job skips the six joint tests without the
+isolated child.
 
-To reproduce the fixtures, check out the tested revision on an approved
+The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
+the race-enabled parent before the Linux child's 180-second timer starts.
+It uses a fresh database and requires explicit passes for
+`TestStopVerificationDiskSync/issued_before_challenge` and
+`TestStopVerificationJointApproval`. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
+ends with the stop pending and reservations held. LNX-24 still needs
+installed recovery and a durable terminal result after interruption.
+
+To reproduce all three runs, check out the tested revision on an approved
 disposable Linux host. Use a non-root account with Go 1.27.3, GCC, Git,
 tar, Bash and PostgreSQL 16 binaries on PATH. The default Docker context
 must use a local Unix socket. From the repository root, run
@@ -393,6 +414,7 @@ must use a local Unix socket. From the repository root, run
 docker --context default pull alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 bash scripts/lab/rollback-entry-test.sh default
 bash scripts/lab/teardown-joint-test.sh default
+bash scripts/lab/stop-verification-joint-test.sh default
 ```
 
 The fixtures use synthetic history. Installed authority, retained archive

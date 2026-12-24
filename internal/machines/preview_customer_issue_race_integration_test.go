@@ -85,6 +85,20 @@ func TestCustomerManagementRecheck(t *testing.T) {
 		t.Fatal("generate distinct binding", err)
 	}
 	other.proof.reservation.BindingID = id
+	// A denied read must not disclose the request to the operator.
+	refuseRead := func(c CustomerPreview, principal auth.Principal, want error) {
+		t.Helper()
+		c.authority.Fetch = func(context.Context, [32]byte) (customerApproval, []byte, error) {
+			t.Fatal("denied management read reached the operator")
+			return customerApproval{}, nil, nil
+		}
+		if got, err := c.GetPreview(ctx, principal, execProject, start.MachineID, route.ID); !errors.Is(err, want) || got != (PreviewRoute{}) {
+			t.Fatal("expected empty management result", want, err)
+		}
+	}
+	refuseRead(customer, terminalTestPrincipal(t, db, ctx, "foreign"), ErrUnauthorized)
+	refuseRead(customer, terminalTestPrincipal(t, db, ctx, "operator"), ErrUnauthorized)
+	refuseRead(other, p, ErrConflict)
 	if got, err := other.RevokePreview(ctx, p, execProject, start.MachineID, route.ID); !errors.Is(err, ErrConflict) || got != (PreviewRoute{}) {
 		t.Fatal("revocation through a different binding", err)
 	}
