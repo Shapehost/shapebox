@@ -6335,6 +6335,22 @@ integration binary contained `TestRollbackEntryUnavailable` and both
 vet configurations passed. Running the isolated Linux fixture still
 requires hosted evidence. Installed forwarding exclusion remains open.
 
+## Custody files and expiry at the final lookup on 24 December
+
+At `fe05371a9`, the [final lookup test](../../../internal/machines/teardown_inventory_reopen_window_test.go)
+used a simulated clock with a live caller deadline. The proof passed
+one nanosecond before export expiry. At expiry the custodian returned
+a conflict, zero proof and no signature. Replacing either the selector
+or anchor during the fifth digest read also withheld the reply after
+two scope checks and one signing call. Each file had its own directory.
+
+Four race-enabled tests passed twice. The runner rejected each of 32
+individual substitutions of a skip for a pass. Five focused tests
+passed without skips on PostgreSQL 16.16, including paired issuer
+restart, publication and installation separation. Integration vet
+passed and the server stopped. Independent installed custody remains
+open.
+
 ## Custody lookup errors after signing on 24 December
 
 The [restart fixture](../../../internal/machines/teardown_inventory_reopen_change_test.go)

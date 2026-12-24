@@ -391,6 +391,13 @@ forwarding lock contention at both issuer challenges, refusal without
 systemd and lock release. It also checks that a blocked forwarding
 transaction leaves its separate data directory empty. It cannot verify installed recovery.
 
+The joint runner requires four restart tests and their 28 subcases
+under the race detector. The process test starts its own children.
+The final lookup cases check the last nanosecond of the export window
+and expiry while the caller still has time left. Separate directories
+let the test replace either custody file without changing the other
+file's parent.
+
 Before starting the isolated worker, the joint runner checks all six
 frame boundaries and fourteen completion cases. An initial completion
 must encode the entire zero-valued request. A resumed completion must
