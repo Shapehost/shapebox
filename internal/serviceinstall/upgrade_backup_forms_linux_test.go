@@ -34,6 +34,7 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"rollback files final intent replacement", "swapped", true, false},
 		{"rollback files final staged replacement", "swapped", true, false},
 		{"rollback files final displaced group", "swapped", true, false},
+		{"rollback files final group read error", "swapped", true, false},
 		{"rollback files final reboot", "swapped", true, false},
 		{"rollback files final transition", "swapped", true, false},
 		{"rollback files final pending job", "swapped", true, false},
@@ -248,6 +249,9 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 							t.Fatal("unexpected group observation", groups, calls)
 						}
 						ids := [4]uint64{1, 2}
+						if tc.name == "rollback files final group read error" && calls == 3 {
+							return ids, ErrRecoveryRequired
+						}
 						if tc.name == "rollback files displaced group" && calls == 2 ||
 							tc.name == "rollback files final displaced group" && calls == 3 {
 							ids[1]++
@@ -260,7 +264,8 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 				if tc.success || strings.HasPrefix(tc.name, "rollback files final ") {
 					expected = 3
 				}
-				if calls != expected || (tc.success || tc.name == "rollback files final displaced group") && groups != expected {
+				checkGroups := tc.success || tc.name == "rollback files final displaced group" || tc.name == "rollback files final group read error"
+				if calls != expected || checkGroups && groups != expected {
 					t.Fatal("incomplete service comparison", calls, groups, err)
 				}
 			} else {
