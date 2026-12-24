@@ -190,7 +190,12 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 			t.Fatal("invalid or replayed plan challenge")
 		}
 		seen[challenge.Nonce] = true
-		if sig := exchangeAssignmentChallenge(t, setup, expected, challenge, scope, authority, signer, message, lastScope); lastScope == nil {
+		changed := len(seen) == changedCustodyRun
+		if changed && lastScope != nil {
+			t.Fatal("custody substitution must leave the database unchanged")
+		}
+		sig := exchangeAssignmentChallenge(t, setup, expected, challenge, scope, authority, signer, message, lastScope, changed)
+		if sig != nil {
 			previous = sig
 		}
 	}
@@ -222,21 +227,23 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 		update("UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1 AND released_at IS NOT NULL", first.MachineID)
 	})
 	update("UPDATE machine_reservations SET released_at=$1 WHERE machine_id=$2 AND released_at IS NULL", released, first.MachineID)
-	exchange(nil)
+	exchange(nil) // valid signature over a different anchor at the fourth lookup
+	exchange(nil) // original custody must still verify
+	t.Log("changed signed custody digest withheld the response before the final scope request")
 	t.Log("restarted issuers withheld signed replies after either administrator demotion and reservation drift")
 	var count int
 	if err := f.Owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&count); err != nil || count != 1 {
 		t.Fatal("expected exactly one authorized export", count, err)
 	}
-	if len(seen) != 6 {
-		t.Fatal("expected six distinct assignment challenges")
+	if len(seen) != assignmentIssuerRuns {
+		t.Fatal("expected seven distinct assignment challenges")
 	}
-	t.Log("six fresh assignment issuers checked one retained export")
+	t.Log("seven fresh assignment issuers checked one retained export")
 	t.Log("issuer anchor recovered from independently pinned file")
 	t.Log("assignment publication refused collisions and reuse")
 }
 
-func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, expected assignmentIssuerAnchor, request jointtest.OrdinaryChallenge, scope teardownReviewScope, authority teardownAssignmentAuthority, key ed25519.PrivateKey, message []byte, lastScope func()) []byte {
+func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, expected assignmentIssuerAnchor, request jointtest.OrdinaryChallenge, scope teardownReviewScope, authority teardownAssignmentAuthority, key ed25519.PrivateKey, message []byte, lastScope func(), changedCustody bool) []byte {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -297,6 +304,11 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, exp
 					t.Fatal("assignment witness")
 				}
 			}
+			if changedCustody && lookups == 3 {
+				// The fourth custody proof must fail before asking the
+				// supervisor for scope. The next frame must be refusal.
+				return
+			}
 			read("scope")
 			lookups++
 			if lookups == 4 && lastScope != nil {
@@ -313,15 +325,15 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, exp
 	}
 	check()
 	var sig []byte
-	if lastScope != nil {
+	if lastScope != nil || changedCustody {
 		if read("refused").Data != nil {
 			t.Fatal("unexpected data on refusal")
 		}
 	} else {
 		sig = read("answer").Data
-	}
-	if lastScope == nil && !ed25519.Verify(expected.ResponseKey[:], message, sig) {
-		t.Fatal("invalid assignment response")
+		if !ed25519.Verify(expected.ResponseKey[:], message, sig) {
+			t.Fatal("invalid assignment response")
+		}
 	}
 	in.Close()
 	if err := cmd.Wait(); err != nil {
@@ -349,7 +361,19 @@ func runAssignmentResponder(t *testing.T) {
 	channel := assignmentCustodyChannel{request: os.NewFile(4, "custody-request"), response: os.NewFile(5, "custody-response")}
 	defer channel.request.Close()
 	defer channel.response.Close()
-	custody := assignmentCustodyAuthority{Key: setup.CustodianKey, Installation: setup.Installation, Challenge: setup.Challenge, Fetch: channel.fetch}
+	// A broken pipe or invalid signature must not count as refusal of a
+	// correctly signed substitution. Validate every transport reply here.
+	reads := 0
+	fetch := func(step context.Context, nonce [32]byte) (assignmentCustodyProof, []byte, error) {
+		proof, sig, err := channel.fetch(step, nonce)
+		msg, encodeErr := proof.message(nonce, setup.CustodianKey)
+		if err != nil || encodeErr != nil || !ed25519.Verify(setup.CustodianKey[:], msg, sig) {
+			t.Fatal("invalid fixture custody reply")
+		}
+		reads++
+		return proof, sig, nil
+	}
+	custody := assignmentCustodyAuthority{Key: setup.CustodianKey, Installation: setup.Installation, Challenge: setup.Challenge, Fetch: fetch}
 	var call func(restartFrame, any)
 	file, source, err := custody.openIssuer(ctx, setup.AnchorPath, setup.PlanSHA256, func(context.Context) (teardownReviewScope, error) {
 		var scope teardownReviewScope
@@ -401,6 +425,9 @@ func runAssignmentResponder(t *testing.T) {
 		return sig, nil
 	}
 	got, sig, err := file.answerReopenedPlan(ctx, NewStore(owner), NewStore(reader), authority, source, sign, request.Nonce, request.Plan, setup.IssuerPath, setup.PlanPath)
+	if reads != assignmentCustodyReads {
+		t.Fatal("missing custody challenge", reads)
+	}
 	if err == ErrConflict && signs == 1 && teardownExportLive(ctx, file.Expected.IssuedAt, file.Expected.ExpiresAt, time.Now().Unix()) && got == (teardownproof.Revalidation{}) && sig == nil {
 		if send.Encode(restartFrame{Kind: "refused"}) != nil {
 			t.Fatal("sending assignment refusal")

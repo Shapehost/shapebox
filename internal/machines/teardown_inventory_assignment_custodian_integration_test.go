@@ -14,6 +14,12 @@ import (
 	"time"
 )
 
+const (
+	assignmentIssuerRuns   = 7
+	assignmentCustodyReads = 5 // initial anchor and four scope checks
+	changedCustodyRun      = 6
+)
+
 // This fixture trusts the publisher once. Only the two live challenge
 // pipes are inherited by successive issuers. The key stays in the child.
 type assignmentCustodyChannel struct {
@@ -132,16 +138,22 @@ func runAssignmentCustodian(t *testing.T) {
 		if err == io.EOF {
 			break
 		}
-		if err != nil || seen[nonce] || len(seen) >= 30 {
+		if err != nil || seen[nonce] || len(seen) >= assignmentIssuerRuns*assignmentCustodyReads {
 			t.Fatal("invalid custody challenge")
 		}
 		seen[nonce] = true
-		msg, err := p.message(nonce, [32]byte(pub))
-		if err != nil || json.NewEncoder(out).Encode(assignmentCustodyReply{p, ed25519.Sign(priv, msg)}) != nil {
+		// Sign a different digest on the last scope lookup after signing.
+		// Keep the provisioned record intact for the next fresh issuer.
+		reply := p
+		if len(seen) == changedCustodyRun*assignmentCustodyReads {
+			reply.Anchor[0] ^= 1
+		}
+		msg, err := reply.message(nonce, [32]byte(pub))
+		if err != nil || json.NewEncoder(out).Encode(assignmentCustodyReply{reply, ed25519.Sign(priv, msg)}) != nil {
 			t.Fatal("custody response failed")
 		}
 	}
-	if len(seen) != 30 {
+	if len(seen) != assignmentIssuerRuns*assignmentCustodyReads {
 		t.Fatal("expected five fresh custody challenges for each issuer", len(seen))
 	}
 }

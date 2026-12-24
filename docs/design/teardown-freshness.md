@@ -1063,13 +1063,18 @@ installed before the first open.
 The [custodian fixture](../../internal/machines/teardown_inventory_assignment_custodian_integration_test.go)
 receives the original anchor digest, installation, review challenge and
 plan record digest once at publication. It generates a separate signing
-key and retains that record in memory across six serial issuer processes.
+key and retains that record in memory across seven serial issuer processes.
 The supervisor supplies its public key and the expected selectors to
 each issuer. The issuer sends fresh nonces over dedicated inherited
 pipes. It verifies a [signed response](../../internal/machines/teardown_inventory_assignment_custody.go)
 before opening the anchor and again at each of four live scope lookups.
 The first check also compares the canonical anchor and excludes reuse of
 the inventory, administrator, witness and response keys.
+
+A valid signature alone is insufficient. On the sixth issuer's fifth
+challenge, the fixture signs a different anchor digest with the original
+key. The issuer must withhold its answer before the last scope request.
+The seventh issuer must verify the original record without republishing.
 
 This fixture exercises process separation under trusted provisioning.
 It loses its state when the custodian exits. Independent durable storage,

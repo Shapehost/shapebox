@@ -7916,3 +7916,17 @@ individual omissions. The portable authority and anchor tests also
 passed with race detection. Linux AMD64 integration compilation and vet
 passed for machines. The supervisor still supplied the trusted public
 key and selectors. Durable custody and installed review remain open.
+
+## Signed custody change after issuer signing on 25 December
+
+S04 INS-46 remains open. The [custodian fixture](../../../internal/machines/teardown_inventory_assignment_custodian_integration_test.go)
+changed only the anchor digest on challenge 30 of 35. Each issuer
+independently verified five signed transport replies. The sixth issuer
+observed eight witness responses and three scope responses, signed
+once and refused before the fourth scope request. The seventh verified
+the original record. The database still contained one export event.
+
+Ten PostgreSQL 16.16 tests passed under race detection without skips.
+Linux AMD64 integration compilation and vet passed for machines. The
+processes used disposable records and a simulated supervisor. Durable
+custody and installed verification remain open.

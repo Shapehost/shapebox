@@ -124,7 +124,8 @@ for scenario in fresh repeated stale_nonce installation challenge plan anchor wr
 done
 grep -Fq 'interrupted assignment publication preserved both files without an anchor' "$tmp/result"
 grep -Fq 'assignment publication refused collisions and reuse' "$tmp/result"
-grep -Fq 'six fresh assignment issuers checked one retained export' "$tmp/result"
+grep -Fq 'changed signed custody digest withheld the response before the final scope request' "$tmp/result"
+grep -Fq 'seven fresh assignment issuers checked one retained export' "$tmp/result"
 grep -Fq 'restarted issuers withheld signed replies after either administrator demotion and reservation drift' "$tmp/result"
 for scenario in separate_installation_approvals enrollment-only_rollback prior_plan unassigned_plan other_node unassigned_node other_generation no_owners \
   not_deleted reservation_held duplicate_row duplicate_machine reused_owner reused_head \
