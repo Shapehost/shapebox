@@ -101,10 +101,10 @@ func jointSnapshotFork(t *testing.T, ctx context.Context, s *Store, cert *x509.C
 
 // All owners have paired evidence. There is no unpaired assignment for
 // the independent audit witness to attest to in this history.
-func signJointPairs(t *testing.T, ctx context.Context, s *Store, scope teardownReviewScope, key ed25519.PrivateKey, pairs []jointPairEvidence) jointtest.Review {
+func signJointPairs(t *testing.T, ctx context.Context, s *Store, scope teardownReviewScope, key ed25519.PrivateKey, pairs []jointPairEvidence, source teardownReviewSource) jointtest.Review {
 	t.Helper()
 	var body []byte
-	signed, err := s.reviewTeardownJournal(ctx, func(context.Context) (teardownReviewScope, error) { return scope, nil }, func(_ context.Context, b []byte) ([]byte, error) {
+	signed, err := s.reviewTeardownJournal(ctx, source, func(_ context.Context, b []byte) ([]byte, error) {
 		if body != nil {
 			t.Fatal("duplicate signature request")
 		}

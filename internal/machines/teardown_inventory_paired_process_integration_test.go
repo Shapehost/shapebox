@@ -32,6 +32,7 @@ type restartInput struct {
 	AnchorPin                                    [32]byte
 	OwnerURL, ReaderURL, Owner, Reader, Database string
 	Scope                                        teardownReviewScope
+	Source                                       teardownReviewSource
 	Pins                                         teardownExportPins
 	RecordPath                                   string
 	RecordPin, LockedReview                      [32]byte
@@ -430,13 +431,16 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 				t.Fatal("repeated or extra scope request")
 			}
 			seenScopes[m.Nonce] = true
-			proof := input.custodian.challenge(t, ctx, m.Nonce, input.Scope, scenario == "late scope" && len(seenScopes) == 6)
+			proof := input.custodian.challenge(t, ctx, m.Nonce, input.Scope, input.Source, scenario == "late scope" && len(seenScopes) == 6)
 			if send.Encode(proof) != nil {
 				t.Fatal("sending current scope")
 			}
 		}
 	}
-	if scenario == "foreign scope" || scenario == "wrong anchor pin" || scenario == "missing locked review" {
+	// An enrolled supervisor checks both administrators while observing
+	// the approved successor, before the responder opens either pool.
+	if scenario == "foreign scope" || scenario == "wrong anchor pin" || scenario == "missing locked review" ||
+		scenario == "demoted" && input.Source != nil {
 		read("anchor refused")
 		if len(seenScopes) != 1 {
 			t.Fatal("expected refusal before SQL")

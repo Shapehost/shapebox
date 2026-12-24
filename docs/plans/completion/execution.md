@@ -5773,6 +5773,21 @@ three times. The independent host preflight and original helper checks
 are wired into the private adapter. Exclusive freezer control, installed
 recovery and full post-start generation evidence remain open.
 
+## Enrolled cold plan on 17 December
+
+INS-46 at `5700ee54c` passed [six joint tests](../../design/teardown-freshness.md#enrolled-cold-plan-on-17-december-2026).
+The cold pair now carries a consumed ticket through reviewer restart
+and plan challenges. Certificate changes before and after signing both
+blocked disclosure. Installed identity, independent custody and locked
+apply remain open.
+
+## Linux client identity on 17 December
+
+INS-46 at `3f31ebf4b` passed [client enrollment and both reviewer starts](../../design/teardown-freshness.md#linux-client-identity-on-17-december-2026).
+All six joint tests and 21 Linux executions passed. The fixture used
+loopback TLS and disposable PostgreSQL. Installed service execution
+and a continuous locked check through apply remain open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
@@ -5795,3 +5810,35 @@ keys. Preview origin tests passed three shuffled race runs. Four
 PostgreSQL 16.16 race tests passed for proof consumption, HTTP session
 boundaries, discovery and revocation, and the [independent client](../../design/independent-client-review.md#terminal-and-preview-combinations-on-16-december).
 Installed DNS, TLS and client qualification remain open.
+
+## Enrollment and stop verification on 24 December
+
+At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
+tests passed without skips on PostgreSQL 16.16 with the Go race detector
+and shuffle seed `1798123546261319000`. The disposable database stopped.
+
+At `d9b058e0d`, the [identity fixture](../../../internal/nodeteardown/joint_client_identity_test.go)
+accepted the original client and rejected all eleven changed identities
+on macOS. Before the fix it accepted trailing data on either the private
+key or the issued certificate. The Linux AMD64 comparator and host
+fixture cross-compiled and passed integration vet. This revision still
+needs the joint Linux run. The fixture checks initial enrollment only.
+Separate reviewer starts do not establish continuous DATA lock ownership
+through installed apply.
+
+The [hosted custodian run](https://github.com/Shapehost/shapebox/actions/runs/51618358084/job/159547690399)
+at `a01bf9908` passed all six inventory and handoff tests, both ordinary
+scenarios, stop disk sync and joint approval. Both PostgreSQL 16.16
+databases stopped. That run predates the new client bootstrap fixture.
+
+After merging that baseline, `63cfd6b9c` passed ten selected machine
+tests with PostgreSQL 16.16 and the initial identity test with all eleven
+refusals under the race detector. No tests skipped. Hosted Linux coverage
+of this enrollment revision is still pending.
+
+The [hosted stop run](https://github.com/Shapehost/shapebox/actions/runs/51606699391/job/159508507829)
+at `211967986` passed the disk sync case `issued_before_challenge` and
+the cross-process approval test. The six inventory and handoff tests
+also passed on that revision. Both disposable databases stopped.
+The stop remained pending with reservations held. LNX-24 still needs
+installed interruption recovery and a durable terminal result.
