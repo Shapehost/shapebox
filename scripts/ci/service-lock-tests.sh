@@ -19,7 +19,7 @@ require_pass() {
 
 require_pass TestServiceInstallUpgradeJournal
 require_pass TestServiceInstallUpgradeJournal/{absent,empty,populated,file,symlink,dangling,lookup_failure}
-require_pass TestServiceInstallSharedUnitDirectory TestApplyUnitDirectoryLock \
+require_pass TestServiceInstallSharedUnitDirectory TestApplyUnitDirectoryLock TestApplyConfigurationDirectoryLock \
   TestUpgradeServiceRoots TestRollbackRootMatches TestRollbackConfigLock
 require_pass TestUpgradeServiceRoots/{stable,unlocked_DATA,different_DATA_open,shared_DATA,busy_units,busy_config} \
   TestUpgradeServiceRoots/{replace_units,replace_config,drop_DATA_lock,first_journal,later_publication,config_changed,reacquired_DATA}

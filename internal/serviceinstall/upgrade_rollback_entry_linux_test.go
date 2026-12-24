@@ -147,7 +147,20 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 			t.Fatal("expected missing forwarding configuration", err)
 		}
 		blocked(t.Context())
+		// Teardown already owns the configuration lock. Only its descriptor
+		// may reach the missing input, without reopening or releasing the lock.
+		var missing *os.PathError
+		err = RecoverTeardownForwarding(t.Context(), lock)
+		if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &missing) || missing.Path != networkConfigPath {
+			t.Fatalf("expected missing network configuration under caller lock, got %v", err)
+		}
+		requireRollbackExclusive(t, configRoot)
+		if err := RecoverTeardownForwarding(t.Context(), files.config); !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatalf("accepted unlocked descriptor while another owns the lock: %v", err)
+		}
+		requireRollbackExclusive(t, configRoot)
 	}()
+	checkTeardownForwardingRefusals(t, files.config, files.backups.Name())
 	journalOK(t, exclusive(networkConfigPath, upgradeJSON(t, network), 0600))
 	_, networkHash, err := loadNetworkConfig(networkConfigPath)
 	journalOK(t, err)
@@ -285,6 +298,37 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 	if stamp != last || before != after || !reflect.DeepEqual(journal, final) {
 		t.Fatal("rollback diagnostic changed DATA, journal or releases")
 	}
+}
+
+func checkTeardownForwardingRefusals(t *testing.T, config *os.File, other string) {
+	t.Helper()
+	refuse := func(reason string, dir *os.File) {
+		t.Helper()
+		if err := RecoverTeardownForwarding(t.Context(), dir); !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatalf("%s: expected refusal before reading network configuration, got %v", reason, err)
+		}
+	}
+	wrong, err := lockData(other)
+	journalOK(t, err)
+	defer func() { journalOK(t, wrong.Close()) }()
+	refuse("wrong locked directory", wrong)
+	requireRollbackExclusive(t, other)
+	probe, err := os.Open(configRoot)
+	journalOK(t, err)
+	defer func() { journalOK(t, probe.Close()) }()
+	refuse("unlocked configuration", config)
+	journalOK(t, unix.Flock(int(probe.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+	journalOK(t, unix.Flock(int(probe.Fd()), unix.LOCK_UN))
+
+	// A refused shared lock must stay shared. An independent descriptor
+	// can take a read lock but cannot take a write lock.
+	journalOK(t, unix.Flock(int(config.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+	defer func() { journalOK(t, unix.Flock(int(config.Fd()), unix.LOCK_UN)) }()
+	refuse("shared configuration", config)
+	if err := unix.Flock(int(probe.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+		t.Fatal("lost caller's shared configuration lock", err)
+	}
+	journalOK(t, unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB))
 }
 
 // A duplicate of the lock holder's descriptor would not test exclusion.

@@ -7809,3 +7809,19 @@ signed fixture after verified extraction. The independent subject
 check accepted each one. The fixture used test inputs. Production
 signing custody, public source review and downgrade protection
 remain open.
+
+## Teardown and trust staging coordination on 25 December
+
+Three local checks passed for the trust command flags, configuration
+lock and journal hook guard. Eight forwarding tests passed with the
+race detector using simulated observations. Linux AMD64 integration
+compilation and vet passed for nodeclient, nodeteardown and
+serviceinstall. The service runner recognized 245 distinct synthetic
+passes across 14 top-level tests and 231 subtests. It rejected a skip
+in place of the required teardown configuration lock test.
+
+The [Linux fixtures](../../../internal/nodeteardown/apply_linux_test.go)
+still need hosted execution. Forwarding recovery on an installed
+system, exclusive service control and authenticated teardown remain
+open. No service, network configuration or retained archive changed
+during these checks.

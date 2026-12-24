@@ -434,6 +434,17 @@ func lockTrustStageDirectory(dir *os.File) error {
 // record the next run replaces. Both directories are pinned once, and the
 // plan, its inputs and both writes act below the same descriptors.
 func TrustStageApply(req TrustStageRequest, toSHA256 string) (TrustStagePlan, error) {
+	return trustStageApply(req, toSHA256, false)
+}
+
+// TrustStageApplyNamed is the operator command. If teardown moved either
+// directory between opening the pins and acquiring the configuration lock,
+// refuse before reading the old identity or publishing into an archive.
+func TrustStageApplyNamed(req TrustStageRequest, toSHA256 string) (TrustStagePlan, error) {
+	return trustStageApply(req, toSHA256, true)
+}
+
+func trustStageApply(req TrustStageRequest, toSHA256 string, requireNames bool) (TrustStagePlan, error) {
 	d, err := pinTrustStage(req)
 	if err != nil {
 		return TrustStagePlan{}, err
@@ -441,6 +452,9 @@ func TrustStageApply(req TrustStageRequest, toSHA256 string) (TrustStagePlan, er
 	defer d.Close()
 	if err := lockTrustStageDirectory(d.ca); err != nil {
 		return TrustStagePlan{}, err
+	}
+	if requireNames && !trustStageNamesMatch(d) {
+		return TrustStagePlan{}, ErrTrustStageDrift
 	}
 	p, err := trustStagePlanAt(req, d)
 	if err != nil {

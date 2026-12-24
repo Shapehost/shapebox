@@ -264,7 +264,10 @@ The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
 It requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
-unit directory tests. Seven installation cases check absence, empty
+unit directory tests. The teardown configuration test must also pass.
+It checks contention before fresh writes and on resume, forwarding with
+the original lock and synchronization of the receipt after the directory
+moves. Seven installation cases check absence, empty
 and populated upgrade directories, files, links and lookup failure.
 The runner also checks all 31 freezer pin cases, 31 control
 cases and 20 binding cases. Grant expiry during the freeze wait must

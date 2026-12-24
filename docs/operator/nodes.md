@@ -1296,6 +1296,10 @@ During apply, trust staging locks the directory containing
 `configuration_busy`, let the other operation finish and check its
 outcome. Run the read-only plan again and compare the proposed change
 before applying. A plan obtained during contention can become stale.
+Use the actual state and configuration paths without symlinks. After
+locking, the CLI checks both paths against the open directories,
+including their mount identities. If either moved, inspect the
+installation and any interrupted teardown before planning again.
 Keep the installed configuration directory in place throughout review.
 
 At start the agent accepts a `node-ca.pem` whose hash differs from the one

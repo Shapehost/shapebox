@@ -958,3 +958,24 @@ Only operations using the same directory inode participate. The lock
 does not exclude a direct service manager command, a different CA
 directory or an independent writer. Continue to require exclusive
 operator control and a fresh installed review.
+
+## Configuration ownership during teardown
+
+A writing [teardown](../../internal/nodeteardown/apply_linux.go)
+takes DATA, the unit directory and the live configuration directory in
+that order. It retains the descriptors through receipt publication,
+including when the configuration directory changes name. An installation
+that never created configuration can lack the directory. Resume can
+also recognize the planned directory at its archive destination by
+identity. Read-only checks and completed receipt verification need no
+new writer locks.
+
+[Forwarding recovery](../../internal/serviceinstall/forwarding_teardown_lock_linux.go)
+borrows the original exclusive lock. It checks the named directory and
+mount, the descriptor's exclusive lock and the original directory stamp
+before rollback writes. Standalone recovery still takes its own lock.
+After taking the configuration lock, the trust staging command compares
+the state and configuration paths with its original descriptors. This
+prevents a paused command from writing through a directory that teardown
+already moved. Independent writers and namespace changes still require
+external control. The inventory authorization requirement is unchanged.

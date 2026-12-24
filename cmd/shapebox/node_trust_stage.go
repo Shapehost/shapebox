@@ -66,7 +66,7 @@ func nodeTrustStage(args []string, out io.Writer) error {
 	var plan nodeclient.TrustStagePlan
 	var err error
 	if *apply {
-		plan, err = nodeclient.TrustStageApply(req, *toSHA)
+		plan, err = nodeclient.TrustStageApplyNamed(req, *toSHA)
 	} else {
 		plan, err = nodeclient.TrustStagePlanFor(req)
 	}

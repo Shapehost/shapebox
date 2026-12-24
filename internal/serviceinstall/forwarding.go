@@ -148,6 +148,12 @@ func networkTransaction(ctx context.Context, path string, recover bool) error {
 		return e
 	}
 	defer lock.Close()
+	return networkTransactionLocked(ctx, path, recover, nil)
+}
+
+// Standalone callers own the lock for this entire call. Teardown borrows
+// one from its caller and rechecks it before each rollback write.
+func networkTransactionLocked(ctx context.Context, path string, recover bool, intact func() bool) error {
 	c, configSHA, e := loadNetworkConfig(path)
 	if e != nil {
 		return e
@@ -171,12 +177,19 @@ func networkTransaction(ctx context.Context, path string, recover bool) error {
 			}
 		}
 	}
-	return forwardingJournalTransaction(ctx, c, configSHA, io, current, recover)
+	if intact != nil && !intact() {
+		return ErrRecoveryRequired
+	}
+	return forwardingJournalTransactionLocked(ctx, c, configSHA, io, current, recover, intact)
 }
 
 // The caller holds the installation lock and has checked service inactivity
 // for rollback. Only the observed boot can supply the transaction journal.
 func forwardingJournalTransaction(ctx context.Context, c networkConfig, configSHA string, io forwardingIO, current ForwardingSnapshot, recover bool) error {
+	return forwardingJournalTransactionLocked(ctx, c, configSHA, io, current, recover, nil)
+}
+
+func forwardingJournalTransactionLocked(ctx context.Context, c networkConfig, configSHA string, io forwardingIO, current ForwardingSnapshot, recover bool, intact func() bool) error {
 	var e error
 	root := filepath.Join(c.DataDir, "service-network")
 	if _, e = os.Lstat(root); os.IsNotExist(e) {
@@ -301,11 +314,17 @@ func forwardingJournalTransaction(ctx context.Context, c networkConfig, configSH
 		Version      int    `json:"version"`
 		ConfigSHA256 string `json:"config_sha256"`
 	}{1, configSHA})
+	if intact != nil && !intact() {
+		return ErrRecoveryRequired
+	}
 	if e = exclusive(filepath.Join(dir, "rollback.json"), b, 0600); e != nil {
 		return e
 	}
-	if e = restoreForwarding(ctx, drainCheckedIO{io, ctx}, intent.Before); e != nil {
+	if e = restoreForwarding(ctx, drainCheckedIO{io, ctx, intact}, intent.Before); e != nil {
 		return e
+	}
+	if intact != nil && !intact() {
+		return ErrRecoveryRequired
 	}
 	return exclusive(filepath.Join(dir, "rolled-back.json"), []byte("{\"version\":1}\n"), 0600)
 }
@@ -626,12 +645,16 @@ func validateLROFeatures(names, features []byte, count uint32) error {
 
 type drainCheckedIO struct {
 	forwardingIO
-	ctx context.Context
+	ctx    context.Context
+	intact func() bool
 }
 
 func (d drainCheckedIO) Write(key string, value int) error {
 	if e := forwardingRuntimeDrained(d.ctx); e != nil {
 		return e
+	}
+	if d.intact != nil && !d.intact() {
+		return ErrRecoveryRequired
 	}
 	return d.forwardingIO.Write(key, value)
 }
