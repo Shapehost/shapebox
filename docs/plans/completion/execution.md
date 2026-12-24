@@ -7288,3 +7288,23 @@ disabled. The partial copy test covers cancellation after the first
 MiB of the kernel, initrd, VMM and jailer. Execution of those Linux
 tests is pending. Installed L04 cancellation and cleanup, L02 restore
 admission and the L02 and L09 queue drills remain open.
+
+## Identity installation and generation accounting on 24 December
+
+At `9cde24c21` the node client waits for file and directory sync before
+publishing a replacement identity. An interrupted rotation keeps the
+validated reply for local retry in the running process. Recovery requires
+an exact redemption replay. The [Linux fixture](../../../internal/nodeclient/identity_install_linux_test.go)
+covers each barrier on retry and reopen, including checks for premature
+acknowledgement and changes to qualification state. Linux AMD64 compilation
+and vet passed for the client and agent. The updated CI runner rejected
+each of 52 simulated node client skips and 11 host runtime skips.
+Linux execution and installed interruption evidence remain pending for CKP-17.
+
+At `b9094435e` the running helper digest counts partial reads and reboot
+preparation uses the measured callback. At `5e88f94e6` the publication
+fixture checks credential replacement and reopening the same destination.
+Five host runtime, fifteen local helper and three publication configuration
+tests passed with race detection. Linux AMD64 compilation and vet passed.
+SNP-16 still needs workload measurements. SNP-18 still needs installed
+rotation and provider evidence.
