@@ -6465,3 +6465,17 @@ each of eleven synthetic omissions independently. Linux AMD64 compilation
 and integration vet passed. Hosted execution of the new assertions remains
 pending. Installed revalidation under the original DATA lock before apply
 and independent custody of retained history remain open.
+
+## Customer ticket and handshake withdrawal on 24 December
+
+Ten customer preview and shared management tests passed without skips
+under the race detector with PostgreSQL 16.16. The [Chromium fixture](../../../internal/httpapi/testdata/customer_preview.mjs)
+compared the posted token with the ticket held by the panel before the
+click in Chromium 151.0.7922.34. The [TLS test](../../../internal/previeworigin/customer_tls_test.go)
+withdrew one binding after selection without changing the TLS revision.
+Certificate retrieval and connection verification both failed for that
+selection while a second project continued to work.
+
+The browser used loopback, test certificate pins and a simulated guest.
+Public DNS, trusted TLS, installed operator and gateway behavior and
+withdrawal during real guest traffic still need independent evidence.

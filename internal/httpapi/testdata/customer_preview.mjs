@@ -53,7 +53,8 @@ try {
     return ui;
   },{project,machine});
   assert.equal(await page.locator('#preview-open-form').getAttribute('action'),bootstrap);
-  assert.ok(await panel.evaluate(ui=>!!ui.ticket && ui.ticket===el('preview-ticket').value));
+  const ticket=await panel.evaluate(ui=>ui.ticket===el('preview-ticket').value ? ui.ticket : null);
+  assert.ok(ticket);
 
   stage='submit';
   const [popup,post]=await Promise.all([
@@ -69,7 +70,7 @@ try {
   stage='form';
   const fields=new URLSearchParams(post.postData());
   assert.deepEqual([...fields.keys()],['token']);
-  assert.ok(fields.get('token'));
+  assert.ok(fields.get('token')===ticket);
   stage='response';
   assert.equal((await post.response())?.status(),200);
 
