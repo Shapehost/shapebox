@@ -2,6 +2,10 @@
 # Run in the package's existing Linux job with its normal temporary directory.
 set -euo pipefail
 case "${1:-}" in
+  guestfilestream)
+    pattern='^TestRecoveryProcessInterruptedPut$'
+    required=(TestRecoveryProcessInterruptedPut{,/before_publish,/before_receipt,/receipt_renamed})
+    ;;
   nodeclient)
     pattern='^Test((Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress

@@ -159,6 +159,8 @@ jobs:
           go test -count=1 -timeout 45m \
             -skip '^TestInventoryRefuses$/^nested_mount$' \
             "${pkgs[@]}"
+      - name: Verify abrupt exit during guest file publication
+        run: bash scripts/ci/interruption-tests.sh guestfilestream
       - name: Require Linux service lock fixture passes
         run: bash scripts/ci/service-lock-tests.sh
 
