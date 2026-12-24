@@ -16,7 +16,7 @@ var nodeCursorPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 func ValidNodeCursor(after string) bool { return after == "" || nodeCursorPattern.MatchString(after) }
 
 // ListPage returns up to limit nodes whose IDs sort strictly after the cursor, in
-// ID order, and the cursor for the next page ("" when this page is the last).
+// bytewise ID order, and the cursor for the next page ("" when this page is the last).
 // Pages are independent reads: a node enrolled or revoked between pages appears
 // according to its ID and the state at the time its page was read.
 func (s *Store) ListPage(ctx context.Context, actor, after string, limit int) ([]Node, string, error) {
@@ -44,7 +44,8 @@ func (s *Store) listNodes(ctx context.Context, actor, after string, limit int) (
 	if err = admin(ctx, tx, actor); err != nil {
 		return nil, false, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,linux_smoke_current,artifact_policy_approved,readiness_scope FROM node_inventory WHERE id>$1 ORDER BY id LIMIT $2", after, limit+1)
+	rows, err := tx.QueryContext(ctx, `SELECT id,pool,state,last_sequence,capabilities,last_heartbeat_at,cert_not_after,linux_smoke_current,artifact_policy_approved,readiness_scope
+ FROM node_inventory WHERE id COLLATE "C" > $1 ORDER BY id COLLATE "C" LIMIT $2`, after, limit+1)
 	if err != nil {
 		return nil, false, err
 	}

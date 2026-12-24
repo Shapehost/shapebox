@@ -96,6 +96,77 @@ func TestNodeInventoryFollowsCursorAcrossPages(t *testing.T) {
 	}
 }
 
+func TestNodeInventoryRejectsInvalidContinuation(t *testing.T) {
+	const first = `{"nodes":[{"id":"a1"}],"next_after":"a1"}`
+	for name, next := range map[string]string{
+		"skipped IDs":        `{"nodes":[{"id":"a2"}],"next_after":"a4"}`,
+		"early cursor":       `{"nodes":[{"id":"a2"},{"id":"a3"}],"next_after":"a2"}`,
+		"empty continuation": `{"nodes":[],"next_after":"a2"}`,
+		"null cursor":        `{"nodes":[{"id":"a2"}],"next_after":null}`,
+		"duplicate cursor":   `{"nodes":[{"id":"a2"}],"next_after":"a2","NEXT_AFTER":""}`,
+		"duplicate rows":     `{"nodes":[{"id":"a2"},{"id":"a2"}]}`,
+		"prior row":          `{"nodes":[{"id":"a1"}]}`,
+		"unordered rows":     `{"nodes":[{"id":"a3"},{"id":"a2"}]}`,
+		"missing ID":         `{"nodes":[{}]}`,
+		"invalid ID":         `{"nodes":[{"id":"a/2"}]}`,
+		"duplicate ID field": `{"nodes":[{"id":"a1","ID":"a2"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/login" {
+					loginResponse(w)
+					return
+				}
+				switch r.URL.Query().Get("after") {
+				case "":
+					fmt.Fprint(w, first)
+				case "a1":
+					fmt.Fprint(w, next)
+				default:
+					t.Error("followed invalid continuation")
+					fmt.Fprint(w, `{"nodes":[]}`)
+				}
+			}))
+			defer server.Close()
+			c := openTest(t, server.URL, privateDir(t))
+			defer c.Close()
+			if err := c.Login(t.Context(), "admin@example.test", "password"); err != nil {
+				t.Fatal(err)
+			}
+			if raw, err := c.NodesPage(t.Context(), "a1", 2); err == nil || raw != nil {
+				t.Fatal("returned an invalid page")
+			}
+			if raw, err := c.OperatorInventory(t.Context(), "nodes"); err == nil || raw != nil {
+				t.Fatal("returned a partial or invalid inventory")
+			}
+		})
+	}
+}
+
+func TestNodeInventoryPreservesCapabilityKeys(t *testing.T) {
+	const row = `{"id":"node_1-a","capabilities":{"CPU":1,"cpu":2}}`
+	const final = `{"nodes":[` + row + `],"next_after":""}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		fmt.Fprint(w, final)
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	if err := c.Login(t.Context(), "admin@example.test", "password"); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := c.NodesPage(t.Context(), "", 1); err != nil || string(raw) != final {
+		t.Fatal("changed node page", err)
+	}
+	if raw, err := c.OperatorInventory(t.Context(), "nodes"); err != nil || string(raw) != `{"nodes":[`+row+`]}` {
+		t.Fatal("changed aggregate", err)
+	}
+}
+
 func TestRevokeNodeAndCancelEnrollmentUseAdministratorAPI(t *testing.T) {
 	type call struct{ method, path, body string }
 	var calls []call
