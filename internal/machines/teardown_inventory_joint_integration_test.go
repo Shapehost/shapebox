@@ -1034,6 +1034,22 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			if err != nil || pin == [32]byte{} {
 				t.Fatal("missing ordinary plan pin", err)
 			}
+			record, err := p.Revalidation.EncodeAssignmentRecord(retained)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recordPin := sha256.Sum256(record)
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "issuer.record")
+			if err := os.WriteFile(path, record, 0600); err != nil {
+				t.Fatal(err)
+			}
 			// R refreshes, W asks for the witness, P binds a refresh
 			// to the retained plan, and C checks the completed comparison.
 			const comparisons = "RWRWRWC" + "PWPWPWC"
@@ -1048,11 +1064,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 						t.Fatal("wrong ordinary commitment", i)
 					}
 					if i == len("RWRWRWC")-1 {
-						record, err := p.Revalidation.EncodeAssignmentRecord(retained)
-						if err != nil {
-							t.Fatal(err)
-						}
-						send(sha256.Sum256(record))
+						send(recordPin)
 					}
 					if i == len(comparisons)-1 {
 						t.Logf("ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=%t", starts[0].Restart)
@@ -1065,11 +1077,10 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 						t.Fatal("unexpected ordinary plan challenge", i)
 					}
 					seen[request.Nonce] = true
-					reads := 0
-					custody := func(context.Context) ([32]byte, error) { reads++; return pin, nil }
-					observation, sig, err := p.revalidatePlan(ctx, request.Nonce, request.Plan, custody)
-					if err != nil || reads != 4 || observation != p.Revalidation || len(sig) != ed25519.SignatureSize {
-						t.Fatal("plan refresh failed", i, reads, err)
+					observation, sig, err := p.revalidateHeldPlan(ctx, request.Nonce, request.Plan, path, recordPin)
+					msg, messageErr := p.Revalidation.PlanMessage(retained, request.Nonce)
+					if err != nil || messageErr != nil || observation != p.Revalidation || !ed25519.Verify(refreshKey, msg, sig) {
+						t.Fatal("held plan refresh failed", i, err, messageErr)
 					}
 					send(jointtest.RefreshResponse{Observation: observation, Signature: sig})
 					continue

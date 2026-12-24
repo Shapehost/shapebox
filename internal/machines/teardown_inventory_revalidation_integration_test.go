@@ -9,6 +9,9 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -122,6 +125,107 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 			if err != nil || ed25519.Verify(public, plain, sig) {
 				t.Fatal("plan signature crossed domains", err)
 			}
+			t.Run("held_record", func(t *testing.T) {
+				switch runtime.GOOS {
+				case "windows", "plan9", "js", "wasip1":
+					t.Skip("protected assignment record requires Unix")
+				}
+				raw, err := response.expected.EncodeAssignmentRecord(plan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				recordPin := sha256.Sum256(raw)
+				stale := plan
+				stale.Graph[0] ^= 1
+				old, err := response.expected.EncodeAssignmentRecord(stale)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, err := response.expected.DecodeAssignmentRecord(old, sha256.Sum256(old)); err != nil || got != stale {
+					t.Fatal("invalid stale record control", err)
+				}
+				for _, tc := range []struct {
+					name                        string
+					replaceAt, witnesses, signs int
+				}{
+					{"stale_record", 0, 0, 0},
+					{"different_request", 0, 0, 0},
+					{"replace_at_witness_4", 4, 4, 0},
+					{"replace_at_witness_8", 8, 8, 1},
+					{"stable", 0, 8, 1},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						dir, err := filepath.EvalSymlinks(t.TempDir())
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err := os.Chmod(dir, 0700); err != nil {
+							t.Fatal(err)
+						}
+						path := filepath.Join(dir, "record")
+						next := filepath.Join(dir, "replacement")
+						request, data := plan, raw
+						switch tc.name {
+						case "stale_record":
+							// Restore both the old record and matching request.
+							// Only the independently retained whole-file pin differs.
+							request, data = stale, old
+						case "different_request":
+							request = stale
+						}
+						if err := os.WriteFile(path, data, 0600); err != nil {
+							t.Fatal(err)
+						}
+						if tc.replaceAt != 0 {
+							if err := os.WriteFile(next, raw, 0600); err != nil {
+								t.Fatal(err)
+							}
+						}
+						original, err := os.Stat(path)
+						if err != nil {
+							t.Fatal(err)
+						}
+						probe := authority
+						calls := 0
+						probe.Fetch = func(step context.Context, node string, challenge [32]byte) (teardownAssignmentAnchor, []byte, error) {
+							head, sig, err := authority.Fetch(step, node, challenge)
+							if err != nil {
+								t.Fatal("witness failed", err)
+							}
+							calls++
+							// Replace after the final custody read on this side
+							// of signing, before returning a genuine witness reply.
+							if calls == tc.replaceAt {
+								if err := os.Rename(next, path); err != nil {
+									t.Fatal(err)
+								}
+							}
+							return head, sig, nil
+						}
+						nonce[0]++
+						before := signs
+						got, sig, err := response.answerHeldPlan(ctx, s, reader, probe, source, pk, sign, nonce, request, path, recordPin)
+						if calls != tc.witnesses || signs-before != tc.signs || ctx.Err() != nil {
+							t.Fatal("unexpected witness or signer count", calls, signs-before, err)
+						}
+						info, statErr := os.Stat(path)
+						body, readErr := os.ReadFile(path)
+						if statErr != nil || readErr != nil || !bytes.Equal(body, data) || os.SameFile(original, info) != (tc.replaceAt == 0) {
+							t.Fatal("unexpected retained file contents or identity", statErr, readErr)
+						}
+						if tc.name != "stable" {
+							if err == nil || got != (teardownproof.Revalidation{}) || sig != nil {
+								t.Fatal("returned a response for changed custody")
+							}
+							return
+						}
+						message, encodeErr := response.expected.PlanMessage(plan, nonce)
+						if err != nil || encodeErr != nil || got != response.expected || !ed25519.Verify(public, message, sig) {
+							t.Fatal("valid retained plan refused", err, encodeErr)
+						}
+					})
+				}
+			})
 			reject := func(name string, candidate teardownproof.AssignmentPlan, read assignmentPlanCustody, signed int) {
 				t.Helper()
 				nonce[0]++

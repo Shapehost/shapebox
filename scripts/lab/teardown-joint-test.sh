@@ -125,6 +125,9 @@ for scenario in separate_installation_approvals enrollment-only_rollback prior_p
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownExportTwoAdministrators/$scenario [(]" "$tmp/result"
 done
 grep -Eq '^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_plan [(]' "$tmp/result"
+for scenario in stale_record different_request replace_at_witness_4 replace_at_witness_8 stable; do
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_plan/held_record/$scenario [(]" "$tmp/result"
+done
 for history in Mixed Ordinary; do
   grep -Eq "^--- PASS: TestTeardown${history}InventoryNodeReview [(]" "$tmp/result"
   for scenario in bound last_custody_changed last_reply_plain; do

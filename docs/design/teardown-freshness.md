@@ -1018,3 +1018,21 @@ with an identical copy must stop review. The joint test uses an independent
 calculation by its database parent from the earlier fixture baseline.
 This tests the record protocol only. A durable independent custodian
 and installed demonstration are still required.
+
+## Issuer custody for ordinary and mixed plan challenges
+
+The [issuer](../../internal/machines/teardown_inventory_assignment_file.go)
+opens its own 391-byte record with an independently supplied digest.
+It checks the private directory and file throughout each challenge.
+Each custody lookup derives the commitment from the decoded record
+and requires the full requested plan to match. A witness can block
+after the last lookup before or after signing. The issuer rereads
+the held record before calling the signer and before returning the
+signature. A byte-identical replacement must fail both checks.
+
+The joint fixture keeps the issuer copy separate from the node copy.
+The issuer still needs the original signed export, two approvals,
+trusted witness and successor. A digest and record alone cannot
+reconstruct that state after restart. Descriptor checks do not exclude
+concurrent writers. Independent durable custody, installed verification
+and fresh confirmation under the original DATA lock remain required.
