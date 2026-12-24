@@ -71,6 +71,36 @@ func TestReviewQualifiedIdentity(t *testing.T) {
 		t.Fatal("qualified state passed initial-only review")
 	}
 
+	for _, tc := range []struct {
+		name                string
+		completed, accepted time.Time
+	}{
+		{"exact clock allowance", accepted.Add(5 * time.Second), accepted},
+		{"exact smoke duration", r.StartedAt.Add(2 * time.Minute), r.StartedAt.Add(2 * time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, progress, receipt, acceptance := original, *original.Qualification, r, a
+			s.Qualification = &progress
+			progress.Receipt, progress.Accepted = &receipt, &acceptance
+			receipt.CompletedAt = tc.completed
+			acceptance.AcceptedAt = tc.accepted
+			acceptance.ReceiptSHA256 = receiptDigest(receipt)
+			expected := want
+			expected.AcceptedMicros = tc.accepted.UnixMicro()
+			expected.ReceiptSHA256 = acceptance.ReceiptSHA256
+			data, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(data)
+			before := sha256.Sum256(data)
+			pin, ok := ReviewQualifiedIdentity(data, ca, node, origin, serverHash, provenance)
+			if !ok || pin != expected || sha256.Sum256(data) != before {
+				t.Fatal("expected exact pins and unchanged input at inclusive time limit")
+			}
+		})
+	}
+
 	for _, name := range []string{
 		"duplicate", "unknown", "trailing", "oversize", "pending rotation", "wrong key", "wrong CSR", "absent certificate", "other node", "other server", "other server CA", "other node CA",
 		"negative sequence", "zero sequence", "missing progress", "missing challenge", "not started", "missing receipt", "missing acceptance", "fenced", "retiring", "retired",

@@ -68,9 +68,12 @@ try {
   stage='manual refresh';
   await page.locator('#refresh-machines').click();
   stage='first notification';
+  // The old notification and snapshot can still show revision zero.
+  // Wait for the replacement stream itself to receive its first frame.
   await page.waitForFunction(id=>operationNotification?.id===id &&
     operationNotification.revision===0 && operationSnapshot?.revision===0 &&
-    operationEvents?.refreshing===false,operation);
+    operationEvents?.operation===id && operationEvents.revision===0 &&
+    operationEvents.count===1 && operationEvents.refreshing===false,operation);
   const status=page.locator('#machine-operation');
   assert.match(await status.innerText(),/: pending/);
   assert.equal(await page.evaluate(()=>eventNotice),'');

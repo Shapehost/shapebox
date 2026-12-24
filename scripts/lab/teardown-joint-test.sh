@@ -32,14 +32,21 @@ cleanup() {
   return "$failed"
 }
 trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
-# Check identity pins and paired revalidation before starting any child or database.
-go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|PairedInventoryRevalidation)$' ./internal/nodeteardown |
+# Check identity pins and qualified responses before starting any child or database.
+go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
   tee "$tmp/identity"
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
+grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryRevalidation (' "$tmp/identity"
-grep -Eq '^[[:space:]]+--- PASS: TestPairedInventoryRevalidation/final_authority_outage [(]' "$tmp/identity"
+for name in valid changed_admin changed_approval changed_audit_tip demotion final_authority_outage final_signed_error; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryRevalidation/$name [(]" "$tmp/identity"
+done
 for name in private_key CSR leaf_node CA server_URL server_CA duplicate_node sequence node_CA_hash trailing_certificate trailing_key; do
   grep -Eq "^[[:space:]]+--- PASS: TestJointClientIdentityPin/$name [(]" "$tmp/identity"
+done
+grep -q '^--- PASS: TestJointWorkerFrames (' "$tmp/identity"
+for name in short exact extra malformed excess_space hidden_frame; do
+  grep -Eq "^[[:space:]]+--- PASS: TestJointWorkerFrames/$name [(]" "$tmp/identity"
 done
 mkdir "$tmp/docker"
 arch=$(engine image inspect "$image" --format '{{.Architecture}}')
@@ -85,7 +92,7 @@ pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k '$tmp'" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
-go test -tags integration -race -count=1 -v -run '^TestTeardownJoint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^TestTeardown(QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff))$' ./internal/machines |
   tee "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointOrdinaryInventory (' "$tmp/result"
 for scenario in single restart; do
@@ -103,6 +110,10 @@ grep -q 'another installation refused before authority$' "$tmp/result"
 grep -q 'reopened challenge and execution key substitutions refused before authority$' "$tmp/result"
 grep -q 'wrong receipt and changed decision bytes refused before authority$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"
+grep -q '^--- PASS: TestTeardownQualifiedClient (' "$tmp/result"
+grep -q 'resumed client bound the original qualification provenance$' "$tmp/result"
+grep -q 'heartbeat change withheld the signed response until a fresh sequence review$' "$tmp/result"
+grep -q 'enrolled client reopened with the matching receipt and no redelivery$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointWarmInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointFourOwnerInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointEnrolledOrdinaryHandoff (' "$tmp/result"

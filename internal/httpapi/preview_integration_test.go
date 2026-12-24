@@ -696,6 +696,7 @@ func TestCustomerPreviewShutdownDuringUpload(t *testing.T) {
 	for _, tc := range []struct{ name, path, body string }{
 		{"create", "", `{"key":"late","port":8080}`},
 		{"revoke", "/" + strings.Repeat("a", 32) + "/revoke", "{}"},
+		{"bootstrap-tickets", "/" + strings.Repeat("a", 32) + "/bootstrap-tickets", "{}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lifetime, stop := context.WithCancel(ctx)
