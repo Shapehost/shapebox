@@ -6209,3 +6209,17 @@ now exercises a bound customer session. It supplies the operator, DNS
 evidence, test CA and guest connection. The HTTP tests exercised shared
 routes. L17 still requires customer HTTP integration and an approved
 deployment for browser, renewal and gateway revocation checks.
+
+## Customer management revalidation on 24 December
+
+The [read and revocation test](../../../internal/machines/preview_customer_issue_race_integration_test.go)
+used one database connection. A different binding could not revoke the
+route. The original owner then revoked it during operator approval.
+Despite a valid signature, the read returned a conflict and no route.
+
+Sixteen focused race tests passed without skips, including customer and
+shared HTTP management, gateway checks and both transfer inventories.
+Integration vet passed for machines, HTTP and the preview gateway.
+PostgreSQL 16.16 stopped cleanly. The fixture supplied the customer
+binding and simulated the relay. Installed customer configuration and
+browser qualification remain open.
