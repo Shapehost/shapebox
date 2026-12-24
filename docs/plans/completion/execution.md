@@ -5836,6 +5836,28 @@ A second process resumed the saved challenge without another ticket.
 The locked comparison used actual client bytes from private fixture
 storage. Installed custody, fresh helper authorization and apply remain open.
 
+## Qualified issuer restart on 17 December
+
+S04 at `46a01c60e` passed [the restarted issuer comparison](../../design/teardown-freshness.md#qualified-issuer-restart-on-17-december-2026).
+The issuer recomputed the enrollment digest in the snapshot that checks
+both administrators. Missing original custody stopped the comparison
+even with a qualified envelope. Independent installed custody and apply
+remain open.
+
+## Retained issuer selector on 17 December
+
+S04 at `9899435b8` passed [selector and restart checks](../../design/teardown-freshness.md#retained-issuer-selector-on-17-december-2026).
+The issuer refused incomplete inputs before requesting custody and
+withheld the response after file replacement. Independent recovery
+after supervisor loss and installed apply remain open.
+
+## Custodian digest on 17 December
+
+S04 at `2c218f9e1` verified [issuer restart after the publisher exited](../../design/teardown-freshness.md#custodian-digest-after-publisher-exit-on-17-december-2026).
+An independently republished file passed its local check and failed
+against the original custodian digest. The harness and custodian
+remained live. Installed recovery and apply remain open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
@@ -5931,6 +5953,19 @@ cases. Its race-enabled PostgreSQL 16.16 parent finished in 48.382 seconds
 and the database stopped. This earlier revision cannot verify the new
 qualification comparison or installed apply under continuous DATA lock.
 
+## Enrollment digest during renewal on 24 December
+
+At `6681bf586`, sixteen tests passed without skips on PostgreSQL 16.16
+with race detection and shuffle seed `1798124426136798000`. The
+[qualification comparison](../../../internal/machines/teardown_qualified_client_integration_test.go)
+accepted the original enrollment digest while renewal was pending.
+After acceptance it rejected the old observation and the new observation
+with the old digest. It accepted the new observation with a reconciled
+digest until revocation. The run included the selector file, matching,
+custody and paired issuer restart tests. It did not exercise the separate
+publisher process in the Linux joint test. Installed custody and the
+fresh control-plane check under the original DATA lock remain open.
+
 ## Qualified identity and joint evidence on 24 December
 
 Twelve focused tests passed under the race detector with PostgreSQL
@@ -5946,3 +5981,18 @@ Both workflow files passed actionlint. Linux AMD64 compilation and
 integration vet passed. The new restart and heartbeat checks still need
 hosted execution. Historical qualification cannot establish current
 readiness or authorize installed teardown.
+
+## Publisher and installation separation on 24 December
+
+Nine focused tests passed without skips under the race detector with
+PostgreSQL 16.16. The [publisher test](../../../internal/machines/teardown_inventory_selector_publish_integration_test.go)
+ran separate child processes. Noncanonical input left an empty directory.
+A different valid selector could not replace the first publication.
+The original file retained its identity, mode and exact contents.
+
+With the export and history held constant, the [two-admin test](../../../internal/machines/teardown_inventory_approval_integration_test.go)
+refused complete and mixed approval transfers between installations in
+both directions. The SQL qualification comparison refused overlapping
+anchors and an older selection after a newer acceptance. These fixture
+results leave independent selector custody and installed revalidation
+under the original DATA lock open.

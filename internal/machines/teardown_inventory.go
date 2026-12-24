@@ -79,7 +79,7 @@ func (s *Store) teardownEvidenceAt(ctx context.Context, scope teardownReviewScop
 			if err := lockTeardownTables(ctx, tx, expectedSchema, []string{"enrollment_tickets", "node_certificates"}); err != nil {
 				return nil, err
 			}
-			if err := checkTeardownQualifiedClient(ctx, tx, q.pin, q.client); err != nil {
+			if err := checkTeardownQualifiedClient(ctx, tx, q.pin, q.client, p.Scope.Installation.Enrollment); err != nil {
 				return nil, err
 			}
 		}
