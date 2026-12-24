@@ -6496,3 +6496,23 @@ Sixteen admission tests and both transfer inventories passed with
 shuffling and race detection. Integration vet passed for machines and
 migrations. The fixture used store calls and simulated discovery.
 Installed browser and gateway recovery remain open.
+
+## Preview wake deadlines and restore coverage on 25 December
+
+A PostgreSQL 16.16 audit lock held a wake past proof expiry while the
+session stayed valid. The prior code returned an authorization error.
+The [regression test](../../../internal/machines/preview_customer_wake_audit_integration_test.go)
+now observes a conflict in that case and an authorization error at
+equal deadlines. Both cases retain the suspended checkpoint and its
+reservation without a resume operation or audit event. Ten shuffled
+wake and start tests passed under race detection without skips.
+Integration vet passed for machines.
+
+A focused run on two independent PostgreSQL 16.16 clusters passed
+split-role restore, scheduled takeover, scheduled fenced startup and
+both customer route and access restores under race detection. All
+nine required results for those cases passed. Neither cluster retained
+test roles or temporary restore databases. Both servers stopped.
+The runner also rejected each of those nine skips and each missing
+result separately in synthetic output. This run omitted the larger
+disaster recovery suite. Installed recovery remains open.

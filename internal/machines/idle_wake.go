@@ -45,11 +45,8 @@ func (s *Store) wake(ctx context.Context, p auth.Principal, project, machine str
 	}
 	check := func() (time.Time, time.Time, error) {
 		checked, expires, err := idleSessionWindow(ctx, tx, p)
-		if err == nil && preview != nil && deadline.Before(expires) {
-			expires = deadline
-			if !checked.Before(expires) {
-				err = ErrConflict
-			}
+		if err == nil && preview != nil && !checked.Before(deadline) {
+			err = ErrConflict
 		}
 		return checked, expires, err
 	}
@@ -126,13 +123,17 @@ func (s *Store) wake(ctx context.Context, p auth.Principal, project, machine str
 	}
 	// SEC-07: the wake is a resume by the user whose access triggered it,
 	// under the session that authorized the access.
-	// The audit head can block after admission. Check the same session
-	// window at the final audit update so an expired wake rolls back both
-	// the resume operation and its audit event.
+	// The audit head can block after admission. Preserve the reason for
+	// the earliest deadline, giving session expiry precedence on ties.
+	windowErr := ErrUnauthorized
+	if preview != nil && deadline.Before(expires) {
+		expires = deadline
+		windowErr = ErrConflict
+	}
 	event := resumeEvent(p.User.ID, project, machine, r).Authn(audit.AuthnSession, p.SessionID).Reason("wake")
 	err = audit.RecordAndCommit(ctx, tx, event.WithCommitWindow(checked, expires))
 	if errors.Is(err, audit.ErrCommitWindow) {
-		return WakeResult{}, ErrUnauthorized
+		return WakeResult{}, windowErr
 	}
 	return confirmedWake(z, err)
 }

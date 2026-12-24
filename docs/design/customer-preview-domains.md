@@ -687,7 +687,11 @@ The wake transaction takes the idle lock and checks the binding under a
 shared project lock. Only a running machine can reuse a live route for
 the same request. A new request must pass the key and host retention
 checks. An idle resume uses the earlier of session and proof expiry
-for the final audit write. A retry while resuming returns the existing
+for the final audit write. If the [audit write waits](../../internal/machines/preview_customer_wake_audit_integration_test.go)
+past that limit, an earlier proof deadline returns a conflict. An
+earlier or equal session deadline returns an authorization error.
+Both refusals roll back the resume and its audit event.
+A retry while resuming returns the existing
 operation. Wake creates no route and grants no traffic.
 
 [Admission tests](../../internal/machines/preview_customer_wake_integration_test.go)
