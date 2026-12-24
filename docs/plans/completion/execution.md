@@ -6756,3 +6756,18 @@ through the dashboard and reached the loopback guest via the relay.
 A separate HTTP client exercised active interruption. The node and guest
 were simulated. Installed enrollment, public trust, real guest traffic
 and public browser isolation remain open.
+
+## Integrated recovery checks on 24 December
+
+At `42093dfc5`, twelve customer tests passed with the race detector,
+including command startup, publication recovery, three active stream
+interruptions, certificate selection and offline DNS evidence comparison.
+Fourteen more tests covered publication retention, the delete and restore
+race, sweep reassignment, recovery receipts, project isolation, reviewed
+undo and customer origin diagnostics. Neither group skipped tests.
+Both disposable PostgreSQL 16.16 instances stopped.
+
+These results cover local integration of the recovery branches.
+The [Chromium relay run](#active-preview-relay-on-24-december) was on
+the earlier relay branch. Public trust, installed recovery and exclusive
+service ownership still need separate evidence. No milestone gate closed.

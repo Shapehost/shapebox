@@ -1,6 +1,6 @@
 # Shapebox completion plan
 
-**23 December 2026 · Execution continues.** The installed disk test
+**24 December 2026 · Execution continues.** The installed disk test
 passed [100 cycles and cleanup](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification),
 closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
 remain held. No release gate has closed. The next installation on lab02 cannot
@@ -99,7 +99,12 @@ matched two builds and both network inventories. The full inventory
 had 117,053 bytes to spare. Native Linux verification of this candidate
 remains outstanding.
 
-## Local verification through 23 December
+## Local verification through 24 December
+
+The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
+covered customer publication, active relay shutdown, snapshot recovery
+and publication retention. Installed recovery and public preview traffic
+remain open.
 
 The [23 December checks](execution.md#local-verification-on-23-december-2026)
 covered installation-specific review, idle deadlines and customer preview
