@@ -6181,3 +6181,18 @@ evidence alongside selector refusal and demotion. Removing each of the
 four messages separately failed the synthetic log check. The integrated
 Linux run remains pending. The supervisor still holds the selector digest
 and signing key. Independent installed custody and apply remain open.
+
+## Customer admission integration on 24 December
+
+At `a3f76482f` the [admission path](../../design/customer-preview-domains.md#one-assignment-from-wake-to-creation)
+passed 16 shuffled machines tests under the race detector. Both transfer
+inventories passed. The first run failed a storage measurement during
+shutdown. A repeat on PostgreSQL 16.16 passed all 18 tests plus the
+shared HTTP origin and management tests without skips. The database
+stopped cleanly and integration vet passed for machines and migrations.
+
+The [stream fixture](../../design/customer-preview-domains.md#independent-withdrawal-during-a-stream)
+now exercises a bound customer session. It supplies the operator, DNS
+evidence, test CA and guest connection. The HTTP tests exercised shared
+routes. L17 still requires customer HTTP integration and an approved
+deployment for browser, renewal and gateway revocation checks.

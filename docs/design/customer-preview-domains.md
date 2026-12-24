@@ -227,8 +227,8 @@ existing project can receive a new generation.
 
 The site claim, generation and audit event commit together. The final
 audit update checks both the session and assignment deadlines. Superseded names stay in the
-history. No reservation authorizes a guest wake, route, DNS edit or TLS
-change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
+history. A reservation alone cannot authorize a guest wake, route, DNS
+edit or TLS change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
 still uses an isolated schema. The internal implementation below now
 uses the current reservation.
 
