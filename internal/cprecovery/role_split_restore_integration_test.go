@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/operations"
 	"github.com/shapehost/shapebox/migrations"
 )
 
@@ -37,6 +39,69 @@ func recordEvents(t *testing.T, ctx context.Context, db *sql.DB, from, n int) {
 		}
 		if err = (audit.Recorder{}).RecordAndCommit(ctx, tx, audit.Admin("admin", "node.revoke", audit.OutcomeSucceeded).Target("", fmt.Sprintf("node-%d", i)).With("previous_state", "Validating")); err != nil {
 			t.Fatal("append as the runtime role", err)
+		}
+	}
+}
+
+// Keep the command, both transitions and the newest runtime revision across
+// a fenced restore. The older observation has the later wall clock.
+func seedPrunedOperation(t *testing.T, ctx context.Context, runtime *sql.DB) func(*testing.T, *sql.DB) {
+	t.Helper()
+	store := operations.Store{DB: runtime}
+	req := operations.Request{ProjectID: "project", Action: "machine.create", IdempotencyKey: "retained", DesiredState: json.RawMessage(`{"state":"running"}`)}
+	op, fresh, err := store.Admit(ctx, req)
+	if err != nil || !fresh {
+		t.Fatal("source admission", fresh, err)
+	}
+	start := operations.TransitionRequest{ProjectID: op.ProjectID, OperationID: op.ID, Key: "start", Status: "running", ObservedState: json.RawMessage(`{"step":1}`)}
+	first, fresh, err := store.Transition(ctx, start)
+	if err != nil || !fresh {
+		t.Fatal("source start", fresh, err)
+	}
+	finish := operations.TransitionRequest{ProjectID: op.ProjectID, OperationID: op.ID, Key: "finish", ExpectedRevision: first.Revision, Status: "succeeded", ObservedState: json.RawMessage(`{"step":2}`)}
+	if _, fresh, err := store.Transition(ctx, finish); err != nil || !fresh {
+		t.Fatal("source finish", fresh, err)
+	}
+	if _, err := runtime.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,operation_revision,payload,created_at)
+ VALUES ('superseded',$1,'machine.runtime_observed',1,'{"state":"running"}',now()-interval '2 days'),
+ ('latest',$1,'machine.runtime_observed',2,'{"state":"stopped"}',now()-interval '3 days')`, op.ID); err != nil {
+		t.Fatal(err)
+	}
+	history := func(t *testing.T, db *sql.DB, beforePrune bool) string {
+		t.Helper()
+		var rows string
+		if err := db.QueryRowContext(ctx, `SELECT jsonb_agg(e ORDER BY e.id)::text FROM outbox_events e
+ WHERE operation_id=$1 AND (NOT $2 OR id<>'superseded')
+ HAVING count(*)=4 AND bool_or(event_type='operation.requested' AND operation_revision=0)
+ AND count(*) FILTER (WHERE event_type='operation.transitioned')=2
+ AND bool_or(event_type='machine.runtime_observed' AND operation_revision=2)`, op.ID, beforePrune).Scan(&rows); err != nil {
+			t.Fatal("retained events", err)
+		}
+		return rows
+	}
+	want := history(t, runtime, true)
+	for _, count := range []int64{1, 0} {
+		if n, err := store.PruneRuntimeEvents(ctx, time.Hour, 1); err != nil || n != count {
+			t.Fatal("source prune", n, err)
+		}
+	}
+	if history(t, runtime, false) != want {
+		t.Fatal("source prune changed retained events")
+	}
+	return func(t *testing.T, target *sql.DB) {
+		t.Helper()
+		if history(t, target, false) != want {
+			t.Fatal("restore changed retained events")
+		}
+		restored := operations.Store{DB: target}
+		if current, fresh, err := restored.Admit(ctx, req); err != nil || fresh || current.ID != op.ID || current.Status != "succeeded" || current.Revision != 2 {
+			t.Fatal("restored admission replay", fresh, err)
+		}
+		if got, fresh, err := restored.Transition(ctx, start); err != nil || fresh || !reflect.DeepEqual(got, first) {
+			t.Fatal("restored transition replay", fresh, err)
+		}
+		if n, err := restored.PruneRuntimeEvents(ctx, time.Hour, 1); err != nil || n != 0 || history(t, target, false) != want {
+			t.Fatal("restored replay or prune changed retained events", n, err)
 		}
 	}
 }
@@ -112,6 +177,7 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
  to_timestamp(1700000021),to_timestamp(1700000060),to_timestamp(1700000051),repeat('1',32))`); err != nil {
 		t.Fatal("seed historical customer preview route", err)
 	}
+	checkHistory := seedPrunedOperation(t, ctx, runtime)
 	recordEvents(t, ctx, runtime, 1, 3)
 	dir := privateDir(t)
 	src := installation(t, dir, "https://cp.split.test")
@@ -264,6 +330,7 @@ func TestRoleSplitBackupRestoreRoundTrip(t *testing.T) {
 	if err != nil || receipt.CheckConfig(target.cfg) != nil || receipt.CheckDatabase(ctx, tgtRuntimeDB) != nil {
 		t.Fatal("restored installation does not start as its runtime role", err)
 	}
+	t.Run("pruned outbox replay", func(t *testing.T) { checkHistory(t, tgtRuntimeDB) })
 	v, err := audit.VerifyDatabase(ctx, tgtRuntimeDB, 1, true)
 	if err != nil || v.Result != audit.ResultPassUnanchoredTail || v.LastSeq != 3 {
 		t.Fatalf("restored chain: %+v %v", v, err)

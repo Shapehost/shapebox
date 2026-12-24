@@ -66,7 +66,7 @@ run_cases() {
   done
 }
 run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
-  RoleSplitBackupRestoreRoundTrip{,/runtime_role_cannot_restore,/restore_check_as_a_CREATEDB_non-superuser}
+  RoleSplitBackupRestoreRoundTrip{,/pruned_outbox_replay,/runtime_role_cannot_restore,/restore_check_as_a_CREATEDB_non-superuser}
 # Build the control plane only for the loopback startup drill. Both
 # schedules remove the source before restoring to the second cluster.
 SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeoverAcrossClusters|ScheduledFencedStartup' \
