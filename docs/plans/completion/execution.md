@@ -5879,11 +5879,16 @@ and rejected the old publication after an identical reload. Message and
 signing tests passed three shuffled race runs. The preview origin race
 suite and both machines vet configurations passed.
 
+On 24 December all ten selected preview tests passed with race detection
+and PostgreSQL 16.16. A zero nonce or receipt prevented signing. A
+63-byte signature yielded no approval. At the retained generation floor
+the gateway refused the request without contacting the operator.
+
 The two schemas modeled divergence. The signer and its independent
 generation record were fixtures. L17 still requires deployed custody,
 replica coordination and installed browser and gateway qualification.
 
-### Installation history review on 17 December 2026
+## Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
 The focused PostgreSQL 16.16 race suite passed 42 executions. Five Linux
