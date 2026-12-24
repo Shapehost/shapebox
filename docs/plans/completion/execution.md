@@ -6141,11 +6141,36 @@ now rejects untrusted freeze request and event files even with the expected
 contents. Five new cases cover helper ownership, node group, writable
 slice controls and an extra link to the helper event file.
 
+At `2b4b9730b`, the [command output test](../../../internal/serviceinstall/account_test.go)
+accepted exactly 16 KiB and rejected both an additional byte and a
+single oversized copy. Before the fix, the copy accepted the extra byte
+because the embedded buffer offered its own read method. The service
+command and stopped helper probe now share the bounded writer.
+
 The macOS serviceinstall suite, Linux AMD64 test build and both Linux
 vet configurations passed. The runner rejected each synthetic skip
 among four rollback parents and twenty named subtests. The new cases
 still need hosted root execution. Installed cgroup behavior and
 exclusive service ownership remain open.
+
+## Separate restore servers on 24 December
+
+At `528896faa`, five race-enabled tests passed using the
+[restore runner](../../../scripts/ci/restore-tests.sh) with its larger
+disaster recovery case excluded. The two PostgreSQL 16.16 clusters had
+distinct system identifiers. The tests checked audit ages, actor
+removal, seeded and restored customer approval, and upgrade history
+before and after a report. No restore target database remained and
+both servers stopped.
+
+Three negative controls supplied a missing pass, a skipped subtest
+and an extra target database. Each failed and stopped both servers.
+After resolving client tools beside the selected `initdb`, the five
+tests passed again. The runner accepted a complete synthetic log and
+rejected each of 45 individual omissions. Ten of those passes belong
+to the larger disaster recovery test and its subcases.
+Actionlint passed with ShellCheck disabled. The full hosted run,
+including interrupted restore, fencing and takeover, remains pending.
 
 ## Customer approval after a fenced restore on 24 December
 
@@ -6180,6 +6205,33 @@ fit and a trailing frame hidden beyond the limit. The isolated runner's
 portable checks passed and require each case. The Linux AMD64 reviewer
 test binary compiled and integration vet passed.
 
+## Worker completion checks on 24 December
+
+At `90b2a4a3a`, the [worker reader](../../../internal/nodeteardown/joint_worker_frames_test.go)
+required the exact JSON encoding of the completion body. An absent
+field, a duplicate field, a short certificate array and a completion
+from the other phase all failed. The parent discards child diagnostics
+and reports the exchange and exit status on failure.
+
+Four portable tests passed with race detection, including all fourteen
+completion cases and six frame boundaries. The Linux AMD64 reviewer
+compiled and passed integration vet. The isolated service worker still
+needs hosted execution. This fixture grants no teardown authority.
+
+## Service recheck after helper verification on 24 December
+
+The [forward reviewer](../../../internal/serviceinstall/upgrade_process_linux.go)
+compares all managed units again after checking the helper executable.
+The runner now checks 168 distinct passes. Synthetic logs with any
+one of the five new cases skipped failed. The cases cover a stable
+observation, a pending node job and changed transition times for the
+node, helper and forwarding service.
+
+The serviceinstall suite passed on macOS. Linux AMD64 compilation
+and both vet configurations passed. Actionlint ran without ShellCheck.
+Execution of the new Linux cases and the isolated rollback entry check
+is pending. The second sample cannot establish exclusive control.
+
 ## Rollback and freezer evidence on 24 December
 
 The merged [service runner](../../../scripts/ci/service-lock-tests.sh)
@@ -6199,6 +6251,12 @@ replayed before backup. Restored copies on either side of withdrawal
 rejected the copied session and refused fresh-session replay without
 a signer call. The complete route row stayed unchanged. No target
 database remained and both clusters stopped.
+
+The separate-cluster runner now requires an explicit pass for
+`TestCustomerRouteFencedRestore`. Six restore tests passed under
+the race detector with the larger takeover case excluded. A separate
+run passed the migration and six route and stream tests without skips.
+Both runs stopped their disposable servers.
 
 Eleven machines tests and two migration tests passed with race
 detection and shuffling. Integration vet passed for both packages.

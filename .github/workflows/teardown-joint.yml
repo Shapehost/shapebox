@@ -12,6 +12,8 @@ on:
       - internal/hostruntime/stop_verification*.go
       - internal/machines/stop_verification*.go
       - internal/machines/teardown*.go
+      - scripts/lab/rollback-entry-test.sh
+      - internal/serviceinstall/**
       - internal/nodeteardown/**
       - internal/teardownproof/**
       - internal/hostruntime/*teardown*.go
@@ -69,7 +71,9 @@ jobs:
           image=alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
           grep -Fxq "image=$image" scripts/lab/teardown-joint-test.sh
           grep -Fxq "image=$image" scripts/lab/stop-verification-joint-test.sh
+          grep -Fxq "image=$image" scripts/lab/rollback-entry-test.sh
           docker --context default pull "$image"
+          bash scripts/lab/rollback-entry-test.sh default
           bash scripts/lab/teardown-joint-test.sh default
       - name: Verify stop disk sync and cross-process approval
         shell: bash
