@@ -5880,3 +5880,25 @@ the cross-process approval test. The six inventory and handoff tests
 also passed on that revision. Both disposable databases stopped.
 The stop remained pending with reservations held. LNX-24 still needs
 installed interruption recovery and a durable terminal result.
+
+## Qualification renewal review on 24 December
+
+At `72fa32292`, the [PostgreSQL comparison](../../../internal/machines/teardown_qualified_client_integration_test.go)
+still matched the selected acceptance after a new challenge in the same
+epoch. Once the renewal was accepted the old comparison failed. The new
+one passed until revocation. Thirteen PostgreSQL 16.16 tests passed
+without skips under the race detector (shuffle seed `1798124152750747000`).
+The disposable database shut down cleanly.
+
+Ten portable client, plan and review tests passed with race detection,
+including all eleven changed identity cases. The Linux AMD64 test
+binaries compiled and integration vet passed for the client, issuer,
+reviewer, helper and proof packages. The [CI job](../../ci.md#the-hostruntime-guard-selection)
+now requires an explicit pass for the signed acceptance reader. Execution
+on Linux for this revision remains pending.
+
+The [hosted custody run](https://github.com/Shapehost/shapebox/actions/runs/51607343317/job/159510668219)
+at `e37d78d92` passed six joint tests and the ordinary single and restart
+cases. Its race-enabled PostgreSQL 16.16 parent finished in 48.382 seconds
+and the database stopped. This earlier revision cannot verify the new
+qualification comparison or installed apply under continuous DATA lock.
