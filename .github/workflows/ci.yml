@@ -163,6 +163,8 @@ jobs:
         run: bash scripts/ci/interruption-tests.sh cprecovery
       - name: Require Linux descriptor lock checks
         run: bash scripts/ci/interruption-tests.sh fsidentity
+      - name: Require preview operator checks with separate Linux accounts
+        run: bash scripts/ci/preview-operator.sh
       - name: Verify abrupt exit during guest file publication
         run: bash scripts/ci/interruption-tests.sh guestfilestream
       - name: Require Linux service lock fixture passes

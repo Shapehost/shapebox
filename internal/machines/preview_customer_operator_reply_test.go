@@ -125,7 +125,7 @@ func TestCustomerOperatorResponder(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				review.respondCustomerQuery(ctx, conn, authority, receipt, expires)
+				review.respondCustomerQuery(ctx, conn, authority, receipt, expires, nil)
 			}()
 			defer func() {
 				l.Close()

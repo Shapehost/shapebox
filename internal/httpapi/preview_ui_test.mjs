@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createHash, webcrypto } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -6,20 +7,26 @@ const source = readFileSync(
   new URL("./preview_ui.js", import.meta.url),
   "utf8",
 ).replace("export class PreviewUI", "class PreviewUI");
+const project = "1".repeat(32), machine = "2".repeat(32);
+const uuid = "deadbeef-1234-4321-8123-456789abcdef";
+const key = uuid.replaceAll("-", "");
+const routeHost = requestKey => createHash("sha256")
+  .update(`["agents-cloud-preview-origin-v1","${project}","${machine}","${requestKey}"]`)
+  .digest("hex").slice(0, 32) + ".preview.example";
 const id = "a".repeat(32),
-  host = "b".repeat(32) + ".preview.example",
+  host = routeHost(key),
   origin = "https://" + host;
 const admission = (address = origin) => ({
   origin: address,
   preview: {
     id, expected_host: host, phase: "ready", user_id: "user",
     discovery: {
-      route_id: id, project_id: "p", machine_id: "m", port: 8080,
+      route_id: id, project_id: project, machine_id: machine, port: 8080,
       protocol: "http-v1", machine_generation: 1,
     },
   },
 });
-function harness(api) {
+function harness(api, subtle = webcrypto.subtle) {
   const elements = new Map(),
     timers = [];
   const el = (id) => {
@@ -43,7 +50,8 @@ function harness(api) {
     window: {},
     URL,
     Date,
-    crypto: { randomUUID: () => id },
+    TextEncoder,
+    crypto: { randomUUID: () => uuid, subtle },
     setTimeout: (f) => {
       timers.push(f);
       return timers.length;
@@ -55,8 +63,8 @@ function harness(api) {
     ui: new ctx.window.AgentsPreviewUI({
       element: el,
       api,
-      project: "p",
-      machine: "m",
+      project,
+      machine,
       onDismiss() {},
     }),
     el,
@@ -82,6 +90,30 @@ test("two-step form contains ticket only in POST body and expires", async () => 
   assert.equal(h.el("preview-open").disabled, true);
   h.ui.dispose();
 });
+test("deferred submit cleanup cannot erase a refreshed ticket", async () => {
+  let issued = 0;
+  const h = harness(async path => {
+    if (path.endsWith("/previews")) return admission();
+    if (path.endsWith("/bootstrap-tickets"))
+      return { ...ticket(), ticket: "ticket-" + ++issued };
+    return admission().preview;
+  });
+  await h.ui.prepare();
+  const form = h.el("preview-open-form");
+  assert.equal(h.el("preview-ticket").value, "ticket-1");
+  form.listeners.submit({ preventDefault: () => assert.fail("submit blocked") });
+  const clearSubmitted = h.timers.at(-1);
+  await h.ui.refresh();
+  clearSubmitted();
+  assert.equal(h.ui.ticket, "ticket-2");
+  assert.equal(h.el("preview-ticket").value, "ticket-2");
+  assert.equal(form.action, origin + "/_agents/bootstrap");
+  assert.equal(h.el("preview-open").disabled, false);
+  form.listeners.submit({ preventDefault: () => assert.fail("submit blocked") });
+  h.timers.at(-1)();
+  assertClosed(h);
+  h.ui.dispose();
+});
 test("lost admission retries same key and port", async () => {
   const calls = [];
   const h = harness(async (path, method, body) => {
@@ -98,6 +130,57 @@ test("lost admission retries same key and port", async () => {
   assert.deepEqual(calls[0], calls[1]);
   assert.equal(calls[1].port, 8080);
   h.ui.dispose();
+});
+test("coherent admission for another key is refused before a same-key retry", async () => {
+  const calls = [];
+  const address = origin + ":8443";
+  let tickets = 0;
+  const wrongHost = routeHost("f".repeat(32));
+  const h = harness(async (path, method, body) => {
+    if (!path.endsWith("/previews")) {
+      tickets++;
+      return ticket(address);
+    }
+    calls.push({ ...body });
+    if (calls.length > 1) return admission(address);
+    const wrong = admission("https://" + wrongHost + ":8443");
+    wrong.preview.expected_host = wrongHost;
+    return wrong;
+  });
+  await h.ui.prepare();
+  assert.equal(h.ui.route, null);
+  assertClosed(h);
+  assert.equal(tickets, 0);
+  await h.ui.prepare();
+  assert.equal(tickets, 1);
+  assert.deepEqual(calls, [{ key, port: 8080 }, { key, port: 8080 }]);
+  assert.equal(h.el("preview-open-form").action, address + "/_agents/bootstrap");
+  assert.equal(h.el("preview-ticket").value, "secret");
+  h.ui.dispose();
+});
+test("dismissal during route digest cannot issue a ticket", async () => {
+  let entered, resume, calls = 0;
+  const started = new Promise(resolve => { entered = resolve; });
+  const gate = new Promise(resolve => { resume = resolve; });
+  const h = harness(async () => {
+    calls++;
+    return admission();
+  }, {
+    async digest(...args) {
+      entered();
+      await gate;
+      return webcrypto.subtle.digest(...args);
+    },
+  });
+  const pending = h.ui.prepare();
+  await started;
+  h.ui.dispose();
+  resume();
+  await pending;
+  assert.equal(calls, 1);
+  assert.equal(h.ui.route, null);
+  assert.equal(h.el("preview-ticket").value, "");
+  assert.equal(h.el("preview-open-form").action, undefined);
 });
 test("disposed request cannot reveal late ticket", async () => {
   let resolve;
@@ -308,7 +391,7 @@ test("preview admission wake retries exact spec only after current runtime",asyn
  const h=harness(async(path,method,body)=>{
   calls.push({path,method,body});
   if(path.endsWith('/previews'))return ++creates===1?{status:'resuming'}:admission();
-  if(path.endsWith('/machines?id=m'))return {machines:[{id:'m',runtime_current:true,desired_state:'running',observed_state:'running'}]};
+  if(path.endsWith('/machines?id='+machine))return {machines:[{id:machine,runtime_current:true,desired_state:'running',observed_state:'running'}]};
   return {bootstrap_url:origin+'/_agents/bootstrap',origin,ticket:'one-use',expires_at:new Date(Date.now()+20000).toISOString()};
  });
  await h.ui.prepare();

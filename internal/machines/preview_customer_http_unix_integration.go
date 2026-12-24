@@ -54,7 +54,7 @@ func customerHTTPRecordLoader(t *testing.T, s *Store, ctx context.Context, scope
 			if err != nil {
 				return
 			}
-			review.respondCustomerQuery(ctx, conn, authority, receipt, expires)
+			review.respondCustomerQuery(ctx, conn, authority, receipt, expires, nil)
 		}
 	}()
 	operator := CustomerPreviewOperator{Key: authority.Key, MinimumInvalidThrough: authority.MinimumInvalidThrough, Socket: socket}

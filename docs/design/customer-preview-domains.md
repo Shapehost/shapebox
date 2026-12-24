@@ -1154,3 +1154,19 @@ The integration fixture supplies the listener and signer. A deployment
 still needs independent operator custody, socket permissions, current
 DNS evidence and a qualified gateway. The responder exposes no public
 listener.
+
+## Linux operator and dashboard request binding
+
+The [one-shot operator](../operator/customer-preview-operator.md) can
+answer a service manager's accepted Unix stream. The operator and
+control plane must use different non-root Linux accounts. The signer
+holds the shared file lock through the response. A withdrawal needs
+exclusive custody and an independently retained generation floor.
+Installation, current proof and recovery of that floor remain operator
+responsibilities.
+
+Before requesting a ticket, the dashboard recomputes the first DNS
+label from the project, machine and pending request key. It checks
+that the request is still current after computing the digest. The
+admission service remains responsible for the authorized base domain.
+A delayed form cleanup cannot erase a refreshed ticket.

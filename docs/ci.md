@@ -715,3 +715,11 @@ The [LNX-24](reports/g2-lnx24-2026-12-15.md) and
 to 702 findings. The [16 December comparison](reports/g2-integration-delta-2026-12-16.md)
 checks 31 changed register entries and records further regression runs.
 It leaves the owner decision open.
+
+The Linux unit job runs [preview operator checks](../scripts/ci/preview-operator.sh)
+in its disposable container. It requires 35 configuration passes under
+an unprivileged UID and the service test with all seven cases. The
+fixture passes a connected Unix stream to the compiled CLI and checks
+the signature, stale floor, peer identity, changed assignment and key,
+and exclusive custody. It rejects a shared UID. These checks use
+synthetic files and require no live preview domain.
