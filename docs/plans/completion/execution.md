@@ -6246,3 +6246,18 @@ Integration vet passed for machines, HTTP and the preview gateway.
 PostgreSQL 16.16 stopped cleanly. The fixture supplied the customer
 binding and simulated the relay. Installed customer configuration and
 browser qualification remain open.
+
+## Retained review and authority loss on 24 December
+
+The [paired review regression](../../../internal/nodeteardown/inventory_paired_revalidation_test.go)
+returned an unchanged authority value with a timeout on observation
+three. The context remained active. Only two history challenges and
+two walks completed, and the reviewer returned no verified inventory.
+The portable runner checks and focused race tests passed. The Linux
+AMD64 integration build included the retained reviewer. Integration vet
+passed for node teardown, machines and host runtime.
+
+The runner rejected seven synthetic logs, each missing one required
+message. A hosted joint run on this revision remains pending. The
+fixture supplies owner evidence. It does not establish installed
+collection, independent custody or authorization to apply.

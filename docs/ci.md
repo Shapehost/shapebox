@@ -373,8 +373,11 @@ The paired run must report a fresh service identity plan after rejecting
 the previous selector and refusal of both qualified plans after one
 administrator loses access. It must also confirm two service issuers,
 twelve fresh custody processes and a successful service plan check after
-the fixture restores the administrator role. The regular PostgreSQL job skips these
-tests without the isolated child.
+the fixture restores the administrator role. The retained review must
+reject a different DATA identity, repeat three history checks and refuse
+an authority outage. The regular PostgreSQL job skips these tests
+without the isolated child. Before launching the fixture the runner also
+requires explicit refusal when the third authority observation times out.
 
 To reproduce the fixtures, check out the tested revision on an approved
 disposable Linux host. Use a non-root account with Go 1.27.3, GCC, Git,
