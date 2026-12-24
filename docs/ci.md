@@ -273,6 +273,8 @@ probe, the host observation and repeated workspace scans. A parent test
 can pass with skipped subtests.
 The runner also requires four rollback suites and individual passes
 for service state, cgroup ownership and backup comparisons.
+Six cases check local and target rollback floors at swap intent and
+after swap, including equal versions with different build metadata.
 Replacing a backup with identical content or rewriting a live unit
 during the last cgroup read must withhold all file results.
 The forward review compares the node, helper and any forwarding unit
@@ -404,6 +406,12 @@ the second cluster after removing the source database. The startup test
 builds the control plane and opens TLS and metrics listeners on loopback.
 It restores the newer point, the older point and the newer point again,
 checking enrollment, heartbeat and the release floor at each startup.
+Before each startup the binary must refuse a missing receipt. On both
+later attempts it must also refuse the previous valid receipt under
+the new digest. Each refusal requires the specific receipt error.
+Separate sealed restores compare 20,000 project memberships after
+source removal and exercise recovery after a partial key installation.
+The larger operation history fixture stays opt-in.
 
 The tests cover audit timestamps before and after actor removal,
 customer approval after a [fenced logical restore](design/customer-preview-domains.md#fenced-logical-restore-on-24-december),
@@ -538,9 +546,12 @@ case must return no authority even when the caller's context is live.
 
 The race-enabled run also requires explicit passes for
 one-shot selector publication, file custody, selector decoding and
-anchor matching. The runner requires 19 named administrator review
+anchor matching. The runner requires 20 named administrator review
 cases covering installation separation, owner scope, terminal state,
-unique ownership and evidence fields. It checks that administrator approvals cannot transfer
+unique ownership and evidence fields. Changing only enrollment must
+invalidate both the retained record and the signed plan response.
+The final custody lookup tests demotion of either administrator and
+a restored reservation. The runner checks that approvals cannot transfer
 between installations and that the SQL comparison refuses overlapping
 anchors and an older selection after a newer acceptance.
 

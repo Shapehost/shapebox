@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -56,6 +57,14 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"rollback before reopen", "helper_verified", true, true},
 		{"rollback reopened", "admission_reopen_intent", false, false},
 		{"rollback risk", "helper_started", false, false},
+		// The local floor applies throughout. The target floor applies
+		// once the new helper could have started, even without a start record.
+		{"rollback floor local before", "swap_intent", false, false},
+		{"rollback floor local after", "swapped", false, false},
+		{"rollback floor target before", "swap_intent", true, true},
+		{"rollback floor target after", "swapped", false, false},
+		{"rollback floor equal before", "swap_intent", true, true},
+		{"rollback floor equal after", "swapped", true, true},
 		{"rollback missing backup", "swapped", true, false},
 		{"rollback replaced intent", "swapped", true, false},
 		{"rollback lock lost", "swapped", true, false},
@@ -85,8 +94,16 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newConfiguredLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
-				if tc.name == "risk" || tc.name == "rollback risk" {
+				switch tc.name {
+				case "risk", "rollback risk":
 					f.e.Compat.Record.HelperStartWritesState = true
+				case "rollback floor local before", "rollback floor local after":
+					f.e.DataFloor = "v1.4.0"
+				case "rollback floor target before", "rollback floor target after":
+					f.e.Compat.Record.NodeRollbackFloor = "v1.4.0"
+				case "rollback floor equal before", "rollback floor equal after":
+					f.e.DataFloor = "v1.3.0+local"
+					f.e.Compat.Record.NodeRollbackFloor = "v1.3.0+candidate"
 				}
 			})
 			tail := writeInterruptedPrefix(t, c, tc.stage)
@@ -95,6 +112,17 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 			if (rollback && tc.name != "rollback missing intent") || tc.name == "forward with rollback intent" {
 				addRollbackIntent(t, tail, tc.stage)
 				journalOK(t, exclusive(intentPath, []byte(tail.Records["rollback_intent.json"]), 0600))
+			}
+			if strings.HasPrefix(tc.name, "rollback floor ") {
+				before, err := scanInterruptedJournal(c.j.data)
+				journalOK(t, err)
+				defer func() {
+					after, err := scanInterruptedJournal(c.j.data)
+					journalOK(t, err)
+					if !reflect.DeepEqual(before, after) {
+						t.Fatal("rollback floor review changed the journal or marker")
+					}
+				}()
 			}
 			if tc.name == "unissued" {
 				c.rows = nil

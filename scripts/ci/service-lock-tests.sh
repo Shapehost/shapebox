@@ -27,6 +27,7 @@ require_pass TestRollbackConfigLock/{config,units}/{stable,competing,unlock,down
 
 require_pass TestRollbackUnits/forward_helper/{stable,late_job,node_transition,helper_transition,forwarding_transition}
 require_pass TestRollbackUnits TestRollbackGroups TestUpgradeBackupFormsLocked TestUpgradeFormReplacement
+require_pass TestUpgradeBackupFormsLocked/rollback_floor_{local,target,equal}_{before,after}
 require_pass TestRollbackUnits/{forward_helper,disabled_without_forwarding,command_failure,cancelled,stopped_forwarding,running_node}
 require_pass TestRollbackGroups/{both_present,wrong_helper_uid,wrong_helper_gid,helper_freeze_owner,node_freeze_group} \
   TestRollbackGroups/{slice_freeze_writable,slice_events_writable,helper_events_link}

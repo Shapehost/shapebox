@@ -70,7 +70,11 @@ run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
 # Build the control plane only for the loopback startup drill. Both
 # schedules remove the source before restoring to the second cluster.
 SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeoverAcrossClusters|ScheduledFencedStartup' \
-  Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule}
+  Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule} \
+  ScheduledFencedStartup/missing_receipt_{0,1,2} ScheduledFencedStartup/stale_receipt_{1,2}
+run_cases ./internal/cprecovery 'SealedMetadataAcrossClusters|SealedRecoveryAfterKeyCollision' \
+  Sealed{MetadataAcrossClusters,RecoveryAfterKeyCollision}{,/source} \
+  SealedRecoveryAfterKeyCollision/partial_key_installation
 run_cases ./internal/cprecovery 'RestoreAuditEventAges|RestoreBeforeActorRemoval' \
   Restore{AuditEventAges,BeforeActorRemoval}{,/source}
 run_cases ./internal/machines 'CustomerApproval(Archive)?Restore|Customer(Route|Access)FencedRestore|UpgradeReconcileFencedBackups' \

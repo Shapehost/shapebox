@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/teardownproof"
@@ -154,18 +155,43 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 			during = func() { pin[0] ^= 1 }
 			reject("custody changed during signing", plan, custody, 1)
 			pin[0] ^= 1
-			reads = 0
-			reject("admin demoted during final custody read", plan, func(ctx context.Context) ([32]byte, error) {
-				digest, err := custody(ctx)
-				if reads == 4 {
-					exec("UPDATE auth_users SET platform_admin=false WHERE id='second'")
+			// Change live state after signing, during the final external lookup.
+			// Keep the signed review and the independent commitment unchanged.
+			lastRead := func(name string, change func()) {
+				t.Helper()
+				reads = 0
+				reject(name, plan, func(ctx context.Context) ([32]byte, error) {
+					digest, err := custody(ctx)
+					if reads == 4 {
+						change()
+					}
+					return digest, err
+				}, 1)
+				if reads != 4 || ctx.Err() != nil {
+					t.Fatal("expected final custody read with a live caller", reads, ctx.Err())
 				}
-				return digest, err
-			}, 1)
-			if reads != 4 {
-				t.Fatal("missed last custody read")
 			}
-			exec("UPDATE auth_users SET platform_admin=true WHERE id='second'")
+			for _, actor := range []string{p.Scope.Actor, p.SecondAdmin} {
+				lastRead("administrator demoted: "+actor, func() {
+					exec("UPDATE auth_users SET platform_admin=false WHERE id=$1 AND platform_admin", actor)
+				})
+				exec("UPDATE auth_users SET platform_admin=true WHERE id=$1 AND NOT platform_admin", actor)
+			}
+			var released time.Time
+			lastRead("reservation restored", func() {
+				if err := f.Owner.QueryRowContext(ctx, "SELECT released_at FROM machine_reservations WHERE machine_id=$1", ordinary.MachineID).Scan(&released); err != nil {
+					t.Fatal(err)
+				}
+				exec("UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1", ordinary.MachineID)
+			})
+			exec("UPDATE machine_reservations SET released_at=$1 WHERE machine_id=$2", released, ordinary.MachineID)
+			nonce[0]++
+			reads = 0
+			got, sig, err = response.answerPlan(ctx, s, reader, authority, source, pk, sign, nonce, plan, custody)
+			message, encodeErr := response.expected.PlanMessage(plan, nonce)
+			if err != nil || encodeErr != nil || reads != 4 || got != response.expected || !ed25519.Verify(public, message, sig) {
+				t.Fatal("original state did not recover", err, encodeErr, reads)
+			}
 		})
 		refuse("zero nonce", response, [32]byte{}, pk, 0)
 		for _, other := range [][32]byte{p.Scope.Key, p.Keys[0], p.Keys[1], response.witness, {}} {

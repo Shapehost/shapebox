@@ -149,7 +149,8 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 	}
 	loss := time.Now()
 	previous := []KeyIdentity{sourceKeys}
-	for _, i := range []int{1, 0, 1} {
+	var priorReceipt config.Config
+	for attempt, i := range []int{1, 0, 1} {
 		p := points[i]
 		entry := filepath.Join(retained, p.Backup)
 		files, err := entryListing(entry)
@@ -219,7 +220,8 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 			t.Fatal("wrong release floor at restored point", floor, err)
 		}
 		if binary != "" {
-			scheduledStartup(t, binary, fresh, db, prior, floor.Floor)
+			scheduledStartup(t, binary, fresh, db, prior, floor.Floor, attempt, priorReceipt)
+			priorReceipt = fresh.cfg
 			if got, err := migrations.ReadSecurityFloor(t.Context(), db); err != nil || got != floor {
 				t.Fatal("restored startup changed release floor", got, err)
 			}
