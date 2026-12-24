@@ -62,6 +62,19 @@ func lockData(path string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+func requireNoUpgradeJournal(data *os.File) error {
+	var st unix.Stat_t
+	err := unix.Fstatat(int(data.Fd()), "service-upgrade", &st, unix.AT_SYMLINK_NOFOLLOW)
+	if err == unix.ENOENT {
+		return nil
+	}
+	if err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return ErrRecoveryRequired
+	}
+	return ErrUpgradedInstallation
+}
+
 func readRegular(path string, limit int64) (*os.File, error) {
 	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if e != nil {

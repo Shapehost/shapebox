@@ -894,7 +894,7 @@ reports it (§3.7). Service health is not enrollment, qualification or Ready
 
 | Command | Behaviour after this design |
 |---|---|
-| `service-apply --plan ORIGINAL` | Still the fresh path. Replay of the original plan now finds changed unit bytes and returns `ErrRecoveryRequired`, which is correct. U3 adds a typed `ErrUpgradedInstallation` that names `upgrade-verify` when a `service-upgrade/` journal exists. The fresh path is otherwise byte-identical |
+| `service-apply --plan ORIGINAL` | Under the DATA and unit directory locks, a `service-upgrade/` directory blocks fresh installation and replay with `ErrUpgradedInstallation`. Preserve the records. The planned `upgrade-verify` command remains unavailable |
 | `host-stack-sanction --plan` | Takes the newest `target` plan. Its checks (installed profile equals the plan pin) are unchanged |
 | `network-recover` | Unchanged, same boot. It reads the forwarding config, which an upgrade does not change |
 | r4 teardown (frozen, `TEARDOWN_SHA` pinned) | **Refuses** an upgraded installation: it sees an unexpected `service-upgrade/` and a second release. This is correct and fail-closed. Teardown of upgraded installs is a follow-up (§5.3) |

@@ -264,7 +264,9 @@ The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
 It requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
-unit directory tests. It also checks all 31 freezer pin cases, 31 control
+unit directory tests. Seven installation cases check absence, empty
+and populated upgrade directories, files, links and lookup failure.
+The runner also checks all 31 freezer pin cases, 31 control
 cases and 20 binding cases. Grant expiry during the freeze wait must
 prevent inventory. Expiry during either transition must allow cleanup
 with verified ownership and block the subsequent workspace scan.
@@ -551,6 +553,8 @@ anchor matching. The runner requires 20 named administrator review
 cases covering installation separation, owner scope, terminal state,
 unique ownership and evidence fields. Changing only enrollment must
 invalidate both the retained record and the signed plan response.
+Five issuer record cases check a stale digest, a different request,
+replacement at the fourth and eighth witness calls and a valid response.
 The final custody lookup tests demotion of either administrator and
 a restored reservation. The runner checks that approvals cannot transfer
 between installations and that the SQL comparison refuses overlapping

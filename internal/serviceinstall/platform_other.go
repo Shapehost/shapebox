@@ -13,3 +13,5 @@ func fileIdentity(string) (uint64, uint64, uint32, uint32, error) {
 }
 func lockData(string) (*os.File, error)           { return nil, errors.New("Linux required") }
 func readRegular(string, int64) (*os.File, error) { return nil, errors.New("Linux required") }
+
+func requireNoUpgradeJournal(*os.File) error { return errors.New("Linux required") }

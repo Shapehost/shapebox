@@ -303,7 +303,16 @@ before retrying. Keep direct service changes out of this window.
 
 ### Replay and interruption
 
-Run `service-apply` again with the **same** plan file. A completed journal whose
+If `DATA/service-upgrade` exists, stop and preserve both journals.
+The installer checks the entry under both locks before fresh apply or
+replay. A directory, even an empty one, returns `ErrUpgradedInstallation`.
+This error also matches `ErrRecoveryRequired`. A file, link or failed
+lookup other than absence requires recovery. The directory alone cannot
+prove a successful upgrade. The planned `upgrade-verify` command is
+unavailable. Never remove the entry to force replay.
+
+For an installation without upgrade history, run `service-apply` again
+with the **same** plan file. A completed journal whose
 plan digest matches is re-verified and replayed: file identity, modes, owners,
 mount target and live unit health. The result has `"replayed": true`. A journal
 with only `intent.json`, or with a different plan digest, returns

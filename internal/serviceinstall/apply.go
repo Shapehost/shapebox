@@ -591,8 +591,15 @@ func lockServiceInstallIn(dataDir, unitDir string) (func(), error) {
 		data.Close()
 		return nil, err
 	}
-	return func() {
+	unlock := func() {
 		units.Close()
 		data.Close()
-	}, nil
+	}
+	// Neither fresh installation nor original-plan replay can interpret
+	// an upgrade journal. Check the locked DATA before either path runs.
+	if err := requireNoUpgradeJournal(data); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
 }
