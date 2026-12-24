@@ -163,30 +163,66 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 	}, signer)
 
 	var previous []byte
-	var nonce [32]byte
-	for range 2 {
+	seen := make(map[[32]byte]bool)
+	exchange := func(lastScope func()) {
+		t.Helper()
 		challenge := jointtest.OrdinaryChallenge{Plan: plan}
 		rand.Read(challenge.Nonce[:])
-		if challenge.Nonce == nonce || challenge.Nonce == [32]byte{} {
+		if seen[challenge.Nonce] || challenge.Nonce == [32]byte{} {
 			t.Fatal("expected a fresh plan challenge")
 		}
 		message, err := expected.Expected.PlanMessage(plan, challenge.Nonce)
 		if err != nil || previous != nil && ed25519.Verify(responseKey, message, previous) {
 			t.Fatal("invalid or replayed plan challenge")
 		}
-		previous = exchangeAssignmentChallenge(t, setup, expected, challenge, scope, authority, signer, message)
-		nonce = challenge.Nonce
+		seen[challenge.Nonce] = true
+		if sig := exchangeAssignmentChallenge(t, setup, expected, challenge, scope, authority, signer, message, lastScope); lastScope == nil {
+			previous = sig
+		}
 	}
+	exchange(nil)
+	exchange(nil)
+	// Change only the disposable database during the fourth scope lookup,
+	// after signing and immediately before the final assignment-reader snapshot.
+	update := func(query string, args ...any) {
+		t.Helper()
+		result, err := f.Owner.ExecContext(ctx, query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			t.Fatal("expected one fixture change", n, err)
+		}
+	}
+	for _, actor := range []string{expected.Expected.Actor, expected.Expected.SecondAdmin} {
+		exchange(func() {
+			update("UPDATE auth_users SET platform_admin=false WHERE id=$1 AND platform_admin", actor)
+		})
+		update("UPDATE auth_users SET platform_admin=true WHERE id=$1 AND NOT platform_admin", actor)
+	}
+	var released time.Time
+	if err := f.Owner.QueryRowContext(ctx, "SELECT released_at FROM machine_reservations WHERE machine_id=$1", first.MachineID).Scan(&released); err != nil {
+		t.Fatal(err)
+	}
+	exchange(func() {
+		update("UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1 AND released_at IS NOT NULL", first.MachineID)
+	})
+	update("UPDATE machine_reservations SET released_at=$1 WHERE machine_id=$2 AND released_at IS NULL", released, first.MachineID)
+	exchange(nil)
+	t.Log("restarted issuers withheld signed replies after either administrator demotion and reservation drift")
 	var count int
 	if err := f.Owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&count); err != nil || count != 1 {
 		t.Fatal("expected exactly one authorized export", count, err)
 	}
-	t.Log("two fresh assignment issuers verified one retained export")
+	if len(seen) != 6 {
+		t.Fatal("expected six distinct assignment challenges")
+	}
+	t.Log("six fresh assignment issuers checked one retained export")
 	t.Log("issuer anchor recovered from independently pinned file")
 	t.Log("assignment publication refused collisions and reuse")
 }
 
-func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, expected assignmentIssuerAnchor, request jointtest.OrdinaryChallenge, scope teardownReviewScope, authority teardownAssignmentAuthority, key ed25519.PrivateKey, message []byte) []byte {
+func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, expected assignmentIssuerAnchor, request jointtest.OrdinaryChallenge, scope teardownReviewScope, authority teardownAssignmentAuthority, key ed25519.PrivateKey, message []byte, lastScope func()) []byte {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -235,7 +271,8 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, exp
 		}
 		return frame
 	}
-	// The witness fixture rejects duplicate challenges across both children.
+	// The witness fixture rejects duplicate challenges across all children.
+	lookups := 0
 	check := func() {
 		t.Helper()
 		for range 2 {
@@ -247,6 +284,10 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, exp
 				}
 			}
 			read("scope")
+			lookups++
+			if lookups == 4 && lastScope != nil {
+				lastScope()
+			}
 			if send.Encode(scope) != nil {
 				t.Fatal("sending current scope")
 			}
@@ -257,8 +298,15 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, exp
 		t.Fatal("unexpected assignment signature request")
 	}
 	check()
-	sig := read("answer").Data
-	if !ed25519.Verify(expected.ResponseKey[:], message, sig) {
+	var sig []byte
+	if lastScope != nil {
+		if read("refused").Data != nil {
+			t.Fatal("unexpected data on refusal")
+		}
+	} else {
+		sig = read("answer").Data
+	}
+	if lastScope == nil && !ed25519.Verify(expected.ResponseKey[:], message, sig) {
 		t.Fatal("invalid assignment response")
 	}
 	in.Close()
@@ -335,6 +383,12 @@ func runAssignmentResponder(t *testing.T) {
 		return sig, nil
 	}
 	got, sig, err := file.answerReopenedPlan(ctx, NewStore(owner), NewStore(reader), authority, source, sign, request.Nonce, request.Plan, setup.IssuerPath, setup.PlanPath)
+	if err == ErrConflict && signs == 1 && teardownExportLive(ctx, file.Expected.IssuedAt, file.Expected.ExpiresAt, time.Now().Unix()) && got == (teardownproof.Revalidation{}) && sig == nil {
+		if send.Encode(restartFrame{Kind: "refused"}) != nil {
+			t.Fatal("sending assignment refusal")
+		}
+		return
+	}
 	if err != nil || signs != 1 || got != file.Expected || send.Encode(restartFrame{Kind: "answer", Data: sig}) != nil {
 		t.Fatal("reopened assignment issuer failed")
 	}

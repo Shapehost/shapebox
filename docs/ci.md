@@ -565,10 +565,12 @@ The runner requires the anchor codec test and the file recovery marker.
 It checks exclusive publication and requires the restart fixture to
 refuse collisions and reuse. Cancellation after creating the plan must
 preserve the export and empty plan without publishing an anchor.
-The runner also requires both issuer record tests and the completion
-message from two fresh issuer processes. Each answers a different
-challenge against the same export. The supervisor checks replay
-refusal and counts exactly one committed export.
+The runner also requires both issuer record tests and six fresh issuer
+processes. Each receives a different challenge against the same export.
+Two baseline replies and one reply after restoration must verify. Three
+other issuers must withhold their responses after signing when either
+administrator loses access or a released reservation becomes active.
+The supervisor checks replay refusal and counts one committed export.
 The final custody lookup tests demotion of either administrator and
 a restored reservation. The runner checks that approvals cannot transfer
 between installations and that the SQL comparison refuses overlapping

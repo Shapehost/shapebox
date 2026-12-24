@@ -7855,3 +7855,19 @@ browser files at `10a720640` and synthetic control-plane binary metadata.
 The Python comparison accepted the generated notices, all four browser
 licences and the SPDX document. The noVNC archive digest came from Git.
 No upstream archive was fetched or production release verified.
+
+## Assignment authority after issuer restart on 25 December
+
+S04 INS-46 remains open. Six fresh issuer processes reopened the same
+export and plan with distinct challenges on PostgreSQL 16.16. Two
+baseline responses verified. After signing, separate changes to each
+administrator and to the reservation each withheld the response.
+A fresh response verified after restoration. The database contained
+one export event.
+
+Eight race-enabled integration tests passed without skips. The joint
+runner accepted both new result lines and rejected each individual
+omission. Linux AMD64 integration compilation and vet passed for
+machines. The supervisor still supplied the signing key, scope,
+witness and anchor digest. Installed custody and confirmation under
+the original DATA lock remain open.

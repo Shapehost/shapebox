@@ -1080,3 +1080,15 @@ retention. A collision, expired review, cancellation, failed readback
 or close error withholds it. Preserve any partial files for review.
 Never use a digest reconstructed from those files or overwrite them
 on retry. Publication grants no permission to apply a plan.
+
+### Changes after signing across issuer restarts
+
+The [restart fixture](../../internal/machines/teardown_inventory_assignment_process_integration_test.go)
+opens new database connections and the three private files in each
+child. The supervisor signs once per challenge. On the fourth scope
+lookup, after signing, it can revoke either administrator or restore a
+reservation before the final assignment read. In each case the child
+must return a conflict with no observation or signature while the
+export is still live. The supervisor checks a new response after
+restoring the disposable database. This exercises the response boundary
+with a simulated witness and signer. It grants no installed authority.
