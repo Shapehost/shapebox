@@ -274,10 +274,10 @@ function validMachinePage(list,project,view,after){
  if(!Array.isArray(list?.machines)||list.machines.length>100)return false;
  let last=after;
  for(const m of list.machines){
-  if(m?.project_id!==project||typeof m.id!=='string'||m.id<=last||typeof m.observed_state!=='string'||!m.observed_state||(m.observed_state==='deleted')!==(view==='history'))return false;
+  if(m?.project_id!==project||typeof m.id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(m.id)||m.id<=last||typeof m.observed_state!=='string'||!m.observed_state||(m.observed_state==='deleted')!==(view==='history'))return false;
   last=m.id;
  }
- return list.next_after===undefined||list.next_after===''||(list.machines.length>0&&list.next_after===last&&/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(last));
+ return list.next_after===undefined||list.next_after===''||(list.machines.length>0&&list.next_after===last);
 }
 function changeMachinePage(direction){
  if(machineBusy||machineRequest||recoveryBusy||recoveryRequest)return;

@@ -211,7 +211,7 @@ test('logout fences late machine POST and clears rendered state',async()=>{
  const a=await machineApp();let release;a.responses.push({status:200,ok:true,json:()=>new Promise(r=>release=r)});const pending=a.run("beginMachine('create')");await settle();a.responses.push(ok({}));await a.get('logout').listeners.click();release({stop:{operation_id:'late'}});await pending;assert.equal(a.get('machine-area').hidden,true);assert.equal(a.get('machine-operation').textContent,'');assert.equal(a.run('machineRequest'),null);
 });
 test('hostile machine fields remain text and failed operation is visible',async()=>{
- const a=await machineApp();const hostile='<img src=x onerror=alert(1)>';a.run("operationID='op1'");a.responses.push(ok({templates:[{...template,spec:{...template.spec,name:hostile}}],can_manage:true}),ok({machines:[{...machine,id:hostile}]}),ok({ProjectID:'p1',ID:'op1',Status:'failed',ObservedState:{error:hostile}}));await a.run('refreshMachines()');assert.equal(a.get('machine-list').children[0].children[0].textContent,hostile);assert.match(a.get('machine-operation').textContent,/failed/);assert.match(a.get('machine-operation').textContent,/<img/);assert.equal(a.run('operationDone'),true);
+ const a=await machineApp();const hostile='<img src=x onerror=alert(1)>';a.run("operationID='op1'");a.responses.push(ok({templates:[{...template,spec:{...template.spec,name:hostile}}],can_manage:true}),ok({machines:[{...machine,node_id:hostile}]}),ok({ProjectID:'p1',ID:'op1',Status:'failed',ObservedState:{error:hostile}}));await a.run('refreshMachines()');assert.ok(a.get('machine-list').children[0].children[1].children.some(field=>field.textContent===hostile));assert.match(a.get('machine-operation').textContent,/failed/);assert.match(a.get('machine-operation').textContent,/<img/);assert.equal(a.run('operationDone'),true);
 });
 test('definitive rejection is shown without issuing a new mutation',async()=>{
  const a=await machineApp();a.responses.push({status:409,ok:false,json:async()=>({error:'no_capacity'})});await a.run("beginMachine('create')");assert.match(a.get('machine-message').textContent,/no_capacity/);assert.equal(a.run('machineRequest'),null);assert.equal(a.get('project-select').disabled,false);
@@ -491,6 +491,12 @@ test('machine inventory refuses a mixed project, wrong view or repeated page wit
   {machines:[machine,{...machine,id:'m2',project_id:'other',node_id:'unrelated-host'}]},
   {machines:[{...machine,observed_state:'deleted'}]},
   {machines:[machine,machine]},
+  {machines:[{...machine,id:'<img src=x onerror=alert(1)>'}]},
+  {machines:[{...machine,id:'_invalid'}]},
+  {machines:[{...machine,id:'-invalid'}]},
+  {machines:[{...machine,id:'m/other'}]},
+  {machines:[{...machine,id:'m/other'},{...machine,id:'z'}],next_after:'z'},
+  {machines:[machine],next_after:null},
   {machines:[machine],next_after:'other'}
  ]){
   const a=await machineApp();
