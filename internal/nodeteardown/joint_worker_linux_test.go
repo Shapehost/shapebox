@@ -3,7 +3,6 @@
 package nodeteardown
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -54,8 +53,6 @@ func runJointWorker(t *testing.T, ctx context.Context, dir *os.File, cfg nodecli
 	cmd.Env = []string{"SHAPEBOX_TEST_ISOLATED_TEARDOWN=1", "SHAPEBOX_TEST_JOINT_WORKER=1"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: serviceinstall.UID, Gid: serviceinstall.GID, Groups: []uint32{}}}
 	cmd.ExtraFiles = []*os.File{dir, writer}
-	var diagnostic bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &diagnostic, &diagnostic
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		writer.Close()
@@ -78,7 +75,6 @@ func runJointWorker(t *testing.T, ctx context.Context, dir *os.File, cfg nodecli
 		t.Fatal("sending service worker inputs", err)
 	}
 	frames := readJointWorkerFrames(out)
-	var done jointtest.CommandRequest
 	for {
 		var frame jointWorkerFrame
 		if err = frames.Decode(&frame); err != nil {
@@ -87,7 +83,7 @@ func runJointWorker(t *testing.T, ctx context.Context, dir *os.File, cfg nodecli
 				cancel()
 			}
 			exit := cmd.Wait()
-			t.Fatalf("incomplete service worker exchange: %v, exit %v: %s", err, exit, diagnostic.Bytes())
+			t.Fatalf("incomplete service worker exchange: %v, exit %v", err, exit)
 		}
 		switch frame.Kind {
 		case "send":
@@ -105,9 +101,8 @@ func runJointWorker(t *testing.T, ctx context.Context, dir *os.File, cfg nodecli
 				t.Fatal("sending service worker response")
 			}
 		case "done":
-			if json.Unmarshal(frame.Body, &done) != nil ||
-				in.Challenge == "" && done != (jointtest.CommandRequest{}) ||
-				in.Challenge != "" && (done.Action != "done" || done.Certificate != pin.Certificate) {
+			done, ok := jointWorkerCompletion(frame.Body, in.Challenge != "", pin.Certificate)
+			if !ok {
 				t.Fatal("invalid service worker completion")
 			}
 			stdin.Close()
@@ -115,7 +110,7 @@ func runJointWorker(t *testing.T, ctx context.Context, dir *os.File, cfg nodecli
 				t.Fatal("trailing or oversized service worker output")
 			}
 			if err = cmd.Wait(); err != nil || ctx.Err() != nil {
-				t.Fatalf("service worker exit: %v, context %v: %s", err, ctx.Err(), diagnostic.Bytes())
+				t.Fatalf("service worker exit: %v, context %v", err, ctx.Err())
 			}
 			return done
 		default:

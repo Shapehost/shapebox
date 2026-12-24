@@ -142,15 +142,16 @@ func networkTransaction(ctx context.Context, path string, recover bool) error {
 	if os.Geteuid() != 0 {
 		return errors.New("root required")
 	}
-	c, configSHA, e := loadNetworkConfig(path)
-	if e != nil {
-		return e
-	}
+	// Select DATA and the configuration digest under the same lock as the journal.
 	lock, e := lockData(configRoot)
 	if e != nil {
 		return e
 	}
 	defer lock.Close()
+	c, configSHA, e := loadNetworkConfig(path)
+	if e != nil {
+		return e
+	}
 	io, e := newForwardingIO()
 	if e != nil {
 		return e
