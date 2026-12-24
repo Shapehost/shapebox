@@ -94,7 +94,7 @@ func customerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 	}
 	pin := sha256.Sum256(raw)
 	scope := previeworigin.CustomerScope{Installation: installation, Project: project, Binding: b.BindingID, Origin: origin, Generation: uint64(b.Generation)}
-	load := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, authority, raw, pin, inputs)
+	load := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, authority, review, receipt, challenge.ExpiresAt, raw, pin, inputs)
 	var nonces [2][32]byte
 	var binding *CustomerPreview
 	for attempt := int64(1); attempt <= 2; attempt++ {
@@ -115,7 +115,7 @@ func customerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 		probes.Add(1)
 		return authority.Fetch(check, nonce)
 	}
-	reload := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, probe, raw, pin, nil)
+	reload := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, probe, review, receipt, challenge.ExpiresAt, raw, pin, nil)
 	if got, err := reload(); err != nil || got == nil || probes.Load() != 1 {
 		t.Fatal("customer reload probe did not obtain approval", err)
 	}
