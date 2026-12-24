@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# All database URLs and tools come from the disposable fixture.
+set -euo pipefail
+umask 077
+cd "$(git rev-parse --show-toplevel)"
+for name in $(compgen -e); do
+  case "$name" in PG*|SHAPEBOX_TEST_*) unset "$name";; esac
+done
+[[ $EUID != 0 && $(initdb --version) == *" 16."* ]]
+export SHAPEBOX_TEST_POSTGRES_BIN
+SHAPEBOX_TEST_POSTGRES_BIN=$(cd "$(pg_config --bindir)" && pwd -P)
+export PATH="$SHAPEBOX_TEST_POSTGRES_BIN:$PATH"
+for tool in initdb pg_ctl pg_dump pg_restore psql createdb; do
+  [[ $("$SHAPEBOX_TEST_POSTGRES_BIN/$tool" --version) == *" 16."* ]]
+done
+base=${SHAPEBOX_SCRATCH:-/tmp}
+[[ $base =~ ^/[a-zA-Z0-9_./-]+$ ]]
+tmp=$(mktemp -d "$base/sb-dr.XXXXXXXX")
+cleanup() {
+  local rc=$? cluster
+  for cluster in target source; do
+    if [[ -f $tmp/$cluster/postmaster.pid ]]; then
+      pg_ctl -D "$tmp/$cluster" -m fast -w stop || rc=1
+    fi
+  done
+  if [[ ! -e $tmp/source/postmaster.pid && ! -e $tmp/target/postmaster.pid ]]; then
+    rm -rf "$tmp" || rc=1
+  else
+    rc=1
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+locale_name=en_US.utf8
+if [[ $(uname -s) == Darwin ]]; then locale_name=C; fi
+for cluster in source target; do
+  mkdir "$tmp/$cluster-sock"
+  initdb -U postgres --locale="$locale_name" -E UTF8 --auth-local=trust --auth-host=reject \
+    -D "$tmp/$cluster" > "$tmp/$cluster.init"
+  pg_ctl -D "$tmp/$cluster" -l "$tmp/$cluster.log" \
+    -o "-h '' -p 5432 -k '$tmp/$cluster-sock'" -w start
+done
+createdb -h "$tmp/source-sock" -p 5432 -U postgres shapebox_test
+export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp/source-sock&sslmode=disable"
+export SHAPEBOX_TEST_RESTORE_DATABASE_URL="postgres://postgres@/postgres?host=$tmp/target-sock&sslmode=disable"
+sql() { psql -X -v ON_ERROR_STOP=1 -At -d "$1" -c "$2"; }
+id_query='SELECT system_identifier FROM pg_control_system()'
+source_id=$(sql "$SHAPEBOX_TEST_DATABASE_URL" "$id_query")
+target_id=$(sql "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" "$id_query")
+[[ -n $source_id && -n $target_id && $source_id != "$target_id" ]]
+echo 'Independent PostgreSQL clusters verified'
+run_cases() {
+  local package=$1 pattern=$2 name
+  shift 2
+  go test -tags integration -race -v -count=1 -timeout 8m -run "^Test($pattern)$" "$package" |
+    tee "$tmp/results"
+  if grep -q -- '--- SKIP:' "$tmp/results"; then exit 1; fi
+  for name in "$@"; do
+    grep -Eq "^[[:space:]]*--- PASS: Test$name [(]" "$tmp/results" || {
+      echo "Missing pass for Test$name" >&2
+      exit 1
+    }
+  done
+}
+run_cases ./internal/cprecovery 'RestoreAuditEventAges|RestoreBeforeActorRemoval' \
+  Restore{AuditEventAges,BeforeActorRemoval}{,/source}
+run_cases ./internal/machines 'CustomerApproval(Archive)?Restore|UpgradeReconcileFencedBackups' \
+  CustomerApproval{,Archive}Restore{,/nonce_replay,/signed_error} \
+  UpgradeReconcileFencedBackups{,/before-report,/after-report}
+run_cases ./internal/machines ControlPlaneDisasterRecovery \
+  ControlPlaneDisasterRecovery{,/fenced_restore,/takeover_keeps_node_identities} \
+  ControlPlaneDisasterRecovery/interrupted_restore_requires_a_fresh_target/{pg_restore,receipt}
+remaining=$(sql "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" "SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'")
+[[ $remaining == 0 ]]
+echo 'No restore target database left'

@@ -6065,11 +6065,32 @@ now rejects untrusted freeze request and event files even with the expected
 contents. Five new cases cover helper ownership, node group, writable
 slice controls and an extra link to the helper event file.
 
+At `2b4b9730b`, the [command output test](../../../internal/serviceinstall/account_test.go)
+accepted exactly 16 KiB and rejected both an additional byte and a
+single oversized copy. Before the fix, the copy accepted the extra byte
+because the embedded buffer offered its own read method. The service
+command and stopped helper probe now share the bounded writer.
+
 The macOS serviceinstall suite, Linux AMD64 test build and both Linux
 vet configurations passed. The runner rejected each synthetic skip
 among four rollback parents and twenty named subtests. The new cases
 still need hosted root execution. Installed cgroup behavior and
 exclusive service ownership remain open.
+
+## Separate restore servers on 24 December
+
+At `528896faa`, five race-enabled tests passed using the
+[restore runner](../../../scripts/ci/restore-tests.sh) with its larger
+disaster recovery case excluded. The two PostgreSQL 16.16 clusters had
+distinct system identifiers. The tests checked audit ages, actor
+removal, seeded and restored customer approval, and upgrade history
+before and after a report. No restore target database remained and
+both servers stopped.
+
+Three negative controls supplied a missing pass, a skipped subtest
+and an extra target database. Each failed and stopped both servers.
+Actionlint passed with ShellCheck disabled. The full hosted run,
+including interrupted restore, fencing and takeover, remains pending.
 
 ## Customer approval after a fenced restore on 24 December
 
