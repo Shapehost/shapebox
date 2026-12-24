@@ -1049,7 +1049,16 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			if err != nil || anchorPin != sha256.Sum256(encoded) {
 				t.Fatal("invalid assignment anchor", err)
 			}
-			anchorPath, issuerPath, planPath := saveAssignmentRecord(t, encoded), saveAssignmentRecord(t, issuer), saveAssignmentRecord(t, record)
+			clear(encoded)
+			clear(issuer)
+			clear(record)
+			paths := freshAssignmentPaths(t)
+			published, err := p.publishIssuer(ctx, retained, paths)
+			p.publishIssuer = nil
+			if err != nil || published != anchorPin {
+				t.Fatal("assignment publication failed", err)
+			}
+			anchorPath, issuerPath, planPath := paths.Anchor, paths.Issuer, paths.Plan
 			// R refreshes, W asks for the witness, P binds a refresh
 			// to the retained plan, and C checks the completed comparison.
 			const comparisons = "RWRWRWC" + "PWPWPWC"
@@ -1358,12 +1367,18 @@ func waitForLinuxTime(t *testing.T, ctx context.Context, state string, at time.T
 	}
 }
 
-func saveAssignmentRecord(t *testing.T, raw []byte) string {
+func freshAssignmentPaths(t *testing.T) assignmentIssuerPaths {
 	t.Helper()
-	defer clear(raw)
-	path, err := filepath.EvalSymlinks(saveRestartRecord(t, raw))
-	if err != nil {
-		t.Fatal(err)
+	path := func(name string) string {
+		t.Helper()
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(dir, name)
 	}
-	return path
+	return assignmentIssuerPaths{Issuer: path("issuer"), Plan: path("plan"), Anchor: path("anchor")}
 }

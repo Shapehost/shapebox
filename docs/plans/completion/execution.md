@@ -7761,3 +7761,20 @@ each individual omission of the eleven cases and the recovery marker.
 The database stopped. Linux AMD64 integration compilation, vet and
 runner syntax checks passed. The full isolated Linux run and installed
 custody remain open. No retained archive was accessed.
+
+## Exclusive assignment publication on 25 December
+
+Eight shuffled race-enabled tests passed without skips on macOS with
+PostgreSQL 16.16. Eleven destination cases covered collisions, changed
+permissions, links, cancellation, parent substitution and altered files.
+The [process fixture](../../../internal/machines/teardown_inventory_assignment_process_integration_test.go)
+refused a shared parent and an occupied anchor path before writing.
+Cancellation after the second create preserved the original export
+and empty plan. The issuer returned no digest and created no anchor.
+On fresh paths all three files matched the expected bytes. Reuse
+failed and two fresh processes verified one committed export.
+
+Linux AMD64 integration compilation, vet and joint runner syntax
+checks passed. The PostgreSQL fixture stopped. Installed execution,
+power loss testing and independent retention of the digest remain
+open. No retained archive was accessed.

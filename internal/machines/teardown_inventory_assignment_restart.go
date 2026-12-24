@@ -51,3 +51,6 @@ func (r teardownRevalidation) retainAssignmentIssuer(plan teardownproof.Assignme
 	a.RecordSHA256 = pin
 	return raw, a, nil
 }
+
+// Private, independently provisioned paths. Each file has its own directory.
+type assignmentIssuerPaths struct{ Issuer, Plan, Anchor string }

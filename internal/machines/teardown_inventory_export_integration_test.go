@@ -31,6 +31,7 @@ type InventoryTestProjection struct {
 	RevalidationKey        ed25519.PublicKey
 	Revalidate             func(context.Context, [32]byte) (teardownproof.Revalidation, []byte, error)
 	revalidatePlan         func(context.Context, [32]byte, teardownproof.AssignmentPlan, assignmentPlanCustody) (teardownproof.Revalidation, []byte, error)
+	publishIssuer          func(context.Context, teardownproof.AssignmentPlan, assignmentIssuerPaths) ([32]byte, error)
 	retainIssuer           func(teardownproof.AssignmentPlan) ([]byte, assignmentIssuerAnchor, error)
 	revalidateReopenedPlan func(context.Context, [32]byte, teardownproof.AssignmentPlan, [32]byte, string, string, string) (teardownproof.Revalidation, []byte, error)
 }
@@ -193,7 +194,8 @@ func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx co
 		Scope: scope, ExportSHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Evidence: independent,
 		Head: result.successor, Assignments: set, Authority: authority,
 		Revalidation: result.revalidation.expected, RevalidationKey: pub, Revalidate: revalidate, revalidatePlan: revalidatePlan,
-		retainIssuer: result.revalidation.retainAssignmentIssuer, revalidateReopenedPlan: revalidateReopenedPlan,
+		publishIssuer: result.revalidation.publishAssignmentIssuer,
+		retainIssuer:  result.revalidation.retainAssignmentIssuer, revalidateReopenedPlan: revalidateReopenedPlan,
 	})
 }
 

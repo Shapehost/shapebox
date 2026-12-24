@@ -13,7 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
-
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -92,8 +92,73 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 			t.Fatal("retaining assignment anchor")
 		}
 		expected = anchor
-		setup.AnchorPin, setup.AnchorPath = pin, saveAssignmentRecord(t, encoded)
-		setup.IssuerPath, setup.PlanPath = saveAssignmentRecord(t, raw), saveAssignmentRecord(t, record)
+		defer clear(raw)
+		defer clear(record)
+		defer clear(encoded)
+		paths := freshAssignmentPaths(t)
+		checkFile := func(name string, want []byte) {
+			t.Helper()
+			got, err := os.ReadFile(name)
+			defer clear(got)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatal("unexpected assignment file", filepath.Base(name), err)
+			}
+		}
+		refuse := func(dest assignmentIssuerPaths) {
+			t.Helper()
+			if got, err := p.publishIssuer(ctx, plan, dest); err == nil || got != [32]byte{} {
+				t.Fatal("assignment publication did not refuse existing record")
+			}
+		}
+		collision := paths
+		collision.Anchor = filepath.Join(filepath.Dir(paths.Issuer), "another-name")
+		refuse(collision)
+		if _, err := os.Lstat(collision.Anchor); !os.IsNotExist(err) {
+			t.Fatal("shared directory accepted", err)
+		}
+		collision.Anchor = freshAssignmentPaths(t).Anchor
+		sentinel := []byte("prior anchor")
+		if err := os.WriteFile(collision.Anchor, sentinel, 0600); err != nil {
+			t.Fatal(err)
+		}
+		refuse(collision)
+		checkFile(collision.Anchor, sentinel)
+		for _, name := range []string{paths.Issuer, paths.Plan} {
+			if _, err := os.Lstat(name); !os.IsNotExist(err) {
+				t.Fatal("partial publication after anchor collision", err)
+			}
+		}
+		partial := freshAssignmentPaths(t)
+		step, cancel := context.WithCancel(ctx)
+		defer cancel()
+		probe := &cancelAfterAssignmentCreate{Context: step, path: partial.Plan, cancel: cancel}
+		if got, err := p.publishIssuer(probe, plan, partial); err == nil || got != [32]byte{} || probe.created == nil {
+			t.Fatal("interrupted publication returned a digest or missed the second create")
+		}
+		refuse(partial)
+		checkFile(partial.Issuer, raw)
+		if info, err := os.Lstat(partial.Plan); err != nil || !os.SameFile(info, probe.created) || info.Size() != 0 {
+			t.Fatal("interrupted plan was replaced or written", err)
+		}
+		if _, err := os.Lstat(partial.Anchor); !os.IsNotExist(err) {
+			t.Fatal("anchor after interrupted publication", err)
+		}
+		t.Log("interrupted assignment publication preserved both files without an anchor")
+		published, err := p.publishIssuer(ctx, plan, paths)
+		if err != nil || published != pin {
+			t.Fatal("publishing assignment issuer", err)
+		}
+		checkFiles := func() {
+			t.Helper()
+			checkFile(paths.Issuer, raw)
+			checkFile(paths.Plan, record)
+			checkFile(paths.Anchor, encoded)
+		}
+		checkFiles()
+		refuse(paths)
+		checkFiles()
+		setup.AnchorPin, setup.AnchorPath = published, paths.Anchor
+		setup.IssuerPath, setup.PlanPath = paths.Issuer, paths.Plan
 		authority = p.Authority
 	}, signer)
 
@@ -118,6 +183,7 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 	}
 	t.Log("two fresh assignment issuers verified one retained export")
 	t.Log("issuer anchor recovered from independently pinned file")
+	t.Log("assignment publication refused collisions and reuse")
 }
 
 func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, expected assignmentIssuerAnchor, request jointtest.OrdinaryChallenge, scope teardownReviewScope, authority teardownAssignmentAuthority, key ed25519.PrivateKey, message []byte) []byte {

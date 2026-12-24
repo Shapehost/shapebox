@@ -1063,3 +1063,20 @@ installed before the first open.
 The process fixture supplies the digest over a separate pipe.
 An operator still needs independent storage for the digest and
 a trusted source of current scope and witness responses.
+
+### Publishing the assignment evidence
+
+At handoff the [issuer](../../internal/machines/teardown_inventory_assignment_publish.go)
+checks three distinct, existing private directories before creating
+any files. It writes the approved export first, the bound plan second
+and the anchor last. Each exclusive create uses the open directory.
+The issuer synchronizes each file and its directory, reads back the
+contents and rechecks all three identities before releasing the digest.
+The operator must provision the directories durably and exclude
+concurrent writers. These checks cannot make three writes atomic.
+
+Only a successful handoff can supply the digest for independent
+retention. A collision, expired review, cancellation, failed readback
+or close error withholds it. Preserve any partial files for review.
+Never use a digest reconstructed from those files or overwrite them
+on retry. Publication grants no permission to apply a plan.

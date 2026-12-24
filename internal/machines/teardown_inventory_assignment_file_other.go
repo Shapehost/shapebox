@@ -22,3 +22,7 @@ func openAssignmentAnchor(context.Context, string, [32]byte) (*assignmentAnchorF
 	return nil, ErrConflict
 }
 func (*assignmentAnchorFile) close() {}
+
+func (r teardownRevalidation) publishAssignmentIssuer(context.Context, teardownproof.AssignmentPlan, assignmentIssuerPaths) ([32]byte, error) {
+	return [32]byte{}, ErrConflict
+}

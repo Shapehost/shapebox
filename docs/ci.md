@@ -559,6 +559,9 @@ Eleven restart cases cover approval order, enrollment, witness identity,
 successor and plan changes, a stale anchor digest, replacement of either
 the export or anchor at two witness calls and a valid response.
 The runner requires the anchor codec test and the file recovery marker.
+It checks exclusive publication and requires the restart fixture to
+refuse collisions and reuse. Cancellation after creating the plan must
+preserve the export and empty plan without publishing an anchor.
 The runner also requires both issuer record tests and the completion
 message from two fresh issuer processes. Each answers a different
 challenge against the same export. The supervisor checks replay
