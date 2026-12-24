@@ -6805,3 +6805,21 @@ and the TLS handshake test passed with race detection. Integration
 vet passed for all three packages. PostgreSQL 16.16 stopped cleanly.
 These loopback runs used replacement handlers in one process. Public
 gateway qualification and installed failover remain open.
+
+## Preview replay and TLS cancellation on 25 December
+
+The [TLS fixture](../../../internal/previeworigin/customer_tls_test.go)
+cancelled the context during the final validity check after a successful
+binding lookup. Selection, certificate retrieval, connection verification
+and request admission all refused. The two TLS callbacks each had to
+repeat the lookup after successful configuration selection. The preview
+origin package passed with race detection and shuffling.
+
+Both HTTP management cases checked the revoke response against the
+persisted row, including the customer dashboard origin and host-only
+cookie path. Shutdown during upload and customer proof observation
+passed. The native EventSource and dashboard replay tests passed in
+loopback Chromium with race detection and PostgreSQL 16.16. Both
+temporary database runs stopped cleanly. The tests used simulated
+origins and replacement handlers in one process. Public routing and
+installed failover remain open.
