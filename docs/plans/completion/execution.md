@@ -7328,3 +7328,23 @@ passed. Synthetic pass lines exercised 180 distinct requirements in the
 [service runner](../../../scripts/ci/service-lock-tests.sh). It rejected
 each of seven simulated skips covering expiry and refusal. Execution of
 the new Linux fixtures and installed S08 interruption tests remains open.
+
+## Paired service review and administrator status on 24 December
+
+The [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51658315985/job/159681050515)
+passed on `20fa88d5e`. Its [runner](../../../scripts/lab/teardown-joint-test.sh)
+required six worker frame checks and fourteen completion cases. The log
+confirmed a fresh service identity plan after the previous selector was
+refused. Ordinary, paired, warm and four-owner inventory passed, as did
+both enrolled handoffs, the qualified client and the separate stop checks.
+The log tail was truncated. The frame and completion counts come from
+the required pass checks in that revision.
+
+At `f5e0a0881` all four additional account disablement cases passed
+twice on PostgreSQL 16.16 with race detection, including a final run
+with per-case cleanup. Disabling either administrator before signing or
+before sending the reply withheld the response. Issuer recovery also
+failed while the account was disabled. After reactivation, a fresh
+challenge produced a verified signature. The fixture kept the same plan,
+export and roles. Both disposable database runs stopped. Installed
+revalidation under the original DATA lock and teardown remain open.
