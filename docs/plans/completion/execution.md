@@ -6950,8 +6950,9 @@ synthetic log produced 177 distinct passes across 12 top-level tests
 and 165 subtests. Replacing each final comparison with a skip in turn
 failed the runner and identified the missing case. The macOS service
 suite passed. The Linux AMD64 integration package compiled and vet
-passed with and without integration tags. Hosted root execution of
-the combined cases and installed rollback remain open.
+passed with and without integration tags. The later hosted run on
+`b9943abea` confirmed these 177 required passes. Installed rollback
+remains open.
 
 ## Scheduled recovery and split roles on 24 December
 
@@ -7682,3 +7683,21 @@ rollback floor cases. The scheduled and sealed restore selectors
 expanded to 14 required names. Execution of those Linux cases,
 including five [real startup refusals](../../../internal/cprecovery/scheduled_startup_integration_test.go),
 remains pending. Installed rollback and disaster recovery remain open.
+
+## Complete backup comparison table and startup refusal on 24 December
+
+Integrating `b9943abea` with `6e957cb92` brought the service runner to
+197 required passes. At `d23eabb58` the [runner](../../../scripts/ci/service-lock-tests.sh)
+also requires the other 39 backup comparison cases. All 71 names
+matched the Go table. A synthetic log produced 236 distinct passes
+across 12 top-level tests and 224 subtests. Replacing each backup
+comparison with a skip in turn failed with the correct missing name.
+The larger set still needs hosted Linux execution.
+
+Two race-enabled receipt tests passed. The [startup dial check](../../../cmd/control-plane/restore_pin_startup_test.go)
+observed zero attempts with a missing receipt, one with the original,
+zero after substitution and one after updating the pin. A temporary
+Go test overlay ran the built control plane with the missing and
+substituted synthetic receipts. Both invocations exited with status 1
+and the exact receipt diagnostic. This did not exercise a restored
+database or the two-cluster schedule.
