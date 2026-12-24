@@ -5981,3 +5981,18 @@ Both workflow files passed actionlint. Linux AMD64 compilation and
 integration vet passed. The new restart and heartbeat checks still need
 hosted execution. Historical qualification cannot establish current
 readiness or authorize installed teardown.
+
+## Publisher and installation separation on 24 December
+
+Nine focused tests passed without skips under the race detector with
+PostgreSQL 16.16. The [publisher test](../../../internal/machines/teardown_inventory_selector_publish_integration_test.go)
+ran separate child processes. Noncanonical input left an empty directory.
+A different valid selector could not replace the first publication.
+The original file retained its identity, mode and exact contents.
+
+With the export and history held constant, the [two-admin test](../../../internal/machines/teardown_inventory_approval_integration_test.go)
+refused complete and mixed approval transfers between installations in
+both directions. The SQL qualification comparison refused overlapping
+anchors and an older selection after a newer acceptance. These fixture
+results leave independent selector custody and installed revalidation
+under the original DATA lock open.
