@@ -6016,3 +6016,16 @@ requires both the fresh service plan after stale selector refusal and
 refusal of both plans after administrator demotion. Removing either line
 from a synthetic log failed the check. The integrated Linux run remains
 pending. Independent custody and installed apply remain open.
+
+## Rollback read errors on 24 December
+
+The non-forwarding backup fixture now returns unchanged cgroup IDs
+with a read error on the third observation. It requires refusal with
+no backup forms. The [Linux unit step](../../../scripts/ci/service-lock-tests.sh)
+also requires explicit passes for both helper ownership checks and the
+changed-ID case. Substituting a skip for each of the ten new required
+passes in turn failed the synthetic log check.
+
+The macOS serviceinstall suite, Linux AMD64 integration build and both
+Linux vet configurations passed. Linux root execution of these new cases,
+exclusive service ownership and installed rollback remain open.

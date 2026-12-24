@@ -22,3 +22,6 @@ require_pass TestUpgradeServiceRoots/{stable,unlocked_DATA,different_DATA_open,s
 require_pass TestRollbackRootMatches/{private,system,nil,closed,wrong_name,unclean,relative,file,missing,replacement} \
   TestRollbackRootMatches/{symlink,ancestor_symlink,ancestor_replacement,owner,group,writable,ancestor_owner,ancestor_writable}
 require_pass TestRollbackConfigLock/{config,units}/{stable,competing,unlock,downgrade,replacement,content_change,closed_pin,wrong_mode}
+require_pass TestRollbackUnits TestRollbackGroups TestUpgradeBackupFormsLocked TestUpgradeFormReplacement
+require_pass TestRollbackUnits/{forward_helper,disabled_without_forwarding} TestRollbackGroups/{wrong_helper_uid,wrong_helper_gid}
+require_pass TestUpgradeBackupFormsLocked/{rollback_files_final_displaced_group,rollback_files_final_group_read_error}
