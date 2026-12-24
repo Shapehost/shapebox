@@ -7930,3 +7930,13 @@ Ten PostgreSQL 16.16 tests passed under race detection without skips.
 Linux AMD64 integration compilation and vet passed for machines. The
 processes used disposable records and a simulated supervisor. Durable
 custody and installed verification remain open.
+
+### Customer preview origin port on 25 December 2026
+
+Both fresh admission and replay passed in loopback Chromium with
+PostgreSQL 16.16. During replay the same dashboard hostname on port
+9443 received 403 with no Location or Set-Cookie. The approved origin
+then redeemed the identical form body. The recorder checked both body
+digests in memory. Four gateway tests passed under race detection.
+JavaScript syntax, Linux AMD64 HTTP integration compilation and vet
+passed. DNS approval and the guest were simulated. Public L17 remains open.

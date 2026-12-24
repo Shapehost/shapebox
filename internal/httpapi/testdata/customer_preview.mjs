@@ -76,6 +76,48 @@ try {
   const ticket=await panel.evaluate(ui=>ui.ticket===el('preview-ticket').value ? ui.ticket : null);
   assert.ok(ticket);
 
+  if(host){
+    stage='alternate port';
+    // Serve only the fixture page locally. Chromium supplies the Origin on
+    // the native POST to the same loopback gateway as the shipped form.
+    const alternate=dashboard+':9443';
+    const probe=await context.newPage();
+    await probe.route(alternate+'/',route=>route.fulfill({
+      contentType:'text/html',body:'<!doctype html><body></body>',
+    }),{times:1});
+    await probe.goto(alternate+'/');
+    await probe.evaluate(({bootstrap,ticket})=>{
+      const form=document.createElement('form');
+      form.method='post';
+      form.action=bootstrap;
+      const input=document.createElement('input');
+      input.type='hidden';
+      input.name='token';
+      input.value=ticket;
+      const submit=document.createElement('button');
+      submit.textContent='Submit';
+      form.append(input,submit);
+      document.body.append(form);
+    },{bootstrap,ticket});
+    const [denied]=await Promise.all([
+      probe.waitForResponse(r=>r.url()===bootstrap && r.request().isNavigationRequest()),
+      probe.locator('button').click(),
+    ]);
+    const request=denied.request();
+    assert.equal(request.method(),'POST');
+    assert.equal(await request.headerValue('origin'),alternate);
+    assert.equal(await request.headerValue('content-type'),'application/x-www-form-urlencoded');
+    assert.equal(await request.headerValue('cookie'),null);
+    const body=new URLSearchParams(request.postData());
+    assert.deepEqual([...body.keys()],['token']);
+    assert.ok(body.get('token')===ticket);
+    assert.equal(denied.status(),403);
+    assert.equal(await denied.headerValue('set-cookie'),null);
+    assert.equal(await denied.headerValue('location'),null);
+    assert.deepEqual(await context.cookies(preview),[]);
+    await probe.close();
+  }
+
   stage='submit';
   const [popup,post]=await Promise.all([
     context.waitForEvent('page'),

@@ -890,7 +890,14 @@ cases the dashboard handles CSRF and form submission. The test compares
 the submitted key with the only stored route for the project and machine.
 Replay must keep the original route ID. Both cases require one discovery,
 one consumed ticket and one released attachment before further requests.
-Chromium posts one ticket in a new tab. The gateway
+
+In the replay case Chromium first submits the ticket from an intercepted
+fixture page on the dashboard hostname at port 9443. The gateway must
+return 403 without a redirect or cookie. The recorder compares SHA-256
+digests of both raw POST bodies to verify that the approved origin can
+still redeem the identical ticket. The fresh case skips this extra POST.
+
+In both cases the dashboard opens the ticket in a new tab. The gateway
 sees a cross-site POST with the dashboard Origin and no cookies. Its
 response sets one secure, HTTP-only, host-only Strict cookie. The next
 request carries that exact cookie and no Referer. The new tab has no
