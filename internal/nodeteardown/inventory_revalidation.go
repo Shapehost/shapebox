@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/teardownproof"
@@ -15,9 +17,41 @@ import (
 // two-admin approval, successor and response key independently of the reply.
 // This challenge cannot replace the assignment witness or extend the lease.
 type inventoryRevalidation struct {
+	bound    *assignmentPlanRefresh
 	expected teardownproof.Revalidation
 	key      ed25519.PublicKey
 	fetch    func(context.Context, [32]byte) (teardownproof.Revalidation, []byte, error)
+}
+
+// A reopened review has only the plan-specific callback. The commitment
+// must come from custody independent of the candidate and response.
+type assignmentPlanRefresh struct {
+	plan       teardownproof.AssignmentPlan
+	commitment [32]byte
+	fetch      func(context.Context, [32]byte, teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error)
+}
+
+// Freeze the plan, callbacks and key before the first checkpoint read.
+func (r *inventoryRevalidation) pinResponse(signature []byte, checkpoint string) bool {
+	if !inventoryKeyPresent(r.key) {
+		return false
+	}
+	r.key = bytes.Clone(r.key)
+	if r.bound == nil {
+		return r.fetch != nil
+	}
+	b := *r.bound
+	if r.fetch != nil || b.fetch == nil || b.commitment == [32]byte{} ||
+		b.plan.ResponseKey != [32]byte(r.key) || b.plan.Signature != sha256.Sum256(signature) ||
+		hex.EncodeToString(b.plan.Checkpoint[:]) != checkpoint {
+		return false
+	}
+	pin, err := r.expected.PlanCommitment(b.plan)
+	if err != nil || pin != b.commitment {
+		return false
+	}
+	r.bound = &b
+	return true
 }
 
 // Authenticate a fresh observation before challenging the independent
@@ -42,11 +76,22 @@ func (r inventoryRevalidation) refresh(ctx context.Context, current inventoryAut
 	current.PublicKey = bytes.Clone(current.PublicKey)
 	var nonce [32]byte
 	rand.Read(nonce[:])
-	message, err := e.Message(nonce)
+	fetch := r.fetch
+	var message []byte
+	var err error
+	if r.bound != nil {
+		b := *r.bound
+		message, err = e.PlanMessage(b.plan, nonce)
+		fetch = func(ctx context.Context, nonce [32]byte) (teardownproof.Revalidation, []byte, error) {
+			return b.fetch(ctx, nonce, b.plan)
+		}
+	} else {
+		message, err = e.Message(nonce)
+	}
 	if err != nil || !currentTime() {
 		return zero, errInventoryPreview
 	}
-	observed, signature, err := r.fetch(ctx, nonce)
+	observed, signature, err := fetch(ctx, nonce)
 	if err != nil || observed != e || !ed25519.Verify(r.key, message, signature) || !currentTime() {
 		return zero, errInventoryPreview
 	}

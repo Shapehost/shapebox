@@ -37,12 +37,13 @@ type inventoryReview struct {
 // the signed machine and snapshot evidence. The checkpoint digest is from
 // the independent witness configuration, never the signed body.
 type verifiedInventory struct {
-	pairedAuthority  teardownproof.PairedRevalidation
-	responseKey      [ed25519.PublicKeySize]byte
-	paired           bool
-	preview          inventoryPreview
-	signed           inventoryExport
-	checkpointSHA256 string
+	assignmentAuthority teardownproof.Revalidation
+	pairedAuthority     teardownproof.PairedRevalidation
+	responseKey         [ed25519.PublicKeySize]byte
+	paired              bool
+	preview             inventoryPreview
+	signed              inventoryExport
+	checkpointSHA256    string
 }
 
 func (r inventoryReview) verify(ctx context.Context, signed inventoryExport, local inventoryObservation, read inventoryPairedReader, recheck func() bool) (verifiedInventory, error) {
@@ -123,12 +124,13 @@ func (r inventoryReview) verifyHistory(ctx context.Context, signed inventoryExpo
 		if r.revalidation != nil {
 			v := *r.revalidation
 			e := v.expected
-			if !inventoryKeyPresent(v.key) || v.fetch == nil || bytes.Equal(v.key, w.key) || bytes.Equal(v.key, e.InventoryKey[:]) ||
+			if !v.pinResponse(signed.Signature, checkpointSHA256) || bytes.Equal(v.key, w.key) || bytes.Equal(v.key, e.InventoryKey[:]) ||
 				e.IssuedAt != window.IssuedAt || e.ExpiresAt != window.ExpiresAt || e.QualificationReceiptSHA256 != window.QualificationReceiptSHA256 ||
 				e.ExportSHA256 != FileSHA256(signed.Body) {
 				return verifiedInventory{}, errInventoryPreview
 			}
-			v.key = bytes.Clone(v.key)
+			result.assignmentAuthority = e
+			result.responseKey = [ed25519.PublicKeySize]byte(v.key)
 			walk.revalidationKey = base64.RawURLEncoding.EncodeToString(v.key)
 			observe = func(ctx context.Context) (inventoryAuthority, error) {
 				current, err := r.observe(ctx)
