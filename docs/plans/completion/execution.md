@@ -5810,3 +5810,25 @@ keys. Preview origin tests passed three shuffled race runs. Four
 PostgreSQL 16.16 race tests passed for proof consumption, HTTP session
 boundaries, discovery and revocation, and the [independent client](../../design/independent-client-review.md#terminal-and-preview-combinations-on-16-december).
 Installed DNS, TLS and client qualification remain open.
+
+## Enrollment and stop verification on 24 December
+
+At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
+tests passed without skips on PostgreSQL 16.16 with the Go race detector
+and shuffle seed `1798123546261319000`. The disposable database stopped.
+
+At `d9b058e0d`, the [identity fixture](../../../internal/nodeteardown/joint_client_identity_test.go)
+accepted the original client and rejected all eleven changed identities
+on macOS. Before the fix it accepted trailing data on either the private
+key or the issued certificate. The Linux AMD64 comparator and host
+fixture cross-compiled and passed integration vet. This revision still
+needs the joint Linux run. The fixture checks initial enrollment only.
+Separate reviewer starts do not establish continuous DATA lock ownership
+through installed apply.
+
+The [hosted stop run](https://github.com/Shapehost/shapebox/actions/runs/51606699391/job/159508507829)
+at `211967986` passed the disk sync case `issued_before_challenge` and
+the cross-process approval test. The six inventory and handoff tests
+also passed on that revision. Both disposable databases stopped.
+The stop remained pending with reservations held. LNX-24 still needs
+installed interruption recovery and a durable terminal result.
