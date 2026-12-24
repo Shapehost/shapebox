@@ -6097,3 +6097,9 @@ on `13cf2f984` passed the six earlier joint tests, both ordinary
 subcases and both stop tests. It reported the matching enrollment
 receipt after reopen without redelivery and stopped both databases.
 That run predates the service worker.
+
+The service worker reader now reserves a byte to distinguish EOF from
+the one MiB limit. Six race-enabled cases passed, including an exact
+fit and a trailing frame hidden beyond the limit. The isolated runner's
+portable checks passed and require each case. The Linux AMD64 reviewer
+test binary compiled and integration vet passed.

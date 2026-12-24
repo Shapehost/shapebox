@@ -33,12 +33,16 @@ cleanup() {
 }
 trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
 # Check identity pins and qualified responses before starting any child or database.
-go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
+go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
   tee "$tmp/identity"
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
 for name in private_key CSR leaf_node CA server_URL server_CA duplicate_node sequence node_CA_hash trailing_certificate trailing_key; do
   grep -Eq "^[[:space:]]+--- PASS: TestJointClientIdentityPin/$name [(]" "$tmp/identity"
+done
+grep -q '^--- PASS: TestJointWorkerFrames (' "$tmp/identity"
+for name in short exact extra malformed excess_space hidden_frame; do
+  grep -Eq "^[[:space:]]+--- PASS: TestJointWorkerFrames/$name [(]" "$tmp/identity"
 done
 mkdir "$tmp/docker"
 arch=$(engine image inspect "$image" --format '{{.Architecture}}')
