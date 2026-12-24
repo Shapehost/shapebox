@@ -114,6 +114,36 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 	// Supply a valid forwarding input on a separate DATA root. Neither
 	// network entry point should get past the shared configuration lock.
 	network := networkConfig{Version: 1, DataDir: rootFixture(t), PlanDigest: p.Digest}
+	// Contention must stop both entry points before they read even a
+	// missing configuration. Otherwise a pre-lock read could select stale DATA.
+	blocked := func(ctx context.Context) {
+		t.Helper()
+		for _, run := range []func(context.Context, string) error{PrepareIPv4Forwarding, RecoverIPv4Forwarding} {
+			if err := run(ctx, networkConfigPath); err == nil || err.Error() != "installation already running" {
+				t.Fatalf("expected forwarding lock contention, got %v", err)
+			}
+			entries, err := os.ReadDir(network.DataDir)
+			journalOK(t, err)
+			if len(entries) != 0 {
+				t.Fatal("blocked forwarding changed DATA")
+			}
+			probe, err := os.Open(configRoot)
+			journalOK(t, err)
+			defer probe.Close()
+			if err := unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+				t.Fatal("forwarding displaced the configuration lock", err)
+			}
+		}
+	}
+	func() {
+		lock, err := lockData(configRoot)
+		journalOK(t, err)
+		defer func() { journalOK(t, lock.Close()) }()
+		if _, err := os.Lstat(networkConfigPath); !os.IsNotExist(err) {
+			t.Fatal("expected missing forwarding configuration", err)
+		}
+		blocked(t.Context())
+	}()
 	journalOK(t, exclusive(networkConfigPath, upgradeJSON(t, network), 0600))
 	_, networkHash, err := loadNetworkConfig(networkConfigPath)
 	journalOK(t, err)
@@ -168,11 +198,7 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 		if err := unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
 			t.Fatalf("configuration lock at issuer challenge %d: got %v, want contention", checks+1, err)
 		}
-		for _, run := range []func(context.Context, string) error{PrepareIPv4Forwarding, RecoverIPv4Forwarding} {
-			if err := run(ctx, networkConfigPath); err == nil || err.Error() != "installation already running" {
-				t.Fatalf("expected forwarding lock contention, got %v", err)
-			}
-		}
+		blocked(ctx)
 		checks++
 		return fetch(ctx, node, install, nonce)
 	}

@@ -16,6 +16,7 @@ func TestQualifiedCustodyChanges(t *testing.T) {
 		"stale scope", "scope changed while signing", "final scope error", "final digest error",
 		"selector replaced during scope", "anchor replaced during scope",
 		"selector replaced during signing", "anchor replaced during signing",
+		"selector replaced during final digest", "anchor replaced during final digest",
 		"signer failed", "cancelled before reply", "cancelled during signing",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -47,6 +48,17 @@ func TestQualifiedCustodyChanges(t *testing.T) {
 			r.Current = func(ctx context.Context) ([32]byte, error) {
 				reads++
 				pin, err := current(ctx)
+				if reads == 5 && (name == "selector replaced during final digest" || name == "anchor replaced during final digest") {
+					if scopes != 2 || signatures != 1 || err != nil || pin == [32]byte{} {
+						t.Fatal("expected valid final digest after signing and second scope", scopes, signatures, err)
+					}
+					if name == "selector replaced during final digest" {
+						replace(r.SelectorPath)
+					} else {
+						replace(r.AnchorPath)
+					}
+					return pin, err
+				}
 				if name == "final digest error" && scopes == 2 {
 					if err != nil {
 						t.Fatal(err)
@@ -117,8 +129,8 @@ func TestQualifiedCustodyChanges(t *testing.T) {
 				if changed || reads != want || scopes != 2 || signatures != 1 {
 					t.Fatal("expected lookup error with unchanged evidence after signing", changed, reads, scopes, signatures)
 				}
-			case "pin changed after second scope":
-				if !changed || reads != 5 || scopes != 2 || signatures != 1 {
+			case "pin changed after second scope", "selector replaced during final digest", "anchor replaced during final digest":
+				if ctx.Err() != nil || !changed || reads != 5 || scopes != 2 || signatures != 1 {
 					t.Fatal("expected refusal after final digest read", changed, reads, scopes, signatures)
 				}
 			case "cancelled before reply":

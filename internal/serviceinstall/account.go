@@ -39,13 +39,14 @@ func parseAccount(passwd, group, groups string) (Account, error) {
 	return requiredAccount, nil
 }
 
-type boundedOutput struct{ bytes.Buffer }
+// Keep the buffer private so io.Copy cannot bypass Write via ReadFrom.
+type boundedOutput struct{ buf bytes.Buffer }
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > 16384 {
+	if len(p) > 16384-b.buf.Len() {
 		return 0, errors.New("command output limit")
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
 
 func commandContext(ctx context.Context, binary string, args ...string) (context.Context, context.CancelFunc) {
@@ -71,7 +72,7 @@ func command(ctx context.Context, binary string, args ...string) ([]byte, error)
 	if e := c.Run(); e != nil {
 		return nil, errors.New("bounded service prerequisite command failed")
 	}
-	return b.Bytes(), nil
+	return b.buf.Bytes(), nil
 }
 func verifyAccount(ctx context.Context) (Account, error) {
 	if _, e := os.Lstat("/nonexistent"); !os.IsNotExist(e) {
