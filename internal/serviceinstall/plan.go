@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	protected "github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/installer"
@@ -31,10 +30,6 @@ const helperUnitName = "shapebox-helper.service"
 const maxJSON = 16384
 
 var ErrRecoveryRequired = errors.New("split service installation requires explicit recovery")
-
-// ErrUpgradedInstallation signals the presence of the upgrade directory.
-// It makes no claim that an upgrade finished or its records are valid.
-var ErrUpgradedInstallation = fmt.Errorf("%w: DATA/service-upgrade exists. Preserve all installation records. Upgrade verification (upgrade-verify) is unavailable", ErrRecoveryRequired)
 
 type RuntimeConfig struct {
 	TrustFile            string                            `json:"trust_file"`
