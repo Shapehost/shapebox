@@ -5862,6 +5862,10 @@ remained live. Installed recovery and apply remain open.
 
 S08 at `7cadeb3fd` passed [three Linux runs of the rollback checks](../../design/upgrade-interruption-review.md#stopped-services-during-rollback-review-on-17-december-2026).
 A changed service transition or cgroup invalidated the file comparison.
+On 24 December the serviceinstall package passed on macOS. The Linux
+AMD64 integration build included separate helper cgroup UID and GID
+refusals with mode 0755. Both Linux vet configurations passed. These
+two new cases still need execution as root on Linux.
 Exclusive ownership and installed interruption and rollback remain open.
 
 ### Installation history review on 17 December 2026
