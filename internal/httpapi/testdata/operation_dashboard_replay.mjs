@@ -97,7 +97,13 @@ try {
   }
   assert.match(await status.innerText(),/: pending/);
   stage='confirmed snapshot';
+  const terminal=page.waitForResponse(response=>
+    response.url()===projectURL+'/operations/'+operation && response.request().method()==='GET');
   release();
+  const response=await terminal;
+  assert.equal(response.status(),200);
+  const {ID,ProjectID,Status,Revision}=await response.json();
+  assert.deepEqual([ID,ProjectID,Status,Revision],[operation,project,'succeeded',2]);
   await page.waitForFunction(id=>operationSnapshot?.id===id && operationSnapshot.revision===2 &&
     operationSnapshot.state==='succeeded' && operationEvents===null,operation);
   assert.ok((await status.innerText()).startsWith('Lifecycle operation '+operation+': succeeded'));

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {loadBrowser} from '../../../scripts/lab/snapshot_recovery_browser.mjs';
 
-let browser, stage='startup', passed=false;
+let browser, stage='startup', passed=false, requestKey;
 try {
   let input='';
   process.stdin.setEncoding('utf8');
@@ -63,8 +63,11 @@ try {
   assert.equal(admitted.replayed,Boolean(host));
   const selected=admitted.preview.expected_host;
   assert.match(selected,/^[a-f0-9]{32}\.apps\.example\.org$/);
-  if(host)assert.equal(selected,host);
-  else assert.match(created.request().postDataJSON().key,/^[a-f0-9]{32}$/);
+  requestKey=created.request().postDataJSON().key;
+  if(host){
+    assert.equal(selected,host);
+    assert.equal(requestKey,'first');
+  }else assert.match(requestKey,/^[a-f0-9]{32}$/);
   preview='https://'+selected+':8443';
   assert.equal(admitted.origin,preview);
   const bootstrap=preview+'/_agents/bootstrap';
@@ -118,5 +121,5 @@ try {
 } finally {
   const version=browser?.version() ?? '';
   try { await browser?.close(); } catch { passed=false; process.exitCode=1; }
-  console.log(JSON.stringify({passed,stage,version}));
+  console.log(JSON.stringify({passed,stage,version,requestKey:passed?requestKey:undefined}));
 }

@@ -259,8 +259,11 @@ It requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
 unit directory tests. It also checks all 31 freezer pin cases, 31 control
 cases and 19 binding cases. A parent test can pass with skipped subtests.
-The runner also requires four rollback suites and twenty-nine individual
+The runner also requires four rollback suites and 34 individual
 passes for service state, cgroup ownership and backup comparisons.
+The forward review compares the node, helper and any forwarding unit
+again after hashing the helper executable. A pending job or changed
+transition timestamp invalidates the observation.
 Both forwarding configurations must pass. A changed cgroup ID or a failed
 read with matching IDs must block rollback both before and after file
 confirmation. The fourth observation also checks service transitions,
@@ -330,15 +333,39 @@ Run the selector on Linux for release evidence. At `6f46ae269`, macOS selected
 `/run` for the network transaction lock. The [Linux guard report](reports/s39-linux-guards-2026-12-14.md)
 records the isolated setup, compiler memory limits and privileged test skip.
 
+## Separate PostgreSQL restore checks
+
+The [restore workflow](../.github/workflows/restore.yml) runs on demand
+and on same-repository pull requests to main that touch its paths.
+The [runner](../scripts/ci/restore-tests.sh) starts two disposable
+PostgreSQL 16 clusters on private Unix sockets. It clears inherited
+test settings, verifies distinct cluster identifiers and runs with
+the race detector. A skipped case, a missing required pass, a leftover
+target database or a failed server shutdown fails the job.
+
+The tests cover audit timestamps before and after actor removal,
+customer approval after a [fenced logical restore](design/customer-preview-domains.md#fenced-logical-restore-on-24-december),
+[upgrade history](reports/upgrade-fenced-history-2026-12-14.md#verification)
+before and after reporting, interrupted restore, fencing and takeover.
+For both seeded and archive restores the runner requires individual
+passes for reload refusal after a stale withdrawal floor, replay,
+unavailable authority, cancellation or a signed response with an error.
+The runner also requires `TestCustomerRouteFencedRestore` to pass.
+It checks that a pending route survives both snapshots unchanged
+and that neither an old nor a fresh session can replay a withdrawn
+assignment after restore. A separate required pass for
+`TestCustomerAccessFencedRestore` checks ticket issuance, redemption
+and browser attachment while an unused ticket is still live.
+The customer authority and artifact backend are fixtures. The binary
+drill and deployed recovery still need separate evidence.
+
 ## What does not run, and why
 
 | Not run | Why | Where it runs instead |
 | --- | --- | --- |
 | The rest of `internal/hostruntime` | The whole package runs for more than 100 minutes, its power-loss and I/O fault matrices alone for more than 30, and its root fixtures need `--privileged` (protected namespaces owned by uid 0, `/run` locks) | Lab host or Colima, by `-run` pattern, as in [the hostruntime test environment](testing/hostruntime-test-environment.md) |
 | `internal/m3purge` `TestInventoryRefuses/nested_mount` | It mounts a tmpfs with `mount(2)`, which needs `CAP_SYS_ADMIN`; an unprivileged container gets `EPERM` (`operation not permitted`). The other four refusal cases of the same test run | A privileged container |
-| `TestCustomerApprovalArchiveRestore`, `TestCustomerRouteFencedRestore` and `TestCustomerAccessFencedRestore` (`internal/machines`) | Requires `SHAPEBOX_TEST_DATABASE_URL`, a separate disposable cluster in `SHAPEBOX_TEST_RESTORE_DATABASE_URL` and client tools in `SHAPEBOX_TEST_POSTGRES_BIN`. Missing settings skip the test. Equal cluster identifiers fail it. | [Fenced logical restore](design/customer-preview-domains.md#fenced-logical-restore-on-24-december) on PostgreSQL 16.16 |
-| `TestControlPlaneDisasterRecovery`, `TestControlPlaneDisasterRecoveryDrillSeed` and `TestUpgradeReconcileFencedBackups` (`internal/machines`) | They need `SHAPEBOX_TEST_POSTGRES_BIN` (PostgreSQL client tools, which the Go image does not have) and a second server in `SHAPEBOX_TEST_RESTORE_DATABASE_URL`; unset, they skip | The local DR drill (`scripts/lab/control_plane_dr_drill.sh`) for the first two and the [fenced history rehearsal](reports/upgrade-fenced-history-2026-12-14.md#verification) for the third |
-| [`TestRestoreAuditEventAges`](../internal/cprecovery/audit_retention_restore_integration_test.go) | Requires a disposable database and `SHAPEBOX_TEST_POSTGRES_BIN`. Set `SHAPEBOX_TEST_RESTORE_DATABASE_URL` for the separate-cluster case. | On 15 December 2026 PostgreSQL 16.16 on Linux ARM64 passed three runs with separate clusters and three with separate databases on one cluster at `fe79ff8f9`. All six preserved the original timestamps and expired prefix after source removal. |
+| `TestControlPlaneDisasterRecoveryDrillSeed` | Requires a private drill directory and built command binaries | [Local disaster recovery drill](../scripts/lab/control_plane_dr_drill.sh) |
 | `internal/qualificationtest` with `-tags integration` | It has no test files | — |
 | `internal/nodeclient` `TestPublicationWorkerStorageFullOnRealS3` (integration-tagged) | It fills an S3-compatible store and needs `SHAPEBOX_TEST_S3_STORAGE_FULL=1` and a loopback store; unset, it skips | Lab host with the S3 sidecar ([S3 contract suite](testing/s3-contract-suite.md)) |
 | The `artifactscale` tests (`internal/cprecovery`, OPS-18) | An opt-in measurement harness, not a pass/fail contract: it needs a loopback S3 store and a tier plan. `lint` compiles and vets it | Lab host, as in the OPS-18 report |
@@ -371,8 +398,22 @@ to `internal/serviceinstall`. It requires an explicit pass for
 forwarding lock contention at both issuer challenges, refusal without
 systemd and lock release. It also checks the stopped review and forward
 freeze entry points with busy unit and configuration directories and
-with both available. It stops before any freezer operation and cannot
-verify installed recovery.
+with both available. A blocked forwarding transaction must leave its
+separate data directory empty. The test stops before any freezer
+operation and cannot verify installed recovery.
+
+The joint runner requires four restart tests and their 28 subcases
+under the race detector. The process test starts its own children.
+The final lookup cases check the last nanosecond of the export window
+and expiry while the caller still has time left. Separate directories
+let the test replace either custody file without changing the other
+file's parent.
+
+Before starting the isolated worker, the joint runner checks all six
+frame boundaries and fourteen completion cases. An initial completion
+must encode the entire zero-valued request. A resumed completion must
+identify the pinned certificate, operation and command digest. The SQL
+parent compares the operation and digest against its expected values.
 
 The [fixture runner](../scripts/lab/teardown-joint-test.sh) needs a
 non-root user for `initdb` and a local Docker socket. This job runs on
@@ -397,10 +438,13 @@ must a timeout returned with a valid signature on the final challenge.
 The regular PostgreSQL job skips the six joint tests without the
 isolated child.
 
-The runner requires all seven qualified plan response cases before
-starting PostgreSQL. They cover a fresh response, replay, the old wire
-version, a different certificate, sequence or challenge, and a refresh
-without a plan. The race-enabled run also requires explicit passes for
+Before starting PostgreSQL, the runner requires eight qualified plan
+response cases. They cover a fresh response, replay, the old wire
+version, a different certificate, sequence or challenge, a refresh
+without a plan and a signed reply returned with a timeout. The last
+case must return no authority even when the caller's context is live.
+
+The race-enabled run also requires explicit passes for
 one-shot selector publication, file custody, selector decoding and
 anchor matching. It checks that administrator approvals cannot transfer
 between installations and that the SQL comparison refuses overlapping

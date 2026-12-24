@@ -79,7 +79,34 @@ func (g *Gateway) CustomerTLSConfig(ctx context.Context, material previeworigin.
 		if err != nil || g.ctx.Err() != nil {
 			return nil, errUnavailable
 		}
-		return selected, nil
+		return bindHandshakeLifetime(g.ctx, selected)
+	}
+	return cfg, nil
+}
+
+// A handshake can outlive the gateway that selected its configuration.
+// Recheck shutdown after each callback because both consult the operator.
+func bindHandshakeLifetime(ctx context.Context, selected *tls.Config) (*tls.Config, error) {
+	if ctx.Err() != nil || selected == nil || selected.GetCertificate == nil || selected.VerifyConnection == nil {
+		return nil, errUnavailable
+	}
+	cfg := selected.Clone()
+	get, verify := selected.GetCertificate, selected.VerifyConnection
+	cfg.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if ctx.Err() != nil {
+			return nil, errUnavailable
+		}
+		cert, err := get(hello)
+		if err != nil || ctx.Err() != nil {
+			return nil, errUnavailable
+		}
+		return cert, nil
+	}
+	cfg.VerifyConnection = func(state tls.ConnectionState) error {
+		if ctx.Err() != nil || verify(state) != nil || ctx.Err() != nil {
+			return errUnavailable
+		}
+		return nil
 	}
 	return cfg, nil
 }

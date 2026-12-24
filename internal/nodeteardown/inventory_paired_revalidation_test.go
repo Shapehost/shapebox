@@ -235,7 +235,7 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	for _, name := range []string{"fresh", "replayed response", "v1 response", "different certificate", "different sequence", "different challenge", "non-plan refresh"} {
+	for _, name := range []string{"fresh", "replayed response", "v1 response", "different certificate", "different sequence", "different challenge", "non-plan refresh", "signed error"} {
 		t.Run(name, func(t *testing.T) {
 			pin := client
 			r := pairedInventoryRevalidation{expected: expected, key: public, qualified: &pin}
@@ -269,6 +269,9 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 					t.Fatal(err)
 				}
 				saved = ed25519.Sign(signer, msg)
+				if name == "signed error" {
+					return expected, saved, context.DeadlineExceeded
+				}
 				return expected, saved, nil
 			}
 			if name == "different challenge" {
@@ -296,7 +299,7 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 					t.Fatal("previous signature was never presented")
 				}
 			}
-			if err != errInventoryPreview || !reflect.DeepEqual(got, inventoryAuthority{}) {
+			if ctx.Err() != nil || err != errInventoryPreview || !reflect.DeepEqual(got, inventoryAuthority{}) {
 				t.Fatal("expected refusal without authority", err)
 			}
 		})
