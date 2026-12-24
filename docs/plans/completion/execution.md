@@ -6039,3 +6039,15 @@ vet configurations passed. The runner rejected each synthetic skip
 among four rollback parents and twenty named subtests. The new cases
 still need hosted root execution. Installed cgroup behavior and
 exclusive service ownership remain open.
+
+## Customer approval after a fenced restore on 24 December
+
+Five shuffled, race-enabled machines tests passed on PostgreSQL 16.16.
+The [logical restore](../../design/customer-preview-domains.md#fenced-logical-restore-on-24-december)
+used two independent clusters. The copied administrator session failed
+and the operator refused the withdrawn proof despite its presence in the
+backup. Reconciliation succeeded with a fresh session and a new proof at
+a higher generation. Both restore tests rejected signed replies returned
+with errors. No target database remained. A separate negative run rejected
+a shared cluster and integration vet passed. Durable operator recovery and
+live gateway qualification remain open.
