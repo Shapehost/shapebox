@@ -7513,3 +7513,27 @@ showed TestTeardownJointPairedInventory passing. Its earlier rollback
 output was truncated. The workflow required the TestRollbackEntryUnavailable
 pass marker before running joint inventory, so that evidence is indirect.
 Installed S08 remains open.
+
+## Locked ordinary history confirmation on 24 December
+
+At `841cb0900` the portable node suite passed 24 top-level tests under
+race detection and shuffle. Ordinary and mixed reviews challenged the
+plan on all three walks. A plain response, a replay and inconsistent
+custody failed. At `b9b5cc057` the private Linux reviewer compares the
+original installation and encoded plan before the first challenge, then
+the full [assignment commitment](../../design/teardown-freshness.md)
+after the final checkpoint. It returns no applicable plan.
+
+At `2aeb6dfd6` the two Linux integration binaries cross-compiled for
+AMD64. Integration vet passed for machines, hostruntime and nodeteardown.
+PostgreSQL 16.16 passed the ordinary and mixed node bridge tests, issuer
+snapshot and revalidation under race detection and shuffle, including
+the assignment plan subtest. The disposable cluster stopped.
+
+The [joint runner](../../../scripts/lab/teardown-joint-test.sh) refused
+each simulated issuer skip and either missing confirmation marker.
+Its ordinary fixture now places DATA under the private /var/lib mount
+and the installation file under /root. The fixture retains the baseline
+in memory. The complete Linux exchange still awaits hosted execution.
+Production custody, installed confirmation and INS-46 remain open.
+No retained history was modified.

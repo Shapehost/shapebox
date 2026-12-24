@@ -446,6 +446,13 @@ with both available. A blocked forwarding transaction must leave its
 separate data directory empty. The test stops before any freezer
 operation and cannot verify installed recovery.
 
+The joint runner requires explicit PostgreSQL passes for inventory
+revalidation, its `assignment_plan` case and the handoff issuer snapshot.
+The issuer fixtures check changes to custody and administrator status.
+For both a single assignment and a restart, the Linux fixture must
+confirm the retained plan under a second DATA lock with three fresh
+signed challenges. This leaves installed lock verification open.
+
 The joint runner requires four restart tests and their 28 subcases
 under the race detector. The process test starts its own children.
 The final lookup cases check the last nanosecond of the export window

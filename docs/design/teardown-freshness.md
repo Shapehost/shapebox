@@ -982,6 +982,22 @@ Four custody reads bracket the witnessed database checks and signing.
 A missing commitment, changed history or loss of administrator status
 blocks the response. Each installation still needs its own two-admin
 review. The issuer alone cannot establish that the node holds the original
-DATA lock. Production custody, locked confirmation and an installed drill
-remain open. Unassigned history blocks teardown. This grants no apply
-authority.
+DATA lock. Unassigned history blocks teardown.
+
+The private Linux comparison runs only when the ordinary planner already
+accounts for the workspace. It hashes the complete encoded plan, keeps the
+plan inside the locked callback and returns only evidence for independent
+custody. The paired exception remains separate.
+
+On confirmation, the reviewer acquires the original DATA lock again.
+Before contacting either authority it compares the plan file hash, install
+file, intent, completion and DATA identity with the retained values.
+Each of three workspace walks needs a new signed plan response and an
+independent assignment witness. A plain response cannot satisfy this
+request. The reviewer repeats the installation checks around the single
+rebuild and after the final checkpoint read, then compares all ten fields
+and the commitment. A changed request or workspace graph fails review.
+
+These private comparisons cannot authorize apply. Production custody and
+installed verification remain open. Any future apply still requires fresh
+confirmation under the original lock without an intervening unlock.
