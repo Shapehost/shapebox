@@ -772,6 +772,13 @@ itself under the verified parent. The reviewer compares boot, transition
 times and directory identities across the file scan and confirms the
 files again after the second observation. Failure withholds all forms.
 
+The 24 December revision checks the opened freeze request and event
+files against the [freezer file rules](../../internal/serviceinstall/upgrade_freezer_pin_linux.go).
+Each must be a regular file owned by root with group root, one link
+and no group or other write permission. This applies to the system
+slice and both services. A current value of zero alone cannot exclude
+another writer. The earlier run below predates these checks.
+
 Ten selected Linux ARM64 tests passed three shuffled runs without
 skips. Each run included 37 unit cases, 37 group cases and 46 locked
 backup cases. The latter covered a restart, a boot change, a displaced

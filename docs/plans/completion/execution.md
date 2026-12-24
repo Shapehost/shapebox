@@ -6006,3 +6006,16 @@ both directions. The SQL qualification comparison refused overlapping
 anchors and an older selection after a newer acceptance. These fixture
 results leave independent selector custody and installed revalidation
 under the original DATA lock open.
+
+## Rollback freezer file checks on 24 December
+
+The [stopped-service reader](../../../internal/serviceinstall/upgrade_rollback_groups_linux.go)
+now rejects untrusted freeze request and event files even with the expected
+contents. Five new cases cover helper ownership, node group, writable
+slice controls and an extra link to the helper event file.
+
+The macOS serviceinstall suite, Linux AMD64 test build and both Linux
+vet configurations passed. The runner rejected each synthetic skip
+among four rollback parents and twenty named subtests. The new cases
+still need hosted root execution. Installed cgroup behavior and
+exclusive service ownership remain open.
