@@ -7430,3 +7430,28 @@ case adds one baseline build and drain check under the held lock. The
 fixture now expects 14 builds and 22 drain checks. Linux AMD64 integration
 compilation and vet passed. Hosted execution and independent review of
 each retained installation remain outstanding.
+
+## Rollback, retention and operator inventory on 24 December
+
+At `00295c337` the [rollback review](../../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+compares the pinned file stamps and contents again after the fourth
+service observation. Replacing a backup or rewriting a live unit during
+that read must withhold the result. Linux AMD64 compilation and vet
+passed. The runner rejected each of eight simulated skips during this
+last observation. Hosted execution and installed service control remain
+open. Sampling cannot exclude changes between observations.
+
+At `2b6681f21` the [backup scheduler](../../../internal/cprecovery/schedule.go)
+checks exact directory modes. It checks the root before ranking, removal
+and status publication. Eleven focused tests passed under the race
+detector, including read-only and sticky directories. The wider run
+could not create the one to five GiB sparse files in four subtests of
+`TestRetentionNeverDeletesNewestVerified`. Those cases still require CI.
+
+At `0f13f53d8` and `f98697509` the [operator inventory](../../operator/nodes.md#inventory)
+uses bytewise ID order. The CLI package passed under the race detector
+and all 84 dashboard tests passed. PostgreSQL 16.16 with the
+`en_US.UTF-8` locale passed both the four-page mixed-case test and the
+2,503-node test under the race detector. The disposable cluster stopped.
+These tests cover pagination correctness. Query cost on installations
+whose indexes use a different collation remains unmeasured.
