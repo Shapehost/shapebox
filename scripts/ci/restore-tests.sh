@@ -77,6 +77,8 @@ run_cases ./internal/machines 'CustomerApproval(Archive)?Restore|Customer(Route|
   CustomerApproval{,Archive}Restore{,/signature,/nonce_replay,/unknown_signer,/denied,/unavailable,/signed_error,/installation,/project,/binding,/generation,/assignment,/receipt,/cancelled} \
   CustomerApproval{,Archive}Restore/reload_{stale_floor,replay,unavailable,cancelled,signed_error} \
   CustomerRouteFencedRestore CustomerAccessFencedRestore UpgradeReconcileFencedBackups{,/before-report,/after-report}
+run_cases ./internal/machines RuntimeReplayAfterSourceRemoval \
+  RuntimeReplayAfterSourceRemoval{,/source,/fenced,/takeover}
 run_cases ./internal/machines ControlPlaneDisasterRecovery \
   ControlPlaneDisasterRecovery{,/fenced_restore,/takeover_keeps_node_identities} \
   ControlPlaneDisasterRecovery/{fenced_restore,takeover_keeps_node_identities}/pruned_runtime_replay \
