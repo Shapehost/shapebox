@@ -12,7 +12,8 @@ import (
 
 func TestQualifiedCustodyChanges(t *testing.T) {
 	for _, name := range []string{
-		"wrong pin", "pin changed while signing", "stale scope", "scope changed while signing",
+		"wrong pin", "pin changed while signing", "pin changed after second scope",
+		"stale scope", "scope changed while signing",
 		"selector replaced during scope", "anchor replaced during scope",
 		"selector replaced during signing", "anchor replaced during signing",
 		"signer failed", "cancelled before reply", "cancelled during signing",
@@ -23,6 +24,7 @@ func TestQualifiedCustodyChanges(t *testing.T) {
 			r, anchor := restartCustodyFixture(t)
 			current, scope, sign := r.Current, r.Scope, r.Sign
 			var signed, changed bool
+			var reads, scopes, signatures int
 
 			// Swap only the inode. The file contents, owner and mode stay valid.
 			replace := func(path string) {
@@ -43,8 +45,10 @@ func TestQualifiedCustodyChanges(t *testing.T) {
 				changed = true
 			}
 			r.Current = func(ctx context.Context) ([32]byte, error) {
+				reads++
 				pin, err := current(ctx)
-				if name == "wrong pin" || name == "pin changed while signing" && signed {
+				if name == "wrong pin" || name == "pin changed while signing" && signed ||
+					name == "pin changed after second scope" && scopes == 2 {
 					pin[0] ^= 1
 					changed = true
 				}
@@ -52,6 +56,7 @@ func TestQualifiedCustodyChanges(t *testing.T) {
 			}
 			r.Scope = func(ctx context.Context) (teardownReviewScope, error) {
 				got, err := scope(ctx)
+				scopes++
 				if err != nil || got != anchor.Pins.Scope {
 					t.Fatal("unexpected fixture scope", err)
 				}
@@ -73,6 +78,7 @@ func TestQualifiedCustodyChanges(t *testing.T) {
 					t.Fatal("fixture signature", err)
 				}
 				signed = true
+				signatures++
 				switch name {
 				case "selector replaced during signing":
 					replace(r.SelectorPath)
@@ -94,6 +100,10 @@ func TestQualifiedCustodyChanges(t *testing.T) {
 				t.Fatal("custody change exposed signed material", err)
 			}
 			switch name {
+			case "pin changed after second scope":
+				if !changed || reads != 5 || scopes != 2 || signatures != 1 {
+					t.Fatal("expected refusal after final digest read", changed, reads, scopes, signatures)
+				}
 			case "cancelled before reply":
 				if signed {
 					t.Fatal("cancelled request reached signer")

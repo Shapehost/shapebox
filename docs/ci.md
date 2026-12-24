@@ -371,7 +371,9 @@ for explicit passes from all six top-level tests and the ordinary
 `single` and `restart` subcases.
 The paired run must report a fresh service identity plan after rejecting
 the previous selector and refusal of both qualified plans after one
-administrator loses access. The regular PostgreSQL job skips these
+administrator loses access. It must also confirm two service issuers,
+twelve fresh custody processes and a successful service plan check after
+the fixture restores the administrator role. The regular PostgreSQL job skips these
 tests without the isolated child.
 
 To reproduce the fixtures, check out the tested revision on an approved

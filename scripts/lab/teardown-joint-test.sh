@@ -92,6 +92,8 @@ done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
 grep -q 'fresh service identity plan verified after prior selector refusal$' "$tmp/result"
 grep -q 'both qualified plans refused after administrator demotion$' "$tmp/result"
+grep -q 'two service issuers and twelve fresh custody processes completed$' "$tmp/result"
+grep -q 'service plan verified again after fixture administrator restoration$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointWarmInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointFourOwnerInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointEnrolledOrdinaryHandoff (' "$tmp/result"

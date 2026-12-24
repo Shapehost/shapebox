@@ -6113,3 +6113,17 @@ and image pin checks passed. The Linux AMD64 integration build included
 `TestRollbackEntryUnavailable` and both Linux vet configurations passed.
 Execution of this revision on hosted Linux remains pending. Refusal
 without systemd cannot establish installed service ownership or rollback.
+
+## Custodian restart and late selector changes on 24 December
+
+Twelve focused tests passed without skips under the race detector with
+PostgreSQL 16.16. In the [late change case](../../../internal/machines/teardown_inventory_reopen_change_test.go)
+the fifth digest read changed after two scope checks and one signature.
+The reply returned a conflict, zero proof and no signature. Linux AMD64
+integration vet passed for machines, node teardown and host runtime.
+
+The joint runner now requires restart and administrator restoration
+evidence alongside selector refusal and demotion. Removing each of the
+four messages separately failed the synthetic log check. The integrated
+Linux run remains pending. The supervisor still holds the selector digest
+and signing key. Independent installed custody and apply remain open.
