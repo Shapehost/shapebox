@@ -49,6 +49,10 @@ func (c *Client) RecoverQualification(ctx context.Context) error {
 		c.mu.Unlock()
 		return errors.New("client closed")
 	}
+	if c.unconfirmed != nil {
+		c.mu.Unlock()
+		return errIdentityUnconfirmed
+	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	if e := c.validateQualification(); e != nil {
@@ -203,8 +207,8 @@ func (c *Client) RecoverQualification(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.state.Qualification != p || c.qualificationEpoch != v.epoch || c.state.NodeID != v.node {
-		return errStateChanged
+	if err := c.checkQualificationViewLocked(p, &v); err != nil {
+		return err
 	}
 	if e := c.archiveQualificationWith(p, "explicit_retirement", otherGeneration); e != nil {
 		return e
@@ -518,8 +522,8 @@ func (c *Client) recoverPrunedQualificationKey(p *qualificationProgress, v *qual
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.state.Qualification != p || c.qualificationEpoch != v.epoch || c.state.NodeID != v.node {
-		return errStateChanged
+	if err := c.checkQualificationViewLocked(p, v); err != nil {
+		return err
 	}
 	// Key-only progress (validation ties every other field to a challenge).
 	if p.Challenge != nil || p.Started || p.Receipt != nil || p.Accepted != nil || p.Fence != nil || p.Retirement != nil {

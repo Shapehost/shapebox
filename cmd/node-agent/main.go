@@ -725,7 +725,11 @@ func run(args []string) error {
 		}
 		var wait time.Duration
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "Control plane unavailable; retrying with bounded backoff")
+			if nodeclient.RotationInstallFailed(err) {
+				fmt.Fprintln(os.Stderr, "Cannot persist rotated identity locally, retrying with bounded backoff")
+			} else {
+				fmt.Fprintln(os.Stderr, "Control plane unavailable; retrying with bounded backoff")
+			}
 			wait = backoff
 			backoff *= 2
 			if backoff > 30*time.Second {

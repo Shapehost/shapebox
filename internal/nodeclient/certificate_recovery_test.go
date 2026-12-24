@@ -53,12 +53,17 @@ func recoveryTestLeaf(t *testing.T, ca, key, csrPEM []byte, node string, expired
 }
 func certificateRecoveryFixture(t *testing.T, h func(http.ResponseWriter, *http.Request, []byte, []byte)) (Config, *Client, []byte, []byte) {
 	t.Helper()
+	return certificateReplacementFixture(t, true, h)
+}
+
+func certificateReplacementFixture(t *testing.T, expired bool, h func(http.ResponseWriter, *http.Request, []byte, []byte)) (Config, *Client, []byte, []byte) {
+	t.Helper()
 	ca, key, e := nodepki.CreateCA(time.Now().Add(-2 * time.Hour))
 	if e != nil {
 		t.Fatal(e)
 	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if len(r.TLS.PeerCertificates) != 0 {
+		if expired && len(r.TLS.PeerCertificates) != 0 {
 			t.Error("expired identity sent over TLS")
 		}
 		h(w, r, ca, key)
@@ -80,7 +85,7 @@ func certificateRecoveryFixture(t *testing.T, h func(http.ResponseWriter, *http.
 	}
 	c.state.NodeID = strings.Repeat("1", 32)
 	c.state.Sequence = 42
-	c.state.CertificatePEM = recoveryTestLeaf(t, ca, key, c.state.CSRPEM, c.state.NodeID, true)
+	c.state.CertificatePEM = recoveryTestLeaf(t, ca, key, c.state.CSRPEM, c.state.NodeID, expired)
 	if e = c.save(); e != nil {
 		t.Fatal(e)
 	}
