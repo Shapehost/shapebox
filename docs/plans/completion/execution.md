@@ -6944,6 +6944,22 @@ suite passed. The Linux AMD64 integration package compiled and vet
 passed with and without integration tags. Hosted root execution of
 the combined cases and installed rollback remain open.
 
+## Scheduled recovery and split roles on 24 December
+
+At `6430ff3fb` the seven new required passes in the
+[restore runner](../../../scripts/ci/restore-tests.sh) passed in a
+focused run with the race detector on PostgreSQL 16.16. The split-role
+test used one cluster. The runtime role could not restore and the
+non-superuser with CREATEDB completed the restore check.
+
+After source removal, scheduled takeover verified 132 tables and 116 rows
+on a second cluster. The fenced startup test opened two encrypted points
+in order 1, 0, 1. Each loopback control plane refused the old ticket and
+certificate and accepted fresh enrollment and a heartbeat. At compiled
+epoch zero, restored floors 1, 0, 1 produced 1, 0, 1 warnings respectively.
+Neither cluster retained temporary databases or test roles. Both stopped.
+The complete hosted job and installed recovery remain outstanding.
+
 ## Pending route recovery on 24 December
 
 The [paired archive check](../../../internal/machines/preview_customer_route_restore_integration_test.go)
@@ -7340,9 +7356,8 @@ both enrolled handoffs, the qualified client and the separate stop checks.
 The log tail was truncated. The frame and completion counts come from
 the required pass checks in that revision.
 
-At `f5e0a0881` all four additional account disablement cases passed
-twice on PostgreSQL 16.16 with race detection, including a final run
-with per-case cleanup. Disabling either administrator before signing or
+All four account disablement cases passed on PostgreSQL 16.16 with
+race detection before and after the per-case cleanup added in `f5e0a0881`. Disabling either administrator before signing or
 before sending the reply withheld the response. Issuer recovery also
 failed while the account was disabled. After reactivation, a fresh
 challenge produced a verified signature. The fixture kept the same plan,
