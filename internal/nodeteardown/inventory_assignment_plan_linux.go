@@ -32,24 +32,29 @@ func (r ordinaryAssignmentReview) preview(ctx context.Context, env Environment, 
 	return r.compare(ctx, env, in, nil)
 }
 
-func (r ordinaryAssignmentReview) confirm(ctx context.Context, env Environment, in Input, retained ordinaryAssignmentEvidence, fetch func(context.Context, [32]byte, teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error)) error {
-	if fetch == nil || retained.commitment == [32]byte{} {
+// A second locked comparison opens the record itself. The caller supplies
+// the digest from independent custody, never a pre-decoded plan.
+type ordinaryAssignmentRecord struct {
+	path  string
+	pin   [32]byte
+	fetch func(context.Context, [32]byte, teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error)
+}
+
+func (r ordinaryAssignmentReview) confirm(ctx context.Context, env Environment, in Input, record ordinaryAssignmentRecord) error {
+	if record.fetch == nil || record.pin == [32]byte{} || record.path == "" || record.path == r.installPath {
 		return errInventoryPreview
 	}
-	_, err := r.compare(ctx, env, in, &assignmentPlanRefresh{plan: retained.plan, commitment: retained.commitment, fetch: fetch})
+	_, err := r.compare(ctx, env, in, &record)
 	return err
 }
 
-func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, in Input, bound *assignmentPlanRefresh) (ordinaryAssignmentEvidence, error) {
+func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, in Input, record *ordinaryAssignmentRecord) (ordinaryAssignmentEvidence, error) {
 	var zero, result ordinaryAssignmentEvidence
 	if os.Geteuid() != 0 || !checkpointLive(ctx) || r.review.witness == nil || r.review.revalidation == nil ||
 		r.review.revalidation.bound != nil || r.review.pairedRefresh != nil || r.review.observe == nil {
 		return zero, errInventoryPreview
 	}
 	refresh := *r.review.revalidation
-	if bound != nil {
-		refresh.fetch, refresh.bound = nil, bound
-	}
 	r.review.revalidation = &refresh
 	_, err := buildForReview(ctx, env, in, nil, func(p *planner, host Host, rebuild func() bool) error {
 		file, err := pinInventoryInput(ctx, p.fs, r.installPath, maxConfigFile)
@@ -68,7 +73,46 @@ func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, 
 			got, ok := p.compareOriginalInstallation(raw, installation, host, next)
 			return ok && got == r.original && file.matches(ctx)
 		}
+		var bound *assignmentPlanRefresh
 		stable := func() bool { return file.matches(ctx) }
+		if record != nil {
+			// The workspace is a descendant of DATA for an ordinary review.
+			if !inventoryOutputName(record.path, host.DataDir, host.DataDir) {
+				return errInventoryPreview
+			}
+			held, err := pinInventoryInput(ctx, p.fs, record.path, int64(teardownproof.AssignmentRecordBytes))
+			if err != nil {
+				return errInventoryPreview
+			}
+			defer held.close()
+			data, err := held.contents(ctx)
+			if err != nil {
+				return errInventoryPreview
+			}
+			plan, err := refresh.expected.DecodeAssignmentRecord(data, record.pin)
+			if err != nil {
+				return errInventoryPreview
+			}
+			commitment, err := refresh.expected.PlanCommitment(plan)
+			if err != nil {
+				return errInventoryPreview
+			}
+			stable = func() bool {
+				raw, err := held.contents(ctx)
+				return err == nil && sha256.Sum256(raw) == record.pin && file.matches(ctx) && p.installationLockMatches(host)
+			}
+			bound = &assignmentPlanRefresh{plan: plan, commitment: commitment, fetch: func(step context.Context, nonce [32]byte, b teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
+				if !stable() {
+					return teardownproof.Revalidation{}, nil, errInventoryPreview
+				}
+				observed, sig, err := record.fetch(step, nonce, b)
+				if err != nil || !stable() {
+					return teardownproof.Revalidation{}, nil, errInventoryPreview
+				}
+				return observed, sig, nil
+			}}
+			refresh.fetch, refresh.bound = nil, bound
+		}
 		if !check(stable) || bound != nil && !r.matchesOriginal(bound.plan, p.ordinaryPlan) {
 			return errInventoryPreview
 		}
@@ -79,7 +123,7 @@ func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, 
 			return errInventoryPreview
 		}
 		result, err = reviewed.assignmentEvidence(p.ordinaryPlan, r.original)
-		if err != nil || bound != nil && (result.plan != bound.plan || result.commitment != bound.commitment) {
+		if err != nil || !stable() || bound != nil && (result.plan != bound.plan || result.commitment != bound.commitment) {
 			return errInventoryPreview
 		}
 		return nil

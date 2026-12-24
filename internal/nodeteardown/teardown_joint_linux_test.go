@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -889,12 +890,25 @@ func jointComparator(t *testing.T, history jointHistory) {
 		first.plan.Signature != sha256.Sum256(originalSignature) || locks != 1 || builds != 2 || drains != 5 || reads != 3 || checkpoints != 4 || refreshes != 3 || len(challenges) != 3 {
 		t.Fatal("incomplete ordinary plan preview", locks, builds, drains, reads, checkpoints, refreshes, len(challenges))
 	}
+	recordPath := ordinaryInstallPath + ".review"
+	encoded, err := supplied.Revalidation.EncodeAssignmentRecord(first.plan)
+	must(err)
+	save := func(path string, data []byte) {
+		t.Helper()
+		must(WritePlanFile(path, data, ForbiddenOutputRoots(q.Root.AllowedParent.Path)))
+	}
+	save(recordPath, encoded)
 	send(first.commitment)
+	var ordinaryRecordPin [32]byte
+	receive(&ordinaryRecordPin)
+	if ordinaryRecordPin != sha256.Sum256(encoded) {
+		t.Fatal("independent assignment record mismatch")
+	}
 	bound := 0
 	fetch := func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
 		locked()
 		bound++
-		if ctx.Err() != nil || nonce == [32]byte{} || plan != first.plan || bound > 3 {
+		if ctx.Err() != nil || nonce == [32]byte{} || plan != first.plan || bound > 4 {
 			t.Fatal("unexpected ordinary plan challenge")
 		}
 		send(jointtest.OrdinaryChallenge{Nonce: nonce, Plan: plan})
@@ -902,7 +916,8 @@ func jointComparator(t *testing.T, history jointHistory) {
 		receive(&response)
 		return response.Observation, response.Signature, nil
 	}
-	must(req.confirm(ctx, env, in, first, fetch))
+	record := ordinaryAssignmentRecord{path: recordPath, pin: ordinaryRecordPin, fetch: fetch}
+	must(req.confirm(ctx, env, in, record))
 	released()
 	if locks != 2 || builds != 4 || drains != 10 || reads != 6 || checkpoints != 8 || refreshes != 3 || bound != 3 || len(challenges) != 6 {
 		t.Fatal("incomplete ordinary plan confirmation", locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
@@ -910,15 +925,38 @@ func jointComparator(t *testing.T, history jointHistory) {
 	send(first.commitment)
 
 	// Even a consistent commitment cannot move approval to another installation.
-	changed := first
-	changed.plan.Complete[0] ^= 1
-	changed.commitment, err = supplied.Revalidation.PlanCommitment(changed.plan)
+	changed := first.plan
+	changed.Complete[0] ^= 1
+	otherBytes, err := supplied.Revalidation.EncodeAssignmentRecord(changed)
 	must(err)
-	if err := req.confirm(ctx, env, in, changed, fetch); err != errInventoryPreview || ctx.Err() != nil ||
-		locks != 3 || builds != 5 || drains != 11 || reads != 6 || checkpoints != 8 || refreshes != 3 || bound != 3 || len(challenges) != 6 {
-		t.Fatal("installation substitution reached a reviewer", err, locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
+	otherRecord := ordinaryAssignmentRecord{path: recordPath + ".other", pin: sha256.Sum256(otherBytes), fetch: fetch}
+	save(otherRecord.path, otherBytes)
+	refuse := func(input ordinaryAssignmentRecord, attempt, observations, replies int) {
+		t.Helper()
+		if err := req.confirm(ctx, env, in, input); err != errInventoryPreview || ctx.Err() != nil ||
+			locks != 2+attempt || builds != 4+attempt || drains != 10+attempt || reads != 6+observations || checkpoints != 8+observations || refreshes != 3 || bound != 3+replies || len(challenges) != 6 {
+			t.Fatal("wrong record refusal boundary", attempt, err, locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
+		}
+		released()
 	}
-	released()
+	refuse(otherRecord, 1, 0, 0)
+	wrongPin := record
+	wrongPin.pin = otherRecord.pin
+	refuse(wrongPin, 2, 0, 0)
+	// Replacing a retained file during signed confirmation invalidates
+	// its descriptor even if both the bytes and digest remain unchanged.
+	replacement := recordPath + ".replacement"
+	save(replacement, encoded)
+	record.fetch = func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
+		observation, sig, err := fetch(ctx, nonce, plan)
+		message, encodeErr := supplied.Revalidation.PlanMessage(plan, nonce)
+		if err != nil || observation != supplied.Revalidation || encodeErr != nil || !ed25519.Verify(refreshKey, message, sig) {
+			t.Fatal("missing replacement challenge response", err)
+		}
+		must(os.Rename(replacement, recordPath))
+		return observation, sig, nil
+	}
+	refuse(record, 3, 1, 1)
 	locks, builds, drains, reads, checkpoints, refreshes = 0, 0, 0, 0, 0, 0
 	witnessLimit = 5
 	challenges = map[[32]byte]bool{}

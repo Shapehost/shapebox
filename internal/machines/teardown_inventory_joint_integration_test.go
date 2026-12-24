@@ -1037,7 +1037,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			// R refreshes, W asks for the witness, P binds a refresh
 			// to the retained plan, and C checks the completed comparison.
 			const comparisons = "RWRWRWC" + "PWPWPWC"
-			const sequence = comparisons + "RWRWRW" + "R" + "RW" + "RWR"
+			// One more signed response races a byte-identical record replacement.
+			const sequence = comparisons + "P" + "RWRWRW" + "R" + "RW" + "RWR"
 			for i, kind := range sequence {
 				switch kind {
 				case 'C':
@@ -1045,6 +1046,13 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					receive(&got)
 					if got != pin {
 						t.Fatal("wrong ordinary commitment", i)
+					}
+					if i == len("RWRWRWC")-1 {
+						record, err := p.Revalidation.EncodeAssignmentRecord(retained)
+						if err != nil {
+							t.Fatal(err)
+						}
+						send(sha256.Sum256(record))
 					}
 					if i == len(comparisons)-1 {
 						t.Logf("ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=%t", starts[0].Restart)
