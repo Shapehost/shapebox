@@ -97,20 +97,17 @@ recovery server accepts the same call.
 
 ### Inventory
 
-`shapebox user nodes …` prints the whole inventory as `{"nodes":[…]}`. It reads
-pages of 100 nodes and follows the cursor, so it works above 1,000 nodes. For
-one page, pass `--limit N` (1–1000) and, after the first page, `--after` with the
-previous page's `next_after`. The API returns nodes in bytewise ID order
-through `GET /v1/nodes?limit=N[&after=ID]`. Each ID must follow the cursor
-and the preceding ID. When more nodes exist, `next_after` is the last
-returned ID. The CLI and dashboard reject invalid IDs, out-of-order pages,
-a null cursor or a nonempty cursor that differs from the last ID.
-With no query, `GET /v1/nodes` keeps its earlier contract and returns the list
-up to 1,000 nodes, `409 unavailable` above that. Only this route accepts a query
-string. Unknown, repeated or non-canonical parameters are `400 invalid_request`.
-Pages are separate reads, not one snapshot: a node enrolled or revoked between
-pages appears according to its ID and its state when its page was read. The
-dashboard pages the same way.
+`shapebox user nodes …` follows 100-node pages and prints `{"nodes":[…]}`.
+For one page use `--limit N` (1–1000) and pass the previous `next_after` as
+`--after` to continue. `GET /v1/nodes?limit=N[&after=ID]` returns IDs in
+strict byte order after the cursor. When more nodes exist, `next_after`
+equals the last returned ID. The CLI and dashboard reject invalid IDs,
+out-of-order rows, null cursors and mismatched nonempty cursors.
+
+Without a query, `GET /v1/nodes` lists up to 1,000 nodes and returns
+`409 unavailable` above that. Only this route accepts a query string.
+Unknown, repeated or non-canonical parameters return `400 invalid_request`.
+Each page reflects enrollment and revocation at the time of its read.
 
 ## Revocation
 
