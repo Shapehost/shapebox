@@ -53,6 +53,8 @@ var nonOwnerLockSites = map[string]string{
 	"internal/devcompose/init.go:openVolume":         "development compose volume initialization",
 	"internal/devcompose/renew.go:renewTLS":          "serializes localhost certificate replacement in the initialized development volume",
 
+	"internal/nodeteardown/apply_linux.go:lockTeardownUnitDirectory": "serializes teardown with installer writes to the fixed shared systemd unit directory",
+
 	"internal/nodeteardown/inventory_installation_linux.go:planner.installationLockMatches": "read-only original installation comparison verifies the held installer DATA lock against a fresh directory descriptor",
 
 	"internal/nodeteardown/inventory_output_linux.go:inventoryOutputParent.dataLocked": "read-only output exclusion check verifies the borrowed installer DATA lock against a fresh directory descriptor",
@@ -306,6 +308,18 @@ func TestOwnerLocksApplyRebootRecoveryFence(t *testing.T) {
 	}
 	if len(sites) < 10 {
 		t.Fatalf("found only %d lock sites; scanner is stale", len(sites))
+	}
+}
+
+// Keep Apply itself subject to the fence even though its unit helper is classified.
+func TestOwnerLockGuardRejectsUnfencedTeardownApply(t *testing.T) {
+	const path = "internal/nodeteardown/apply_linux.go"
+	src := lockSource{path: path, raw: []byte(`package nodeteardown
+func Apply(workspace int) error { return unix.Flock(workspace, unix.LOCK_EX) }
+`)}
+	violations, _ := scanOwnerLocks(t, []lockSource{src})
+	if len(violations) != 1 || !strings.Contains(violations[0], path+":Apply acquires a lock") {
+		t.Fatalf("expected unfenced Apply lock violation, got %v", violations)
 	}
 }
 

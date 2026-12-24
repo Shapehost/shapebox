@@ -5853,6 +5853,16 @@ needs the joint Linux run. The fixture checks initial enrollment only.
 Separate reviewer starts do not establish continuous DATA lock ownership
 through installed apply.
 
+The [hosted custodian run](https://github.com/Shapehost/shapebox/actions/runs/51618358084/job/159547690399)
+at `a01bf9908` passed all six inventory and handoff tests, both ordinary
+scenarios, stop disk sync and joint approval. Both PostgreSQL 16.16
+databases stopped. That run predates the new client bootstrap fixture.
+
+After merging that baseline, `63cfd6b9c` passed ten selected machine
+tests with PostgreSQL 16.16 and the initial identity test with all eleven
+refusals under the race detector. No tests skipped. Hosted Linux coverage
+of this enrollment revision is still pending.
+
 The [hosted stop run](https://github.com/Shapehost/shapebox/actions/runs/51606699391/job/159508507829)
 at `211967986` passed the disk sync case `issued_before_challenge` and
 the cross-process approval test. The six inventory and handoff tests
