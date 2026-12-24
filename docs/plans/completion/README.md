@@ -123,11 +123,13 @@ action or installed evidence.
 ### Next assignments
 
 1. **S04** must verify independently retained [issuer and custody evidence](../../design/teardown-freshness.md#signed-custody-checks-on-17-december-2026)
-   and the final control-plane check under the DATA lock. Each installation
-   requires its own two administrators and exact history. Unassigned history
+   and a separate two-admin review for each installation. Bind the plan to
+   the exact signed export, installation and workspace history. Before apply,
+   hold the original verified DATA lock while the control plane rechecks both
+   administrators and confirms the history is unchanged. Unassigned history
    still blocks teardown. The [custodian retained the digest](../../design/teardown-freshness.md#custodian-digest-after-publisher-exit-on-17-december-2026)
-   across publisher exit and issuer restarts. The harness still supplied
-   the initial enrollment and current scope. The [qualification restart](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026)
+   across publisher exit and issuer restarts. The fixture supervisor still
+   supplied initial trust, enrollment and current scope. The [qualification restart](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026)
    used a private client directory and a recorded grant. Direct review
    of the installed service identity remains open.
 2. **S08** must establish exclusive service ownership and installed
