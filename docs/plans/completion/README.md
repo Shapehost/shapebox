@@ -123,8 +123,10 @@ action or installed evidence.
 ### Next assignments
 
 1. **S04** must verify independently retained [issuer and custody evidence](../../design/teardown-freshness.md#signed-custody-checks-on-17-december-2026)
-   and the final control-plane check under the DATA lock. Each installation
-   requires its own two administrators and exact history. Unassigned history
+   and a separate two-admin review for each installation. Bind the plan to
+   the exact signed export, installation and workspace history. Before apply,
+   hold the original verified DATA lock while the control plane rechecks both
+   administrators and confirms the history is unchanged. Unassigned history
    still blocks teardown. The separate signing process survived reviewer
    restarts. Its initial trust and current scope still came from the
    fixture supervisor. The [qualification restart](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026)

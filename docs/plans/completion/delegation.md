@@ -615,7 +615,7 @@ All these roles are held. One operator owns each mutable lab environment. The co
 - **Procedure** — [android-managed-acceptance](../../runbooks/android-managed-acceptance.md)
 - **Evidence routes** — AND-01 AND-02 AND-03 AND-04 SEC-26 SEC-84
 - **Assignment** — Recompute the resource contract before reservation. Require matching kernel, image and approved samples. Progress from cold boot to two cycles to 100 cycles only after the previous stage passes.
-- **Return** — Verify Binder, ADB confinement, display, input, apps, persistence, forks, resume, time and cleanup per cycle.
+- **Return** — For each warm resume verify Binder, ADB confinement, display, input, probe state and clock. Check previous checkpoint collection from cycle 2 and final cleanup for every run. Review fork and cold restart evidence separately. M6-04 needs a two-cycle run with `m6_04` enabled, either in the authorized pilot or separately. Verify durable app data on the fork, after cold restart and after the final resume. A standard 100-cycle probe run leaves M6-04 open.
 
 <a id="l16"></a>
 
