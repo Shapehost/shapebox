@@ -33,11 +33,13 @@ cleanup() {
 }
 trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
 # Check identity pins and qualified responses before starting any child or database.
-go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
+go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedReviewWindow|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
   tee "$tmp/identity"
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
+grep -q '^--- PASS: TestPairedReviewWindow (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
-for name in fresh replayed_response v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error; do
+for name in fresh replayed_response v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error \
+  different_{plan,signature,plan_file,intent,complete,data_identity,request,graph,response_key}; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/$name [(]" "$tmp/identity"
 done
 grep -q '^--- PASS: TestPairedInventoryRevalidation (' "$tmp/identity"

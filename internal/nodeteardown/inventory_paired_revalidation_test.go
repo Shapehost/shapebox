@@ -235,7 +235,12 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	for _, name := range []string{"fresh", "replayed response", "v1 response", "different certificate", "different sequence", "different challenge", "non-plan refresh", "signed error"} {
+	for _, name := range []string{
+		"fresh", "replayed response", "v1 response", "different certificate", "different sequence",
+		"different challenge", "non-plan refresh", "signed error",
+		"different plan", "different signature", "different plan file", "different intent", "different complete",
+		"different data identity", "different request", "different graph", "different response key",
+	} {
 		t.Run(name, func(t *testing.T) {
 			pin := client
 			r := pairedInventoryRevalidation{expected: expected, key: public, qualified: &pin}
@@ -254,14 +259,35 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 					return expected, saved, nil
 				}
 				first = nonce
+				// Keep the trusted signer and fresh challenge fixed while
+				// substituting one field in the signed response.
+				signedPlan := plan
 				other := client
 				switch name {
 				case "different certificate":
 					other.Certificate[0] ^= 0x80
 				case "different sequence":
 					other.Sequence++
+				case "different plan":
+					signedPlan.Plan[0] ^= 0x80
+				case "different signature":
+					signedPlan.Signature[0] ^= 0x80
+				case "different plan file":
+					signedPlan.PlanFile[0] ^= 0x80
+				case "different intent":
+					signedPlan.Intent[0] ^= 0x80
+				case "different complete":
+					signedPlan.Complete[0] ^= 0x80
+				case "different data identity":
+					signedPlan.DataIdentity[0] ^= 0x80
+				case "different request":
+					signedPlan.Request[0] ^= 0x80
+				case "different graph":
+					signedPlan.Graph[0] ^= 0x80
+				case "different response key":
+					signedPlan.ResponseKey = [32]byte(key(4).Public().(ed25519.PublicKey))
 				}
-				msg, err := expected.QualifiedPlanMessage(plan, other, nonce)
+				msg, err := expected.QualifiedPlanMessage(signedPlan, other, nonce)
 				if name == "v1 response" {
 					msg, err = expected.PlanMessage(plan, nonce)
 				}
