@@ -77,8 +77,7 @@ func runJointWorker(t *testing.T, ctx context.Context, dir *os.File, cfg nodecli
 	if err = reply.Encode(jointWorkerInput{cfg, pin, in}); err != nil {
 		t.Fatal("sending service worker inputs", err)
 	}
-	frames := json.NewDecoder(io.LimitReader(out, 1<<20))
-	frames.DisallowUnknownFields()
+	frames := readJointWorkerFrames(out)
 	var done jointtest.CommandRequest
 	for {
 		var frame jointWorkerFrame
@@ -112,8 +111,8 @@ func runJointWorker(t *testing.T, ctx context.Context, dir *os.File, cfg nodecli
 				t.Fatal("invalid service worker completion")
 			}
 			stdin.Close()
-			if frames.Decode(&frame) != io.EOF {
-				t.Fatal("unexpected trailing service worker frame")
+			if !frames.complete() {
+				t.Fatal("trailing or oversized service worker output")
 			}
 			if err = cmd.Wait(); err != nil || ctx.Err() != nil {
 				t.Fatalf("service worker exit: %v, context %v: %s", err, ctx.Err(), diagnostic.Bytes())

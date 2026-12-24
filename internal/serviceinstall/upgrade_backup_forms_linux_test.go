@@ -42,6 +42,7 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"rollback files final cancel", "swapped", true, false},
 		{"rollback files after confirmation transition", "swapped", true, false},
 		{"rollback files after confirmation displaced group", "swapped", true, false},
+		{"rollback files after confirmation unit read error", "swapped", true, false},
 		{"rollback files after confirmation group read error", "swapped", true, false},
 		{"rollback files after confirmation lock lost", "swapped", true, false},
 		{"rollback files after confirmation cancel", "swapped", true, false},
@@ -246,6 +247,9 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 								cancel()
 							}
 						}
+						if calls == 4 && tc.name == "rollback files after confirmation unit read error" {
+							return unit, ErrRecoveryRequired
+						}
 						if calls == 4 && tc.name == "rollback files after confirmation transition" {
 							unit.helperChanged++
 						}
@@ -290,7 +294,11 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 					expected = 3
 				}
 				checkGroups := expected == 4 || tc.name == "rollback files final displaced group" || tc.name == "rollback files final group read error"
-				if calls != expected || checkGroups && groups != expected {
+				expectedGroups := expected
+				if tc.name == "rollback files after confirmation unit read error" {
+					expectedGroups = 3
+				}
+				if calls != expected || checkGroups && groups != expectedGroups {
 					t.Fatal("incomplete service comparison", calls, groups, err)
 				}
 			} else {
