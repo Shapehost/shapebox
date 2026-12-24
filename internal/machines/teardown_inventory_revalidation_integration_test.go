@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/audit"
@@ -82,6 +84,89 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 		if err != nil || ed25519.Verify(public, replay, sig) {
 			t.Fatal("accepted replay", err)
 		}
+		t.Run("assignment_plan", func(t *testing.T) {
+			checkpoint, err := json.Marshal(response.expected.Successor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			install := p.Scope.Installation
+			plan := teardownproof.AssignmentPlan{
+				Plan: [32]byte{1}, Request: [32]byte{2}, Graph: [32]byte{3}, ResponseKey: pk,
+				Signature: sha256.Sum256(response.candidate.inventory.Signature), Checkpoint: sha256.Sum256(checkpoint),
+				PlanFile: install.PlanFile, Intent: install.Intent, Complete: install.Complete, DataIdentity: install.DataIdentity,
+			}
+			pin, err := response.expected.PlanCommitment(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reads := 0
+			custody := func(context.Context) ([32]byte, error) {
+				if pool.Stats().InUse != 0 || f.Owner.Stats().InUse != 0 {
+					t.Fatal("SQL connection held during custody check")
+				}
+				reads++
+				return pin, nil
+			}
+			nonce := [32]byte{20}
+			start := len(nonces)
+			got, sig, err := response.answerPlan(ctx, s, reader, authority, source, pk, sign, nonce, plan, custody)
+			if err != nil || got != response.expected || reads != 4 || len(nonces) != start+8 {
+				t.Fatal("plan response", err, reads, len(nonces)-start)
+			}
+			message, err := got.PlanMessage(plan, nonce)
+			if err != nil || !ed25519.Verify(public, message, sig) {
+				t.Fatal("wrong plan signature", err)
+			}
+			plain, err := got.Message(nonce)
+			if err != nil || ed25519.Verify(public, plain, sig) {
+				t.Fatal("plan signature crossed domains", err)
+			}
+			reject := func(name string, candidate teardownproof.AssignmentPlan, read assignmentPlanCustody, signed int) {
+				t.Helper()
+				nonce[0]++
+				n := signs
+				got, sig, err := response.answerPlan(ctx, s, reader, authority, source, pk, sign, nonce, candidate, read)
+				if err == nil || got != (teardownproof.Revalidation{}) || sig != nil || signs != n+signed {
+					t.Fatal(name, err, signs-n)
+				}
+			}
+			reject("absent custody", plan, nil, 0)
+			changed := plan
+			changed.Graph[0] ^= 1
+			reject("changed workspace", changed, custody, 0)
+			// A matching custody digest alone cannot validate a different
+			// installation or signature against the issuer's original pins.
+			for field, digest := range map[string]*[32]byte{
+				"plan file": &changed.PlanFile, "intent": &changed.Intent, "completion": &changed.Complete,
+				"DATA": &changed.DataIdentity, "signature": &changed.Signature, "response key": &changed.ResponseKey,
+			} {
+				changed = plan
+				digest[31] ^= 1
+				if *digest == [32]byte{} {
+					digest[0] = 1
+				}
+				substitute, err := response.expected.PlanCommitment(changed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reject(field, changed, func(context.Context) ([32]byte, error) { return substitute, nil }, 0)
+			}
+			during = func() { pin[0] ^= 1 }
+			reject("custody changed during signing", plan, custody, 1)
+			pin[0] ^= 1
+			reads = 0
+			reject("admin demoted during final custody read", plan, func(ctx context.Context) ([32]byte, error) {
+				digest, err := custody(ctx)
+				if reads == 4 {
+					exec("UPDATE auth_users SET platform_admin=false WHERE id='second'")
+				}
+				return digest, err
+			}, 1)
+			if reads != 4 {
+				t.Fatal("missed last custody read")
+			}
+			exec("UPDATE auth_users SET platform_admin=true WHERE id='second'")
+		})
 		refuse("zero nonce", response, [32]byte{}, pk, 0)
 		for _, other := range [][32]byte{p.Scope.Key, p.Keys[0], p.Keys[1], response.witness, {}} {
 			refuse("shared verification role", response, [32]byte{3}, other, 0)
