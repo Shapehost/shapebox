@@ -227,8 +227,8 @@ existing project can receive a new generation.
 
 The site claim, generation and audit event commit together. The final
 audit update checks both the session and assignment deadlines. Superseded names stay in the
-history. No reservation authorizes a guest wake, route, DNS edit or TLS
-change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
+history. A reservation alone cannot authorize a guest wake, route, DNS
+edit or TLS change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
 still uses an isolated schema. The internal implementation below now
 uses the current reservation.
 
@@ -569,6 +569,13 @@ require fresh approval, the same binding and digest, a live route, current
 runtime and matching discovery challenge. A [withdrawal during approval](../../internal/machines/preview_customer_issue_race_integration_test.go)
 prevents insertion even when the operator returns a valid signature.
 
+Before commit, the issuer compares the database clock with the earliest
+session, route and proof deadline. Pending routes must also have time
+left for discovery. If that time runs out during commit, the row can
+persist but the caller receives a conflict, an empty route and no replay
+flag. Retrying the same key cannot revive expired discovery. A ready
+route can still replay while its other approvals remain valid.
+
 ## Customer discovery and node results
 
 The [internal discovery path](../../internal/machines/preview_customer_discovery.go)
@@ -671,6 +678,11 @@ the configured port as a form destination on the existing dashboard.
 A failed first setup leaves form submissions restricted to the dashboard.
 A second setup cannot replace the original relay or its capacity pool,
 including a switch between shared and customer routing.
+
+When the relay stops, the dashboard drops the preview form destination
+and the management and socket endpoints return 404. The handler checks
+again after decoding a request body so a slow upload cannot start a
+management operation after shutdown.
 
 The [record loader](../../internal/machines/preview_customer_record.go)
 checks one bounded version 1 record against a separately supplied SHA-256
@@ -1050,3 +1062,15 @@ still revoke the route. A ready route remains readable after the discovery
 deadline. Fourteen focused race tests passed on the combined revision,
 including the customer and shared HTTP management paths. These checks
 used PostgreSQL 16.16 and local fixtures.
+
+## Listener cancellation during an active response on 24 December
+
+The [stream test](../../internal/httpapi/preview_customer_connection_integration_test.go)
+also cancels just the listener lifetime during a pending read. New dials
+must receive connection refusal. The client can observe truncation before
+the gateway finishes its close exchange, so the test waits for the handler
+to return before inspecting the guest disconnect, matching node close and
+release of the original attachment. A dashboard read must still succeed
+through both approval checks. In the separate SQL withdrawal case a fresh
+signed challenge confirms that the operator still approves the same
+assignment and receipt.

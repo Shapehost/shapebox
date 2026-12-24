@@ -138,11 +138,13 @@ action or installed evidence.
 ### Next assignments
 
 1. **S04** must verify independently retained [issuer and custody evidence](../../design/teardown-freshness.md#signed-custody-checks-on-17-december-2026)
-   and the final control-plane check under the DATA lock. Each installation
-   requires its own two administrators and exact history. Unassigned history
+   and a separate two-admin review for each installation. Bind the plan to
+   the exact signed export, installation and workspace history. Before apply,
+   hold the original verified DATA lock while the control plane rechecks both
+   administrators and confirms the history is unchanged. Unassigned history
    still blocks teardown. The [custodian retained the digest](../../design/teardown-freshness.md#custodian-digest-after-publisher-exit-on-17-december-2026)
-   across publisher exit and issuer restarts. The harness still supplied
-   the initial enrollment and current scope. The [qualification restart](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026)
+   across publisher exit and issuer restarts. The fixture supervisor still
+   supplied initial trust, enrollment and current scope. The [qualification restart](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026)
    now runs under the [service account](../../design/teardown-freshness.md#service-account-restart-on-17-december-2026)
    with private state and a recorded grant. Replacing the reviewed identity
    file blocks reuse of the plan. A [fresh locked review](../../design/teardown-freshness.md#fresh-review-of-the-saved-identity-on-17-december-2026)
@@ -382,7 +384,7 @@ replacement has been authorized for dispatch.
 
 **Group A dependencies.** The empty-host L08D run and cleanup finished. Preserve its evidence. After the L01 teardown hold is resolved, recheck the LW1 build and all host prerequisites. The dependency order is L01 → L02 → L03 → L04 → L05 → L06 → L07 → L08N → L09 → L10 → L11 → L12 → L13 → L14. L08N needs a separate reviewed empty-host slot after L07 and S29. The launcher cannot share installation A. Preserve the independent witness, separate diagnostic and campaign identities, and fresh capacity checks. Schedule L01H after L01 in isolation and requalify any changed installation. L14 ends the installation. Preserve the existing LW4 exclusions. Split work across windows only at runbook-supported safe boundaries with an inventory and restart check.
 
-**Independent groups.** L15 needs capacity for managed Android. L16 remains held under the owner's keep-off instruction for lab01. L17 has a designated customer test domain. The [command rehearsal](../../design/customer-preview-domains.md#command-rehearsal-on-22-december-2026) used a local operator fixture. [Chromium exercised the customer form on loopback](../../design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026). It still needs an approved gateway, live assignment and approval services, DNS, TLS and public browser evidence. L18 and L18R require two independent hosts. These groups can overlap group A only on independent resources. Reusing the same host, witness, database, network or storage requires a fresh conflict check. Move hardware and DNS requests ahead of code completion so their lead times overlap.
+**Independent groups.** L15 needs capacity for managed Android. L16 remains held under the owner's keep-off instruction for lab01. For L17 the owner selected a separate customer test domain. Keep the existing product UI. The [command rehearsal](../../design/customer-preview-domains.md#command-rehearsal-on-22-december-2026) used a local operator fixture. [Chromium exercised the customer form on loopback](../../design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026). The public gateway and exposure window still need approval. Live assignment and approval services, DNS, TLS and public browser evidence remain open. L18 and L18R require two independent hosts. These groups can overlap group A only on independent resources. Reusing the same host, witness, database, network or storage requires a fresh conflict check. Move hardware and DNS requests ahead of code completion so their lead times overlap.
 
 | Input for installed qualification | Impact and proposed handling |
 |---|---|

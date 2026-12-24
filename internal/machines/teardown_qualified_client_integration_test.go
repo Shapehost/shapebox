@@ -178,6 +178,9 @@ func TestTeardownQualifiedClient(t *testing.T) {
 	if next.Epoch != want.Epoch || next.ID == want.ChallengeID {
 		t.Fatal("expected another challenge in the same epoch")
 	}
+	// Issuing a renewal does not replace the selected acceptance. Only
+	// the subsequent acceptance should displace the historical match.
+	check(t, n.pin, want, original, true)
 	receipt := n.receipt
 	receipt.OperationID = next.ID
 	receipt.StartedAt = next.IssuedAt.UTC().Add(time.Millisecond)

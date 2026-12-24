@@ -28,10 +28,19 @@ cleanup() {
   if [[ -f $tmp/db/postmaster.pid ]]; then
     pg_ctl -D "$tmp/db" -m fast -w stop || return 1
   fi
-  rm -rf "$tmp"
+  rm -rf "$tmp" || failed=1
   return "$failed"
 }
-trap cleanup EXIT
+trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
+# Check identity pins and paired revalidation before starting any child or database.
+go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|PairedInventoryRevalidation)$' ./internal/nodeteardown |
+  tee "$tmp/identity"
+grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
+grep -q '^--- PASS: TestPairedInventoryRevalidation (' "$tmp/identity"
+grep -Eq '^[[:space:]]+--- PASS: TestPairedInventoryRevalidation/final_authority_outage [(]' "$tmp/identity"
+for name in private_key CSR leaf_node CA server_URL server_CA duplicate_node sequence node_CA_hash trailing_certificate trailing_key; do
+  grep -Eq "^[[:space:]]+--- PASS: TestJointClientIdentityPin/$name [(]" "$tmp/identity"
+done
 mkdir "$tmp/docker"
 arch=$(engine image inspect "$image" --format '{{.Architecture}}')
 [[ $arch == amd64 || $arch == arm64 ]]
@@ -83,6 +92,17 @@ for scenario in single restart; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointOrdinaryInventory/$scenario [(]" "$tmp/result"
 done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
+grep -q 'fresh service identity plan verified after prior selector refusal$' "$tmp/result"
+grep -q 'both qualified plans refused after administrator demotion$' "$tmp/result"
+grep -q 'two service issuers and twelve fresh custody processes completed$' "$tmp/result"
+grep -q 'service plan verified again after fixture administrator restoration$' "$tmp/result"
+grep -q 'different DATA identity refused before fresh plan challenge$' "$tmp/result"
+grep -q 'three additional history walks completed for the independent service plan review$' "$tmp/result"
+grep -q 'initial DATA identity receipt and decision substitutions refused before authority$' "$tmp/result"
+grep -q 'another installation refused before authority$' "$tmp/result"
+grep -q 'reopened challenge and execution key substitutions refused before authority$' "$tmp/result"
+grep -q 'wrong receipt and changed decision bytes refused before authority$' "$tmp/result"
+grep -q 'retained review refused after authority outage$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointWarmInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointFourOwnerInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointEnrolledOrdinaryHandoff (' "$tmp/result"

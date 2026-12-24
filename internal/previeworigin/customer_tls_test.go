@@ -348,7 +348,21 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 			t.Fatal("accepted mismatched request")
 		}
 	}
+	// Withdraw just this binding after selection, without publishing new keys.
+	pending, err := listener.selectConfig(t.Context(), hostA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cert, err := pending.GetCertificate(hello); err != nil || cert == nil || pending.VerifyConnection(state) != nil {
+		t.Fatal("current binding refused before withdrawal")
+	}
 	withdrawn = true
+	if cert, err := pending.GetCertificate(hello); cert != nil || err == nil {
+		t.Fatal("withdrawn binding returned a certificate")
+	}
+	if pending.VerifyConnection(state) == nil {
+		t.Fatal("selected handshake survived withdrawal")
+	}
 	if left.checkRoute(t.Context(), a, a, "app", 11, leftHost) == nil || right.checkRoute(t.Context(), b, a, "app", 22, rightHost) != nil {
 		t.Fatal("withdrawal scope")
 	}

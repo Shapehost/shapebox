@@ -52,7 +52,7 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 	claims.Paired = &inventoryPairedProofs{Version: 1, Snapshots: []inventorySnapshotProof{pair}}
 	body := marshal(claims)
 	signed := inventoryExport{Body: body, Signature: ed25519.Sign(issuer, body)}
-	for name, want := range map[string]int{"valid": 3, "second replay": 1, "final replay": 2, "changed audit tip": 2, "changed approval": 2, "changed admin": 2, "demotion": 1, "canceled": 2, "failed fetch": 1, "wrong key": 0, "missing fetch": 0, "assignment witness": 0, "ordinary refresh": 0, "ordinary head": 0, "same admin": 0, "execution key": 0, "inventory key": 0, "different receipt": 0, "different generation": 0, "expiry extension": 0} {
+	for name, want := range map[string]int{"valid": 3, "second replay": 1, "final replay": 2, "changed audit tip": 2, "changed approval": 2, "changed admin": 2, "demotion": 1, "final authority outage": 2, "canceled": 2, "failed fetch": 1, "wrong key": 0, "missing fetch": 0, "assignment witness": 0, "ordinary refresh": 0, "ordinary head": 0, "same admin": 0, "execution key": 0, "inventory key": 0, "different receipt": 0, "different generation": 0, "expiry extension": 0} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -67,6 +67,10 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 			var first []byte
 			review := inventoryReview{pairedRefresh: v, observe: func(context.Context) (inventoryAuthority, error) {
 				observations++
+				if name == "final authority outage" && observations == 3 {
+					// Even an unchanged response is unusable when the authority times out.
+					return current, context.DeadlineExceeded
+				}
 				if name == "demotion" && observations == 2 {
 					current.PlatformAdmin = false
 				}
@@ -144,6 +148,9 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 				}
 				return pairedIndex(*claims.Paired, p.Owners)
 			}, func() bool { return true })
+			if name == "final authority outage" && (observations != 3 || len(seen) != 2 || ctx.Err() != nil) {
+				t.Fatal("expected final observation failure before refresh", observations, len(seen), ctx.Err())
+			}
 			if walks != want {
 				t.Fatalf("walks = %d, want %d, error %v", walks, want, err)
 			}

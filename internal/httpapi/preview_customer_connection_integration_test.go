@@ -32,7 +32,12 @@ func customerGatewayConnection(t *testing.T, ctx context.Context, gateway *previ
 
 func startCustomerGateway(t *testing.T, ctx context.Context, gateway *previewgateway.Gateway, material previeworigin.CustomerCertificates) string {
 	t.Helper()
-	server := httptest.NewUnstartedServer(gateway)
+	return serveCustomerGateway(t, ctx, gateway, material, gateway)
+}
+
+func serveCustomerGateway(t *testing.T, ctx context.Context, gateway *previewgateway.Gateway, material previeworigin.CustomerCertificates, handler http.Handler) string {
+	t.Helper()
+	server := httptest.NewUnstartedServer(handler)
 	listener, err := gateway.CustomerListener(ctx, server.Listener, material)
 	if err != nil || listener == nil {
 		server.Listener.Close()
@@ -112,6 +117,12 @@ func verifyCustomerCutoff(t *testing.T, ctx context.Context, gateway *previewgat
 			t.Fatal("customer cutoff did not close both peers", probe.Err())
 		}
 	}
+	verifyCustomerListenerClosed(t, probe, addr)
+}
+
+func verifyCustomerListenerClosed(t *testing.T, probe context.Context, addr string) {
+	t.Helper()
+	var dialer net.Dialer
 	next, err := dialer.DialContext(probe, "tcp", addr)
 	if err == nil {
 		next.Close()
@@ -179,9 +190,20 @@ func customerBootstrapConnection(t *testing.T, ctx context.Context, gateway *pre
 	}
 }
 
-func customerStreamWithdrawal(t *testing.T, ctx context.Context, gateway *previewgateway.Gateway, host string, cookie *http.Cookie, withdraw func()) {
+func customerStreamWithdrawal(t *testing.T, ctx context.Context, gateway *previewgateway.Gateway, host string, cookie *http.Cookie, listenerOnly bool, interrupt func()) {
 	t.Helper()
-	conn := customerGatewayConnection(t, ctx, gateway, host)
+	lifetime, stop := context.WithCancel(ctx)
+	defer stop()
+	material, leaf := customerHandshakeCertificates(t)
+	defer clear(material.KeyPEM)
+	// Closing the listener can truncate the client before the handler has
+	// finished the node close exchange and released the attachment.
+	finished := make(chan struct{})
+	addr := serveCustomerGateway(t, lifetime, gateway, material, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(finished)
+		gateway.ServeHTTP(w, r)
+	}))
+	conn := dialCustomerGateway(t, ctx, addr, host, material, leaf)
 	origin := "https://" + host + ":8443"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/stream", nil)
 	if err != nil {
@@ -235,12 +257,23 @@ func customerStreamWithdrawal(t *testing.T, ctx context.Context, gateway *previe
 	if err := conn.SetReadDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
-	withdraw()
+	interrupt()
+	if listenerOnly {
+		stop()
+	}
 	got := <-done
 	if ctx.Err() != nil || time.Now().After(deadline) || got.n != 0 || got.err != io.ErrUnexpectedEOF {
 		t.Fatalf("expected immediate stream truncation after withdrawal, got %d bytes, error %v, context %v", got.n, got.err, ctx.Err())
 	}
+	if listenerOnly {
+		verifyCustomerListenerClosed(t, ctx, addr)
+	}
 	t.Log("withdrawal and confirmed client truncation", time.Since(start))
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal("gateway handler did not finish before fixture cancellation")
+	}
 }
 
 func idleCustomerConnection(t *testing.T, probe context.Context, conn *tls.Conn, host string, material previeworigin.CustomerCertificates) *bufio.Reader {

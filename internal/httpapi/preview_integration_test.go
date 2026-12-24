@@ -330,17 +330,20 @@ func customerPreviewDashboard(t *testing.T, f *eventFixture, ctx context.Context
 	if !strings.HasSuffix(before, "form-action 'self'") {
 		t.Fatal("unexpected initial form destinations", before)
 	}
-	refuse := func(target *Handler, candidate previeworigin.Policy, customer *machines.CustomerPreview) {
+	refuse := func(lifetime context.Context, target *Handler, candidate previeworigin.Policy, customer *machines.CustomerPreview) {
 		t.Helper()
-		if EnableCustomerPreviewRelay(target, broker, ctx, &candidate, customer) == nil ||
+		if EnableCustomerPreviewRelay(target, broker, lifetime, &candidate, customer) == nil ||
 			target.previewBroker != nil || target.previewPolicy != nil || target.customerPreview != nil ||
 			target.previewManagementSlots != nil || target.previewControlSlots != nil || target.previewDataSlots != nil ||
 			target.previewContext != nil || target.revocations != nil || csp(target) != before {
 			t.Fatal("invalid customer setup accepted or changed the dashboard")
 		}
 	}
-	refuse(h, policy, nil)
-	refuse(newDashboard(machines.NewStore(f.db)), policy, binding)
+	refuse(ctx, h, policy, nil)
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	refuse(stopped, h, policy, binding)
+	refuse(ctx, newDashboard(machines.NewStore(f.db)), policy, binding)
 	for _, pair := range [][2]string{
 		{policy.DashboardOrigin(), "https://apps.example.net:8443"},
 		{policy.DashboardOrigin(), "https://apps.example.org"},
@@ -350,7 +353,7 @@ func customerPreviewDashboard(t *testing.T, f *eventFixture, ctx context.Context
 		if err != nil {
 			t.Fatal(err)
 		}
-		refuse(h, other, binding)
+		refuse(ctx, h, other, binding)
 	}
 	input := policy
 	if err := EnableCustomerPreviewRelay(h, broker, ctx, &input, binding); err != nil {
@@ -380,9 +383,11 @@ const (
 	customerBrowser
 	customerSQLWithdrawal
 	customerOperatorWithdrawal
+	customerListenerCancel
 )
 
 func TestCustomerPreviewStreamWithdrawal(t *testing.T) {
+	t.Run("listener cancel", func(t *testing.T) { runPreviewScenario(t, customerListenerCancel) })
 	t.Run("sql", func(t *testing.T) { runPreviewScenario(t, customerSQLWithdrawal) })
 	t.Run("operator", func(t *testing.T) { runPreviewScenario(t, customerOperatorWithdrawal) })
 }
@@ -391,7 +396,8 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 	t.Helper()
 	customer := scenario != sharedManagement
 	browser := scenario == customerBrowser
-	streaming := scenario == customerSQLWithdrawal || scenario == customerOperatorWithdrawal
+	listenerOnly := scenario == customerListenerCancel
+	streaming := listenerOnly || scenario == customerSQLWithdrawal || scenario == customerOperatorWithdrawal
 	f, machine, _, identity := terminalRunningWithIdentity(t, newEventFixture(t))
 	timeout := 15 * time.Second
 	if browser {
@@ -710,14 +716,21 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		// Check the same attachment on both sides of withdrawal. Neither a
 		// route revoke nor an expired lease can explain the interruption.
 		var activeID string
-		customerStreamWithdrawal(t, ctx, gateway, host, cookie, func() {
+		customerStreamWithdrawal(t, ctx, gateway, host, cookie, listenerOnly, func() {
 			if err := f.db.QueryRowContext(ctx, `SELECT id FROM preview_attachments WHERE preview_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()+interval '4 seconds'`, route.ID).Scan(&activeID); err != nil {
 				t.Fatal("missing live attachment", err)
 			}
-			withdraw()
+			if !listenerOnly {
+				withdraw()
+			}
 		})
 		guest.verify(t)
-		denyPage(cookie)
+		if listenerOnly {
+			// The same customer route must still pass both approval checks.
+			get(base+"/"+route.ID, 200)
+		} else {
+			denyPage(cookie)
+		}
 		var released bool
 		if err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(a.id=$2 AND a.revoked_at IS NOT NULL AND a.expires_at>clock_timestamp()
  AND r.phase='ready' AND r.expires_at>clock_timestamp() AND b.revoked_at IS NULL AND b.expires_at>clock_timestamp())
@@ -791,5 +804,49 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 	}
 	if sessions != wantSessions || attachments != wantAttachments || revoked != wantAttachments {
 		t.Fatalf("sessions=%d attachments=%d revoked=%d", sessions, attachments, revoked)
+	}
+}
+
+// End the relay after routing, while the handler is still decoding the body.
+type stopRelayBody struct {
+	io.Reader
+	stop context.CancelFunc
+}
+
+func (b stopRelayBody) Read(buf []byte) (int, error) {
+	b.stop()
+	return b.Reader.Read(buf)
+}
+
+func TestCustomerPreviewShutdownDuringUpload(t *testing.T) {
+	f, machine, _ := terminalRunningFixture(t)
+	ctx := t.Context()
+	p, err := f.service.Authenticate(ctx, f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dashboard, origin := "https://console.example.com", "https://apps.example.org:8443"
+	binding, _ := machines.CustomerHTTPFixture(t, f.handler.machines, p, ctx, f.project, dashboard, "https://apps.example.net:8443", origin)
+	policy, err := previeworigin.New(dashboard, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, path, body string }{
+		{"create", "", `{"key":"late","port":8080}`},
+		{"revoke", "/" + strings.Repeat("a", 32) + "/revoke", "{}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lifetime, stop := context.WithCancel(ctx)
+			defer stop()
+			h := customerPreviewDashboard(t, f, lifetime, previewrelay.New(lifetime), policy, binding)
+			path := dashboard + "/v1/projects/" + f.project + "/machines/" + machine + "/previews" + tc.path
+			body := stopRelayBody{strings.NewReader(tc.body), stop}
+			r := httptest.NewRequestWithContext(ctx, http.MethodPost, path, body)
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			if !h.previewRequest(w, r, p) || lifetime.Err() == nil || ctx.Err() != nil || w.Code != http.StatusNotFound {
+				t.Fatal("late upload reached management", w.Code, lifetime.Err(), ctx.Err())
+			}
+		})
 	}
 }

@@ -456,6 +456,13 @@ jobs:
         env:
           TMPDIR: /tmp/w
         run: go test -count=1 -timeout 40m -v -run "$GUARD_PATTERN" ./internal/hostruntime
+      - name: Verify the signed qualification records in a disposable workspace
+        env:
+          TMPDIR: /tmp/w
+        run: |
+          go test -count=1 -v -run '^TestVerifyAcceptedQualificationGenerationAt$' ./internal/hostruntime |
+            tee "$TMPDIR/qualification.log"
+          grep -q '^--- PASS: TestVerifyAcceptedQualificationGenerationAt (' "$TMPDIR/qualification.log"
       - name: Check release profile and service plan interoperability
         env:
           TMPDIR: /tmp/w
