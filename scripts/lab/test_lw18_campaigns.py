@@ -125,7 +125,8 @@ class Campaigns(unittest.TestCase):
         failed = row('linux_disk_100', 'old', host='private-B', cleanup_ok=False,
                      failure='incident', diagnosis='review')
         split = [row('linux_disk_100', run, host='private-B', attempted=50,
-                     passed=50, failure='interrupted') for run in ('part1', 'part2')]
+                     passed=50, failure='interrupted', diagnosis='review-' + run)
+                 for run in ('part1', 'part2')]
         rows = [first, third, failed, *split, row('linux_network_100', 'net', host='private-B')]
         check(rows, 1)
         check(rows + [dict(second, rerun_of='old'), repeat], 2)
@@ -164,7 +165,8 @@ class Campaigns(unittest.TestCase):
             check([dict(pilot, failure='incident', **change), full], False, False)
         check([pilot, dict(full, cleanup_ok=False, failure='cleanup')], True, False)
         split = [row('android_100', run, host=pair['host_b'], attempted=50, passed=50,
-                     failure='interrupted', **android) for run in ('part1', 'part2')]
+                     failure='interrupted', diagnosis='review-' + run, **android)
+                 for run in ('part1', 'part2')]
         check([pilot, *split], True, False)
 
     def test_selected_android_input_refusals(self):
@@ -217,7 +219,8 @@ class Campaigns(unittest.TestCase):
             check([dict(pilot, failure='incident', **change), full], False, False)
         check([pilot, dict(full, cleanup_ok=False, failure='cleanup')], True, False)
         split = [row('linux_network_100', run, attempted=50, passed=50,
-                     failure='interruption', **network) for run in ('part1', 'part2')]
+                     failure='interruption', diagnosis='review-' + run, **network)
+                 for run in ('part1', 'part2')]
         check([pilot, *split], True, False)
 
     def test_selected_network_and_android_are_independent(self):
@@ -291,6 +294,35 @@ class Campaigns(unittest.TestCase):
         self.invoke([prior, dict(rerun, rerun_of='absent')])
         del prior['diagnosis']
         self.invoke([prior, rerun])
+
+    def test_repeat_requires_diagnosis_in_exact_campaign_context(self):
+        pilot = row('android_2', 'pilot')
+        older = row('android_100', 'older', failure='incident', diagnosis='review')
+        failed = row('android_100', 'failed', passed=99, failed=1, failure='private-loss')
+        retry = row('android_100', 'retry')
+        selection = dict(host_a='A', host_b='B', profile='desktop', release='release-n',
+                         harness='disk', android=dict(profile='desktop', release='release-n',
+                                                      harness='commit-a'))
+        rows = [pilot, older, failed]
+        for attempt in (retry, dict(retry, rerun_of='older'), dict(retry, failure='again')):
+            self.invoke(rows + [attempt])
+            self.invoke(dict(selection=selection, runs=rows + [attempt]))
+        reviewed = [pilot, older, dict(failed, diagnosis='review-loss'),
+                    dict(retry, rerun_of='failed')]
+        result = self.invoke(dict(selection=selection, runs=reviewed), True)
+        self.assertIs(result['selected_android_100_after_2_complete'], True)
+        self.assertEqual(result['undiagnosed_runs'], 0)
+
+    def test_undiagnosed_run_does_not_block_unrelated_contexts(self):
+        failed = row('linux_disk_100', 'failed', cleanup_ok=False, failure='cleanup')
+        retry = row('linux_disk_100', 'retry')
+        for change in (dict(host='A'), dict(profile='other'), dict(release='patched'),
+                       dict(harness='other'), dict(campaign='linux_network_100')):
+            with self.subTest(change=change):
+                other = dict(retry, **change)
+                report = self.invoke([failed, other], True)
+                self.assertEqual(report['undiagnosed_runs'], 1)
+                self.invoke([failed, other, row('linux_disk_100', 'later')])
 
     def test_no_two_cycle_credit_across_contexts(self):
         short = row('android_2', 'cold')

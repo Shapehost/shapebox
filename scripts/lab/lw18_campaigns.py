@@ -103,13 +103,19 @@ def review(stream):
     disk_hosts = set()
     disk_hosts_by_context = {}
     after_pilot = set()
-    incomplete = undiagnosed = missing_context = 0
+    undiagnosed = set()
+    incomplete = missing_context = 0
     for number, row in enumerate(rows, 1):
         try:
             finished = check_row(row)
             campaign = row['campaign']
             require(row['run'] not in runs, 'reused run')
             require(row['assertions'] not in assertions, 'reused run evidence')
+            configuration = configuration_key(row)
+            context = (row['host'], *configuration)
+            # A missing link or one to an older finding cannot bypass LW18 §7.
+            require((campaign, context) not in undiagnosed,
+                    'repeat attempt before diagnosis in the same context')
             if 'rerun_of' in row:
                 previous = runs.get(row['rerun_of'])
                 require(previous is not None and previous['campaign'] == campaign,
@@ -122,8 +128,6 @@ def review(stream):
         assertions.add(row['assertions'])
         # Context differences need review, e.g. a new release after a fix.
         # Neither an earlier attempt nor another host contributes any cycles.
-        configuration = configuration_key(row)
-        context = (row['host'], *configuration)
         if campaign in FIRST and (FIRST[campaign], context) not in contexts:
             missing_context += 1
         if finished:
@@ -138,9 +142,9 @@ def review(stream):
         else:
             incomplete += 1
             if 'diagnosis' not in row:
-                undiagnosed += 1
+                undiagnosed.add((campaign, context))
     result = dict(scope='campaign_consistency_only', runs=len(runs), incomplete_runs=incomplete,
-                  undiagnosed_runs=undiagnosed, missing_prior_two_cycle_context=missing_context,
+                  undiagnosed_runs=len(undiagnosed), missing_prior_two_cycle_context=missing_context,
                   campaigns_without_complete_run=sorted(BUDGET.keys() - complete),
                   linux_disk_100_complete_host_aliases=len(disk_hosts),
                   linux_disk_100_max_host_aliases_per_context=max(map(len, disk_hosts_by_context.values()), default=0),

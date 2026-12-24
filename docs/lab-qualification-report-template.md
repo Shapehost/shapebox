@@ -145,7 +145,10 @@ python3 -IB scripts/lab/lw18_campaigns.py < "$PRIVATE_LEDGER"
 
 Use opaque references of 1–128 ASCII letters, digits, dots, underscores or
 hyphens, starting with a letter or digit. Avoid placeholders. The checker
-never opens or prints these references.
+never opens or prints these references. An undiagnosed attempt blocks a
+later attempt in the same campaign on the same host, profile, release
+and harness. Omitting `rerun_of` or naming an older diagnosed attempt
+does not clear that failure. Record the diagnosis on the failed row.
 
 Exit 1 indicates inconsistent or unsupported input. Exit 0 can include
 failed runs. Review incomplete and undiagnosed counts, campaigns without
