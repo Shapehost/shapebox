@@ -578,11 +578,15 @@ func generatedHelperConfig(p Plan) map[string]any {
 // Different installations still manage the same host service names.
 // Take DATA before the unit directory and unwind on contention.
 func lockServiceInstall(dataDir string) (func(), error) {
+	return lockServiceInstallIn(dataDir, TeardownUnitDir)
+}
+
+func lockServiceInstallIn(dataDir, unitDir string) (func(), error) {
 	data, err := lockData(dataDir)
 	if err != nil {
 		return nil, err
 	}
-	units, err := lockData(TeardownUnitDir)
+	units, err := lockData(unitDir)
 	if err != nil {
 		data.Close()
 		return nil, err

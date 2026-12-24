@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"time"
 )
 
 const pairedCustodyDomain = "shapebox/teardown-paired-custody/v1\x00"
@@ -81,12 +82,16 @@ func (p pairedCustodyProof) message(nonce, key [32]byte) ([]byte, error) {
 	return append(message, body...), nil
 }
 
-func (c pairedCustodian) observe(ctx context.Context) (pairedCustodyProof, error) {
+func (a pairedIssuerAnchor) exportLive(ctx context.Context) bool {
+	return teardownExportLive(ctx, a.Expected.IssuedAt, a.Expected.ExpiresAt, time.Now().Unix())
+}
+
+func (c pairedCustodian) observe(ctx context.Context) (pairedIssuerAnchor, error) {
 	a, current, err := c.Observe(ctx)
-	if err != nil || assignmentReviewExpired(ctx) || current != a.Pins.Scope {
-		return pairedCustodyProof{}, ErrConflict
+	if err != nil || !a.exportLive(ctx) || current != a.Pins.Scope {
+		return pairedIssuerAnchor{}, ErrConflict
 	}
-	return a.custodyProof(c.Key)
+	return a, nil
 }
 
 // Check both sides of signing. A custody change during the signature
@@ -96,23 +101,27 @@ func (c pairedCustodian) reply(ctx context.Context, nonce [32]byte) (pairedCusto
 	if !pairedCustodyLive(ctx) || nonce == [32]byte{} || c.Key == [32]byte{} || c.Observe == nil || c.Sign == nil {
 		return zero, nil, ErrConflict
 	}
-	p, err := c.observe(ctx)
+	anchor, err := c.observe(ctx)
+	if err != nil {
+		return zero, nil, ErrConflict
+	}
+	p, err := anchor.custodyProof(c.Key)
 	if err != nil {
 		return zero, nil, ErrConflict
 	}
 	message, err := p.message(nonce, c.Key)
-	if err != nil || assignmentReviewExpired(ctx) {
+	if err != nil || !anchor.exportLive(ctx) {
 		return zero, nil, ErrConflict
 	}
 	sig, err := c.Sign(ctx, bytes.Clone(message))
-	if err != nil || len(sig) != ed25519.SignatureSize || assignmentReviewExpired(ctx) {
+	if err != nil || len(sig) != ed25519.SignatureSize || !anchor.exportLive(ctx) {
 		return zero, nil, ErrConflict
 	}
 	sig = bytes.Clone(sig)
-	if !ed25519.Verify(c.Key[:], message, sig) || assignmentReviewExpired(ctx) {
+	if !ed25519.Verify(c.Key[:], message, sig) || !anchor.exportLive(ctx) {
 		return zero, nil, ErrConflict
 	}
-	if again, err := c.observe(ctx); err != nil || again != p || assignmentReviewExpired(ctx) {
+	if again, err := c.observe(ctx); err != nil || again != anchor || !anchor.exportLive(ctx) {
 		return zero, nil, ErrConflict
 	}
 	return p, sig, nil
@@ -145,8 +154,11 @@ func (a pairedCustodyAuthority) refresh(ctx context.Context) (pairedCustodyProof
 // not replace the live SQL, assignment witness or administrator checks.
 func (a pairedCustodyAuthority) source(anchor pairedIssuerAnchor) teardownReviewSource {
 	return func(ctx context.Context) (teardownReviewScope, error) {
+		if ctx == nil || !anchor.exportLive(ctx) {
+			return teardownReviewScope{}, ErrConflict
+		}
 		p, err := a.refresh(ctx)
-		if err != nil || !p.matches(anchor, a.Key) || assignmentReviewExpired(ctx) {
+		if err != nil || !p.matches(anchor, a.Key) || !anchor.exportLive(ctx) {
 			return teardownReviewScope{}, ErrConflict
 		}
 		return anchor.Pins.Scope, nil

@@ -28,9 +28,11 @@ func TestUpgradeFreezerControl(t *testing.T) {
 		{"ambiguous freeze ownership lost", "1", false},
 		{"cancel in write", "10", false},
 		{"cancel while waiting", "10", false},
+		{"cancel during ownership check", "1", false},
 		{"freeze timed out", "10", false},
 		{"ownership lost while waiting", "1", false},
 		{"transient ownership loss while waiting", "1", false},
+		{"transient state read failure", "1", false},
 		{"request disappears and returns while waiting", "1", false},
 		{"inventory failed", "10", true},
 		{"canceled in inventory", "10", true},
@@ -61,6 +63,10 @@ func TestUpgradeFreezerControl(t *testing.T) {
 			var freezePolls, thawPolls int
 			c := upgradeFreezerControl{}
 			c.verify = func(step context.Context) error {
+				if tc.name == "cancel during ownership check" && writes == "1" && ctx.Err() == nil {
+					cancel()
+					return step.Err()
+				}
 				// Fail once after reading a pending request. All subsequent
 				// ownership checks would pass, including during cleanup.
 				if tc.name == "transient ownership loss while waiting" && freezePolls > 0 && !transientLoss {
@@ -97,6 +103,14 @@ func TestUpgradeFreezerControl(t *testing.T) {
 						cancel()
 					case "ownership lost while waiting":
 						owned = false
+					case "transient state read failure":
+						// Return matching bits with the error to isolate the
+						// failed read from a contradictory request.
+						if freezePolls == 2 {
+							transientLoss = true
+							frozen = true
+							return request, frozen, fault
+						}
 					case "request disappears and returns while waiting":
 						// The second poll observes the request cleared. A
 						// subsequent read would see a new pending request.
@@ -147,7 +161,7 @@ func TestUpgradeFreezerControl(t *testing.T) {
 					case "cancel in write":
 						cancel()
 					case "delayed events", "cancel while waiting", "ownership lost while waiting", "freeze timed out",
-						"transient ownership loss while waiting", "request disappears and returns while waiting":
+						"transient ownership loss while waiting", "transient state read failure", "request disappears and returns while waiting":
 					default:
 						frozen = true
 					}
@@ -195,12 +209,21 @@ func TestUpgradeFreezerControl(t *testing.T) {
 			if success && (err != nil || request || frozen) || !success && !errors.Is(err, ErrRecoveryRequired) || writes != tc.writes || inventory != tc.inventoried {
 				t.Fatalf("writes=%q inventory=%t request=%t frozen=%t err=%v", writes, inventory, request, frozen, err)
 			}
-			if tc.name == "transient ownership loss while waiting" || tc.name == "request disappears and returns while waiting" {
+			switch tc.name {
+			case "transient ownership loss while waiting", "transient state read failure", "request disappears and returns while waiting":
 				if !transientLoss || !request || !owned || ctx.Err() != nil {
 					t.Fatal("expected a transient loss followed by an apparently owned request")
 				}
 				if w.owner(ctx) == nil || w.thaw(ctx) == nil || writes != "1" {
 					t.Fatal("a later observation restored thaw authority")
+				}
+			}
+			if tc.name == "cancel during ownership check" {
+				// A fresh context would now pass verification. The interrupted
+				// check already ended this attempt's authority to thaw.
+				if ctx.Err() != context.Canceled || !request || !frozen ||
+					w.owner(t.Context()) == nil || w.thaw(t.Context()) == nil || writes != "1" {
+					t.Fatal("interrupted ownership check must leave the request for recovery")
 				}
 			}
 			if tc.name == "delayed events" && (freezePolls < 2 || thawPolls < 2) {
