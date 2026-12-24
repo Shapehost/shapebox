@@ -248,6 +248,10 @@ func TestCustomerPreviewWithdrawal(t *testing.T) {
 		t.Fatal("current floor rejected")
 	}
 	fenced.MinimumInvalidThrough = fresh.Generation
+	fenced.Fetch = func(context.Context, [32]byte) (customerApproval, []byte, error) {
+		t.Fatal("contacted operator for locally invalidated generation")
+		return customerApproval{}, nil, ErrConflict
+	}
 	if s.customerProofCurrent(ctx, fenced, a, fresh, receipt, project, origin, fresh.Generation) {
 		t.Fatal("invalidated generation accepted")
 	}
