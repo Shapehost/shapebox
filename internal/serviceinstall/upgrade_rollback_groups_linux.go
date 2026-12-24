@@ -51,6 +51,10 @@ func rollbackGroups(root *os.File, device uint64, nodeControl, helperControl str
 			return false
 		}
 		defer unix.Close(fd)
+		var events unix.Stat_t
+		if unix.Fstat(fd, &events) != nil || !trustedFreezerFile(events) {
+			return false
+		}
 		const empty = "populated 0\nfrozen 0\n"
 		var buf [len(empty) + 1]byte
 		n, err := unix.Pread(fd, buf[:], 0)
