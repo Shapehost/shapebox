@@ -31,8 +31,10 @@ func TestCustomerRouteFencedRestore(t *testing.T) {
 	snapshot := func(conn *sql.DB) string {
 		t.Helper()
 		var row string
-		if err := conn.QueryRowContext(ctx, `SELECT to_jsonb(r)::text FROM preview_routes r WHERE project_id=$1 AND request_key=$2`, execProject, key).Scan(&row); err != nil {
-			t.Fatal(err)
+		var count int
+		if err := conn.QueryRowContext(ctx, `SELECT to_jsonb(r)::text, count(*) OVER ()
+ FROM preview_routes r WHERE project_id=$1 AND machine_id=$2`, execProject, start.MachineID).Scan(&row, &count); err != nil || count != 1 {
+			t.Fatal("expected exactly one route for the machine", count, err)
 		}
 		return row
 	}
@@ -72,17 +74,20 @@ func TestCustomerRouteFencedRestore(t *testing.T) {
 			t.Fatal("withdrawn route reached operator")
 			return customerApproval{}, nil, nil
 		}
-		refuse := func(principal auth.Principal, want error) {
+		refuse := func(principal auth.Principal, requestKey string, want error) {
 			t.Helper()
-			got, replayed, err := restored.createCustomerPreview(ctx, principal, execProject, start.MachineID, key, 8080, checked, a, b, receipt)
+			got, replayed, err := restored.createCustomerPreview(ctx, principal, execProject, start.MachineID, requestKey, 8080, checked, a, b, receipt)
 			if !errors.Is(err, want) || replayed || got != (PreviewRoute{}) {
-				t.Fatal("restored replay", withdrawn, want, err)
+				t.Fatal("restored admission", withdrawn, requestKey, want, err)
+			}
+			if snapshot(target) != original {
+				t.Fatal("refusal changed the restored route", withdrawn, requestKey)
 			}
 		}
-		refuse(p, ErrUnauthorized)
-		refuse(terminalTestPrincipal(t, target, ctx, "operator"), ErrConflict)
-		if snapshot(target) != original {
-			t.Fatal("refusal changed the restored route")
+		fresh := terminalTestPrincipal(t, target, ctx, "operator")
+		for _, requestKey := range []string{key, "restore-new-route"} {
+			refuse(p, requestKey, ErrUnauthorized)
+			refuse(fresh, requestKey, ErrConflict)
 		}
 	}
 	check(before(), false)
