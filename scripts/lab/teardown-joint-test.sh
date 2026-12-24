@@ -141,6 +141,7 @@ grep -q 'different DATA identity refused before fresh plan challenge$' "$tmp/res
 grep -q 'three additional history walks completed for the independent service plan review$' "$tmp/result"
 grep -q 'initial DATA identity receipt and decision substitutions refused before authority$' "$tmp/result"
 grep -q 'another installation refused before authority$' "$tmp/result"
+grep -q 'same DATA with changed installation intent or completion refused before authority$' "$tmp/result"
 grep -q 'reopened challenge and execution key substitutions refused before authority$' "$tmp/result"
 grep -q 'wrong receipt and changed decision bytes refused before authority$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"
