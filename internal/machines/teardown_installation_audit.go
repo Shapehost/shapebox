@@ -102,7 +102,7 @@ func (p teardownEnrollmentPin) qualificationSequence(a teardownAssignmentAnchor,
 			if !decodeAssignmentObject(r.Details, &d) {
 				return 0
 			}
-			if !relevant && d.Challenge != p.ChallengeID {
+			if !relevant && d.Challenge != p.ChallengeID && d.Receipt != p.ReceiptSHA256 {
 				continue
 			}
 			if !redeemed || d.Generation != p.GenerationSHA256 || !commandID.MatchString(d.Challenge) || !commandHash.MatchString(d.Receipt) {

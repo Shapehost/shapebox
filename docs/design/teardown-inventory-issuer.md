@@ -595,7 +595,9 @@ authenticated transport, a live directory lock and fresh issuer reconstruction
 against the independently witnessed history. Before export that history ends
 at the approved tip. After export it must include the exact authorized
 successor. Neither approval path currently invokes this source in production.
-Each installation still needs its own two administrators and its own review.
+Each installation requires a separate two-admin review. The same
+administrators may review another installation, but approvals cannot
+carry over. Unassigned history blocks teardown.
 
 ### Enrolled node handoff on 16 December 2026
 

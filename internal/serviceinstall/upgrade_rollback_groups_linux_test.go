@@ -51,7 +51,8 @@ func TestRollbackGroups(t *testing.T) {
 		"missing slice", "slice symlink", "delegated slice", "slice threaded", "slice freezing", "slice frozen", "slice malformed",
 		"node missing", "helper missing", "node unexpected", "helper unexpected", "node wrong path", "helper wrong path",
 		"node populated", "helper populated", "process", "thread", "threaded", "freezing", "frozen", "subgroup",
-		"delegated helper", "node symlink", "events symlink", "events missing", "threads missing", "trailing bytes",
+		"delegated helper", "wrong helper uid", "wrong helper gid",
+		"node symlink", "events symlink", "events missing", "threads missing", "trailing bytes",
 	} {
 		t.Run(name, func(t *testing.T) {
 			node, helper := nodeMemoryCgroup, helperMemoryCgroup
@@ -128,6 +129,13 @@ func TestRollbackGroups(t *testing.T) {
 				journalOK(t, os.Mkdir(dir+helper+"/supervisor", 0755))
 			case "delegated helper":
 				journalOK(t, os.Chmod(dir+helper, 0775))
+			case "wrong helper uid", "wrong helper gid":
+				uid, gid := 1, 0
+				if name == "wrong helper gid" {
+					uid, gid = 0, 1
+				}
+				journalOK(t, os.Chmod(dir+helper, 0755))
+				journalOK(t, os.Chown(dir+helper, uid, gid))
 			case "node symlink":
 				link(node)
 			case "events symlink":

@@ -406,7 +406,7 @@ scope on both sides of signing. The reviewer checks the returned digest
 against the canonical anchor and excludes key reuse before opening either
 database pool. A successful response required six custody challenges,
 including five subsequent scope refreshes, plus ten assignment witness
-replies. Both administrators still undergo fresh checks.
+replies. The fixture rechecks both administrators against the database.
 
 Nine tests passed three shuffled runs with race detection on PostgreSQL
 16.16. All six joint inventory and handoff tests passed with the Linux
