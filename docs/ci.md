@@ -309,6 +309,14 @@ The job prepares the environment from
 warning. A new source guard is picked up when its name matches the pattern;
 otherwise add its name to `GUARD_PATTERN`.
 
+The [interruption checks](../scripts/ci/interruption-tests.sh) run in
+the existing Linux jobs. The host runtime job requires a parent pass
+and eight cases that cancel a partial artifact copy before the second
+read or write. The node client job requires 42 individual passes across
+capture progress, deletion progress, restart with two failed captures
+and restart after a lost helper or completion reply. The full node
+client package still runs. These fixtures use synthetic inputs.
+
 After the source guards, the [workflow](../.github/workflows/ci.yml)
 requires an explicit pass for [the signed qualification reader](../internal/hostruntime/accepted_generation_linux_test.go).
 It uses a disposable root-owned workspace under the container's writable

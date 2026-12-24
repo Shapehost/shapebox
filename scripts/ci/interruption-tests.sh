@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Run in the package's existing Linux job with its normal temporary directory.
+set -euo pipefail
+case "${1:-}" in
+  nodeclient)
+    pattern='^TestSnapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult)$'
+    capture=TestSnapshotFailedCaptureAllowsIndependentProgress
+    deletion=TestSnapshotDeletionIndependentProgress
+    required=(
+      "$capture" "$deletion" TestSnapshotRestartRotatesTwoFailedCaptures
+      TestSnapshotRestartRecoversExactIntentOrSavedResult{,/lost_completion,/lost_helper}
+      "$capture"/{helper,late-lookup,late-authorize,old-peer,busy-source,bad-grant,bad-lookup,bad-redirect,bad-truncated-forbidden,bad-truncated-grant,late-unavailable,independent-hard-stop}
+    )
+    for pair in delete_then_capture capture_then_delete delete_then_delete; do
+      required+=("$deletion/$pair"{,/helper,/late-lookup,/late-authorize,/old-peer,/busy-source,/bad-grant,/independent-hard-stop})
+    done
+    ;;
+  hostruntime)
+    pattern='^TestLaunchArtifactCancelPartialCopy$'
+    required=(TestLaunchArtifactCancelPartialCopy TestLaunchArtifactCancelPartialCopy/{firecracker,jailer,vmlinux,initrd}/{before_read,before_write})
+    ;;
+  *) exit 2 ;;
+esac
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+go test -count=1 -timeout 3m -v -run "$pattern" "./internal/$1" | tee "$log"
+for name in "${required[@]}"; do
+  grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$log" || {
+    echo "Missing pass for $name" >&2
+    exit 1
+  }
+done

@@ -1,6 +1,7 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -68,7 +69,7 @@ func TestLaunchArtifactCancelClone(t *testing.T) {
 	}
 }
 
-// Deliver cancellation at the first context check after exclusive creation.
+// Observe context checks after exclusive creation until cancellation.
 // No timing assumptions or production hooks are needed.
 type cancelAfterArtifactCreate struct {
 	context.Context
@@ -83,6 +84,61 @@ func (c cancelAfterArtifactCreate) Err() error {
 		}
 	}
 	return c.Context.Err()
+}
+
+func TestLaunchArtifactCancelPartialCopy(t *testing.T) {
+	const chunk = 1 << 20 // copyPinned's buffer size
+	data := append(bytes.Repeat([]byte{0x5a}, chunk), 0x7f)
+	for _, file := range []struct {
+		name string
+		mode os.FileMode
+	}{
+		{"firecracker", 0555}, {"jailer", 0555}, {"vmlinux", 0600}, {"initrd", 0600},
+	} {
+		for i, point := range []string{"before_read", "before_write"} {
+			t.Run(file.name+"/"+point, func(t *testing.T) {
+				dir := t.TempDir()
+				src, dst := filepath.Join(dir, "source"), filepath.Join(dir, file.name)
+				if err := os.WriteFile(src, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				base, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var partial os.FileInfo
+				checks := 0
+				ctx := cancelAfterArtifactCreate{base, dst, func() {
+					info, err := os.Lstat(dst)
+					if err != nil {
+						t.Fatal(err)
+					}
+					// After the first write, copyPinned checks the context
+					// before reading the tail and again before writing it.
+					if info.Size() == chunk {
+						checks++
+						if checks == i+1 {
+							partial = info
+							cancel()
+						}
+					}
+				}}
+				a := Artifact{Path: src, SHA256: generationDigest(data)}
+				err := copyPinned(ctx, a, dst, file.mode, uint32(os.Geteuid()), uint32(os.Getegid()))
+				if err != context.Canceled || partial == nil {
+					t.Fatal("missed cancellation during copy", err)
+				}
+				after, err := os.Lstat(dst)
+				if err != nil || !os.SameFile(partial, after) || after.Mode().Perm() != 0600 {
+					t.Fatal("partial copy removed, replaced or finalized", err)
+				}
+				if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, data[:chunk]) {
+					t.Fatal("unexpected partial copy", len(got), err)
+				}
+				if got, err := os.ReadFile(src); err != nil || !bytes.Equal(got, data) {
+					t.Fatal("source changed", err)
+				}
+			})
+		}
+	}
 }
 
 func TestLaunchArtifactCancelAfterCreate(t *testing.T) {
