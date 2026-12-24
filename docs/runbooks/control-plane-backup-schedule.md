@@ -353,6 +353,11 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   checks again before deleting an entry. A failed check during ranking
   keeps the affected entry from displacing the newest usable recovery
   point. A failed check before deletion preserves the entry for review.
+  During removal the job keeps the original files and directory open.
+  After each unlink it checks the directory identity and the remaining
+  files before continuing. A replacement stops the deletion plan. Inspect
+  the remaining entry before retrying. These checks still require exclusive
+  use of the backup root.
   An unreadable or
   [inconsistent verification record](../reports/s32-retention-records-2026-12-14.md)
   also makes the entry foreign. Check that the scratch database was dropped,
