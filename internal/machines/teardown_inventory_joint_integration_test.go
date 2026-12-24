@@ -817,6 +817,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			check(noSign, false, false)
 			client.Sequence = advanced
 			check(sign, false, true)
+			t.Log("heartbeat change withheld the signed response until a fresh sequence review")
 		}
 	} else {
 		set, _ := fixtureAssignment(scope, first)

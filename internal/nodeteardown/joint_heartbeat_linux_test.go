@@ -155,6 +155,8 @@ func runJointHeartbeat(t *testing.T, ctx context.Context, cfg nodeclient.Config,
 			}
 		} else if err != nil || smokeID != challenge || !bound {
 			t.Fatal("expected resumed heartbeat with bound provenance", err)
+		} else {
+			t.Log("resumed client bound the original qualification provenance")
 		}
 	case <-calls:
 		t.Fatal("unexpected additional heartbeat request")

@@ -5930,3 +5930,19 @@ at `e37d78d92` passed six joint tests and the ordinary single and restart
 cases. Its race-enabled PostgreSQL 16.16 parent finished in 48.382 seconds
 and the database stopped. This earlier revision cannot verify the new
 qualification comparison or installed apply under continuous DATA lock.
+
+## Qualified identity and joint evidence on 24 December
+
+Twelve focused tests passed under the race detector with PostgreSQL
+16.16 available. The [client review](../../../internal/nodeclient/qualified_review_test.go)
+accepted completion exactly five seconds after acceptance and a smoke
+duration of exactly two minutes. Both returned the expected pins without
+changing the input. The longer intervals were refused.
+
+The [joint runner](../../../scripts/lab/teardown-joint-test.sh) selected
+the six joint fixtures and the SQL qualification comparison. Each of
+twelve synthetic omissions failed its evidence check independently.
+Both workflow files passed actionlint. Linux AMD64 compilation and
+integration vet passed. The new restart and heartbeat checks still need
+hosted execution. Historical qualification cannot establish current
+readiness or authorize installed teardown.

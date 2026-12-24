@@ -350,7 +350,9 @@ skipped test is not evidence.
 
 The [joint workflow](../.github/workflows/teardown-joint.yml) runs on
 same-repository pull requests to `main` that change the workflow, its
-runners or the listed teardown and stop verification paths. It also supports manual dispatch.
+runners or the listed teardown, enrollment, qualification and stop
+verification paths. It also supports manual dispatch. The Linux job
+requires the node client to retain its qualified identity across restart.
 It runs separately from the five required checks. A skipped job provides
 no evidence.
 
@@ -360,9 +362,12 @@ GitHub-hosted Ubuntu 24.04 directly. It verifies the Go 1.27.3 archive,
 uses PostgreSQL 16 over a private Unix socket and pulls the pinned
 Alpine image before starting the tests. The Linux children have no
 network or host mounts. The parent runs with race detection and checks
-for explicit passes from all six top-level tests and the ordinary
-`single` and `restart` subcases. The regular PostgreSQL job skips these
-tests without the isolated child.
+for explicit passes from all six joint tests, the ordinary `single`
+and `restart` subcases and the SQL qualification comparison. It requires
+evidence that the resumed client bound the original provenance and that
+a heartbeat change during signing withheld the response until a fresh
+review. The regular PostgreSQL job skips the six joint tests without the
+isolated child.
 
 The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
 the race-enabled parent before the Linux child's 180-second timer starts.
