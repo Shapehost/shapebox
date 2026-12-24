@@ -6319,6 +6319,16 @@ leave the separate forwarding directory empty. The macOS service suite
 passed. The Linux AMD64 build contained the entry test and both vet
 configurations passed. Execution in the isolated container remains open.
 
+On 25 December both PostgreSQL other runs at `c7623e553` failed the
+freezer timeout assertion. A disposable simulation delayed cancellation
+notification until after cleanup and reproduced the failure. The
+[fixture](../../../internal/serviceinstall/upgrade_freezer_control_linux_test.go)
+now recognizes expiry at the deadline and requires independent ownership
+verification before the thaw write. The same simulation passed after
+the change. Ten race-enabled repetitions of the extracted freezer
+control cases passed, as did Linux AMD64 integration compilation and vet
+for serviceinstall. Hosted confirmation remains pending.
+
 The joint job compares the pinned image in all three runners before
 pulling it. Shell syntax, workflow paths and pins matched. The rollback
 runner accepted a synthetic pass and refused a skip. The Linux AMD64
