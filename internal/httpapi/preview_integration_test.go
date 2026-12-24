@@ -535,7 +535,23 @@ func testPreviewManagement(t *testing.T, customer bool) {
 			t.Fatal("release after withdrawal", err)
 		}
 	}
-	terminalPOST(t, f, base+"/"+route.ID+"/revoke", f.token, `{}`, 200, nil)
+	// Withdrawal and attachment release already block access in the customer
+	// case. Verify that this request changes the route itself.
+	var ready bool
+	if err := f.db.QueryRowContext(ctx, `SELECT phase='ready' AND revoked_at IS NULL
+		FROM preview_routes WHERE id=$1`, route.ID).Scan(&ready); err != nil || !ready {
+		t.Fatal("expected an unrevoked route before owner revocation", err)
+	}
+	var result machines.PreviewRoute
+	terminalPOST(t, f, base+"/"+route.ID+"/revoke", f.token, `{}`, 200, &result)
+	if result.ID != route.ID || result.Phase != "revoked" || result.RevokedAt == nil || result.RevokedAt.IsZero() {
+		t.Fatal("unexpected preview revocation response")
+	}
+	var revokedAt time.Time
+	if err := f.db.QueryRowContext(ctx, `SELECT revoked_at FROM preview_routes
+		WHERE id=$1 AND phase='revoked' AND revoked_at IS NOT NULL`, route.ID).Scan(&revokedAt); err != nil || !revokedAt.Equal(*result.RevokedAt) {
+		t.Fatal("stored revocation differs from the response", err)
+	}
 	terminalPOST(t, f, base+"/"+route.ID+"/bootstrap-tickets", f.token, `{}`, 409, nil)
 	refused(redeem(outstanding, host, host, origin), 403)
 	if _, err := check(ctx, cookie.Value, host, attachment.Identity.AttachmentID); !errors.Is(err, machines.ErrConflict) {

@@ -259,7 +259,7 @@ It requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
 unit directory tests. It also checks all 31 freezer pin cases, 31 control
 cases and 19 binding cases. A parent test can pass with skipped subtests.
-The runner also requires four rollback suites and twenty-eight individual
+The runner also requires four rollback suites and 37 individual
 passes for service state, cgroup ownership and backup comparisons.
 The forward review compares the node, helper and any forwarding unit
 again after hashing the helper executable. A pending job or changed
@@ -338,7 +338,16 @@ The [runner](../scripts/ci/restore-tests.sh) starts two disposable
 PostgreSQL 16 clusters on private Unix sockets. It clears inherited
 test settings, verifies distinct cluster identifiers and runs with
 the race detector. A skipped case, a missing required pass, a leftover
-target database or a failed server shutdown fails the job.
+temporary database, a leftover test role or a failed server shutdown fails
+the job. The source keeps its original empty test database until shutdown.
+
+The split-role round trip uses the source cluster. It requires refusal
+for the runtime role and a successful restore check with a non-superuser
+that can create databases. Scheduled takeover and fenced startup use
+the second cluster after removing the source database. The startup test
+builds the control plane and opens TLS and metrics listeners on loopback.
+It restores the newer point, the older point and the newer point again,
+checking enrollment, heartbeat and the release floor at each startup.
 
 The tests cover audit timestamps before and after actor removal,
 customer approval after a [fenced logical restore](design/customer-preview-domains.md#fenced-logical-restore-on-24-december),
@@ -350,8 +359,8 @@ and that neither an old nor a fresh session can replay a withdrawn
 assignment after restore. A separate required pass for
 `TestCustomerAccessFencedRestore` checks ticket issuance, redemption
 and browser attachment while an unused ticket is still live.
-The customer authority and artifact backend are fixtures. The binary
-drill and deployed recovery still need separate evidence.
+The customer authority and artifact backend are fixtures. Installed
+recovery still needs separate evidence.
 
 ## What does not run, and why
 

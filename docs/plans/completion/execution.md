@@ -6426,13 +6426,38 @@ is pending. The second sample cannot establish exclusive control.
 ## Rollback and freezer evidence on 24 December
 
 The merged [service runner](../../../scripts/ci/service-lock-tests.sh)
-reports distinct required passes after checking every name. A synthetic
-log produced 12 top-level tests and 151 subtests, including 31 freezer
-pin, 31 control and 19 binding cases. Five separate substitutions of a
-skip for a pass each failed with the missing name. The macOS service
+reports distinct required passes after checking every name. Before the
+five additional forward helper cases, a synthetic log produced 12 top-level
+tests and 151 subtests. At `db8ea2a88` a new synthetic log confirmed
+168 required passes across 12 top-level tests and 156 subtests. Both
+counts include 31 freezer pin, 31 control and 19 binding cases. Five
+separate substitutions of a skip for a pass each failed with the
+missing name.
+
+The runner now requires all 11 final backup comparisons. Their names
+matched the Go fixture table. With the nine additional checks, a
+synthetic log produced 177 distinct passes across 12 top-level tests
+and 165 subtests. Replacing each final comparison with a skip in turn
+failed the runner and identified the missing case. The macOS service
 suite passed. The Linux AMD64 integration package compiled and vet
 passed with and without integration tags. Hosted root execution of
 the combined cases and installed rollback remain open.
+
+## Scheduled recovery and split roles on 24 December
+
+At `6430ff3fb` the seven new required passes in the
+[restore runner](../../../scripts/ci/restore-tests.sh) passed in a
+focused run with the race detector on PostgreSQL 16.16. The split-role
+test used one cluster. The runtime role could not restore and the
+non-superuser with CREATEDB completed the restore check.
+
+After source removal, scheduled takeover verified 132 tables and 116 rows
+on a second cluster. The fenced startup test opened two encrypted points
+in order 1, 0, 1. Each loopback control plane refused the old ticket and
+certificate and accepted fresh enrollment and a heartbeat. At compiled
+epoch zero, restored floors 1, 0, 1 produced 1, 0, 1 warnings respectively.
+Neither cluster retained temporary databases or test roles. Both stopped.
+The complete hosted job and installed recovery remain outstanding.
 
 ## Pending route recovery on 24 December
 
@@ -6465,6 +6490,16 @@ with a valid file. Each refusal must preserve the exclusive lock and
 leave the separate forwarding directory empty. The macOS service suite
 passed. The Linux AMD64 build contained the entry test and both vet
 configurations passed. Execution in the isolated container remains open.
+
+On 25 December both PostgreSQL other runs at `c7623e553` failed the
+freezer timeout assertion. A disposable simulation delayed cancellation
+notification until after cleanup and reproduced the failure. The
+[fixture](../../../internal/serviceinstall/upgrade_freezer_control_linux_test.go)
+now recognizes expiry at the deadline and requires independent ownership
+verification before the thaw write. The same simulation passed after
+the change. Ten race-enabled repetitions of the extracted freezer
+control cases passed, as did Linux AMD64 integration compilation and vet
+for serviceinstall. Hosted confirmation remains pending.
 
 The joint job compares the pinned image in all three runners before
 pulling it. Shell syntax, workflow paths and pins matched. The rollback
@@ -6527,6 +6562,26 @@ shuffling and race detection. Integration vet passed for machines and
 migrations. The fixture used store calls and simulated discovery.
 Installed browser and gateway recovery remain open.
 
+## Preview wake deadlines and restore coverage on 25 December
+
+A PostgreSQL 16.16 audit lock held a wake past proof expiry while the
+session stayed valid. The prior code returned an authorization error.
+The [regression test](../../../internal/machines/preview_customer_wake_audit_integration_test.go)
+now observes a conflict in that case and an authorization error at
+equal deadlines. Both cases retain the suspended checkpoint and its
+reservation without a resume operation or audit event. Ten shuffled
+wake and start tests passed under race detection without skips.
+Integration vet passed for machines.
+
+A focused run on two independent PostgreSQL 16.16 clusters passed
+split-role restore, scheduled takeover, scheduled fenced startup and
+both customer route and access restores under race detection. All
+nine required results for those cases passed. Neither cluster retained
+test roles or temporary restore databases. Both servers stopped.
+The runner also rejected each of those nine skips and each missing
+result separately in synthetic output. This run omitted the larger
+disaster recovery suite. Installed recovery remains open.
+
 ## Customer management read ordering on 24 December
 
 The [management read test](../../../internal/machines/preview_customer_issue_race_integration_test.go)
@@ -6543,6 +6598,22 @@ The HTTP test used a simulated relay and does not qualify public access.
 The [Linux host runtime job](https://github.com/Shapehost/shapebox/actions/runs/51635340808/job/159604515912)
 on `16a49df07` explicitly passed `TestVerifyAcceptedQualificationGenerationAt`.
 This covers the signed records in a disposable workspace.
+
+## Preview management cancellation on 25 December
+
+The prior gateway returned a cookie in all five simulated cancellation
+cases. The [updated gateway tests](../../../internal/previewgateway/bootstrap_cancel_test.go)
+cover cancellation of either the request or the gateway before and
+during redemption, plus shutdown while recording a session hint.
+All 57 gateway tests passed with race detection and shuffling.
+
+Nine machines tests, two HTTP management tests and both transfer
+inventories passed with PostgreSQL 16.16 and race detection. Invalidating
+the caller session during approval blocked issue, replay and read
+without changing routes. After withdrawal, cleanup distinguished the
+original binding from a different project or binding. Both HTTP cases
+checked the revoked route ID, phase and timestamp against the database.
+The relay and operator were fixtures. Public access remains unverified.
 
 ## Retained review after a failed final challenge on 24 December
 
