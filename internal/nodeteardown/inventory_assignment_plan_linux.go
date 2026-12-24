@@ -1,0 +1,128 @@
+package nodeteardown
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/teardownproof"
+)
+
+// Only the first locked comparison supplies these pins to independent
+// custody. Confirmation cannot advance them or return an applicable plan.
+type ordinaryAssignmentEvidence struct {
+	plan       teardownproof.AssignmentPlan
+	commitment [32]byte
+}
+
+type ordinaryAssignmentReview struct {
+	installPath string
+	original    teardownproof.Installation
+	signed      inventoryExport
+	review      inventoryReview
+	local       inventoryObservation
+	generation  hostruntime.HostGeneration
+	receipt     string
+}
+
+func (r ordinaryAssignmentReview) preview(ctx context.Context, env Environment, in Input) (ordinaryAssignmentEvidence, error) {
+	return r.compare(ctx, env, in, nil)
+}
+
+func (r ordinaryAssignmentReview) confirm(ctx context.Context, env Environment, in Input, retained ordinaryAssignmentEvidence, fetch func(context.Context, [32]byte, teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error)) error {
+	if fetch == nil || retained.commitment == [32]byte{} {
+		return errInventoryPreview
+	}
+	_, err := r.compare(ctx, env, in, &assignmentPlanRefresh{plan: retained.plan, commitment: retained.commitment, fetch: fetch})
+	return err
+}
+
+func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, in Input, bound *assignmentPlanRefresh) (ordinaryAssignmentEvidence, error) {
+	var zero, result ordinaryAssignmentEvidence
+	if os.Geteuid() != 0 || !checkpointLive(ctx) || r.review.witness == nil || r.review.revalidation == nil ||
+		r.review.revalidation.bound != nil || r.review.pairedRefresh != nil || r.review.observe == nil {
+		return zero, errInventoryPreview
+	}
+	refresh := *r.review.revalidation
+	if bound != nil {
+		refresh.fetch, refresh.bound = nil, bound
+	}
+	r.review.revalidation = &refresh
+	_, err := buildForReview(ctx, env, in, nil, func(p *planner, host Host, rebuild func() bool) error {
+		file, err := pinInventoryInput(ctx, p.fs, r.installPath, maxConfigFile)
+		if err != nil {
+			return errInventoryPreview
+		}
+		defer file.close()
+		raw, err := file.contents(ctx)
+		if err != nil {
+			return errInventoryPreview
+		}
+		// Reject a reinstall before contacting either authority. Repeat
+		// around the one allowed rebuild and after the last checkpoint read.
+		installation := installationObservation{NodeID: r.original.NodeID, Journal: p.installation, DataIdentity: r.original.DataIdentity}
+		check := func(next func() bool) bool {
+			got, ok := p.compareOriginalInstallation(raw, installation, host, next)
+			return ok && got == r.original && file.matches(ctx)
+		}
+		stable := func() bool { return file.matches(ctx) }
+		if !check(stable) || bound != nil && !r.matchesOriginal(bound.plan, p.ordinaryPlan) {
+			return errInventoryPreview
+		}
+		reviewed, err := p.reviewOrdinaryInventoryLocked(r.signed, r.review, r.local, host, r.generation, r.receipt, func() bool {
+			return stable() && check(rebuild)
+		})
+		if err != nil || !check(stable) {
+			return errInventoryPreview
+		}
+		result, err = reviewed.assignmentEvidence(p.ordinaryPlan, r.original)
+		if err != nil || bound != nil && (result.plan != bound.plan || result.commitment != bound.commitment) {
+			return errInventoryPreview
+		}
+		return nil
+	})
+	if err != nil || !checkpointLive(ctx) {
+		return zero, errInventoryPreview
+	}
+	return result, nil
+}
+
+// Do not send a challenge for another local plan or installation.
+func (r ordinaryAssignmentReview) matchesOriginal(b teardownproof.AssignmentPlan, plan [32]byte) bool {
+	return b.Plan == plan && b.DataIdentity == r.original.DataIdentity &&
+		hex.EncodeToString(b.PlanFile[:]) == r.original.PlanFile && hex.EncodeToString(b.Intent[:]) == r.original.Intent &&
+		hex.EncodeToString(b.Complete[:]) == r.original.Complete
+}
+
+// The ordinary workspace is already attributed by the drain verifier.
+// Bind the separate inventory walk without changing the planner's evidence.
+func (r pairedInventoryReview) assignmentEvidence(plan [32]byte, original teardownproof.Installation) (ordinaryAssignmentEvidence, error) {
+	var zero ordinaryAssignmentEvidence
+	e := r.assignmentAuthority
+	if r.paired || r.preview.Version != 2 || original.NodeID != e.NodeID || original.PlanDigest != e.InstallPlanSHA256 ||
+		r.preview.NodeID != e.NodeID || r.preview.InstallPlanSHA256 != e.InstallPlanSHA256 ||
+		r.preview.ExportSHA256 != e.ExportSHA256 || len(r.signed.Body) > 4<<20 || FileSHA256(r.signed.Body) != e.ExportSHA256 ||
+		!ed25519.Verify(e.InventoryKey[:], r.signed.Body, r.signed.Signature) {
+		return zero, errInventoryPreview
+	}
+	b := teardownproof.AssignmentPlan{Plan: plan, Signature: sha256.Sum256(r.signed.Signature), ResponseKey: r.responseKey, DataIdentity: original.DataIdentity}
+	for dst, value := range map[*[32]byte]string{
+		&b.PlanFile: original.PlanFile, &b.Intent: original.Intent, &b.Complete: original.Complete,
+		&b.Request: r.requestSHA256, &b.Graph: r.graphSHA256, &b.Checkpoint: r.checkpointSHA256,
+	} {
+		if !hexDigest.MatchString(value) {
+			return zero, errInventoryPreview
+		}
+		if _, err := hex.Decode(dst[:], []byte(value)); err != nil {
+			return zero, errInventoryPreview
+		}
+	}
+	pin, err := e.PlanCommitment(b)
+	if err != nil || pin == [32]byte{} {
+		return zero, errInventoryPreview
+	}
+	return ordinaryAssignmentEvidence{plan: b, commitment: pin}, nil
+}
