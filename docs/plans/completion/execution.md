@@ -6405,3 +6405,20 @@ create and revoke uploads. Before the second lifecycle check these returned
 503 and 403 respectively. Both now return 404. Eleven HTTP tests and the
 proof observation and TLS handshake tests passed under the race detector.
 These fixtures do not establish public DNS, TLS or customer browser isolation.
+
+## Retained history and qualification selection on 24 December
+
+Fourteen selected machine, HTTP and teardown tests passed without skips
+under the Go race detector with PostgreSQL 16.16. They include separate
+installation approvals, refusal during the final authority outage and
+[qualification history](../../../internal/machines/teardown_qualified_client_integration_test.go)
+with overlapping anchors or an older selection after newer acceptance.
+
+The [locked fixture](../../../internal/nodeteardown/joint_fresh_linux_test.go)
+now changes the decision bytes before the initial review and requires
+an empty result without an authority read, history walk, rebuild or answer.
+The [Linux runner](../../../scripts/lab/teardown-joint-test.sh) rejected
+each of eleven synthetic omissions independently. Linux AMD64 compilation
+and integration vet passed. Hosted execution of the new assertions remains
+pending. Installed revalidation under the original DATA lock before apply
+and independent custody of retained history remain open.

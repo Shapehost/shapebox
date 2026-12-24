@@ -121,11 +121,14 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 			original: r.original, qualification: r.authority.Qualification,
 			receipt: r.acceptance.ReceiptSHA256, decision: dvJSON(t, r.in.Decision),
 		}
-		for _, field := range []string{"DATA identity", "receipt"} {
+		for _, field := range []string{"DATA identity", "receipt", "decision"} {
 			wrong := pins
-			if field == "DATA identity" {
+			switch field {
+			case "DATA identity":
 				wrong.original.DataIdentity[0] ^= 1
-			} else {
+			case "decision":
+				wrong.decision = append([]byte(" "), pins.decision...)
+			case "receipt":
 				wrong.receipt = sum([]byte("another qualification receipt"))
 			}
 			got, e := p.reviewPairedJournalLocked(r.signed, review, wrong, h, func() bool { checks++; return false })
@@ -134,6 +137,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 			}
 			r.locked()
 		}
+		t.Log("initial DATA identity receipt and decision substitutions refused before authority")
 		result, e := p.reviewPairedJournalLocked(r.signed, review, pins, h, func() bool { r.locked(); checks++; return rebuild() })
 		must(e)
 		if p.pairedOutput.acceptance != r.acceptance || reads != 3 || walks != 3 || checks != 1 {
@@ -212,6 +216,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		}
 		r.locked()
 	}
+	t.Log("reopened challenge and execution key substitutions refused before authority")
 	wrong = record
 	wrong.receipt = sum([]byte("another qualification receipt"))
 	if err := reviewRetainedPairedRecord(ctx, r.env, r.in, wrong, r.signed, review, fetch); err != errInventoryPreview || reads != 3 || walks != 3 || answers != 0 {
