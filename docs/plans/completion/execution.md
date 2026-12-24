@@ -7230,3 +7230,35 @@ publication cancellation tests, four gateway and TLS tests and twelve
 CLI checks. Integration vet passed for both commands, HTTP and the
 gateway. The disposable PostgreSQL servers stopped. These loopback
 checks leave public deployment and installed recovery open.
+
+## Restored access, cancellation and ownership on 24 December
+
+The [hosted separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51653058300/job/159663614892)
+at `5d79d5f12` recorded 45 passes. These included interrupted restore,
+takeover with unchanged node identities and both approval restore
+paths. No target database remained and both servers stopped. This
+revision predates the route, access and approval reload checks.
+
+The later [access restore fixture](../../../internal/machines/preview_customer_route_restore_integration_test.go)
+read the ready route before backup. After restore, the copied session
+and a fresh login for the same operator received no route from read or
+revoke. Neither reached the operator. The route row remained unchanged
+and the unused ticket stayed live. Both restore tests, the management
+recheck and the two-administrator test passed on PostgreSQL 16.16.
+Both clusters stopped and no restored target database remained.
+
+The export verifier rejected twelve additional inventories signed
+again by both reviewers. These covered incomplete deletion or release,
+duplicate machines or operations and missing identity or receipt
+fields. All 19 required approval subcases passed. Five issuer and
+handoff tests passed. No retained archive was used.
+
+A dispatched pending publication with an unexpected cancellation row
+now withholds Cancel. A direct request returns a conflict and leaves
+the operation, transfer reference and reservations intact. The foreign
+key in migration 0023 requires an existing dispatch for that row. Nine
+cancellation tests passed, including normal undispatched cancellation.
+The writer inventory now names the private revocation function used by
+both reviewed and legacy undo. Both transfer inventories and five
+retention and audit tests passed. The local Go tests ran with race
+detection and integration vet passed for machines and migrations.

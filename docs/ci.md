@@ -354,8 +354,9 @@ The runner also requires `TestCustomerRouteFencedRestore` to pass.
 It checks that a pending route survives both snapshots unchanged
 and that neither an old nor a fresh session can replay a withdrawn
 assignment after restore. A separate required pass for
-`TestCustomerAccessFencedRestore` checks ticket issuance, redemption
-and browser attachment while an unused ticket is still live.
+`TestCustomerAccessFencedRestore` checks management reads, revocation,
+ticket issuance, redemption and browser attachment while an unused
+ticket is still live.
 The customer authority and artifact backend are fixtures. The binary
 drill and deployed recovery still need separate evidence.
 
@@ -446,7 +447,9 @@ case must return no authority even when the caller's context is live.
 
 The race-enabled run also requires explicit passes for
 one-shot selector publication, file custody, selector decoding and
-anchor matching. It checks that administrator approvals cannot transfer
+anchor matching. The runner requires 19 named administrator review
+cases covering installation separation, owner scope, terminal state,
+unique ownership and evidence fields. It checks that administrator approvals cannot transfer
 between installations and that the SQL comparison refuses overlapping
 anchors and an older selection after a newer acceptance.
 

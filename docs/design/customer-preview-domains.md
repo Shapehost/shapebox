@@ -472,7 +472,9 @@ and browser sessions. The unused ticket remained unspent and within
 its 30-second lifetime. The binding proof still matched.
 
 Neither the original login nor a new login for the same operator could
-issue a ticket on the copied route. Neither ticket could open a session.
+read, revoke or issue a ticket on the copied route. The full route row
+remained unchanged after each management refusal. Neither ticket could
+open a session.
 The copied browser token could not attach. All attempts returned empty
 results before operator lookup or capacity admission. These are store
 calls with synthetic discovery data. Browser and gateway recovery still

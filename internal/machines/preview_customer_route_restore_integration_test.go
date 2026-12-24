@@ -106,6 +106,10 @@ func TestCustomerAccessFencedRestore(t *testing.T) {
 	if _, err = s.completeCustomerPreviewDiscovery(ctx, cert, previewResult(discovery), authority, proof); err != nil {
 		t.Fatal(err)
 	}
+	source := CustomerPreview{store: s, authority: authority, proof: proof}
+	if got, err := source.GetPreview(ctx, p, execProject, start.MachineID, route.ID); err != nil || got.ID != route.ID || got.Phase != "ready" {
+		t.Fatal("management read before backup", err)
+	}
 	issue := func() PreviewTicket {
 		t.Helper()
 		ticket, err := s.issueCustomerPreviewTicket(ctx, p, execProject, start.MachineID, route.ID, authority, proof)
@@ -134,6 +138,12 @@ func TestCustomerAccessFencedRestore(t *testing.T) {
 
 	// The ticket remains unspent. The copied dashboard and browser
 	// sessions must both be revoked even while the ticket is live.
+	var original string
+	if err := target.QueryRowContext(ctx, `SELECT to_jsonb(r)::text FROM preview_routes r
+ WHERE id=$1 AND auth_session_id=$2 AND customer_binding_id=$3 AND phase='ready' AND revoked_at IS NULL`,
+		route.ID, p.SessionID, b.BindingID).Scan(&original); err != nil {
+		t.Fatal("expected restored ready route", err)
+	}
 	check := func() {
 		t.Helper()
 		var ok bool
@@ -144,9 +154,10 @@ func TestCustomerAccessFencedRestore(t *testing.T) {
  AND (SELECT count(*)=2 AND count(*) FILTER(WHERE session_id=$2 AND consumed_at IS NOT NULL)=1
       AND count(*) FILTER(WHERE token_hash=$4 AND session_id IS NULL AND consumed_at IS NULL AND expires_at>clock_timestamp())=1
       FROM preview_tickets WHERE preview_id=$3)
- AND NOT EXISTS(SELECT FROM preview_attachments WHERE preview_id=$3)`, p.SessionID, browser.ID, route.ID, hash).Scan(&ok)
+ AND (SELECT to_jsonb(r)::text=$5 FROM preview_routes r WHERE id=$3)
+ AND NOT EXISTS(SELECT FROM preview_attachments WHERE preview_id=$3)`, p.SessionID, browser.ID, route.ID, hash, original).Scan(&ok)
 		if err != nil || !ok {
-			t.Fatal("expected fenced sessions and a live unused ticket", err)
+			t.Fatal("expected unchanged route, fenced sessions and a live unused ticket", err)
 		}
 	}
 	check()
@@ -154,8 +165,17 @@ func TestCustomerAccessFencedRestore(t *testing.T) {
 		t.Fatal("restored credentials reached operator")
 		return customerApproval{}, nil, nil
 	}
+	management := CustomerPreview{store: restored, authority: authority, proof: proof}
 	fresh := terminalTestPrincipal(t, target, ctx, "operator")
 	for _, principal := range []auth.Principal{p, fresh} {
+		if got, err := management.GetPreview(ctx, principal, execProject, start.MachineID, route.ID); !errors.Is(err, ErrUnauthorized) || got != (PreviewRoute{}) {
+			t.Fatal("management read after restore", err)
+		}
+		check()
+		if got, err := management.RevokePreview(ctx, principal, execProject, start.MachineID, route.ID); !errors.Is(err, ErrUnauthorized) || got != (PreviewRoute{}) {
+			t.Fatal("management revocation after restore", err)
+		}
+		check()
 		if got, err := restored.issueCustomerPreviewTicket(ctx, principal, execProject, start.MachineID, route.ID, authority, proof); !errors.Is(err, ErrUnauthorized) || got != (PreviewTicket{}) {
 			t.Fatal("ticket issuance after restore", err)
 		}
