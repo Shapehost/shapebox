@@ -886,7 +886,10 @@ matching machine row. It enters port 8080. The fresh case leaves the
 dashboard to generate a request key. It requires a new admission and
 checks the host against the stored key, project and machine. The replay
 case supplies the existing key and requires a replay response. In both
-cases the dashboard handles CSRF and form submission.
+cases the dashboard handles CSRF and form submission. The test compares
+the submitted key with the only stored route for the project and machine.
+Replay must keep the original route ID. Both cases require one discovery,
+one consumed ticket and one released attachment before further requests.
 Chromium posts one ticket in a new tab. The gateway
 sees a cross-site POST with the dashboard Origin and no cookies. Its
 response sets one secure, HTTP-only, host-only Strict cookie. The next
