@@ -5924,3 +5924,16 @@ at `e37d78d92` passed six joint tests and the ordinary single and restart
 cases. Its race-enabled PostgreSQL 16.16 parent finished in 48.382 seconds
 and the database stopped. This earlier revision cannot verify the new
 qualification comparison or installed apply under continuous DATA lock.
+
+## Enrollment digest during renewal on 24 December
+
+At `6681bf586`, sixteen tests passed without skips on PostgreSQL 16.16
+with race detection and shuffle seed `1798124426136798000`. The
+[qualification comparison](../../../internal/machines/teardown_qualified_client_integration_test.go)
+accepted the original enrollment digest while renewal was pending.
+After acceptance it rejected the old observation and the new observation
+with the old digest. It accepted the new observation with a reconciled
+digest until revocation. The run included the selector file, matching,
+custody and paired issuer restart tests. It did not exercise the separate
+publisher process in the Linux joint test. Installed custody and the
+fresh control-plane check under the original DATA lock remain open.
