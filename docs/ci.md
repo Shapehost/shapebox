@@ -400,6 +400,12 @@ assignment after restore. A separate required pass for
 `TestCustomerAccessFencedRestore` checks management reads, revocation,
 ticket issuance, redemption and browser attachment while an unused
 ticket is still live.
+Before backup the disaster recovery test prunes the earlier of two
+runtime notifications. The runner requires a replay check in both
+restores. Takeover must return both original receipts and reject altered
+reports. Fencing must reject the old certificate. Neither may change the
+stopped revision, report history or surviving events.
+
 The customer authority and artifact backend are fixtures. Installed
 recovery still needs separate evidence.
 
@@ -449,6 +455,11 @@ operation and cannot verify installed recovery.
 The joint runner requires explicit PostgreSQL passes for inventory
 revalidation, its `assignment_plan` case and the handoff issuer snapshot.
 The issuer fixtures check changes to custody and administrator status.
+The portable PostgreSQL tests require both ordinary and mixed histories
+to accept a bound response on every walk. Both must refuse a changed
+custody digest on the twelfth read and a valid plain response to the
+third challenge. These tests use simulated workspace and plan digests.
+
 For both a single assignment and a restart, the Linux fixture must
 confirm the retained plan under a second DATA lock with three fresh
 signed challenges. This leaves installed lock verification open.

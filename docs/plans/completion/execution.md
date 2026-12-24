@@ -7537,3 +7537,23 @@ and the installation file under /root. The fixture retains the baseline
 in memory. The complete Linux exchange still awaits hosted execution.
 Production custody, installed confirmation and INS-46 remain open.
 No retained history was modified.
+
+## Assignment replies and runtime replay on 24 December
+
+At `d0c6cd107` both [node bridge tests](../../../internal/machines/teardown_inventory_bridge_integration_test.go)
+passed with PostgreSQL 16.16 under race detection and shuffle alongside
+the issuer snapshot and revalidation tests. Each history passed three
+plan challenges with twelve custody reads. Changing the final read or
+returning a valid plain signature for the final challenge stopped review
+after two witness calls and two walks, before the rebuild. The joint
+runner rejected each of eight simulated skips. Integration vet passed.
+The issuer used real database state. Custody and workspace digests were
+fixtures. The Linux exchange and installed confirmation remain open.
+
+At `bc2b56df4` a temporary source-only Go test used the stopped snapshot
+fixture on PostgreSQL 16.16 under race detection. It pruned one runtime
+notification, replayed both original reports and rejected both modified
+reports without changing the saved history. The disposable databases
+stopped. The [restore runner](../../../scripts/ci/restore-tests.sh)
+passed shell syntax checking. Fenced and takeover replay on restored
+databases still need hosted evidence.
