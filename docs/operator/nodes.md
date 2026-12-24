@@ -100,9 +100,12 @@ recovery server accepts the same call.
 `shapebox user nodes …` prints the whole inventory as `{"nodes":[…]}`. It reads
 pages of 100 nodes and follows the cursor, so it works above 1,000 nodes. For
 one page, pass `--limit N` (1–1000) and, after the first page, `--after` with the
-previous page's `next_after`. The API is `GET /v1/nodes?limit=N[&after=ID]`: nodes
-in ID order, strictly after `after`, with `next_after` present only when more
-exist. `GET /v1/nodes` without a query keeps its earlier contract: the whole list
+previous page's `next_after`. The API returns nodes in bytewise ID order
+through `GET /v1/nodes?limit=N[&after=ID]`. Each ID must follow the cursor
+and the preceding ID. When more nodes exist, `next_after` is the last
+returned ID. The CLI and dashboard reject invalid IDs, out-of-order pages,
+a null cursor or a nonempty cursor that differs from the last ID.
+With no query, `GET /v1/nodes` keeps its earlier contract and returns the list
 up to 1,000 nodes, `409 unavailable` above that. Only this route accepts a query
 string. Unknown, repeated or non-canonical parameters are `400 invalid_request`.
 Pages are separate reads, not one snapshot: a node enrolled or revoked between

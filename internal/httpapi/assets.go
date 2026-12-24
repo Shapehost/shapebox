@@ -98,18 +98,19 @@ async function refreshNodes(){
  el('nodes').replaceChildren();el('nodes-message').textContent='Refreshing host inventory…';
  revokeID=null;el('revoke-confirmation').hidden=true;el('revoke-description').textContent='';
  try{
- const data={nodes:[]},seen=new Set();let after='';
+ const data={nodes:[]};let after='';
  for(let page=0;page<200;page++){
   const part=await api('/v1/nodes?limit=500'+(after?'&after='+encodeURIComponent(after):''));
   if(!admin||current!==epoch||refresh!==nodeRefresh)return;
   if(!Array.isArray(part.nodes)||part.nodes.length>500)throw new Error('invalid_inventory');
+  let last=after;
   for(const node of part.nodes){
-   if(typeof node?.id!=='string'||!node.id||seen.has(node.id))throw new Error('invalid_inventory');
-   seen.add(node.id);data.nodes.push(node);
+   if(typeof node?.id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(node.id)||node.id<=last)throw new Error('invalid_inventory');
+   last=node.id;data.nodes.push(node);
   }
   const next=part.next_after;
   if(next===undefined||next==='')break;
-  if(typeof next!=='string'||next<=after||next!==part.nodes.at(-1)?.id||page===199)throw new Error('incomplete_inventory');
+  if(!part.nodes.length||next!==last||page===199)throw new Error('incomplete_inventory');
   after=next;
  }
  for(const node of data.nodes||[]){const item=document.createElement('li');item.append(textNode('strong',node.id));const fields=document.createElement('dl');

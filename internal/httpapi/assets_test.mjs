@@ -94,6 +94,34 @@ test('host inventory follows the page cursor and stops on a non-advancing cursor
  assert.match(b.get('nodes-message').textContent,/unavailable/i);
 });
 
+test('host inventory follows bytewise node order within and across pages',async()=>{
+ const a=app();await settle();a.run('admin=true');
+ const ids=['1','A1','B2','a-1','a_1','b'.repeat(128)];
+ const rows=ids.map(id=>({id,pool:'lab',state:'Validating'}));
+ a.responses.push(ok({nodes:rows.slice(0,3),next_after:'B2'}),ok({nodes:rows.slice(3),next_after:''}));
+ await a.run('refreshNodes()');
+ assert.equal(a.calls.at(-1).path,'/v1/nodes?limit=500&after=B2');
+ assert.deepEqual(a.get('nodes').children.map(item=>item.children[0].textContent),ids);
+});
+
+test('host inventory rejects invalid IDs and out-of-order rows without exposing a partial list',async()=>{
+ for(const ids of [['_bad'],['-bad'],['node/1'],['x'.repeat(129)],['b','a'],['b','b'],['a','A']]){
+  const a=app();await settle();a.run('admin=true');
+  a.responses.push(ok({nodes:ids.map(id=>({id}))}));
+  await a.run('refreshNodes()');
+  assert.match(a.get('nodes-message').textContent,/unavailable/i);
+  assert.equal(a.get('nodes').children.length,0);
+ }
+ for(const id of ['A1','B2']){
+  const a=app();await settle();a.run('admin=true');
+  a.responses.push(ok({nodes:[{id:'B2'}],next_after:'B2'}),ok({nodes:[{id},{id:'a1'}]}));
+  await a.run('refreshNodes()');
+  assert.equal(a.calls.at(-1).path,'/v1/nodes?limit=500&after=B2');
+  assert.match(a.get('nodes-message').textContent,/unavailable/i);
+  assert.equal(a.get('nodes').children.length,0);
+ }
+});
+
 test('host refresh retires old data and pending confirmation even if the second page fails',async()=>{
  const a=app();await settle();a.run('admin=true');
  a.responses.push(ok({nodes:[{id:'a',state:'Ready',pool:'lab'}]}));
