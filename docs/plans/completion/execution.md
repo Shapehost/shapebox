@@ -7455,3 +7455,33 @@ and all 84 dashboard tests passed. PostgreSQL 16.16 with the
 2,503-node test under the race detector. The disposable cluster stopped.
 These tests cover pagination correctness. Query cost on installations
 whose indexes use a different collation remains unmeasured.
+
+## Replacement during retention and expiry during restore on 24 December
+
+At `74efa854c` both [release readers](../../signed-release-archives.md)
+reject an explicit null or empty SPDX subject list. Omission and one
+matching package remain valid. The shuffled release package passed.
+Independent signing custody and release review remain open.
+
+At `8631a4f50` the [restore authority](../../../internal/machines/publication_restore_authority.go)
+rechecks target authentication and readiness after waiting for locks.
+On PostgreSQL 16.16 the staging hold test observed a blocked grant,
+waited for the database to report heartbeat expiry and rolled back the
+release. No signed grant escaped. Both charges remained held and a fresh
+heartbeat allowed retry with the source offline. Commit and rollback
+controls passed. Five further tests covered revocation and drift, grant
+commit, abort charges, placement and reboot fencing. All six tests ran
+under the race detector. Both disposable clusters stopped. Installed
+cross-host recovery still needs separate evidence.
+
+Before `a72a2798e` two [retention tests](../../../internal/cprecovery/schedule_test.go)
+reproduced removal of a replacement file and a replacement directory.
+After the change both replacements survived and the next deletion was
+deferred. Fourteen focused tests passed under the race detector, including
+cleanup of an incomplete entry with four files. The checks still depend
+on exclusive access between observations.
+
+At `ed86144c8` the [Linux runner](../../../scripts/ci/interruption-tests.sh)
+requires 11 individual passes. Each simulated skip failed the runner.
+The four large sparse-file cases still await hosted execution on this
+revision.
