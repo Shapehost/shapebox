@@ -27,6 +27,14 @@ require_pass TestRollbackConfigLock/{config,units}/{stable,competing,unlock,down
 
 require_pass TestRollbackUnits/forward_helper/{stable,late_job,node_transition,helper_transition,forwarding_transition}
 require_pass TestRollbackUnits TestRollbackGroups TestUpgradeBackupFormsLocked TestUpgradeFormReplacement
+# Require the complete backup comparison table, including cases before swap.
+require_pass TestUpgradeBackupFormsLocked/{before,mixed,after,early,reopened,risk,unissued,no_observer,no_release_pin}
+require_pass TestUpgradeBackupFormsLocked/{late_replacement,partial_swap,missing_backup,read_error,lock_lost,cancel,journal_changed}
+require_pass TestUpgradeBackupFormsLocked/{missing_installed_agent,missing_staged_agent,bad_installed_digest,bad_staged_digest}
+require_pass TestUpgradeBackupFormsLocked/{installed_replaced,staged_replaced,forward_with_rollback_intent,files_mixed}
+require_pass TestUpgradeBackupFormsLocked/{files,rollback_files}_bad_{backup,unit,preflight}
+require_pass TestUpgradeBackupFormsLocked/rollback_{partial_swap,partial_restore,before_reopen,reopened,risk}
+require_pass TestUpgradeBackupFormsLocked/rollback_{missing_backup,replaced_intent,lock_lost,missing_intent}
 require_pass TestUpgradeBackupFormsLocked/rollback_floor_{local,target,equal}_{before,after}
 require_pass TestRollbackUnits/{forward_helper,disabled_without_forwarding,command_failure,cancelled,stopped_forwarding,running_node}
 require_pass TestRollbackGroups/{both_present,wrong_helper_uid,wrong_helper_gid,helper_freeze_owner,node_freeze_group} \

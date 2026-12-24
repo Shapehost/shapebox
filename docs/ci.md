@@ -271,8 +271,9 @@ with verified ownership and block the subsequent workspace scan.
 Five additional cases require fresh authority before inventory, the helper
 probe, the host observation and repeated workspace scans. A parent test
 can pass with skipped subtests.
-The runner also requires four rollback suites and 51 individual passes
-for service state, cgroup ownership and backup comparisons.
+The runner also requires four rollback suites and 90 individual passes.
+These include 11 service state cases, eight cgroup cases and all 71
+backup comparisons. A skipped case cannot satisfy a required pass.
 Six cases check local and target rollback floors at swap intent and
 after swap, including equal versions with different build metadata.
 Replacing a backup with identical content or rewriting a live unit
