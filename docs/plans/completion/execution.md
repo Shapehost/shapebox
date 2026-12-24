@@ -6194,8 +6194,15 @@ reports distinct required passes after checking every name. Before the
 five additional forward helper cases, a synthetic log produced 12 top-level
 tests and 151 subtests. At `db8ea2a88` a new synthetic log confirmed
 168 required passes across 12 top-level tests and 156 subtests. Both
-counts include 31 freezer pin, 31 control and 19 binding cases. Five separate substitutions of a
-skip for a pass each failed with the missing name. The macOS service
+counts include 31 freezer pin, 31 control and 19 binding cases. Five
+separate substitutions of a skip for a pass each failed with the
+missing name.
+
+The runner now requires all 11 final backup comparisons. Their names
+matched the Go fixture table. With the nine additional checks, a
+synthetic log produced 177 distinct passes across 12 top-level tests
+and 165 subtests. Replacing each final comparison with a skip in turn
+failed the runner and identified the missing case. The macOS service
 suite passed. The Linux AMD64 integration package compiled and vet
 passed with and without integration tags. Hosted root execution of
 the combined cases and installed rollback remain open.
