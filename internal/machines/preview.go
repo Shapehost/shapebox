@@ -182,10 +182,10 @@ func (s *Store) createPreviewRoute(ctx context.Context, p auth.Principal, projec
 		if e != nil {
 			return empty, false, e
 		}
-		if proof != nil && (r.ExpectedHost != expectedHost || r.Discovery.Port != port || r.Discovery.ChallengeID != customerRouteChallenge(r.ID, hash) || r.ExpiresAt.After(deadline.Time)) {
+		if proof != nil && (r.ExpectedHost != expectedHost || r.Discovery.Port != port || r.Discovery.ChallengeID != customerRouteChallenge(r.ID, hash)) {
 			return empty, false, ErrConflict
 		}
-		return confirmedRelease(r, true, tx.Commit())
+		return confirmedRelease(r, true, commitPreviewRoute(ctx, tx, r, deadline))
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return empty, false, e
@@ -255,17 +255,48 @@ func (s *Store) createPreviewRoute(ctx context.Context, p auth.Principal, projec
 	if e != nil {
 		return empty, false, e
 	}
-	if proof != nil {
-		var live bool
-		if e = tx.QueryRowContext(ctx, "SELECT clock_timestamp() < $1::timestamptz", r.ExpiresAt).Scan(&live); e != nil {
-			return empty, false, e
-		}
-		if !live {
-			return empty, false, ErrConflict
-		}
-	}
-	return confirmedRelease(r, false, tx.Commit())
+	return confirmedRelease(r, false, commitPreviewRoute(ctx, tx, r, deadline))
 }
+
+// Customer discovery must still be usable when a pending route leaves the
+// transaction. Ready routes no longer depend on the discovery window.
+func commitPreviewRoute(ctx context.Context, tx *sql.Tx, r PreviewRoute, proofEnd sql.NullTime) error {
+	if !proofEnd.Valid {
+		return tx.Commit()
+	}
+	if r.ExpiresAt.After(proofEnd.Time) || r.DiscoveryExpiresAt.After(proofEnd.Time) {
+		return ErrConflict
+	}
+	start := time.Now()
+	var now, deadline time.Time
+	err := tx.QueryRowContext(ctx, `SELECT clock_timestamp(),
+ LEAST(d.expires_at,s.expires_at,$3::timestamptz,
+       CASE WHEN d.phase='pending_discovery' THEN d.discovery_expires_at END)
+ FROM preview_routes d JOIN auth_sessions s ON s.id=d.auth_session_id
+ WHERE d.id=$1 AND s.id=$2 AND s.revoked_at IS NULL AND d.revoked_at IS NULL`,
+		r.ID, r.AuthSessionID, proofEnd.Time).Scan(&now, &deadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return commitPreviewBefore(ctx, tx, start, deadline.Sub(now))
+}
+
+func commitPreviewBefore(ctx context.Context, tx *sql.Tx, start time.Time, remaining time.Duration) error {
+	if time.Since(start) >= remaining {
+		return ErrConflict
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if time.Since(start) >= remaining {
+		return ErrConflict
+	}
+	return ctx.Err()
+}
+
 func randomPreviewID() (string, error) { return id() }
 func (s *Store) GetPreview(ctx context.Context, p auth.Principal, project, machine, id string) (PreviewRoute, error) {
 	tx, e := s.db.BeginTx(ctx, nil)

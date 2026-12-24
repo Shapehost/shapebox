@@ -97,6 +97,7 @@ inapplicable items with a reason.
 | Restore memory-file lifetime | Pending | Immutable backing retained until runtime releases it | Not run | Pending |
 | Clock/vsock/agent reconnect | Pending | Readiness and reconnection recover explicitly | Not run | Pending |
 | Android boot/display/ADB/Binder | Pending | Staged readiness and software-display interaction | Not run | Pending |
+| Android sample apps and viewers ([M6-04](runbooks/android-managed-acceptance.md#m6-04-steps-optional-m6_04-block)) | Pending | Approved APK set and hashes, fork advances from generation 1 to 2, source retains generation 1 after cold restart and final resume, typed ARM-only refusal, viewer input and limit checks, graphics measurements and cleanup | Not run | Pending |
 | Repeated Linux cycles | Pending | At least 100 with no unexplained state loss | Not run | Pending |
 | Repeated Android cycles | Pending | At least 100 with display, ADB, Binder, app state and clock assertions | Not run | Pending |
 
@@ -107,6 +108,10 @@ harness commit and profile above. Link the original failure to its
 diagnosis, fix and rerun. Explain interrupted or unverified cycles.
 Record cold readiness with Android's two-cycle run. Keep each campaign's
 counts separate, including failed attempts and cleanup results.
+If the Android pilot included `m6_04`, reference its run ID in both the
+pilot and M6-04 rows. Otherwise record the separate M6-04 run above.
+Leave M6-04 unassessed until its evidence is reviewed. The 100-cycle
+count alone establishes no sample app coverage.
 
 | Campaign | Host / profile / run ID | Attempted | Passed | Failed | Assertions / failures / cleanup receipts |
 |---|---|---|---|---|---|

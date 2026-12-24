@@ -10,7 +10,7 @@ import (
 
 func TestUpgradeServiceRoots(t *testing.T) {
 	for _, name := range []string{
-		"stable", "unlocked DATA", "shared DATA", "busy units", "busy config",
+		"stable", "unlocked DATA", "different DATA open", "shared DATA", "busy units", "busy config",
 		"replace units", "replace config", "drop DATA lock",
 		"first journal", "later publication", "config changed", "reacquired DATA",
 	} {
@@ -29,7 +29,7 @@ func TestUpgradeServiceRoots(t *testing.T) {
 			data, units, config := pin("DATA", 0700), pin("units", 0755), pin("config", 0700)
 			dataLock := unix.LOCK_EX
 			switch name {
-			case "unlocked DATA":
+			case "unlocked DATA", "different DATA open":
 				dataLock = 0
 			case "shared DATA":
 				dataLock = unix.LOCK_SH
@@ -38,14 +38,31 @@ func TestUpgradeServiceRoots(t *testing.T) {
 				journalOK(t, unix.Flock(int(data.Fd()), dataLock|unix.LOCK_NB))
 			}
 			var competitor *os.File
-			if name == "busy units" || name == "busy config" {
-				path := units.Name()
-				if name == "busy config" {
-					path = config.Name()
+			switch name {
+			case "different DATA open", "busy units", "busy config":
+				target := units
+				if name == "different DATA open" {
+					target = data
+				} else if name == "busy config" {
+					target = config
 				}
 				var err error
-				competitor, err = lockData(path)
+				competitor, err = lockData(target.Name())
 				journalOK(t, err)
+				defer func() {
+					if competitor != nil {
+						competitor.Close()
+					}
+				}()
+				// A lock on another open of the same inode does not
+				// establish ownership through the caller's descriptor.
+				caller, err := target.Stat()
+				journalOK(t, err)
+				other, err := competitor.Stat()
+				journalOK(t, err)
+				if !os.SameFile(caller, other) {
+					t.Fatal("competing lock on different inode")
+				}
 			}
 			// A second independent open must not even obtain a shared lock.
 			requireExclusive := func(file *os.File) {
@@ -65,6 +82,7 @@ func TestUpgradeServiceRoots(t *testing.T) {
 				if competitor != nil {
 					requireExclusive(competitor)
 					journalOK(t, competitor.Close())
+					competitor = nil
 				}
 			} else {
 				journalOK(t, err)
@@ -140,6 +158,8 @@ func TestUpgradeServiceRoots(t *testing.T) {
 				journalOK(t, err)
 				journalOK(t, again.Close())
 			}
+			_, err = data.Stat()
+			journalOK(t, err)
 			if dataLock == unix.LOCK_EX {
 				requireExclusive(data)
 			} else {
