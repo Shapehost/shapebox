@@ -17,11 +17,31 @@ type initialClientPin struct {
 	Certificate, CSR [32]byte
 }
 
-// Keep the original credentials and config descriptors for the whole
-// comparison. Only initial enrollment is supported. A later rotation or
-// a missing protected source needs its own review.
 func (p *planner) withInitialClient(ctx context.Context, host Host, node string, review func(initialClientPin, func() bool) error) error {
-	if p == nil || p.fs == nil || node == "" || review == nil || !checkpointLive(ctx) || !p.installationLockMatches(host) {
+	decode := func(raw, ca []byte, origin, serverHash string) (initialClientPin, bool) {
+		cert, csr, ok := nodeclient.ReviewInitialIdentity(raw, ca, node, origin, serverHash)
+		return initialClientPin{node, cert, csr}, ok
+	}
+	return withPinnedClient(p, ctx, host, node, decode, nil, review)
+}
+
+// A saved qualification requires independent signed helper provenance on
+// every observation. An initial identity cannot stand in for it.
+func (p *planner) withQualifiedClient(ctx context.Context, host Host, node, provenanceSHA256 string, verify func(context.Context, teardownproof.QualifiedClient) bool, review func(teardownproof.QualifiedClient, func() bool) error) error {
+	if verify == nil {
+		return errInventoryPreview
+	}
+	decode := func(raw, ca []byte, origin, serverHash string) (teardownproof.QualifiedClient, bool) {
+		return nodeclient.ReviewQualifiedIdentity(raw, ca, node, origin, serverHash, provenanceSHA256)
+	}
+	return withPinnedClient(p, ctx, host, node, decode, verify, review)
+}
+
+// Hold the same identity and installation descriptors through the review.
+// The independent verifier receives only public pins, after the temporary
+// identity buffer has been cleared.
+func withPinnedClient[T comparable](p *planner, ctx context.Context, host Host, node string, decode func([]byte, []byte, string, string) (T, bool), verify func(context.Context, T) bool, review func(T, func() bool) error) error {
+	if p == nil || p.fs == nil || node == "" || decode == nil || review == nil || !checkpointLive(ctx) || !p.installationLockMatches(host) {
 		return errInventoryPreview
 	}
 	const config = serviceinstall.TeardownConfigRoot
@@ -53,40 +73,59 @@ func (p *planner) withInitialClient(ctx context.Context, host Host, node string,
 		return errInventoryPreview
 	}
 	defer identity.close()
-	read := func() (initialClientPin, bool) {
+	read := func() (T, bool) {
+		var zero T
 		raw, err := identity.contents(ctx)
 		if err != nil {
-			return initialClientPin{}, false
+			return zero, false
 		}
 		defer clear(raw)
-		cert, csr, ok := nodeclient.ReviewInitialIdentity(raw, ca, node, cfg.ServerURL, p.ip.ServerCA.SHA256)
-		return initialClientPin{node, cert, csr}, ok
+		return decode(raw, ca, cfg.ServerURL, p.ip.ServerCA.SHA256)
+	}
+	intact := func() bool {
+		if !checkpointLive(ctx) || !p.installationLockMatches(host) || !identity.matches(ctx) {
+			return false
+		}
+		for _, file := range files {
+			if !file.matches(ctx) {
+				return false
+			}
+		}
+		return checkpointLive(ctx)
 	}
 	expected, ok := read()
-	if !ok {
+	if !ok || !intact() || verify != nil && !verify(ctx, expected) || !intact() {
 		return errInventoryPreview
 	}
 	current := func() bool {
+		if !intact() {
+			return false
+		}
 		for i, file := range files {
 			contents, err := file.contents(ctx)
 			if err != nil || !bytes.Equal(contents, inputs[i]) {
 				return false
 			}
 		}
-		// Recheck certificate validity after each potentially slow response.
+		// Verify provenance before the final certificate validity check so
+		// time spent waiting for the verifier counts against the comparison.
+		if verify != nil && !verify(ctx, expected) || !intact() {
+			return false
+		}
 		got, valid := read()
-		return valid && got == expected && identity.matches(ctx) && p.installationLockMatches(host) && checkpointLive(ctx)
+		return valid && got == expected && intact()
 	}
 	if !current() || review(expected, current) != nil || !current() {
 		return errInventoryPreview
 	}
+
 	return nil
 }
 
 // A genuine issuer response cannot excuse a change to the client during
 // the round trip. This private comparison grants no apply authority.
 func (p *planner) confirmEnrolledPairedPlan(ctx context.Context, host Host, installPath, recordPath string, recordPin [32]byte, original teardownproof.Installation, expected initialClientPin, refresh pairedInventoryRevalidation, current inventoryAuthority, fetch func(context.Context, [32]byte, teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error)) error {
-	if fetch == nil || expected.NodeID != original.NodeID {
+	if fetch == nil || refresh.qualified != nil || expected.NodeID != original.NodeID {
 		return errInventoryPreview
 	}
 	return p.withInitialClient(ctx, host, original.NodeID, func(got initialClientPin, stable func() bool) error {

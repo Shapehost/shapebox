@@ -133,7 +133,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 4 min 45 s |
 | `postgres` (other) | `go test -tags integration` of packages found at run time by scanning `*_test.go` for the integration build tag or the literal `SHAPEBOX_TEST_DATABASE_URL`. Excludes the four named suites, `cmd/shapebox` and `internal/nodeclient`. The job prints the package list and fails on an empty selection. Even a test fixture mentioning the variable, such as `internal/docscheck`, can select a package. | 46 s | 5 min 4 s |
 | `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step requires explicit passes for the [loopback and retention checks](#why-cmdshapebox-has-its-own-job) | — | 2 min 15 s |
-| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime`, then [four Go and Python interoperability tests](#the-hostruntime-guard-selection), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s before the interoperability step | 3 min 54 s before that step |
+| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime`, then the signed qualification reader, [four Go and Python interoperability tests](#the-hostruntime-guard-selection), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s before the interoperability step | 3 min 54 s before that step |
 | `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
 | `node-tests` | `bash scripts/ci/node-tests.sh`: every tracked `*_test.mjs`, `*.test.mjs` and `test_*.mjs` under `internal/httpapi` and `scripts/lab`, each run with `node:test` on Node 22.22.3 ([below](#node-tests)) | 3 s (Mac) | 22 s (run [48946513766](https://github.com/Shapehost/shapebox/actions/runs/48946513766)) |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
@@ -299,7 +299,13 @@ The job prepares the environment from
 warning. A new source guard is picked up when its name matches the pattern;
 otherwise add its name to `GUARD_PATTERN`.
 
-After the source guards, the [workflow](../.github/workflows/ci.yml) sets
+After the source guards, the [workflow](../.github/workflows/ci.yml)
+requires an explicit pass for [the signed qualification reader](../internal/hostruntime/accepted_generation_linux_test.go).
+It uses a disposable root-owned workspace under the container's writable
+home. This checks historical records and leaves current eligibility and
+installed teardown authorization open.
+
+The interoperability step sets
 `SHAPEBOX_TEST_PYTHON=/usr/bin/python3` in the pinned Go image. It builds
 `./scripts/lab/release-plan-review` at `$TMPDIR/release-plan-review`,
 sets mode `0700` and exports that path as `SHAPEBOX_TEST_PLAN_REVIEW`.
@@ -344,7 +350,9 @@ skipped test is not evidence.
 
 The [joint workflow](../.github/workflows/teardown-joint.yml) runs on
 same-repository pull requests to `main` that change the workflow, its
-runners or the listed teardown and stop verification paths. It also supports manual dispatch.
+runners or the listed teardown, enrollment, qualification and stop
+verification paths. It also supports manual dispatch. The Linux job
+requires the node client to retain its qualified identity across restart.
 It runs separately from the five required checks. A skipped job provides
 no evidence.
 
@@ -354,9 +362,12 @@ GitHub-hosted Ubuntu 24.04 directly. It verifies the Go 1.27.3 archive,
 uses PostgreSQL 16 over a private Unix socket and pulls the pinned
 Alpine image before starting the tests. The Linux children have no
 network or host mounts. The parent runs with race detection and checks
-for explicit passes from all six top-level tests and the ordinary
-`single` and `restart` subcases. The regular PostgreSQL job skips these
-tests without the isolated child.
+for explicit passes from all six joint tests, the ordinary `single`
+and `restart` subcases and the SQL qualification comparison. It requires
+evidence that the resumed client bound the original provenance and that
+a heartbeat change during signing withheld the response until a fresh
+review. The regular PostgreSQL job skips the six joint tests without the
+isolated child.
 
 The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
 the race-enabled parent before the Linux child's 180-second timer starts.

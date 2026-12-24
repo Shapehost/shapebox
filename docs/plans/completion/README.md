@@ -129,8 +129,9 @@ action or installed evidence.
    administrators and confirms the history is unchanged. Unassigned history
    still blocks teardown. The separate signing process survived reviewer
    restarts. Its initial trust and current scope still came from the
-   fixture supervisor. The [locked client review](../../design/teardown-freshness.md#locked-client-review-on-17-december-2026)
-   covered initial enrollment only.
+   fixture supervisor. The [qualification restart](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026)
+   used a private client directory and a recorded grant. Direct review
+   of the installed service identity remains open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)

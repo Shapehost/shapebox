@@ -5815,6 +5815,27 @@ S04 at `48699d1f5` passed [six joint tests and 24 Linux inbox executions](../../
 The client saved the command before SQL acknowledgement and retained
 the receipt across reopen. Execution and installed apply remain open.
 
+## Qualified client comparison on 17 December
+
+S04 at `ddaebec88` passed [local and PostgreSQL qualification checks](../../design/teardown-freshness.md#qualified-client-comparison-on-17-december-2026).
+An accepted heartbeat during signing invalidated the response. The
+issuer and local reader used separate fixture inputs. Independent custody
+and the installed comparison through apply remain open.
+
+## Locked qualification comparison on 17 December
+
+S04 at `78d723998` passed [six joint tests and the locked comparison](../../design/teardown-freshness.md#locked-qualification-comparison-on-17-december-2026).
+The Linux reviewer compared synthetic saved state with signed helper
+records and a fresh issuer response. Actual client persistence, installed
+review and apply remain open. No retained history was changed.
+
+## Client qualification restart on 17 December
+
+S04 at `42f8e1873` passed [three Linux persistence runs and six joint tests](../../design/teardown-freshness.md#qualification-restart-on-17-december-2026).
+A second process resumed the saved challenge without another ticket.
+The locked comparison used actual client bytes from private fixture
+storage. Installed custody, fresh helper authorization and apply remain open.
+
 ### Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
@@ -5887,3 +5908,41 @@ the cross-process approval test. The six inventory and handoff tests
 also passed on that revision. Both disposable databases stopped.
 The stop remained pending with reservations held. LNX-24 still needs
 installed interruption recovery and a durable terminal result.
+
+## Qualification renewal review on 24 December
+
+At `72fa32292`, the [PostgreSQL comparison](../../../internal/machines/teardown_qualified_client_integration_test.go)
+still matched the selected acceptance after a new challenge in the same
+epoch. Once the renewal was accepted the old comparison failed. The new
+one passed until revocation. Thirteen PostgreSQL 16.16 tests passed
+without skips under the race detector (shuffle seed `1798124152750747000`).
+The disposable database shut down cleanly.
+
+Ten portable client, plan and review tests passed with race detection,
+including all eleven changed identity cases. The Linux AMD64 test
+binaries compiled and integration vet passed for the client, issuer,
+reviewer, helper and proof packages. The [CI job](../../ci.md#the-hostruntime-guard-selection)
+now requires an explicit pass for the signed acceptance reader. Execution
+on Linux for this revision remains pending.
+
+The [hosted custody run](https://github.com/Shapehost/shapebox/actions/runs/51607343317/job/159510668219)
+at `e37d78d92` passed six joint tests and the ordinary single and restart
+cases. Its race-enabled PostgreSQL 16.16 parent finished in 48.382 seconds
+and the database stopped. This earlier revision cannot verify the new
+qualification comparison or installed apply under continuous DATA lock.
+
+## Qualified identity and joint evidence on 24 December
+
+Twelve focused tests passed under the race detector with PostgreSQL
+16.16 available. The [client review](../../../internal/nodeclient/qualified_review_test.go)
+accepted completion exactly five seconds after acceptance and a smoke
+duration of exactly two minutes. Both returned the expected pins without
+changing the input. The longer intervals were refused.
+
+The [joint runner](../../../scripts/lab/teardown-joint-test.sh) selected
+the six joint fixtures and the SQL qualification comparison. Each of
+twelve synthetic omissions failed its evidence check independently.
+Both workflow files passed actionlint. Linux AMD64 compilation and
+integration vet passed. The new restart and heartbeat checks still need
+hosted execution. Historical qualification cannot establish current
+readiness or authorize installed teardown.

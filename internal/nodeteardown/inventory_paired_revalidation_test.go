@@ -185,3 +185,107 @@ func TestPairedReviewWindow(t *testing.T) {
 		t.Fatal("missing deadline accepted")
 	}
 }
+
+func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
+	key := func(seed byte) ed25519.PrivateKey {
+		return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, ed25519.SeedSize))
+	}
+	signer := key(1)
+	public := signer.Public().(ed25519.PublicKey)
+	digest := func(label string) string { return FileSHA256([]byte(label)) }
+	start := time.Now().UTC().Truncate(time.Second)
+	issued := start.Add(-time.Minute).UnixMicro()
+	client := teardownproof.QualifiedClient{
+		NodeID: digest("node")[:32], ChallengeID: digest("qualification")[:32],
+		GenerationSHA256: digest("generation"), ReceiptSHA256: digest("receipt"),
+		Certificate: [32]byte{1}, CSR: [32]byte{2}, RequestKeySHA256: [32]byte{3}, Sequence: 2, Epoch: 3,
+		IssuedMicros: issued, ExpiresMicros: issued + 300_000_000,
+		AcceptedMicros: issued + 1_000_000, ValidUntilMicros: issued + 901_000_000,
+	}
+	current := inventoryAuthority{
+		Actor: "admin", PlatformAdmin: true, NodeID: client.NodeID, InstallPlanSHA256: digest("install"),
+		Challenge: digest("challenge"), Snapshot: 7, ExportSHA256: digest("export"),
+		PublicKey:     key(2).Public().(ed25519.PublicKey),
+		Qualification: inventoryQualification{client.ChallengeID, base64.RawURLEncoding.EncodeToString(key(3).Public().(ed25519.PublicKey))},
+	}
+	expected := teardownproof.PairedRevalidation{
+		Actor: current.Actor, SecondAdmin: "second", NodeID: current.NodeID, InstallPlanSHA256: current.InstallPlanSHA256,
+		GenerationSHA256: client.GenerationSHA256, Challenge: current.Challenge, ExportSHA256: current.ExportSHA256,
+		ApprovalSHA256: digest("approval"), QualificationChallengeID: client.ChallengeID, QualificationReceiptSHA256: client.ReceiptSHA256,
+		Snapshot: current.Snapshot, IssuedAt: start.Unix(), ExpiresAt: start.Unix() + 120, InventoryKey: [32]byte(current.PublicKey),
+		Successor: teardownproof.AssignmentAnchor{NodeID: current.NodeID, InstallPlanSHA256: current.InstallPlanSHA256,
+			GenerationSHA256: client.GenerationSHA256, Seq: 9, Hash: [32]byte{1}},
+	}
+	plan := teardownproof.PairedPlan{
+		Plan: [32]byte{1}, Signature: [32]byte{2}, PlanFile: [32]byte{3}, Intent: [32]byte{4},
+		Complete: [32]byte{5}, DataIdentity: [32]byte{6}, Request: [32]byte{7}, Graph: [32]byte{8}, ResponseKey: [32]byte(public),
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	for _, name := range []string{"fresh", "replayed response", "v1 response", "different certificate", "different sequence", "different challenge", "non-plan refresh"} {
+		t.Run(name, func(t *testing.T) {
+			pin := client
+			r := pairedInventoryRevalidation{expected: expected, key: public, qualified: &pin}
+			var first [32]byte
+			var saved []byte
+			replayed := false
+			r.fetch = func(request context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
+				if request != ctx || nonce == [32]byte{} || nonce == first {
+					t.Fatal("expected a fresh plan challenge")
+				}
+				if name == "non-plan refresh" || name == "different challenge" {
+					t.Fatal("unbound client reached responder")
+				}
+				if saved != nil {
+					replayed = true
+					return expected, saved, nil
+				}
+				first = nonce
+				other := client
+				switch name {
+				case "different certificate":
+					other.Certificate[0] ^= 0x80
+				case "different sequence":
+					other.Sequence++
+				}
+				msg, err := expected.QualifiedPlanMessage(plan, other, nonce)
+				if name == "v1 response" {
+					msg, err = expected.PlanMessage(plan, nonce)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				saved = ed25519.Sign(signer, msg)
+				return expected, saved, nil
+			}
+			if name == "different challenge" {
+				pin.ChallengeID = digest("other")[:32]
+			}
+			var got inventoryAuthority
+			var err error
+			if name == "non-plan refresh" {
+				got, err = r.refresh(ctx, current)
+			} else {
+				got, err = r.refreshBound(ctx, current, &plan)
+				if name != "different challenge" && saved == nil {
+					t.Fatal("missing response")
+				}
+			}
+			if name == "fresh" || name == "replayed response" {
+				if err != nil || !reflect.DeepEqual(got, current) {
+					t.Fatal("qualified plan response refused", err)
+				}
+				if name == "fresh" {
+					return
+				}
+				got, err = r.refreshBound(ctx, current, &plan)
+				if !replayed {
+					t.Fatal("previous signature was never presented")
+				}
+			}
+			if err != errInventoryPreview || !reflect.DeepEqual(got, inventoryAuthority{}) {
+				t.Fatal("expected refusal without authority", err)
+			}
+		})
+	}
+}

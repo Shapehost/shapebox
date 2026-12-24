@@ -60,16 +60,22 @@ func TestJointCommand(t *testing.T) {
 	workspace, err := os.Open(q.FleetProfile.Workspace)
 	must(err)
 	defer workspace.Close()
-	generation, err := hostruntime.VerifyAcceptedQualificationGenerationAt(ctx, workspace, q.FleetProfile, q.NodeID, input.Public, input.Challenge, input.Receipt)
-	if err != nil || generation != q.OldGeneration.SHA256() {
-		t.Fatal("command requires the accepted qualification", err)
+	first := input.Challenge == ""
+	if first != (input.Receipt == "") {
+		t.Fatal("inconsistent challenge phase")
 	}
-
+	generation := q.OldGeneration.SHA256()
+	if !first {
+		accepted, err := hostruntime.VerifyAcceptedQualificationGenerationAt(ctx, workspace, q.FleetProfile, q.NodeID, input.Public, input.Challenge, input.Receipt)
+		if err != nil || accepted != generation {
+			t.Fatal("command requires the accepted qualification", err)
+		}
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(nil, 1<<20)
 	var done jointtest.CommandRequest
 	must(p.withInitialClient(ctx, host, q.NodeID, func(expected initialClientPin, current func() bool) error {
-		cfg := jointCommandConfig(t, ctx, &p, host, jointtest.ClientPin(expected))
+		cfg := jointCommandConfig(t, ctx, &p, host, jointtest.ClientPin(expected), input.Challenge)
 		receive := func(v any) {
 			t.Helper()
 			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), v) != nil {
@@ -87,7 +93,12 @@ func TestJointCommand(t *testing.T) {
 			_, err := fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, v))
 			must(err)
 		}
-		done = runJointCommands(t, ctx, cfg, jointtest.ClientPin(expected), send, receive)
+		calls := startJointCommandServer(t, cfg, jointtest.ClientPin(expected))
+		runJointHeartbeat(t, ctx, cfg, jointtest.ClientPin(expected), calls, send, receive, q, input.Public, input.Challenge, input.Receipt)
+		if first {
+			return nil
+		}
+		done = runJointCommands(t, ctx, cfg, jointtest.ClientPin(expected), calls, send, receive)
 		after, err := hostruntime.VerifyAcceptedQualificationGenerationAt(ctx, workspace, q.FleetProfile, q.NodeID, input.Public, input.Challenge, input.Receipt)
 		if err != nil || after != generation {
 			t.Fatal("qualification changed during command delivery", err)
@@ -95,11 +106,15 @@ func TestJointCommand(t *testing.T) {
 		return nil
 	}))
 	// Release the supervisor only after the final locked identity check.
-	_, err = fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, done))
+	var result any = done
+	if first {
+		result = "issued"
+	}
+	_, err = fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, result))
 	must(err)
 }
 
-func jointCommandConfig(t *testing.T, ctx context.Context, p *planner, host Host, pin jointtest.ClientPin) nodeclient.Config {
+func jointCommandConfig(t *testing.T, ctx context.Context, p *planner, host Host, pin jointtest.ClientPin, challenge string) nodeclient.Config {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -124,8 +139,34 @@ func jointCommandConfig(t *testing.T, ctx context.Context, p *planner, host Host
 	cfg.ServerCAFile, _ = copyCA("server-ca.pem", p.ip.ServerCA.SHA256)
 	nodeCA, ca := copyCA("node-ca.pem", p.ip.NodeCA.SHA256)
 	cfg.NodeCAFile = nodeCA
-	cfg.StateDirectory = filepath.Join(dir, "state")
+	cfg.StateDirectory = filepath.Join(filepath.Dir(jointInstallPath(t, os.Getenv("SHAPEBOX_TEST_JOINT_DIR"))), "qualified-state")
 	cfg.TicketFile = filepath.Join(dir, "absent")
+	if challenge != "" {
+		// Reopen the private state across a process boundary. Never seed the
+		// resumed client from the enrolled copy or provision a second ticket.
+		raw, err := ReadProtectedFile(filepath.Join(cfg.StateDirectory, "identity.json"), maxIdentity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clear(raw)
+		var pending struct {
+			NodeID        string `json:"node_id"`
+			Sequence      int64  `json:"sequence"`
+			Qualification struct {
+				Started   bool `json:"started"`
+				Challenge struct {
+					ID string `json:"id"`
+				} `json:"challenge"`
+				Receipt, Accepted json.RawMessage
+			} `json:"qualification"`
+		}
+		must(json.Unmarshal(raw, &pending))
+		q := pending.Qualification
+		if pending.NodeID != pin.NodeID || pending.Sequence != 1 || !q.Started || q.Challenge.ID != challenge || len(q.Receipt) != 0 || len(q.Accepted) != 0 {
+			t.Fatal("missing durable interrupted challenge")
+		}
+		return cfg
+	}
 	must(os.Mkdir(cfg.StateDirectory, 0700))
 
 	identity, err := pinServiceIdentity(ctx, p.fs, p.layout, host)

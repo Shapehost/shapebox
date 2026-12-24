@@ -538,3 +538,103 @@ same process. The relay used store methods and the runtime remained
 simulated. The test did not exercise installed HTTP handlers, service
 restart, client heartbeat acceptance or execution. Independent custody
 and installed review through apply remain open.
+
+## Qualified client comparison on 17 December 2026
+
+At `ddaebec88` a separate [client reader](../../internal/nodeclient/enrollment_review.go)
+checks a settled Linux qualification against the supplied capture digest.
+It verifies the original key, request, certificate and trust inputs. It
+rejects pending rotation, missing provenance, incomplete progress, a
+retirement or fence, inconsistent receipts and imprecise timestamps.
+Initial enrollment still requires sequence zero and no qualification.
+
+The client saves its sequence before sending a heartbeat. To distinguish
+that write from an accepted heartbeat, the [issuer](../../internal/machines/teardown_qualified_client.go)
+compares the sequence with PostgreSQL in the same repeatable-read
+snapshot as both administrator checks and the released history.
+It requires the original consumed ticket and active certificate,
+the selected challenge, request key digest, generation, epoch, receipt
+and all four challenge and acceptance timestamps. A newer acceptance
+or a conflicting compacted anchor blocks the response. The restricted
+reader needs no additional enrollment privileges.
+
+The [qualified commitment](../../internal/teardownproof/qualified_client.go)
+binds this public observation and the existing paired plan commitment.
+A signature over the original plan alone cannot answer a qualified
+challenge. The cold issuer test advanced the sequence during signing.
+The issuer withheld the response, refused a new request with the old
+sequence before signing and accepted a fresh comparison at sequence two.
+
+The local reader and message tests passed three shuffled race runs.
+The PostgreSQL 16.16 test passed three race runs with 18 mismatch cases,
+a heartbeat advance, a replacement qualification and revocation.
+All six joint tests passed in 43.065 seconds with race detection on the
+PostgreSQL side. Linux ARM64 integration vet, the historical reader guards,
+four administrator guards and the paired message checks passed.
+
+The cold issuer test derived its qualified observation from fixture
+records. The Linux reviewer still used the initial identity. Matching
+the actual persisted client to the signed helper capture and verifying
+the qualified response under the original DATA lock remain open.
+Historical agreement confers no current readiness or apply authority.
+
+## Locked qualification comparison on 17 December 2026
+
+At `78d723998` the Linux reviewer retained the signed acceptance across
+three workspace walks. With DATA locked, it reread the helper capture,
+acceptance, operation intent and receipt through the held workspace
+descriptor before and after the issuer response. It compared the client
+with the capture digest, node, challenge, epoch, generation, receipt and
+exact acceptance and validity times. A missing acceptance or a different
+epoch stopped the comparison before a challenge reached the issuer.
+
+The cold fixture completed 20 refreshes, including 11 original plan
+challenges and one qualified plan challenge. A separate writer signed
+the qualified commitment. The in-process issuer reopened both custody
+records and checked the SQL client and both administrators. Linux verified
+the signature over the qualified commitment and fresh nonce. A response
+for the original plan alone cannot answer this challenge.
+
+The fixture first replaced the enrolled file and the planner refused the
+changed inode. The passing test staged synthetic qualification progress
+on the existing disposable inode using the SQL challenge and helper
+receipt, then restored the enrolled bytes before unlocking. This leaves
+the real client's atomic save, restart and independent observation of
+its qualified state open. The comparison grants no apply authority.
+
+All six joint tests passed in 43.778 seconds with race detection on the
+PostgreSQL side. Ten Linux review tests passed three shuffled runs.
+The signed acceptance reader passed three Linux runs with a private
+writable home after the initial container lacked a writable fixture path.
+Linux ARM64 integration vet, four administrator guards and the two
+paired message tests passed. No installed archive was involved.
+
+## Qualification restart on 17 December 2026
+
+At `42f8e1873` the cold Linux client used its own request key and
+heartbeat capabilities. PostgreSQL issued the challenge to the enrolled
+certificate. The first client saved sequence one and the started challenge,
+then exited after a retryable helper interruption. A new process verified
+that the saved state contained neither a receipt nor an acceptance. It
+opened the same private directory without a ticket and sent sequence two.
+
+The fixture supervisor had submitted the simulated helper's receipt
+while the client was down. The resumed client sent identical bytes and
+recovered the same SQL acceptance. It checked the recorded helper grant,
+saved the binding and reopened the command inbox. The locked reviewer
+used these saved identity bytes and compared the client-generated request
+key digest and sequence with the SQL observation. A third heartbeat during
+signing invalidated the response.
+
+The standalone Linux persistence test passed three shuffled runs, including
+refusal after acceptance but before helper binding. All six joint tests
+passed in 44.155 seconds with race detection on the PostgreSQL side.
+Linux ARM64 integration vet covered the client, reviewer, helper and issuer.
+Four administrator guards and both paired message tests passed.
+
+The client wrote to private fixture storage. The test copied those bytes
+into the disposable service identity inode under DATA and restored the
+enrolled bytes before unlocking. The helper replayed a recorded grant.
+A fresh authorization from the installed helper and control plane,
+direct review of the service's own saved state and installed apply remain
+open. No retained installation took part.
