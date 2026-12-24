@@ -227,8 +227,8 @@ existing project can receive a new generation.
 
 The site claim, generation and audit event commit together. The final
 audit update checks both the session and assignment deadlines. Superseded names stay in the
-history. No reservation authorizes a guest wake, route, DNS edit or TLS
-change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
+history. A reservation alone cannot authorize a guest wake, route, DNS
+edit or TLS change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
 still uses an isolated schema. The internal implementation below now
 uses the current reservation.
 
@@ -568,6 +568,13 @@ route ID. The shared request digest remains unchanged.
 require fresh approval, the same binding and digest, a live route, current
 runtime and matching discovery challenge. A [withdrawal during approval](../../internal/machines/preview_customer_issue_race_integration_test.go)
 prevents insertion even when the operator returns a valid signature.
+
+Before commit, the issuer compares the database clock with the earliest
+session, route and proof deadline. Pending routes must also have time
+left for discovery. If that time runs out during commit, the row can
+persist but the caller receives a conflict, an empty route and no replay
+flag. Retrying the same key cannot revive expired discovery. A ready
+route can still replay while its other approvals remain valid.
 
 ## Customer discovery and node results
 

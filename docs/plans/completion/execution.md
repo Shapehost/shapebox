@@ -5467,6 +5467,24 @@ one missing the locked review even with a matching file digest.
 The fixture supervisor still supplied the initial trust and current
 scope. Installed authorization under the DATA lock remains unverified.
 
+## Custody and receipt review on 23 December
+
+At `b31bd020e`, ten tests passed in shuffled order with PostgreSQL 16.16
+and the Go race detector. The [custody window tests](../../../internal/machines/teardown_inventory_paired_challenge_test.go)
+rejected a future or expired export and expiry during signing or transit.
+The [enrollment history cases](../../../internal/machines/teardown_installation_audit_test.go)
+accepted an unrelated qualification and rejected a second node claiming
+the same receipt. The run covered paired issuer restart, enrollment
+history and two-admin review in fixtures. Independent installed custody
+and the final locked control-plane check remain open.
+
+After integrating `93e56922c`, all ten tests passed again at `f4c47c4f0`
+with PostgreSQL 16.16 and the race detector (shuffle seed
+`1798030574276144000`). The run included the [paired issuer restart](../../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+and [two-administrator export review](../../../internal/machines/teardown_inventory_approval_integration_test.go).
+The disposable database shut down cleanly. The run used synthetic
+history and left the retained archives untouched.
+
 ## Pre-staging checks on 17 December
 
 At `061e93986`, the [fresh-cycle procedure](../../runbooks/m3-lab02-fresh-cycle.md#e-step-3-rerun-on-the-fresh-installation-rerun-9)
@@ -5844,6 +5862,10 @@ remained live. Installed recovery and apply remain open.
 
 S08 at `7cadeb3fd` passed [three Linux runs of the rollback checks](../../design/upgrade-interruption-review.md#stopped-services-during-rollback-review-on-17-december-2026).
 A changed service transition or cgroup invalidated the file comparison.
+On 24 December the serviceinstall package passed on macOS. The Linux
+AMD64 integration build included separate helper cgroup UID and GID
+refusals with mode 0755. Both Linux vet configurations passed. These
+two new cases still need execution as root on Linux.
 Exclusive ownership and installed interruption and rollback remain open.
 
 ## Customer preview recovery on 17 December
@@ -5857,11 +5879,16 @@ and rejected the old publication after an identical reload. Message and
 signing tests passed three shuffled race runs. The preview origin race
 suite and both machines vet configurations passed.
 
+On 24 December all ten selected preview tests passed with race detection
+and PostgreSQL 16.16. A zero nonce or receipt prevented signing. A
+63-byte signature yielded no approval. At the retained generation floor
+the gateway refused the request without contacting the operator.
+
 The two schemas modeled divergence. The signer and its independent
 generation record were fixtures. L17 still requires deployed custody,
 replica coordination and installed browser and gateway qualification.
 
-### Installation history review on 17 December 2026
+## Installation history review on 17 December 2026
 
 INS-46 at `c357e517b` tightened [cold history exclusions](../../design/teardown-inventory-issuer.md#cold-history-exclusions-on-17-december).
 The focused PostgreSQL 16.16 race suite passed 42 executions. Five Linux
@@ -6067,3 +6094,155 @@ required three new history challenges and refused a later authority
 outage under the same DATA lock. Linux ARM64 integration vet, four
 administrator guards and two message tests passed. INS-46 remains open
 for installed comparison and authorization before apply.
+
+## Enrollment and stop verification on 24 December
+
+At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
+tests passed without skips on PostgreSQL 16.16 with the Go race detector
+and shuffle seed `1798123546261319000`. The disposable database stopped.
+
+At `d9b058e0d`, the [identity fixture](../../../internal/nodeteardown/joint_client_identity_test.go)
+accepted the original client and rejected all eleven changed identities
+on macOS. Before the fix it accepted trailing data on either the private
+key or the issued certificate. The Linux AMD64 comparator and host
+fixture cross-compiled and passed integration vet. This revision still
+needs the joint Linux run. The fixture checks initial enrollment only.
+Separate reviewer starts do not establish continuous DATA lock ownership
+through installed apply.
+
+The [hosted stop run](https://github.com/Shapehost/shapebox/actions/runs/51606699391/job/159508507829)
+at `211967986` passed the disk sync case `issued_before_challenge` and
+the cross-process approval test. The six inventory and handoff tests
+also passed on that revision. Both disposable databases stopped.
+The stop remained pending with reservations held. LNX-24 still needs
+installed interruption recovery and a durable terminal result.
+
+## Qualification renewal review on 24 December
+
+At `72fa32292`, the [PostgreSQL comparison](../../../internal/machines/teardown_qualified_client_integration_test.go)
+still matched the selected acceptance after a new challenge in the same
+epoch. Once the renewal was accepted the old comparison failed. The new
+one passed until revocation. Thirteen PostgreSQL 16.16 tests passed
+without skips under the race detector (shuffle seed `1798124152750747000`).
+The disposable database shut down cleanly.
+
+Ten portable client, plan and review tests passed with race detection,
+including all eleven changed identity cases. The Linux AMD64 test
+binaries compiled and integration vet passed for the client, issuer,
+reviewer, helper and proof packages. The [CI job](../../ci.md#the-hostruntime-guard-selection)
+now requires an explicit pass for the signed acceptance reader. Execution
+on Linux for this revision remains pending.
+
+The [hosted custody run](https://github.com/Shapehost/shapebox/actions/runs/51607343317/job/159510668219)
+at `e37d78d92` passed six joint tests and the ordinary single and restart
+cases. Its race-enabled PostgreSQL 16.16 parent finished in 48.382 seconds
+and the database stopped. This earlier revision cannot verify the new
+qualification comparison or installed apply under continuous DATA lock.
+
+## Enrollment digest during renewal on 24 December
+
+At `6681bf586`, sixteen tests passed without skips on PostgreSQL 16.16
+with race detection and shuffle seed `1798124426136798000`. The
+[qualification comparison](../../../internal/machines/teardown_qualified_client_integration_test.go)
+accepted the original enrollment digest while renewal was pending.
+After acceptance it rejected the old observation and the new observation
+with the old digest. It accepted the new observation with a reconciled
+digest until revocation. The run included the selector file, matching,
+custody and paired issuer restart tests. It did not exercise the separate
+publisher process in the Linux joint test. Installed custody and the
+fresh control-plane check under the original DATA lock remain open.
+
+## Service identity restart checks on 24 December
+
+At `9f78abba2` ten portable tests passed with race detection, including
+the eleven identity rejection cases. The Linux AMD64 integration build
+included the service worker and paired comparator. Integration vet passed
+for the client, reviewer, host runtime, machines and proof packages.
+
+The [fixture runner](../../../scripts/lab/teardown-joint-test.sh) now
+requires both the fresh service plan after stale selector refusal and
+refusal of both plans after administrator demotion. Removing either line
+from a synthetic log failed the check. The integrated Linux run remains
+pending. Independent custody and installed apply remain open.
+
+## Rollback read errors on 24 December
+
+The non-forwarding backup fixture now returns unchanged cgroup IDs
+with a read error on the third observation. It requires refusal with
+no backup forms. The [Linux unit step](../../../scripts/ci/service-lock-tests.sh)
+also requires explicit passes for both helper ownership checks and the
+changed-ID case. Substituting a skip for each of the ten new required
+passes in turn failed the synthetic log check.
+
+The macOS serviceinstall suite, Linux AMD64 integration build and both
+Linux vet configurations passed. Linux root execution of these new cases,
+exclusive service ownership and installed rollback remain open.
+
+## Customer discovery deadlines on 24 December
+
+On `371a5f521` a [deferred trigger](../../../internal/machines/preview_customer_issue_integration_test.go)
+held commit past the discovery deadline. Both insertion and replay
+returned the expired pending route. After bringing the writer check
+from `633697eb9` into this branch, both returned conflicts and empty
+results. A ready route with simulated completed discovery still replayed.
+
+On PostgreSQL 16.16 the focused race runs passed 20 machines tests,
+eight migration and writer checks, the role-separated backup and restore
+round trip and the release compatibility test. The deadline and issuance
+tests passed again with the ready control. Integration vet passed for
+machines, migrations and control-plane recovery. The stream fixture used
+a shared session. Customer traffic admission and installed L17 browser
+and gateway checks remain open.
+
+## Forwarding exclusion in CI on 24 December
+
+The [joint workflow](../../../.github/workflows/teardown-joint.yml) now
+selects service installation changes and invokes the isolated rollback
+runner. The macOS serviceinstall suite, workflow lint, script syntax
+and image pin checks passed. The Linux AMD64 integration build included
+`TestRollbackEntryUnavailable` and both Linux vet configurations passed.
+Execution of this revision on hosted Linux remains pending. Refusal
+without systemd cannot establish installed service ownership or rollback.
+
+## Custodian restart and late selector changes on 24 December
+
+Twelve focused tests passed without skips under the race detector with
+PostgreSQL 16.16. In the [late change case](../../../internal/machines/teardown_inventory_reopen_change_test.go)
+the fifth digest read changed after two scope checks and one signature.
+The reply returned a conflict, zero proof and no signature. Linux AMD64
+integration vet passed for machines, node teardown and host runtime.
+
+The joint runner now requires restart and administrator restoration
+evidence alongside selector refusal and demotion. Removing each of the
+four messages separately failed the synthetic log check. The integrated
+Linux run remains pending. The supervisor still holds the selector digest
+and signing key. Independent installed custody and apply remain open.
+
+## Customer admission integration on 24 December
+
+At `a3f76482f` the [admission path](../../design/customer-preview-domains.md#one-assignment-from-wake-to-creation)
+passed 16 shuffled machines tests under the race detector. Both transfer
+inventories passed. The first run failed a storage measurement during
+shutdown. A repeat on PostgreSQL 16.16 passed all 18 tests plus the
+shared HTTP origin and management tests without skips. The database
+stopped cleanly and integration vet passed for machines and migrations.
+
+The [stream fixture](../../design/customer-preview-domains.md#independent-withdrawal-during-a-stream)
+now exercises a bound customer session. It supplies the operator, DNS
+evidence, test CA and guest connection. The HTTP tests exercised shared
+routes. L17 still requires customer HTTP integration and an approved
+deployment for browser, renewal and gateway revocation checks.
+
+## Customer management revalidation on 24 December
+
+The [read and revocation test](../../../internal/machines/preview_customer_issue_race_integration_test.go)
+used one database connection. A different binding could not revoke the
+route. The original owner then revoked it during operator approval.
+Despite a valid signature, the read returned a conflict and no route.
+
+Sixteen focused race tests passed without skips, including customer and
+shared HTTP management, gateway checks and both transfer inventories.
+Integration vet passed for machines, HTTP and the preview gateway.
+PostgreSQL 16.16 stopped cleanly. The fixture supplied the customer
+binding and simulated the relay. Installed customer configuration and
+browser qualification remain open.
