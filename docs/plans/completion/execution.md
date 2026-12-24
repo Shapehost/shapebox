@@ -6058,6 +6058,10 @@ both servers stopped.
 
 Three negative controls supplied a missing pass, a skipped subtest
 and an extra target database. Each failed and stopped both servers.
+After resolving client tools beside the selected `initdb`, the five
+tests passed again. The runner accepted a complete synthetic log and
+rejected each of 45 individual omissions. Ten of those passes belong
+to the larger disaster recovery test and its subcases.
 Actionlint passed with ShellCheck disabled. The full hosted run,
 including interrupted restore, fencing and takeover, remains pending.
 

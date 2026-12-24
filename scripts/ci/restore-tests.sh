@@ -8,7 +8,9 @@ for name in $(compgen -e); do
 done
 [[ $EUID != 0 && $(initdb --version) == *" 16."* ]]
 export SHAPEBOX_TEST_POSTGRES_BIN
-SHAPEBOX_TEST_POSTGRES_BIN=$(cd "$(pg_config --bindir)" && pwd -P)
+# A distribution's pg_config shim may select a different installed major.
+initdb_path=$(realpath "$(command -v initdb)")
+SHAPEBOX_TEST_POSTGRES_BIN=$(dirname "$initdb_path")
 export PATH="$SHAPEBOX_TEST_POSTGRES_BIN:$PATH"
 for tool in initdb pg_ctl pg_dump pg_restore psql createdb; do
   [[ $("$SHAPEBOX_TEST_POSTGRES_BIN/$tool" --version) == *" 16."* ]]
@@ -66,10 +68,13 @@ run_cases() {
 run_cases ./internal/cprecovery 'RestoreAuditEventAges|RestoreBeforeActorRemoval' \
   Restore{AuditEventAges,BeforeActorRemoval}{,/source}
 run_cases ./internal/machines 'CustomerApproval(Archive)?Restore|UpgradeReconcileFencedBackups' \
-  CustomerApproval{,Archive}Restore{,/nonce_replay,/signed_error} \
+  CustomerApproval{,Archive}Restore{,/signature,/nonce_replay,/unknown_signer,/denied,/unavailable,/signed_error,/installation,/project,/binding,/generation,/assignment,/receipt,/cancelled} \
   UpgradeReconcileFencedBackups{,/before-report,/after-report}
 run_cases ./internal/machines ControlPlaneDisasterRecovery \
   ControlPlaneDisasterRecovery{,/fenced_restore,/takeover_keeps_node_identities} \
+  ControlPlaneDisasterRecovery/{refusals_leave_the_target_untouched,interrupted_restore_requires_a_fresh_target} \
+  ControlPlaneDisasterRecovery/restore_reconciles_artifact_list_with_restored_publications \
+  ControlPlaneDisasterRecovery/{post-restore_mismatch_fences_and_blocks_startup,fenced_restore_after_a_key_compromise} \
   ControlPlaneDisasterRecovery/interrupted_restore_requires_a_fresh_target/{pg_restore,receipt}
 remaining=$(sql "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" "SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'")
 [[ $remaining == 0 ]]
