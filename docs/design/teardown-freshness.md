@@ -967,3 +967,21 @@ to two installations or demonstrate two installed releases. Each history
 still needs independent attribution under its original DATA lock and a
 fresh control-plane check of both administrators and unchanged history
 before apply. Unassigned history blocks teardown. No archive was changed.
+
+## Ordinary and mixed history plan responses
+
+The private issuer checks the exact signed export, original installation
+plan file, intent, completion, DATA identity and independent response key.
+The request and workspace graph must match the independently retained
+commitment. The tenth field binds the canonical successor checkpoint,
+including the assignment projection. A nonce belongs to the plan response
+only. A custody commitment cannot stand in for a fresh response, and the
+existing plain response uses a different signing domain.
+
+Four custody reads bracket the witnessed database checks and signing.
+A missing commitment, changed history or loss of administrator status
+blocks the response. Each installation still needs its own two-admin
+review. The issuer alone cannot establish that the node holds the original
+DATA lock. Production custody, locked confirmation and an installed drill
+remain open. Unassigned history blocks teardown. This grants no apply
+authority.

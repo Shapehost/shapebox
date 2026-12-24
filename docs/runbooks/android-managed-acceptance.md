@@ -691,3 +691,8 @@ cannot establish that file contents survived. Keep the existing package,
 Android identifier and optional M6-04 durable app checks separate. These
 checks use simulated devices and containers in local tests. The installed
 drill still needs to verify both stat implementations and actual data.
+
+For both live and archived reports, check every resume and input against
+the cold button digest and the expected swipe direction. Preserve M6-04
+alternation and each concurrent viewer’s ordinal and input count. A valid
+aggregate cannot replace missing or inconsistent viewer evidence.

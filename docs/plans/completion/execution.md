@@ -7485,3 +7485,31 @@ At `ed86144c8` the [Linux runner](../../../scripts/ci/interruption-tests.sh)
 requires 11 individual passes. Each simulated skip failed the runner.
 The four large sparse-file cases still await hosted execution on this
 revision.
+
+## Campaign retries, Android inputs and assignment plans on 24 December
+
+At `c9dc0323b` all 19 LW18 campaign tests passed. A repeat on the same
+host and configuration in a campaign with an undiagnosed failure remains
+blocked even if the retry omits its reference or names a diagnosed row.
+
+At `bbbb922bf` four focused Android tests passed without skips after the
+final viewer ordinal and count checks. The shuffled package race run
+passed before that tightening. Live and archived report checks used
+simulated inputs. Installed M0-10 and M6-04 evidence remains outstanding.
+
+At `9f8f0c008` the assignment plan, inventory revalidation and handoff
+issuer snapshot cases passed with PostgreSQL 16.16 under race detection
+and shuffle. Tests rejected substituted installation pins, workspace
+changes, missing or lost custody and administrator demotion at the last
+read. Proof race tests and vet passed. The disposable cluster stopped.
+The [issuer design](../../design/teardown-freshness.md) still requires a
+production custodian and locked node verification. No apply was attempted.
+
+At `5ea3b0188` the [hosted unit job](https://github.com/Shapehost/shapebox/actions/runs/51664633372/job/159701970066)
+recorded 177 distinct required passes across 12 top-level tests and 165
+subtests, including 31 freezer pin, 31 control and 19 binding checks.
+The [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51664633369/job/159701969398)
+showed TestTeardownJointPairedInventory passing. Its earlier rollback
+output was truncated. The workflow required the TestRollbackEntryUnavailable
+pass marker before running joint inventory, so that evidence is indirect.
+Installed S08 remains open.
