@@ -4,6 +4,7 @@ package machines
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // A verified publication survives the source disappearing before its export
@@ -106,5 +108,80 @@ func TestPublicationRestoreSourceLostBeforeRelease(t *testing.T) {
 	}
 	if again := checkHolds(); !again.Valid || !again.Time.Equal(release.Time) {
 		t.Fatal("target staging release changed on replay")
+	}
+
+	// The source reconnects after target startup. Its historical release
+	// must not reopen the target import or free the remote publication.
+	if err := locked.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.NextPublication(ctx, source, backend)
+	if err != nil || next == nil || next.SHA256() != export.SHA256() {
+		t.Fatal("missing original verified export", err)
+	}
+	const scope = executiongrant.SnapshotExportReleaseScope
+	auth, err := s.AuthorizePublication(ctx, source, p.ID, next.SHA256(), scope, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := executiongrant.VerifySnapshotExportFor(s.signer.PublicKey(), auth.Grant, scope, completion.Decision.SHA256(), next.NodeID, next.NodeGenerationSHA256, next.OperationID, time.Now()); err != nil {
+		t.Fatal("late source release authorization", err)
+	}
+	receipt := hostruntime.ExportStatus{Version: 1, Command: *next, CommandSHA256: next.SHA256(), State: "released", Decision: &completion.Decision}
+	refused := func(cert *x509.Certificate, status hostruntime.ExportStatus, want error) {
+		t.Helper()
+		got, replay, err := s.CompletePublicationRelease(ctx, cert, status)
+		if !errors.Is(err, want) || replay || got.State != "" || got.ReleasedAt != nil {
+			t.Fatal("unexpected release result", err, replay, got.State)
+		}
+	}
+	refused(target, receipt, ErrUnauthorized)
+	changed := receipt
+	decision := completion.Decision
+	decision.ManifestSHA256 = strings.Repeat("f", 64)
+	changed.Decision = &decision
+	refused(source, changed, ErrConflict)
+	if again := checkHolds(); !again.Valid || !again.Time.Equal(release.Time) {
+		t.Fatal("refusal changed the target release")
+	}
+
+	// Lose the first reply after commit. Check the persisted state before
+	// retrying so a second release cannot mask a missing first commit.
+	lost, replay, err := unconfirmedRelease(t, ctx, s, true).CompletePublicationRelease(ctx, source, receipt)
+	if !errors.Is(err, errReleaseCommit) || replay || lost.State != "" || lost.ReleasedAt != nil {
+		t.Fatal("unconfirmed release returned a decision", err, replay)
+	}
+	sourceRelease := func() time.Time {
+		t.Helper()
+		var at time.Time
+		if err := db.QueryRowContext(ctx, `SELECT r.staging_released_at
+ FROM snapshot_publications p
+ JOIN snapshot_publication_reservations r ON r.publication_id=p.id
+ JOIN snapshot_transfer_references f ON f.publication_id=p.id
+ JOIN publication_restore_references t ON t.publication_id=p.id
+ JOIN machines m ON m.id=t.machine_id AND m.node_id=t.node_id
+ JOIN machine_reservations b ON b.machine_id=m.id AND b.node_id=m.node_id
+ WHERE p.id=$1 AND p.state='released' AND r.remote_released_at IS NULL
+ AND r.staging_released_at=f.released_at AND t.operation_id=$2 AND t.released_at=$3
+ AND m.id=$4 AND m.node_id='node-b' AND m.current_operation_id=t.operation_id AND m.observed_state='running'
+ AND b.released_at IS NULL AND b.compute_released_at IS NULL AND b.disk_released_at IS NULL`,
+			p.ID, c.OperationID, release.Time, m.ID).Scan(&at); err != nil {
+			t.Fatal("late release changed target or remote holds", err)
+		}
+		return at
+	}
+	at := sourceRelease()
+	refused(source, changed, ErrConflict)
+	final, replay, err := s.CompletePublicationRelease(ctx, source, receipt)
+	if err != nil || !replay || !final.ValidFor(*export) || final.State != "released" || final.ReleasedAt == nil ||
+		!final.ReleasedAt.Equal(at) || !final.CompletedAt.Equal(completion.CompletedAt) || final.Decision.SHA256() != completion.Decision.SHA256() || !sourceRelease().Equal(at) {
+		t.Fatal("late release replay changed the original completion", err, replay)
+	}
+	if next, err := s.NextPublication(ctx, source, backend); err != nil || next != nil {
+		t.Fatal("released export redispatched", err)
+	}
+	grant, err := s.AuthorizePublicationRestore(ctx, target, c.OperationID, c.SHA256(), executiongrant.PublicationRestoreWriteScope, backend)
+	if !errors.Is(err, ErrConflict) || grant.Signature != "" {
+		t.Fatal("target import reopened", err)
 	}
 }

@@ -26,11 +26,14 @@ case "${1:-}" in
     required=(TestRecoveryProcessInterruptedPut{,/before_publish,/before_receipt,/receipt_renamed})
     ;;
   nodeclient)
-    pattern='^Test(PublicationCollectionStopsFetchingAtFirstGap|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
+    pattern='^Test(PublicationCollectionStopsFetchingAtFirstGap|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
       TestPublicationCollectionStopsFetchingAtFirstGap
+      TestPublicationWorkerRecoversLostManifestAndAcknowledgements{,/damaged_gzip_v2}
+      TestPublicationWorkerRecoversLostManifestAndAcknowledgements/{manifest,complete,lost_journal,release_reply,released}{,_v2}
+      TestPublicationWorkerLostManifestReplyWithDamagedData{,/missing_data,/corrupt_data,/missing_data_v2,/corrupt_data_v2}
       Test{Rotation,CertificateRecovery}RequiresDurableIdentity{,/file_sync_retry,/directory_sync_retry,/file_sync_reopen,/directory_sync_reopen}
       "$capture" "$deletion" TestSnapshotRestartRotatesTwoFailedCaptures
       TestSnapshotRestartRecoversExactIntentOrSavedResult{,/lost_completion,/lost_helper}

@@ -8522,3 +8522,28 @@ also reject a malformed epoch repeated identically in every cycle.
 Seven focused tests passed with race detection and shuffling. The expanded
 observation test passed again under race detection. M0-10 still needs
 100 installed cycles and investigation of every unexplained failure.
+
+## Late source release after target startup on 25 December
+
+The [PostgreSQL test](../../../internal/machines/publication_restore_source_loss_integration_test.go)
+released the source row lock with its heartbeat still stale. The original
+caller recovered the verified export and a signed release grant. The
+target certificate and an altered decision both failed. After losing
+the commit reply the test inspected the stored release before retrying.
+Replay preserved the source and target release timestamps, running target
+and remote charge. A new import write grant was refused. The test passed
+under race detection and the temporary PostgreSQL 16 servers stopped.
+Physical source return remains unverified.
+
+## Publication retry after a lost manifest reply on 25 December
+
+Five snapshot publication tests passed with race detection, including
+missing and corrupt chunks, a changed manifest and ambiguous writes.
+The [worker tests](../../../internal/nodeclient/publication_test.go)
+now remove or damage a data object after losing the manifest reply in
+both formats. They require the prepared journal to survive, then check
+the original pin and both disk hashes after the fixture replaces the
+object. Local worker execution failed at the Linux openat2 requirement.
+Linux AMD64 compilation and vet passed. The focused runner selected
+70 distinct required results. Worker execution and installed M4-02
+verification remain open.

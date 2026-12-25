@@ -415,10 +415,14 @@ partial read failures. The installer lock fixture requires an existing
 exclusive lock for both teardown inventory paths. The unit job requires the descriptor lock
 parent and all eight cases to pass, including a lock on a different open
 file description and a released lock. The node client job
-requires 53 individual passes. One checks that a gap in collection pages
+requires 70 individual passes. One checks that a gap in collection pages
 stops further requests before deletion.
 Ten cover rotation and certificate recovery across file and directory
-sync failures, both on retry and after reopening. The other 42 cover
+sync failures, both on retry and after reopening. Seventeen cover
+publication recovery, including lost manifest replies with a missing
+or damaged data object in each format and a damaged compressed root.
+The worker must refuse completion until the original bytes are restored.
+The other 42 cover
 capture progress, deletion progress, restart with two failed captures
 and restart after a lost helper or completion reply. The full node
 client package still runs. These fixtures use synthetic inputs.
