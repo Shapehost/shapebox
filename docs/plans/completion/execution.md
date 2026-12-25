@@ -9253,3 +9253,19 @@ passed 210 cases, including the launch budget before copying, cancellation
 after simulated root and data clones exceeded their budget, and selection of the longest interval
 before rounding. The privileged transition test skipped. These fixtures
 do not identify the cause of the earlier installed launch delay.
+
+### Independent candidate inputs and preview issuance on 25 December
+
+The [release verifier tests](../../../internal/release/review_test.go)
+passed with matching inputs and rejected a different commit or archive
+signed by the same key for the same version. The CLI receipt and
+metadata tests passed with and without the [reviewed pair](../../signed-release-archives.md#verify-a-reviewed-candidate).
+These local fixtures establish no production publisher custody.
+
+With PostgreSQL 16.16 and the race detector, `TestCustomerPreviewProof`,
+`TestObserveCustomerProof` and `TestCustomerPreviewWithdrawal` passed,
+including withdrawal during audit commit and rollback. They used
+in-memory reviews. The [Linux file handoff](../../design/customer-preview-domains.md#linux-review-before-dns-verification)
+and [helper listener check](../../design/upgrade-report.md#listener-identity-during-generation-review)
+require separate Linux evidence. No customer delegation or installed
+upgrade was exercised.

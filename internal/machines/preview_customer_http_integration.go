@@ -17,6 +17,18 @@ import (
 	"github.com/shapehost/shapebox/internal/previeworigin"
 )
 
+// Only integration fixtures may substitute an in-memory assignment for
+// the operator's pinned DNS review when issuing a challenge.
+func fixedCustomerReview(i [32]byte, project string, b customerReservation, a customerPreviewAssignment) customerDNSReview {
+	var source customerReviewSource
+	return source.publish(customerAuthoritySet{installation: i, project: project, binding: b, assignment: a, origin: a.Origin})
+}
+
+func (s *Store) issueCustomerProof(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, assignment customerPreviewAssignment, ttlSeconds int64) (customerProofChallenge, error) {
+	review := fixedCustomerReview(installation, project, b, assignment)
+	return s.issueReviewedCustomerProof(ctx, p, dashboard, shared, review, ttlSeconds)
+}
+
 // CustomerHTTPFixture uses the disposable HTTP installation's authenticated
 // bootstrap owner for the audited reservation, proof and withdrawal. Only
 // the DNS answer and independent operator are simulated.

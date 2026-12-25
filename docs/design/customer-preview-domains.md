@@ -793,7 +793,15 @@ and one to eight distinct authoritative IP addresses in compact Go JSON.
 The operator must verify the delegation and complete address set. No
 signing seed or customer-supplied resolver belongs in this file.
 
-The verifier holds a shared file lock through the audit transaction.
+After reservation, the private Linux issuer loads the pinned review
+before starting the challenge transaction. It checks the platform
+administrator and locked binding, then rechecks the review after inserting
+the challenge and before committing its audit event. Failure rolls back
+the insert and returns no TXT value. A lost response after a successful
+commit requires a new generation.
+
+Issuance and verification each take a shared file lock through their
+own audit transaction.
 Writers must hold the exclusive lock when changing or withdrawing the
 review. The reader rechecks the file identity and assignment expiry
 during verification. Replacing the file during lookup invalidates that

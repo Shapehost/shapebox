@@ -77,6 +77,20 @@ func loadCustomerDNSReview(ctx context.Context, scope previeworigin.CustomerScop
 	}, nil
 }
 
+// Issuance requires a reviewed binding even before a TXT record exists.
+// Return the public challenge to the administrator without contacting DNS.
+func (s *Store) issueCustomerDNSFile(ctx context.Context, p auth.Principal, scope previeworigin.CustomerScope, dashboard, shared, path string, pin [32]byte, minimumInvalidThrough, ttlSeconds int64) (customerProofChallenge, error) {
+	if s == nil || s.db == nil {
+		return customerProofChallenge{}, ErrConflict
+	}
+	review, closeReview, err := loadCustomerDNSReview(ctx, scope, dashboard, shared, path, pin, minimumInvalidThrough)
+	if err != nil {
+		return customerProofChallenge{}, err
+	}
+	defer closeReview()
+	return s.issueReviewedCustomerProof(ctx, p, dashboard, shared, review, ttlSeconds)
+}
+
 // Verification returns the committed record only. It never enables traffic.
 func (s *Store) verifyCustomerDNSFile(ctx context.Context, p auth.Principal, scope previeworigin.CustomerScope, dashboard, shared, path string, pin [32]byte, minimumInvalidThrough int64) (customerProofRecord, error) {
 	if s == nil || s.db == nil {

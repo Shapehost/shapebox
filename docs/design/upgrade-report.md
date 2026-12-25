@@ -176,3 +176,13 @@ The [owner lock checks](https://github.com/Shapehost/shapebox/actions/runs/51780
 also passed `TestOwnerLocksApplyRebootRecoveryFence` and
 `TestOwnerLockGuardRejectsUnfencedPrimitives`. An installed upgrade and
 first-report acknowledgement still require separate evidence.
+
+### Listener identity during generation review
+
+The Linux [generation client](../../internal/localhelper/client_linux.go)
+can require both UID 0 and the independently observed helper PID on the
+connected Unix socket before sending a request. A failed observation
+returns no generation. The caller still needs to check unit ownership,
+process start time and executable identity around the request, compare
+the generation with the approved plan and establish post-start health.
+The client alone cannot acknowledge a first report.
