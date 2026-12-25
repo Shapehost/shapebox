@@ -306,6 +306,11 @@ delay either the second witness reply or the final clock sample at
 four deadline boundaries. They also check pin isolation, lock loss,
 clock rollback and a pending marker written during the last sample.
 
+For managed forwarding, the runner requires eleven [forward cases](../internal/serviceinstall/upgrade_forward_observe_linux_test.go)
+and five [stopped cases](../internal/serviceinstall/upgrade_continuity_linux_test.go)
+at each of stages 5 and 10. These check agreement with systemd and
+refusal of changed cgroup identity using simulated files.
+
 The runner requires both locked proposal suites and 14 selected subtests.
 The [issuer review](../internal/serviceinstall/upgrade_issuer_next_linux_test.go)
 checks the installed agent before any witness request and rejects an

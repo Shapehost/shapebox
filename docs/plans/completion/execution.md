@@ -8441,3 +8441,12 @@ passed all 17 results under umask 022 after the fixture created an
 explicitly private directory. Linux AMD64 integration compilation and
 vet passed. The supervisor simulated independent storage and signing.
 Installed custody and pre-apply administrator checks remain open.
+
+## Forwarding group continuity on 25 December
+
+The [group reader](../../../internal/serviceinstall/upgrade_forward_groups_linux.go)
+checks the forwarding oneshot during forward freeze and stopped review.
+Linux AMD64 compilation and vet passed. The two runners accepted 38
+synthetic results covering the forwarding checks and custody restart
+subtests and rejected each individual skip. Linux execution and
+installed freezer control remain open.

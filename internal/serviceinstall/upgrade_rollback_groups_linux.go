@@ -84,15 +84,11 @@ func rollbackGroups(root *os.File, device uint64, units rollbackUnits, managed b
 			return zero, ErrRecoveryRequired
 		}
 		defer unix.Close(fd)
-		if controls[i] == "" || unix.Fstat(fd, &st) != nil || !stoppedGroupDir(st, device) || st.Gid != 0 ||
-			!stoppedGroupValue(fd, "cgroup.type", "domain\n") ||
-			!stoppedGroupValue(fd, "cgroup.freeze", "0\n") ||
-			!stoppedGroupValue(fd, "cgroup.events", "populated 0\nfrozen 0\n") ||
-			!stoppedGroupValue(fd, "cgroup.procs", "") || !stoppedGroupValue(fd, "cgroup.threads", "") ||
-			!stoppedGroupChildren(fd, false) {
+		inode, ok := emptyUpgradeServiceGroup(fd, device)
+		if controls[i] == "" || !ok {
 			return zero, ErrRecoveryRequired
 		}
-		ids[2+i] = st.Ino
+		ids[2+i] = inode
 	}
 	// Keep every opened directory pinned through the last name checks.
 	same := func(parent int, name string, inode uint64) bool {

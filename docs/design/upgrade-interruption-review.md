@@ -841,6 +841,14 @@ is excluded. The earlier host run covered only the node and helper.
 The revised host test also requires the group for
 `shapebox-network.service` to be absent on the disposable host.
 
+The [forward freeze](../../internal/serviceinstall/upgrade_forward_observe_linux.go)
+and [stopped review](../../internal/serviceinstall/upgrade_continuity_linux.go)
+also compare the managed forwarding group separately from the seven
+resource groups. Both check the original system slice even for absence.
+A reported group must keep the same inode and remain empty and thawed
+at each observation. The synthetic checks cannot establish continuous
+state between samples.
+
 To repeat on a compatible Ubuntu test host, check the three expected
 unit states in the test first. Do not change service state to match
 the fixture.

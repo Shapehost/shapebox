@@ -90,6 +90,10 @@ require_pass TestUpgradeFreezerBinding/{forward_unchanged,wait_grant_expired} \
   TestUpgradeFreezerBinding/{publish_DATA_unlocked,final_intent_replaced} \
   TestUpgradeFreezerBinding/{freeze,thaw}_{request_changed,grant_expired,intent_replaced,journal_replaced,DATA_unlocked}
 
+require_pass TestUpgradeForwardObservations TestUpgradeStoppedResourceContinuity
+require_pass TestUpgradeForwardObservations/unmanaged_group
+require_pass TestUpgradeForwardObservations/forwarding_{present,absent,missing,unexpected,wrong_path,busy,frozen,appeared,replaced,thread}
+require_pass TestUpgradeStoppedResourceContinuity/{stage5,stage10}/forwarding_{static,present,unexpected,missing_group,late_replacement}
 require_pass TestUpgradeForwardObservations/authority_before_{inventory,probe,host}
 require_pass TestUpgradeForwardWorkspace/grant_expired_{during_check,in_revalidate}
 
