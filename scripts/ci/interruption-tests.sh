@@ -43,17 +43,27 @@ case "${1:-}" in
       required+=("$deletion/$pair"{,/helper,/late-lookup,/late-authorize,/old-peer,/busy-source,/bad-grant,/independent-hard-stop})
     done
     ;;
+  checkpoint)
+    pattern='^TestStoreCancellation(DuringCopyRemovesOwnedStaging|AtArtifactSync)$'
+    required=(TestStoreCancellationDuringCopyRemovesOwnedStaging{,/data,/data_and_EOF,/data_and_failure}
+              TestStoreCancellationAtArtifactSync{,/root.ext4,/state.bin})
+    ;;
   hostruntime)
     pattern='^Test(TeardownInventoryInstallerLock|LaunchArtifactCancelPartialCopy|GenerationHelperDigest|GenerationHelperReadFailure)$'
     required=(TestTeardownInventoryInstallerLock TestGenerationHelperDigest TestGenerationHelperReadFailure TestLaunchArtifactCancelPartialCopy TestLaunchArtifactCancelPartialCopy/{firecracker,jailer,vmlinux,initrd}/{before_read,before_write})
     ;;
   *) exit 2 ;;
 esac
+if [[ $1 == hostruntime ]]; then
+  pattern+="|^TestCheckpointContextReader(Cancellation|AfterBlockedRead)$"
+  required+=(TestCheckpointContextReaderCancellation
+             TestCheckpointContextReaderAfterBlockedRead{,/data,/data_and_EOF,/EOF,/read_error,/data_and_read_error,/live_data_and_EOF})
+fi
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 go test -count=1 -timeout 3m -v -run "$pattern" "./internal/$1" | tee "$log"
 for name in "${required[@]}"; do
-  grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$log" || {
+  awk -v name="$name" '$1 == "---" && $2 == "PASS:" && $3 == name && $4 ~ /^[(]/ { found=1 } END { exit !found }' "$log" || {
     echo "Missing pass for $name" >&2
     exit 1
   }

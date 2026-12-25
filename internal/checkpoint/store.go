@@ -505,7 +505,16 @@ func (r ctxReader) Read(b []byte) (int, error) {
 	if e := r.ctx.Err(); e != nil {
 		return 0, e
 	}
-	return r.r.Read(b)
+	n, err := r.r.Read(b)
+	// A blocked read can finish after cancellation, even with data and EOF.
+	// io.Copy writes returned bytes before handling the error.
+	if canceled := r.ctx.Err(); canceled != nil {
+		if err != nil && err != io.EOF {
+			return 0, err
+		}
+		return 0, canceled
+	}
+	return n, err
 }
 func (s *Reader) Verify(ctx context.Context, id, pin string) (m Manifest, err error) {
 	err = s.withLocked(ctx, func(fd int) error { var e error; m, e = verifyLocked(ctx, fd, id, pin); return e })
@@ -586,6 +595,9 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 		}
 		readers := []io.Reader{src.Root, src.Data, src.Memory, src.State}
 		for i, item := range artifactList(m) {
+			if e = ctx.Err(); e != nil {
+				return e
+			}
 			if readers[i] == nil {
 				return ErrStore
 			}
@@ -615,6 +627,9 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 			}
 		}
 		boundaryFault("publish-artifacts-synced")
+		if e = ctx.Err(); e != nil {
+			return e
+		}
 		fd, e := unix.Openat(dir, manifestFileName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 		if e != nil {
 			return e

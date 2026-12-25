@@ -339,7 +339,7 @@ CKP-20,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-20,verify on 
 CKP-21,medium,open,S25,,G5,../../security/findings-register.md#ckp-21,cross-generation checks passed - generic stage recovery and power loss open,../../reports/checkpoint-publication-2026-12-14.md#interrupted-local-publication-across-generations
 CKP-22,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-22,verify on impact,
 CKP-23,low,open,S25,L05,G5,../../security/findings-register.md#ckp-23,Bounded helper export checked in three logging formats. Host journal persistence remains open.,../../runbooks/checkpoint-resume-diagnostics.md#export-a-bounded-resume-summary
-CKP-24,low,open,S25,L05,G5,../../security/findings-register.md#ckp-24,Child identity and final cancellation checked - blocked filesystem calls remain open,../../reports/checkpoint-exit-proof-2026-12-14.md
+CKP-24,low,open,S25,L05,G5,../../security/findings-register.md#ckp-24,Child identity checked. Five store cancellation cases passed under race detection. Installed blocked I/O handling remains open.,../../reports/checkpoint-exit-proof-2026-12-14.md
 CKP-25,low,open,S25,L05,G5,../../security/findings-register.md#ckp-25,Marker-only interruptions keep both owners charged. Automatic recovery remains unavailable.,../../reports/ckp25-cold-marker-interruption-2026-12-14.md
 CKP-26,low,open,S28,,G5,../../security/findings-register.md#ckp-26,Ordinary restart ancestry accepted locally - installed mixed history pending,../../reports/s28-restart-ancestry-2026-12-14.md
 CKP-27,low,open,S28,,G5,../../security/findings-register.md#ckp-27,fixed - accepted input alone advances terminal activity,../../reports/terminal-idle-accounting-2026-12-14.md
