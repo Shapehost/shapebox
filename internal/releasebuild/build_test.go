@@ -249,6 +249,96 @@ func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 		t.Fatal("signature format")
 	}
 }
+func TestBuildReviewedCandidate(t *testing.T) {
+	o, run := fixture(t)
+	ctx := t.Context()
+	first, err := build(ctx, o, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _, err := loadKey(o.SigningKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(key)
+	public := key.Public().(ed25519.PublicKey)
+	want := release.Expectation{Version: o.Version, OS: "linux", Arch: "amd64"}
+	m, err := release.Verify(ctx, first.Manifest, first.Signature, first.Archive, public, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.ExpectedSourceCommit, o.ExpectedArchiveSHA256, o.ExpectedKeyID = m.SourceCommit, m.Archive.SHA256, m.KeyID
+	o.OutputDir += "-reviewed"
+	second, err := build(ctx, o, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := release.Verify(ctx, second.Manifest, second.Signature, second.Archive, public, want)
+	if err != nil || got.SourceCommit != m.SourceCommit || got.Archive != m.Archive || got.KeyID != m.KeyID {
+		t.Fatal("reviewed release did not verify", err)
+	}
+	for _, name := range []string{"commit", "archive before key", "publisher"} {
+		t.Run(name, func(t *testing.T) {
+			candidate := o
+			candidate.OutputDir += "-rejected"
+			var reason string
+			switch name {
+			case "commit":
+				candidate.ExpectedSourceCommit = strings.Repeat("b", 40)
+				reason = "release source differs from review"
+			case "archive before key":
+				candidate.ExpectedArchiveSHA256 = strings.Repeat("c", 64)
+				// An existing but invalid key would fail first if opened early.
+				candidate.SigningKeyFile += "-invalid"
+				if err := os.WriteFile(candidate.SigningKeyFile, []byte("invalid"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				reason = "release archive differs from review"
+			case "publisher":
+				_, other, err := ed25519.GenerateKey(rand.Reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				der, err := x509.MarshalPKCS8PrivateKey(other)
+				if err != nil {
+					t.Fatal(err)
+				}
+				candidate.SigningKeyFile += "-other"
+				if err := os.WriteFile(candidate.SigningKeyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0600); err != nil {
+					t.Fatal(err)
+				}
+				reason = "release publisher differs from review"
+			}
+			result, err := build(ctx, candidate, run)
+			if err == nil || err.Error() != reason || result != (Result{}) {
+				t.Fatal("expected refusal without publication", err)
+			}
+			if _, err := os.Lstat(candidate.OutputDir); !os.IsNotExist(err) {
+				t.Fatal("rejected output remains", err)
+			}
+		})
+	}
+}
+
+func TestBuildRequiresCompleteReviewPins(t *testing.T) {
+	o := Options{Version: "v1.2.3", ExpectedSourceCommit: strings.Repeat("a", 40),
+		ExpectedArchiveSHA256: strings.Repeat("b", 64), ExpectedKeyID: strings.Repeat("c", 64)}
+	noRun := func(context.Context, string, []string, []string, string) ([]byte, error) {
+		t.Fatal("invalid review pins reached a subprocess")
+		return nil, nil
+	}
+	for _, field := range []*string{&o.ExpectedSourceCommit, &o.ExpectedArchiveSHA256, &o.ExpectedKeyID} {
+		original := *field
+		for _, bad := range []string{"", original[1:], original + "0", strings.ToUpper(original), strings.Repeat("0", len(original)), "z" + original[1:]} {
+			*field = bad
+			if _, err := build(t.Context(), o, noRun); err == nil || err.Error() != "invalid or incomplete release review pins" {
+				t.Fatalf("invalid review pin %q: %v", bad, err)
+			}
+		}
+		*field = original
+	}
+}
+
 func TestBuildRejectsDirtySourceAndUnsafeInputs(t *testing.T) {
 	for _, kind := range []string{"dirty", "source-output", "source-key", "public-key", "wrong-go", "existing-output", "changed-head"} {
 		t.Run(kind, func(t *testing.T) {

@@ -409,3 +409,34 @@ prose and extra blocks, even a second copy of the same key. The helper
 checks that the decoded bytes match the public key OpenSSL reads. Obtain
 the key independently of the release. A matching encoding alone cannot
 establish who published it.
+
+## Signing a reviewed candidate
+
+On the isolated signing host, obtain the approved version, full source
+commit and archive SHA-256 from the independent build review. Obtain the
+publisher ID from the authenticated public key held under separate
+custody. It is the SHA-256 of the DER SubjectPublicKeyInfo. Use lowercase
+hexadecimal values with 40 digits for the commit and 64 for each digest.
+Keep the reviewed compatibility declaration and toolchain unchanged.
+
+```sh
+release-build --repository "$checkout" --version "$version" \
+  --output "$new_private_output" --signing-key-file "$protected_key_path" \
+  --compat "$reviewed_compat_path" \
+  --expected-source-commit "${reviewed_commit:?missing commit}" \
+  --expected-archive-sha256 "${reviewed_archive:?missing archive digest}" \
+  --expected-key-id "${publisher_id:?missing publisher ID}"
+```
+
+Supply the three expected values together. The producer compares the
+clean checkout and archive before loading the private key. It checks
+the publisher ID before signing. Stop on a mismatch and reconcile the
+reviewed inputs. Never replace them with values from the failed build.
+The version remains an explicit operator input. Independently verify the
+signed manifest, archive and companion against the intended release
+before distribution.
+
+Omitting all three flags retains the original build behavior. The repeated
+CI build exercises the flags using a disposable key and the first build
+in the same job. That rehearsal establishes neither independent approval
+nor production key custody.
