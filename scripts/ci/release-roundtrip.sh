@@ -9,6 +9,13 @@ commit=$(git rev-parse HEAD)
 version=v0.0.0-ci
 base=$work/out/shapebox-$version-linux-amd64
 
+# Verification can fetch transitive go.mod files that vet never needed.
+# Finish that step before disabling lookups and generating the test key.
+if [[ ${SHAPEBOX_REPEAT_RELEASE:-false} == true ]]; then
+    go mod verify
+    git diff --exit-code HEAD -- go.mod go.sum
+fi
+
 # release-build removes GO* variables. Reuse the job's downloaded modules
 # with the network disabled for Go lookups, including nested go list calls.
 export CI_MODULES=$(go env GOMODCACHE)
@@ -29,7 +36,6 @@ build_release() {
 }
 case ${SHAPEBOX_REPEAT_RELEASE:-false} in
     true)
-        go mod verify
         # The builder strips GO* variables. The wrapper must also select
         # the new cache for each nested go build and go list.
         for pass in out repeat; do
