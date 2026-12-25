@@ -10640,3 +10640,10 @@ passed local race tests for the harness, soak library and latency reader,
 native and Linux AMD64 vet, and 104 capacity proposal tests. The
 [runbook](../../runbooks/soak.md#reconciling-browser-attempts-during-replay)
 distinguishes per-worker verification from summary checks.
+
+### Checkpoint reply identity on 25 December
+
+S42 [checkpoint admission](../../reports/s42-machine-replay-2026-12-14.md#checkpoint-admission-on-25-december)
+passed race tests for the client, CLI and HTTP API, 109 dashboard and
+recovery tests, native and Linux AMD64 vet and a PostgreSQL 16 lifecycle
+test under the race detector. Installed L04 comparison remains open.
