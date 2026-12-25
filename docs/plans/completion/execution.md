@@ -10746,3 +10746,25 @@ conflicting file licence and copyright declarations. All 93 source tests,
 This publication check used Git for the packaging digests. It did not
 authenticate a release archive or exercise signing custody. REL-02 and
 REL-11 remain open.
+
+### Installation handoff and bootstrap on 26 December
+
+S10 reproduced a missing [runtime role check](../../operator/audit.md)
+in bootstrap on a current PostgreSQL 16 schema. The CLI now checks the
+login and grants before token preparation. The race run passed mismatched
+role and excess schema privilege refusals, issue and renewal after
+correction, checksum drift, a future migration and partial runtime reads.
+Refused issuance left no token file or row. Refused renewal preserved the
+file and left the row expired.
+
+Development Compose race tests passed cancellation at each volume ownership
+transfer with simulated ownership, cleanup, retry and refusal to initialize
+again. Native and Linux AMD64 integration vet passed. The hosted Linux
+job must verify real ownership transfers. INS-12 remains open for emulation.
+
+S08 [Linux unit job 160320405789](https://github.com/Shapehost/shapebox/actions/runs/51856225046/job/160320405789)
+at `e4b772b4e` passed all eight fresh rollback reader cases and the
+foreign-owner refusal. S32 [separate-cluster job 160318057289](https://github.com/Shapehost/shapebox/actions/runs/51855499855/job/160318057289)
+at `6e58948bd` passed scheduled takeover and fenced startup, including
+missing or conflicting receipts and stale key evidence. These fixtures
+leave installed recovery and independent custody open.

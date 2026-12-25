@@ -2,6 +2,10 @@
 # Run in the package's existing Linux job with its normal temporary directory.
 set -euo pipefail
 case "${1:-}" in
+  devcompose)
+    pattern='^TestInitializationCanceledWithRealOwnership$'
+    required=(TestInitializationCanceledWithRealOwnership{,/database,/config})
+    ;;
   cprecovery)
     pattern='^Test(RetentionNeverDeletesNewestVerified|PruneRefusesReplacementDuringDeletion|PruneIncompleteEntryWithMultipleFiles)$'
     newest=TestRetentionNeverDeletesNewestVerified
