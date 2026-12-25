@@ -17,6 +17,9 @@ require_pass() {
   done
 }
 
+require_pass TestUpgradeInterruptedIntentMargin TestUpgradeReviewClock
+require_pass TestUpgradeIssuerNext/frozen_{stable,grant,certificate,historical}
+require_pass TestUpgradeReviewClock/{before_grant,at_grant,at_certificate_margin,below_certificate_margin,middle_jump_then_stall,middle_jump_before_expiry}
 require_pass TestUpgradeIssuerLockedNext TestUpgradeCatalogLockedReview
 require_pass TestUpgradeIssuerLockedNext/{stable,installed_and_retained,missing_installed_agent,wrong_installed_bytes,wrong_installed_size}
 require_pass TestUpgradeIssuerLockedNext/{installed_agent_replaced,late_staging,short_grant,short_certificate}

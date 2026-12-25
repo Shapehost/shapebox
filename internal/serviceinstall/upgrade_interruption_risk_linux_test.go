@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 )
 
 func writeInterruptedPrefix(t *testing.T, c lockedCatalogFixture, stage string) upgradeInterruptedTail {
@@ -101,5 +102,19 @@ func TestUpgradeInterruptedLockedTerminalMarker(t *testing.T) {
 			writeMarker(raw)
 			checkLockedInterruption(t, c, tail, upgradeRetainUnknown)
 		})
+	}
+}
+
+func TestUpgradeInterruptedIntentMargin(t *testing.T) {
+	c := newLockedCatalogFixture(t, "initial")
+	c.f.e.CertificateExpires = c.f.now.Add(30 * time.Minute)
+	tail := writeInterruptedPrefix(t, c, "admission_closed")
+	checkLockedInterruption(t, c, tail, upgradeInspectAdmission)
+
+	tail.Proof.CertificateExpires = tail.Proof.CertificateExpires.Add(-time.Nanosecond)
+	proof := string(upgradeJSON(t, tail.Proof))
+	got, err := c.w.reviewInterruptedLocked(t.Context(), c.j.data, c.s, c.prior, c.rows, tail.Reviewed, proof)
+	if got != upgradeRetainUnknown || err != ErrRecoveryRequired {
+		t.Fatal("accepted insufficient historical certificate margin", got, err)
 	}
 }

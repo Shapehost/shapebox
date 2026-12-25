@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -34,32 +33,6 @@ func (s upgradeCurrentSource) checkNext(ctx context.Context, data *os.File, next
 		return ErrRecoveryRequired
 	}
 	return timer.check(ctx, plan.Authorization.Payload.ExpiresAt, evidence.CertificateExpires)
-}
-
-// Include elapsed time through the final walk without making another
-// callback after comparing the journal. Start before sampling so the
-// duration conservatively includes any delay inside the clock.
-type upgradeReviewClock struct {
-	clock         func() time.Time
-	sampled, wall time.Time
-}
-
-func (c *upgradeReviewClock) sample() time.Time {
-	c.sampled = time.Now()
-	now := c.clock().Round(0)
-	if now.Before(c.wall) {
-		return time.Time{}
-	}
-	c.wall = now
-	return now
-}
-
-func (c *upgradeReviewClock) check(ctx context.Context, grant, certificate time.Time) error {
-	finish := c.wall.Add(time.Since(c.sampled))
-	if c.sampled.IsZero() || !finish.Before(grant) || certificate.Before(finish.Add(30*time.Minute)) || upgradeReviewExpired(ctx) {
-		return ErrRecoveryRequired
-	}
-	return nil
 }
 
 func (s upgradeCurrentSource) readJournal(ctx context.Context, data *os.File) (upgradeConsumption, error) {

@@ -5,11 +5,12 @@ import (
 	"crypto/ed25519"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestUpgradeIssuerNext(t *testing.T) {
-	for _, name := range []string{"issued", "later unused", "missing", "different envelope", "different ID", "unreviewed", "oversized", "expired", "early rollback", "rollback", "certificate", "cancel", "changed head", "wrong archive", "prior mismatch", "noncanonical"} {
+	for _, name := range []string{"issued", "later unused", "frozen stable", "frozen grant", "frozen certificate", "frozen historical", "missing", "different envelope", "different ID", "unreviewed", "oversized", "expired", "early rollback", "rollback", "certificate", "cancel", "changed head", "wrong archive", "prior mismatch", "noncanonical"} {
 		t.Run(name, func(t *testing.T) {
 			f, catalog := archivedUpgradeFixture(t)
 			node, install := f.a.NodeID, f.b.FromReceiptSHA256
@@ -32,8 +33,21 @@ func TestUpgradeIssuerNext(t *testing.T) {
 				r.publishers = append(r.publishers, [32]byte(a.Key))
 			}
 			f.now = f.now.Add(time.Second)
-			if name == "certificate" {
+			switch name {
+			case "certificate":
 				f.e.CertificateExpires = f.now.Add(30 * time.Minute)
+			case "frozen historical":
+				f.a.ExpiresAt = f.now.Add(time.Second)
+				f.e.CertificateExpires = f.now.Add(30 * time.Minute)
+			case "frozen stable", "frozen grant", "frozen certificate":
+				f.a.ExpiresAt = f.now.Add(2 * time.Second)
+				f.e.CertificateExpires = f.now.Add(30*time.Minute + 2*time.Second)
+				if name == "frozen grant" {
+					f.a.ExpiresAt = f.now.Add(time.Second)
+				}
+				if name == "frozen certificate" {
+					f.e.CertificateExpires = f.now.Add(30*time.Minute + time.Second - time.Nanosecond)
+				}
 			}
 			next := nextUpgradeFixture(t, f)
 			reviewed := hash([]byte(next.Plan))
@@ -99,6 +113,47 @@ func TestUpgradeIssuerNext(t *testing.T) {
 			r.sign = func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }
 			w := upgradeIssuerWitness{Key: pub, Fetch: r.reply}
 			scan := func(upgradeSnapshot, verifyUpgradeRecords) (upgradeConsumption, error) { return used, nil }
+			if strings.HasPrefix(name, "frozen ") {
+				synctest.Test(t, func(t *testing.T) {
+					// Delay only delivery of the second valid signature. The
+					// proposal clock stays fixed and the review timeout stays live.
+					responses := 0
+					w.Fetch = func(step context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
+						head, sig, err := r.reply(step, node, install, nonce)
+						if err != nil || len(sig) != ed25519.SignatureSize {
+							t.Fatal("missing signed witness reply", err)
+						}
+						responses++
+						if responses == 2 {
+							time.Sleep(time.Second)
+							if upgradeReviewExpired(step) {
+								t.Fatal("review timeout masked authority expiry")
+							}
+						}
+						return head, sig, nil
+					}
+					if name == "frozen historical" {
+						proof := upgradeHistoricalProof{f.e, f.now}
+						err := w.verifyIntent(t.Context(), source, scan, root, rows, next.Plan, reviewed, proof)
+						if err != nil || responses != 2 || calls != 4 || len(used) != 0 {
+							t.Fatal("historical review changed with delivery delay", err, responses, calls, used)
+						}
+						return
+					}
+					got, err := w.verifyNext(t.Context(), source, scan, root, rows, next, reviewed)
+					if responses != 2 || calls != 4 || len(used) != 0 {
+						t.Fatal("incomplete witness review", responses, calls, used)
+					}
+					if name == "frozen stable" {
+						if err != nil || got != (upgradeIssuerHead{current.Count, current.Head}) {
+							t.Fatal("valid delayed proposal refused", got, err)
+						}
+					} else if err != ErrRecoveryRequired || got != (upgradeIssuerHead{}) {
+						t.Fatal("expired proposal returned a head", got, err)
+					}
+				})
+				return
+			}
 			got, err := w.verifyNext(ctx, source, scan, root, rows, next, reviewed)
 			if len(used) != 0 {
 				t.Fatal("proposal consumed")

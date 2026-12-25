@@ -2074,6 +2074,13 @@ issuer before and after the journal review. The verified chain must include
 both every consumed grant and the unused proposal's exact authorization
 digest and ID. Later unused issuances are allowed. A mismatch, a repeated
 ID, a wall-clock rollback or a missed deadline yields no checkpoint.
+The [review clock](../../internal/serviceinstall/upgrade_review_clock.go)
+retains elapsed time across samples, including time spent waiting for
+the clock itself. A clock that stalls after a forward jump cannot extend
+a grant. At completion the grant must still be valid and the certificate
+must have at least 30 minutes remaining. Host observations use the
+original supplied timestamps. [Interrupted reviews](upgrade-interruption-review.md)
+evaluate the recorded intent time and cannot return a current checkpoint.
 The issuer chain records issuance only. It cannot establish delivery or
 rule out a subsequent invalidation.
 

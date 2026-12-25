@@ -8181,3 +8181,18 @@ detection and shuffling, including 101 subtests. Linux AMD64 test
 compilation and vet passed. The runner rejected each of 16 individual
 omissions in synthetic results. Root-only execution remains pending.
 The review writes no upgrade intent and grants no apply authority.
+
+## Elapsed upgrade review time on 25 December
+
+With the issuer behavior from `af35efff3`, a one-second delay after the
+second signature returned a checkpoint at grant expiry and below the
+certificate margin when the proposal clock stayed fixed. Three clock
+boundary cases also accepted expired authority. The
+[issuer tests](../../../internal/serviceinstall/upgrade_issuer_next_test.go)
+now require both late replies to return no checkpoint. The same delay
+passes with adequate time remaining. Historical diagnosis still accepts
+a certificate with exactly 30 minutes remaining at the original intent.
+
+Nine portable tests with 183 subtests passed under race detection and
+shuffling. Linux AMD64 compilation and vet passed. The root-only
+interruption fixture still needs Linux execution. No grant was consumed.

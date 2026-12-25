@@ -284,6 +284,11 @@ with verified ownership and block the subsequent workspace scan.
 Five additional cases require fresh authority before inventory, the helper
 probe, the host observation and repeated workspace scans. A parent test
 can pass with skipped subtests.
+The runner checks six [deadline boundaries](../internal/serviceinstall/upgrade_review_clock_test.go),
+four delayed issuer replies and the historical certificate margin under
+the installation lock. A fixed proposal clock cannot extend a fresh
+grant or reduce the required certificate margin.
+
 The runner requires both locked proposal suites and 14 selected subtests.
 The [issuer review](../internal/serviceinstall/upgrade_issuer_next_linux_test.go)
 checks the installed agent before any witness request and rejects an
