@@ -8715,3 +8715,21 @@ skips. Nine fresh issuers checked one export. After signing, changes to
 either command, either administrator or a reservation withheld the reply.
 A changed custody digest also blocked the response. All five stop cases
 passed. This used synthetic custody and disposable records.
+
+## Customer preview withdrawal on two listeners on 25 December
+
+[Two dashboard handlers](../../../internal/httpapi/preview_replicas_integration_test.go)
+loaded the same pinned record through separate PostgreSQL pools. The
+fixture checked distinct backend IDs in the same schema and confirmed
+both publications were active before withdrawal. Withdrawing either
+the SQL reservation or the simulated operator approval stopped both
+listeners before certificate expiry. Both idle TLS connections closed,
+new dials were refused and both dashboards stayed available without
+the preview destination in their content security policies.
+
+Both cases passed three times with race detection and shuffle enabled.
+Integration vet passed for HTTP, machines and the control plane. Both
+disposable PostgreSQL servers stopped with no temporary database or
+test roles left. The handlers shared one process on loopback. L17 still
+needs deployed replicas, including active guest traffic, outage and
+restart checks.

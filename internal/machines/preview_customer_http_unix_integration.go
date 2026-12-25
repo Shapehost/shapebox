@@ -70,7 +70,15 @@ func customerHTTPRecordLoader(t *testing.T, s *Store, ctx context.Context, scope
 // inputs so a separate control-plane process can repeat the real load.
 func CustomerCommandFixture(t *testing.T, s *Store, p auth.Principal, ctx context.Context, project, dashboard, shared, origin string) CustomerFixtureInputs {
 	t.Helper()
-	var inputs CustomerFixtureInputs
-	customerHTTPFixture(t, s, p, ctx, project, dashboard, shared, origin, false, &inputs)
+	inputs, _ := CustomerReplicaFixture(t, s, p, ctx, project, dashboard, shared, origin, false)
 	return inputs
+}
+
+// CustomerReplicaFixture exposes one signed approval endpoint and a common
+// record for independent loads before withdrawing either source of approval.
+func CustomerReplicaFixture(t *testing.T, s *Store, p auth.Principal, ctx context.Context, project, dashboard, shared, origin string, operatorOnly bool) (CustomerFixtureInputs, func()) {
+	t.Helper()
+	var inputs CustomerFixtureInputs
+	_, withdraw := customerHTTPFixture(t, s, p, ctx, project, dashboard, shared, origin, operatorOnly, &inputs)
+	return inputs, withdraw
 }
