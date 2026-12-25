@@ -11,7 +11,7 @@ func TestObserveUpgradeControlsRefusals(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			r := envelopeFixture()
-			pid := 42
+			pid := 2000000042
 			want := ErrInvalid
 			switch name {
 			case "nil_context":
@@ -26,7 +26,7 @@ func TestObserveUpgradeControlsRefusals(t *testing.T) {
 			case "qualification":
 				r.QualificationReserve.MemoryMiB = 0
 			case "pid":
-				pid = 1
+				pid = 0
 			case "digest":
 				r.NodeExecutableSHA256 = "bad"
 			}
