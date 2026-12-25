@@ -2,6 +2,7 @@ package serviceinstall
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strconv"
 	"time"
@@ -137,9 +138,26 @@ func withForwardWorkspace(ctx context.Context, installed Plan, path string, w up
 			if upgradeReviewExpired(step) || w.check != nil && w.check(step) != nil {
 				return ErrRecoveryRequired
 			}
+			if w.check == nil {
+				return err
+			}
 			// A service observation may block while nested files change
 			// without changing the pinned workspace directory itself.
-			if err == nil && w.check != nil && (!w.forwardAllowed(step) || drain(step) != nil) {
+			var want error
+			switch {
+			case errors.Is(err, ErrUpgradeCheckpointDependency):
+				want = ErrUpgradeCheckpointDependency
+			case errors.Is(err, ErrUpgradeRuntimeNotDrained):
+				want = ErrUpgradeRuntimeNotDrained
+			case err != nil:
+				return ErrRecoveryRequired
+			}
+			// Retry guidance is valid only if the same refusal still applies.
+			if !w.forwardAllowed(step) {
+				return ErrRecoveryRequired
+			}
+			err = drain(step)
+			if !errors.Is(err, want) {
 				return ErrRecoveryRequired
 			}
 			return err

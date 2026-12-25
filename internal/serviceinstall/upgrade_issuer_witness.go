@@ -88,7 +88,7 @@ func (w upgradeIssuerWitness) review(ctx context.Context, s upgradeCurrentSource
 	var zero upgradeIssuerHead
 	if upgradeReviewExpired(ctx) || w.Fetch == nil || scan == nil || s.Fetch == nil ||
 		(!intent.IsZero() && (next == nil || next.Clock != nil)) ||
-		!upgradeID.MatchString(s.NodeID) || len(w.Key) != ed25519.PublicKeySize || len(s.Witness) != ed25519.PublicKeySize ||
+		!upgradeID.MatchString(s.NodeID) || len(w.Key) != ed25519.PublicKeySize || !s.boundedPins() ||
 		bytes.Equal(w.Key, s.Witness) || rows == nil || len(rows) > 1024 ||
 		len(s.Initial.Completion) > maxJSON || len(s.Initial.RuntimeTrust) > maxJSON {
 		return zero, ErrRecoveryRequired

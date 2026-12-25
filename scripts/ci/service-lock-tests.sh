@@ -17,6 +17,14 @@ require_pass() {
   done
 }
 
+require_pass TestUpgradeCurrentResponder TestUpgradePlanCurrentSourceHistoryOrder
+require_pass TestUpgradeCurrentResponder/{issuer_witness,issuer_execution,issuer_length,unused_witness,unused_issuer,unused_execution,oversized_key,excess_entries}
+require_pass TestUpgradeCurrentResponder/{node,nonce,pin,missing,oversized,signature,snapshot,installation,unverified,proof,signer,canceled,drift,second_scan}
+require_pass TestRetainedDecisionMatches TestRetainedDecisionsByInstallation
+require_pass TestRetainedDecisionMatches/{accepted_loss,duplicate,whitespace,never_enrolled,different_digest}
+require_pass TestRetainedDecisionsByInstallation/{missing,exchanged,reused,extra}
+require_pass TestRetainedJournalWitness/{stable,different_decision,longer_history,first_journal_replacement,first_owner_replacement,journal_replacement,owner_replacement}
+require_pass TestRetainedWitnessOriginalVerify/original_{next_decision,decision_reference,decision_whitespace,missing_decision}
 require_pass TestRetainedWitnessOriginalVerify
 require_pass TestRetainedWitnessOriginalVerify/replacement_at_first_signature
 require_pass TestRetainedWitnessOriginalVerify/original_{node,intent,completion,DATA,plan,file,other_plan_bytes}
@@ -113,6 +121,7 @@ require_pass TestUpgradeForwardObservations/unmanaged_group
 require_pass TestUpgradeForwardObservations/forwarding_{present,absent,missing,unexpected,wrong_path,busy,frozen,appeared,replaced,thread}
 require_pass TestUpgradeStoppedResourceContinuity/{stage5,stage10}/forwarding_{static,present,unexpected,missing_group,late_replacement}
 require_pass TestUpgradeForwardObservations/authority_before_{inventory,probe,host}
+require_pass TestUpgradeForwardWorkspace/{runtime_cleared_during_check,runtime_became_checkpoint,stable_runtime,stable_checkpoint}
 require_pass TestUpgradeForwardWorkspace/grant_expired_{during_check,in_revalidate}
 
 # Keep the evidence visible in the hosted log tail.

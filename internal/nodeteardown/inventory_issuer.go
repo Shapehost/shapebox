@@ -112,13 +112,8 @@ func verifyHistoryPreview(signed inventoryExport, source inventoryAuthoritySourc
 		c.IssuedAt <= 0 || c.IssuedAt > now.Unix() || now.Unix() >= c.ExpiresAt || c.ExpiresAt-c.IssuedAt > 300 {
 		return inventoryPreview{}, errInventoryPreview
 	}
-	d, err := DecodeDecision(local.Decision)
-	if err != nil {
-		return inventoryPreview{}, errInventoryPreview
-	}
-	decisionBytes, err := json.Marshal(d)
-	if err != nil || !bytes.Equal(decisionBytes, local.Decision) || d.WorkloadTeardown != WorkloadTeardownCompleted || d.Enrollment != EnrollmentEnrolled ||
-		d.NodeID != local.NodeID || d.NodeID != c.NodeID || d.Hostname != local.Hostname ||
+	d, ok := completedInventoryDecision(local.Decision)
+	if !ok || d.NodeID != local.NodeID || d.NodeID != c.NodeID || d.Hostname != local.Hostname ||
 		d.InstallPlanDigest != local.InstallPlanSHA256 || d.InstallPlanDigest != c.InstallPlanSHA256 ||
 		d.MachineIDHash != local.MachineIDHash || d.MachineIDHash != c.Generation.MachineIDHash ||
 		!c.Generation.ValidQualificationGeneration() || c.Generation.SHA256() != local.AcceptedGenerationSHA256 {
@@ -240,4 +235,15 @@ func verifyHistoryPreview(signed inventoryExport, source inventoryAuthoritySourc
 		}
 	}
 	return preview, nil
+}
+
+// Inventory attribution needs an enrolled node and completed work. A lab
+// loss decision can be valid for other purposes but cannot prove completion.
+func completedInventoryDecision(raw []byte) (Decision, bool) {
+	d, err := DecodeDecision(raw)
+	if err != nil || d.WorkloadTeardown != WorkloadTeardownCompleted || d.Enrollment != EnrollmentEnrolled {
+		return Decision{}, false
+	}
+	canonical, err := json.Marshal(d)
+	return d, err == nil && bytes.Equal(canonical, raw)
 }

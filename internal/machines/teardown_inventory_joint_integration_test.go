@@ -384,9 +384,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		if starts[0].Warm {
 			demote = pins.Scope.Actor
 		}
-		setAdmin := func(active bool) {
+		setRole := func(actor string, active bool) {
 			t.Helper()
-			result, err := db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=$2 WHERE id=$1 AND platform_admin<>$2", demote, active)
+			result, err := db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=$2 WHERE id=$1 AND platform_admin<>$2", actor, active)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -394,6 +394,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("expected one administrator transition", err)
 			}
 		}
+		setAdmin := func(active bool) { setRole(demote, active) }
 		nextChallenge := func() jointtest.Challenge {
 			t.Helper()
 			var c jointtest.Challenge
@@ -569,6 +570,25 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				operator.check(t, 12, 24, 12)
 				t.Log("fresh service identity plan verified after prior selector refusal")
 				t.Log("two service issuers and twelve fresh custody processes completed")
+
+				// The separate DATA lock requires another three walks. Only
+				// this final exchange uses the pre-apply signing domain.
+				answerServiceWalks()
+				final := nextChallenge()
+				if final.Plan == nil || *final.Plan != selected.Plan || final.Qualified == nil || *final.Qualified != *selected.Qualified {
+					t.Fatal("pre-apply challenge differs from retained plan or client")
+				}
+				before = len(nonces)
+				selected.Challenge = final.Nonce
+				proof := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", restartPreApply)
+				reviewMessage, err := selected.Expected.QualifiedPlanMessage(selected.Plan, *selected.Qualified, final.Nonce)
+				if err != nil || len(proof) != ed25519.SignatureSize || len(nonces) != before+10 ||
+					ed25519.Verify(refreshKey, reviewMessage, proof) {
+					t.Fatal("wrong witnessed pre-apply response", err)
+				}
+				operator.check(t, 18, 36, 18)
+				send(jointtest.PairedRefreshResponse{Observation: selected.Expected, Signature: proof})
+				t.Log("fresh pre-apply issuer completed six custody processes and ten witness comparisons")
 			}
 			challenge := nextChallenge()
 			if i == total-1 {
@@ -654,7 +674,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		if cold {
 			challengeResponder(t, qualifiedInput, authority, refreshSigner, "demoted")
 			challengeResponder(t, serviceInput, authority, refreshSigner, "demoted")
-			serviceInput.custodian.reopened.check(t, 13, 25, 12)
+			serviceInput.custodian.reopened.check(t, 19, 37, 18)
 			t.Log("both qualified plans refused after administrator demotion")
 		}
 		// Reuse every previously accepted plan field with a fresh challenge.
@@ -688,7 +708,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			// must not masquerade as an administrator refusal.
 			before := len(nonces)
 			challengeResponder(t, serviceInput, authority, refreshSigner, "answer")
-			serviceInput.custodian.reopened.check(t, 19, 37, 18)
+			serviceInput.custodian.reopened.check(t, 25, 49, 24)
 			if len(nonces) != before+10 {
 				t.Fatal("missing restored service witness comparisons")
 			}
@@ -707,6 +727,18 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				}()
 				challengeResponder(t, qualifiedInput, authority, refreshSigner, "missing original custody")
 			}()
+			// Only the supervisor can request the final comparison. Use
+			// the same qualified files for the wrong-signature probe.
+			probePurpose := func(candidate restartInput, scenario, purpose string) {
+				t.Helper()
+				rand.Read(candidate.Challenge[:])
+				exchangeForPurpose(t, ctx, candidate, authority, refreshSigner, scenario, purpose)
+			}
+			probePurpose(input, "invalid purpose", restartPreApply)
+			probePurpose(qualifiedInput, "invalid purpose", "")
+			probePurpose(qualifiedInput, "invalid purpose", "unknown")
+			probePurpose(qualifiedInput, "review signature", restartPreApply)
+			t.Log("issuer refused unqualified or unknown purpose and a same-nonce review signature")
 			changed := qualifiedInput
 			changed.Qualified = nil
 			challengeResponder(t, changed, authority, refreshSigner, "missing qualification")
@@ -983,6 +1015,64 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			check(noSign, true, false)
 			check(sign, false, true)
+			// Even a valid plan signature over this precise nonce must
+			// fail the issuer's pre-apply check. A previous pre-apply
+			// signature must fail the next challenge for the same record.
+			var priorSignature []byte
+			for _, scenario := range []string{"current", "plan", "replay", "actor", "second admin", "restored"} {
+				var nonce [32]byte
+				rand.Read(nonce[:])
+				if seen[nonce] || nonce == [32]byte{} {
+					t.Fatal("reused pre-apply challenge")
+				}
+				seen[nonce] = true
+				expected, err := refresh.expected.QualifiedPreApplyMessage(reviewed, client, nonce)
+				if err != nil {
+					t.Fatal(err)
+				}
+				calls := 0
+				var revoked string
+				signer := func(step context.Context, msg []byte) ([]byte, error) {
+					calls++
+					if !bytes.Equal(msg, expected) {
+						t.Fatal("wrong pre-apply message")
+					}
+					switch scenario {
+					case "plan":
+						other, err := refresh.expected.QualifiedPlanMessage(reviewed, client, nonce)
+						if err != nil {
+							t.Fatal(err)
+						}
+						return sign(step, other)
+					case "replay":
+						return priorSignature, nil
+					case "actor", "second admin":
+						revoked = pins.SecondAdmin
+						if scenario == "actor" {
+							revoked = pins.Scope.Actor
+						}
+						setRole(revoked, false)
+					}
+					return sign(step, msg)
+				}
+				got, sig, err := refresh.answerQualifiedPreApply(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer,
+					nonce, reviewed, qualifiedCustody, qualifiedPlanReview{pin: enrolled.pin, client: client})
+				if calls != 1 || ctx.Err() != nil {
+					t.Fatal("missed pre-apply signer", scenario, calls, err)
+				}
+				if revoked != "" {
+					setRole(revoked, true)
+				}
+				if scenario == "current" || scenario == "restored" {
+					if err != nil || got != refresh.expected || !ed25519.Verify(refreshKey, expected, sig) {
+						t.Fatal("missing pre-apply control", scenario, err)
+					}
+					priorSignature = bytes.Clone(sig)
+				} else if err != ErrConflict || sig != nil || got != (teardownproof.PairedRevalidation{}) {
+					t.Fatal("unexpected pre-apply response", scenario, err)
+				}
+			}
+			t.Log("pre-apply issuer refused plan signatures, replay and loss of either administrator during signing")
 			var advanced int64
 			check(func(step context.Context, msg []byte) ([]byte, error) {
 				n, err := enrolled.nodes.Heartbeat(step, cert, client.Sequence+1, savedQualification.heartbeat.Capabilities)

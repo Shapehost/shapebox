@@ -166,7 +166,17 @@ func (w *pairedHistoryWalk) inspect(p *planner, host Host, local inventoryObserv
 		p.ip.SmokeProfile == nil || p.ip.Config.Runtime == nil {
 		return empty, false
 	}
-	raw := p.profileBytes(serviceinstall.TeardownConfigRoot+"/smoke-profile.json", *p.ip.SmokeProfile)
+	// This review requires a complete installation. A matching source file
+	// cannot stand in for the installed profile during a late drain probe.
+	installed, err := pinInventoryInput(p.ctx, p.fs, serviceinstall.TeardownConfigRoot+"/smoke-profile.json", maxConfigFile)
+	if err != nil {
+		return empty, false
+	}
+	defer installed.close()
+	raw, err := installed.contents(p.ctx)
+	if err != nil || sum(raw) != p.ip.SmokeProfile.SHA256 {
+		return empty, false
+	}
 	profile, err := inventorycodec.DecodeTeardownProfile(raw, maxConfigFile)
 	if err != nil {
 		return empty, false
@@ -183,7 +193,7 @@ func (w *pairedHistoryWalk) inspect(p *planner, host Host, local inventoryObserv
 			return empty, false
 		}
 	}
-	if !p.pairedServicesStopped() || p.env.Drain(p.ctx, profile) != nil {
+	if !p.pairedServicesStopped() || p.env.Drain(p.ctx, profile) != nil || !installed.matches(p.ctx) {
 		return empty, false
 	}
 	root := w.pin.descriptor
@@ -291,7 +301,9 @@ func (w *pairedHistoryWalk) inspect(p *planner, host Host, local inventoryObserv
 		return empty, false
 	}
 	defer after.close()
-	return actual, after.mount == w.pin.mount && after.descriptor.SHA256() == root.SHA256()
+	currentProfile, err := installed.contents(p.ctx)
+	return actual, err == nil && sum(currentProfile) == p.ip.SmokeProfile.SHA256 &&
+		after.mount == w.pin.mount && after.descriptor.SHA256() == root.SHA256()
 }
 
 func (p *planner) reviewPairedInventoryLocked(signed inventoryExport, review inventoryReview, local inventoryObservation, host Host, revalidate func() bool) (pairedInventoryReview, error) {
