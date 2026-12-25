@@ -17,6 +17,11 @@ require_pass() {
   done
 }
 
+require_pass TestRetainedDecisionMatches TestRetainedDecisionsByInstallation
+require_pass TestRetainedDecisionMatches/{accepted_loss,duplicate,whitespace,never_enrolled,different_digest}
+require_pass TestRetainedDecisionsByInstallation/{missing,exchanged,reused,extra}
+require_pass TestRetainedJournalWitness/{stable,different_decision,longer_history}
+require_pass TestRetainedWitnessOriginalVerify/original_{next_decision,decision_reference,decision_whitespace,missing_decision}
 require_pass TestRetainedWitnessOriginalVerify
 require_pass TestRetainedWitnessOriginalVerify/replacement_at_first_signature
 require_pass TestRetainedWitnessOriginalVerify/original_{node,intent,completion,DATA,plan,file,other_plan_bytes}

@@ -462,6 +462,17 @@ older records. If any record is unassigned or ambiguous, preserve it and
 block teardown. Separate reviews cannot be combined into an authorization
 to clear mixed history. This decision permits no archive changes.
 
+The [retained history comparison](../../internal/nodeteardown/retained_review_linux.go)
+requires the original workload decision for each receipt in witness order.
+Under the DATA lock it checks the exact compact decision bytes, host,
+machine identity, enrollment, node and installation digest before asking
+the witness. Missing or exchanged decisions block comparison. A signed
+head with more entries requires a new complete set of evidence. A lab
+decision accepting loss cannot establish workload completion. The
+[single-installation reader](../../internal/nodeteardown/retained_readback_linux.go)
+also checks the saved installation plan and refuses additional journals.
+Neither comparison supplies the separate two-admin approvals.
+
 The [export verifier](../../internal/machines/teardown_inventory_approval.go)
 requires deletion and reservation release for every machine. It checks
 project, machine and operation identifiers and both stop and delete

@@ -16,12 +16,23 @@ import (
 // current host, original verification records and retained witness key.
 // The DATA lock spans both nonce exchanges and all local observations.
 // A match authorizes no installation, journal change or checkpoint update.
-func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation) bool {
-	if w.fetch == nil || !retainedWitnessPins(prior) {
+func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, decisions [][]byte) bool {
+	if w.fetch == nil || !inventoryKeyPresent(w.key) || !retainedWitnessPins(prior) || len(decisions) != len(prior) {
 		return false
 	}
 	prior = slices.Clone(prior)
+	w.key = bytes.Clone(w.key)
+	decisions = slices.Clone(decisions)
+	for i, raw := range decisions {
+		if len(raw) > MaxDecisionBytes {
+			return false
+		}
+		decisions[i] = bytes.Clone(raw)
+	}
 	return withRetainedLock(ctx, env, root, host, o, func(ctx context.Context, fs *fsys, data int, held func() bool, o retainedObservation) bool {
+		if !retainedDecisionsMatch(host, prior, o.Journals, decisions) || !held() {
+			return false
+		}
 		fetch := w.fetch
 		w.fetch = func(c context.Context, h Host, n [32]byte) ([]byte, []byte, error) {
 			if !held() {
@@ -37,6 +48,9 @@ func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root
 		var journals []retainedJournalStamp
 		var archives map[string]retainedArchiveStamp
 		if !w.verify(ctx, host, prior, func(c context.Context, h Host, pins []retainedPin) bool {
+			if !slices.Equal(pins, prior) {
+				return false
+			}
 			current = slices.Clone(pins)
 			journals = inspectRetainedJournals(c, data, h, current, o)
 			if journals == nil {

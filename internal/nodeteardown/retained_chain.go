@@ -26,6 +26,35 @@ type retainedObservation struct {
 	Targets map[string]Identity
 }
 
+func retainedDecisionMatches(cp CP, host Host, installDigest string, raw []byte) bool {
+	d, ok := completedInventoryDecision(raw)
+	if !ok {
+		return false
+	}
+	bound, err := bindDecision(cp, host, installDigest, &d, FileSHA256(raw))
+	return err == nil && bound == cp
+}
+
+// Require one independently saved decision per pinned receipt, in witness
+// order. This attributes history only. It never combines approvals.
+func retainedDecisionsMatch(host Host, pins []retainedPin, journals []retainedJournal, decisions [][]byte) bool {
+	if !retainedWitnessPins(pins) || len(journals) != len(pins) || len(decisions) != len(pins) {
+		return false
+	}
+	for i, pin := range pins {
+		j := journals[i]
+		if j.Name != pin.PlanSHA256 || len(j.Receipt) > MaxReceiptBytes || FileSHA256(j.Receipt) != pin.ReceiptSHA256 {
+			return false
+		}
+		r, err := DecodeReceipt(j.Receipt)
+		if err != nil || r.Host != host || r.PlanSHA256 != pin.PlanSHA256 ||
+			!retainedDecisionMatches(r.CP, host, r.Install.PlanDigest, decisions[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 // retainedChainMatches compares a deliberately narrow same-boot projection
 // of completed, enrolled, four-root lab archives. Different archives can reuse an
 // original source name, but cannot repeat an archived inode or install plan.

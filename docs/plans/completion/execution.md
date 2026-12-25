@@ -9016,6 +9016,15 @@ during signing. The [binding rules](../../design/teardown-inventory-issuer.md#bi
 still require installed evidence. At that revision the separate process
 responder supported only review. Inventory-backed apply stays disabled.
 
+## Separate pre-apply responder on 25 December
+
+At `9ae54185e` the [joint Linux job](https://github.com/Shapehost/shapebox/actions/runs/51748589026/job/159975970074)
+recorded 630 passes without skips. The supervisor selected the purpose
+independently of the request. The final exchange under the caller's DATA
+lock used six new custody processes and ten witness comparisons.
+The responder refused an unqualified client, missing or unknown purpose
+and a review signature over the same nonce. Installed checks remain open.
+
 ## Hosted heartbeat recovery on 25 December
 
 At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)
