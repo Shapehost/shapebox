@@ -19,6 +19,20 @@ import (
 // current snapshot and ordered observations, never sign a caller's proposal.
 const upgradeCurrentDomain = "linux_node_service_upgrade_current/v2\x00"
 
+const upgradeFirstReportDomain = "linux_node_service_upgrade_first_report/v1\x00"
+
+// Planning retains its original transcript. First delivery also binds the
+// exact capability bytes, even if a different encoding parses identically.
+func upgradeCurrentMessage(nonce [32]byte, reportDigest, head string) []byte {
+	domain := upgradeCurrentDomain
+	if reportDigest != "" {
+		domain = upgradeFirstReportDomain
+	}
+	msg := append([]byte(domain), nonce[:]...)
+	msg = append(msg, reportDigest...)
+	return append(msg, head...)
+}
+
 // These paths and release signing keys come from a trusted archive catalog
 // outside the scanned journal and the witness response. Index by the digest
 // of the exact signed manifest, including its terminating newline.
@@ -43,6 +57,8 @@ type upgradeCurrentSource struct {
 	Witness  ed25519.PublicKey
 	// Fetch must honor the review context on both witness reads.
 	Fetch func(ctx context.Context, node string, challenge [32]byte) (upgradeCurrentReply, error)
+	// Set only on the first-delivery reader's private copy.
+	firstReportSHA256 string
 }
 
 type upgradeCurrentReply struct {
@@ -101,8 +117,8 @@ func (s upgradeCurrentSource) current(ctx context.Context) (upgradeCurrentReply,
 	// reuse its slice after returning.
 	r.Proofs = slices.Clone(r.Proofs)
 	digest := r.digest()
-	msg := append([]byte(upgradeCurrentDomain), challenge[:]...)
-	if !ed25519.Verify(s.Witness, append(msg, digest...), r.Signature) || upgradeReviewExpired(ctx) {
+	msg := upgradeCurrentMessage(challenge, s.firstReportSHA256, digest)
+	if !ed25519.Verify(s.Witness, msg, r.Signature) || upgradeReviewExpired(ctx) {
 		return zero, "", ErrRecoveryRequired
 	}
 	return r, digest, nil

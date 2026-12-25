@@ -322,18 +322,65 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 
 	// Never acquire and release a lock internally for a pre-apply check.
 	// Keep the caller's lock through this final read-only comparison.
+	planned, err := Encode(expectedCandidate)
+	must(err)
+	request := ApplyInput{Input: r.in, PlanBytes: planned, PlanSHA256: FileSHA256(planned), Confirm: host.Hostname}
 	before := r.lockCount()
-	if checkRetainedPairedBeforeApply(ctx, r.env, r.in, record, r.signed, review, fetch) != errInventoryPreview ||
+	if checkRetainedPairedBeforeApply(ctx, r.env, request, record, r.signed, review, fetch) != errInventoryPreview ||
 		r.lockCount() != before || reads != 6 || walks != 6 || answers != 1 {
 		t.Fatal("pre-apply comparison accepted without a caller-held lock")
 	}
+	// A descriptor alone is not an exclusive lock. Neither rejection
+	// may observe the filesystem or borrow a lock from another owner.
+	probe, err := os.Open(r.request.Root.AllowedParent.Path)
+	must(err)
+	defer probe.Close()
+	unheld := r.env
+	unheld.Lock, unheld.heldData = nil, probe
+	unheld.FilesystemUUID = func(int) (string, error) {
+		t.Fatal("observed filesystem without exclusive DATA")
+		return "", errInventoryPreview
+	}
+	for _, shared := range []bool{false, true} {
+		if shared {
+			must(unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+		}
+		if checkRetainedPairedBeforeApply(ctx, unheld, request, record, r.signed, review, fetch) != errInventoryPreview ||
+			r.lockCount() != before || reads != 6 || walks != 6 || answers != 1 {
+			t.Fatal("accepted unheld or shared DATA", shared)
+		}
+	}
+	must(unix.Flock(int(probe.Fd()), unix.LOCK_UN))
 	lock, err = r.env.Lock(host.DataDir)
 	must(err)
 	final := r.env
 	final.Lock = nil
 	final.heldData = lock.(*os.File)
 	r.locked()
-	must(checkRetainedPairedBeforeApply(ctx, final, r.in, record, r.signed, review, fetch))
+	other, err := Encode(prior)
+	must(err)
+	for _, field := range []string{"rehashed prior plan", "plan hash", "confirmation", "check", "resume"} {
+		bad := request
+		switch field {
+		case "rehashed prior plan":
+			bad.PlanBytes, bad.PlanSHA256 = other, FileSHA256(other)
+		case "plan hash":
+			bad.PlanSHA256 = FileSHA256(other)
+		case "confirmation":
+			bad.Confirm += "-other"
+		case "check":
+			bad.Check = true
+		case "resume":
+			bad.ownJournal = bad.PlanSHA256
+		}
+		if err := checkRetainedPairedBeforeApply(ctx, final, bad, record, r.signed, review, fetch); err != errInventoryPreview ||
+			reads != 6 || walks != 6 || answers != 1 || r.lockCount() != before+1 {
+			t.Fatal("invalid apply input accepted or reached authority", field, err)
+		}
+		r.locked()
+	}
+	t.Log("paired pre-apply refused a rehashed prior plan, wrong hash, confirmation, check and resume before authority")
+	must(checkRetainedPairedBeforeApply(ctx, final, request, record, r.signed, review, fetch))
 	r.locked()
 	if r.lockCount() != before+1 || reads != 9 || walks != 9 || answers != 2 || ctx.Err() != nil {
 		t.Fatal("incomplete pre-apply comparison", reads, walks, answers)

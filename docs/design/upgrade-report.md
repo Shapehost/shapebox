@@ -94,6 +94,16 @@ the verifier agree on a new bound.
    reader rechecks the full journal after both refreshed witness replies.
    A torn, missing or pending-only marker refuses. No marker is removed.
 
+The private [locked responder](../../internal/serviceinstall/upgrade_current_responder_linux.go)
+checks the same terminal marker and replays the journal on each side of
+signing. A first-report response binds a fresh nonce, the SHA-256 of the
+exact capability bytes and the witnessed head under a distinct message
+purpose. A planning signature cannot stand in for that response. The
+reader compares journal identities before the first issuer call and
+after the last refresh. A byte-identical file replacement still fails.
+This comparison makes no acknowledgement and does not measure a running
+binary.
+
 ## Recording and retries
 
 After independent verification, follow the [issuer storage rules](upgrade-issuer-storage.md#invalidation-and-reporting).

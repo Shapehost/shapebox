@@ -61,6 +61,10 @@ func (r upgradeCurrentResponder) read(ctx context.Context) (upgradeCurrentReply,
 }
 
 func (r upgradeCurrentResponder) reply(ctx context.Context, node string, nonce [32]byte) (upgradeCurrentReply, error) {
+	return r.replyFor(ctx, node, nonce, "")
+}
+
+func (r upgradeCurrentResponder) replyFor(ctx context.Context, node string, nonce [32]byte, reportDigest string) (upgradeCurrentReply, error) {
 	var zero upgradeCurrentReply
 	if upgradeReviewExpired(ctx) || nonce == [32]byte{} || !upgradeID.MatchString(node) || node != r.catalog.NodeID ||
 		r.observe == nil || r.scan == nil || r.sign == nil || len(r.latest) != 64 || !validHash(r.latest) {
@@ -76,8 +80,7 @@ func (r upgradeCurrentResponder) reply(ctx context.Context, node string, nonce [
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
-	msg := append([]byte(upgradeCurrentDomain), nonce[:]...)
-	msg = append(msg, r.latest...)
+	msg := upgradeCurrentMessage(nonce, reportDigest, r.latest)
 	sig, err := r.sign(ctx, bytes.Clone(msg))
 	if err != nil || upgradeReviewExpired(ctx) || !ed25519.Verify(r.catalog.Witness, msg, sig) {
 		return zero, ErrRecoveryRequired

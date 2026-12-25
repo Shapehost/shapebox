@@ -101,6 +101,12 @@ remains outstanding.
 
 ## Local verification through 25 December
 
+The [two-installation fixture](execution.md#two-disclosures-under-one-data-lock-on-25-december)
+checked both enrolled disclosures during one locked review. Independent
+[Linux AMD64 builds](execution.md#independent-linux-amd64-payload-builds-on-25-december)
+matched for the tested CI merge. Production signing and installed
+verification remain open.
+
 The [ordinary pre-apply fixture](execution.md#ordinary-pre-apply-observations-on-25-december)
 required fresh replies under an existing exclusive DATA lock. It refused
 administrator and custody changes during signing. Independent custody

@@ -9170,3 +9170,86 @@ The [hosted disk recovery](../../reports/scheduled-fenced-2026-12-16.md#hosted-d
 at `e5c18ec72` passed after correcting the target fixture locale. The
 restore job recorded 145 passes without skips. M7-01 still needs a
 separate installation, independent key custody and measured objectives.
+
+## Two disclosures under one DATA lock on 25 December
+
+At `c89a15634`, the [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/51764856642/job/160028296865)
+logged 732 passes without skips. The isolated Linux child bound both
+installer records to their reserved node IDs. The PostgreSQL parent
+kept separate approvals and audit histories. The locked review accepted
+the original pair and refused the other installation’s audit rows at
+either position. The child checked exclusive DATA ownership around each
+response and verified the journals and archives after review. These were
+temporary files. The child supplied the initial journal digests, so this
+does not establish custody of any retained installation.
+
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51764856591/job/160028297389)
+verified 495 required passes, including all four upgrade journal cases.
+The initial and post-rollback histories passed two challenges. A file
+replacement between challenges and drift during the second response
+both required recovery. The broader job reported 26 skips. The journal
+tests did not deliver a report or acknowledge a running service.
+
+## Independent Linux AMD64 payload builds on 25 December
+
+The [reproduction run](https://github.com/Shapehost/shapebox/actions/runs/51765848121)
+tested merge `357063b5a226f63b2aa1c7615b6de84dee1bd34e` for head
+`eec89a4b63df76c8f7c6f32ce260ed3272d6d072`. Two GitHub-hosted VMs
+fetched and verified modules in fresh caches and ran the format 4 build,
+verification and extraction checks with the pinned Go 1.27.3 image.
+The [comparison](https://github.com/Shapehost/shapebox/actions/runs/51765848121/job/160032278539)
+required distinct key IDs. The manifests differed and both jobs recorded
+the same payload digests.
+
+| CI payload | SHA-256 |
+| --- | --- |
+| Linux AMD64 archive | `a9b1b232463b67548296548a7d7352134dbe4effd6016f76a7d22d28116b996d` |
+| Shapebox companion | `17c11970a1395ad10759637131b8f50d2e377f22b1e5ff835cc2eccb9b5cf0ae` |
+
+This result covers the test merge and the CI compatibility declaration.
+It provides no production signature, distribution artifact or installed
+verification. Recheck a release candidate at its own commit.
+
+## Selection before a locked inventory review on 25 December
+
+At `0292e221a` the [joint test](https://github.com/Shapehost/shapebox/actions/runs/51766869904/job/160034824645)
+logged 732 passes and no skips. With disposable installation records,
+the caller had to hold an exclusive DATA lock. A descriptor without a
+lock and a shared lock both failed. Under the exclusive lock, a rehashed
+prior plan, wrong digest, changed confirmation, check request and resume
+request all failed before a fresh authority call. The exact request
+reached the second comparison. This read-only fixture neither applied a
+plan nor established custody for the retained archives.
+
+## First upgrade report on 25 December
+
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51768299512/job/160039401346)
+at `0292e221a` confirmed 509 distinct required passes. Both first-report
+groups passed, including changes to the journal path, device or inode,
+marker replacement during either refresh, and drift in the second
+observation. The planning responder refused a terminal marker. The reader
+rejected a first-report signature used for planning or with altered
+capability bytes. Mismatched authorization, issuer and witness inputs
+also failed. The wider unit run logged
+26 skips. The fixture did not acknowledge a report or establish
+exclusive service ownership on an installed host.
+
+## Recovery point selection on 25 December
+
+At `686b51223` the [separate-cluster restore job](https://github.com/Shapehost/shapebox/actions/runs/51770011387/job/160044849446)
+logged 152 passes without skips. A different manifest stopped the
+scratch check. The disk fixture rejected the wrong digest before
+artifact verification and found no target schema, keys or receipt.
+The selected copy passed fenced restore and takeover. The job stopped
+the disposable object store and found no leftover target database,
+temporary source database or test roles. The fixture supplied the
+expected digest. An operator still needs a separately retained record
+for the selected recovery point.
+
+## Launch intervals on 25 December
+
+At `f0d83bfc1` the [Linux source guards](https://github.com/Shapehost/shapebox/actions/runs/51769621041/job/160043709352)
+passed 210 cases, including the launch budget before copying, cancellation
+after simulated root and data clones exceeded their budget, and selection of the longest interval
+before rounding. The privileged transition test skipped. These fixtures
+do not identify the cause of the earlier installed launch delay.

@@ -1080,6 +1080,15 @@ turn a saved plan into permission to apply or modify any archive.
 
 The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
 checks the candidate against the blocked plan, request and workspace graph.
+For a [paired pre-apply comparison](../../internal/nodeteardown/inventory_retained_linux.go),
+the caller must already hold the exclusive DATA lock before filesystem
+and host observations. The reader freezes the proposed plan bytes,
+checks the requested digest and hostname confirmation, and compares
+the exact bytes with the candidate in the independently pinned record
+before contacting the authority. Check-only and resume requests refuse.
+The reader holds that file through the fresh comparison, then checks
+its identity and the lock again. It never writes a teardown journal.
+
 The current v1 plan does not bind the exact signed export. The
 [preview refresh](teardown-freshness.md) does not cover apply.
 [Check and apply refuse inventory-backed v1 plans](../reports/joint-inventory-2026-12-16.md#inventory-backed-v1-apply-refusal)
