@@ -1,6 +1,7 @@
 package serviceinstall
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"fmt"
@@ -16,7 +17,19 @@ func TestUpgradeFirstReportLockedJournal(t *testing.T) {
 		t.Run(name, func(t *testing.T) { checkReportData(t, name) })
 	}
 }
-func checkReportData(t *testing.T, name string) {
+
+type firstReportFixture struct {
+	j                *upgradeJournalFixture
+	w                upgradeIssuerWitness
+	s                upgradeCurrentSource
+	responder        upgradeCurrentResponder
+	prior            upgradeIssuerHead
+	row, dir, intent string
+	raw              []byte
+}
+
+func newFirstReportFixture(t *testing.T, name string) firstReportFixture {
+	t.Helper()
 	j := newUpgradeJournal(t, 0)
 	root := j.data.Name()
 	journalOK(t, os.Chmod(root, 0700))
@@ -76,7 +89,18 @@ func checkReportData(t *testing.T, name string) {
 	r.sign = func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(signer, b), nil }
 	w := upgradeIssuerWitness{Key: pub, Fetch: r.reply}
 	raw := []byte(fmt.Sprintf(`{"authorization_sha256":%q,"plan_sha256":%q,"receipt_sha256":%q,"outcome":"completed"}`, hash(auth), plan, receipt))
-	compare := func() error { return w.compareFirstReport(t.Context(), j.data, s, prior, []string{row}, node, raw) }
+	responder := fixtureCurrentResponder(s, key, &reply, nil)
+	responder.issuer = pub
+	return firstReportFixture{j, w, s, responder, prior, row, dir, records["intent.json"], raw}
+}
+
+func checkReportData(t *testing.T, name string) {
+	f := newFirstReportFixture(t, name)
+	j, w, s, prior, row, dir, raw := f.j, f.w, f.s, f.prior, f.row, f.dir, f.raw
+	root, node, fetch := j.data.Name(), s.NodeID, w.Fetch
+	compare := func() error {
+		return w.compareFirstReportLocked(t.Context(), j.data, s, prior, []string{row}, node, raw, f.responder)
+	}
 	if compare() == nil {
 		t.Fatal("missing terminal marker")
 	}
@@ -103,17 +127,148 @@ func checkReportData(t *testing.T, name string) {
 	w.Fetch = func(ctx context.Context, n, i string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
 		calls++
 		if calls == 2 {
-			journalOK(t, os.WriteFile(root+"/replacement", []byte(records["intent.json"]), 0600))
+			journalOK(t, os.WriteFile(root+"/replacement", []byte(f.intent), 0600))
 			journalOK(t, os.Rename(root+"/replacement", dir+"/intent.json"))
 		}
-		return r.reply(ctx, n, i, nonce)
+		return fetch(ctx, n, i, nonce)
 	}
 	if compare() == nil || calls != 2 {
 		t.Fatal("missed journal replacement during issuer refresh", calls)
 	}
-	w.Fetch = r.reply
+	w.Fetch = fetch
 	journalOK(t, os.Remove(dir+"/intent.json"))
 	if compare() == nil {
 		t.Fatal("incomplete journal")
 	}
+}
+
+func TestUpgradeFirstReportWitness(t *testing.T) {
+	for _, name := range []string{"stable", "second marker replacement", "late marker replacement", "wrong authorization", "planning", "wrong issuer", "wrong witness", "second observation drift"} {
+		t.Run(name, func(t *testing.T) { checkFirstReportWitness(t, name) })
+	}
+}
+
+func checkFirstReportWitness(t *testing.T, name string) {
+	f := newFirstReportFixture(t, "stable")
+	j, w, s, r, raw := f.j, f.w, f.s, f.responder, f.raw
+	if name == "wrong authorization" {
+		report, err := parseUpgradeReport(raw)
+		journalOK(t, err)
+		raw = bytes.Replace(raw, []byte(report.Authorization), []byte(hash([]byte("other"))), 1)
+		_, err = parseUpgradeReport(raw)
+		journalOK(t, err)
+	}
+	writeMarker := func(path string) {
+		journalOK(t, os.WriteFile(path, raw, 0400))
+		journalOK(t, os.Chown(path, int(UID), int(GID)))
+	}
+	writeMarker(j.pending)
+	replaceMarker := func() {
+		writeMarker(j.pending + ".new")
+		journalOK(t, os.Rename(j.pending+".new", j.pending))
+	}
+	if name == "planning" {
+		if _, err := r.replyLocked(t.Context(), j.data, s.NodeID, [32]byte{1}); err != ErrRecoveryRequired {
+			t.Fatal("planning responder accepted terminal marker")
+		}
+		calls := 0
+		s.Fetch = func(ctx context.Context, node string, n [32]byte) (upgradeCurrentReply, error) {
+			calls++
+			reply, err := r.replyFirstReportLocked(ctx, j.data, node, n, raw)
+			journalOK(t, err)
+			return reply, nil
+		}
+		// Neither planning nor a byte-different encoding may reuse a valid reply.
+		for _, digest := range []string{"", hash(append(bytes.Clone(raw), ' '))} {
+			s.firstReportSHA256 = digest
+			got, d, err := s.current(t.Context())
+			if err != ErrRecoveryRequired || d != "" || got.Envelope != "" || got.Signature != nil || got.Proofs != nil {
+				t.Fatal("accepted report signature outside its exact transcript")
+			}
+		}
+		if calls != 2 {
+			t.Fatal("missing report challenges", calls)
+		}
+		return
+	}
+	s.Fetch = nil
+	if name == "wrong issuer" || name == "wrong witness" {
+		other, _, err := ed25519.GenerateKey(nil)
+		journalOK(t, err)
+		if name == "wrong issuer" {
+			r.issuer = other
+		} else {
+			s.Witness = other
+		}
+	}
+	observe, sign, fetch := r.observe, r.sign, w.Fetch
+	observations, issuers := 0, 0
+	var challenges [][32]byte
+	r.observe = func(ctx context.Context) (upgradeCurrentReply, error) {
+		observations++
+		head, err := observe(ctx)
+		if name == "second observation drift" && observations == 4 {
+			head.Proofs = []string{head.Proofs[0] + " "}
+		}
+		return head, err
+	}
+	r.sign = func(ctx context.Context, msg []byte) ([]byte, error) {
+		const domain = "linux_node_service_upgrade_first_report/v1\x00"
+		if len(msg) != len(domain)+32+128 || string(msg[:len(domain)]) != domain || string(msg[len(domain)+32:]) != hash(raw)+r.latest {
+			t.Fatal("wrong first report transcript")
+		}
+		nonce := [32]byte(msg[len(domain):])
+		if nonce == [32]byte{} || len(challenges) > 0 && challenges[0] == nonce {
+			t.Fatal("missing or repeated challenge")
+		}
+		challenges = append(challenges, nonce)
+		if name == "second marker replacement" && len(challenges) == 2 {
+			replaceMarker()
+		}
+		return sign(ctx, msg)
+	}
+	w.Fetch = func(ctx context.Context, n, i string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
+		issuers++
+		if name == "late marker replacement" && issuers == 2 {
+			replaceMarker()
+		}
+		return fetch(ctx, n, i, nonce)
+	}
+	if name == "wrong authorization" {
+		got, err := r.replyFirstReportLocked(t.Context(), j.data, s.NodeID, [32]byte{1}, raw)
+		if err != ErrRecoveryRequired || got.Envelope != "" || got.Proofs != nil || got.Signature != nil {
+			t.Fatal("released reply for wrong authorization")
+		}
+	}
+	err := w.compareFirstReportLocked(t.Context(), j.data, s, f.prior, []string{f.row}, s.NodeID, raw, r)
+	if name == "stable" {
+		journalOK(t, err)
+	} else if err != ErrRecoveryRequired {
+		t.Fatal("expected recovery", err)
+	}
+	switch name {
+	case "wrong authorization", "wrong issuer", "wrong witness":
+		if len(challenges) != 0 {
+			t.Fatal("signed despite mismatched pins")
+		}
+	case "second marker replacement":
+		if len(challenges) != 2 || issuers != 1 {
+			t.Fatal("missed marker replacement during signing")
+		}
+	case "second observation drift":
+		if len(challenges) != 2 || observations != 4 || issuers != 1 {
+			t.Fatal("missed changed final observation")
+		}
+	default:
+		if len(challenges) != 2 || observations != 4 || issuers != 2 {
+			t.Fatal("incomplete review", len(challenges), observations, issuers)
+		}
+	}
+	got, err := os.ReadFile(j.pending)
+	journalOK(t, err)
+	if !bytes.Equal(got, raw) {
+		t.Fatal("marker modified")
+	}
+	_, err = lockedUpgradeDataStamp(j.data)
+	journalOK(t, err)
 }
