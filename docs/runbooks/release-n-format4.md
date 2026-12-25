@@ -62,6 +62,10 @@ and Mac verifier digests. Keep both `build-a.result.json` and
 signature and companion for the selected version under its own container
 directory (`/out/build-a/` or `/out/build-b/`). The checker compares these
 paths with the expected inventory before invoking either verifier.
+Keep the four files directly inside each build directory. Rechecking
+rejects subdirectories, symbolic links and files with additional hard
+links, including links between matching outputs. Preserve the two
+independent build results until the comparison is complete.
 The pinned bootstrap script verifies the Linux
 companion without executing it. The Mac verifier checks the archive and
 rejects a wrong version. The checker refuses duplicate fields, noncanonical

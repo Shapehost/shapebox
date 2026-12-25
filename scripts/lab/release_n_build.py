@@ -62,6 +62,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tarfile
@@ -194,7 +195,8 @@ class Config:
         self.version = 'v0.0.0-lab+m5.' + self.rev8
         self.release = self.tools / ('release-n-%s-%s' % (self.rev8, day))
         self.src = self.release / 'src'
-        self.mac_go = Path(mac_go) if mac_go else MAC_GO
+        self.mac_go = MAC_GO if mac_go is None else Path(mac_go)
+        require(self.mac_go.is_absolute(), 'trusted Mac Go path must be absolute')
         self.docker = docker
         require(os.path.isabs(openssl), 'trusted OpenSSL path must be absolute')
         self.openssl = openssl
@@ -353,21 +355,23 @@ def extract(cfg):
                     out.write(tar.extractfile(m).read())
 
 
-def tree_hashes(directory):
+def tree_hashes(directory, *, flat=False):
     require(directory.is_dir() and not directory.is_symlink(), 'missing or linked build directory')
     out = {}
     for root, dirs, files in os.walk(directory):
+        require(not flat or not dirs, 'unexpected directory in release output')
         require(not any((Path(root) / d).is_symlink() for d in dirs), 'linked directory in build output')
         for name in sorted(files):
             path = Path(root) / name
-            require(path.is_file() and not path.is_symlink(), 'invalid build output: %s' % path)
+            info = path.lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'invalid build output: %s' % path)
             out[str(path.relative_to(directory))] = sha_file(path)
     return out
 
 
-def compare_builds(release):
+def compare_builds(release, *, flat=False):
     """Reproducibility: build-a and build-b hold the same names with the same SHA-256s."""
-    a, b = tree_hashes(release / 'build-a'), tree_hashes(release / 'build-b')
+    a, b = (tree_hashes(release / name, flat=flat) for name in ('build-a', 'build-b'))
     require(a, 'build-a is empty')
     differ = sorted(set(a) ^ set(b)) + sorted(n for n in set(a) & set(b) if a[n] != b[n])
     require(not differ, 'the two release builds differ: ' + ','.join(differ))
@@ -504,7 +508,7 @@ def verify_outputs(cfg, run, mac_shapebox_sha, listing):
     require(shapebox.is_file() and not shapebox.is_symlink(), 'Mac shapebox missing: %s' % shapebox)
     require(mac_shapebox_sha == sha_file(shapebox), 'Mac shapebox differs from build digest')
     check_build_results(cfg)
-    builds = compare_builds(r)
+    builds = compare_builds(r, flat=True)
     require(set(builds) == {cfg.base + suffix for suffix in SUFFIXES.values()}, 'unexpected release output names')
     hashes = {name: builds[cfg.base + suffix] for name, suffix in SUFFIXES.items()}
     manifest, files = check_manifest(cfg, hashes)

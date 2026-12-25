@@ -8154,3 +8154,15 @@ nine individual omissions from synthetic pass output. Execution of the
 [combined history fixture](../../../internal/hostruntime/deleted_snapshot_evidence_linux_test.go)
 in a root-owned Linux workspace remains pending. These comparisons
 do not establish installation ownership or permit teardown.
+
+## Format 4 output independence on 25 December
+
+On `8300a3fca` the [offline recheck](../../../scripts/lab/test_release_n_build.py)
+accepted an archive shared by both builds through a hard link, a link
+outside the build directories and an empty subdirectory. Those changes
+and a matching symlink now refuse before either verifier runs. A relative
+Mac Go path also refuses before planning or building.
+
+The builder, extraction, received release, Android and installation
+fixture suites passed 132 tests in total. The opt-in real two-build test
+was skipped. No release was built or signed.
