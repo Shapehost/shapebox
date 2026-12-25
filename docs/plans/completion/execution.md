@@ -8998,6 +8998,24 @@ locally under race detection. Both servers stopped with no temporary
 databases or test roles left. The artifact backend was in memory.
 Public routing and installed takeover remain unverified.
 
+#
+At `aedbd02fd` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51745070739/job/159964723714)
+logged 609 passes without skips. Both ordinary and mixed histories
+refused profile drift and passed again after restoration. The separate
+[unit job](https://github.com/Shapehost/shapebox/actions/runs/51745075966/job/159964743979)
+passed all four new upgrade cases. Its broader suite logged 26 skips.
+
+## Fresh comparison under DATA on 25 December
+
+At `3639ba970` the [joint PostgreSQL and Linux fixture](https://github.com/Shapehost/shapebox/actions/runs/51745965685/job/159967587095)
+logged 630 passes without skips. The node kept the caller's DATA lock
+through three new history walks and a fresh qualified challenge. The
+in-process issuer made eight witness comparisons for the final response.
+It refused a plan signature, a replay and loss of either administrator
+during signing. The [binding rules](../../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply)
+still require installed evidence. The separate process responder only
+supports review. Inventory-backed apply stays disabled.
+
 ## Hosted heartbeat recovery on 25 December
 
 At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)
@@ -9009,17 +9027,3 @@ recorded 134 passes without skips, including the new future heartbeat
 case during takeover. Both runs passed three Android capture replays,
 reported no leftover test databases or roles and stopped both servers.
 The general workflow preceded the preview stream regression test.
-
-## Rechecking installation state during service observations
-
-For S04 the paired history walk pins the installed smoke profile before
-checking services, verifies its identity after drain and checks its bytes
-again at the end. A matching operator source cannot substitute for a
-changed installed file. The isolated fixture requires refusal during a
-repeat walk and before another drain, followed by a stable comparison
-after restoration. This private review cannot authorize teardown.
-
-For S08 a successful service observation requires another authorized
-drain check before returning retry guidance. A cleared or reclassified
-refusal requires recovery. The Linux tests cover both transitions and
-stable runtime and checkpoint refusals. Installed proof remains open.
