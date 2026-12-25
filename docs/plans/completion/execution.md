@@ -8509,8 +8509,9 @@ approvals for the pinned caller, the other UID must connect and receive
 zero bytes. Silent clients signal after queuing the challenge so an
 early refusal cannot race their write. Linux AMD64 compilation and vet
 passed for the CLI and machines. The service runner accepted eleven
-simulated passes and rejected each individual omission. Linux execution,
-live systemd activation and installed L17 approval remain open.
+simulated passes and rejected each individual omission. The later
+[Linux operator check](#integrated-hosted-fixtures-on-25-december) passed.
+Live systemd activation and installed L17 approval remain open.
 
 ## Source loss before publication release on 25 December
 
@@ -8625,8 +8626,9 @@ Integration vet passed and both disposable servers stopped. Using the
 [earlier log](https://github.com/Shapehost/shapebox/actions/runs/51712006197)
 plus two synthetic pass lines, the runner refused each of 47 individual
 omissions and an extra skip in each suite. This checks selection only.
-The two new cross-process cases still need Linux execution. Installed
-interruption and terminal recovery remain open.
+Both new cases subsequently passed in the
+[hosted stop run](#stop-retry-and-assignment-history-on-25-december).
+Installed interruption and terminal recovery remain open.
 
 ## Native archive and approval reload on 25 December
 
@@ -8668,3 +8670,18 @@ Both substitutions withheld the reply. Exact restoration and the final
 healthy challenge passed. Integration vet passed, both disposable servers
 stopped and no temporary database or test roles remained. This exercise
 does not establish installed evidence custody or authorize teardown.
+
+## Customer preview database waits on 25 December
+
+The [publication fixture](../../../internal/httpapi/preview_publication_integration_test.go)
+held the only connection in a private PostgreSQL pool after a successful
+TLS exchange. Three blocked approval checks retired the listener before
+certificate expiry. Returning the connection allowed a fresh approval
+of the unchanged assignment. A new dial still received connection
+refused, the idle stream closed and a pending management upload returned
+404. The dashboard remained available without the preview destination.
+
+All four publication cases passed under race detection. Integration vet
+passed, both disposable servers stopped and no temporary database or test
+roles remained. This checks local pool exhaustion. A network outage and
+withdrawal across deployed replicas remain open for L17.
