@@ -2,7 +2,9 @@ package serviceinstall
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
 )
 
@@ -128,4 +130,22 @@ func (p *freezePrefix) extends(before *upgradeJournalSnapshot) bool {
 		}
 	}
 	return true
+}
+
+// The running node can update service-agent during staging. Permit a
+// changed stamp only for the same directory, keeping the settled pins intact.
+func (p *freezePrefix) extendsLive(before *upgradeJournalSnapshot) bool {
+	if p == nil || p.data == nil || p.journal == nil || before == nil {
+		return false
+	}
+	path := filepath.Join(p.data.Name(), "service-agent")
+	old, pinned := before.stamps[path]
+	current, present := p.journal.stamps[path]
+	if !pinned || !present || old.Dev != current.Dev || old.Ino != current.Ino {
+		return false
+	}
+	adjusted := *before
+	adjusted.stamps = maps.Clone(before.stamps)
+	adjusted.stamps[path] = current
+	return p.extends(&adjusted)
 }
