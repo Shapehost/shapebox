@@ -9415,3 +9415,426 @@ passed under race detection. Single and combined synthetic runs accepted
 an explained failure within tolerance and rejected missing errors or
 partial readings. Linux canary scripts were skipped locally. The required
 uninterrupted 72-hour observation remains open.
+
+### Node startup journal comparison on 25 December
+
+Local race tests passed the [journal](../../../internal/serviceinstall/upgrade_health_journal_test.go),
+[time window](../../../internal/serviceinstall/upgrade_health_window_test.go)
+and upgrade generation cases. The synthetic rows covered a retained stop,
+a changed anchor, repeated starts, process exit, revocation, dropped and
+malformed records. A changed clock or a read reaching the 180-second
+deadline returned no observation. Linux vet passed with integration tags.
+
+The [Linux reader and process comparison](../../design/upgrade-report.md#journal-evidence-at-node-startup)
+still await hosted tests. Installed systemd execution, independent proof
+of heartbeat acceptance and recovery after interruption remain open.
+
+### Hosted verification and first heartbeat on 25 December
+
+The [hosted Python job](https://github.com/Shapehost/shapebox/actions/runs/51792501412/job/160116930472)
+at `b00ae67` passed all 60 LW12 disaster recovery tests and three pin
+checks without skips. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51793562493/job/160120282787)
+at `5e7967a` passed TestNodeHealthJournalReader, TestUpgradeHealthStage
+and TestUpgradeHealthWindow. These verify fixtures and process comparisons.
+They do not establish an installed recovery or upgrade.
+
+For the [first heartbeat](../../design/upgrade-report.md#first-heartbeat-during-node-startup),
+local race tests passed the record, echo, heartbeat timing, journal and
+generation checks. Linux vet passed with integration tags. The client
+fixture needs Linux openat2 and could not run on macOS. Hosted client and
+root-owned filesystem tests for this change remain pending. The installed
+caller, independent acceptance evidence and interruption recovery remain open.
+
+### Locked installation and acknowledgement review on 25 December
+
+The [machines integration job](https://github.com/Shapehost/shapebox/actions/runs/51790437787/job/160110298850)
+at `a326a61` passed the package against PostgreSQL 16. The job did not
+print individual case results. It predates the new local observer.
+
+Linux vet with integration tags passed for the [cold installation observer](../../design/teardown-freshness.md#local-installation-during-cold-disclosure)
+and [heartbeat checks](../../design/upgrade-report.md#first-heartbeat-during-node-startup).
+Local race tests passed the portable service comparisons, interruption
+cases, response decoding and timing checks. Hosted Linux still needs to
+exercise the real DATA lock, installer plan replacement, changed workspace,
+directory sync, clock regression and rotation or revocation during sync.
+No installed teardown, admission change or release gate is authorized.
+
+### Cold disclosure across PostgreSQL and Linux on 25 December
+
+The [hosted handoff job](https://github.com/Shapehost/shapebox/actions/runs/51791185679/job/160112690162)
+at `d60e66f` passed the exact, missing and invalid successor cases and
+cancellation after commit. Those cases simulated the local observation.
+The [new joint test](../../design/teardown-freshness.md#local-installation-during-cold-disclosure)
+uses an isolated Linux process for every local read. Linux vet with
+integration tags passed for both packages. The runner selected the new
+parent in local test discovery. Hosted execution of both cases and their
+children remains pending.
+
+At `6816ce5` the [service tests](https://github.com/Shapehost/shapebox/actions/runs/51794913454/job/160124578188)
+passed TestUpgradeNodeHealthAck and TestUpgradeHealthStage/ack_stable.
+The [agent package](https://github.com/Shapehost/shapebox/actions/runs/51794913454/job/160124578206)
+passed without individual upgrade case results. The interruption runner
+now requires named passes for the echo, publication and identity checks.
+
+### Signed cold disclosure custody on 25 December
+
+The [hosted Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51795689100/job/160127056752)
+at `cff1c5c` passed the cold installation observer, orphan acknowledgement,
+clock regression and both directory sync cases. It predates the joint
+cold handoff.
+
+Local race tests passed the [custody verifier and responder](../../../internal/machines/teardown_installation_custody_test.go)
+and all seven [PostgreSQL handoff cases](../../../internal/machines/teardown_cold_source_integration_test.go)
+on PostgreSQL 16.16. Replaying a signature or changing the final retained
+head withheld the response. A changed recovery observation withheld issuer
+state. Each case checked that the original export remained the only append.
+Integration vet passed. The local cases simulated custody and installation
+observations. The [signed handoff](../../design/teardown-freshness.md#authenticating-the-cold-disclosure-successor)
+still needs hosted joint verification and independent operator evidence.
+
+### Stopped agent sequence and hosted handoff on 25 December
+
+At `ec5a152` the [joint Linux and PostgreSQL job](https://github.com/Shapehost/shapebox/actions/runs/51796415474/job/160129362512)
+passed `TestTeardownJointColdPairedHandoff` for both `exact` and
+`drift_after_commit`, with two passes of `TestTeardownColdDirectoryChild`.
+The Linux fixture retained the original DATA lock across PostgreSQL review.
+The witness was simulated. This run predates signed custody.
+
+The [agent job](https://github.com/Shapehost/shapebox/actions/runs/51796415419/job/160129356774)
+at the same revision passed `TestPublishUpgradeAck`,
+`TestUpgradeHeartbeatAcknowledgement` and `TestFirstUpgradeHeartbeat`,
+including rotation and revocation during file and directory sync.
+
+For S08 the [pre-start comparison](../../design/upgrade-report.md#first-heartbeat-during-node-startup)
+now reads the stopped agent's persisted sequence under its existing lock
+and checks the original pending marker again during acknowledgement review.
+Local race tests passed the initial, qualified and upgrade identity cases.
+Linux vet passed with integration tags. Hosted Linux still needs to exercise
+the new lock and capture cases. The installed caller, continuous service
+ownership and independent control-plane evidence remain open.
+
+### Retained successor and controlled start on 25 December
+
+At `f4f55d8` the [joint Linux and PostgreSQL job](https://github.com/Shapehost/shapebox/actions/runs/51797482951/job/160132749579)
+passed all seven signed cold handoff cases, both joint cases and both
+child observations. The custodian still used the simulated audit source.
+
+For S04 the [file reader](../../internal/machines/teardown_installation_retained.go)
+passed local race tests. PostgreSQL 16.16 passed the seven handoff cases
+and four more under the race detector with a fresh reader, replacement
+during signing, missing evidence and changed evidence. Recovery preserved
+a single export. The fixture simulated initial retention and signing.
+Independent custody and a real process restart remain open.
+
+For S08 the [controlled start](../../design/upgrade-report.md#controlled-node-start)
+now connects stopped sequence capture and running review under one deadline.
+The owner lock guard checks the agent lock acquisition and rejects a
+changed descriptor, duplicate call or blocking mode. Local guard tests and
+Linux integration vet passed. The root-only startup fixtures need hosted
+verification. Installed startup, independent authority and control-plane
+corroboration remain open.
+
+### Custodian process exit and deletion admission on 25 December
+
+S04 passed 12 Unix stream cases and 14 PostgreSQL 16.16 cold handoff cases
+under the race detector. Three [process cases](../../internal/machines/teardown_cold_process_integration_test.go)
+covered fresh signers, exit after signing before reply and digest change
+before recovery. Recovery after the lost reply preserved the original
+approvals and one audit export. The process cases passed again after
+restricting socket inheritance. The isolated Linux installation comparison
+still needs hosted evidence. Independent operator custody remains open.
+
+For S08 the [hosted Linux job](https://github.com/Shapehost/shapebox/actions/runs/51799162019/job/160138195666)
+at `39e95f9` passed the agent lock, stopped capture and stable acknowledgement
+cases. Linux integration vet passed for the subsequent stage-one continuity
+and start timing checks. Their Linux fixtures and installed verification
+remain open.
+
+For S13 and S14 the [deletion completion test](../../internal/machines/deletion_integration_test.go)
+changed the project, action, status, revision, observation, desired state
+and request digest separately. PostgreSQL rejected each change without
+publishing transitions, completing deletion or releasing resources. The
+restored admission completed and replayed. Running deletion with a new
+or existing stop, concurrent stop, disposed suspend, outbox rollback
+and lost acknowledgement cases also passed under the race detector.
+
+### Heartbeat acceptance and successor publication on 25 December
+
+At `5cd4a4d` the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51799605661/job/160139498685)
+passed the helper and controlled start cases. The [joint job](https://github.com/Shapehost/shapebox/actions/runs/51799605718/job/160139498250)
+passed all four retained-file cases. This predates the additional stage-one
+comparison and subprocess custody tests.
+
+For S08 local PostgreSQL 16.16 race tests passed 21 [acceptance cases](../../internal/enrollment/upgrade_acceptance_integration_test.go)
+and both generation invalidation cases. These covered a gap in persisted
+attempts, duplicate and aliased capabilities, a deferred commit failure,
+certificate overlap and revocation. Portable agent echo and pending record
+tests passed under race. Linux integration vet passed. The new lock-loss
+and revocation-file tests need hosted Linux execution.
+
+For S04 all 15 [publisher tests](../../internal/machines/teardown_installation_publish_test.go)
+and 14 PostgreSQL handoff cases passed under race. The restart case also
+checked missing approval, wrong successor, late witness failure, late
+administrator removal and exact publication. The issuer retained one
+committed export. The fixture simulates trust and custody. Neither this
+run nor the heartbeat comparison establishes installed authority.
+
+### Controlled start and offline receipt review on 25 December
+
+At `37e7ff0` the [joint Linux job](https://github.com/Shapehost/shapebox/actions/runs/51800577887/job/160142598401)
+passed the process restart, lost reply and pin drift cases and
+`TestTeardownJointColdProcessHandoff`. The latter retained the original
+fixture DATA across a simulated signer exit before reply. The
+[startup job](https://github.com/Shapehost/shapebox/actions/runs/51800577981/job/160142599192)
+passed the stage-one restart and invocation timing cases before and
+after dispatch.
+
+S08 now checks the [journal prefix](../../internal/serviceinstall/upgrade_start_prefix_linux.go)
+before recording startup and pins the saved agent identity through
+acknowledgement. Linux integration vet and both CI shell syntax checks
+passed locally. The 24 new record cases and eight identity cases still
+need hosted Linux execution. Installed startup, single-use delivery and
+independent heartbeat evidence remain open.
+
+For L01H all five [offline comparison tests](../../scripts/lab/test_review_ckp22_sanctions.py)
+passed with synthetic receipts. The [review procedure](../../runbooks/ckp22-sanction-review.md)
+leaves the original payload unchanged. G2 still needs independent review
+and published pins. G3 still needs stack-change tooling and approval.
+No host action or gate decision followed.
+
+### Stage two journal and hosted evidence on 25 December
+
+At `6111711` the [agent job](https://github.com/Shapehost/shapebox/actions/runs/51801670978/job/160146079528)
+passed the first heartbeat cases including lock loss and revocation at
+both sync boundaries. The [Linux inventory job](https://github.com/Shapehost/shapebox/actions/runs/51801670975/job/160146079487)
+passed the cold successor publisher and all five process restart checks,
+including late administrator removal and exact publication.
+
+The [controlled start](../../internal/serviceinstall/upgrade_start_window_linux.go)
+now records `node_verified` after the two running observations and
+heartbeat comparison. The successful fixture uses both durable appends.
+Linux integration vet and shell syntax checks passed locally. The
+20 verification record cases and six additional window cases await
+hosted execution. The installer still needs one-time startup authority,
+an independent control-plane expectation and evidence of agent publication
+before installed use. No completion receipt or readiness claim follows.
+
+### Publication confirmation on 25 December
+
+At `e88d685` the [Linux agent job](https://github.com/Shapehost/shapebox/actions/runs/51802548769/job/160148875221)
+passed all eight saved identity checks, including identical replacements
+at file and directory sync.
+
+S08 now compares [publication confirmation](../../design/upgrade-report.md#publication-confirmation)
+with the control-plane result, the acknowledgement file and both process
+samples. Portable echo, pending and acknowledgement parsing tests passed
+under race. Linux integration vet and both CI shell syntax checks passed.
+Thirteen packet cases, five agent cases, seven startup cases and the
+[separate-account probe](../../../internal/serviceinstall/upgrade_publication_linux_test.go)
+await hosted Linux execution. A fresh installer-owned listener, single-use
+startup authorization and independent control-plane delivery remain open.
+No installed service ran.
+
+### Single-use startup grant on 25 December
+
+At `e88d685` the [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51802548769/job/160148875166)
+passed all 24 startup record cases, including rollback history,
+file and directory sync errors, lock loss and late replacement.
+
+S08 now binds the [startup grant](../../design/upgrade-report.md#single-use-startup-grant)
+to the observed invocation and checks the same process after publication.
+Linux integration vet and both CI shell syntax checks passed locally.
+The 16 transport, 18 agent and 11 installer cases and the updated
+separate-account exchange await hosted Linux execution. The ordinary
+agent entry point has not changed. Installed command selection, coordination
+with qualification, independent control-plane delivery and installed
+acceptance remain open.
+
+### Coordinated node startup on 25 December
+
+At `6109e32` the [service job](https://github.com/Shapehost/shapebox/actions/runs/51802990719/job/160150290395)
+passed all 20 verification record cases, six verification failure cases
+and the combined stable window. At `a755ea0` the [Linux probe](https://github.com/Shapehost/shapebox/actions/runs/51803679244/job/160152477072)
+passed the separate-account publication exchange and seven installer
+publication cases. The [agent job](https://github.com/Shapehost/shapebox/actions/runs/51803679244/job/160152477121)
+passed both sync failures, a missing sender, failed send and file exchange.
+These jobs predate the final release handshake.
+
+The installed agent now [waits for installer release](../../design/upgrade-report.md#releasing-the-agent-after-verification)
+before qualification. Five controlled heartbeat cases, six cadence cases,
+two owner lock checks, Linux integration vet and both CI shell syntax
+checks passed locally. The bucket protection, revocation and transient
+retry tests skipped on macOS. Hosted Linux must pass them along with the
+new service opening, release and separate-account checks. No installed
+upgrade ran. The installer apply command, independent control-plane
+corroboration and terminal receipt delivery remain open.
+
+### Independent startup confirmation on 25 December
+
+At `9adc4c1` the [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51804345743/job/160154599806)
+passed the separate-account peer, startup exchange and installer grant
+cases. The [agent job](https://github.com/Shapehost/shapebox/actions/runs/51804345743/job/160154600279)
+passed all 18 startup channel cases. These checks precede the release handshake.
+
+The [registration and confirmation](../../design/upgrade-report.md#registering-the-first-heartbeat-before-the-startup-grant)
+now span the installer boundary and a private database implementation.
+Local PostgreSQL 16 race tests passed for acceptance, confirmation and
+generation invalidation. The [two-store fixture](../../../internal/enrollment/upgrade_confirmation_integration_test.go)
+covers a deferred commit failure, cancellation behind a row lock, a
+sequence gap, duplicate fields, intervening and superseding posts,
+overlap and one-time consumption. Independent review moved the clock
+check after the reader acquires the node lock. The schema 110 migration
+and four history preservation tests passed, along with release declaration
+checks and Linux integration vet. The disposable cluster was removed.
+Hosted Linux still needs to exercise the installer cases. Authenticated
+delivery, installed apply and terminal receipt handling remain open.
+
+### Issuer checks during startup on 25 December
+
+At `16e433a` the [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51805566645/job/160158445194)
+passed the release exchange, separate-account peer, installer release,
+bucket protection, verified revocation and transient retry cases.
+The [agent job](https://github.com/Shapehost/shapebox/actions/runs/51805566645/job/160158445203)
+passed the service opening and release wait tests.
+
+The [version 40 migration failure](https://github.com/Shapehost/shapebox/actions/runs/51806666888/job/160161948651)
+at `c243987` came from the new column in the whole-row comparison.
+At `b793d2e` the fixture requires an empty registration while preserving
+identity and rotation history. That test and the schema 110 fixture
+passed on local PostgreSQL 16.
+
+The [issuer fixture](../../../internal/machines/upgrade_registration_integration_test.go)
+and enrollment confirmation passed locally on PostgreSQL 16 with the
+race detector. The fixture used two signed grants, refused the stale
+issuer head and selected the original envelope after a fresh review.
+The replacement generation voided the grant while the confirmation
+remained readable once. All 15 named registration subtests passed.
+Independent review added a deadline check after registration commit.
+Linux integration vet passed. The local cluster was removed.
+
+The [issuer check](../../design/upgrade-report.md#checking-the-grant-used-at-intent)
+still needs an independently authenticated installer review. The fixture
+supplies that input. Hosted installer tests and an installed exercise
+remain separate. No release gate changed.
+
+### Repeated terminal capability on 25 December
+
+At `b793d2e` the [PostgreSQL 16 migration suite](https://github.com/Shapehost/shapebox/actions/runs/51807163793/job/160163665668)
+passed after the version 40 fixture correction. The [Linux installer job](https://github.com/Shapehost/shapebox/actions/runs/51807163793/job/160163665420)
+passed the stable startup, missing certificate, eight registration
+refusals and nine control-plane error or mismatch cases.
+
+The [agent report](../../design/upgrade-report.md#repeating-the-completed-report)
+now distinguishes an accepted heartbeat with deferred qualification
+from a failed startup. Independent review identified that distinction.
+The strict pending and completed parser tests and heartbeat echo test
+passed locally under the race detector. Linux integration vet passed.
+The [Linux fixtures](../../../internal/nodeclient/upgrade_terminal_linux_test.go)
+still need hosted execution. Terminal publication, independent comparison
+during delivery, explicit settlement acknowledgement and installed recovery
+remain open. No marker was removed on an installed system.
+
+### Local completion journal on 25 December
+
+At `a81c776` the [Linux installer job](https://github.com/Shapehost/shapebox/actions/runs/51807418728/job/160164372682)
+passed the stable startup, lost registration authority and control-plane
+mismatch cases with the new grant bindings.
+
+The [local completion writer](../../design/upgrade-report.md#writing-the-local-completion-receipt)
+now retains the startup descriptors through both final journal writes.
+Independent review moved the backup and replacement check before startup.
+Six local race tests passed for compact receipt compatibility, extended
+receipt validation, plan authority, interrupted replay, generation
+continuity and initial installation. Linux integration vet passed.
+The [record builder](../../../internal/serviceinstall/upgrade_completion_linux_test.go)
+and [write interruption fixtures](../../../internal/serviceinstall/upgrade_completion_write_linux_test.go)
+still require hosted Linux execution. No installed apply ran. The earlier
+stage observations must come from the apply owner. Marker publication,
+restart recovery and authenticated delivery remain open.
+
+### Terminal marker publication on 25 December
+
+At `dbc8b28` the [Linux nodeclient job](https://github.com/Shapehost/shapebox/actions/runs/51808303990/job/160167179032)
+passed the package suite. Its verbose subset omitted the terminal heartbeat
+cases. The CI scripts now require individual passes for those cases, both
+completion suites and [terminal publication](../../../internal/serviceinstall/upgrade_terminal_publish_linux_test.go).
+
+The [release protocol](../../design/upgrade-report.md#releasing-the-agent-after-verification)
+now waits for confirmation of the agent's final file checks before the
+[installer exchange](../../design/upgrade-report.md#publishing-the-completed-marker).
+Local Linux cross-vet and shell syntax checks passed. Five portable race
+tests passed for pending and terminal parsing, compact and extended receipts
+and heartbeat echo. Hosted Linux evidence for the exchange and separate
+service accounts remains pending. Installed apply, independent comparison,
+explicit settlement acknowledgement and recovery drills remain open.
+
+### Live terminal comparison on 25 December
+
+At `531e61e` the [Linux installer job](https://github.com/Shapehost/shapebox/actions/runs/51809194084/job/160170002304)
+passed `TestUpgradeCompletionRecords` and `TestUpgradeCompletionWrite`.
+
+The [private control-plane comparison](../../design/upgrade-report.md#comparing-the-live-terminal-heartbeat)
+now binds settlement to the accepted heartbeat. Three parser tests and
+six machines tests passed under the race detector with PostgreSQL 16.16
+for the database cases. Linux integration vet passed. The
+[live report tests](../../../internal/machines/upgrade_report_live_integration_test.go)
+checked a lost reply and conflicting retry, an intervening heartbeat,
+inventory drift, cancellation, audit failure, duplicate names, stale
+sequence, refusal and retry before settlement. Only the matching receipt
+can win competing submissions. The reviewer was a fixture. No approved
+delivery channel, installed acknowledgement or marker removal was tested.
+
+### Settlement acknowledgement and cleanup on 25 December
+
+At `b793d2e` the [PostgreSQL migration job](https://github.com/Shapehost/shapebox/actions/runs/51807163793/job/160163665668)
+passed after the earlier failure. At `85163d5` the
+[Linux installer job](https://github.com/Shapehost/shapebox/actions/runs/51810280756/job/160173452279)
+passed terminal publication and the separate-account peer test. The
+[nodeclient job](https://github.com/Shapehost/shapebox/actions/runs/51810280756/job/160173452211)
+passed terminal heartbeat reporting and refused release without the
+agent's final file check.
+
+Independent review found that checking only the latest receipt would
+miss an earlier damaged record. The [retirement operation](../../design/upgrade-report.md#retiring-an-acknowledged-terminal-marker)
+now verifies the chain from the original installation. Five portable
+tests and four PostgreSQL 16.16 tests passed under the race detector,
+including acknowledgement matching, replay, settlement and retry.
+Linux integration vet and shell syntax checks passed. The
+[20 retirement cases](../../../internal/serviceinstall/upgrade_terminal_retire_linux_test.go)
+await hosted Linux execution. The acknowledgement source remains a
+fixture. No installed marker was removed or recovery drill performed.
+
+### Reopening intent and pending publication on 25 December
+
+The private [controlled start](../../design/upgrade-report.md#controlled-node-start)
+now takes the verified helper observation and nine earlier stage times.
+It syncs reopening intent before publishing the pending pair and keeps
+the marker open through startup. Independent review moved the first
+agent lock and identity check ahead of the point of no automatic rollback.
+The later sequence capture still runs under the agent lock.
+
+Five local race tests passed for pending parsing, snapshot verification,
+canonical records, retained rollback intent and completion bindings.
+Linux integration vet and shell syntax checks passed. Both unit and
+PostgreSQL jobs on `361e526` rejected the stable identity fixture.
+It now sets DATA to 0700 and separately checks rejection of 0755. The
+[16 reopening and seven identity cases](../../../internal/serviceinstall/upgrade_reopen_linux_test.go)
+await hosted Linux execution. The earlier stage writer, installed apply
+command, independent confirmation channel and installed drill remain
+open. No service was started on an installation.
+
+### Helper verification before reopening on 25 December
+
+At `45ddb1d` the [Linux installer job](https://github.com/Shapehost/shapebox/actions/runs/51811863055/job/160178498533)
+passed the terminal retirement suite with the required individual cases.
+
+The [helper review](../../design/upgrade-report.md#helper-health-before-reopening)
+now checks the replacement process and generation before the durable
+verification record. Independent review added refusal of intervening
+node and forwarding transitions. Six local race tests passed for pending
+parsing, independent snapshots, canonical records, rollback intent,
+completion bindings and generation comparisons. Linux integration vet
+and shell syntax checks passed. Hosted Linux evidence remains pending
+for 31 helper health cases, 15 journal cases and a generation mismatch
+between stages. The stopped resource-envelope path remains blocked
+pending a design decision. No installed apply or rollback ran.
