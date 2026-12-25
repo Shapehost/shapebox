@@ -10708,3 +10708,20 @@ The plaintext scratch restore compared 132 tables and 118 rows and dropped
 its database. Recomputing both the inventory digest and summary after
 altering a row count still failed the real restore comparison and cleaned
 up. L12, independent custody and installed recovery timings remain open.
+
+### Rollback recovery in a fresh process on 26 December
+
+S08 [Linux rollback recovery](../../design/upgrade-report.md#conditional-rollback-inventory-promotion)
+now requires eight named passes across swap and candidate rollback.
+Each path covers a fresh reader, stale observation, stale successor and
+predecessor replacement during the second issuer challenge. Native and
+Linux AMD64 vet passed. The local race run passed the observation writer
+exit and 21 promotion recovery cases. The foreign-owner case skipped
+without root. Hosted Linux must verify the new cases and ownership.
+
+S04 [paired Linux review](https://github.com/Shapehost/shapebox/actions/runs/51854483734/job/160314780830)
+at `b08078e8d` reported 221 cold witness processes and 72 enrollment
+challenges through pre-apply. Warm and four-owner reviews each reported
+125 processes before custody checks and 225 through those checks.
+The detached enrollment observer withheld evidence without approval.
+The fixture supplies no authority to remove retained installation records.

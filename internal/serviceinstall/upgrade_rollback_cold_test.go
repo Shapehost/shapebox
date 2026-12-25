@@ -49,9 +49,26 @@ func TestRollbackObservationWriter(t *testing.T) {
 	os.Exit(73)
 }
 
+type coldObservationPin struct {
+	Root, Node, Plan, Digest string
+}
+
+func (p coldObservationPin) load(step context.Context) (rollbackWitnessEvidence, error) {
+	dir, err := os.Open(p.Root)
+	if err != nil {
+		return rollbackWitnessEvidence{}, ErrRecoveryRequired
+	}
+	store := rollbackObservationStore{dir: dir, node: p.Node, plan: p.Plan, syncFile: (*os.File).Sync}
+	got, err := store.load(step, p.Digest)
+	if dir.Close() != nil || err != nil {
+		return rollbackWitnessEvidence{}, ErrRecoveryRequired
+	}
+	return got, nil
+}
+
 // Wait for process exit before accepting the stored record. Each challenge
 // reopens the observer directory and reads the externally pinned bytes.
-func coldRollbackObserver(t *testing.T, parent context.Context, node string, e rollbackWitnessEvidence) func(context.Context) (rollbackWitnessEvidence, error) {
+func coldRollbackObserver(t *testing.T, parent context.Context, node string, e rollbackWitnessEvidence) coldObservationPin {
 	t.Helper()
 	plan := e.baseline.plan
 	raw, err := encodeRollbackObservation(node, plan, e)
@@ -80,20 +97,9 @@ func coldRollbackObserver(t *testing.T, parent context.Context, node string, e r
 	if !ok || exit.ExitCode() != 73 || ctx.Err() != nil || digest != hash(raw) {
 		t.Fatal("observer failed to retain the original record before exit")
 	}
-	observe := func(step context.Context) (rollbackWitnessEvidence, error) {
-		dir, err := os.Open(root)
-		if err != nil {
-			return rollbackWitnessEvidence{}, ErrRecoveryRequired
-		}
-		store := rollbackObservationStore{dir: dir, node: node, plan: plan, syncFile: (*os.File).Sync}
-		got, err := store.load(step, digest)
-		if dir.Close() != nil || err != nil {
-			return rollbackWitnessEvidence{}, ErrRecoveryRequired
-		}
-		return got, nil
-	}
-	if got, err := observe(parent); err != nil || got != e {
+	pin := coldObservationPin{root, node, plan, digest}
+	if got, err := pin.load(parent); err != nil || got != e {
 		t.Fatal("lost original restart observation after writer exit")
 	}
-	return observe
+	return pin
 }

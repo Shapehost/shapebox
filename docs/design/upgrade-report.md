@@ -1266,6 +1266,16 @@ identities and complete digest prefix must remain stable through the
 last challenge. Success returns the confirmed digest. Failure returns
 no digest. Neither outcome signs a snapshot or appends a row.
 
+The [Linux replay fixture](../../internal/serviceinstall/upgrade_rollback_reopen_linux_test.go)
+releases the original DATA lock after a lost append reply. A new process
+locks DATA and reopens the signed archive, digest directory and restart
+observation. The parent checks both locks at each challenge and retains
+the issuer and snapshot signing keys. The reader must refuse a stale
+observation or successor before asking the issuer. Replacing the predecessor
+with identical bytes during the second challenge must also withhold the
+digest. Both processes run under the same test account with simulated
+service inputs. Installed recovery and separate custody still need proof.
+
 ## Signed inventory archive
 
 The [archive](../../internal/serviceinstall/upgrade_inventory_archive.go)

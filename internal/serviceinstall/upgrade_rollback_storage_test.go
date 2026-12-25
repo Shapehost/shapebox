@@ -37,7 +37,7 @@ func testRollbackStorage(t *testing.T, original rollbackSnapshotSigner, signed u
 		return root
 	}
 	t.Run("store_process_exit", func(t *testing.T) {
-		observe := coldRollbackObserver(t, t.Context(), node, evidence)
+		observe := coldRollbackObserver(t, t.Context(), node, evidence).load
 		got, err := observe(t.Context())
 		if err != nil || got != evidence {
 			t.Fatal("failed cold reopen", err)
