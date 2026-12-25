@@ -20,6 +20,12 @@ trusted absolute paths. Set `REV` to the reviewed full lowercase commit ID,
 to a separate private directory outside the checkout and `TOOLS`. Anyone who
 can replace the candidate must be unable to change the retained digest.
 
+The two local verifier builds must match byte for byte. The helper checks
+the exact path and Go version in the build report, the Shapebox command
+package, Darwin ARM64 with cgo disabled, and one clean Git revision equal
+to `REV`. Duplicate settings or matching text inside unrelated flags cause
+refusal before Docker starts.
+
 From the checkout root in zsh, review the plan before running the build.
 
 ```sh
