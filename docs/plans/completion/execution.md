@@ -10768,3 +10768,23 @@ foreign-owner refusal. S32 [separate-cluster job 160318057289](https://github.co
 at `6e58948bd` passed scheduled takeover and fenced startup, including
 missing or conflicting receipts and stale key evidence. These fixtures
 leave installed recovery and independent custody open.
+
+### Host-stack evidence on 26 December
+
+S07 [host-stack checks](../../runbooks/host-stack-upgrades.md) now reject
+ambiguous baselines and heartbeat reports before storage. The existing
+digest vectors passed under the race detector. PostgreSQL 16 race tests
+passed for the mutual TLS endpoint, upgrade heartbeat acceptance and
+invalidation, guarded suspension and resume, and stored null handling.
+The rejected reports preserved the prior sequence and changed-stack
+state. No installed compatibility class or pool admission follows.
+
+S10 [Linux PostgreSQL job 160324650731](https://github.com/Shapehost/shapebox/actions/runs/51857538677/job/160324650731)
+at `fe93a39f1` passed the split-role bootstrap test and both incompatible
+migration cases. S09 [release comparison 160323360776](https://github.com/Shapehost/shapebox/actions/runs/51856783163/job/160323360776)
+at CI merge `469f4ee` of `e9727f50a` into `5840dc061` matched both Linux
+builds. Archive SHA-256 was
+`febe3255a4ceda3eb106e8892a75ff1f5a5f404c350c8ed55be38ff2ca716640`
+and companion SHA-256 was
+`9741f2a781ac0deaf8c74afb6700b3baba023be365079601fbb16c454fc0fcb2`.
+Both builders used disposable keys.
