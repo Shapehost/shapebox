@@ -786,7 +786,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 					locked: locked, send: send, receive: receive,
 				}
 				next.compare(t, ctx)
-				if locks != 1 || builds != 12 || drains != 20 {
+				// The two retained journal mismatches each add one baseline
+				// build and drain under the same lock, without a history walk.
+				if locks != 1 || builds != 14 || drains != 22 {
 					t.Fatal("incomplete service identity review", locks, builds, drains)
 				}
 				must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))

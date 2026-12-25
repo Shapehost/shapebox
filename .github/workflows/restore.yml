@@ -10,6 +10,13 @@ on:
       - go.mod
       - go.sum
       - migrations/**
+      - cmd/control-plane/**
+      - internal/config/**
+      - internal/enrollment/**
+      - internal/executiongrant/**
+      - internal/httpapi/**
+      - internal/nodepki/**
+      - internal/securityepoch/**
       - internal/cprecovery/**
       - internal/audit/**
       - internal/auth/**

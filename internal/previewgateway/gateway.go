@@ -415,20 +415,35 @@ func (g *Gateway) bootstrap(w http.ResponseWriter, r *http.Request, host string)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	session, e := g.store.ConsumePreviewTicket(ctx, r.PostForm.Get("token"), host)
-	if e != nil || session.ExpectedHost != host || !session.ExpiresAt.After(time.Now()) {
+	stop := context.AfterFunc(g.ctx, cancel)
+	defer stop()
+	// AfterFunc is asynchronous even when shutdown has already started.
+	// Refuse before consuming a one-use ticket and withhold late replies.
+	if g.ctx.Err() != nil || ctx.Err() != nil {
 		http.Error(w, "preview bootstrap refused", 403)
 		return
 	}
-	// The new session's first request is recognized (limits.go).
-	g.learnSession(session.Token, session.UserID, session.ExpiresAt)
-	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: session.Token, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: session.ExpiresAt})
+	session, e := g.store.ConsumePreviewTicket(ctx, r.PostForm.Get("token"), host)
+	if e != nil || g.ctx.Err() != nil || ctx.Err() != nil || session.ExpectedHost != host || !session.ExpiresAt.After(time.Now()) {
+		http.Error(w, "preview bootstrap refused", 403)
+		return
+	}
 	var random [16]byte
 	if _, e := rand.Read(random[:]); e != nil {
 		http.Error(w, "preview unavailable", 503)
 		return
 	}
 	nonce := base64.RawStdEncoding.EncodeToString(random[:])
+	// The new session's first request is recognized (limits.go).
+	g.learnSession(session.Token, session.UserID, session.ExpiresAt)
+	// Learning can wait on the limiter lock. Drop the hint if shutdown
+	// or expiry overtook the response while we waited.
+	if g.ctx.Err() != nil || ctx.Err() != nil || !session.ExpiresAt.After(time.Now()) {
+		g.forgetSession(session.Token)
+		http.Error(w, "preview bootstrap refused", 403)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: session.Token, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: session.ExpiresAt})
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	fmt.Fprintf(w, `<!doctype html><meta name="referrer" content="no-referrer"><title>Opening private preview</title><a href="/">Open preview</a><script nonce="%s">location.replace('/')</script>`, nonce)

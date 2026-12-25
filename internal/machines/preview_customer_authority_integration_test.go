@@ -302,6 +302,12 @@ func checkCustomerApprovalRestore(t *testing.T, backup func(context.Context, *sq
 	raw, pin := record(a, b, fresh)
 	retained := authority
 	retained.MinimumInvalidThrough = floor
+	fetches := 0
+	fetch := retained.Fetch
+	retained.Fetch = func(c context.Context, nonce [32]byte) (customerApproval, []byte, error) {
+		fetches++
+		return fetch(c, nonce)
+	}
 	previous := recorded
 	loaded, err := restored.loadCustomerPreview(ctx, freshScope, dashboard, shared, retained, raw, pin)
 	must(err)
@@ -309,6 +315,14 @@ func checkCustomerApprovalRestore(t *testing.T, backup func(context.Context, *sq
 		loaded.proof.assignment.commitment(b.BindingID) != a.commitment(b.BindingID) ||
 		loaded.authority.MinimumInvalidThrough != floor || recorded == previous || recorded == ([32]byte{}) {
 		t.Fatal("reloaded preview lost its binding, receipt, floor or fresh challenge")
+	}
+	loadedCurrent := func() bool {
+		a, b := loaded.proof.assignment, loaded.proof.reservation
+		return loaded.store.customerProofCurrent(ctx, loaded.authority, a, b, loaded.proof.receipt, a.Project, a.Origin, b.Generation)
+	}
+	previous = recorded
+	if !loadedCurrent() || fetches != 2 || recorded == previous || recorded == ([32]byte{}) {
+		t.Fatal("loaded preview did not obtain a new approval", fetches)
 	}
 	for _, failure := range []string{"stale_floor", "replay", "unavailable", "cancelled", "signed_error"} {
 		t.Run("reload_"+failure, func(t *testing.T) {
@@ -381,5 +395,10 @@ func checkCustomerApprovalRestore(t *testing.T, backup func(context.Context, *sq
 	}
 	if got, err := restored.loadCustomerPreview(ctx, freshScope, dashboard, shared, authority, raw, pin); !errors.Is(err, ErrConflict) || got != nil || !withdrew || restored.customerProofMatches(ctx, a, b, fresh, project, origin, b.Generation) {
 		t.Fatal("withdrawal during approval must prevent disclosure")
+	}
+	// The previously loaded handle still has a working operator. SQL must
+	// reject its withdrawn proof before another challenge leaves the store.
+	if loadedCurrent() || fetches != 2 || ctx.Err() != nil {
+		t.Fatal("loaded preview survived withdrawal or contacted the operator", fetches, ctx.Err())
 	}
 }
