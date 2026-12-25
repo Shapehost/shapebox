@@ -9,28 +9,42 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/fsidentity"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 	"golang.org/x/sys/unix"
 )
+
+// The independent reviewer must select and verify the historical two-admin
+// disclosure for this exact receipt and installation. Never reuse an earlier
+// result or combine multiple disclosures into permission to apply.
+type retainedDisclosureCheck func(context.Context, retainedPin, teardownproof.Installation) bool
 
 // Private read-only review. The caller independently authenticates the
 // current host, original verification records and retained witness key.
 // The DATA lock spans both nonce exchanges and all local observations.
 // A match authorizes no installation, journal change or checkpoint update.
-func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, decisions [][]byte) bool {
-	if w.fetch == nil || !inventoryKeyPresent(w.key) || !retainedWitnessPins(prior) || len(decisions) != len(prior) {
+func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, originals []retainedInstallation, check retainedDisclosureCheck) bool {
+	if check == nil || w.fetch == nil || !inventoryKeyPresent(w.key) || !retainedWitnessPins(prior) || len(originals) != len(prior) {
 		return false
 	}
 	prior = slices.Clone(prior)
 	w.key = bytes.Clone(w.key)
-	decisions = slices.Clone(decisions)
-	for i, raw := range decisions {
-		if len(raw) > MaxDecisionBytes {
+	// At most 32 installations. Own each plan and decision before any
+	// filesystem or witness callback can change the caller's buffers.
+	originals = slices.Clone(originals)
+	for i, v := range originals {
+		if len(v.plan) > maxConfigFile || len(v.decision) > MaxDecisionBytes {
 			return false
 		}
-		decisions[i] = bytes.Clone(raw)
+		originals[i].plan = bytes.Clone(v.plan)
+		originals[i].decision = bytes.Clone(v.decision)
 	}
 	return withRetainedLock(ctx, env, root, host, o, func(ctx context.Context, fs *fsys, data int, held func() bool, o retainedObservation) bool {
-		if !retainedDecisionsMatch(host, prior, o.Journals, decisions) || !held() {
+		for _, v := range originals {
+			if !held() || !v.expected.matchesRetainedPlan(host, v.plan) {
+				return false
+			}
+		}
+		if !retainedDecisionsMatch(host, prior, o.Journals, originals) || !held() {
 			return false
 		}
 		fetch := w.fetch
@@ -58,8 +72,16 @@ func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root
 			return held() && maps.Equal(archives, inspectRetainedArchives(ctx, env, fs, host, prior, o)) &&
 				held() && slices.Equal(journals, inspectRetainedJournals(ctx, data, host, prior, o)) && held()
 		}
-		return w.verify(ctx, host, prior, func(_ context.Context, _ Host, pins []retainedPin) bool {
-			return slices.Equal(pins, prior) && unchanged()
+		return w.verify(ctx, host, prior, func(step context.Context, _ Host, pins []retainedPin) bool {
+			if !slices.Equal(pins, prior) || !unchanged() {
+				return false
+			}
+			for i, pin := range pins {
+				if !held() || !check(step, pin, originals[i].expected.localInstallation()) || !held() {
+					return false
+				}
+			}
+			return unchanged()
 		}) && unchanged()
 	})
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 	"golang.org/x/sys/unix"
 )
 
@@ -335,6 +336,72 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 	local, ok = read(ctx)
 	if !ok || len(local.Journals) != 1 || !bytes.Equal(local.Journals[0].Plan, rawPlan) || !bytes.Equal(local.Journals[0].Receipt, rawReceipt) {
 		t.Fatal("unable to recover the pinned original journal after reinstall")
+	}
+	// Both installations used this DATA inode. Only the first has a completed
+	// teardown, and the second must never inherit its retained receipt.
+	nextIdentity, valid := originalDataDigest(next.InstallPlan, plan.Host)
+	successor := installationObservation{NodeID: next.Decision.NodeID, Journal: blocked.Install, DataIdentity: nextIdentity}
+	if !valid || nextIdentity != identity || !successor.matchesRetainedPlan(plan.Host, nextBytes) ||
+		!retainedDecisionMatches(blocked.CP, plan.Host, blocked.Install.PlanDigest, dvJSON(t, next.Decision)) {
+		t.Fatal("expected a valid second installation on the original DATA directory")
+	}
+	first := retainedInstallation{expected: expected, plan: installBytes, decision: decisionBytes}
+	second := retainedInstallation{expected: successor, plan: nextBytes, decision: dvJSON(t, next.Decision)}
+	for _, tc := range []struct {
+		name   string
+		inputs []retainedInstallation
+		want   bool
+		calls  int
+	}{
+		{"chain original", []retainedInstallation{first}, true, 2},
+		{"chain successor", []retainedInstallation{second}, false, 0},
+		{"chain mixed", []retainedInstallation{first, second}, false, 0},
+		{"chain longer", []retainedInstallation{first}, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			head := slices.Clone(pins)
+			if tc.name == "chain longer" {
+				head = append(head, retainedPin{FileSHA256([]byte("next plan")), FileSHA256([]byte("next receipt"))})
+			}
+			body, err := json.Marshal(retainedStatement{Host: plan.Host, Pins: head})
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			client := retainedWitness{key: witnessPub, fetch: func(_ context.Context, h Host, nonce [32]byte) ([]byte, []byte, error) {
+				calls++
+				if h != plan.Host {
+					t.Fatal("wrong witness host")
+				}
+				data, err := os.Open(f.host(fxData))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer data.Close()
+				if err := unix.Flock(int(data.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+					t.Fatal("missing exclusive DATA lock", err)
+				}
+				msg := append([]byte(retainedWitnessDomain), nonce[:]...)
+				return body, ed25519.Sign(witnessKey, append(msg, body...)), nil
+			}}
+			reviews := 0
+			compare := func(step context.Context, pin retainedPin, observed teardownproof.Installation) bool {
+				reviews++
+				if calls != 1 || pin != pins[0] || observed != expected.localInstallation() || step.Err() != nil {
+					t.Fatal("unexpected installation disclosure")
+				}
+				return true
+			}
+			got := client.reviewLocked(t.Context(), f.env, root, plan.Host, pins, local, tc.inputs, compare)
+			if got != tc.want || calls != tc.calls || reviews > 1 || (reviews == 1) != tc.want {
+				t.Fatalf("accepted=%v challenges=%d disclosures=%d", got, calls, reviews)
+			}
+			lock, err := serviceinstall.LockInstallData(f.host(fxData))
+			if err != nil {
+				t.Fatal("leaked DATA lock", err)
+			}
+			lock.Close()
+		})
 	}
 	// No locally supplied observation enters the signed comparison.
 	for _, field := range []string{"node", "intent", "completion", "DATA", "plan", "file", "other plan bytes", "next decision", "decision reference", "decision whitespace", "missing decision"} {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
 // Compare the exact final row of an already verified full chain. An extra
@@ -79,4 +80,39 @@ func (s *Store) reviewTeardownExportSuccessor(ctx context.Context, authority tea
 		return zero, ErrConflict
 	}
 	return head, nil
+}
+
+// matchesRetainedExport compares one historical disclosure only. The caller
+// independently supplies the original approval pins, locked installation,
+// enrollment digest and authenticated successor. Never derive the successor
+// from the supplied rows or trim a later chain to make it fit. This checks
+// neither current administrator privileges nor present workload history.
+// A match is not a live revalidation or permission to apply a plan.
+func (p teardownExportPins) matchesRetainedExport(ctx context.Context, local teardownproof.Installation, enrollment [32]byte, successor teardownAssignmentAnchor, review teardownAssignmentReview, approvals [2][]byte, history []audit.Row) bool {
+	if ctx == nil || assignmentReviewExpired(ctx) || !p.valid() ||
+		!p.Scope.matchesInstallation(local) || enrollment != p.Scope.Installation.Enrollment ||
+		int64(len(history)) != p.Tip.Seq+1 || successor.Hash == [32]byte{} {
+		return false
+	}
+	expected := p.Tip
+	expected.Seq++
+	expected.Hash = successor.Hash
+	if successor != expected {
+		return false
+	}
+	approved, err := p.verify(review, approvals)
+	if err != nil {
+		return false
+	}
+	chain := audit.NewVerifier(1)
+	for _, row := range history {
+		if assignmentReviewExpired(ctx) {
+			return false
+		}
+		chain.Add(row)
+		if chain.Failed() {
+			return false
+		}
+	}
+	return chain.Finish(successor.Seq, successor.Hash[:]).Failure == nil && approved.matches(history) && !assignmentReviewExpired(ctx)
 }

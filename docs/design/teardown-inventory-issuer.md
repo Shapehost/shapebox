@@ -463,15 +463,35 @@ block teardown. Separate reviews cannot be combined into an authorization
 to clear mixed history. This decision permits no archive changes.
 
 The [retained history comparison](../../internal/nodeteardown/retained_review_linux.go)
-requires the original workload decision for each receipt in witness order.
-Under the DATA lock it checks the exact compact decision bytes, host,
-machine identity, enrollment, node and installation digest before asking
-the witness. Missing or exchanged decisions block comparison. A signed
-head with more entries requires a new complete set of evidence. A lab
-decision accepting loss cannot establish workload completion. The
-[single-installation reader](../../internal/nodeteardown/retained_readback_linux.go)
-also checks the saved installation plan and refuses additional journals.
-Neither comparison supplies the separate two-admin approvals.
+requires an independently retained installation plan, installation
+record and workload decision for each receipt in witness order. Under
+the DATA lock it checks the canonical installation plan bytes, plan
+digest and original DATA identity. Each receipt must match its own
+plan file, intent, completion and enrolled node. The exact compact
+decision must bind that installation, machine and node and record
+workload completion. A lab decision accepting loss is insufficient.
+
+Missing or exchanged evidence blocks comparison before the first
+witness challenge. A longer signed history requires a new complete
+set of evidence. The [single-installation reader](../../internal/nodeteardown/retained_readback_linux.go)
+uses the same plan checks and refuses additional journals.
+Between two witnessed heads the locked reviewer requires an independent
+disclosure check for each original installation in order. It rechecks
+the lock around each call and compares the archives and journals again.
+A missing check or any refusal stops the review. The Linux fixture uses
+a stand-in for the reviewer. Connecting it to a separate control plane
+across multiple retained installations remains open.
+
+The [historical disclosure check](../../internal/machines/teardown_inventory_successor.go)
+compares one independently pinned installation and enrollment with
+the exact signed inventory and both administrator signatures. Supply
+the complete audit history retained at disclosure and the independently
+authenticated successor for that installation. The verifier checks the
+chain from its first row through the pinned successor and requires the
+last row to be the matching disclosure event. Do not select a convenient
+prefix of a later history. This private comparison checks the event
+against the original approval window. It cannot confirm present access,
+replace a fresh control-plane check or authorize changes to archives.
 
 The [export verifier](../../internal/machines/teardown_inventory_approval.go)
 requires deletion and reservation release for every machine. It checks
