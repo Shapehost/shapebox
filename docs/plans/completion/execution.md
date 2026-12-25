@@ -9009,3 +9009,17 @@ recorded 134 passes without skips, including the new future heartbeat
 case during takeover. Both runs passed three Android capture replays,
 reported no leftover test databases or roles and stopped both servers.
 The general workflow preceded the preview stream regression test.
+
+## Rechecking installation state during service observations
+
+For S04 the paired history walk pins the installed smoke profile before
+checking services, verifies its identity after drain and checks its bytes
+again at the end. A matching operator source cannot substitute for a
+changed installed file. The isolated fixture requires refusal during a
+repeat walk and before another drain, followed by a stable comparison
+after restoration. This private review cannot authorize teardown.
+
+For S08 a successful service observation requires another authorized
+drain check before returning retry guidance. A cleared or reclassified
+refusal requires recovery. The Linux tests cover both transitions and
+stable runtime and checkpoint refusals. Installed proof remains open.

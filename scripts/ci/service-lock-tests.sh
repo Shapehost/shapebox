@@ -113,6 +113,7 @@ require_pass TestUpgradeForwardObservations/unmanaged_group
 require_pass TestUpgradeForwardObservations/forwarding_{present,absent,missing,unexpected,wrong_path,busy,frozen,appeared,replaced,thread}
 require_pass TestUpgradeStoppedResourceContinuity/{stage5,stage10}/forwarding_{static,present,unexpected,missing_group,late_replacement}
 require_pass TestUpgradeForwardObservations/authority_before_{inventory,probe,host}
+require_pass TestUpgradeForwardWorkspace/{runtime_cleared_during_check,runtime_became_checkpoint,stable_runtime,stable_checkpoint}
 require_pass TestUpgradeForwardWorkspace/grant_expired_{during_check,in_revalidate}
 
 # Keep the evidence visible in the hosted log tail.

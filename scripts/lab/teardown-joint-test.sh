@@ -99,6 +99,7 @@ case "${1-}" in
   "") fixture=TestTeardownJointOrdinaryFixture;;
   ordinary-review) config_mount=/etc/shapebox-services; fixture=TestTeardownOrdinaryFixture;;
   composed-review) fixture=TestTeardownOrdinaryComposedFixture;;
+  paired-review) fixture=TestTeardownPairedComposedFixture;;
   paired) fixture=TestTeardownJointPairedFixture;;
   warm) fixture=TestTeardownJointWarmFixture;;
   four) fixture=TestTeardownJointFourOwnerFixture;;
@@ -107,7 +108,7 @@ case "${1-}" in
 esac
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
 case "${1-}" in
-  ordinary-review|composed-review) unset SHAPEBOX_TEST_REFRESH_KEY;;
+  ordinary-review|composed-review|paired-review) unset SHAPEBOX_TEST_REFRESH_KEY;;
   *) [[ $SHAPEBOX_TEST_REFRESH_KEY =~ ^[0-9a-f]{64}$ ]];;
 esac
 cid=$(engine run -d --cidfile "$PWD/cid-$$" --rm --pull=never --network none --read-only \
@@ -143,6 +144,15 @@ for mode in ordinary composed; do
   for name in "$child" "$child/stable" "$child/late_terminal" "$child/late_paired_history"; do
     [[ $(grep -Fc -- "--- PASS: $name (" "$tmp/review") == 2 ]]
   done
+done
+# Exercise installed profile changes with both ordinary and mixed history.
+"$tmp/child" paired-review | tee "$tmp/review"
+if grep -Fq -- '--- SKIP:' "$tmp/review"; then exit 1; fi
+for name in TestTeardownPairedComposedFixture{,/ordinary,/ordinary_and_warm}; do
+  grep -Fq -- "--- PASS: $name (" "$tmp/review"
+done
+for name in TestTeardownPairedComposed{,/stable,/installed_profile_drift_during_repeat,/stable_after_restoration}; do
+  [[ $(grep -Fc -- "--- PASS: $name (" "$tmp/review") == 2 ]]
 done
 initdb -U postgres --no-locale -E UTF8 --auth-local=trust --auth-host=reject -D "$tmp/db" > "$tmp/init.log"
 pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k '$tmp'" -w start

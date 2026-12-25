@@ -148,7 +148,7 @@ func comparePairedInstallation(t *testing.T, ctx context.Context, f *fixture, q 
 	defer other.Close()
 	key := ed25519.NewKeyFromSeed(make([]byte, 32))
 	selection := inventoryQualification{QualificationChallengeID: claims.QualificationChallengeID, ExecutionPublicKey: public}
-	cases := []string{"stable", "signed fork omitted", "unit drift"}
+	cases := []string{"stable", "signed fork omitted", "unit drift", "installed profile drift during repeat"}
 	if len(claims.Paired.Restores) == 2 {
 		cases = append(cases, "reordered restores", "crossed snapshot bindings")
 	}
@@ -238,6 +238,37 @@ func comparePairedInstallation(t *testing.T, ctx context.Context, f *fixture, q 
 					}
 					return valid
 				})
+				if name == "installed profile drift during repeat" {
+					if e != nil || p.pairedOutput.repeat == nil {
+						t.Fatal("missing verified history", e)
+					}
+					// Leave the matching operator source intact. Change only the
+					// disposable installed copy after the real drain succeeds.
+					const path = serviceinstall.TeardownConfigRoot + "/smoke-profile.json"
+					drain := p.env.Drain
+					changed := false
+					p.env.Drain = func(ctx context.Context, profile hostruntime.Profile) error {
+						if err := drain(ctx, profile); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+							t.Fatal(err)
+						}
+						changed = true
+						return nil
+					}
+					accepted := p.pairedOutput.repeat()
+					p.env.Drain = drain
+					// A new walk must refuse before drain, even though the
+					// operator source still matches the installation plan.
+					retried := p.pairedOutput.repeat()
+					if err := os.WriteFile(path, f.profile, 0600); err != nil {
+						t.Fatal(err)
+					}
+					if !changed || accepted || retried || ctx.Err() != nil {
+						t.Fatal("wrong installed profile refusal boundary", changed, accepted, retried, ctx.Err())
+					}
+				}
 				locked()
 				if !slices.Equal(p.unattributed, blockers) {
 					t.Fatal("changed planner blockers")
@@ -259,6 +290,8 @@ func comparePairedInstallation(t *testing.T, ctx context.Context, f *fixture, q 
 				wantReads, wantChecks, wantWalks = 1, 0, 1
 			case "unit drift":
 				wantWalks = 2
+			case "installed profile drift during repeat":
+				wantWalks = 4
 			}
 			if reads != wantReads || checks != wantChecks || builds != 1+wantChecks || drains != builds+wantWalks {
 				t.Fatal("unexpected comparison boundary", err, reads, checks, builds, drains)
