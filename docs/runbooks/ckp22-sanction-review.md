@@ -65,3 +65,24 @@ three runs on each platform. Two CLI tests passed three runs on macOS.
 Linux vet passed for both library packages. All 52 CKP-22 Python tests
 passed, including UTF-8 byte limits and Go JSON escaping for the kernel
 field. No installed sanction, disarm or reboot ran.
+
+## Comparing retained receipts offline
+
+Supply a JSON array of the original output objects in table order to the
+[offline checker](../../scripts/lab/review_ckp22_sanctions.py). Use
+independently reviewed pins. For B alone supply the first two objects.
+
+```sh
+python3 -IB scripts/lab/review_ckp22_sanctions.py \
+  --scope B --run "$RUN" --data "$DATA" --node "$NODE" \
+  --plan-sha "$PLAN_SHA" --stack-sha "$STACK_SHA" --boot-b "$BOOT_B" < "$RECEIPTS"
+```
+
+For B and K together use `--scope BK` with all four objects and add
+`--boot-disarm "$BOOT_K" --boot-rearm "$BOOT_RETURN"` before redirection.
+The three boot IDs must differ. Require exit zero and exactly
+`CKP-22 offline receipt comparison matched scope B` or its `BK` equivalent
+for the selected scope. The 16 KiB input limit applies to the whole array.
+The comparison checks the original sanction time on B.2. It cannot
+establish order from clocks across boots, authenticate observations,
+replace heartbeat evidence or authorize G2 or G3.

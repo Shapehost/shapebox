@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"encoding/pem"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -74,6 +75,26 @@ func ReviewQualifiedIdentity(raw, caPEM []byte, node, serverURL, serverCAHash, p
 }
 
 func reviewIdentity(raw, caPEM []byte, node, serverURL, serverCAHash string, accept func(*state) bool) (certificate, csr [32]byte, ok bool) {
+	certificate, csr, _, ok = reviewIdentityRecord(raw, caPEM, node, serverURL, serverCAHash, false, accept)
+	return
+}
+
+// ReviewUpgradeIdentity checks a stopped agent's canonical state against the
+// pinned installation and active node trust. The caller must hold the state
+// lock, check for revocation, clear raw and independently compare the leaf
+// fingerprint and expiry. The persisted sequence counts attempts, not replies.
+func ReviewUpgradeIdentity(raw, caPEM []byte, node, serverURL, serverCAHash string) (sequence int64, certificate [32]byte, expires time.Time, ok bool) {
+	certificate, _, expires, ok = reviewIdentityRecord(raw, caPEM, node, serverURL, serverCAHash, true, func(s *state) bool {
+		sequence = s.Sequence
+		return sequence >= 0 && sequence < math.MaxInt64 && (&Client{state: *s}).validateQualification() == nil
+	})
+	if !ok {
+		return 0, [32]byte{}, time.Time{}, false
+	}
+	return
+}
+
+func reviewIdentityRecord(raw, caPEM []byte, node, serverURL, serverCAHash string, allowTrustSet bool, accept func(*state) bool) (certificate, csr [32]byte, expires time.Time, ok bool) {
 	// Match readStateSecretAt's bound before decoding any key material.
 	if len(raw) == 0 || len(raw) > 16384 || len(caPEM) > nodepki.MaxPEMBytes || len(node) != 32 || !validNodeID(node) || len(serverCAHash) != 64 || len(serverURL) > len(raw) {
 		return
@@ -104,10 +125,6 @@ func reviewIdentity(raw, caPEM []byte, node, serverURL, serverCAHash string, acc
 		return
 	}
 
-	ca, err := nodepki.ParseCA(caPEM)
-	if err != nil {
-		return
-	}
 	request, err := nodepki.ParseCSR(s.CSRPEM)
 	if err != nil || !bytes.Equal(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: request.Raw}), s.CSRPEM) {
 		return
@@ -118,8 +135,28 @@ func reviewIdentity(raw, caPEM []byte, node, serverURL, serverCAHash string, acc
 	}
 	leaf, err := x509.ParseCertificate(block.Bytes)
 	if err != nil || leaf.IsCA || len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://shapebox/nodes/"+node ||
-		!bytes.Equal(leaf.RawSubjectPublicKeyInfo, request.RawSubjectPublicKeyInfo) ||
-		verifyUnder(nodepki.NodeTrustMember{Certificate: ca}, leaf) != nil {
+		!bytes.Equal(leaf.RawSubjectPublicKeyInfo, request.RawSubjectPublicKeyInfo) {
+		return
+	}
+	var issuer nodepki.NodeTrustMember
+	if allowTrustSet {
+		trust, err := nodepki.ParseNodeTrust(caPEM)
+		if err != nil {
+			return
+		}
+		member, found := trust.IssuerOf(leaf)
+		if !found || member.Role != nodepki.NodeTrustActive {
+			return
+		}
+		issuer = member
+	} else {
+		// Enrollment reviews require their original single PEM issuer.
+		issuer.Certificate, err = nodepki.ParseCA(caPEM)
+		if err != nil {
+			return
+		}
+	}
+	if verifyUnder(issuer, leaf) != nil {
 		return
 	}
 
@@ -147,5 +184,5 @@ func reviewIdentity(raw, caPEM []byte, node, serverURL, serverCAHash string, acc
 	if err != nil || !bytes.Equal(public, request.RawSubjectPublicKeyInfo) {
 		return
 	}
-	return sha256.Sum256(leaf.Raw), sha256.Sum256(request.Raw), true
+	return sha256.Sum256(leaf.Raw), sha256.Sum256(request.Raw), leaf.NotAfter.UTC(), true
 }
