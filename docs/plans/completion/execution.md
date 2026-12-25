@@ -8361,3 +8361,18 @@ Recovery and cancellation passed 100 shuffled runs with race detection.
 The disposable PostgreSQL 16.16 fixture passed expiry, database loss
 and operator withdrawal and the server stopped. This covers local
 publication shutdown. Public gateway behavior remains unverified.
+
+## Repeated captures in reboot inventory on 25 December
+
+The [shared inventory reader](../../../internal/hostruntime/reboot_inventory_node_held_linux.go)
+now compares captures of one stopped start before returning ready or
+deleted pairs. A different source assignment or different root or data
+contents produces a snapshot record refusal at the conflicting intent.
+Different starts can have different contents. The [fixture](../../../internal/hostruntime/reboot_inventory_repeated_linux_test.go)
+checks each pair separately before combining it with the other.
+
+The portable owner tests reported 17 passes including subtests with
+race detection and shuffling. Linux AMD64 compilation and vet passed.
+The workflow accepted 20 synthetic passes and rejected each individual
+skip. Linux execution and installed recovery remain unverified. These
+checks grant no authority to alter retained records.

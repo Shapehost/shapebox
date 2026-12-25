@@ -181,6 +181,7 @@ func (s *recoveryInventorySnapshot) validatePairedSnapshots(q RecoveryInventoryR
 			return nil, refuse(reason, path.Join(dir, id))
 		}
 	}
+	starts := make(map[string]*snapshotRecord)
 	sort.Strings(ids)
 	for _, id := range ids {
 		m := members[id]
@@ -293,6 +294,13 @@ func (s *recoveryInventorySnapshot) validatePairedSnapshots(q RecoveryInventoryR
 		if !set.binding.valid() {
 			return nil, refuse(reason, intentName)
 		}
+		// Deletion removes the clones, but the manifest still describes
+		// the disks of the same stopped start as any remaining ready pair.
+		if prior := starts[r.Command.SourceStartOperationID]; prior != nil &&
+			!sameStoppedCapture(prior.Command, r.Command, prior.Manifest.Root, prior.Manifest.Data, manifest.Root, manifest.Data) {
+			return nil, refuse(reason, intentName)
+		}
+		starts[r.Command.SourceStartOperationID] = r
 		binding := set.binding
 		for _, name := range m {
 			s.claimNodeHeld(name, recoverySnapshotKind, func(n *RecoveryGraphNode) { n.Snapshot = &binding })

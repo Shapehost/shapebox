@@ -103,14 +103,8 @@ func verifyDeletedSnapshotHistoryAt(ctx context.Context, workspace *os.File, for
 		}
 		out = append(out, e)
 	}
-	starts := make(map[string]*DeletedSnapshotEvidence)
 	for i := range out {
-		item := &out[i]
-		c := item.Capture
-		if prior := starts[c.SourceStartOperationID]; prior != nil && !sameStoppedSnapshot(prior, item) {
-			return nil, fmt.Errorf("%w: inconsistent stopped snapshot source", ErrRecoveryRequired)
-		}
-		starts[c.SourceStartOperationID] = item
+		c := out[i].Capture
 		if operations[c.SourceStartOperationID] || operations[c.DiskOwnerOperationID] || operations[c.StopOperationID] {
 			return nil, ErrRecoveryRequired
 		}

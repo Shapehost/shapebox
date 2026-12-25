@@ -26,10 +26,9 @@ type DeletedSnapshotEvidence struct {
 
 // Separate captures of one stopped start can have distinct snapshot IDs,
 // manifest times and clone inodes. The source and disk contents must agree.
-func sameStoppedSnapshot(a, b *DeletedSnapshotEvidence) bool {
-	prior := a.Capture
-	prior.SnapshotID = b.Capture.SnapshotID
-	return a.Root == b.Root && a.Data == b.Data && sameSnapshotSource(prior, b.Capture)
+func sameStoppedCapture(a, b SnapshotCommand, rootA, dataA, rootB, dataB SnapshotDisk) bool {
+	a.SnapshotID = b.SnapshotID
+	return rootA == rootB && dataA == dataB && sameSnapshotSource(a, b)
 }
 
 // Inputs come from one verified, rechecked snapshot walk. A stopped
@@ -71,7 +70,7 @@ func deletedSnapshotOwners(history []DeletedSnapshotEvidence, forks []SnapshotRe
 			return nil, ErrRecoveryRequired
 		}
 		if old := starts[c.SourceStartOperationID]; old != nil {
-			if !sameStoppedSnapshot(old, item) {
+			if !sameStoppedCapture(old.Capture, c, old.Root, old.Data, item.Root, item.Data) {
 				return nil, ErrRecoveryRequired
 			}
 		} else {

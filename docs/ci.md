@@ -423,6 +423,11 @@ and digests. The reader must return no history or owners on disagreement
 and leave the workspace unchanged. A later start can have new contents.
 CI requires the matching pair, both digest refusals and all four portable
 [owner comparisons](../internal/hostruntime/deleted_snapshot_owners_test.go).
+The [reboot inventory cases](../internal/hostruntime/reboot_inventory_repeated_linux_test.go)
+check two ready pairs and a ready pair alongside a deleted one. Each
+pair must pass separately. The combined inventory must reject root,
+data or assignment drift for the same start and allow changed disks
+for a later start. The runner requires the parent and all ten cases.
 
 The interoperability step sets
 `SHAPEBOX_TEST_PYTHON=/usr/bin/python3` in the pinned Go image. It builds
