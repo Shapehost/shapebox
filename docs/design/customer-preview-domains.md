@@ -936,6 +936,13 @@ for both copy directions to finish before acknowledging the matching
 close. PostgreSQL shows the browser attachment released before the test
 withdraws the binding.
 
+In the fresh case the same Chromium tab navigates again with its
+original cookie. The fixture pauses the request before authorization,
+waits for the first attachment to be released and withdraws the binding.
+The gateway returns 409 with no redirect or new cookie. The route and
+browser session remain live, the node stays connected and the guest
+receives only the first request.
+
 In the replay case, after withdrawal, a request with the cookie Chromium sent
 returns 409 without a new cookie or another open. The test checks this
 before revoking the route. Both node sockets

@@ -7098,3 +7098,21 @@ cancellation, SQL withdrawal and operator withdrawal. Integration vet
 passed for HTTP, machines and gateway. PostgreSQL 16.16 stopped.
 The node and guest were simulated. Public DNS, trusted deployment TLS
 and installed withdrawal during guest traffic remain open.
+
+## Browser withdrawal and hosted restore evidence on 25 December
+
+In the [fresh browser case](../../../internal/httpapi/preview_customer_browser_integration_test.go)
+Chromium sent its original cookie on a second navigation. SQL withdrawal
+before gateway authorization produced a non-cacheable 409 without a
+redirect, new cookie or second guest request. The route and session
+were still live and the node remained connected. Six HTTP tests passed
+under race detection with PostgreSQL 16.16, including fresh and replay
+browser cases and all three stream interruption cases. Integration vet
+passed. The guest and operator were fixtures. Public routing remains open.
+
+The [separate-cluster restore job](https://github.com/Shapehost/shapebox/actions/runs/51690815469/job/159788516466)
+on `ae0d84847` reported all 54 results required by that revision's
+runner. This included split roles, scheduled startup and takeover,
+customer route and access fencing and the full disaster recovery case.
+No temporary databases or roles remained and both servers stopped.
+This run predates the additional customer record reload assertions.

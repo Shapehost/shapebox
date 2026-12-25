@@ -115,6 +115,15 @@ try {
   await page.locator('#preview-dismiss').click();
   await page.locator('#preview-panel').waitFor({state:'hidden'});
   await panel.dispose();
+  if (!host) {
+    stage='withdrawal';
+    const refused=await popup.goto(preview+'/after-withdrawal');
+    assert.equal(refused.status(),409);
+    assert.equal(await refused.headerValue('cache-control'),'no-store');
+    assert.equal(await refused.headerValue('set-cookie'),null);
+    assert.equal(await refused.headerValue('location'),null);
+    assert.equal(refused.request().redirectedFrom(),null);
+  }
   passed=true;
 } catch {
   process.exitCode=1;

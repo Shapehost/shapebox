@@ -38,7 +38,7 @@ func TestCustomerPreviewBrowser(t *testing.T) {
 	t.Run("replay", func(t *testing.T) { runPreviewScenario(t, customerBrowser) })
 }
 
-func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *previewgateway.Gateway, token, project, machine, replayHost string, routeHost func() string) (*http.Cookie, string) {
+func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *previewgateway.Gateway, token, project, machine, replayHost string, routeHost func() string, withdraw func()) (*http.Cookie, string) {
 	t.Helper()
 	material, leaf, dashboardKey := customerBrowserCertificates(t)
 	defer clear(material.KeyPEM)
@@ -67,6 +67,11 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 	var issued atomic.Pointer[[32]byte]
 	var visited atomic.Pointer[http.Cookie]
 	var unsafeRequest atomic.Bool
+	// Hold the next navigation after the signed-in tab sends its cookie,
+	// then withdraw on the test goroutine before gateway authorization.
+	landed := make(chan struct{})
+	recheck := make(chan struct{})
+	resume := make(chan struct{})
 	var handlers sync.RWMutex
 	var draining bool
 	preview := newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -115,15 +120,44 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 			}
 			w.WriteHeader(resp.StatusCode)
 			io.Copy(w, resp.Body)
-		case r.Method == http.MethodGet && r.RequestURI == "/":
+		case r.Method == http.MethodGet && (r.RequestURI == "/" || r.RequestURI == "/after-withdrawal"):
 			cookies := r.Cookies()
 			digest := issued.Load()
 			if digest == nil || len(r.Header.Values("Referer")) != 0 || len(r.Header.Values("Cookie")) != 1 || len(cookies) != 1 || cookies[0].Name != previewgateway.CookieName || sha256.Sum256([]byte(cookies[0].Value)) != *digest {
 				reject()
 				return
 			}
+			if r.RequestURI == "/after-withdrawal" {
+				if withdraw == nil || r.Header.Get("Sec-Fetch-Dest") != "document" {
+					reject()
+					return
+				}
+				select {
+				case <-landed:
+				case <-r.Context().Done():
+					return
+				case <-resume:
+					reject()
+					return
+				}
+				select {
+				case recheck <- struct{}{}:
+				case <-r.Context().Done():
+					return
+				case <-resume:
+					reject()
+					return
+				}
+				<-resume
+				gateway.ServeHTTP(w, r)
+				return
+			}
 			gateway.ServeHTTP(w, r)
-			visited.Store(cookies[0])
+			if visited.CompareAndSwap(nil, cookies[0]) {
+				close(landed)
+			} else {
+				unsafeRequest.Store(true)
+			}
 		case r.Method == http.MethodGet && r.RequestURI == "/favicon.ico":
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -148,14 +182,37 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 		t.Fatal("browser input encoding failed")
 	}
 	defer clear(input)
-	cmd := exec.CommandContext(ctx, "node", "testdata/customer_preview.mjs")
+	child, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(child, "node", "testdata/customer_preview.mjs")
 	for _, key := range []string{"PATH", "HOME", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH", "SHAPEBOX_PLAYWRIGHT_MODULE"} {
 		if value, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
 	cmd.Stdin = bytes.NewReader(input)
-	out, err := cmd.Output()
+	var out []byte
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		out, err = cmd.Output()
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	select {
+	case <-recheck:
+		func() {
+			defer close(resume)
+			withdraw()
+		}()
+		<-done
+	case <-done:
+		close(resume)
+		if withdraw != nil {
+			t.Error("missing live browser withdrawal check")
+		}
+	}
 	// Chromium can finish reading before the gateway releases the attachment.
 	// CustomerListener.Close also disconnects accepted sockets, so wait for
 	// active handlers and prevent new gateway work before closing it.
@@ -170,7 +227,7 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 	}
 	if json.Unmarshal(out, &report) != nil || err != nil || !report.Passed || cookie == nil || unsafeRequest.Load() || !regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,4}$`).MatchString(report.Version) {
 		switch report.Stage {
-		case "startup", "dashboard", "project", "machine", "prepare", "submit", "headers", "form", "response", "preview", "cookies", "ticket cleanup", "dismiss":
+		case "startup", "dashboard", "project", "machine", "prepare", "submit", "headers", "form", "response", "preview", "cookies", "ticket cleanup", "dismiss", "withdrawal":
 		default:
 			report.Stage = "unknown"
 		}

@@ -580,11 +580,29 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, submitted := runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, "", routeHost)
+		withdrawAfterRelease := func() {
+			var released bool
+			err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(a.revoked_at IS NOT NULL)
+ FROM preview_attachments a JOIN preview_routes r ON r.id=a.preview_id WHERE r.expected_host=$1`, routeHost()).Scan(&released)
+			if err != nil || !released {
+				t.Fatal("expected browser attachment release before withdrawal", err)
+			}
+			withdraw()
+		}
+		_, submitted := runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, "", routeHost, withdrawAfterRelease)
+		select {
+		case <-unexpectedOpen:
+			t.Fatal("withdrawn browser request reached the node")
+		default:
+		}
+		if live, _ := broker.Live("node-a"); !live {
+			t.Fatal("node disconnected during withdrawal")
+		}
 		guest.verify(t)
 		var ok bool
 		err = f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(r.expected_host=$3 AND r.request_key=$4 AND r.customer_binding_id IS NOT NULL
-      AND r.phase='ready' AND r.revoked_at IS NULL
+      AND r.phase='ready' AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp()
+      AND (SELECT count(*)=1 AND bool_and(revoked_at IS NULL AND expires_at>clock_timestamp()) FROM preview_browser_sessions WHERE preview_id=r.id)
       AND (SELECT count(*)=1 AND bool_and(consumed_at IS NOT NULL) FROM preview_tickets WHERE preview_id=r.id)
       AND (SELECT count(*)=1 AND bool_and(revoked_at IS NOT NULL) FROM preview_attachments WHERE preview_id=r.id))
       FROM preview_routes r WHERE project_id=$1 AND machine_id=$2`, f.project, machine, routeHost(), submitted).Scan(&ok)
@@ -696,7 +714,7 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		if customerHandler == nil {
 			t.Fatal("customer dashboard required")
 		}
-		browserCookie, _ = runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, host, routeHost)
+		browserCookie, _ = runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, host, routeHost, nil)
 		guest.verify(t)
 		// Inspect the browser attachment before withdrawal or revoke can release it.
 		var total, released int
