@@ -1,0 +1,281 @@
+package serviceinstall
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"golang.org/x/sys/unix"
+)
+
+// Exercise the original directory locks and agent files. Only the fixture
+// callbacks model service control, the baseline and live host observations.
+func TestUpgradeStartWindow(t *testing.T) {
+	for _, name := range []string{
+		"stable", "invalid_grant", "other_data", "lost_units", "lost_config", "lost_data", "authority",
+		"late_authority", "deadline", "stopped_drift", "helper_drift", "start_error",
+		"record_error", "missing_ack", "marker_exchange", "identity_exchange",
+		"late_exchange", "canceled", "late_deadline",
+		"stage_one_missing", "stage_one_restart", "stage_one_forwarding",
+		"stopped_memory", "host_memory", "before_dispatch", "after_dispatch",
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newLockedCatalogFixture(t, "initial")
+			f, j := c.f, c.j
+			pin := func() *os.File {
+				t.Helper()
+				dir, err := os.Open(rootFixture(t))
+				journalOK(t, err)
+				t.Cleanup(func() { journalOK(t, dir.Close()) })
+				return dir
+			}
+			units, config := pin(), pin()
+			roots, err := lockUpgradeServiceRoots(j.data, units, config, units.Name(), config.Name())
+			journalOK(t, err)
+			defer roots.close()
+			var auth upgradeAuthorization
+			if !canonicalUpgradeRecord(string(f.sign(t)), &auth) {
+				t.Fatal("authorization")
+			}
+			plan := upgradeJournalPlan{1, f.b, auth}
+			proof := upgradeHistoricalProof{f.e, f.now}
+			if name == "invalid_grant" {
+				plan.Authorization.Signature = ""
+			}
+			if name == "other_data" {
+				proof.Host.DataInode++
+			}
+			var g hostruntime.HostGeneration
+			if !canonicalUpgradeRecord(string(upgradeJSON(t, proof.Generation)), &g) {
+				t.Fatal("generation")
+			}
+			g.CgroupInode++
+			g.HelperSHA256 = f.a.Artifacts.Helper
+			*g.Artifacts = f.a.Artifacts
+			g.ResourceEnvelope.NodeExecutableSHA256 = g.HelperSHA256
+			window, rows := healthJournalFixture()
+			for _, row := range rows {
+				row["_BOOT_ID"] = strings.ReplaceAll(g.BootID, "-", "")
+			}
+			target := upgradeJournalStamp{Dev: 1, Ino: 3, Size: f.b.TargetAgentSize}
+			proc := upgradeHelperProcess{pid: 42, start: 9, executable: target, digest: g.HelperSHA256}
+			node, helper, forwarding := expectedStoppedUnits(proof.Installed)
+			helper.MainPID = proc.pid
+			before := stoppedUpgradeUnits{
+				node:    upgradeUnitObservation{ServiceState: node, changed: 100},
+				helper:  upgradeUnitObservation{ServiceState: helper, control: helperMemoryCgroup, changed: 110},
+				process: proc, bootID: g.BootID,
+				meminfo: fmt.Sprintf("MemTotal: %d kB\n", proof.Host.MemoryTotalBytes/1024),
+			}
+			if proof.Installed.Forwarding != nil {
+				before.forwarding = upgradeUnitObservation{ServiceState: forwarding, changed: 90}
+			}
+			verified := before
+			verified.meminfo += "MemFree: 42 kB"
+			switch name {
+			case "stage_one_missing":
+				verified = stoppedUpgradeUnits{}
+			case "stage_one_restart":
+				// Every later sample agrees on the replacement process.
+				verified.process.start--
+			case "stage_one_forwarding":
+				verified.forwarding.changed++
+			}
+			node.ActiveState, node.SubState, node.MainPID = "active", "running", window.pid
+			after := runningUpgradeUnits{
+				node:   upgradeUnitObservation{ServiceState: node, control: nodeMemoryCgroup, invocation: window.invocation, started: window.started, changed: window.started + 1},
+				helper: before.helper, forwarding: before.forwarding, process: proc, nodeProcess: proc,
+				bootID: g.BootID, cgroupDevice: g.CgroupDevice, cgroupInode: g.CgroupInode,
+			}
+			after.nodeProcess.pid = window.pid
+			if name == "helper_drift" {
+				// Both running samples agree, but this is no longer the original helper.
+				after.process.start++
+			}
+			pending := upgradegrant.Pending{Plan: hash(upgradeJSON(t, plan)), Authorization: plan.Binding.AuthorizationSHA256}
+			write := func(path string, raw []byte, mode os.FileMode) {
+				t.Helper()
+				journalOK(t, exclusive(path, raw, mode))
+				journalOK(t, os.Chown(path, int(UID), int(GID)))
+			}
+			exchange := func(path string, raw []byte, mode os.FileMode) {
+				t.Helper()
+				write(path+".new", raw, mode)
+				journalOK(t, os.Rename(path+".new", path))
+			}
+			state := j.data.Name() + "/service-agent/"
+			identity := state + "identity.json"
+			marker := upgradeJSON(t, pending)
+			write(j.pending, marker, 0400)
+			write(state+"lock", nil, 0600)
+			write(identity, []byte("identity"), 0600)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			now := window.from
+			stops, captures, starts, records, waits, observations := 0, 0, 0, 0, 0, 0
+			reader := nodeHealthReader{
+				clock: func() (uint64, error) { return now, nil },
+				read: func(_ context.Context, cursor string) ([]byte, error) {
+					if cursor == "" {
+						return encodeHealthJournal(t, rows[:1]), nil
+					}
+					if cursor != window.cursor || observations != 1 {
+						t.Fatal("journal review out of order")
+					}
+					return encodeHealthJournal(t, rows), nil
+				},
+			}
+			w := upgradeStartWindow{
+				verified: verified, reader: reader,
+				exclusive: func(context.Context) error {
+					if name == "authority" || name == "late_authority" && observations == 2 {
+						return ErrRecoveryRequired
+					}
+					return nil
+				},
+				stopped: func(_ context.Context, digest string, installed Plan) (stoppedUpgradeUnits, error) {
+					stops++
+					if digest != proc.digest || installed.Agent.SHA256 != digest || starts != 0 {
+						t.Fatal("wrong stopped observation")
+					}
+					if stops == 2 {
+						switch name {
+						case "stopped_drift":
+							before.node.changed++
+						case "host_memory":
+							before.meminfo = "MemTotal: 1 kB\n"
+						case "stopped_memory":
+							before.nodeMemory = "MemoryMax=0"
+						case "before_dispatch":
+							now = window.started + 1
+						}
+					}
+					return before, nil
+				},
+				capture: func(step context.Context) (nodeHealthAttempt, error) {
+					captures++
+					if stops != 1 {
+						t.Fatal("baseline outside stopped observations")
+					}
+					b, err := reader.capture(step, g.BootID, pending.Plan)
+					journalOK(t, err)
+					a := nodeHealthAttempt{b, 16, fixtureStartOrigin(t, j.data, proof.NodeID)}
+					switch name {
+					case "deadline":
+						now += nodeHealthLimit
+					case "lost_units":
+						journalOK(t, unix.Flock(int(roots.units.held.Fd()), unix.LOCK_UN))
+					case "marker_exchange":
+						exchange(j.pending, marker, 0400)
+					case "identity_exchange":
+						exchange(identity, []byte("identity"), 0600)
+					case "canceled":
+						cancel()
+					}
+					return a, nil
+				},
+				start: func(step context.Context) error {
+					starts++
+					if _, ok := step.Deadline(); !ok || stops != 2 || captures != 1 || starts != 1 {
+						t.Fatal("start without bounded stopped review")
+					}
+					now = window.started
+					switch name {
+					case "before_dispatch":
+						now++
+					case "after_dispatch":
+						now--
+					case "start_error":
+						return context.DeadlineExceeded
+					case "lost_config":
+						journalOK(t, unix.Flock(int(roots.config.held.Fd()), unix.LOCK_UN))
+					}
+					return nil
+				},
+				recordStarted: func(context.Context) error {
+					records++
+					if starts != 1 || records != 1 {
+						t.Fatal("unexpected started record")
+					}
+					if name == "record_error" {
+						return ErrRecoveryRequired
+					}
+					return nil
+				},
+				await: func(step context.Context, pair upgradegrant.Pending, seq int64) (upgradegrant.HeartbeatAck, error) {
+					waits++
+					if _, ok := step.Deadline(); !ok || records != 1 || waits != 1 || pair != pending || seq != 17 {
+						t.Fatal("unbound acknowledgement wait")
+					}
+					now = window.until
+					ack := upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: window.invocation, Sequence: seq, Generation: g.SHA256(), Pending: pair}
+					if name != "missing_ack" {
+						write(state+nodeHealthAckName, upgradeJSON(t, ack), 0400)
+					}
+					switch name {
+					case "late_exchange":
+						exchange(j.pending, marker, 0400)
+					case "late_deadline":
+						now = window.from + nodeHealthLimit
+					}
+					return ack, nil
+				},
+				live: runningReportReview{
+					observe: func(context.Context, Plan, string) (runningUpgradeUnits, error) {
+						observations++
+						if name == "lost_data" && observations == 2 {
+							journalOK(t, unix.Flock(int(j.data.Fd()), unix.LOCK_UN))
+						}
+						return after, nil
+					},
+					generation: func(_ context.Context, pid int) (hostruntime.GenerationObservation, error) {
+						if pid != proc.pid {
+							t.Fatal("wrong helper PID")
+						}
+						return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: g, SHA256: g.SHA256()}, nil
+					},
+				},
+			}
+			got, err := w.run(ctx, roots, proof, plan, target)
+			if name == "stable" {
+				if err != nil || got != g.SHA256() || observations != 2 || waits != 1 || !roots.intact() {
+					t.Fatal("incomplete start window", err, stops, captures, starts, records, waits, observations)
+				}
+				return
+			}
+			if err != ErrRecoveryRequired || got != "" {
+				t.Fatal("released incomplete start evidence", err)
+			}
+			switch name {
+			case "start_error", "lost_config":
+				if starts != 1 || records != 0 || waits != 0 {
+					t.Fatal("recorded uncertain start")
+				}
+			case "record_error":
+				if records != 1 || waits != 0 {
+					t.Fatal("continued after failed record")
+				}
+			case "stage_one_missing", "stage_one_restart", "stage_one_forwarding":
+				if captures != 0 || starts != 0 {
+					t.Fatal("continued after loss of stage-one continuity")
+				}
+			case "before_dispatch", "after_dispatch":
+				if observations != 1 {
+					t.Fatal("did not reject out-of-window invocation at first sample", observations)
+				}
+			case "missing_ack", "late_exchange", "late_deadline", "helper_drift", "late_authority", "lost_data":
+				if waits != 1 {
+					t.Fatal("did not reach acknowledgement")
+				}
+			default:
+				if starts != 0 {
+					t.Fatal("started without prerequisites")
+				}
+			}
+		})
+	}
+}
