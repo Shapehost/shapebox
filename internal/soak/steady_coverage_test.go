@@ -63,6 +63,40 @@ func TestRecordedSampleConsistency(t *testing.T) {
 	}
 }
 
+func TestCleanupScrapeBoundaries(t *testing.T) {
+	a, b := soakPair()
+	b.baselineReserved = b.finalReserved
+	// B drains later. A sample just before B's drain is already outside
+	// the shared window but still has to agree with B's own boundary.
+	peer := writeRun(t, a)
+	for _, phase := range []string{PhaseDrain, PhaseFinal} {
+		for _, offset := range []time.Duration{-time.Nanosecond, 0} {
+			t.Run(phase+"/"+offset.String(), func(t *testing.T) {
+				dir := writeRun(t, b)
+				editSamples(t, dir, func(samples []Sample) []Sample {
+					extra := samples[3]
+					extra.Phase, extra.Time = phase, at(b.drain).Add(offset)
+					return append(samples[:3:3], extra, samples[3])
+				})
+				one, err := BuildReport(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				both, err := Combine([]string{dir, peer})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := offset == 0
+				for _, rep := range []Report{one, both} {
+					if rep.Pass != want || (rep.Observation != nil) != want {
+						t.Errorf("%s: pass=%v observation=%v, want both %v", rep.RunID, rep.Pass, rep.Observation != nil, want)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestSteadyScrapeGapsByTenant(t *testing.T) {
 	a, b := soakPair()
 	dir := writeRun(t, a)

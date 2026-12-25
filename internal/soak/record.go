@@ -430,16 +430,13 @@ func (info RunInfo) validManifest() bool {
 	return true
 }
 
-// drainProblem checks each tenant independently of pooled observations. Every
+// After per-tenant scrape validation, check the cleanup events. Every
 // drain action finishes before the first final scrape, even on failure.
 func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 	firstFinal := info.Finished
 	for _, s := range samples {
 		if s.Phase != PhaseFinal {
 			continue
-		}
-		if s.Time.Before(info.DrainStart) || s.Time.After(info.Finished) {
-			return "final scrape outside drain-to-finish interval"
 		}
 		if s.Time.Before(firstFinal) {
 			firstFinal = s.Time

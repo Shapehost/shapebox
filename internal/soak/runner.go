@@ -348,6 +348,10 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	// preserve_on_failure the drain skips the machine of the first failure,
 	// whether the steady phase ended by duration, failure or signal.
 	cleanup := context.WithoutCancel(ctx)
+	// Publish each boundary before the sampler can observe its new phase.
+	r.steadyClock = time.Now()
+	r.info.SteadyStart = r.steadyClock.UTC()
+	r.phase.Store(PhaseSteady)
 	samplerCtx, stopSampler := context.WithCancel(cleanup)
 	samplerDone := make(chan struct{})
 	go func() {
@@ -357,9 +361,6 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 		}
 	}()
 
-	r.phase.Store(PhaseSteady)
-	r.steadyClock = time.Now()
-	r.info.SteadyStart = r.steadyClock.UTC()
 	r.recorded(r.writeInfo())
 	steady, stopSteady := context.WithTimeout(ctx, r.Cfg.Duration.Duration)
 	r.keepMu.Lock()
@@ -382,8 +383,8 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	stopSteady()
 	r.info.Interrupted = ctx.Err() != nil
 
-	r.phase.Store(PhaseDrain)
 	r.info.DrainStart = time.Now().UTC()
+	r.phase.Store(PhaseDrain)
 	r.recorded(r.writeInfo())
 	r.info.DrainRemaining = r.drain(cleanup)
 	if err := r.finishPreserved(); err != nil {
