@@ -468,8 +468,19 @@ def release_verify(cfg, run, shapebox, manifest=None):
 def check_release(cfg, run, record_sha256):
     """Authenticate the original pins before running any verifier from R."""
     require(SHA_RE.fullmatch(record_sha256 or ''), 'check requires --record-sha256 (64 lowercase hex)')
-    path = cfg.release / 'release-n-build.json'
-    require(path.is_file() and not path.is_symlink() and path.stat().st_size <= migrations.MAX_REPORT_BYTES,
+    # The operator keeps R private and excludes concurrent writers. Check
+    # every loose input before opening any of them, including the public
+    # key. The two artifact directories are checked by compare_builds.
+    r = cfg.release
+    for directory in (r, r / 'tools'):
+        require(stat.S_ISDIR(directory.lstat().st_mode), 'invalid release directory: %s' % directory)
+    for name in ('release-n-build.json', 'release-signing-test.pub.pem', 'tools/shapebox-darwin',
+                 'build-a.result.json', 'build-b.result.json', 'upgrade-check-dry.txt',
+                 'guest-bootstrap', 'reboot-inventory-inspect', 'build.sh', 'src.pack', 'migrations.json'):
+        info = (r / name).lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'invalid release input: ' + name)
+    path = r / 'release-n-build.json'
+    require(path.stat().st_size <= migrations.MAX_REPORT_BYTES,
             'invalid build record file')
     # Parse the very bytes checked against the independently retained digest.
     data = path.read_bytes()

@@ -293,6 +293,39 @@ class BuildTests(unittest.TestCase):
                     tool.check_release(cfg, again, pin)
                 self.assertEqual(again.argvs, [])
 
+    def test_offline_recheck_refuses_linked_inputs_before_commands(self):
+        files = ('release-n-build.json', 'release-signing-test.pub.pem', 'tools/shapebox-darwin',
+                 'build-a.result.json', 'build-b.result.json', 'upgrade-check-dry.txt',
+                 'guest-bootstrap', 'reboot-inventory-inspect', 'build.sh', 'src.pack', 'migrations.json')
+        for name in (*files, 'tools', '.'):
+            for kind in (('symlink', 'hardlink') if name in files else ('symlink',)):
+                with self.subTest(name=name, kind=kind), setup() as (cfg, host):
+                    pin = sha(tool.record_text(tool.build(cfg, host)).encode())
+                    target = cfg.release / name
+                    alias = target.with_name('saved-' + target.name)
+                    if kind == 'symlink':
+                        target.rename(alias)
+                        target.symlink_to(alias)
+                    else:
+                        os.link(target, alias)
+                    again = FakeHost(cfg)
+                    with self.assertRaises(tool.Refused):
+                        tool.check_release(cfg, again, pin)
+                    self.assertEqual(again.argvs, [])
+
+    def test_offline_recheck_rejects_fifo_before_hashing_public_key(self):
+        from unittest.mock import patch
+        with setup() as (cfg, host):
+            pin = sha(tool.record_text(tool.build(cfg, host)).encode())
+            key = cfg.release / 'release-signing-test.pub.pem'
+            key.unlink()
+            os.mkfifo(key)
+            again = FakeHost(cfg)
+            with patch.object(tool, 'sha_file', side_effect=AssertionError('unexpected hash')):
+                with self.assertRaises(tool.Refused):
+                    tool.check_release(cfg, again, pin)
+            self.assertEqual(again.argvs, [])
+
     def test_offline_recheck_requires_separate_flat_build_outputs(self):
         for case in ('cross-build hard link', 'external hard link', 'empty directory', 'matching symlink'):
             with self.subTest(case=case), setup() as (cfg, host):

@@ -8376,3 +8376,17 @@ race detection and shuffling. Linux AMD64 compilation and vet passed.
 The workflow accepted 20 synthetic passes and rejected each individual
 skip. Linux execution and installed recovery remain unverified. These
 checks grant no authority to alter retained records.
+
+## Offline release inputs on 25 December
+
+The [format 4 checker](../../../scripts/lab/release_n_build.py) checks
+the release and tools directories and eleven files before opening the
+build record. The [fixtures](../../../scripts/lab/test_release_n_build.py)
+substitute symbolic links, additional hard links and a FIFO at the
+public key path. The FIFO test intercepts hashing to avoid blocking.
+The original checker failed 21 subcases. The updated checker refused
+all substitutions before issuing a verifier command.
+
+The build suite passed 24 tests and skipped the opt-in two-build run.
+All 20 migration tests passed. These results cover simulated outputs.
+Actual build reproducibility and independent signing custody remain open.

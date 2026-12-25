@@ -56,6 +56,13 @@ Use the same arguments and trusted helper. No Docker or network is needed.
 python3 -I -B scripts/lab/release_n_build.py check "${args[@]}" --record-sha256 "$RECORD_SHA256"
 ```
 
+Keep `R` and `R/tools` as real directories. The offline check requires
+regular files with a single link for the record, public key, Mac verifier,
+both build receipts, upgrade result, guest bootstrap, inventory inspector,
+build script, source pack and migration list. It checks their types before
+opening any of them. Continue to exclude concurrent writers throughout
+verification because a path can change after this check.
+
 Require exit 0. The checker hashes the record before trusting its public key
 and Mac verifier digests. Keep both `build-a.result.json` and
 `build-b.result.json` in `R`. Each must list exactly the archive, manifest,
