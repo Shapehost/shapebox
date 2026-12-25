@@ -1,0 +1,139 @@
+package serviceinstall
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"reflect"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"golang.org/x/sys/unix"
+)
+
+// Never enter from restart. The caller holds DATA and excludes other
+// service operations from the verified helper through controlled startup.
+// Even a failed creation can leave reopening evidence. Never retry here.
+func recordUpgradeReopen(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
+	return advanceStoppedJournal(ctx, s, authenticated, proof, plan, 9, check, syncFile)
+}
+
+// Each step from the swap through reopening appends exclusively to the
+// same authenticated attempt. Only reopening may publish a marker.
+func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
+	if (next < 6 || next > 9) || upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
+		return nil, nil, ErrRecoveryRequired
+	}
+	name, raw, err := nextStartRecord(s.data, authenticated, proof, plan, next)
+	if err != nil {
+		return nil, nil, ErrRecoveryRequired
+	}
+	var intent upgradeJournalStage
+	if !canonicalUpgradeRecord(string(raw), &intent) {
+		return nil, nil, ErrRecoveryRequired
+	}
+	expected, err := scanUpgradeRecords(s.data)
+	if err != nil || !reflect.DeepEqual(expected, authenticated) || !roomForStart(expected.remaining, raw, intent, next) {
+		return nil, nil, ErrRecoveryRequired
+	}
+	pins := upgradeJournalSnapshot{stamps: make(map[string]upgradeJournalStamp)}
+	parent, err := pins.open(s.data, "service-upgrade", true)
+	if err != nil {
+		return nil, nil, ErrRecoveryRequired
+	}
+	defer parent.Close()
+	dir, err := pins.open(parent, name, true)
+	if err != nil {
+		return nil, nil, ErrRecoveryRequired
+	}
+	defer dir.Close()
+	for path, stamp := range pins.stamps {
+		if expected.stamps[path] != stamp {
+			return nil, nil, ErrRecoveryRequired
+		}
+	}
+	state, err := pins.open(s.data, "service-agent", true)
+	if err != nil {
+		return nil, nil, ErrRecoveryRequired
+	}
+	defer state.Close()
+	original := pins.stamps[state.Name()]
+	var held *os.File
+	checked := func(step context.Context) error {
+		if upgradeReviewExpired(step) || check(step) != nil {
+			return ErrRecoveryRequired
+		}
+		current, err := scanUpgradeRecords(s.data)
+		if err != nil || !reflect.DeepEqual(expected, current) {
+			return ErrRecoveryRequired
+		}
+		fresh, err := pins.open(s.data, "service-agent", true)
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		defer fresh.Close()
+		stamp := pins.stamps[fresh.Name()]
+		if stamp.Dev != original.Dev || stamp.Ino != original.Ino || !cleanUpgradeStart(state) {
+			return ErrRecoveryRequired
+		}
+		for _, f := range []*os.File{parent, dir, held} {
+			var st unix.Stat_t
+			if f != nil && (unix.Fstat(int(f.Fd()), &st) != nil || interruptedStamp(st) != expected.stamps[f.Name()]) {
+				return ErrRecoveryRequired
+			}
+		}
+		if upgradeReviewExpired(step) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	absent := func() bool {
+		return checked(ctx) == nil && pins.stamps[state.Name()] == original && s.intact() && upgradeAgentRecordAbsent(state, upgradeReportMarkerName)
+	}
+	if !absent() {
+		return nil, nil, ErrRecoveryRequired
+	}
+	defer func() {
+		if held != nil {
+			held.Close()
+		}
+	}()
+	if appendStartFile(dir, expected, name, intent.Stage+".json", raw, &held, syncFile) != nil || !absent() {
+		return nil, nil, ErrRecoveryRequired
+	}
+	if next != 9 {
+		err = held.Close()
+		held = nil
+		if err != nil || upgradeReviewExpired(ctx) {
+			return nil, nil, ErrRecoveryRequired
+		}
+		return expected, nil, nil
+	}
+	pair := upgradegrant.Pending{Authorization: intent.Binding.AuthorizationSHA256, Plan: intent.Binding.PlanSHA256}
+	marker, err := s.publishPending(ctx, pair, checked, syncFile)
+	if err != nil {
+		return nil, nil, ErrRecoveryRequired
+	}
+	err = held.Close()
+	held = nil
+	if err != nil {
+		marker.close()
+		return nil, nil, ErrRecoveryRequired
+	}
+	return expected, marker, nil
+}
+
+func roomForStart(remaining int64, raw []byte, intent upgradeJournalStage, next int) bool {
+	// Reserve every remaining stage and the largest eligible receipt before
+	// making the first irreversible change.
+	need := int64(len(raw) + 16<<10)
+	prev := hash(raw)
+	for _, stage := range upgradegrant.CompletedStages()[next+1:] {
+		b, err := json.Marshal(upgradeJournalStage{stage, intent.Binding, prev})
+		if err != nil {
+			return false
+		}
+		need += int64(len(b))
+		prev = hash(b)
+	}
+	return remaining >= need
+}
