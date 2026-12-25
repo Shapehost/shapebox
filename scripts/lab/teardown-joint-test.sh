@@ -198,7 +198,7 @@ for name in TestTeardownJointColdPairedHandoff{,/exact,/drift_after_commit}; do
   grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$tmp/result"
 done
 [[ $(grep -Fc -- '--- PASS: TestTeardownColdDirectoryChild (' "$tmp/result") == 2 ]]
-for name in TestTeardownColdPairedHandoff{,/exact,/missing_successor,/invalid_successor,/cancelled_after_commit}; do
+for name in TestTeardownColdPairedHandoff{,/exact,/missing_successor,/invalid_successor,/cancelled_after_commit,/replayed_custody,/late_custody_change,/recovery_custody_change}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
 for name in TestTeardownColdInstallationSource{,/predecessor,/successor,/stale_predecessor,/missing_approval,/rollback,/wrong_successor,/changed_local,/authority_refusal,/admin_demoted,/restored}; do

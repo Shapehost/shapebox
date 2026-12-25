@@ -1227,3 +1227,28 @@ withheld. The original audit event must remain the only export. The stable
 case requires recovery from the retained approvals and the same successor.
 Both cases use disposable evidence and a simulated witness. Installed
 review and independent custody remain open.
+
+### Authenticating the cold disclosure successor
+
+The [cold handoff](../../internal/machines/teardown_installation_handoff.go)
+requires a separate custody key before seeking approval. It must differ
+from both administrator keys, the inventory key and the assignment witness.
+The [custodian](../../internal/machines/teardown_installation_custody.go)
+receives only a fresh nonce and must supply its own retained observation.
+It compares the observation before and after signing.
+
+The signed message starts with the NUL-terminated domain
+`shapebox/teardown-cold-successor-custody/v1`. It includes the custodian
+and witness public keys, the SHA-256 digest of the Go JSON encoding of
+the export pins and the paired revalidation message for that nonce.
+The pins bind the installation, enrollment, ordered approvers and prior
+audit head. The message binds the next audit head, export, approval,
+qualification and original validity window.
+
+After commit, two fresh custody responses must agree across the locked
+installation and database checks. Recovery repeats both challenges with
+the original approvals and cannot append another export. A failure
+withholds the result while preserving the committed event. The operator
+must still supply an independently retained record, signer and key.
+The PostgreSQL test simulates retention from its own committed audit row.
+It cannot establish independent storage or authorize teardown.

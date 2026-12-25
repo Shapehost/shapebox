@@ -9475,3 +9475,19 @@ passed TestUpgradeNodeHealthAck and TestUpgradeHealthStage/ack_stable.
 The [agent package](https://github.com/Shapehost/shapebox/actions/runs/51794913454/job/160124578206)
 passed without individual upgrade case results. The interruption runner
 now requires named passes for the echo, publication and identity checks.
+
+### Signed cold disclosure custody on 25 December
+
+The [hosted Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51795689100/job/160127056752)
+at `cff1c5c` passed the cold installation observer, orphan acknowledgement,
+clock regression and both directory sync cases. It predates the joint
+cold handoff.
+
+Local race tests passed the [custody verifier and responder](../../../internal/machines/teardown_installation_custody_test.go)
+and all seven [PostgreSQL handoff cases](../../../internal/machines/teardown_cold_source_integration_test.go)
+on PostgreSQL 16.16. Replaying a signature or changing the final retained
+head withheld the response. A changed recovery observation withheld issuer
+state. Each case checked that the original export remained the only append.
+Integration vet passed. The local cases simulated custody and installation
+observations. The [signed handoff](../../design/teardown-freshness.md#authenticating-the-cold-disclosure-successor)
+still needs hosted joint verification and independent operator evidence.
