@@ -109,6 +109,7 @@ case "${1-}" in
   four) fixture=TestTeardownJointFourOwnerFixture;;
   retained-pair) binary=./nodeteardown.test; fixture=TestTeardownRetainedPairChild;;
   enrolled-directory) binary=./nodeteardown.test; fixture=TestTeardownEnrolledDirectoryChild;;
+  cold-directory) binary=./nodeteardown.test; fixture=TestTeardownColdDirectoryChild;;
   *) exit 2;;
 esac
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
@@ -165,7 +166,7 @@ createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
-go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^Test(AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
 for name in AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
@@ -192,7 +193,28 @@ grep -Fq 'restarted issuers withheld signed replies after either administrator d
 # The parent requires the child to pass after both locked SQL comparisons
 # and the two position-specific refusals. A skipped parent cannot qualify.
 grep -Eq '^--- PASS: TestTeardownEnrolledRetainedPair [(]' "$tmp/result"
-for name in TestTeardownColdPairedHandoff{,/exact,/missing_successor,/invalid_successor,/cancelled_after_commit}; do
+# Each cold handoff must finish its own isolated Linux observer.
+for name in TestAssignmentReplay/{stable,missing,nonempty,reinit,zero_key,wrong_key,zero_nonce,unsafe_parent,unsafe_marker,symlink,hardlink,alias,canceled,nested,callback_error,late_cancel,late_parent,late_record,late_marker,full} \
+  TestAssignmentRetention/{before,after,missing_predecessor,missing_successor,occupied_predecessor,occupied_successor,unsafe_parent,unsafe_file,wrong_predecessor,equal_pin,zero_bootstrap,zero_successor,stale_phase,symlink,hardlink,truncated,canceled,callback_error,late_cancel,late_advance,late_predecessor,late_successor,late_parent} \
+  TestAssignmentInputs/{stable,missing,noncanonical,extra,wrong_digest,wrong_pin,wrong_witness,inventory_overlap,execution_overlap,shared_roles,rollback,symlink,hardlink,unsafe_file,unsafe_parent,canceled,late_cancel,late_exchange,late_parent,late_rewrite,late_mode} \
+  TestAssignmentSnapshot/{stable,noncanonical,changed_actor,oversize,invalid_row,truncated_chain,wrong_head,wrong_node,wrong_generation,wrong_prefix,rollback,stale_digest,truncated,trailing,symlink,hardlink,unsafe_parent,unsafe_file,observer,zero_nonce,canceled,sign_failure,wrong_signature,late_cancel,late_exchange,late_parent,late_rewrite,late_mode} \
+  TestPublishColdSuccessor{,/exact,/occupied,/unsafe_parent,/shared_key,/gap,/expired,/early_refusal,/late_refusal,/cancel,/late_cancel,/race_create,/exchange,/rewrite,/mode,/parent_exchange} \
+  TestTeardownColdProcessHandoff/process_restart/{missing_approval,wrong_successor,late_witness,late_admin,late_snapshot,interrupt,stale_phase,late_retention,cross_phase_replay,exact}; do
+  grep -Fq -- "--- PASS: $name (" "$tmp/result"
+done
+for name in TestColdSuccessorStream{,/verified,/zero,/short,/long,/missing_request_eof,/missing_reply_eof,/cancel,/oversize,/duplicate,/trailing,/short_signature,/invalid_signature} \
+  TestColdSuccessorInputs/{digest,witness}/{stable,alias,missing,short,long,closed,cancel,exchange,rewrite,mode,parent_exchange} \
+  TestTeardownColdProcessHandoff{,/process_restart,/lost_reply,/pin_drift,/seed_drift} TestTeardownJointColdProcessHandoff; do
+  grep -Fq -- "--- PASS: $name (" "$tmp/result"
+done
+for name in TestTeardownJointColdPairedHandoff{,/exact,/drift_after_commit}; do
+  grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$tmp/result"
+done
+[[ $(grep -Fc -- '--- PASS: TestTeardownColdDirectoryChild (' "$tmp/result") == 3 ]]
+for name in TestTeardownColdPairedHandoff{,/exact,/missing_successor,/invalid_successor,/cancelled_after_commit,/replayed_custody,/late_custody_change,/recovery_custody_change}; do
+  grep -Fq -- "--- PASS: $name (" "$tmp/result"
+done
+for name in TestTeardownColdRetainedHandoff{,/restart,/replaced_during_sign,/missing_at_recovery,/changed_at_recovery}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
 for name in TestTeardownColdInstallationSource{,/predecessor,/successor,/stale_predecessor,/missing_approval,/rollback,/wrong_successor,/changed_local,/authority_refusal,/admin_demoted,/restored}; do
