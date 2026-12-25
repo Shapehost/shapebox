@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/localhelper"
 	"golang.org/x/sys/unix"
@@ -52,6 +53,10 @@ func TestUpgradeForwardObservations(t *testing.T) {
 		success     bool
 	}{
 		{"stable", complete, true},
+		{"policy only", complete, true},
+		{"policy drift", complete, false},
+		{"policy invalid", complete, false},
+		{"policy limit", prepared, false},
 		{"unmanaged group", complete, true},
 		{"forwarding present", complete, true},
 		{"forwarding absent", complete, true},
@@ -371,7 +376,26 @@ func TestUpgradeForwardObservations(t *testing.T) {
 			if tc.name == "host certificate" {
 				f.e.CertificateExpires = f.now.Add(29 * time.Minute)
 			}
-			bound, err := bindForwardObservations(root, f.e, proc, observe, inventory, probe, host, func() time.Time { return f.now }, w)
+			controls := g.ResourceEnvelope
+			policyOnly := strings.HasPrefix(tc.name, "policy ")
+			if policyOnly {
+				f.e.Installed.Config.ResourceEnvelope = false
+				f.e.Installed = sealFixture(f.e.Installed)
+				g.ResourceEnvelope = nil
+			}
+			generationCalls := 0
+			generation := func(ctx context.Context, pid int) (hostruntime.GenerationObservation, error) {
+				generationCalls++
+				if !policyOnly || frozen || pid != proc.pid || ctx.Err() != nil {
+					t.Fatal("unexpected generation observation")
+				}
+				current := *g
+				if tc.name == "policy drift" {
+					current.CgroupInode++
+				}
+				return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Ready: tc.name == "policy invalid", Generation: current, SHA256: current.SHA256()}, nil
+			}
+			bound, err := bindForwardObservations(root, f.e, controls, generation, proc, observe, inventory, probe, host, func() time.Time { return f.now }, w)
 			journalOK(t, err)
 			bound.intent = func(ctx context.Context) error {
 				record(ctx, "intent")
@@ -384,7 +408,7 @@ func TestUpgradeForwardObservations(t *testing.T) {
 					units.node.changed++
 				case "restart at intent":
 					units.process.start++
-				case "limit at intent":
+				case "limit at intent", "policy limit":
 					write(dir+nodeMemoryCgroup+"/memory.max", "max\n")
 				}
 				return nil
@@ -408,6 +432,9 @@ func TestUpgradeForwardObservations(t *testing.T) {
 			}
 			if (tc.success || tc.name == "forwarding thread" || strings.HasPrefix(tc.name, "host ")) && hostCalls != 1 {
 				t.Fatal("missing fresh host observation")
+			}
+			if policyOnly && tc.name != "policy limit" && (generationCalls != 1 || g.ResourceEnvelope != nil) {
+				t.Fatal("missing or contaminated policy-only observation")
 			}
 			var want error = ErrRecoveryRequired
 			if tc.success {
