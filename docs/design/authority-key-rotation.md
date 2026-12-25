@@ -170,8 +170,8 @@ INS-01 design (`docs/design/node-service-upgrade.md`, #681), and the code cited 
   cliff as its own finding,
   [OPS-36](../security/findings-register.md#ops-36) (high, open).
 - **Restored installations.** A fenced restore installs the **source's private keys** on the
-  target (`internal/cprecovery/restore.go:396-404` at `9da8dd7f`), and the startup gate requires the loaded
-  keys to equal them (`internal/cprecovery/receipt.go:121-133` at `9da8dd7f`). The two installations then
+  target (`internal/cprecovery/restore.go:385-393` at `9da8dd7f`), and the startup gate requires the loaded
+  keys to equal them (`internal/cprecovery/receipt.go:134-146` at `9da8dd7f`). The two installations then
   share both authorities for as long as both exist. The node CA copy is the lesser risk: the
   CP also requires each certificate's fingerprint and serial in its own database
   (`internal/enrollment/rotation.go:31`). The execution key copy is the sharper one: a helper
@@ -286,13 +286,13 @@ without a restart would therefore keep the generation, the checkpoints and the q
 |---|---|
 | `KeyIdentity` holds one node CA certificate SHA-256, its `NotAfter`, and one execution public key | `internal/cprecovery/keys.go:41-46` |
 | The wrapped bundle holds the node CA certificate and key and the execution private key, AES-256-GCM under a separately held wrapping key | `internal/cprecovery/keys.go:51-55`, `:200-279` |
-| Every backup manifest records the live key identity, including the scheduled backups of #682 | `internal/cprecovery/backup.go:176`, `:215`; `docs/runbooks/control-plane-backup-schedule.md:22` |
+| Every backup manifest records the live key identity, including the scheduled backups of #682 | `internal/cprecovery/backup.go:189`, `:215`; `docs/runbooks/control-plane-backup-schedule.md:22` |
 | Restore refuses a bundle whose identity differs from the manifest | `internal/cprecovery/keys.go:397-399` |
-| A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:218-219` |
-| Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:321-347` |
-| After the fencing commit, the restore writes the **source's** private keys to the target's key paths | `internal/cprecovery/restore.go:396-404` at `9da8dd7f` |
+| A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:207-208` |
+| Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:310-336` |
+| After the fencing commit, the restore writes the **source's** private keys to the target's key paths | `internal/cprecovery/restore.go:385-393` at `9da8dd7f` |
 | The receipt records one `KeyIdentity`. The CP refuses to start unless its loaded keys equal it | `internal/cprecovery/receipt.go:41` at `9da8dd7f`, `:121-133` at `9da8dd7f`; `cmd/control-plane/main.go:143-150` at `9da8dd7f` |
-| The runbook accepts the shared authority only for the drill or decommissioning window | `docs/runbooks/disaster-recovery.md:220-227` at `9da8dd7f`, `:268-270` at `9da8dd7f` |
+| The runbook accepts the shared authority only for the drill or decommissioning window | `docs/runbooks/disaster-recovery.md:232-239` at `9da8dd7f`, `:268-270` at `9da8dd7f` |
 
 ### 1.5 Observability today
 
@@ -613,7 +613,7 @@ as §2.7. `cutover` needs the CP restart with K2 as `execution_signing_key_file`
 
 After a fenced restore, two databases hold the same node IDs, and two hosts hold the same
 private keys (§1.4). Fencing revokes nodes **in the target's database only**
-(`internal/cprecovery/restore.go:321-347`). The original's nodes still trust the original's keys, which are now
+(`internal/cprecovery/restore.go:310-336`). The original's nodes still trust the original's keys, which are now
 also on the target. A cloned installation, a database and key files copied outside the tool,
 is the same case without a receipt.
 
@@ -621,7 +621,7 @@ is the same case without a receipt.
 
 | Option | What it does | Protects against | Cost |
 |---|---|---|---|
-| **A. Fresh authority on fenced restore** (proposal) | `restore --mode fenced` generates a new node CA and execution key for the target, or takes operator-supplied ones that it checks differ from the source. It never decrypts the source's private keys. The source public identities are recorded as history | Shared private keys, for good. The key bundle and wrapping key no longer travel to drill targets | Re-enrolled hosts get the new CA and key at install, which re-enrollment already requires (`docs/runbooks/disaster-recovery.md:386-392`) |
+| **A. Fresh authority on fenced restore** (proposal) | `restore --mode fenced` generates a new node CA and execution key for the target, or takes operator-supplied ones that it checks differ from the source. It never decrypts the source's private keys. The source public identities are recorded as history | Shared private keys, for good. The key bundle and wrapping key no longer travel to drill targets | Re-enrolled hosts get the new CA and key at install, which re-enrollment already requires (`docs/runbooks/disaster-recovery.md:398-404`) |
 | B. Forced rotation after restore | The target starts with source keys, and a rotation (§2, §3) must finish within a deadline | Bounded sharing window | Fenced nodes are all revoked, so there is nothing to rotate *to*. The window has no purpose in fenced mode |
 | C. Installation identity binding | A random `installation_id` is put in grants or node state, and nodes refuse another installation's commands | An honest but misdirected CP | Nothing against key compromise: the key holder forges the field. A new grant field breaks REV_S3 helpers' strict decode. Nodes already bind `server_url` and both CA hashes (`internal/nodeclient/client.go:454-461`) |
 
@@ -634,7 +634,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
 - **Keys stage.** In fenced mode the restore reads the manifest's public `KeyIdentity` and
   does not open the bundle. It then generates a fresh CA (`nodepki.CreateCA`) and execution
   key (`executiongrant.GenerateKey`) into the target's configured paths, `0600`, created
-  exclusively, after the fencing commit (the same place as `internal/cprecovery/restore.go:396-404` at `9da8dd7f` today).
+  exclusively, after the fencing commit (the same place as `internal/cprecovery/restore.go:385-393` at `9da8dd7f` today).
   `--node-ca-dir` and `--execution-key-file` accept pre-generated material, for custody
   that wants keys made elsewhere.
 - **Verification-only history.** The source execution public key is written into the target
@@ -646,19 +646,19 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   So the restore takes `--source-execution-key compromised`, and then the source's retained
   records fail closed.
 - **Nodes, in-flight commands and the startup gate.** Fenced mode already revokes every node
-  and retires every certificate in the target (`internal/cprecovery/restore.go:356-365`).
+  and retires every certificate in the target (`internal/cprecovery/restore.go:345-354`).
   The target can neither deliver to nor authenticate a source node, whatever keys it holds.
   Fresh keys change nothing for those nodes. They keep serving the original, which still
   holds its own keys, so grants it has in flight stay valid there. A host moves to the
   target only by re-enrollment with a new identity and a fresh install, which already writes
-  the target's `node-ca.pem` and runtime trust (`docs/runbooks/disaster-recovery.md:386-396`).
+  the target's `node-ca.pem` and runtime trust (`docs/runbooks/disaster-recovery.md:398-408`).
   That is the outcome the backup runbook documents for node state, which is not backed up
   and is re-enrolled (`docs/runbooks/control-plane-backup-schedule.md:26`). The only grants
   the target could replay are retained records signed by the source key. They verify only,
   and only for revoked nodes. The startup gate's role is unchanged: refuse to start on keys
   other than those the receipt names. Receipt v2 adds "and not the source's".
 - **Receipt v2.** It records `source_keys` (from the manifest) and `keys` (fresh target keys).
-  The startup gate (`internal/cprecovery/receipt.go:282-302`) checks the loaded keys against `keys` and
+  The startup gate (`internal/cprecovery/receipt.go:295-315`) checks the loaded keys against `keys` and
   refuses if they equal `source_keys`. A v1 receipt (takeover, or an older release) keeps
   today's check.
 - **Proving the bundle still opens.** A fenced drill today proves, in passing, that the
@@ -669,7 +669,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
 ### 4.4 Takeover, and backups across rotations
 
 - **Takeover** keeps the source keys, because nodes keep their identities and pins. The
-  original is attested fenced (`docs/runbooks/disaster-recovery.md:398-416`), so only one live
+  original is attested fenced (`docs/runbooks/disaster-recovery.md:410-428`), so only one live
   installation holds them. The bundle has nevertheless left custody. Proposal: the takeover
   receipt sets `rotation_due`. The CP exports a gauge, alerts, and shows the condition in the
   rotation `plan` until both rotations (§2, §3) complete. The deadline is **HUMAN** (Q6).
@@ -760,7 +760,7 @@ cannot be reached in time are re-enrolled.
 CP host root holds both keys and the database. Treat it as a full loss of CP integrity:
 - restore with fresh authority (§4.3) onto a clean host;
 - re-enroll every node;
-- treat every runtime as ambiguous (`docs/runbooks/disaster-recovery.md:386-396`).
+- treat every runtime as ambiguous (`docs/runbooks/disaster-recovery.md:398-408`).
 
 Rotation alone is not a remedy.
 
