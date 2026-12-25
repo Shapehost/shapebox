@@ -74,20 +74,37 @@ func TestUpgradeJournalProcessDeath(t *testing.T) {
 		return
 	}
 	stages := upgradeReplayFixture().Attempts[1].Stages
-	for _, stage := range append(append([]string{"plan"}, stages...), "receipt", "rollback_swap", "rollback_helper") {
+	type rollbackCase struct {
+		count   int
+		outcome string
+	}
+	rollbackCases := map[string]rollbackCase{
+		"rollback_swap": {6, ""}, "rollback_swapped": {7, ""}, "rollback_helper": {8, ""}, "rollback_verified": {9, ""},
+		"swap_restored": {6, "rolled_back"}, "swap_failed": {6, "rollback_failed"},
+		"helper_restored": {8, "rolled_back"}, "helper_failed": {8, "rollback_failed"},
+	}
+	cases := append(append([]string{"plan"}, stages...), "receipt")
+	for name := range rollbackCases {
+		cases = append(cases, name)
+	}
+	for _, stage := range cases {
 		for _, boundary := range []string{"before", "written", "file_sync", "dir_sync"} {
 			t.Run(stage+"/"+boundary, func(t *testing.T) {
-				c := newLockedCatalogFixture(t, "initial")
+				rb, rollback := rollbackCases[stage]
+				var c lockedCatalogFixture
+				if rb.outcome != "" {
+					c = newLegacyLockedCatalogFixture(t)
+				} else {
+					c = newLockedCatalogFixture(t, "initial")
+				}
 				root := c.j.data.Name()
 				full := upgradeRecords(t, c.f, upgradeReplayFixture().Attempts[1])
 				file := stage + ".json"
 				n := 0
-				switch stage {
-				case "plan":
-				case "rollback_swap":
-					n = 6
-				case "rollback_helper":
-					n = 8
+				switch {
+				case stage == "plan":
+				case rollback:
+					n = rb.count
 				default:
 					for n < len(stages) && stages[n] != stage {
 						n++
@@ -97,12 +114,17 @@ func TestUpgradeJournalProcessDeath(t *testing.T) {
 				if stage == "plan" {
 					delete(tail.Records, file)
 				}
-				rollback := stage == "rollback_swap" || stage == "rollback_helper"
 				if rollback {
-					file = "rollback_intent.json"
 					addRollbackIntent(t, tail, stages[n-1])
-					full[file] = tail.Records[file]
-					delete(tail.Records, file)
+					journalOK(t, checkUpgradeRollbackIntent(prior, tail))
+					if rb.outcome == "" {
+						file = "rollback_intent.json"
+						full[file] = tail.Records[file]
+						delete(tail.Records, file)
+					} else {
+						file = "receipt.json"
+						full[file] = rollbackExitReceipt(t, c.f, tail, n, rb.outcome)
+					}
 				}
 				if full[file] == "" {
 					t.Fatal("missing record")
@@ -134,7 +156,12 @@ func TestUpgradeJournalProcessDeath(t *testing.T) {
 				tail.Records = before.records[tail.Directory]
 				want := upgradeRetainUnknown
 				switch {
-				case rollback && boundary != "before":
+				case rb.outcome != "" && boundary != "before":
+					if checkUpgradeRollbackIntent(prior, tail) != ErrRecoveryRequired {
+						t.Fatal("terminal receipt treated as unfinished intent")
+					}
+					checkRollbackExitReceipt(t, tail, rb.outcome)
+				case rollback && (rb.outcome != "" || boundary != "before"):
 					journalOK(t, checkUpgradeRollbackIntent(prior, tail))
 				case len(tail.Records) <= 1 || tail.Records["receipt.json"] != "":
 				// No intent, or a compact receipt without a new witnessed head.

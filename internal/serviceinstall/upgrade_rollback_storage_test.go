@@ -52,6 +52,7 @@ func testRollbackStorage(t *testing.T, original rollbackSnapshotSigner, signed u
 		"reopen", "duplicate", "wrong_node", "wrong_plan", "wrong_digest", "stale_digest", "truncated", "trailing",
 		"symlink", "hardlink", "foreign_owner", "unsafe_file", "unsafe_directory", "cancel_read", "cancel_write",
 		"dispatch", "generation", "anchor", "journal", "oversized", "receipt", "historical",
+		"exit_written", "exit_file_sync", "exit_directory_sync",
 		"file_sync", "directory_sync", "late_exchange", "late_write", "late_cancel", "read_sync",
 	} {
 		t.Run("store_"+name, func(t *testing.T) {
@@ -118,7 +119,10 @@ func testRollbackStorage(t *testing.T, original rollbackSnapshotSigner, signed u
 					t.Fatal("invalid alternate heartbeat")
 				}
 			}
-			if name == "file_sync" || name == "directory_sync" {
+			boundary, interrupted := strings.CutPrefix(name, "exit_")
+			if interrupted {
+				runObservationWriter(t, ctx, root, node, value, boundary)
+			} else if name == "file_sync" || name == "directory_sync" {
 				triggered := false
 				store.syncFile = func(f *os.File) error {
 					info, err := f.Stat()
@@ -146,11 +150,20 @@ func testRollbackStorage(t *testing.T, original rollbackSnapshotSigner, signed u
 			}
 			must(store.dir.Close())
 			store = open(t, root)
+			if interrupted {
+				// Process death can leave all bytes visible in the kernel.
+				// Recover only against the independently published digest.
+				digest = ""
+				checkRead(false)
+				digest = hash(nil)
+				checkRead(false)
+				digest = pin
+			}
 			switch name {
 			case "reopen":
 				checkRead(true)
 				return
-			case "duplicate", "file_sync", "directory_sync":
+			case "duplicate", "file_sync", "directory_sync", "exit_written", "exit_file_sync", "exit_directory_sync":
 				checkRead(true)
 				rejectWrite()
 				after, err := os.Lstat(path)

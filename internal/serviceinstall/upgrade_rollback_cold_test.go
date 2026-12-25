@@ -16,7 +16,7 @@ const rollbackObservationChild = "SHAPEBOX_TEST_ROLLBACK_OBSERVATION"
 
 // Only synthetic observations cross the pipe. The child has neither the
 // installation lock nor the snapshot signing key. Exit without running
-// cleanup after returning only the durable record's digest.
+// cleanup at the requested write boundary or after returning the digest.
 func TestRollbackObservationWriter(t *testing.T) {
 	if os.Getenv(rollbackObservationChild) != "1" {
 		t.Skip("child of the signed rollback replay")
@@ -35,6 +35,34 @@ func TestRollbackObservationWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := rollbackObservationStore{dir: dir, node: node, plan: plan, syncFile: (*os.File).Sync}
+	if boundary := os.Getenv("TEST_OBSERVATION_EXIT"); boundary != "" {
+		fileSynced := false
+		store.syncFile = func(f *os.File) error {
+			if f == dir {
+				if !fileSynced || boundary != "directory_sync" {
+					t.Fatal("unexpected observation directory sync")
+				}
+				if err := f.Sync(); err != nil {
+					t.Fatal(err)
+				}
+				os.Exit(76)
+			}
+			if fileSynced {
+				t.Fatal("repeated observation file sync")
+			}
+			if boundary == "written" {
+				os.Exit(74)
+			}
+			if err := f.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			fileSynced = true
+			if boundary == "file_sync" {
+				os.Exit(75)
+			}
+			return nil
+		}
+	}
 	digest, err := store.store(t.Context(), e)
 	if err != nil {
 		t.Fatal(err)
@@ -70,13 +98,23 @@ func (p coldObservationPin) load(step context.Context) (rollbackWitnessEvidence,
 // reopens the observer directory and reads the externally pinned bytes.
 func coldRollbackObserver(t *testing.T, parent context.Context, node string, e rollbackWitnessEvidence) coldObservationPin {
 	t.Helper()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	digest := runObservationWriter(t, parent, root, node, e, "")
+	pin := coldObservationPin{root, node, e.baseline.plan, digest}
+	if got, err := pin.load(parent); err != nil || got != e {
+		t.Fatal("lost original restart observation after writer exit")
+	}
+	return pin
+}
+
+func runObservationWriter(t *testing.T, parent context.Context, root, node string, e rollbackWitnessEvidence, boundary string) string {
+	t.Helper()
 	plan := e.baseline.plan
 	raw, err := encodeRollbackObservation(node, plan, e)
 	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
 	}
 	exe, err := os.Executable()
@@ -87,19 +125,19 @@ func coldRollbackObserver(t *testing.T, parent context.Context, node string, e r
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestRollbackObservationWriter$")
 	cmd.Dir = root
-	cmd.Env = []string{rollbackObservationChild + "=1", "TEST_NODE=" + node, "TEST_PLAN=" + plan}
+	cmd.Env = []string{rollbackObservationChild + "=1", "TEST_NODE=" + node, "TEST_PLAN=" + plan, "TEST_OBSERVATION_EXIT=" + boundary}
 	cmd.Stdin = bytes.NewReader(raw)
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	err = cmd.Run()
 	exit, ok := err.(*exec.ExitError)
 	digest := output.String()
-	if !ok || exit.ExitCode() != 73 || ctx.Err() != nil || digest != hash(raw) {
-		t.Fatal("observer failed to retain the original record before exit")
+	want, known := map[string]int{"": 73, "written": 74, "file_sync": 75, "directory_sync": 76}[boundary]
+	if !known || !ok || exit.ExitCode() != want || ctx.Err() != nil {
+		t.Fatal("observer missed requested exit", boundary, err)
 	}
-	pin := coldObservationPin{root, node, plan, digest}
-	if got, err := pin.load(parent); err != nil || got != e {
-		t.Fatal("lost original restart observation after writer exit")
+	if boundary == "" && digest != hash(raw) || boundary != "" && digest != "" {
+		t.Fatal("unexpected observer output at exit", boundary)
 	}
-	return pin
+	return digest
 }

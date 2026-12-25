@@ -10845,3 +10845,18 @@ S07 [enrollment job 160330312494](https://github.com/Shapehost/shapebox/actions/
 at `2d0119eb1` passed the full PostgreSQL enrollment package in 245.616
 seconds. That job reports package results. The named confirmation and
 invalidation cases were verified locally.
+
+### Rollback writer interruption on 26 December
+
+S08 [process interruption checks](../../design/upgrade-interruption-review.md#process-death-during-a-journal-append)
+now require all four rollback intent positions and both full receipt
+outcomes at each supported restart point. This adds 24 cases to the
+68 previously verified on Linux. Hosted CI must verify the expanded 92.
+
+Local race tests passed for rollback intent and signed history, including
+the success and failure receipt fixtures and all three observation writer
+exits. The foreign-owner case skipped locally because it requires root.
+Linux CI requires that case and the three new exits individually. The
+Linux AMD64 test binary compiled, native and Linux vet passed and the
+CI script passed shell syntax checking. Power loss, installed service
+recovery and independent custody remain open.

@@ -57,6 +57,52 @@ func fullRollbackRecords(t *testing.T, f *upgradeFixture, n int, target Plan, fr
 	return records, r
 }
 
+// Use full receipts for the two supported restart points. The existing
+// installation head still precedes this append, even on a successful restore.
+func rollbackExitReceipt(t *testing.T, f *upgradeFixture, tail upgradeInterruptedTail, n int, outcome string) string {
+	t.Helper()
+	target, ok := upgradedPlan(f.e.Installed, f.e.Manifest)
+	if !ok {
+		t.Fatal("invalid rollback target")
+	}
+	from, _, ok := upgradedPreflights(f.e.Installed, target, f.initial)
+	if !ok {
+		t.Fatal("missing source preflight")
+	}
+	records, r := fullRollbackRecords(t, f, n, target, from)
+	delete(records, "receipt.json")
+	if !maps.Equal(records, tail.Records) || !r.Valid() {
+		t.Fatal("rollback prefix differs")
+	}
+	if outcome == "rolled_back" {
+		return string(upgradeJSON(t, r))
+	}
+	failed := upgradegrant.RollbackFailureReceipt(r.UnverifiedReceipt)
+	failed.Outcome = outcome
+	failed.Evidence.ToGenerationSHA256 = ""
+	if !failed.Valid() {
+		t.Fatal("invalid failure receipt")
+	}
+	return string(upgradeJSON(t, failed))
+}
+
+func checkRollbackExitReceipt(t *testing.T, tail upgradeInterruptedTail, outcome string) {
+	t.Helper()
+	raw := tail.Records["receipt.json"]
+	last := hash([]byte(tail.Records["rollback_intent.json"]))
+	_, r, settled := decodeSettledReceipt(raw)
+	if outcome == "rolled_back" {
+		if !settled || r == nil || r.LastStageSHA256 != last || r.Binding.PlanSHA256 != tail.Reviewed {
+			t.Fatal("lost rollback proof")
+		}
+		return
+	}
+	var failed upgradegrant.RollbackFailureReceipt
+	if settled || !canonicalUpgradeRecord(raw, &failed) || !failed.Valid() || failed.LastStageSHA256 != last || failed.Binding.PlanSHA256 != tail.Reviewed {
+		t.Fatal("wrong rollback failure evidence")
+	}
+}
+
 // Sign each mutated history independently so the snapshot signature cannot
 // mask a missing receipt, file, generation or predecessor check.
 func TestRollbackSnapshotHistory(t *testing.T) {
@@ -96,6 +142,18 @@ func TestRollbackSnapshotHistory(t *testing.T) {
 			n := 8
 			if fault == "swap" {
 				n = 6
+			}
+			if fault == "swap" || fault == "candidate" {
+				prior, tail := interruptedUpgradeFixture(t, f, n)
+				addRollbackIntent(t, tail, upgradeRollbackPredecessor(n))
+				if checkUpgradeRollbackIntent(prior, tail) != nil {
+					t.Fatal("invalid initial rollback intent")
+				}
+				for _, outcome := range []string{"rolled_back", "rollback_failed"} {
+					tail.Records["receipt.json"] = rollbackExitReceipt(t, f, tail, n, outcome)
+					checkRollbackExitReceipt(t, tail, outcome)
+					delete(tail.Records, "receipt.json")
+				}
 			}
 			records, r := fullRollbackRecords(t, f, n, target, from)
 			stages := r.Stages
