@@ -322,6 +322,9 @@ type upgradeScanner func(upgradeSnapshot, verifyUpgradeRecords) (upgradeConsumpt
 // immutable across both witness calls. Neither supplies a publisher key.
 // A proposal is never appended to the journal by this offline check.
 type upgradeProposal struct {
+	// Private output owned by the locked reviewer. It cannot be used
+	// until both independent issuer challenges also succeed.
+	history     *upgradeHistoryPins
 	Plan        string
 	Observation string
 	Clock       func() time.Time
@@ -405,6 +408,9 @@ func (s upgradeCurrentSource) verifyHistoryAfterPin(ctx context.Context, scan up
 		// outlast the review, even when both witness reads finished in time.
 		if upgradeReviewExpired(ctx) {
 			return nil, ErrRecoveryRequired
+		}
+		if next.history != nil {
+			*next.history = pins
 		}
 	}
 	return used, nil

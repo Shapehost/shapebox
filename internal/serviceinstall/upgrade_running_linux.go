@@ -35,7 +35,7 @@ type runningUpgradeUnits struct {
 
 func observeRunningUpgrade(ctx context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
 	const path = releaseRoot + "/releases"
-	if upgradeReviewExpired(ctx) || os.Geteuid() != 0 || len(digest) != 64 || !validHash(digest) ||
+	if upgradeReviewExpired(ctx) || os.Geteuid() != 0 || !upgradeReleaseDigest.MatchString(digest) ||
 		installed.Agent.SHA256 != digest || rootPath(path, true) != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
