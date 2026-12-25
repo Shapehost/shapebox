@@ -15,6 +15,9 @@ func passedRecord(t *testing.T, id string) Record {
 	}
 	start := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	r := Record{Version: 1, DrillID: id, Revision: strings.Repeat("a", 40), Environment: "lab-node-a, lab-node-b; firecracker 1.16.0", StartedAt: start, FaultInjectedAt: start.Add(time.Minute), FaultClearedAt: start.Add(6 * time.Minute), FinishedAt: start.Add(10 * time.Minute), Observations: map[string]string{}, Verdict: VerdictPassed, Deviations: []string{}, CleanupVerified: true}
+	if id == "m7-network-partition" {
+		r.Partition = &NetworkPartition{Variant: "blackhole"}
+	}
 	for _, e := range d.RequiredEvidence() {
 		r.Observations[e.Key] = "sha256:" + strings.Repeat("b", 64)
 	}
@@ -89,6 +92,9 @@ func TestDecodeRecordIsStrictAndBounded(t *testing.T) {
 
 func TestAmbiguousDrillRecordsRejected(t *testing.T) {
 	for _, raw := range []string{
+		`{"partition":{"variant":"blackhole","variant":"rst_then_partial"}}`,
+		`{"partition":{"partial_started_at":"invalid"}}`,
+		`{"partition":{"unknown":true}}`,
 		`{"verdict":"failed","verdict":"passed"}`,
 		`{"cleanup_verified":false,"Cleanup_Verified":true}`,
 		`{"observations":{"plan_during":"token=private","plan_\u0064uring":"safe"}}`,
@@ -142,5 +148,55 @@ func testPassRequiresDuration(t *testing.T, id string, minimum time.Duration) {
 		if err := ValidateRecord(rec); err != nil {
 			t.Errorf("failed duration %s: %v", duration, err)
 		}
+	}
+}
+
+func TestNetworkPartitionTiming(t *testing.T) {
+	testPassRequiresDuration(t, "m7-network-partition", 5*time.Minute)
+	r := passedRecord(t, "m7-network-partition")
+	at := func(offset time.Duration) *time.Time {
+		when := r.FaultInjectedAt.Add(offset)
+		return &when
+	}
+	for _, tc := range []struct {
+		name             string
+		partition        *NetworkPartition
+		pass, incomplete bool
+	}{
+		{"legacy", nil, false, true},
+		{"unselected", &NetworkPartition{}, false, true},
+		{"unknown", &NetworkPartition{Variant: "other"}, false, false},
+		{"blackhole_transition", &NetworkPartition{Variant: "blackhole", PartialStartedAt: at(time.Minute)}, false, false},
+		{"no_transition", &NetworkPartition{Variant: "rst_then_partial"}, false, true},
+		{"before", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(-time.Second)}, false, false},
+		{"after", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(6 * time.Minute)}, false, false},
+		{"short", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(30*time.Second - time.Nanosecond)}, false, true},
+		{"boundary", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(30 * time.Second)}, true, true},
+		{"longer", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(time.Minute)}, true, true},
+		{"empty_partial", &NetworkPartition{Variant: "rst_then_partial", PartialStartedAt: at(5 * time.Minute)}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := r
+			rec.Partition = tc.partition
+			for _, verdict := range []string{VerdictPassed, VerdictAborted, VerdictFailed} {
+				rec.Verdict = verdict
+				want := tc.pass
+				if verdict != VerdictPassed {
+					want = tc.incomplete
+				}
+				if verdict == VerdictFailed {
+					rec.Deviations = []string{"partition interrupted"}
+				}
+				err := ValidateRecord(rec)
+				if want && err != nil || !want && !errors.Is(err, ErrInvalidRecord) {
+					t.Errorf("%s: expected valid=%t, got %v", verdict, want, err)
+				}
+			}
+		})
+	}
+	other := passedRecord(t, "m7-node-drain")
+	other.Partition = r.Partition
+	if !errors.Is(ValidateRecord(other), ErrInvalidRecord) {
+		t.Fatal("partition attached to unrelated drill")
 	}
 }

@@ -24,7 +24,8 @@ class CIExtraction(unittest.TestCase):
         for name in ('manifest', 'signature', 'verify', 'extract', 'metadata-receipt', 'tree',
                      'go', 'module-cache', 'archive'):
             self.args.extend(['--' + name, str(self.root / name)])
-        self.report = {'source_commit': 'a' * 40, 'go_checks': {'embedded_dependencies': 24}}
+        self.report = {'source_commit': 'a' * 40, 'go_checks': {'embedded_dependencies': 24},
+                       'browser_checks': {'browser_licences': 4, 'vendor_payloads': 63}}
         patch = mock.patch.object(tool.release_source_buildinfo, 'compare', return_value=self.report)
         self.compare = patch.start()
         self.addCleanup(patch.stop)
@@ -79,7 +80,8 @@ class CIExtraction(unittest.TestCase):
         if success or comparison_error:
             raw = (self.root / 'manifest').read_bytes()
             self.compare.assert_called_once_with(raw, hashlib.sha256(raw).hexdigest(), self.tree, self.root / 'go',
-                                                 module_cache=self.root / 'module-cache', archive=self.root / 'archive')
+                                                 module_cache=self.root / 'module-cache', archive=self.root / 'archive',
+                                                 browser=True)
         else:
             self.compare.assert_not_called()
 
@@ -158,7 +160,8 @@ class CIExtraction(unittest.TestCase):
                 self.compare.assert_not_called()
 
     def test_comparison_failure_emits_no_success(self):
-        for error in (ValueError('module mismatch'), FileNotFoundError('missing module zip'),
+        for error in (ValueError('module mismatch'), ValueError('vendor digest mismatch'),
+                      FileNotFoundError('missing module zip'),
                       subprocess.CalledProcessError(1, 'go'), subprocess.TimeoutExpired('go', 10)):
             with self.subTest(error=error):
                 self.compare.reset_mock()

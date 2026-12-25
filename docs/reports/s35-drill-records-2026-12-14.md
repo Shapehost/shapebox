@@ -41,3 +41,19 @@ passed on macOS, as did vet for both drill packages. The
 [short soak checks](s35-soak-evidence-2026-12-14.md) and this replay
 provide no installed drill verdict or elapsed soak time. The 72-hour
 run remains on hold.
+
+## Network partition timing on 25 December
+
+The earlier validator allowed a network partition pass with identical
+injection and removal timestamps. A nonempty `fault_window` observation
+could describe either variant without identifying the transition.
+
+The [record cases](../../internal/resiliencedrill/record_test.go) cover
+the five-minute blackhole boundary, the 30-second RST boundary, absent
+and out-of-window transitions and removal at the instant partial access
+starts. They retain short failed or aborted attempts and reject a network
+variant attached to another drill. The [CLI cases](../../cmd/lab-resilience-drill/main_test.go)
+use both variants in the generated template. Race tests and vet passed
+locally for the validator and CLI. These synthetic timestamps
+cannot establish actual isolation, guest continuity or cleanup. Installed
+execution remains pending.

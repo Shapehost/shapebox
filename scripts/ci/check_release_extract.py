@@ -16,7 +16,7 @@ def compare_source(raw, tree, go, module_cache, archive):
     # The companion receipts already matched this manifest.
     return release_source_buildinfo.compare(
         raw, hashlib.sha256(raw).hexdigest(), tree, go,
-        module_cache=module_cache, archive=archive)
+        module_cache=module_cache, archive=archive, browser=True)
 
 
 def check(args):
@@ -35,7 +35,7 @@ def check(args):
     # Reconstruct the expected CI record independently of the archive and
     # receipts. The digest includes the standalone record's final LF.
     record = dict(version=2, release='v0.0.0-ci', source_commit=args.commit,
-                  cp_min_schema_version=109, node_rollback_floor='v0.0.0-ci',
+                  cp_min_schema_version=110, node_rollback_floor='v0.0.0-ci',
                   security_epoch=0, helper_start_writes_state=True,
                   preflight_digest_version=2, snapshot_format='ci-fixture', transition_from=[])
     require(args.version == record['release'], 'unexpected CI declaration version')
