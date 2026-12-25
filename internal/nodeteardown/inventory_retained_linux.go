@@ -26,17 +26,25 @@ type qualifiedPlanFetch func(context.Context, [32]byte, teardownproof.PairedPlan
 // Reconstruct the blocked plan and its history without carrying a planner,
 // candidate or descriptor from record creation into the new comparison.
 func reviewRetainedPairedRecord(ctx context.Context, env Environment, in Input, record retainedPairedRecord, signed inventoryExport, review inventoryReview, fetch qualifiedPlanFetch) error {
-	return compareRetainedPairedRecord(ctx, env, in, record, signed, review, fetch, false)
+	return compareRetainedPairedRecord(ctx, env, in, record, signed, review, fetch, nil)
 }
 
 // Only the caller holding the original DATA lock may request this fresh
 // comparison. It must keep that lock. The result is neither a reusable
 // receipt nor permission to apply the plan.
-func checkRetainedPairedBeforeApply(ctx context.Context, env Environment, in Input, record retainedPairedRecord, signed inventoryExport, review inventoryReview, fetch qualifiedPlanFetch) error {
-	return compareRetainedPairedRecord(ctx, env, in, record, signed, review, fetch, true)
+func checkRetainedPairedBeforeApply(ctx context.Context, env Environment, in ApplyInput, record retainedPairedRecord, signed inventoryExport, review inventoryReview, fetch qualifiedPlanFetch) error {
+	if in.Check || in.Confirm == "" || len(in.PlanBytes) == 0 || len(in.PlanBytes) > MaxPlanBytes {
+		return errInventoryPreview
+	}
+	in.PlanBytes = bytes.Clone(in.PlanBytes)
+	if FileSHA256(in.PlanBytes) != in.PlanSHA256 {
+		return errInventoryPreview
+	}
+	return compareRetainedPairedRecord(ctx, env, in.Input, record, signed, review, fetch, &in)
 }
 
-func compareRetainedPairedRecord(ctx context.Context, env Environment, in Input, record retainedPairedRecord, signed inventoryExport, review inventoryReview, fetch qualifiedPlanFetch, preApply bool) error {
+func compareRetainedPairedRecord(ctx context.Context, env Environment, in Input, record retainedPairedRecord, signed inventoryExport, review inventoryReview, fetch qualifiedPlanFetch, request *ApplyInput) error {
+	preApply := request != nil
 	if !checkpointLive(ctx) || os.Geteuid() != 0 || in.ownJournal != "" || in.Decision == nil ||
 		env.InventoryRequest != nil || env.InventoryRequestSHA256 != "" || (env.Lock == nil) == (env.heldData == nil) ||
 		preApply && env.heldData == nil || record.pin == [32]byte{} || record.installPath == "" || record.recordPath == "" || record.installPath == record.recordPath ||
@@ -68,7 +76,36 @@ func compareRetainedPairedRecord(ctx context.Context, env Environment, in Input,
 		current.PublicKey = bytes.Clone(a.PublicKey)
 		return a, nil
 	}
-	blocked, err := buildWithLockedReview(ctx, env, in, func(p *planner, h Host, rebuild func() bool) error {
+	blocked, err := buildReview(ctx, env, in, func(p *planner, h Host, rebuild func() bool) error {
+		// Reject another requested plan before any authority observation.
+		// Confirmation below independently reopens the same pinned record
+		// and verifies its commitment against the fresh signed review.
+		var held *inventoryInputFile
+		if preApply {
+			if request.Confirm != h.Hostname || !p.installationLockMatches(h) || p.ip.SmokeProfile == nil {
+				return errInventoryPreview
+			}
+			profileBytes := p.profileBytes(serviceinstall.TeardownConfigRoot+"/smoke-profile.json", *p.ip.SmokeProfile)
+			profile, err := inventorycodec.DecodeTeardownProfile(profileBytes, maxConfigFile)
+			if err != nil || !inventoryOutputName(record.recordPath, h.DataDir, profile.Workspace) {
+				return errInventoryPreview
+			}
+			held, err = pinInventoryInput(ctx, p.fs, record.recordPath, int64(maxPairedRecordBytes))
+			if err != nil {
+				return errInventoryPreview
+			}
+			defer held.close()
+			raw, err := held.contents(ctx)
+			if err != nil {
+				return errInventoryPreview
+			}
+			candidate, err := pairedRecordCandidate(raw, record.pin)
+			if err != nil || !bytes.Equal(raw[pairedRecordOffset:], request.PlanBytes) || !candidate.Applicable ||
+				candidate.Host != h || candidate.CP.Use != UseLabDrill || candidate.CP.Verification != VerificationCPUnverified ||
+				candidate.CP.DecisionSHA256 != in.DecisionSHA256 || !p.pairedInstallationMatches(candidate, record.original) || !held.matches(ctx) {
+				return errInventoryPreview
+			}
+		}
 		pins := pairedJournalPins{original: record.original, qualification: record.qualification, receipt: record.receipt, decision: record.decision}
 		if _, err := p.reviewPairedJournalLocked(signed, review, pins, h, rebuild); err != nil {
 			return errInventoryPreview
@@ -77,11 +114,13 @@ func compareRetainedPairedRecord(ctx context.Context, env Environment, in Input,
 		// history walk on each side of the plan-specific challenge.
 		final := refresh
 		final.preApply = preApply
-		if p.confirmQualifiedPairedPlan(ctx, h, record.installPath, record.recordPath, record.pin, record.original, final, current, fetch) != nil || !p.installationLockMatches(h) {
+		if held != nil && !held.matches(ctx) ||
+			p.confirmQualifiedPairedPlan(ctx, h, record.installPath, record.recordPath, record.pin, record.original, final, current, fetch) != nil ||
+			held != nil && !held.matches(ctx) || !p.installationLockMatches(h) {
 			return errInventoryPreview
 		}
 		return nil
-	})
+	}, nil, preApply)
 	if err != nil || blocked.Applicable || blocked.Digest == "" || !checkpointLive(ctx) {
 		return errInventoryPreview
 	}
