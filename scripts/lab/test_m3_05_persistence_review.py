@@ -153,6 +153,16 @@ class Review(fixture.Base):
                     self.assertEqual((result.returncode, result.stdout, result.stderr),
                                      (1, b'', b'Persistence review refused\n'))
 
+    def test_rehashed_browser_receipts_reject_extra_fields(self):
+        for phase in ('initial', 'cold_restart', 'deleted'):
+            with self.subTest(phase=phase):
+                data = copy.deepcopy(self.data)
+                data['browser'][phase]['failure_reason'] = 'PRIVATE LOG'
+                raw = (json.dumps(data, indent=2) + '\n').encode()
+                result = self.invoke(raw)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (1, b'', b'Persistence review refused\n'))
+
     def test_rehashed_contradictions(self):
         cases = [
             ('machine_may_remain', True), ('browser_live_before_stop', False),
