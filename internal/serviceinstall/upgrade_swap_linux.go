@@ -57,16 +57,9 @@ func applyUpgradeSwap(ctx context.Context, roots *upgradeServiceRoots, files upg
 	// Only failures before attempting the swapped append can take this
 	// branch. Never reconstruct authority from a newly observed journal.
 	failedSwap := func() (upgradeFormScan, *upgradeJournalSnapshot, rollbackUnits, error) {
-		review, e := files.rollbackSwapReview(ctx, before, proof, authenticated.records[authenticated.attempts[len(authenticated.attempts)-1]], in.initial)
-		if e == nil && revalidate != nil {
-			// Even a successful intent leaves a drained installation for recovery.
-			_, _ = recordRollbackIntent(ctx, in.stage, authenticated, proof, plan, func(step context.Context) error {
-				if revalidate(step) != nil || stable(step) != nil {
-					return ErrRecoveryRequired
-				}
-				return review(step)
-			}, (*os.File).Sync)
-		}
+		// Restoration cannot report a successful upgrade. Even a verified
+		// reload leaves both services stopped until source health is proven.
+		_, _ = restoreStoppedSwap(ctx, roots, files, before, in, proof, plan, authenticated, stopped, stable, revalidate, installedSwapReload())
 		return zero, nil, rollbackUnits{}, ErrRecoveryRequired
 	}
 	after, err := swapUpgradeFiles(ctx, roots, files, before, replacements, intent.Binding.PlanSHA256, prefix, (*os.File).Sync)
@@ -80,13 +73,24 @@ func applyUpgradeSwap(ctx context.Context, roots *upgradeServiceRoots, files upg
 		_, _, e := files.confirm(step, after)
 		return e
 	}
-	if reloadUpgradeSwap(ctx, installed, stopped, func(step context.Context) error {
+	manager := installedSwapReload()
+	reload := manager.reload
+	dispatched := false
+	manager.reload = func(step context.Context) error {
+		dispatched = true
+		return reload(step)
+	}
+	if manager.run(ctx, installed, stopped, func(step context.Context) error {
 		if prefix(step) != nil {
 			return ErrRecoveryRequired
 		}
 		_, _, e := files.confirm(step, after)
 		return e
 	}) != nil {
+		// A lost manager reply cannot justify a competing reload.
+		if dispatched {
+			return zero, nil, rollbackUnits{}, ErrRecoveryRequired
+		}
 		return failedSwap()
 	}
 	advanced, err := recordSwapped(ctx, in.stage, authenticated, proof, plan, confirm, (*os.File).Sync)
@@ -98,13 +102,13 @@ func applyUpgradeSwap(ctx context.Context, roots *upgradeServiceRoots, files upg
 
 // A partial rename sequence may change the live directories. Backups must
 // retain their original identities and every live path must be a known form.
-func (f upgradeFormFiles) rollbackSwapReview(ctx context.Context, before upgradeFormScan, proof upgradeHistoricalProof, records map[string]string, initial upgradeInitialInstall) (func(context.Context) error, error) {
+func (f upgradeFormFiles) rollbackSwapReview(ctx context.Context, before upgradeFormScan, proof upgradeHistoricalProof, records map[string]string, initial upgradeInitialInstall) (upgradeFormScan, func(context.Context) error, error) {
 	live, err := f.scan(ctx)
 	if err != nil || live.dirs[0] != before.dirs[0] || !maps.Equal(live.stamps[0], before.stamps[0]) || !maps.Equal(live.files[0], before.files[0]) {
-		return nil, ErrRecoveryRequired
+		return upgradeFormScan{}, nil, ErrRecoveryRequired
 	}
 	if _, err := compareUpgradeFileRecords(proof, records, initial, live.files[0], live.files[1], false); err != nil {
-		return nil, ErrRecoveryRequired
+		return upgradeFormScan{}, nil, ErrRecoveryRequired
 	}
 	suffix := ".upgrade-" + hash([]byte(records["plan.json"]))
 	confirm := func(step context.Context) error {
@@ -121,7 +125,7 @@ func (f upgradeFormFiles) rollbackSwapReview(ctx context.Context, before upgrade
 		return err
 	}
 	if confirm(ctx) != nil {
-		return nil, ErrRecoveryRequired
+		return upgradeFormScan{}, nil, ErrRecoveryRequired
 	}
-	return confirm, nil
+	return live, confirm, nil
 }

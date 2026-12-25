@@ -865,7 +865,8 @@ authenticated result. No agent heartbeat directly deletes the marker.
 ## Rollback intent during a stopped swap
 
 The [swap writer](../../internal/serviceinstall/upgrade_swap_linux.go)
-can attempt one rollback intent after a failed file replacement or reload.
+can attempt one rollback intent after failed replacement or unit verification,
+before dispatching a manager reload.
 It still holds the authenticated `swap_intent` snapshot. It compares both
 release digests, the stopped services and groups, and the original backup
 identities and contents. Each live file must match its original or target
@@ -878,7 +879,15 @@ syncs the file and attempt directory. It never publishes a pending marker.
 The writer also understands the three later prefixes through
 `helper_verified`. Those require separate service evidence before use.
 
-The active path stops with recovery required even after a durable intent.
-It never retries an uncertain journal append or assumes a dispatched
-helper failed to start. Restoration, restart, source health verification
-and a terminal rollback outcome remain outstanding.
+The [stopped restoration](../../internal/serviceinstall/upgrade_restore_linux.go)
+uses the exact mixed inventory held across the durable intent. It stages
+a fresh copy of each original, including files still in their old form.
+It checks each copy before rename and syncs both directories. Every
+step requires the original locks, stopped services and unchanged rollback
+journal. It verifies the original units before one manager reload and
+checks the stopped services again afterward.
+
+The active path stops with recovery required. It never retries an
+uncertain journal append, races a dispatched manager reload or assumes
+a dispatched helper failed to start. Later failure paths, restart, source
+health verification and a terminal rollback outcome remain outstanding.

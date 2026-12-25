@@ -11,8 +11,8 @@ type upgradeSwapReload struct {
 // The writer has synced the replacement files and their directories. Keep
 // the same stopped units across verification and the single manager reload.
 // A failed command may still have changed systemd's view of the files.
-func reloadUpgradeSwap(ctx context.Context, installed Plan, before rollbackUnits, check func(context.Context) error) error {
-	r := upgradeSwapReload{
+func installedSwapReload() upgradeSwapReload {
+	return upgradeSwapReload{
 		verify: func(step context.Context, path string) error {
 			_, err := command(step, "/usr/bin/systemd-analyze", "verify", path)
 			return err
@@ -20,7 +20,6 @@ func reloadUpgradeSwap(ctx context.Context, installed Plan, before rollbackUnits
 		reload:  func(step context.Context) error { return runSystemctl(step, "daemon-reload") },
 		observe: observeRollbackUnits,
 	}
-	return r.run(ctx, installed, before, check)
 }
 
 func (r upgradeSwapReload) run(ctx context.Context, installed Plan, before rollbackUnits, check func(context.Context) error) error {

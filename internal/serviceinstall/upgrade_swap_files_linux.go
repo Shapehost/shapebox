@@ -24,8 +24,26 @@ func (r *upgradeServiceRoots) afterSwapWrite(lock *rollbackDirectoryLock) bool {
 // The active writer excludes other service and namespace changes. A failed
 // write retains the staged file or the live prefix for independent review.
 func swapUpgradeFiles(ctx context.Context, roots *upgradeServiceRoots, files upgradeFormFiles, before upgradeFormScan, replacements map[string]upgradeBackupFile, digest string, check func(context.Context) error, syncFile func(*os.File) error) (upgradeFormScan, error) {
+	return replaceUpgradeForms(ctx, roots, files, before, replacements, false, digest, check, syncFile)
+}
+
+// The caller authenticates rollback intent and both permitted live forms.
+// Stage a fresh copy of every original, even if its live bytes still match.
+// The shared checks retain and reverify the backup files throughout.
+func restoreUpgradeFiles(ctx context.Context, roots *upgradeServiceRoots, files upgradeFormFiles, before upgradeFormScan, digest string, check func(context.Context) error, syncFile func(*os.File) error) (upgradeFormScan, error) {
+	return replaceUpgradeForms(ctx, roots, files, before, before.files[0], true, digest, check, syncFile)
+}
+
+func replaceUpgradeForms(ctx context.Context, roots *upgradeServiceRoots, files upgradeFormFiles, before upgradeFormScan, replacements map[string]upgradeBackupFile, restoring bool, digest string, check func(context.Context) error, syncFile func(*os.File) error) (upgradeFormScan, error) {
 	var zero upgradeFormScan
-	if roots == nil || files.units != roots.units.pin || files.config != roots.config.pin || check == nil || syncFile == nil || !validHash(digest) || !maps.Equal(before.files[0], before.files[1]) || len(replacements) != len(before.files[1]) {
+	if roots == nil || files.units != roots.units.pin || files.config != roots.config.pin || check == nil || syncFile == nil || !validHash(digest) || len(replacements) != len(before.files[1]) {
+		return zero, ErrRecoveryRequired
+	}
+	originals := before.files[1]
+	if restoring {
+		originals = replacements
+	}
+	if !maps.Equal(before.files[0], originals) {
 		return zero, ErrRecoveryRequired
 	}
 	expected := before
@@ -55,7 +73,7 @@ func swapUpgradeFiles(ctx context.Context, roots *upgradeServiceRoots, files upg
 	for _, i := range items {
 		old, next := before.files[1][i.path], replacements[i.path]
 		var st unix.Stat_t
-		if next.mode != old.mode || next.uid != 0 || next.gid != 0 || len(next.body) == 0 || len(next.body) > maxJSON || old == next ||
+		if next.mode != old.mode || next.uid != 0 || next.gid != 0 || len(next.body) == 0 || len(next.body) > maxJSON || (!restoring && old == next) ||
 			unix.Fstatat(int(i.lock.pin.Fd()), filepath.Base(i.path)+suffix, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
 			return zero, ErrRecoveryRequired
 		}

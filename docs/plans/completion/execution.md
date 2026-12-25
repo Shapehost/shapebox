@@ -9983,3 +9983,19 @@ reviews. Linux unit logs confirmed the staged record and release tests
 on [94e43c5](https://github.com/Shapehost/shapebox/actions/runs/51819457312/job/160202750533)
 and the plan, backups, intent and publication chain tests on
 [1b68050](https://github.com/Shapehost/shapebox/actions/runs/51820272614/job/160205368228).
+
+### Restoring stopped service files on 25 December
+
+[Stopped restoration](../../design/upgrade-report.md#rollback-intent-during-a-stopped-swap)
+now copies each verified backup under the original service locks after
+a durable rollback intent. It verifies and reloads the original units
+only when the forward reload has never been dispatched. Both services
+remain stopped. S08 still requires later failure handling, verified
+restart, terminal evidence and installed drills. No installed action ran.
+
+Local Linux integration vet, shell syntax, host path inventory and nine
+portable race tests passed. Hosted Linux execution is pending for 22
+file cases and nine restoration sequences with a simulated manager.
+The [preflight unit job](https://github.com/Shapehost/shapebox/actions/runs/51821454998/job/160209132086)
+on `9065789` passed the original file, configuration, handoff, journal
+and directory preparation suites.

@@ -230,7 +230,7 @@ func TestRollbackSwapReview(t *testing.T) {
 			case "unknown":
 				journalOK(t, os.WriteFile(helper, []byte("unknown"), 0644))
 			}
-			confirm, err := files.rollbackSwapReview(t.Context(), before, tail.Proof, tail.Records, c.f.initial)
+			_, confirm, err := files.rollbackSwapReview(t.Context(), before, tail.Proof, tail.Records, c.f.initial)
 			if fault == "mixed" || fault == "late_change" {
 				journalOK(t, err)
 				if fault == "late_change" {
