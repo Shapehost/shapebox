@@ -370,7 +370,7 @@ jobs:
           result=$(mktemp)
           trap 'rm -f "$result"' EXIT
           go test -tags integration -race -count=1 -timeout 3m -v -run '^TestPendingRegistrationIssuerHandoff$' ./internal/serviceinstall 2>&1 | tee "$result"
-          for name in TestPendingRegistrationIssuerHandoff{,/inspect,/withdraw_unused}; do
+          for name in TestPendingRegistrationIssuerHandoff{,/inspect,/inspect/persisted_history,/withdraw_unused}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
 

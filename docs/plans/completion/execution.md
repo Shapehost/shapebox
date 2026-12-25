@@ -8846,4 +8846,23 @@ issuer outcomes. Its command passed locally under race detection with
 Python 3.12.13 and PostgreSQL 16. The selector rejected each missing
 pass and a nonzero exit. The servers stopped without leftover temporary
 databases or test roles. The fixture uses temporary files and simulated
-restart observations. Hosted execution of this step remains pending.
+restart observations.
+
+At `cbd615cbb` the [hosted PostgreSQL job](https://github.com/Shapehost/shapebox/actions/runs/51728279568/job/159911044077)
+passed the handoff test and both `inspect` and `withdraw_unused` under
+race detection. That run checked restart observations in memory.
+
+## Registration history against the issuer on 25 December
+
+The [handoff fixture](../../../internal/serviceinstall/pending_registration_integration_test.go)
+now writes three observations and reopens the directory for each review.
+A restart alone failed to establish removal. After projected ticket
+removal and again after simulated reboot, the recovered installation
+matched the sequential review. Revoking the node in PostgreSQL caused
+the same history to return a recovery error and an empty installation.
+
+The new case passed locally under race detection with PostgreSQL 16
+and Python 3.12.13. Both clusters stopped with no temporary databases
+or roles left. The Linux AMD64 test binary compiled and the CI selector
+rejected each missing pass. The independent digest stayed in memory.
+This run did not remove an installed ticket or exercise a real reboot.

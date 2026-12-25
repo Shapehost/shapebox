@@ -490,7 +490,11 @@ The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
 
 The PostgreSQL `other` job also runs `TestPendingRegistrationIssuerHandoff`
 with the race detector and the pinned image's Python interpreter. It
-requires explicit passes for both `inspect` and `withdraw_unused`. The
+requires explicit passes for `inspect`, `inspect/persisted_history` and
+`withdraw_unused`. The history case reads fresh issuer receipts when it
+reopens the saved observations. A restart alone cannot prove removal,
+and revocation must prevent reuse of the completed history. The fixture
+keeps the independent history digest in memory. The
 issuer uses a disposable schema. The Python producer hands the ticket
 to the Go writer through private pipes. One case redeems the ticket and
 checks heartbeat continuity and revocation. In the other, withdrawal
