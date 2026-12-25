@@ -186,3 +186,25 @@ returns no generation. The caller still needs to check unit ownership,
 process start time and executable identity around the request, compare
 the generation with the approved plan and establish post-start health.
 The client alone cannot acknowledge a first report.
+
+### Comparing a running replacement
+
+The [running comparison](../../internal/serviceinstall/upgrade_report_files_linux.go)
+adds a live observation to the locked first-report review. It checks the
+witnesses, journal, executables, replacement files and backups before
+contacting the helper. The operator must keep exclusive control of service
+changes and the installed host namespaces throughout the review.
+
+The [Linux observer](../../internal/serviceinstall/upgrade_running_linux.go)
+samples both systemd units, process start times, credentials, executable
+identities, boot ID and cgroups on each side of the request. The operator
+CLI runs the socket request under the node account with no supplementary
+groups. The root reviewer compares the reported helper cgroup to the live
+one and checks both executables against the same pinned replacement.
+
+The [generation comparison](../../internal/serviceinstall/upgrade_report_generation.go)
+checks the signed plan at intent time. It allows the replacement binary
+and a new helper cgroup inode. It preserves the approved stack, workspace,
+boot and resource policy. The reviewer rechecks the files and journal
+before releasing the service locks. This read-only check cannot establish
+the timing of stage 2, prove uninterrupted ownership or acknowledge delivery.

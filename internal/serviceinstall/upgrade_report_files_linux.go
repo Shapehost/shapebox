@@ -12,6 +12,21 @@ import (
 // service changes. These observations cannot establish file identities at
 // receipt creation, running process health, or permission to acknowledge.
 func (w upgradeIssuerWitness) compareFirstReportFilesLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reporter string, capability []byte, responder upgradeCurrentResponder, files upgradeFormFiles, historical string) error {
+	return w.reviewFirstReportLocked(ctx, data, opt, s, prior, rows, reporter, capability, responder, files, historical, nil)
+}
+
+// The caller must additionally exclude service and namespace changes on
+// the installed host. A successful comparison still leaves delivery pending.
+func (w upgradeIssuerWitness) compareRunningFirstReportLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reporter string, capability []byte, responder upgradeCurrentResponder, files upgradeFormFiles, historical string) error {
+	if opt == nil || opt.Name() != "/opt" || files.units == nil || files.units.Name() != TeardownUnitDir ||
+		files.config == nil || files.config.Name() != configRoot {
+		return ErrRecoveryRequired
+	}
+	live := runningReportReview{observeRunningUpgrade, runningHelperGeneration}
+	return w.reviewFirstReportLocked(ctx, data, opt, s, prior, rows, reporter, capability, responder, files, historical, &live)
+}
+
+func (w upgradeIssuerWitness) reviewFirstReportLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reporter string, capability []byte, responder upgradeCurrentResponder, files upgradeFormFiles, historical string, liveReview *runningReportReview) error {
 	var proof upgradeHistoricalProof
 	if upgradeReviewExpired(ctx) || reporter != s.NodeID || responder.observe == nil || opt == nil ||
 		files.units == nil || files.config == nil || files.backups == nil || len(historical) > 128<<10 ||
@@ -92,6 +107,16 @@ func (w upgradeIssuerWitness) compareFirstReportFilesLocked(ctx context.Context,
 	}
 	for _, replaced := range updated {
 		if !replaced {
+			return ErrRecoveryRequired
+		}
+	}
+	if liveReview != nil {
+		var plan upgradeJournalPlan
+		if !intact() || !canonicalUpgradeRecord(last["plan.json"], &plan) ||
+			liveReview.compare(ctx, proof, plan, pinned.target[1]) != nil || !intact() {
+			return ErrRecoveryRequired
+		}
+		if _, _, err := files.confirm(ctx, first); err != nil {
 			return ErrRecoveryRequired
 		}
 	}

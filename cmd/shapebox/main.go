@@ -25,6 +25,9 @@ func run(args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "__stopped-helper-probe" {
 		return upgradeProbeChild(args[1:], out)
 	}
+	if len(args) > 0 && args[0] == "__upgrade-helper-generation" {
+		return upgradeGenerationChild(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "preview-operator" {
 		return previewOperatorCommand(args[1:], os.Stdin)
 	}

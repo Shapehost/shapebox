@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"golang.org/x/sys/unix"
 )
 
 func TestUpgradeFirstReportFiles(t *testing.T) {
 	for _, name := range []string{
+		"live stable", "live process", "live cgroup", "live digest", "live unit", "live target", "live stale",
 		"stable", "bad backup", "old live unit", "bad preflight", "bad target", "changed proof",
 		"early old replacement", "late target replacement", "late backup replacement",
 		"late unit replacement", "late preflight rewrite",
@@ -131,8 +133,64 @@ func checkFirstReportFiles(t *testing.T, name string) {
 		}
 		return fetch(ctx, n, i, nonce)
 	}
-	err = f.w.compareFirstReportFilesLocked(t.Context(), f.j.data, opt, f.s, f.prior, []string{f.row}, f.s.NodeID, f.raw, f.responder, files, historical)
-	if name == "stable" {
+	if strings.HasPrefix(name, "live ") {
+		var st unix.Stat_t
+		journalOK(t, unix.Stat(agent("new"), &st))
+		var g hostruntime.HostGeneration
+		journalOK(t, decode(upgradeJSON(t, proof.Generation), &g))
+		g.CgroupInode++
+		g.HelperSHA256 = hash([]byte("new"))
+		g.Artifacts.Helper = g.HelperSHA256
+		if g.ResourceEnvelope != nil {
+			g.ResourceEnvelope.NodeExecutableSHA256 = g.HelperSHA256
+		}
+		pin := upgradeHelperProcess{pid: 42, start: 10, digest: g.HelperSHA256, executable: interruptedStamp(st)}
+		sample := runningUpgradeUnits{process: pin, nodeProcess: pin, bootID: g.BootID, cgroupDevice: g.CgroupDevice, cgroupInode: g.CgroupInode}
+		sample.nodeProcess.pid++
+		sample.helper.MainPID, sample.node.MainPID = pin.pid, sample.nodeProcess.pid
+		observations, probes := 0, 0
+		live := runningReportReview{
+			observe: func(ctx context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
+				if calls != 2 || installed.Agent.SHA256 != digest || digest != pin.digest {
+					t.Fatal("observation without authenticated target")
+				}
+				observations++
+				if name == "live process" && observations == 2 {
+					sample.nodeProcess.start++
+				}
+				if name == "live cgroup" {
+					sample.cgroupInode++
+				}
+				return sample, nil
+			},
+			generation: func(ctx context.Context, pid int) (hostruntime.GenerationObservation, error) {
+				probes++
+				if pid != pin.pid || observations != 1 {
+					t.Fatal("wrong helper or observation order")
+				}
+				switch name {
+				case "live unit":
+					replace(filepath.Join(files.units.Name(), helperUnitName), 0644)
+				case "live target":
+					replace(agent("new"), 0555)
+				case "live stale":
+					g.WorkspaceInode++
+				}
+				out := hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: g, SHA256: g.SHA256()}
+				if name == "live digest" {
+					out.SHA256 = proof.Generation.SHA256()
+				}
+				return out, nil
+			},
+		}
+		err = f.w.reviewFirstReportLocked(t.Context(), f.j.data, opt, f.s, f.prior, []string{f.row}, f.s.NodeID, f.raw, f.responder, files, historical, &live)
+		if probes != 1 || ((name == "live stable" || name == "live process" || injected) && observations != 2) {
+			t.Fatal("observation count", observations, probes)
+		}
+	} else {
+		err = f.w.compareFirstReportFilesLocked(t.Context(), f.j.data, opt, f.s, f.prior, []string{f.row}, f.s.NodeID, f.raw, f.responder, files, historical)
+	}
+	if name == "stable" || name == "live stable" {
 		journalOK(t, err)
 	} else if err != ErrRecoveryRequired {
 		t.Fatalf("expected recovery, got %v", err)

@@ -9269,3 +9269,20 @@ in-memory reviews. The [Linux file handoff](../../design/customer-preview-domain
 and [helper listener check](../../design/upgrade-report.md#listener-identity-during-generation-review)
 require separate Linux evidence. No customer delegation or installed
 upgrade was exercised.
+
+### Interruption boundaries and upgrade observations on 25 December
+
+On `541e1072d`, the [Linux joint fixture](https://github.com/Shapehost/shapebox/actions/runs/51782927803/job/160086320144)
+passed the four restart deadline cases during root and data copies. The
+stop fixture also passed `exit_after_work`, which exits the child after
+the work directory sync and checks the pending stop and reservations.
+The [node client](https://github.com/Shapehost/shapebox/actions/runs/51782927901/job/160086321559)
+passed import and export contention under backoff and cancellation.
+The [guest file cases](https://github.com/Shapehost/shapebox/actions/runs/51782927901/job/160086321705)
+passed exits before refusal, unlink and release. These process exits
+simulate interruption without testing loss of storage power.
+
+All 27 local `TestUpgradeReportGeneration` cases passed. They compared
+signed targets with synthetic observations, including changed host,
+workspace, policy and artifact fields. The [running replacement review](../../design/upgrade-report.md#comparing-a-running-replacement)
+still needs Linux execution and separate installed evidence.
