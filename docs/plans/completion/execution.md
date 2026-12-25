@@ -6190,7 +6190,7 @@ message tests passed. INS-46 remains open. No retained archive was used.
 
 ## Customer assignment reload on 17 December
 
-At `f1bac8832` the [record loader](../../internal/machines/preview_customer_record.go)
+At `f1bac8832` the [record loader](../../../internal/machines/preview_customer_record.go)
 refused a withdrawn generation in a restored database. A reconciled
 assignment loaded with a new approval challenge. A stale withdrawal
 floor, replayed signature, unavailable authority, cancellation after
@@ -7000,7 +7000,7 @@ checks contention before a file exists and at both issuer challenges
 with a valid file. Each refusal must preserve the exclusive lock and
 leave the separate forwarding directory empty. The macOS service suite
 passed. The Linux AMD64 build contained the entry test and both vet
-configurations passed. Execution in the isolated container remains open.
+configurations passed.
 
 On 25 December both PostgreSQL other runs at `c7623e553` failed the
 freezer timeout assertion. A disposable simulation delayed cancellation
@@ -7010,14 +7010,17 @@ now recognizes expiry at the deadline and requires independent ownership
 verification before the thaw write. The same simulation passed after
 the change. Ten race-enabled repetitions of the extracted freezer
 control cases passed, as did Linux AMD64 integration compilation and vet
-for serviceinstall. Hosted confirmation remains pending.
+for serviceinstall. At `4c988e616` the [PostgreSQL other job](https://github.com/Shapehost/shapebox/actions/runs/51682113396/job/159759825592)
+passed serviceinstall in 93.065 seconds. The [unit job](https://github.com/Shapehost/shapebox/actions/runs/51682113396/job/159759825202)
+reported 177 distinct service passes including 31 freezer control cases.
 
 The joint job compares the pinned image in all three runners before
 pulling it. Shell syntax, workflow paths and pins matched. The rollback
 runner accepted a synthetic pass and refused a skip. The Linux AMD64
 integration binary contained `TestRollbackEntryUnavailable` and both
-vet configurations passed. Running the isolated Linux fixture still
-requires hosted evidence. Installed forwarding exclusion remains open.
+vet configurations passed. The [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51682113383/job/159759824510)
+at the same revision passed the rollback entry test and paired
+inventory fixture. Installed forwarding exclusion remains open.
 
 ## Custody files and expiry at the final lookup on 24 December
 
