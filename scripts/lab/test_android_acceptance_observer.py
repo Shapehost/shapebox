@@ -108,6 +108,12 @@ class ObserverTests(unittest.TestCase):
                    ('/usr/bin/ls', '/sys/class/net'): 'lo\ndocker0\n'}
         with patch.object(observer, 'host_listeners', return_value='LISTEN 0 1 0.0.0.0:22 0.0.0.0:*'):
             body = observer.exposure(FakeRuntime(outputs), {'prepared': {'network_mode': 'isolated_no_nic'}})
+            field = ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.PublishAllPorts}}', 'agents-cloud-android')
+            enabled = observer.exposure(FakeRuntime({**outputs, field: 'true'}), {'prepared': {}})
+            self.assertIs(enabled['publish_all_ports'], True)
+            for raw in ('', 'null', '0', '1', '"false"', '{}', '[]', 'invalid'):
+                with self.subTest(raw=raw), self.assertRaisesRegex(RuntimeError, 'PublishAllPorts'):
+                    observer.exposure(FakeRuntime({**outputs, field: raw}), {'prepared': {}})
         self.assertEqual(body['container_ports'], ports)
         self.assertEqual(body['network_mode'], 'bridge')
         self.assertIs(body['publish_all_ports'], False)
@@ -410,11 +416,38 @@ class ObserverTests(unittest.TestCase):
             proc, cg = self.privilege_world(Path(root), extra=extra)
             outputs = {INSPECT: CONTAINER + '\n',
                        ('/usr/bin/docker', 'inspect', '--format', '{{json .HostConfig.Privileged}}', 'agents-cloud-android'): '"true"\n'}
-            with patch.object(observer, 'MAX_THREADS', 1):
+            with patch.object(observer, 'MAX_THREADS', 2):
                 body = self.privilege_body(proc, cg, outputs)
         self.assertEqual([line.split(' ', 1)[0] for line in body['host_container_runtimes']], ['97'])
         self.assertIs(body['guest_container_privileged'], False)
-        self.assertEqual(len(body['vmm_threads']), 1)
+        self.assertEqual(len(body['vmm_threads']), 2)
+
+    def test_privilege_refuses_partial_thread_or_member_list(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root))
+            extra = proc / '70/task/72'
+            extra.mkdir()
+            (extra / 'status').write_text('Seccomp: 0\n')
+            with patch.object(observer, 'MAX_THREADS', 2), self.assertRaisesRegex(RuntimeError, 'VMM thread'):
+                self.privilege_body(proc, cg)
+            (cg / OP / 'cgroup.procs').write_text('70\n80\n')
+            with patch.object(observer, 'MAX_LISTED', 1), self.assertRaisesRegex(RuntimeError, 'helper cgroup'):
+                self.privilege_body(proc, cg)
+
+    def test_privilege_refuses_thread_replacement_during_status_reads(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc, cg = self.privilege_world(Path(root))
+            parse = observer.status_fields
+            tasks = proc / '70/task'
+
+            def replace_thread(raw):
+                if (tasks / '70').exists():
+                    (tasks / '70').rename(tasks / '72')
+                return parse(raw)
+
+            with patch.object(observer, 'status_fields', side_effect=replace_thread):
+                with self.assertRaisesRegex(RuntimeError, 'VMM thread set changed'):
+                    self.privilege_body(proc, cg)
 
     def test_privilege_without_guest_container_reports_absence(self):
         with tempfile.TemporaryDirectory() as root:

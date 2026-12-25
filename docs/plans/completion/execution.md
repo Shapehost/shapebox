@@ -8281,3 +8281,19 @@ approval tests and all 19 subtests passed locally with race detection
 and shuffling. The server stopped. The runner rejected each of three
 individual skips in synthetic output. The new joint process case still
 needs the isolated Linux job. LNX-24 remains open.
+
+## Android privilege and exposure evidence on 25 December
+
+The [node observer](../../../scripts/lab/android_acceptance_observer.py)
+previously kept only the first 512 VMM threads. It now rejects overflow
+and compares thread IDs before and after the status reads. A changed
+set or excess helper membership invalidates the observation. The
+[driver](../../../internal/androidacceptance/observer.go) also requires
+an explicit boolean for automatic port publication. Missing, null,
+duplicate and malformed values cannot establish that it is disabled.
+
+Thirty Python observer tests passed. The full Go acceptance package
+reported 470 passes including subtests, with race detection, shuffling
+and no skips. Vet passed. The fixtures include replacement without a
+change in thread count. Sampling cannot exclude transient threads
+between reads. These checks supply no installed Android qualification.

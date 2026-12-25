@@ -1,6 +1,7 @@
 package androidacceptance
 
 import (
+	"encoding/json"
 	"os/exec"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ rt = FakeRuntime({**STORAGE, INSPECT: CONTAINER,
                   ('/usr/bin/cat', '/etc/machine-id'): 'machine', ('/usr/bin/cat', '/etc/hostname'): 'host',
                   SETTINGS: 'abcdef', SSH_LIST: '', ADB_LIST: '',
                   ('/bin/busybox', 'date', '+%s'): '1800000000'})
-with patch.object(observer.os, 'geteuid', return_value=0), patch.object(observer, 'runtime', return_value=(rt, {})) as runtime, patch.object(observer, 'exposure', return_value={}):
+with patch.object(observer.os, 'geteuid', return_value=0), patch.object(observer, 'runtime', return_value=(rt, {})) as runtime, patch.object(observer, 'exposure', return_value={'publish_all_ports': False}):
     observer.main(['--workspace', '/workspace', *sys.argv[1:]])
     runtime.assert_called_once_with('/workspace', 'a' * 32, 'b' * 32)
 PY
@@ -99,6 +100,60 @@ cat "$0.$1"`)
 			other.CurrentOperationID = strings.Repeat("d", 32)
 			if read(replay, other) == nil {
 				t.Fatal("previous resume accepted")
+			}
+		})
+	}
+}
+
+func TestExternalObserverExposurePublication(t *testing.T) {
+	ref := MachineRef{ID: "m1", OperationID: "o", CurrentOperationID: "c"}
+	x := goodExposure(ref.ID)
+	x.RuntimeOperations = RuntimeOperations{ref.OperationID, ref.CurrentOperationID}
+	raw, err := json.Marshal(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const flag = `"publish_all_ports":false`
+	prefix, suffix, found := strings.Cut(string(raw), flag+",")
+	if !found {
+		t.Fatal("expected explicit false in exposure fixture")
+	}
+	for _, tc := range []struct {
+		name, field    string
+		valid, enabled bool
+	}{
+		{"false", flag, true, false},
+		{"true", `"publish_all_ports":true`, true, true},
+		{"missing", "", false, false},
+		{"null", `"publish_all_ports":null`, false, false},
+		{"string", `"publish_all_ports":"false"`, false, false},
+		{"number", `"publish_all_ports":0`, false, false},
+		{"duplicate", `"publish_all_ports":true,"publish_all_ports":false`, false, false},
+		{"unknown field", flag + `,"unknown":false`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			field := tc.field
+			if field != "" {
+				field += ","
+			}
+			body := prefix + field + suffix
+			o := observerScript(t, "printf '%s' '"+body+"'")
+			got, err := o.Exposure(t.Context(), ref)
+			if !tc.valid {
+				if err == nil {
+					t.Fatal("accepted invalid exposure")
+				}
+				return
+			}
+			if err != nil || got.PublishAllPorts != tc.enabled {
+				t.Fatalf("publish_all_ports=%t, err=%v", got.PublishAllPorts, err)
+			}
+			var want string
+			if tc.enabled {
+				want = "PublishAllPorts is set"
+			}
+			if bad := strings.Join(ExposureVerdict(got), ";"); bad != want {
+				t.Fatalf("verdict %q, want %q", bad, want)
 			}
 		})
 	}

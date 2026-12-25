@@ -205,6 +205,13 @@ Known limits of the M6-04 evidence:
    `current_operation` for the requested runtime. A machine ID and boot ID
    can remain unchanged across resumes.
    Refresh both observer and driver pins when staging this correction.
+   For M6-05, Docker must return an explicit boolean for
+   `PublishAllPorts`. An enabled flag fails the exposure check. A missing
+   or malformed value cannot establish that publication is disabled.
+   The observer compares the VMM thread IDs before and after reading
+   their status. A changed set, more than 512 threads or more than 64
+   helper cgroup members invalidates the sample. Matching snapshots
+   cannot exclude short-lived threads between the two observations.
    For M6-03, require a hexadecimal Android ID on both observations.
    A missing settings value cannot establish a copy. Optional SSH host
    public keys and ADB authorization files count as absent only when a
