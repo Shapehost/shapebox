@@ -24,6 +24,13 @@ const (
 	VerdictAborted = "aborted"
 )
 
+// NetworkPartition records the actual fault sequence separately from the
+// sanitized fault_window artifact. Only the RST variant has a transition.
+type NetworkPartition struct {
+	Variant          string     `json:"variant"`
+	PartialStartedAt *time.Time `json:"partial_started_at"`
+}
+
 // Record is the sanitized evidence of one installed drill run. Observations
 // map each required evidence key to a short sanitized value or a non-secret
 // artifact identifier (for example a SHA-256 of a stored log).
@@ -36,6 +43,7 @@ type Record struct {
 	FaultInjectedAt time.Time         `json:"fault_injected_at"`
 	FaultClearedAt  time.Time         `json:"fault_cleared_at"`
 	FinishedAt      time.Time         `json:"finished_at"`
+	Partition       *NetworkPartition `json:"partition,omitempty"`
 	Observations    map[string]string `json:"observations"`
 	Verdict         string            `json:"verdict"`
 	// Deviations lists every expected safe behaviour that did not hold. A
@@ -106,6 +114,9 @@ func ValidateRecord(rec Record) error {
 			return invalid("timestamps out of order")
 		}
 	}
+	if err := validatePartition(rec); err != nil {
+		return err
+	}
 	required := map[string]bool{}
 	for _, item := range d.RequiredEvidence() {
 		required[item.Key] = true
@@ -152,6 +163,44 @@ func ValidateRecord(rec Record) error {
 	case VerdictAborted:
 	default:
 		return invalid("unknown verdict")
+	}
+	return nil
+}
+
+func validatePartition(rec Record) error {
+	p := rec.Partition
+	if rec.DrillID != "m7-network-partition" {
+		if p != nil {
+			return invalid("partition supplied for a different drill")
+		}
+		return nil
+	}
+	// A failed or aborted attempt may end before selection or transition.
+	passed := rec.Verdict == VerdictPassed
+	if p == nil || p.Variant == "" && p.PartialStartedAt == nil {
+		if passed {
+			return invalid("a passed network partition requires an explicit variant")
+		}
+		return nil
+	}
+	switch p.Variant {
+	case "blackhole":
+		if p.PartialStartedAt != nil {
+			return invalid("blackhole has no partial phase")
+		}
+		if passed && rec.FaultClearedAt.Sub(rec.FaultInjectedAt) < 5*time.Minute {
+			return invalid("a passed blackhole requires at least five minutes")
+		}
+	case "rst_then_partial":
+		at := p.PartialStartedAt
+		if at != nil && (at.Before(rec.FaultInjectedAt) || at.After(rec.FaultClearedAt)) {
+			return invalid("partial phase starts outside the fault window")
+		}
+		if passed && (at == nil || at.Sub(rec.FaultInjectedAt) < 30*time.Second || !at.Before(rec.FaultClearedAt)) {
+			return invalid("a passed RST variant requires at least 30 seconds of refusal followed by a partial partition")
+		}
+	default:
+		return invalid("unknown network partition variant")
 	}
 	return nil
 }
