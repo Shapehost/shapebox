@@ -37,18 +37,7 @@ func inspectRetainedJournals(ctx context.Context, data int, host Host, pins []re
 		return nil
 	}
 	w := retainedJournalWalk{ctx: ctx, mount: mount, device: host.DataDevice, seen: map[uint64]bool{st.Ino: true}, left: 128 << 20}
-	// A displaced archive must never double as a journal file, even when
-	// renamed into an otherwise correct slot before the archive walk.
-	for _, a := range o.Anchors {
-		if a.Device == w.device {
-			w.seen[a.Inode] = true
-		}
-	}
-	for _, target := range o.Targets {
-		if target.Device == w.device {
-			w.seen[target.Inode] = true
-		}
-	}
+	w.reserveArchives(o)
 	names := make([]string, len(pins))
 	for i, pin := range pins {
 		names[i] = pin.PlanSHA256
@@ -90,6 +79,21 @@ type retainedJournalWalk struct {
 	stamps        []retainedJournalStamp
 	seen          map[uint64]bool
 	left          int
+}
+
+func (w *retainedJournalWalk) reserveArchives(o retainedObservation) {
+	// A displaced archive must never double as a journal file, even when
+	// renamed into an otherwise correct slot before the archive walk.
+	for _, a := range o.Anchors {
+		if a.Device == w.device {
+			w.seen[a.Inode] = true
+		}
+	}
+	for _, target := range o.Targets {
+		if target.Device == w.device {
+			w.seen[target.Inode] = true
+		}
+	}
 }
 
 func (w *retainedJournalWalk) live() bool {

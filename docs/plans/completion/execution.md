@@ -8211,3 +8211,21 @@ The runner accepted the new log line and rejected its omission in a
 synthetic check. Root-only execution remains pending. Installed review
 still requires fresh authorization from both administrators for each
 installation and unchanged history under DATA immediately before apply.
+
+## Local history after reinstall on 25 December
+
+The [reader](../../../internal/nodeteardown/retained_readback_linux.go)
+takes independent plan and receipt digests and the original archive
+identities. It reserves those inodes before reading either file. Under
+the DATA lock it rebuilds a single same-boot observation, checks the
+steps and archive inventory and compares journal stamps again. The
+[fixture](../../../internal/nodeteardown/retained_witness_original_linux_test.go)
+then reacquires DATA for the witness comparison. It watches the reused
+identity, completion and ticket files and requires the second teardown
+to remain blocked with the same digest.
+
+Linux AMD64 test compilation and vet passed. The runner accepted 17
+synthetic passes and rejected each individual skip. Root-only execution
+remains pending. Independent custody of the original pins and a separate
+two-admin review for each installed instance are still required.
+Unassigned history blocks teardown. The reader grants no apply authority.

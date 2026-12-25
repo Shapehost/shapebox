@@ -277,6 +277,12 @@ It checks contention before fresh writes and on resume, forwarding with
 the original lock and synchronization of the receipt after the directory
 moves. Seven installation cases check absence, empty
 and populated upgrade directories, files, links and lookup failure.
+The retained witness test and all 16 subtests must pass. After a
+fixture reinstall, the reader must recover the original journal under
+the DATA lock and refuse a protected inode without opening it. The
+witness review must reject a byte-identical receipt replacement at
+the second signature. The second teardown must remain blocked.
+
 The runner also checks all 31 freezer pin cases, 31 control
 cases and 20 binding cases. Grant expiry during the freeze wait must
 prevent inventory. Expiry during either transition must allow cleanup

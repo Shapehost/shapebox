@@ -17,6 +17,11 @@ require_pass() {
   done
 }
 
+require_pass TestRetainedWitnessOriginalVerify
+require_pass TestRetainedWitnessOriginalVerify/{journal_changed_during_original_verification,failed_original,before_reuse,after_reuse}
+require_pass TestRetainedWitnessOriginalVerify/{busy_DATA,cancelled,extra_journal,plan_drift,receipt_drift,wrong_target,protected_inode,replacement_at_second_signature}
+require_pass TestRetainedWitnessOriginalVerify/{missing_proof,unsigned_original,failed_recheck,second_installation}
+
 require_pass TestUpgradeInterruptedIntentMargin TestUpgradeReviewClock
 require_pass TestUpgradeIssuerNext/frozen_{stable,grant,certificate,historical}
 require_pass TestUpgradeReviewClock/{before_grant,at_grant,at_certificate_margin,below_certificate_margin,middle_jump_then_stall,middle_jump_before_expiry}

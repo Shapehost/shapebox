@@ -150,7 +150,7 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 		Anchors:  slices.Clone(r.Anchors), Targets: maps.Clone(local.Targets),
 	}}
 
-	check := func(t *testing.T, s retainedWitnessSnapshot, want bool) {
+	check := func(t *testing.T, s retainedWitnessSnapshot, want bool, replace bool) {
 		t.Helper()
 		reads, signatures := 0, 0
 		assertLocked := func() {
@@ -180,12 +180,21 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 			sign: func(_ context.Context, msg []byte) ([]byte, error) {
 				assertLocked()
 				signatures++
+				if replace && signatures == 2 {
+					path := f.host(journal + "/receipt.json")
+					if err := os.WriteFile(path+".new", rawReceipt, 0600); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(path+".new", path); err != nil {
+						t.Fatal(err)
+					}
+				}
 				return ed25519.Sign(witnessKey, msg), nil
 			},
 		}
 		client := retainedWitness{key: witnessPub, fetch: w.reply}
 		got := client.reviewLocked(t.Context(), f.env, root, plan.Host, pins, local)
-		if got != want || want && (reads != 4 || signatures != 2) || !want && (reads != 1 || signatures != 0) {
+		if got != want || (want || replace) && (reads != 4 || signatures != 2) || !want && !replace && (reads != 1 || signatures != 0) {
 			t.Fatalf("accepted=%v reads=%d signatures=%d", got, reads, signatures)
 		}
 		lock, err := serviceinstall.LockInstallData(f.host(fxData))
@@ -199,9 +208,9 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 		bad.Report = failed
 		candidate := saved
 		candidate.Originals = []retainedOriginalProof{retainedOriginalFixture(t, bad, verifierKey)}
-		check(t, candidate, false)
+		check(t, candidate, false, false)
 	})
-	check(t, saved, true)
+	t.Run("before reuse", func(t *testing.T) { check(t, saved, true, false) })
 
 	// A second fixture installation uses the same service paths but has
 	// a different plan and enrollment. Verify correctly sees live paths.
@@ -238,7 +247,84 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 		_, err = unix.InotifyAddWatch(fd, f.host(name), unix.IN_OPEN|unix.IN_ACCESS|unix.IN_MODIFY|unix.IN_MOVE_SELF|unix.IN_DELETE_SELF)
 		must(err)
 	}
-	check(t, saved, true)
+	// Discard the original journal buffers on the reader side. The
+	// witness keeps its own copy. Only the independent pins and archive
+	// identities cross the reinstall boundary into local collection.
+	anchors, targets := slices.Clone(local.Anchors), maps.Clone(local.Targets)
+	local = retainedObservation{}
+	read := func(ctx context.Context) (retainedObservation, bool) {
+		return readRetainedOriginal(ctx, f.env, root, plan.Host, pins[0], anchors, targets)
+	}
+	for _, name := range []string{"busy DATA", "cancelled", "extra journal", "plan drift", "receipt drift", "wrong target", "protected inode"} {
+		t.Run(name, func(t *testing.T) {
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			c, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			switch name {
+			case "busy DATA":
+				lock, err := serviceinstall.LockInstallData(f.host(fxData))
+				must(err)
+				defer lock.Close()
+			case "cancelled":
+				cancel()
+			case "extra journal":
+				path := f.host(fxData + "/" + JournalDirName + "/extra")
+				must(os.Mkdir(path, 0700))
+				defer func() { must(os.Remove(path)) }()
+			case "plan drift", "receipt drift":
+				file, data := "plan.json", rawPlan
+				if name == "receipt drift" {
+					file, data = "receipt.json", rawReceipt
+				}
+				path := f.host(journal + "/" + file)
+				altered := bytes.Clone(data)
+				altered[len(data)/2] ^= 1
+				must(os.WriteFile(path, altered, 0600))
+				defer func() { must(os.WriteFile(path, data, 0600)) }()
+			case "protected inode":
+				// Reserve the receipt inode as an archive payload. Even a
+				// byte-perfect journal match must not open it in this case.
+				file := f.host(journal + "/receipt.json")
+				var st unix.Stat_t
+				must(unix.Stat(file, &st))
+				path := r.Archived[0].To
+				old := targets[path]
+				alias := old
+				alias.Device, alias.Inode = uint64(st.Dev), st.Ino
+				targets[path] = alias
+				defer func() { targets[path] = old }()
+				watch, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+				must(err)
+				defer unix.Close(watch)
+				_, err = unix.InotifyAddWatch(watch, file, unix.IN_OPEN|unix.IN_ACCESS)
+				must(err)
+				defer func() {
+					if _, err := unix.Read(watch, make([]byte, 4096)); err != unix.EAGAIN {
+						t.Error("opened reserved inode", err)
+					}
+				}()
+			case "wrong target":
+				path := r.Archived[0].To
+				old := targets[path]
+				delete(targets, path)
+				defer func() { targets[path] = old }()
+			}
+			if o, ok := read(c); ok || o.Journals != nil || o.Anchors != nil || o.Targets != nil {
+				t.Fatal("invalid readback exposed history")
+			}
+		})
+	}
+	local, ok = read(ctx)
+	if !ok || len(local.Journals) != 1 || !bytes.Equal(local.Journals[0].Plan, rawPlan) || !bytes.Equal(local.Journals[0].Receipt, rawReceipt) {
+		t.Fatal("unable to recover the pinned original journal after reinstall")
+	}
+	t.Run("replacement at second signature", func(t *testing.T) { check(t, saved, false, true) })
+	t.Run("after reuse", func(t *testing.T) { check(t, saved, true, false) })
 	for _, name := range []string{"missing proof", "unsigned original", "failed recheck", "second installation"} {
 		t.Run(name, func(t *testing.T) {
 			candidate := saved
@@ -256,7 +342,7 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 				bad.NodeID, bad.InstallPlanSHA256 = next.Decision.NodeID, next.InstallPlan.Digest
 				candidate.Originals[0] = retainedOriginalFixture(t, bad, verifierKey)
 			}
-			check(t, candidate, false)
+			check(t, candidate, false, false)
 		})
 	}
 	if n, err := unix.Read(fd, make([]byte, 8192)); err != unix.EAGAIN || n > 0 {
