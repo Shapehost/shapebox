@@ -101,6 +101,11 @@ remains outstanding.
 
 ## Local verification through 25 December
 
+The [ordinary pre-apply fixture](execution.md#ordinary-pre-apply-observations-on-25-december)
+required fresh replies under an existing exclusive DATA lock. It refused
+administrator and custody changes during signing. Independent custody
+for the retained lab installations is still missing.
+
 The [hosted inventory and stop checks](execution.md#stop-retry-and-assignment-history-on-25-december)
 covered changed installation records and retry after a lost commit
 acknowledgement. The [archive and restore jobs](execution.md#native-archive-and-approval-reload-on-25-december)
