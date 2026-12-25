@@ -526,6 +526,15 @@ the race detector. A skipped case, a missing required pass, a leftover
 temporary database, a leftover test role or a failed server shutdown fails
 the job. The source keeps its original empty test database until shutdown.
 
+Three Android qualification replays use separate synthetic records
+and real psql reads. Each must reject stale and future heartbeats.
+The retained publisher test checks recovery after a lost acknowledgement
+and refuses divergent history across independent clusters. The scheduled
+backup tests check interrupted retention, scratch database identity,
+custody key identity, table counts, sequence values and artifact reads.
+These tests use the non-root restore job because the standard integration
+container lacks the required server setup.
+
 The upgrade issuer tests start their own disposable clusters and require
 24 named passes. Thirteen comparisons use the same retained review to
 distinguish a pending reservation from a committed one across restarts

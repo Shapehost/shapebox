@@ -65,6 +65,18 @@ run_cases() {
     }
   done
 }
+# Each capture uses a new private PostgreSQL server and the real psql client.
+for attempt in 1 2 3; do
+  echo "Android qualification capture replay $attempt"
+  run_cases ./scripts/lab/android-qualification-review CaptureThroughPostgres CaptureThroughPostgres
+done
+run_cases ./internal/nodeteardown RetainedPublisherAcrossClusters RetainedPublisherAcrossClusters
+run_cases ./internal/cprecovery 'ScheduledBackupCycle|ScheduledInterruptedRetention|DropScratchRequiresNameAndOID|ScheduledBackupKeyIdentityCheck|BackupFailsWhenArtifactsDoNotReadBack|BackupRefusesOversizedArtifactsBeforeDump' \
+  ScheduledBackupCycle{,/changed_table_count,/sequence_maximum_off_by_one} \
+  ScheduledInterruptedRetention DropScratchRequiresNameAndOID \
+  ScheduledBackupKeyIdentityCheck{,/own_bundle,/custody_identity_missing,/not_configured} \
+  "ScheduledBackupKeyIdentityCheck/another_installation's_bundle" \
+  BackupFailsWhenArtifactsDoNotReadBack BackupRefusesOversizedArtifactsBeforeDump
 run_cases ./internal/serviceinstall 'UpgradeIssuer(CheckpointRestoreDrift|PublicationAcrossClusters)' \
   UpgradeIssuerCheckpointRestoreDrift{,/asynchronous_role,/filtered_table,/rewritten_update,/update_rule,/inherited_checkpoint} \
   UpgradeIssuerPublicationAcrossClusters{,/role,/schema,/prefix,/ahead} \

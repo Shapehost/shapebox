@@ -8911,3 +8911,19 @@ The browser CI source check passed locally for both packages against
 the PR #1264 merge. The publication test also matched both fresh stages.
 The earlier VM report links to its historical tables. That VM run
 does not qualify the new packages.
+
+## Android capture and scheduled recovery on 25 December
+
+Three local [qualification capture replays](../../runbooks/android-qualification-review.md)
+passed with race detection against PostgreSQL 16. The collector refused
+a future heartbeat even when the inventory view reported current smoke.
+A fresh heartbeat allowed the original synthetic receipt to pass again.
+No installed Android cycle or qualification was attempted.
+
+The [restore runner](../../../scripts/ci/restore-tests.sh) also passed the
+retained publisher test and twelve named backup and custody checks under
+race detection. The publisher recovered from lost acknowledgements
+without duplicating a write. The scheduled cases covered interrupted
+retention, artifact readback and custody identity. The fixture reported
+no temporary databases or roles left and stopped both servers. Installed
+recovery and independent custody remain open.

@@ -7,6 +7,9 @@ on:
     paths:
       - .github/workflows/restore.yml
       - scripts/ci/restore-tests.sh
+      - scripts/lab/android-qualification-review/**
+      - scripts/lab/android_qualification_capture.py
+      - internal/nodeteardown/**
       - go.mod
       - go.sum
       - migrations/**
@@ -26,7 +29,9 @@ on:
       - internal/machines/preview*.go
       - internal/machines/publication*.go
       - internal/machines/snapshot*.go
-      - internal/hostruntime/persistent_snapshot*.go
+      - internal/hostruntime/**
+      - internal/fsidentity/**
+      - internal/transitiontest/**
       - internal/snapshotexport/**
       - internal/snapshotpublication/**
       - internal/machines/recovery*.go
