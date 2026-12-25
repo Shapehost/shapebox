@@ -855,7 +855,7 @@ removes the shared authority for the default restore mode, which is the headline
 - **Node CA: REV_S3 cannot rotate.** Its agent binds one CA hash and refuses a different
   `ca_pem` (`internal/nodeclient/client.go:374-375` at `9da8dd7f`, `internal/nodeclient/rotation.go:109-111` at `9da8dd7f`). At R2 such a node fails closed
   within the hour. It must be upgraded before R1, or excluded and re-enrolled.
-- **Heartbeat reports.** New capability keys are stored raw (`internal/enrollment/store.go:389`). A REV_S3 CP
+- **Heartbeat reports.** New capability keys are stored as JSONB (`internal/enrollment/store.go:402`). A REV_S3 CP
   ignores them, and a new CP treats a missing report as "not staged".
 - **Restore.** Receipt v2 is read only by the CP release that wrote it. A v1 receipt keeps
   today's behaviour.

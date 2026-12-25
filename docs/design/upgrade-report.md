@@ -287,3 +287,147 @@ Manual starts can reset the restart count. Matching samples cover the
 review interval only. They cannot establish uninterrupted service since
 the recorded start, a clean journal, the first accepted heartbeat or the
 stage deadlines in [§3.5](node-service-upgrade.md#35-health-check).
+
+### Journal evidence at node startup
+
+The private [stage two comparison](../../internal/serviceinstall/upgrade_health_stage_linux.go)
+needs a baseline captured while the node is stopped, immediately before
+the planned start. The installer must keep the original DATA lock and
+exclusive service ownership. The baseline binds the boot, exact plan,
+monotonic time, last node unit cursor and a digest of its selected fields.
+The [reader](../../internal/serviceinstall/upgrade_health_reader_linux.go)
+asks for the same cursor inclusively. A nearby entry after rotation cannot
+replace it. The comparison ignores JSON member order.
+
+Within 180 seconds of that baseline, the comparison samples both services,
+checks the helper generation, reviews the journal and samples both services
+again. It requires the same node invocation and executable throughout.
+The [journal check](../../internal/serviceinstall/upgrade_health_journal.go)
+requires output from the observed node PID after its monotonic start. A
+previous stop at the retained cursor is allowed. A later exit, failure,
+revocation, restart, duplicate cursor, attribution change or reported loss
+of messages stops review. The reader rejects command failures, diagnostics,
+streams above 1 MiB, more than 4,096 entries or lines above 64 KiB.
+It returns no raw journal text to the operator.
+
+The check cannot detect every omitted record. It provides no evidence
+of the first accepted heartbeat. The installed apply path still needs
+the independent acknowledgement, continuous ownership and an explicit
+decision on failure before writing `node_verified`. A later first report
+cannot recreate the pre-start baseline or restart the 180-second clock.
+
+### First heartbeat during node startup
+
+While the node is stopped, the private [installer comparison](../../internal/serviceinstall/upgrade_start_sequence_linux.go)
+reads the persisted sequence from `DATA/service-agent/identity.json`.
+It takes the [existing agent lock](../../internal/serviceinstall/upgrade_agent_lock_linux.go)
+exclusively across the journal baseline. It opens no client and writes
+no state. The [identity check](../../internal/nodeclient/enrollment_review.go)
+requires canonical state, the expected node, server and trust material,
+a matching certificate expiry and an independent control-plane pin for
+the SHA-256 digest of the DER certificate. The sequence must be
+nonnegative with room for one more heartbeat.
+
+The installer rechecks the locks, identity and pending marker after
+reading the journal. Revocation, a prior acknowledgement or its temporary
+file stops capture. The installer releases the agent lock before startup.
+That advisory lock excludes cooperating clients only. The caller must
+still prevent unrelated service starts and keep DATA locked. Heartbeat
+persistence can replace the identity file and change the directory
+timestamps. Review requires the original state directory device and
+inode, the same DATA stamp and the original pending marker.
+
+The private [agent path](../../internal/nodeclient/upgrade_ack_linux.go)
+requires an explicit attempt. Ordinary heartbeats do not opt in. Only
+the next sequence can count. The agent checks its invocation, pending
+marker and helper generation, then sends the two pending digests as
+`service_upgrade`. It requires an authenticated HTTP 200 echoing the node,
+sequence, generation and pending pair in Validating or Ready state. The
+invocation stays local. A lost reply leaves the sequence consumed.
+
+Before qualification the agent writes `service-upgrade-ack.json.tmp`,
+syncs it, renames without replacement to `service-upgrade-ack.json` and
+syncs the directory. Both the pending marker and acknowledgement must be
+single-link mode 0400 files in mode 0700 `DATA/service-agent`, all owned
+by 61002:61002. The [version 1 record](../../internal/upgradegrant/heartbeat.go)
+uses compact Go JSON in declared field order without a trailing newline.
+An existing temporary file requires recovery.
+
+The [installer](../../internal/serviceinstall/upgrade_health_ack_linux.go)
+holds both files open across the journal and process review. It checks
+the DATA lock, file identity, contents and original 180-second deadline
+again before returning the generation. This agent-owned record alone
+cannot establish independent control-plane acceptance. No installed
+command selects this path, clears the marker or writes a terminal receipt.
+
+The agent rechecks the original identity before rename and after directory
+sync. A change during sync stops qualification and can leave a temporary
+or final file. The installer syncs the pinned directory itself before its
+last comparison because rename can expose the file before the agent's sync
+returns. All clock reads during the comparison must be nondecreasing.
+Planning and interruption review refuse an orphan acknowledgement or
+temporary file, including a dangling link. No reader deletes evidence.
+A visible record cannot prove the agent completed its final identity check.
+
+### Controlled node start
+
+The private Linux [start window](../../internal/serviceinstall/upgrade_start_window_linux.go)
+borrows the original DATA, unit and configuration locks after stage one,
+durable `admission_reopen_intent` and pending publication. A separate
+authority must keep unrelated service operations excluded throughout.
+The installer compares both stopped samples around sequence capture with
+the final stage-one observation. The helper process and executable, boot,
+unit transitions, forwarding state, node memory properties and host memory
+total must agree. Other host memory counters may change. It rechecks the agent lock and identity before
+issuing a single start. The original pending file stays open.
+
+The same 180-second budget covers the second stopped sample, start,
+durable [`node_started` write](../../internal/serviceinstall/upgrade_start_record_linux.go), acknowledgement wait and running review.
+The invocation must start between dispatch of the synchronous start
+command and its return, measured on the same monotonic clock.
+Both running samples must preserve the helper process, executable, boot
+and forwarding observation. After both samples and independent heartbeat corroboration the installer
+appends `node_verified` under the same deadline. It links the exact
+`node_started` bytes and syncs the new file and attempt directory.
+Both journal records and the original acknowledgement stay open through
+the final checks of ownership, file identity, contents and deadline. An uncertain result requires recovery. The window
+never retries the start or rolls back automatically.
+
+Before dispatch the installer compares the authenticated journal snapshot,
+settled receipt chain, signed plan and every stage through
+`admission_reopen_intent`. It keeps the attempt directory and pending
+marker open. After start it exclusively creates the root-owned 0600
+record, syncs the file and directory and checks the updated journal
+against the expected bytes and file identities. A failed sync leaves
+the record in place for recovery. The agent checks its saved identity
+against the incremented state before posting and through both acknowledgement
+syncs. Even a byte-identical replacement after preflight fails the check.
+
+No installed command invokes this adapter yet. Its caller must authenticate
+the journal prefix, provide continuous service ownership and corroborate
+the accepted heartbeat independently. A visible acknowledgement alone
+cannot prove the agent finished publication. Returning a generation
+does not publish a completion receipt or establish readiness.
+
+### Matching the first heartbeat at the control plane
+
+The private [acceptance path](../../internal/enrollment/upgrade_acceptance.go)
+takes an independently supplied attempt and the original authenticated
+request. The control plane and agent use the same pending capability
+comparison. Duplicate members and ambiguous spellings of the generation
+or upgrade fields fail before JSONB storage. Other capability keys remain
+available. The expected sequence comes from the stopped agent. It can
+exceed the last database sequence by more than one after failed attempts.
+
+Under the node lock the presenting certificate must be active and match
+the expected DER digest and expiry. The transaction checks the node,
+sequence, generation, timestamp and stored capabilities against the
+inventory response. Only a successful commit can return that observation.
+Ordinary heartbeats still allow an overlapping certificate. The existing
+generation invalidation and audit rules apply to both paths.
+
+The agent checks that its open descriptor holds the exclusive state lock
+and that no revocation record exists through acknowledgement publication.
+A pending marker alone cannot select this flow. The installed caller and
+authenticated delivery of the independent attempt and confirmation remain
+open. The local invocation ID stays with the installer.
