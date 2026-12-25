@@ -62,6 +62,22 @@ func (s StreamConfig) spec(project, machine string, kind streamdriver.Kind) stre
 	return streamdriver.Spec{Kind: kind, Project: project, Machine: machine, Duration: s.SessionDuration.Duration, Interval: s.Interval.Duration, StepTimeout: s.StepTimeout.Duration, PayloadBytes: s.PayloadBytes, Region: s.Region, DesktopMode: s.DesktopMode, MaxTransfers: s.MaxTransfers}
 }
 
+// Replay uses only the recorded kinds, without filling runtime defaults.
+func (s *StreamConfig) validateKinds() error {
+	if s == nil {
+		return nil
+	}
+	for i, k := range s.Kinds {
+		if !slices.Contains(streamdriver.Kinds, streamdriver.Kind(k)) {
+			return errors.New("unsupported stream kind")
+		}
+		if slices.Contains(s.Kinds[:i], k) {
+			return errors.New("stream.kinds must be unique")
+		}
+	}
+	return nil
+}
+
 // validate fills defaults and checks every configured kind's spec, and that
 // one session fits inside the action timeout.
 func (s *StreamConfig) validate(project string, actionTimeout time.Duration) error {
@@ -82,12 +98,10 @@ func (s *StreamConfig) validate(project string, actionTimeout time.Duration) err
 	if s.RowBudget < 1 || s.RowBudget > 1024 || int(s.rows(streamdriver.File)) > s.RowBudget {
 		return errors.New("stream.row_budget must be 1..1024 and hold one file session")
 	}
-	seen := map[string]bool{}
+	if err := s.validateKinds(); err != nil {
+		return err
+	}
 	for _, k := range s.Kinds {
-		if seen[k] {
-			return errors.New("stream.kinds must be unique")
-		}
-		seen[k] = true
 		sp := s.spec(project, "machine", streamdriver.Kind(k))
 		if err := sp.Validate(); err != nil {
 			return fmt.Errorf("stream: %w", err)
@@ -492,6 +506,10 @@ func (info RunInfo) CheckStreamActions(events []Event, records []StreamRecord) C
 	return c
 }
 
+func (s *StreamRecord) verifiedTraffic() bool {
+	return s.Streams > 0 && s.Steps > 0 && s.Error == "" && s.IntegrityFailures == 0
+}
+
 func (rep *Report) verifiedSessions(info RunInfo, events []Event, records []StreamRecord) int {
 	c := info.CheckStreamActions(events, records)
 	if c.Status == "fail" || len(records) > 0 || info.Mix.Stream > 0 {
@@ -502,7 +520,7 @@ func (rep *Report) verifiedSessions(info RunInfo, events []Event, records []Stre
 	}
 	n := 0
 	for _, s := range records {
-		if s.Streams > 0 && s.Steps > 0 && s.Error == "" && s.IntegrityFailures == 0 {
+		if s.verifiedTraffic() {
 			n++
 		}
 	}

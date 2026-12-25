@@ -130,7 +130,7 @@ func BuildReport(dir string) (Report, error) {
 	}
 	rep := Evaluate(info, samples, events)
 	rep.Checks = append(rep.Checks, rep.recordedRunCheck(info, samples, events))
-	rep.Observation = observationWindow([]recordedRun{{info: info, samples: samples, events: events}})
+	rep.Observation = observationWindow([]recordedRun{{info: info, samples: samples, events: events, streams: streams}})
 	addKernel(&rep, inv)
 	addStorage(&rep, []recordedRun{{dir: dir, info: info}})
 	addStreams(&rep, info, events, streams)
@@ -564,6 +564,9 @@ func (rep *Report) addWorkloadChecks(info RunInfo, events []Event) {
 	}
 	if info.Mix.Snapshot > 0 || info.Mix.SnapshotRestore > 0 {
 		rep.SnapshotWaits = append(rep.SnapshotWaits, snapshotWaits(info, events))
+	}
+	if info.Mix.SnapshotRestore > 0 {
+		rep.Checks = append(rep.Checks, runSnapshotRestoreCheck(info, events))
 	}
 	if info.Mix.PublicationRestore > 0 {
 		rep.Checks = append(rep.Checks, runPublicationCheck(info, events))
@@ -1129,6 +1132,7 @@ func Markdown(r Report) string {
 			fmt.Fprintf(&b, "72-hour coverage requested with a maximum gap of %s.\n", o.MaxGap)
 		}
 		fmt.Fprintf(&b, "\nLongest shared-window gap across all runs and targets is %s.\n", o.Longest)
+		browserCoverageMarkdown(&b, o.Browser)
 	}
 	if len(r.SnapshotWaits) > 0 {
 		b.WriteString("\n## Client snapshot waits after admission\n\nOverlap counts time with at least two waits. These intervals cannot establish concurrent disk copies.\n\n| Scope | Run | Successful waits | Peak waits | Peak during pressure command | Overlap | Overlap during pressure | Max local clock difference | Evidence |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")

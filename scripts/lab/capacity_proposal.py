@@ -382,9 +382,10 @@ def _check_workloads(rel, run, report):
     cycle = ("suspend", "resume", "canary_verify") if canary else ("suspend", "resume")
     cycles = verdict("run_checkpoint_cycles", enabled("checkpoint_cycle"), cycle)
     verdict("run_storage_pressure", enabled("storage_pressure"), ("storage_pressure",))
-    # Every canary-enabled cycle contributes to runCanaryCheck. Stop/start
-    # and snapshot restores can supply other successful verifications.
-    verdict("run_canary_verifications", canary, ("canary_verify",), cycles if canary else 0)
+    restore = ("snapshot_create", "snapshot_restore")
+    restores = verdict("run_snapshot_restores", enabled("snapshot_restore", 0), restore)
+    # A canary verifies one transition. Stop/start may supply extra checks.
+    verdict("run_canary_verifications", canary, ("canary_verify",), cycles + restores if canary else 0)
     # runPublicationCheck also fails on a single unverified attempt, even
     # when actionStats counted it as a success. Zero weight may be omitted.
     attempts = sum(row["count"] for row in report["actions"] if row["action"] == "publication_restore")

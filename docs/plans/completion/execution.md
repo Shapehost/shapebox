@@ -10654,3 +10654,12 @@ S35 [outage timing](../../reports/s35-drill-records-2026-12-14.md#object-store-o
 passed record and CLI race tests. The node rehearsal now distinguishes
 deferred work from attempts that reached the backend. Its journal needs
 Linux execution. Installed outage and recovery evidence remain open.
+
+### Per-tenant restore and browser checks on 25 December
+
+S34 and S35 [shared workload tests](../../reports/s35-soak-evidence-2026-12-14.md#shared-browser-coverage-and-restore-checks-on-25-december)
+cover restore evidence and per-kind completion gaps. The
+[runbook](../../runbooks/soak.md#browser-completion-gaps-and-snapshot-restore-evidence)
+keeps the browser limit independent of scrape cadence. Local harness and
+library race tests, native and Linux AMD64 vet and 105 capacity tests
+passed. The installed 72-hour observation remains open.

@@ -147,6 +147,28 @@ class RecordedRunTests(unittest.TestCase):
         with self.assertRaisesRegex(cp.ReceiptError, "run_checkpoint_cycles"):
             self.build()
 
+    def test_snapshot_restore_requires_capture_and_own_canary(self):
+        self.run["mix"].update(snapshot_restore=1, checkpoint_cycle=1)
+        self.run["state_canary"] = True
+        self.rep["checks"].extend([
+            dict(name="run_checkpoint_cycles", target="v1", status="pass", final=3),
+            dict(name="run_canary_verifications", target="v1", status="pass", final=5)])
+        for action in ("canary_verify", "snapshot_restore"):
+            self.rep["actions"].append(dict(self.rep["actions"][1], action=action))
+            self.run["records"]["events.jsonl"]["rows"] += 5
+        with self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_restores"):
+            self.build()
+        restore = dict(name="run_snapshot_restores", target="v1", status="pass", final=3)
+        self.rep["checks"].append(restore)
+        with self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_restores"):
+            self.build()
+        self.rep["actions"].append(dict(self.rep["actions"][1], action="snapshot_create"))
+        self.run["records"]["events.jsonl"]["rows"] += 5
+        with self.assertRaisesRegex(cp.ReceiptError, "run_canary_verifications"):
+            self.build()
+        restore["final"] = 2
+        self.assertTrue(self.build())
+
     def test_canary_verdict_bounds_checkpoint_cycles(self):
         self.run["state_canary"] = True
         self.run["mix"]["checkpoint_cycle"] = 1

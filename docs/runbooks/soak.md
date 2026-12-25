@@ -1261,3 +1261,28 @@ For capacity review, compare `stream_sessions` with successful attempts,
 opened streams and verified steps for each kind. An older summary without
 `stream_actions` can establish only aggregate consistency. Replay its
 original records to verify worker identity and order.
+
+### Browser completion gaps and snapshot restore evidence
+
+For a browser workload, select a maximum acceptable gap before reviewing
+results. Supply it with `--browser-max-gap DURATION` on `report` or
+`combine`. There is no default threshold. Use the separate
+`--coverage-72h-max-gap DURATION` option for the metrics scrape limit.
+
+The browser table covers each configured kind in each stream-enabled run.
+An omitted list means terminal, desktop and file. Only matched, successful
+results with traffic and zero integrity failures count. The timestamps
+are result completions from the shared start up to, but excluding, the
+shared end. The longest gap includes both boundaries. The optional check
+fails on absent coverage, a kind with no completions or a gap above the
+selected limit. A tenant with streams disabled contributes no rows. Check
+the planned mix against each tenant configuration separately. This measures
+completion frequency. It cannot prove connection uptime or browser UX.
+
+Every tenant with positive `mix.snapshot_restore` must pass
+`run_snapshot_restores`. Look for a successful capture followed by a
+successful restore to a fresh machine label on that worker. The operations
+must be distinct. When state canaries are enabled, the next verification
+must cover that restored machine. A capture alone cannot satisfy this check.
+For versioned capacity summaries missing the check, regenerate the report
+from the original evidence before using a restore workload.

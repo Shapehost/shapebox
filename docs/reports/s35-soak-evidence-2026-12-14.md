@@ -469,3 +469,18 @@ reject inflated session counts when a kind lacks traffic, and inconsistent
 integrity verdicts. A matching summary alone cannot establish that the same
 worker performed both actions. This fixture evidence leaves the installed
 72-hour run and independent host observations open.
+
+### Shared browser coverage and restore checks on 25 December
+
+[Browser tests](../../internal/soak/browser_coverage_test.go) exercise
+staggered tenants, shared boundaries, unused kinds and missing action
+records. A gap exactly at the chosen limit passes. Shortening that limit
+by one nanosecond fails. Replay rejects repeated and unknown kinds.
+
+[Restore tests](../../internal/soak/snapshot_restore_evidence_test.go)
+exercise the runner and a pair of tenants where only one restored a
+snapshot. A mismatched worker, reused machine or operation, or misplaced
+canary cannot earn credit. The event sequence does not independently
+identify the snapshot bytes. Compare the source and restored data in the
+installed rehearsal. Capacity tests bound the sum of checkpoint and
+restore verifications by the recorded canary count.
