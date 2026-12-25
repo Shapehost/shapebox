@@ -23,7 +23,7 @@ class PackagingTest(unittest.TestCase):
                                                    sha256=hashlib.sha256(data).hexdigest())
             self.rows[source] = f'100644 blob {oid} {len(data):7}\t{source}\0'.encode()
             self.blobs[oid] = data
-        git = patch.object(units, 'git', side_effect=self.read)
+        git = patch('release_source_manifest.git', side_effect=self.read)
         self.addCleanup(git.stop)
         self.git = git.start()
 

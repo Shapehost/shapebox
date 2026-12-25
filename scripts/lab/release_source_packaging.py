@@ -2,7 +2,7 @@
 import hashlib
 import re
 
-from release_source_manifest import git
+from release_source_manifest import regular_blob
 
 
 PACKAGING = (
@@ -24,16 +24,9 @@ def check_packaging(commit, entries):
         if (not isinstance(entry, dict) or entry.get('mode') != 0o644
                 or type(entry.get('size')) is not int or not 1 <= entry['size'] <= 64 << 10):
             raise ValueError('missing or invalid release packaging entry')
-        # A symlink also has Git type blob. Check the mode and bound the
-        # object size before reading any contents, even on a partial clone.
-        row = git('ls-tree', '--full-tree', '-l', '-z', commit, '--', source)
-        meta, _, path = row.partition(b'\t')
-        match = re.fullmatch(rb'100(?:644|755) blob ([a-f0-9]{40}) +([0-9]{1,5})', meta)
-        if not match or path != source.encode('ascii') + b'\0' or int(match[2]) != entry['size']:
-            raise ValueError('missing or invalid packaging source')
-        raw = git('cat-file', 'blob', match[1].decode('ascii'))
+        raw = regular_blob(commit, source, 64 << 10, expected_size=entry['size'])
         digest = hashlib.sha256(raw).hexdigest()
-        if len(raw) != entry['size'] or digest != entry.get('sha256'):
+        if digest != entry.get('sha256'):
             raise ValueError('packaging differs from authenticated manifest')
         hashes[source] = digest
     return hashes

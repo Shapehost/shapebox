@@ -308,9 +308,11 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     files = _index(doc.get('files'), 'fileName')
     _check_browser_ownership(doc, packages, files, hashes, versions)
     for path, digest in hashes.items():
-        if files.get('./' + path, {}).get('checksums') != [
-                {'algorithm': 'SHA256', 'checksumValue': digest}]:
+        entry = files['./' + path]
+        if entry.get('checksums') != [{'algorithm': 'SHA256', 'checksumValue': digest}]:
             raise ValueError('control-plane SPDX digest mismatch for ' + path)
+        if entry.get('licenseConcluded') != 'NOASSERTION' or entry.get('copyrightText') != 'NOASSERTION':
+            raise ValueError('unexpected control-plane SPDX file declaration for ' + path)
 
     # Match the attribution and the verbatim text as one block. The producer
     # appends one LF only when the original licence lacks a final LF.

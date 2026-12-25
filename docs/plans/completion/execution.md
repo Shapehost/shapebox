@@ -10725,3 +10725,24 @@ challenges through pre-apply. Warm and four-owner reviews each reported
 125 processes before custody checks and 225 through those checks.
 The detached enrollment observer withheld evidence without approval.
 The fixture supplies no authority to remove retained installation records.
+
+### Public Go dependency files on 26 December
+
+S09 compared all 16 [publication inputs](../../signed-release-archives.md#automated-comparison-for-a-release-on-main)
+over anonymous HTTPS with local Git at public main
+`5840dc0618a33cb554c3b9dcf515222c0e845f3e`. The public reference and
+local commit matched. The two added SHA-256 values were
+
+| File | SHA-256 |
+| --- | --- |
+| `go.mod` | `82379a026a1d5beefd00d7c1a74aa80a1e933d15d66628c6a0c9f76e07e337de` |
+| `go.sum` | `6e7dd942ef3fc21455a3b96e0a88a742ee896e2d08029fbe5ea28ab66059743f` |
+
+The [source checker](../../../scripts/lab/release_source_check.py) rejects
+ambiguous public references, symlinks, oversized module files and changed
+public bytes. The browser comparison rejects missing, null, empty and
+conflicting file licence and copyright declarations. All 93 source tests,
+16 extraction checks and two reproduction tests passed locally.
+This publication check used Git for the packaging digests. It did not
+authenticate a release archive or exercise signing custody. REL-02 and
+REL-11 remain open.

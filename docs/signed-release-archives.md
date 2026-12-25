@@ -255,10 +255,13 @@ The checker supports the current Linux AMD64 format 4 and reviewed noVNC
 with the authenticated manifest. These are the five SPDX documents,
 `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`. It compares each SPDX program with the manifest, including the version,
 size, digest and licence declarations. It reads the public main reference
-and downloads fourteen files over anonymous HTTPS with no redirects.
+and downloads sixteen files over anonymous HTTPS with no redirects.
 It compares the five files above, three additional licence files for
 pako, xterm.js and addon-fit, and two version records with Git at the
-release commit. It also checks the four public packaging files against
+release commit. Both `go.mod` and `go.sum` must also match that commit
+byte for byte. The checker requires regular Git files and records all
+sixteen SHA-256 digests in `public_sha256`. It checks the four public
+packaging files against
 the [local Git and signed manifest comparison](../scripts/lab/release_source_packaging.py).
 It checks the source link, patch list, control-plane
 SPDX entries and attributed licence text in the notices.
@@ -321,7 +324,9 @@ the full browser directory from local Git at the release commit. It checks
 the two provenance records and compares every listed payload with its
 recorded digest and SPDX entry. Missing or extra paths fail the check.
 `vendor_payloads` counts those payloads, excluding the two records.
-Only the ten public inputs above are downloaded. The two generated
+Each vendored SPDX file must carry the producer's `NOASSERTION` in
+both `licenseConcluded` and `copyrightText`. This checks the recorded
+declarations and leaves licence review to the reviewer. The two generated
 outputs can agree on an incorrect version, so both must match source.
 Each browser component must appear exactly once across all `Applies to:`
 groups, even when another heading lists a different version.

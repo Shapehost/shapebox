@@ -24,6 +24,9 @@ class SourceTest(unittest.TestCase):
         self.entries, self.files = fixture.program_documents()
         self.files.update({name: name.encode() for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES')})
         self.public = {path: path.encode() for path in source.PUBLIC_PATHS}
+        self.modules = {'go.mod': b'go.mod', 'go.sum': b'go.sum'}
+        self.objects = {hashlib.sha256(data).hexdigest()[:40]: data
+                        for data in (self.public | self.modules).values()}
         self.units = {'packaging/' + suffix: suffix.encode() for suffix in PACKAGING}
         self.packaging = self.mock('check_packaging', return_value={
             k: hashlib.sha256(v).hexdigest() for k, v in self.units.items()})
@@ -33,6 +36,9 @@ class SourceTest(unittest.TestCase):
         self.vendor = self.mock('check_vendor', return_value=63)
         self.fetch = self.mock('fetch', side_effect=self.download)
         self.git = self.mock('git', side_effect=self.blob)
+        reader = patch('release_source_manifest.git', side_effect=self.blob)
+        self.addCleanup(reader.stop)
+        self.reader = reader.start()
 
     def mock(self, name, **kwargs):
         p = patch.object(source, name, **kwargs)
@@ -46,15 +52,19 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(host, 'raw.githubusercontent.com')
         prefix = '/Shapehost/shapebox/' + self.rev + '/'
         self.assertTrue(path.startswith(prefix))
-        return (self.units | self.public)[path[len(prefix):]]
+        return (self.units | self.public | self.modules)[path[len(prefix):]]
 
     def blob(self, *args):
         if args[0] == 'merge-base':
             self.assertEqual(args, ('merge-base', '--is-ancestor', self.rev, self.tip))
             return b''
+        if args[0] == 'ls-tree':
+            self.assertEqual(args[:-1], ('ls-tree', '--full-tree', '-l', '-z', self.rev, '--'))
+            name = args[-1]
+            oid = hashlib.sha256(name.encode()).hexdigest()[:40]
+            return f'100644 blob {oid} {len(name):7}\t{name}\0'.encode()
         self.assertEqual(args[:2], ('cat-file', 'blob'))
-        self.assertTrue(args[2].startswith(self.rev + ':'))
-        return args[2].split(':')[1].encode()
+        return self.objects[args[2]]
 
     def compare(self, version='v1.0.0'):
         manifest = json.dumps(dict(version=version, files=self.entries)).encode()
@@ -64,14 +74,44 @@ class SourceTest(unittest.TestCase):
         result = self.compare()
         self.assertEqual(result['public_tip'], self.tip)
         self.assertTrue(result['review_required'])
-        self.assertEqual(len(result['public_sha256']), 14)
+        expected = self.units | self.public | self.modules
+        self.assertEqual(result['public_sha256'], {name: hashlib.sha256(data).hexdigest()
+                                                    for name, data in expected.items()})
         self.go_check.assert_called_once_with(self.rev, self.files, b'go.sum')
         self.assertEqual(result['go_checks'], {'binaries': 5})
-        self.assertEqual(self.fetch.call_count, 15)
+        self.assertEqual(self.fetch.call_count, 17)
         self.notices.assert_called_once_with(self.rev, self.public, b'THIRD_PARTY_NOTICES',
                                               self.files['sbom/control-plane.spdx.json'])
         self.vendor.assert_called_once_with(self.rev, self.public, self.files['sbom/control-plane.spdx.json'])
         self.assertEqual(result['vendor_payloads'], 63)
+
+    def test_go_sources_must_match_pinned_blobs(self):
+        for name in self.modules:
+            with self.subTest(name=name), patch.dict(self.modules, {name: b'changed'}):
+                with self.assertRaisesRegex(ValueError, 'public source differs'):
+                    self.compare()
+        self.notices.assert_not_called()
+        self.vendor.assert_not_called()
+
+    def test_invalid_module_sources_stop_before_download(self):
+        for name in self.modules:
+            for mode, size in [('120000', 6), ('100644', 0), ('100644', source.LIMIT + 1)]:
+                def bad_row(*args):
+                    if args[0] == 'ls-tree' and args[-1] == name:
+                        return f'{mode} blob {self.rev} {size}\t{name}\0'.encode()
+                    return self.blob(*args)
+                self.reader.side_effect = bad_row
+                with self.subTest(name=name, mode=mode, size=size), self.assertRaises(ValueError):
+                    self.compare()
+        self.fetch.assert_not_called()
+
+    def test_duplicate_public_tip_rejected_before_ancestry(self):
+        self.fetch.side_effect = None
+        self.fetch.return_value = json.dumps(self.ref).replace('"sha":', '"sha":"other","sha":').encode()
+        with self.assertRaisesRegex(ValueError, 'duplicate JSON key'):
+            self.compare()
+        self.git.assert_not_called()
+        self.fetch.assert_called_once()
 
     def test_packaging_mismatch(self):
         for path in self.units:
@@ -103,6 +143,7 @@ class SourceTest(unittest.TestCase):
                     self.compare()
         self.go_check.assert_not_called()
         self.git.assert_not_called()
+        self.reader.assert_not_called()
         self.fetch.assert_not_called()
 
     def test_go_mismatch_precedes_public_download(self):

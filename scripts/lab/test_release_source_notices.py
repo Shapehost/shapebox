@@ -76,6 +76,7 @@ class SourceNotices(unittest.TestCase):
             digest = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
             file_id = 'SPDXRef-File-' + str(len(files))
             files.append({'fileName': './' + path, 'SPDXID': file_id,
+                          'licenseConcluded': 'NOASSERTION', 'copyrightText': 'NOASSERTION',
                           'checksums': [{'algorithm': 'SHA256', 'checksumValue': digest}]})
             relationships.append(dict(spdxElementId=owners[owner], relationshipType='CONTAINS',
                                       relatedSpdxElement=file_id))
@@ -226,6 +227,18 @@ class SourceNotices(unittest.TestCase):
                 self.verify(spdx=encoded({**self.spdx, 'files': rows}))
         with self.assertRaises(ValueError):
             self.verify(spdx=encoded(self.spdx).replace(COMMIT.encode(), b'0' * 40))
+
+    def test_vendored_file_declarations(self):
+        for row in self.spdx['files']:
+            for field, conflict in [('licenseConcluded', 'MIT'), ('copyrightText', 'Copyright Example')]:
+                original = row.pop(field)
+                for case in ('missing', None, '', conflict):
+                    if case != 'missing':
+                        row[field] = case
+                    with self.subTest(path=row['fileName'], field=field, case=case):
+                        with self.assertRaisesRegex(ValueError, 'SPDX file declaration'):
+                            self.verify()
+                row[field] = original
 
     def test_document_must_describe_control_plane(self):
         edges = self.spdx['relationships']
