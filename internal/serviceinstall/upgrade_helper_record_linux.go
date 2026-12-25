@@ -5,6 +5,20 @@ import (
 	"os"
 )
 
+// The caller must verify both stopped services and an empty helper
+// cgroup across the append. A stop request alone is insufficient.
+func recordHelperStopped(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {
+	updated, _, err := advanceStoppedJournal(ctx, s, authenticated, proof, plan, 4, check, syncFile)
+	return updated, err
+}
+
+// Keep the verified backups and original live files unchanged until
+// the intent and its containing directory have both been synced.
+func recordSwapIntent(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {
+	updated, _, err := advanceStoppedJournal(ctx, s, authenticated, proof, plan, 5, check, syncFile)
+	return updated, err
+}
+
 // Record the swap only after the replacement files are durable and the
 // reloaded units have been verified. Recheck both stopped services and
 // the exact replacement files across the journal append.

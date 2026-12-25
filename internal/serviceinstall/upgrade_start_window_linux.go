@@ -34,14 +34,14 @@ type upgradeStartWindow struct {
 	live                                            runningReportReview
 }
 
-// Only the active writer may enter after durable swap_intent.
+// Only the active writer may enter after durable helper_quiescent.
 // Supply the original helper and protected release parent.
 // The caller retains the original roots and independently excludes service
 // changes throughout. The authenticated journal must be from this attempt. prepare
 // must register the attempt independently before the startup grant and return
 // a waiter for the committed control-plane observation, independent of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, in upgradeCompletionInput) (upgradegrant.Terminal, error) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, in upgradeCompletionInput) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
 	if roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return zero, ErrRecoveryRequired
@@ -112,7 +112,28 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		return nil
 	}
-	forms, authenticated, stopped, err := applyUpgradeSwap(ctx, roots, files, forms, in, proof, plan, installed, authenticated, swapCheck)
+	authenticated, halted, err := stopBeforeSwap(ctx, freezer, original, proof, plan, &in, authenticated, func(step context.Context) error {
+		if swapCheck(step) != nil {
+			return ErrRecoveryRequired
+		}
+		_, _, e := files.confirm(step, forms)
+		return e
+	})
+	if err != nil {
+		identity.close()
+		return zero, ErrRecoveryRequired
+	}
+	stillStopped := func(step context.Context) error {
+		if swapCheck(step) != nil {
+			return ErrRecoveryRequired
+		}
+		now, e := observeStoppedGroups(step, freezer.root, proof)
+		if e != nil || now != halted {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	forms, authenticated, stopped, err := applyUpgradeSwap(ctx, roots, files, forms, in, proof, plan, installed, authenticated, stillStopped)
 	swappedAt := time.Now().UTC()
 	if err != nil || swappedAt.Before(in.prior[len(in.prior)-1]) {
 		identity.close()
@@ -130,11 +151,11 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	var started *upgradeJournalSnapshot
 	dispatch := helperDispatch{
 		clock: nodeHealthUsec, observe: func(step context.Context, p Plan) (rollbackUnits, error) {
-			current, e := observeRollbackUnits(step, p)
-			if e != nil || current != stopped {
+			current, e := observeStoppedGroups(step, freezer.root, proof)
+			if e != nil || current != halted || current.units != stopped {
 				return rollbackUnits{}, ErrRecoveryRequired
 			}
-			return current, nil
+			return current.units, nil
 		},
 		prepare: func(step context.Context) error {
 			live, e := scan(step, true)

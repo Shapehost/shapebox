@@ -462,6 +462,27 @@ uses that result and its original start time. Enrollment, rotation and a
 duplicate post are skipped for that iteration. A failed exchange never falls
 through to ordinary startup.
 
+### Stopping the original helper
+
+The private [stop step](../../internal/serviceinstall/upgrade_helper_stop_linux.go)
+borrows the original freezer descriptors after the active writer records
+`helper_quiescent`. It checks that the helper has thawed, the original
+process still runs in its supervisor group, the node stays down and the
+forwarding state is unchanged. The installer checks the protected originals
+and reserves journal space before dispatch.
+
+The single helper stop and first observation of empty or absent service
+groups must fit inside the unit's 40-second stop limit. A surviving helper
+group must have the original inode. The installer repeats the observations
+across the durable `helper_stopped` and `swap_intent` records and checks
+them through the swap and up to replacement dispatch. An interrupted stop
+can leave a job pending. It gives no authority to retry.
+
+The installed freeze adapter still requires a resource envelope and
+releases its locks on return. Connecting it to this step requires continuous
+ownership and a supported generation check for the same installation.
+The private steps cannot yet run as one installed upgrade.
+
 ### Swapping the service files
 
 The private [swap writer](../../internal/serviceinstall/upgrade_swap_linux.go)
@@ -526,7 +547,7 @@ verification. A separate stopped-node design awaits an owner decision.
 
 The private Linux [start window](../../internal/serviceinstall/upgrade_start_window_linux.go)
 borrows the original DATA, unit and configuration locks after durable
-`swap_intent` and performs the swap and stage one. A separate authority must keep unrelated service
+`helper_quiescent` and performs shutdown, the swap and stage one. A separate authority must keep unrelated service
 operations excluded throughout. Before reopening, the installer checks
 the stopped agent's existing lock, saved identity, certificate and trust.
 It keeps the identity file open across publication.
@@ -676,9 +697,9 @@ must explicitly acknowledge committed settlement before marker removal.
 Before dispatch the [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
 checks the protected backups and live replacements and reserves journal
 space for the remaining stages and the maximum 16 KiB receipt. The apply
-owner supplies the authenticated history and six observed UTC stage
-times through swap intent. The installer records the next six times after
-the swap, helper startup, helper verification, pending publication, node startup and node
+owner supplies the authenticated history and four observed UTC stage
+times through helper quiescence. The installer records the next eight times
+after helper stop, swap intent, the swap, helper startup, helper verification, pending publication, node startup and node
 verification are durable. It samples
 the completion time after installer release. File timestamps cannot
 replace missing stage observations.

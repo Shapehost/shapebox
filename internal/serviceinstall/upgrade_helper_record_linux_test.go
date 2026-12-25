@@ -11,6 +11,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestHelperStoppedRecord(t *testing.T) {
+	testStoppedRecord(t, 4)
+}
+
+func TestSwapIntentRecord(t *testing.T) {
+	testStoppedRecord(t, 5)
+}
+
 func TestSwappedRecord(t *testing.T) {
 	testStoppedRecord(t, 6)
 }
@@ -27,6 +35,10 @@ func testStoppedRecord(t *testing.T, next int) {
 	t.Helper()
 	write := recordHelperVerified
 	switch next {
+	case 4:
+		write = recordHelperStopped
+	case 5:
+		write = recordSwapIntent
 	case 6:
 		write = recordSwapped
 	case 7:

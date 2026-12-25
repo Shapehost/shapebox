@@ -9868,3 +9868,18 @@ passed. Hosted execution remains pending for [21 file cases](../../../internal/s
 and [15 swapped record cases](../../../internal/serviceinstall/upgrade_helper_record_linux_test.go).
 The earlier backup and intent writer, installed command, rollback and
 installed drill remain open. No installation changed.
+
+### Original helper stop and swap intent on 25 December
+
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51813998119/job/160185296634)
+at `071047d` passed helper health, helper verification records and the
+stage one generation mismatch case.
+
+The [stop step](../../design/upgrade-report.md#stopping-the-original-helper)
+requires a thawed original helper and verifies empty or absent service
+groups before the swap. Nine portable race tests, Linux integration vet
+and shell syntax passed. Hosted Linux evidence remains pending for
+[31 stop cases](../../../internal/serviceinstall/upgrade_helper_stop_linux_test.go)
+and [30 journal cases](../../../internal/serviceinstall/upgrade_helper_record_linux_test.go).
+The freeze adapter and startup path still need a common supported host
+configuration and continuous lock ownership. No installed drill ran.
