@@ -261,7 +261,17 @@ def check_binary_source(doc, binary, commit):
     if (doc.get('spdxVersion') != 'SPDX-2.3' or binary.get('sourceInfo') != expected
             or not isinstance(creation, dict) or creation.get('comment') != comment):
         raise ValueError('SPDX source mismatch')
+    if (doc.get('dataLicense') != 'CC0-1.0' or creation.get('created') != '1970-01-01T00:00:00Z'
+            or creation.get('creators') != ['Tool: shapebox-release-build']):
+        raise ValueError('unexpected SPDX producer metadata')
     _check_subject(doc, binary)
+    # Go modules, the standard library and vendored packages all use
+    # the same declarations, even when individual files are inventoried.
+    for package in doc['packages']:
+        if package['SPDXID'] == binary['SPDXID']:
+            continue
+        if package.get('filesAnalyzed') is not False or package.get('copyrightText') != 'NOASSERTION':
+            raise ValueError('unexpected SPDX dependency metadata')
 
 
 def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: bytes) -> dict:
@@ -298,9 +308,11 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     files = _index(doc.get('files'), 'fileName')
     _check_browser_ownership(doc, packages, files, hashes, versions)
     for path, digest in hashes.items():
-        if files.get('./' + path, {}).get('checksums') != [
-                {'algorithm': 'SHA256', 'checksumValue': digest}]:
+        entry = files['./' + path]
+        if entry.get('checksums') != [{'algorithm': 'SHA256', 'checksumValue': digest}]:
             raise ValueError('control-plane SPDX digest mismatch for ' + path)
+        if entry.get('licenseConcluded') != 'NOASSERTION' or entry.get('copyrightText') != 'NOASSERTION':
+            raise ValueError('unexpected control-plane SPDX file declaration for ' + path)
 
     # Match the attribution and the verbatim text as one block. The producer
     # appends one LF only when the original licence lacks a final LF.

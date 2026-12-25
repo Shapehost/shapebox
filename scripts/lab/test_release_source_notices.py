@@ -4,12 +4,14 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 sys.path.insert(0, str(LAB))
+import release_source_vendor as vendor  # noqa: E402
 import release_source_notices as check  # noqa: E402
-from test_release_source_go import creation  # noqa: E402
+from test_release_source_go import creation, invalid_dependency_metadata  # noqa: E402
 
 COMMIT = 'abcde12345' * 4
 LINK = f'https://github.com/Shapehost/shapebox/blob/{COMMIT}/internal/httpapi/vendor/novnc/core/rfb.js'
@@ -49,6 +51,7 @@ class SourceNotices(unittest.TestCase):
             owners[name] = 'SPDXRef-Package-' + str(len(packages))
             packages.append({'name': name, 'versionInfo': version, 'SPDXID': owners[name],
                              'downloadLocation': locations[name],
+                             'filesAnalyzed': False, 'copyrightText': 'NOASSERTION',
                              'externalRefs': [{'referenceCategory': 'PACKAGE-MANAGER',
                                                'referenceType': 'purl', 'referenceLocator': purl}],
                              'licenseDeclared': licence if name == 'noVNC' else 'NOASSERTION',
@@ -73,22 +76,65 @@ class SourceNotices(unittest.TestCase):
             digest = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
             file_id = 'SPDXRef-File-' + str(len(files))
             files.append({'fileName': './' + path, 'SPDXID': file_id,
+                          'licenseConcluded': 'NOASSERTION', 'copyrightText': 'NOASSERTION',
                           'checksums': [{'algorithm': 'SHA256', 'checksumValue': digest}]})
             relationships.append(dict(spdxElementId=owners[owner], relationshipType='CONTAINS',
                                       relatedSpdxElement=file_id))
         relationships.append(dict(spdxElementId='SPDXRef-DOCUMENT', relationshipType='DESCRIBES',
                                   relatedSpdxElement=root))
         self.spdx = {'creationInfo': creation(COMMIT), 'spdxVersion': 'SPDX-2.3', 'SPDXID': 'SPDXRef-DOCUMENT',
-                     'packages': packages, 'files': files, 'relationships': relationships}
+                     'dataLicense': 'CC0-1.0', 'packages': packages, 'files': files, 'relationships': relationships}
 
     def verify(self, **changes):
         args = dict(commit=COMMIT, public=self.public, notices=self.notices, spdx=encoded(self.spdx))
         return check.check_notices(**{**args, **changes})
 
+    def test_local_browser_uses_only_manifest_revision(self):
+        files = {path: self.public[path] for path in ('LICENSE', 'NOTICE')}
+        files.update({'THIRD_PARTY_NOTICES': self.notices, 'sbom/control-plane.spdx.json': encoded(self.spdx)})
+
+        def read(*args):
+            self.assertEqual(args[:2], ('cat-file', 'blob'))
+            revision, path = args[2].split(':', 1)
+            self.assertEqual(revision, COMMIT)
+            return self.public[path]
+
+        with patch.object(vendor, 'git', side_effect=read) as git, patch.object(vendor, 'check_vendor', return_value=63) as tree:
+            with self.assertRaises(ValueError):
+                vendor.check_local_browser('HEAD', files)
+            git.assert_not_called()
+            self.assertEqual(vendor.check_local_browser(COMMIT, files), {'browser_licences': 4, 'vendor_payloads': 63})
+            tree.assert_called_once_with(COMMIT, self.public, files['sbom/control-plane.spdx.json'])
+            tree.reset_mock()
+            for name in files:
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    vendor.check_local_browser(COMMIT, {**files, name: b'changed'})
+            tree.assert_not_called()
+            tree.side_effect = ValueError('vendor drift')
+            with self.assertRaisesRegex(ValueError, 'vendor drift'):
+                vendor.check_local_browser(COMMIT, files)
+
     def test_summary(self):
         self.assertEqual(self.verify(), {
             'source_url': LINK, 'browser_licences': 4,
             'rfb_sha256': self.provenance['files']['core/rfb.js']})
+
+    def test_browser_producer_metadata(self):
+        for field, value in [('created', '2026-01-01T00:00:00Z'), ('creators', ['Tool: other'])]:
+            creation_info = dict(self.spdx['creationInfo'], **{field: value})
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'SPDX producer metadata'):
+                self.verify(spdx=encoded(dict(self.spdx, creationInfo=creation_info)))
+        with self.assertRaisesRegex(ValueError, 'SPDX producer metadata'):
+            self.verify(spdx=encoded(dict(self.spdx, dataLicense='MIT')))
+
+    def test_browser_dependency_metadata(self):
+        for i, package in enumerate(self.spdx['packages'][1:], 1):
+            for field, value, bad in invalid_dependency_metadata(package):
+                self.spdx['packages'][i] = bad
+                with self.subTest(component=package['name'], field=field, value=value):
+                    with self.assertRaisesRegex(ValueError, 'SPDX dependency metadata'):
+                        self.verify()
+            self.spdx['packages'][i] = package
 
     def test_exact_input_set(self):
         for path in check.PUBLIC_PATHS:
@@ -181,6 +227,18 @@ class SourceNotices(unittest.TestCase):
                 self.verify(spdx=encoded({**self.spdx, 'files': rows}))
         with self.assertRaises(ValueError):
             self.verify(spdx=encoded(self.spdx).replace(COMMIT.encode(), b'0' * 40))
+
+    def test_vendored_file_declarations(self):
+        for row in self.spdx['files']:
+            for field, conflict in [('licenseConcluded', 'MIT'), ('copyrightText', 'Copyright Example')]:
+                original = row.pop(field)
+                for case in ('missing', None, '', conflict):
+                    if case != 'missing':
+                        row[field] = case
+                    with self.subTest(path=row['fileName'], field=field, case=case):
+                        with self.assertRaisesRegex(ValueError, 'SPDX file declaration'):
+                            self.verify()
+                row[field] = original
 
     def test_document_must_describe_control_plane(self):
         edges = self.spdx['relationships']
