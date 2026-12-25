@@ -13,7 +13,7 @@ import (
 )
 
 func TestRetainedJournalWitness(t *testing.T) {
-	for _, name := range []string{"stable", "blocked", "different decision", "longer history", "journal replacement", "owner replacement", "foreign marker", "new journal", "lost witness", "mutated inputs", "lock lost", "shared lock", "different mount", "payload remounted", "payload mount unavailable"} {
+	for _, name := range []string{"stable", "blocked", "different decision", "longer history", "first journal replacement", "first owner replacement", "journal replacement", "owner replacement", "foreign marker", "new journal", "lost witness", "mutated inputs", "lock lost", "shared lock", "different mount", "payload remounted", "payload mount unavailable"} {
 		t.Run(name, func(t *testing.T) {
 			f := newApplyFixture(t, applyOptions{forwarding: true})
 			result, err := f.apply()
@@ -59,7 +59,7 @@ func TestRetainedJournalWitness(t *testing.T) {
 				}
 				id, err := statxMountID(fd, entry)
 				if err == nil && id == live {
-					if listings == 4 && entry == payload {
+					if listings == 6 && entry == payload {
 						switch name {
 						case "payload remounted":
 							return 43, nil
@@ -93,11 +93,18 @@ func TestRetainedJournalWitness(t *testing.T) {
 					other.Close()
 					t.Fatal("DATA unlocked")
 				}
-				if calls == 1 && name == "mutated inputs" {
-					clear(o.Journals[0].Plan)
-					clear(o.Targets)
-					clear(o.Anchors)
-					clear(pins)
+				if calls == 1 {
+					switch name {
+					case "first journal replacement":
+						replace(f.host(fxData + "/" + JournalDirName + "/" + f.planSHA + "/receipt.json"))
+					case "first owner replacement":
+						replace(f.host(r.Anchors[0].Path + "/" + AnchorOwnerName))
+					case "mutated inputs":
+						clear(o.Journals[0].Plan)
+						clear(o.Targets)
+						clear(o.Anchors)
+						clear(pins)
+					}
 				}
 				if calls == 2 {
 					switch name {
@@ -136,13 +143,13 @@ func TestRetainedJournalWitness(t *testing.T) {
 			switch name {
 			case "different decision", "blocked":
 				wantCalls = 0
-			case "longer history":
+			case "longer history", "first journal replacement", "first owner replacement":
 				wantCalls = 1
 			}
 			if got != (name == "stable" || name == "mutated inputs") || calls != wantCalls {
 				t.Fatal("match, challenges", got, calls)
 			}
-			if (name == "payload remounted" || name == "payload mount unavailable") && listings != 4 {
+			if (name == "payload remounted" || name == "payload mount unavailable") && listings != 6 {
 				t.Fatal("last inventory not reached", listings)
 			}
 			if name != "blocked" {
