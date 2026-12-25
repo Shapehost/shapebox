@@ -582,12 +582,23 @@ retains one helper session through a simulated shutdown and source timeout.
 The [parent](../../internal/machines/stop_verification_joint_integration_test.go)
 reconstructs the shutdown digest and checks the full challenge before
 requesting a signature against the pending stop. Only the public key,
-fixture identifiers, challenge, timing and approval cross the test pipes.
+fixture identifiers, scenario selection, challenge, timing and approval
+cross the test pipes.
 The helper refuses a modified approval without spending the attempt.
 It spends the exact approval once, syncs both files, checks both sources,
 syncs the work directory and workspace, checks the fleet route again
 and refuses replay. The guest received one shutdown request. PostgreSQL
 still reported a pending stop and all reservations held.
+
+The additional interruption case uses its own pending stop and child.
+It cancels the verification context after the work directory sync,
+before the workspace sync. Both source reads must have succeeded.
+The attempt stays spent, even when the child presents the same valid
+approval with a live context. The parent requires the interruption
+marker and a successful child exit before checking that the operation
+remains pending at revision zero with compute and disk reserved.
+This exercises cancellation within a running process. Recovery after
+process loss still needs installed evidence.
 
 The first run refused an approval dated 1.69 ms before the challenge.
 The fixture now waits up to one second for the slower clock before

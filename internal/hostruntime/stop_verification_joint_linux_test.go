@@ -40,7 +40,8 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	}
 	var start struct {
 		stopBindingIDs
-		Public string
+		Public        string
+		InterruptWork bool
 	}
 	read(&start)
 	if start.Public == "" {
@@ -68,7 +69,8 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	ownershipMust(t, executiongrant.VerifyStopVerification(start.Public, approval, request, time.Now()))
 
 	// Identify the exact descriptors and require successful completion of
-	// each barrier in order, followed by the final fleet route read.
+	// each barrier in order. Only an uninterrupted check may reach the
+	// workspace barrier and final fleet route read.
 	barriers := []struct {
 		label, kind string
 		object      ObjectIdentity
@@ -78,6 +80,8 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		{"stop-verification-work", "dirfsync", s.ownership.Work},
 		{"stop-verification-workspace", "dirfsync", ObjectIdentity{}},
 	}
+	attempt, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	completed, finalScan, allowIO := 0, false, false
 	prev := durableHook
 	defer func() { durableHook = prev }()
@@ -97,6 +101,12 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		if op.Done {
 			ownershipMust(t, op.Err)
 			completed++
+			if start.InterruptWork && op.Label == "stop-verification-work" {
+				// Both disk checks and the work directory sync completed.
+				// No further route or workspace barrier is permitted.
+				allowIO = false
+				cancel()
+			}
 		} else if op.Label == "stop-verification-workspace" {
 			if op.FD != int(a.lock.Fd()) {
 				t.Fatal("workspace descriptor changed")
@@ -111,8 +121,8 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		return nil
 	}
 	metrics := new(GenerationMetrics)
-	verify := func(reply executiongrant.StopVerificationApproval) error {
-		_, err := metrics.Measure(t.Context(), "stop", func(ctx context.Context) (GenerationObservation, error) {
+	verify := func(parent context.Context, reply executiongrant.StopVerificationApproval) error {
+		_, err := metrics.Measure(parent, "stop", func(ctx context.Context) (GenerationObservation, error) {
 			return GenerationObservation{}, f.verifyStopStorageLocked(ctx, m, start.Public, reply)
 		})
 		return err
@@ -122,19 +132,27 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	if changed.Request.ShutdownRequestSHA256 == request.ShutdownRequestSHA256 {
 		changed.Request.ShutdownRequestSHA256 = strings.Repeat("1", 64)
 	}
-	if verify(changed) != ErrRecoveryRequired || a.spent {
+	if verify(t.Context(), changed) != ErrRecoveryRequired || a.spent {
 		t.Fatal("altered approval accepted or consumed the challenge")
 	}
 	allowIO = true
-	if err := verify(approval); err != nil {
+	err = verify(attempt, approval)
+	allowIO = false
+	marker := "VERIFIED"
+	if start.InterruptWork {
+		if err != ErrRecoveryRequired || attempt.Err() != context.Canceled || completed != 3 || finalScan {
+			t.Fatalf("unexpected interrupted verification: %v, barriers=%d finalScan=%t", err, completed, finalScan)
+		}
+		marker = "INTERRUPTED_WORK"
+	} else if err != nil || completed != len(barriers) || !finalScan {
 		t.Fatalf("approval failed: %v, spent=%t barriers=%d issued after challenge by %v", err, a.spent, completed, approval.IssuedAt.Sub(a.created))
 	}
-	allowIO = false
-	if !a.spent || completed != len(barriers) || !finalScan {
-		t.Fatal("missing verification barriers or unspent challenge")
-	}
-	if verify(approval) != ErrRecoveryRequired {
-		t.Fatal("replayed approval")
+	// Replay with a live parent and valid approval, so cancellation or
+	// expiration cannot explain refusal of the spent challenge.
+	ownershipMust(t, t.Context().Err())
+	ownershipMust(t, executiongrant.VerifyStopVerification(start.Public, approval, request, time.Now()))
+	if !a.spent || verify(t.Context(), approval) != ErrRecoveryRequired {
+		t.Fatal("unspent challenge or replayed approval")
 	}
 	checks := metrics.Snapshot().Artifacts[generationOperationIndex("stop")]
 	for _, role := range []int{rootDiskRole, dataDiskRole} {
@@ -143,9 +161,9 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		}
 	}
 	if guest.calls != 1 || !a.spent || a.request != request || s.verification != a ||
-		!s.verificationOwner(m) || !m.unfinishedShutdown || m.active.Shutdown != nil || s.stopped {
+		!s.verificationOwner(m) || !m.unfinishedShutdown || m.active.State != "running" || m.active.Shutdown != nil || s.stopped {
 		t.Fatal("verification changed the original shutdown fence")
 	}
-	_, err = fmt.Println("VERIFIED")
+	_, err = fmt.Println(marker)
 	ownershipMust(t, err)
 }

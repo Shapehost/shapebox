@@ -8266,3 +8266,18 @@ then accepted fresh enrollment and a heartbeat. The runner rejected
 each individual omission of a mixed-key result. Both clusters stopped
 after checking for leftover test databases and roles. This same-host
 exercise supplies no independent storage or recovery-time guarantee.
+
+## Stop verification after work directory sync on 25 December
+
+The [joint stop test](../../../internal/machines/stop_verification_joint_integration_test.go)
+now requires separate completed and cancelled verification attempts.
+Both must retain the pending stop and its reservations. Cancellation
+after the third sync must prevent the workspace sync and final route
+scan. A replay with a live context must fail before further verification
+I/O. Neither case publishes a terminal result.
+
+The Linux AMD64 child compiled and passed vet. Two PostgreSQL 16.16
+approval tests and all 19 subtests passed locally with race detection
+and shuffling. The server stopped. The runner rejected each of three
+individual skips in synthetic output. The new joint process case still
+needs the isolated Linux job. LNX-24 remains open.

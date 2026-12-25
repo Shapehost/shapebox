@@ -652,8 +652,11 @@ The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
 the race-enabled parent before the Linux child's 180-second timer starts.
 It uses a fresh database and requires explicit passes for
 `TestStopVerificationDiskSync/issued_before_challenge` and
-`TestStopVerificationJointApproval`. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
-ends with the stop pending and reservations held. LNX-24 still needs
+`TestStopVerificationJointApproval`, including its `verified` and
+`interrupted_work` cases. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
+must leave both stops pending with reservations held. The interrupted
+case cancels after syncing the work directory and must refuse replay
+under a fresh live context. LNX-24 still needs
 installed recovery and a durable terminal result after interruption.
 
 To reproduce all three runs, check out the tested revision on an approved

@@ -30,6 +30,16 @@ func TestStopVerificationJointApproval(t *testing.T) {
 	if !filepath.IsAbs(child) {
 		t.Fatal("expected absolute fixture path")
 	}
+	t.Run("verified", func(t *testing.T) { runStopVerificationJoint(t, child, false) })
+	t.Run("interrupted_work", func(t *testing.T) { runStopVerificationJoint(t, child, true) })
+}
+
+func runStopVerificationJoint(t *testing.T, child string, interruptWork bool) {
+	t.Helper()
+	want := "VERIFIED"
+	if interruptWork {
+		want = "INTERRUPTED_WORK"
+	}
 	store, db, parent, cert, c := observationFixture(t)
 	auditSigner(t, store)
 	running := runtimeReport(c, "running", true)
@@ -72,8 +82,11 @@ func TestStopVerificationJointApproval(t *testing.T) {
 	defer closeIO()
 	send := json.NewEncoder(in)
 	public := store.signer.PublicKey()
-	if err = send.Encode(struct{ Node, Generation, Start, Command, Stop, Boot, Public string }{
-		c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256(), stop.OperationID, running.Status.GuestBootID, public,
+	if err = send.Encode(struct {
+		Node, Generation, Start, Command, Stop, Boot, Public string
+		InterruptWork                                        bool
+	}{
+		c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256(), stop.OperationID, running.Status.GuestBootID, public, interruptWork,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +96,7 @@ func TestStopVerificationJointApproval(t *testing.T) {
 		StopOperationID: stop.OperationID, GuestBootID: running.Status.GuestBootID, AgentEpoch: strings.Repeat("e", 32)}
 	limited := &io.LimitedReader{R: out, N: 64 << 10}
 	lines := bufio.NewScanner(limited)
-	approved, verified, passed := false, false, false
+	approved, observed, passed := false, false, false
 	for lines.Scan() {
 		line := lines.Text()
 		switch {
@@ -119,13 +132,13 @@ func TestStopVerificationJointApproval(t *testing.T) {
 			}
 			in.Close()
 			approved = true
-		case line == "VERIFIED":
-			if !approved || verified {
+		case line == "VERIFIED" || line == "INTERRUPTED_WORK":
+			if !approved || observed || line != want {
 				t.Fatal("unexpected verification")
 			}
-			verified = true
+			observed = true
 		case strings.HasPrefix(line, "--- PASS: TestStopVerificationJointFixture ("):
-			if !verified || passed {
+			if !observed || passed {
 				t.Fatal("unexpected fixture pass")
 			}
 			passed = true
@@ -137,7 +150,7 @@ func TestStopVerificationJointApproval(t *testing.T) {
 		t.Fatal("incomplete fixture output", lines.Err())
 	}
 	if err := cmd.Wait(); err != nil || !passed {
-		t.Fatal("missing verified fixture pass", err)
+		t.Fatal("missing expected fixture pass", err)
 	}
 	requirePendingStopHeld(t, ctx, db, c, stop)
 }
