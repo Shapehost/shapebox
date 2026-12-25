@@ -19,48 +19,22 @@ func publishUpgradeBackups(ctx context.Context, files upgradeFormFiles, proof up
 	}
 	defer runtime.KeepAlive(files)
 	dirs := [3]*os.File{files.backups, files.units, files.config}
-	for i, dir := range dirs {
-		mode := uint32(0700)
-		if i == 1 {
-			mode = 0755
-		}
-		var st unix.Stat_t
-		if dir == nil || unix.Fstat(int(dir.Fd()), &st) != nil || st.Mode != unix.S_IFDIR|mode || st.Uid != 0 || st.Gid != 0 {
-			return zero, ErrRecoveryRequired
-		}
-		for _, other := range expected.dirs[:i] {
-			if other.Dev == uint64(st.Dev) && other.Ino == st.Ino {
-				return zero, ErrRecoveryRequired
-			}
-		}
-		expected.dirs[i] = interruptedStamp(st)
-	}
-	for i := range expected.files {
-		expected.files[i] = make(map[string]upgradeBackupFile)
-		expected.stamps[i] = make(map[string]upgradeJournalStamp)
-	}
-	type item struct {
-		dir        *os.File
-		name, path string
-		mode       uint32
-	}
-	var items []item
-	for _, unit := range installationUnits(proof.Installed) {
-		items = append(items, item{files.units, unit, unitPath(unit), 0644})
-	}
-	items = append(items, item{files.config, "preflight.json", configRoot + "/preflight.json", 0600})
-	for _, it := range items {
-		body, stamp, err := readUpgradeForm(int(it.dir.Fd()), it.name, it.mode)
-		if err != nil {
-			return zero, ErrRecoveryRequired
-		}
-		expected.files[1][it.path], expected.stamps[1][it.path] = body, stamp
-	}
-	// The proposed backup bytes must match the installed plan before the
-	// first create. The final scan independently verifies the actual copies.
-	if _, err := compareUpgradeFileRecords(proof, nil, initial, expected.files[1], expected.files[1], false); err != nil {
+	items, err := scanUpgradeOriginals(ctx, files.units, files.config, proof, initial, &expected)
+	if err != nil || files.backups == nil {
 		return zero, ErrRecoveryRequired
 	}
+	var backup unix.Stat_t
+	if unix.Fstat(int(files.backups.Fd()), &backup) != nil || backup.Mode != unix.S_IFDIR|0700 || backup.Uid != 0 || backup.Gid != 0 {
+		return zero, ErrRecoveryRequired
+	}
+	for _, other := range expected.dirs[1:] {
+		if other.Dev == uint64(backup.Dev) && other.Ino == backup.Ino {
+			return zero, ErrRecoveryRequired
+		}
+	}
+	expected.dirs[0] = interruptedStamp(backup)
+	expected.files[0] = make(map[string]upgradeBackupFile)
+	expected.stamps[0] = make(map[string]upgradeJournalStamp)
 	parent := int(files.backups.Fd())
 	valid := func() bool {
 		if upgradeReviewExpired(ctx) || check(ctx) != nil || upgradeReviewExpired(ctx) {

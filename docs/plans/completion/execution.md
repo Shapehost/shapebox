@@ -9950,3 +9950,19 @@ shell syntax and nine portable race tests passed. Hosted Linux evidence
 remains pending for 20 plan cases, 25 backup cases, 18 intent cases and
 two publication sequences. Installed preflight and command integration,
 rollback, recovery and installed proof remain open. No host operation ran.
+
+### Installed upgrade preflight on 25 December
+
+The [locked preflight](../../design/upgrade-report.md#installed-preflight-under-the-installer-lock)
+now carries verified history into the private forward writer without
+releasing DATA. It checks the original receipt, current service files,
+live processes, certificate and host, and calls the drain check before
+any journal publication. The command remains disabled. No installed drill
+ran and no release gate changed.
+
+The local path inventory, Linux integration vet, shell syntax and nine
+portable race tests passed. Hosted Linux evidence is pending for 20
+handoff cases, 22 directory cases, six journal transitions and 17 file
+and configuration cases. The [staging guard](https://github.com/Shapehost/shapebox/actions/runs/51819457312/job/160202750457)
+and [publication guard](https://github.com/Shapehost/shapebox/actions/runs/51820272614/job/160205368166)
+passed. Those jobs alone do not establish installed behavior.

@@ -462,6 +462,30 @@ uses that result and its original start time. Enrollment, rotation and a
 duplicate post are skipped for that iteration. A failed exchange never falls
 through to ordinary startup.
 
+### Installed preflight under the installer lock
+
+The private [installed attempt](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
+holds DATA from proposal verification through the forward sequence. The
+read-only rehearsal still releases its lock on return. Only a projected
+proposal with independent document and journal pins can pass verified
+history directly into the writer. Both witness checks and the fresh
+host observation must finish within the review deadline. The forward
+sequence uses the caller's separate deadline and rechecks the grant.
+
+The live check samples both services around the helper generation, node
+identity, runtime trust and host reads. The installer verifies immutable
+records against the original installation, checks current unit and
+preflight bytes and compares replacement files with the latest successful
+completion receipt. A compact completion without file evidence cannot
+establish those identities. Missing original artifact paths or a changed
+generation also stop this path.
+
+An early workspace drain precedes preparation of the private directories.
+Only a new empty terminal staging directory may extend the settled scan.
+The binding drain after thaw is still required. The installed command,
+independent service exclusion and confirmation transport remain separate
+requirements. This function has no public entry point.
+
 ### Recording intent
 
 The [private publisher](../../internal/serviceinstall/upgrade_publish_intent_linux.go)
