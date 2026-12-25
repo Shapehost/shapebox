@@ -85,9 +85,9 @@ stop application bugs, not the role that owns the table.
 | Admin inventory read | `internal/httpapi/provisioning.go:41`, `auth/provisioning.go:344` | none | — | **none**: reads are not recorded (the plan does not require it; §2.5) |
 | User disable | — | not implemented: `auth_users.disabled_at` is read but never written by product code | — | n/a; reserve `user.disable` |
 | Publication quota change | `internal/machines/publication.go:127` | upsert in place (`:159`) | — | **none**: no actor, previous value lost |
-| Machine quota change | `internal/machines/store.go:220` (`ConfigureQuota`) | `project_quotas` upsert in place (`:253`) | — | **none**: no actor, previous value lost |
-| Node capacity change | `internal/machines/store.go:147` (`ConfigureCapacity`) | `node_capacities` upsert in place (`:198`); a maintenance transition with actor only when the mode changes (`:203`) | admin, only for a mode change | **none** for the capacity values and resource-policy pin: no actor, previous value lost |
-| Template registration | `internal/machines/store.go:294` (`RegisterTemplate`) | `machine_templates.issuer_user_id` (insert `:339`) | admin | durable, not chained |
+| Machine quota change | `internal/machines/store.go:232` (`ConfigureQuota`) | `project_quotas` upsert in place (`:253`) | — | **none**: no actor, previous value lost |
+| Node capacity change | `internal/machines/store.go:155` (`ConfigureCapacity`) | `node_capacities` upsert in place (`:198`); a maintenance transition with actor only when the mode changes (`:203`) | admin, only for a mode change | **none** for the capacity values and resource-policy pin: no actor, previous value lost |
+| Template registration | `internal/machines/store.go:306` (`RegisterTemplate`) | `machine_templates.issuer_user_id` (insert `:339`) | admin | durable, not chained |
 | Publication collection reassign | `internal/machines/publication_collection_reassign.go:71` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable; now chained as `publication.collection.reassign` (§8) |
 | Artifact policy create and revoke | `internal/enrollment/artifact_policy.go`; revoke at `:135` | `node_artifact_policies.issuer_user_id` (`migrations/0007_node_artifact_policy.sql:3`); `revoked_at` | creator only | the revoker is not recorded |
 | Checkpoint transition policy create and revoke | `migrations/0050_checkpoint_transition_preparation.sql:2`, `:13` | insert-only tables with `issuer_id`, immutability triggers (`:12`, `:18`) | admin | durable; a model for the rest, but not chained |
@@ -122,7 +122,7 @@ stop application bugs, not the role that owns the table.
 | Snapshot read (get and list) | `internal/machines/snapshot.go:62`, `:81` | none | — | reads are not recorded (§2.5 decides which reads to audit) |
 | Snapshot download | — | not implemented: the CP serves no snapshot bytes. Off-host access is publication plus publication restore | — | n/a; reserve `snapshot.download` |
 | Publication create (upload off-host) | `internal/machines/publication_admission.go:17`, `:177`, `:181` | `operations`, `snapshot_publications` | **none** | no actor |
-| Publication restore | `internal/machines/publication_restore.go:25`, `:304` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
+| Publication restore | `internal/machines/publication_restore.go:26`, `:312` | `publication_restore_references.issuer_user_id` (`migrations/0024_publication_restore.sql:9`) | user | state (`released_at`). Now chained as `publication.restore` (§8) |
 | Publication cancel, tombstone, tombstone revoke | `publication_cancel.go:16`, `publication_retention.go:222`, `:318` | `operations` and tombstone rows | partial | the tombstone revoker is not recorded separately. Now chained as `publication.tombstone` and `publication.tombstone_revoke` (§8) |
 | Checkpoint suspend and resume | `internal/machines/checkpoint.go:251-254`, `checkpoint_resume.go:53` | `machine_checkpoints.issuer_id` (`migrations/0034_managed_checkpoints.sql:11`), `checkpoint_resume_attempts` | user | state; attempts are insert-only with preserve triggers (`migrations/0048_checkpoint_resume_attempts.sql:33`) |
 

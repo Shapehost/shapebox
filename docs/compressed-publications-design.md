@@ -187,7 +187,11 @@ checks a historical compressed publication, its completed export, backend
 and source snapshot against one proposed destination. It requires a distinct
 node with current qualification, matching artifacts, executable, runtime,
 network and resource policy, enough unreserved capacity including staging,
-and a free import slot.
+and a free import slot. The same read-only snapshot checks the caller's
+project write role, project pool and remaining quota. It uses the restore
+scheduler's limit of 1,000 non-maintenance candidates and charges one
+machine, its CPUs, memory including overhead, disk, snapshot allowance
+and staging. Platform-funded checkpoint holds still consume node space.
 
 The [PostgreSQL 16.16 test](../internal/machines/publication_v2_restore_readiness_integration_test.go)
 passed under the race detector. A current destination passed with a stale
@@ -198,8 +202,9 @@ Fresh compressed restore still refused and seven table counts stayed unchanged
 through the initial comparisons and refusal.
 
 The fixture uses synthetic nodes. It cannot establish physical separation,
-provider contents or installed decoder memory use. Project authorization,
-quota and fresh placement checks under lock are still required before import.
+provider contents or installed decoder memory use. A successful comparison
+reserves nothing. Admission must recheck authorization, quota and placement
+under lock. Compressed imports remain disabled.
 
 ### Decoder observations on 16 December 2026
 

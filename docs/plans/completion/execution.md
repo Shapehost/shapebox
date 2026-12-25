@@ -10788,3 +10788,20 @@ builds. Archive SHA-256 was
 and companion SHA-256 was
 `9741f2a781ac0deaf8c74afb6700b3baba023be365079601fbb16c454fc0fcb2`.
 Both builders used disposable keys.
+
+### Compressed restore comparison on 26 December
+
+The [M4 restore comparison](../../compressed-publications-design.md)
+now checks project write access, quota and destination capacity together.
+PostgreSQL 16.16 race tests passed for the comparison, legacy admission
+and quota refusals, and restore after source loss. Missing quota, disabled
+or unauthorized users and foreign publications were refused. Exact quota
+passed for the comparison and a real legacy admission. Reducing the machine
+limit, CPU, memory or disk by one prevented a fit. The comparison preserved
+seven table counts and both project and node reservations. Integration vet
+passed. M4-02 still requires installed two-host evidence. Compressed imports
+remain disabled.
+
+S10 [Linux unit job 160324650467](https://github.com/Shapehost/shapebox/actions/runs/51857538677/job/160324650467)
+at `fe93a39f1` passed both real ownership cancellation cases in
+`TestInitializationCanceledWithRealOwnership` for database and config.
