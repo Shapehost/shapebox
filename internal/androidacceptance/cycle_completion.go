@@ -123,6 +123,13 @@ func (r *Report) checkpointBaseline() (string, string, error) {
 	return direction, button, nil
 }
 
+const (
+	existingCheckpointCleanup  = "existing deletion has a matching checkpoint cleanup receipt"
+	requestedCheckpointCleanup = "retained checkpoint retired with artifacts removed"
+)
+
+var resumeIncarnation = regexp.MustCompile(`^boot ([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}) container_epoch [0-9a-f]{64} agent_match=true profile_match=true$`)
+
 // checkSequence checks the evidence shared by live and archived reports.
 func (r *Report) checkSequence(operations []string, frames []float64, minimumDwell float64) error {
 	if len(frames) != len(r.Cycles) {
@@ -151,11 +158,21 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 	// number, but a checkpoint step must never be skipped as setup or teardown.
 	duration := r.FinishedAt.Sub(r.StartedAt).Seconds()
 	elapsed := 0.0
+	var coldBoot string
 	for _, a := range r.Assertions {
 		if math.IsNaN(a.AtSecond) || a.AtSecond < elapsed || a.AtSecond > duration {
 			return fmt.Errorf("invalid assertion time for %s at cycle %d", a.ID, a.Cycle)
 		}
 		elapsed = a.AtSecond
+		if a.ID == "M0-10.cold_new_boot" {
+			if a.Cycle != 0 || !a.Passed || a.Observed == "" || coldBoot != "" {
+				return fmt.Errorf("invalid cold boot assertion")
+			}
+			coldBoot = a.Observed
+		}
+		if a.Cycle != 0 && coldBoot == "" {
+			return fmt.Errorf("missing cold boot before checkpoints")
+		}
 		if step, ok := strings.CutPrefix(a.ID, "M0-10."); ok && a.Cycle == 0 && slices.Contains(steps, step) {
 			return fmt.Errorf("missing cycle number for %s", a.ID)
 		}
@@ -167,6 +184,16 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 	finalSteps := []string{"teardown.checkpoint_delete", "teardown.deleted", "teardown.leaks"}
 	seen := map[string]bool{}
 	cursor := 0
+	// A warm resume preserves the cold boot and the first observed
+	// container epoch. Check the recorded observations even on a pass.
+	observations := map[string]string{
+		"suspend":              "suspended",
+		"resume":               "running warm=true",
+		"binder_display_ready": "ready " + coldBoot,
+		"adb_loopback_only":    "",
+		"display":              "720x1280",
+		"collect":              "retired",
+	}
 	cycleTime := 0.0
 	for i, c := range r.Cycles {
 		if c.Cycle != i+1 || c.CheckpointID == "" || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
@@ -207,7 +234,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				continue
 			}
 			for cursor < len(r.Assertions) && r.Assertions[cursor].Cycle == 0 {
-				if slices.Contains(finalSteps, r.Assertions[cursor].ID) {
+				if r.Assertions[cursor].ID == "teardown.stop" || slices.Contains(finalSteps, r.Assertions[cursor].ID) {
 					return fmt.Errorf("premature teardown assertion at cycle %d", c.Cycle)
 				}
 				cursor++
@@ -216,6 +243,16 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				return fmt.Errorf("expected %s at cycle %d", step, c.Cycle)
 			}
 			a := r.Assertions[cursor]
+			if step == "same_incarnation" && i == 0 {
+				match := resumeIncarnation.FindStringSubmatch(a.Observed)
+				if match == nil || match[1] != coldBoot {
+					return fmt.Errorf("inconsistent first resume incarnation")
+				}
+				observations[step] = a.Observed
+			}
+			if want, ok := observations[step]; ok && (!a.Passed || a.Observed != want) {
+				return fmt.Errorf("inconsistent %s observation at cycle %d", step, c.Cycle)
+			}
 			if step == "input_after_resume" {
 				direction = oppositeSwipe(direction)
 			}
@@ -253,15 +290,50 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		}
 	}
 	next := 0
+	stopped := false
+	deletion := "deleted"
 	for _, a := range r.Assertions[cursor:] {
 		if a.Cycle != 0 {
 			return fmt.Errorf("unexpected extra assertion at cycle %d", a.Cycle)
+		}
+		if a.ID == "teardown.stop" {
+			if stopped || next != 0 || !a.Passed || a.Observed != "stopped" {
+				return fmt.Errorf("inconsistent source stop")
+			}
+			stopped = true
+			continue
 		}
 		if !slices.Contains(finalSteps, a.ID) {
 			continue
 		}
 		if next == len(finalSteps) || a.ID != finalSteps[next] || !a.Passed {
 			return fmt.Errorf("invalid or out-of-order %s assertion", a.ID)
+		}
+		switch a.ID {
+		case "teardown.checkpoint_delete":
+			if a.Expected == existingCheckpointCleanup && !stopped {
+				deletion = "already deleted"
+			} else if a.Expected != requestedCheckpointCleanup {
+				return fmt.Errorf("inconsistent checkpoint cleanup path")
+			}
+			if a.Observed != "retired" {
+				return fmt.Errorf("inconsistent checkpoint retirement")
+			}
+		case "teardown.deleted":
+			if a.Observed != deletion {
+				return fmt.Errorf("inconsistent source deletion")
+			}
+		case "teardown.leaks":
+			// The archived observer echo includes transient runtimes that
+			// cannot be reconstructed from the successful cycles alone.
+			clean := Leaks{
+				Version: 1, Verb: "leaks", Operations: operations,
+				LiveProcesses: []string{}, WorkPaths: []string{}, Cgroups: []string{},
+				Namespaces: []string{}, HostADBListens: []string{},
+			}
+			if a.Observed != fmt.Sprintf("%+v", clean) {
+				return fmt.Errorf("inconsistent teardown leak scan")
+			}
 		}
 		next++
 	}

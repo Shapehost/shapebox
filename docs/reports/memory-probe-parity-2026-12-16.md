@@ -167,9 +167,9 @@ Docker context remained selected. Installed acceptance stays open.
 
 ## PR 1188 package replay
 
-The ten [executor sources](../runbooks/m3-loopback-origin.md#current-executor-pins)
+The ten [executor sources](../runbooks/m3-loopback-origin.md#historical-executor-pins-for-pr-1188)
 matched merge `b955ba9fb7aad05b7f89e3e72fa9395034b72480`. The four
-[runner files](../runbooks/m3-loopback-origin.md#current-runner-pins)
+[runner files](#post-merge-review)
 still matched `667b6e2347c19117119a3347dd42d25f7c3d1917`. All 27 runner
 tests passed. A disposable ARM64 Colima VM used four CPUs, 6 GiB RAM,
 a 16 GiB disk and the verified UID 501 image. Only the private work
@@ -179,7 +179,7 @@ unavailable inside the VM. The staged files were accessible.
 | Package | Staging manifest SHA-256 | Wrapper checks |
 | --- | --- | --- |
 | W1 | `c7376df032b38763524ee66bb373f3f94ed2f4f3f36514b96e729531529b0114` | 7/7 |
-| [BRW-27](../runbooks/m3-cold-navigation.md#reviewed-cold-package) | `ea0f9fca2a64eeb83aea52c130db31a519fb0ca7c9264c4ae587e2ef07122e77` | 7/7 |
+| [BRW-27](../runbooks/m3-cold-navigation.md#historical-cold-package-for-pr-1188) | `ea0f9fca2a64eeb83aea52c130db31a519fb0ca7c9264c4ae587e2ef07122e77` | 7/7 |
 
 Both packages reproduced the independently staged template and manifest.
 All seven payload hashes per package matched. No live configuration was

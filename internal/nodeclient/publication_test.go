@@ -111,6 +111,14 @@ func TestPublicationWorkerRecoversLostManifestAndAcknowledgements(t *testing.T) 
 	}
 }
 
+func TestPublicationWorkerLostManifestReplyWithDamagedData(t *testing.T) {
+	for _, fault := range []string{"missing_data", "corrupt_data", "missing_data_v2", "corrupt_data_v2"} {
+		t.Run(fault, func(t *testing.T) {
+			runPublicationRecovery(t, fault, nodePublicationCommand(), &publicationTestBackend{objects: map[string][]byte{}}, []byte("root"), []byte("data"))
+		})
+	}
+}
+
 // Each fixture disk fits one chunk. For a lost manifest acknowledgement,
 // erase both source buffers before reopening the client on its journal.
 func runPublicationRecovery(t *testing.T, failure string, command hostruntime.ExportCommand, backend *publicationTestBackend, root, data []byte) string {
@@ -121,11 +129,9 @@ func runPublicationRecovery(t *testing.T, failure string, command hostruntime.Ex
 	command.Source.Root = snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: publicationHash(root)}
 	command.Source.Data = snapshotexport.DiskSpec{Bytes: int64(len(data)), SHA256: publicationHash(data)}
 	command.RemoteMiB = (command.Source.Root.Bytes + command.Source.Data.Bytes + (1 << 20) - 1) >> 20
-	damaged := failure == "damaged_gzip_v2"
-	if damaged {
+	if failure == "damaged_gzip_v2" {
 		// Lose the manifest PUT reply, then damage the stored root
 		// before the restarted worker can verify it.
-		failure = "manifest_v2"
 		root = bytes.Repeat(root, 16384)
 		command.Source.Root = snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: publicationHash(root)}
 	}
@@ -133,6 +139,11 @@ func runPublicationRecovery(t *testing.T, failure string, command hostruntime.Ex
 		command.Version = 2
 		command.PublicationFormat = nodeV2Format()
 		failure = strings.TrimSuffix(failure, "_v2")
+	}
+	var fault string
+	switch failure {
+	case "damaged_gzip", "missing_data", "corrupt_data":
+		fault, failure = failure, "manifest"
 	}
 	raw, e := executiongrant.GenerateKey()
 	if e != nil {
@@ -274,6 +285,9 @@ func runPublicationRecovery(t *testing.T, failure string, command hostruntime.Ex
 				return status, nil
 			},
 			Reader: func(ctx context.Context, _ string, c hostruntime.ExportCommand, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.ReaderAt, error) {
+				if fault != "" && reads.Load() >= 2 {
+					t.Error("reopened source reader after ambiguous manifest")
+				}
 				if c.SHA256() != command.SHA256() {
 					t.Error("source changed")
 				}
@@ -314,16 +328,14 @@ func runPublicationRecovery(t *testing.T, failure string, command hostruntime.Ex
 		if completeCalls.Load() != 0 || releaseCalls.Load() != 0 || firstReads != 2 {
 			t.Fatal("ambiguous manifest advanced before recovery")
 		}
-		if !damaged {
-			clear(root)
-			clear(data)
-		}
+		clear(root)
+		clear(data)
 	}
 	var originalPin string
-	if damaged {
+	if fault != "" {
 		probe := open()
 		configure(probe)
-		originalPin = checkDamagedGzipRetry(t, probe, backend, command)
+		originalPin = checkDamagedObjectRetry(t, probe, backend, command, fault)
 		probe.Close()
 		if completeCalls.Load() != 0 || releaseCalls.Load() != 0 || reads.Load() != firstReads || beginGrants.Load() != firstGrants {
 			t.Fatal("damaged publication completed, released or requested source access")
@@ -364,45 +376,56 @@ func runPublicationRecovery(t *testing.T, failure string, command hostruntime.Ex
 	if puts != 3 {
 		t.Fatal("publication identity changed", puts)
 	}
-	if damaged {
+	if fault != "" {
 		pin := records[command.PublicationID].Released.Decision.ManifestSHA256
-		if pin != originalPin || backend.putAttempts != 3 || completeCalls.Load() != 1 {
-			t.Fatal("gzip recovery changed pin or repeated writes or completion")
+		if pin != originalPin || backend.putAttempts != 3 || completeCalls.Load() != 1 || releaseAckCalls.Load() != 1 {
+			t.Fatal("recovery changed pin or repeated writes, completion or release acknowledgement")
 		}
-		checkRecoveredGzipDisks(t, backend, command, pin, root)
+		checkRecoveredPublicationDisks(t, backend, command, pin)
 	}
 	return records[command.PublicationID].Released.Decision.ManifestSHA256
 }
 
 // The manifest remains readable throughout. Only an independent read of
 // the stored extent can distinguish the damaged object from the original.
-func checkDamagedGzipRetry(t *testing.T, c *Client, backend *publicationTestBackend, command hostruntime.ExportCommand) string {
+func checkDamagedObjectRetry(t *testing.T, c *Client, backend *publicationTestBackend, command hostruntime.ExportCommand, fault string) string {
 	t.Helper()
 	engine, err := snapshotpublication.New(backend)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, err := engine.LookupVersioned(t.Context(), command.Source, command.PublicationID, snapshotexport.VersionV2)
-	if err != nil || pub.V2 == nil || len(pub.V2.Root.Extents) != 1 || pub.V2.Root.Extents[0].Encoding != "gzip" {
-		t.Fatal("expected a stored gzip root and readable v2 manifest", err)
+	pub, err := engine.LookupVersioned(t.Context(), command.Source, command.PublicationID, command.EffectiveManifestVersion())
+	if err != nil || pub.ManifestSHA256 == "" {
+		t.Fatal("expected readable manifest", err)
 	}
-	key := "projects/" + command.ProjectID + "/chunks/gzip/" + pub.V2.Root.Extents[0].StoredSHA256
+	key := "projects/" + command.ProjectID + "/chunks/raw/" + command.Source.Data.SHA256
+	if fault == "damaged_gzip" {
+		if pub.V2 == nil || len(pub.V2.Root.Extents) != 1 || pub.V2.Root.Extents[0].Encoding != "gzip" {
+			t.Fatal("expected a stored gzip root")
+		}
+		key = "projects/" + command.ProjectID + "/chunks/gzip/" + pub.V2.Root.Extents[0].StoredSHA256
+	}
 	original := backend.objects[key]
 	if len(original) == 0 {
-		t.Fatal("missing compressed object")
+		t.Fatal("missing fixture object")
 	}
-	damaged := bytes.Clone(original)
-	damaged[len(damaged)-1] ^= 1
-	backend.objects[key] = damaged
+	var damaged []byte
+	if fault == "missing_data" {
+		delete(backend.objects, key)
+	} else {
+		damaged = bytes.Clone(original)
+		damaged[len(damaged)-1] ^= 1
+		backend.objects[key] = bytes.Clone(damaged)
+	}
 	if err := c.ReconcilePublications(t.Context()); err == nil || !strings.Contains(err.Error(), "existing publication failed byte verification") {
 		t.Fatal("expected byte verification refusal", err)
 	}
 	states, err := c.readPublications(t.Context())
 	state := states[command.PublicationID]
-	if err != nil || len(states) != 1 || state.CommandSHA256 != command.SHA256() || state.Prepared == nil || state.Result != nil || state.Released != nil {
+	if err != nil || len(states) != 1 || state.CommandSHA256 != command.SHA256() || !state.Intent || state.Prepared == nil || state.Result != nil || state.Completion != nil || state.HelperReleased != nil || state.Released != nil {
 		t.Fatal("damaged publication lost prepared state or advanced", err)
 	}
-	if backend.putAttempts != 3 || !bytes.Equal(backend.objects[key], damaged) {
+	if got, present := backend.objects[key]; backend.putAttempts != 3 || present != (damaged != nil) || !bytes.Equal(got, damaged) {
 		t.Fatal("worker rewrote damaged publication")
 	}
 	// Only the fixture supplies the original bytes at the same key.
@@ -410,7 +433,7 @@ func checkDamagedGzipRetry(t *testing.T, c *Client, backend *publicationTestBack
 	return pub.ManifestSHA256
 }
 
-func checkRecoveredGzipDisks(t *testing.T, backend *publicationTestBackend, command hostruntime.ExportCommand, pin string, root []byte) {
+func checkRecoveredPublicationDisks(t *testing.T, backend *publicationTestBackend, command hostruntime.ExportCommand, pin string) {
 	t.Helper()
 	engine, err := snapshotpublication.New(backend)
 	if err != nil {
@@ -429,8 +452,8 @@ func checkRecoveredGzipDisks(t *testing.T, backend *publicationTestBackend, comm
 	if _, err := engine.RestoreVersionedPinnedToScratch(t.Context(), command.Source, command.PublicationID, command.EffectiveManifestVersion(), pin, r, d); err != nil {
 		t.Fatal("restore with released manifest digest", err)
 	}
-	for f, want := range map[*os.File][]byte{r: root, d: []byte("data")} {
-		if got, err := os.ReadFile(f.Name()); err != nil || !bytes.Equal(got, want) {
+	for f, want := range map[*os.File]snapshotexport.DiskSpec{r: command.Source.Root, d: command.Source.Data} {
+		if got, err := os.ReadFile(f.Name()); err != nil || int64(len(got)) != want.Bytes || publicationHash(got) != want.SHA256 {
 			t.Fatal("restored disk mismatch", f.Name(), err)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -73,7 +74,16 @@ func newCluster(t *testing.T, roles bool) *Cluster {
 			t.Skip("requires PostgreSQL server tools, missing " + tool)
 		}
 	}
-	dir, err := os.MkdirTemp("/tmp", "shapebox-pg-")
+	// The socket path is also used in a libpq connection string and
+	// unix_socket_directories. Keep it absolute and free of delimiters.
+	parent := os.Getenv("SHAPEBOX_SCRATCH")
+	if parent == "" {
+		parent = "/tmp"
+	}
+	if !regexp.MustCompile(`^/[a-zA-Z0-9_./-]+$`).MatchString(parent) || filepath.Clean(parent) != parent {
+		t.Fatal("expected a clean absolute scratch path for PostgreSQL")
+	}
+	dir, err := os.MkdirTemp(parent, "shapebox-pg-")
 	if err != nil {
 		t.Fatal(err)
 	}

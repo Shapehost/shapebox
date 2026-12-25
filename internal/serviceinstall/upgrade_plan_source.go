@@ -300,6 +300,12 @@ func (s upgradeCurrentSource) verifyScan(ctx context.Context, scan upgradeScanne
 }
 
 func (s upgradeCurrentSource) verifyHistory(ctx context.Context, scan upgradeScanner, next *upgradeProposal) (upgradeConsumption, error) {
+	return s.verifyHistoryAfterPin(ctx, scan, next, nil)
+}
+
+// A locked journal proposal takes its first clock sample only after
+// the mutable witness and publisher pins belong to this review.
+func (s upgradeCurrentSource) verifyHistoryAfterPin(ctx context.Context, scan upgradeScanner, next *upgradeProposal, afterPin func() bool) (upgradeConsumption, error) {
 	// This journal-only layer has no independent operator review pins.
 	// Only verifyProjectedNext can remove Review after reconstructing it.
 	if (next != nil && next.Review != "") || upgradeReviewExpired(ctx) || s.Fetch == nil || scan == nil || !upgradeID.MatchString(s.NodeID) || len(s.Witness) != ed25519.PublicKeySize {
@@ -310,6 +316,9 @@ func (s upgradeCurrentSource) verifyHistory(ctx context.Context, scan upgradeSca
 	for digest, archive := range s.Releases {
 		archive.Key = slices.Clone(archive.Key)
 		s.Releases[digest] = archive
+	}
+	if afterPin != nil && !afterPin() {
+		return nil, ErrRecoveryRequired
 	}
 	r, digest, err := s.current(ctx)
 	if err != nil {
@@ -397,7 +406,7 @@ func (s upgradeCurrentSource) verifyHistory(ctx context.Context, scan upgradeSca
 	if next != nil {
 		// Archive verification and either challenge can outlast the grant.
 		now := next.Clock()
-		if upgradeReviewExpired(ctx) {
+		if now.IsZero() || upgradeReviewExpired(ctx) {
 			return nil, ErrRecoveryRequired
 		}
 		if err := validateUpgradePlanAuthority(plan.Binding, auth, observed, now); err != nil {

@@ -17,3 +17,13 @@ for suffix in '' /fresh /replay; do
     exit 1
   }
 done
+
+# Reuse the binary and loopback database. Each replay creates a fresh schema.
+SHAPEBOX_OPERATION_BROWSER=1 TMPDIR="$tmp" "$1" -test.v -test.timeout=4m \
+  -test.run='^TestOperationSSE(NativeBrowser|Dashboard)Replay$' | tee "$tmp/operations"
+for name in TestOperationSSENativeBrowserReplay TestOperationSSEDashboardReplay; do
+  grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$tmp/operations" || {
+    echo "Missing operation browser pass for $name" >&2
+    exit 1
+  }
+done

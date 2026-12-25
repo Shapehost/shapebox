@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -186,7 +187,9 @@ func TestPendingRegistrationIssuerHandoff(t *testing.T) {
 			if err != nil {
 				t.Fatal("issuer receipt rejected by offline retirement review", err)
 			}
-			checkIssuerRestart(t, store, want, transport, pair, retirement)
+			t.Run("persisted_history", func(t *testing.T) {
+				checkIssuerRestart(t, store, want, transport, pair, retirement)
+			})
 		})
 	}
 }
@@ -292,10 +295,19 @@ func checkIssuerRestart(t *testing.T, store *enrollment.Store, want enrollment.T
 	if err != nil {
 		t.Fatal("restart", err)
 	}
+	appendObservation, reopen := issuerHistoryForTest(t, review, prior.Sequence, inspect)
+	appendObservation(s)
+	if _, err := reopen(); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("restart alone established removal", err)
+	}
 	s.files = slices.DeleteFunc(s.files, func(f record) bool { return f.Path == configRoot+"/ticket" })
 	s.installedSourceAbsent = true
 	if err := retired.verifyAfterRemoval(s, inspect()); err != nil {
 		t.Fatal("projected source removal", err)
+	}
+	appendObservation(s)
+	if got, err := reopen(); err != nil || !reflect.DeepEqual(got, retired) {
+		t.Fatal("reopened removal differs from sequential review", err)
 	}
 	s.boot, s.state.BootID, s.invocation = hiBootB, hiBootB, strings.Repeat("3", 32)
 	if err := retired.verifyAfterRemoval(s, inspect()); !errors.Is(err, ErrRecoveryRequired) {
@@ -305,6 +317,10 @@ func checkIssuerRestart(t *testing.T, store *enrollment.Store, want enrollment.T
 	s.node, s.sequence, s.fingerprint = reboot.ID, reboot.Sequence, fingerprint
 	if err := retired.verifyAfterRemoval(s, inspect()); err != nil {
 		t.Fatal("projected reboot", err)
+	}
+	appendObservation(s)
+	if got, err := reopen(); err != nil || !reflect.DeepEqual(got, retired) {
+		t.Fatal("reopened reboot differs from sequential review", err)
 	}
 	if err := store.Revoke(ctx, "admin", want.ReservedNodeID); err != nil {
 		t.Fatal(err)
@@ -316,4 +332,56 @@ func checkIssuerRestart(t *testing.T, store *enrollment.Store, want enrollment.T
 	if !revoked.NodeRevoked || !errors.Is(retired.verifyAfterRemoval(s, revoked), ErrRecoveryRequired) {
 		t.Fatal("revocation missed during issuer refresh")
 	}
+	if got, err := reopen(); !errors.Is(err, ErrRecoveryRequired) || !reflect.DeepEqual(got, ticketlessInstallation{}) {
+		t.Fatal("revoked issuer history returned a usable installation", err)
+	}
+}
+
+// Keep the simulated independent head outside the private transcript. Each
+// lookup reconciles the original ticket and CSR against the disposable issuer.
+func issuerHistoryForTest(t *testing.T, review ticketRetirement, prior int64, inspect func() enrollment.TicketReceipt) (func(ticketRestart), func() (ticketlessInstallation, error)) {
+	t.Helper()
+	base := t.TempDir()
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(base+"/ticket-retirement", 0700); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *os.File {
+		t.Helper()
+		parent, err := os.Open(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parent
+	}
+	head, err := review.retirementRoot(prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest := func() (string, enrollment.TicketReceipt, error) {
+		return head, inspect(), nil
+	}
+	appendObservation := func(s ticketRestart) {
+		t.Helper()
+		parent := open()
+		defer parent.Close()
+		next := retirementObservation{
+			Previous: head, Boot: s.boot, Invocation: s.invocation, Node: s.node, Fingerprint: s.fingerprint,
+			Sequence: s.sequence, InputAbsent: s.inputAbsent, CredentialAbsent: s.credentialAbsent,
+			InstalledSourceAbsent: s.installedSourceAbsent, State: s.state, Mount: s.mount, Files: s.files, Issuer: inspect(),
+		}
+		candidate, err := review.appendRetirementHistory(parent, prior, latest, next)
+		if err != nil {
+			t.Fatal("append issuer history", err)
+		}
+		head = candidate
+	}
+	reopen := func() (ticketlessInstallation, error) {
+		parent := open()
+		defer parent.Close()
+		return review.readRetirementHistory(parent, prior, latest)
+	}
+	return appendObservation, reopen
 }

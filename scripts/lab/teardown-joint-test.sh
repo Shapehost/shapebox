@@ -94,8 +94,11 @@ cat >> "$tmp/child" <<'CHILD'
 set -euo pipefail
 cd "$(dirname "$0")"
 binary=./hostruntime.test
+config_mount=/etc
 case "${1-}" in
   "") fixture=TestTeardownJointOrdinaryFixture;;
+  ordinary-review) config_mount=/etc/shapebox-services; fixture=TestTeardownOrdinaryFixture;;
+  composed-review) fixture=TestTeardownOrdinaryComposedFixture;;
   paired) fixture=TestTeardownJointPairedFixture;;
   warm) fixture=TestTeardownJointWarmFixture;;
   four) fixture=TestTeardownJointFourOwnerFixture;;
@@ -103,32 +106,63 @@ case "${1-}" in
   *) exit 2;;
 esac
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
-[[ $SHAPEBOX_TEST_REFRESH_KEY =~ ^[0-9a-f]{64}$ ]]
+case "${1-}" in
+  ordinary-review|composed-review) unset SHAPEBOX_TEST_REFRESH_KEY;;
+  *) [[ $SHAPEBOX_TEST_REFRESH_KEY =~ ^[0-9a-f]{64}$ ]];;
+esac
 cid=$(engine run -d --cidfile "$PWD/cid-$$" --rm --pull=never --network none --read-only \
   --memory 1g --cpus 2 --security-opt no-new-privileges \
   --tmpfs /root:exec,mode=0700,size=512m --tmpfs /tmp:exec,mode=1777,size=768m \
-  --tmpfs /etc:mode=0700,size=16m --tmpfs /opt:mode=0700,size=8m \
+  --tmpfs "$config_mount:mode=0700,size=16m" --tmpfs /opt:mode=0700,size=8m \
   --tmpfs /var/lib:mode=0700,size=512m \
   -e SHAPEBOX_TEST_REFRESH_KEY -e HOME=/root -e TMPDIR=/root -e SHAPEBOX_CHECKPOINT_TEST_PARENT=/root -e SHAPEBOX_TEST_ISOLATED_TEARDOWN=1 \
   "$image" sleep 180)
 trap 'engine rm -f "$cid" >/dev/null' EXIT
 COPYFILE_DISABLE=1 tar cf - hostruntime.test nodeteardown.test hostruntime nodeteardown |
   engine exec -i -w /tmp "$cid" tar xf -
-engine exec "$cid" sh -ec 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " " > /etc/machine-id'
+if [[ $config_mount == /etc ]]; then
+  engine exec "$cid" sh -ec 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " " > /etc/machine-id'
+fi
 engine exec -w /tmp "$cid" chmod 0755 nodeteardown.test
 engine exec -i -w /tmp "$cid" "$binary" -test.run="^${fixture}$" -test.v -test.timeout=150s
 CHILD
 chmod 700 "$tmp/child"
+# Each parent invokes its comparator once per initial and restarted workspace.
+for mode in ordinary composed; do
+  parent=TestTeardownOrdinaryFixture
+  child=TestTeardownOrdinaryComparator
+  if [[ $mode == composed ]]; then
+    parent=TestTeardownOrdinaryComposedFixture
+    child=TestTeardownOrdinaryComposed
+  fi
+  "$tmp/child" "$mode-review" | tee "$tmp/review"
+  if grep -Fq -- '--- SKIP:' "$tmp/review"; then exit 1; fi
+  for name in "$parent" "$parent/initial" "$parent/restarted"; do
+    grep -Fq -- "--- PASS: $name (" "$tmp/review"
+  done
+  for name in "$child" "$child/stable" "$child/late_terminal" "$child/late_paired_history"; do
+    [[ $(grep -Fc -- "--- PASS: $name (" "$tmp/review") == 2 ]]
+  done
+done
 initdb -U postgres --no-locale -E UTF8 --auth-local=trust --auth-host=reject -D "$tmp/db" > "$tmp/init.log"
 pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k '$tmp'" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
-go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
   tee "$tmp/result"
-for name in AssignmentCustodyBootstrap AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
+for name in AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
+done
+for scenario in initial stale recovered; do
+  grep -Eq "^[[:space:]]+--- PASS: TestAssignmentCustodyProcess/$scenario [(]" "$tmp/result"
+done
+for scenario in stable missing unavailable installation challenge plan shared_key wrong_signature late_scope late_pin replacement canceled; do
+  grep -Eq "^[[:space:]]+--- PASS: TestAssignmentCustodyReopen/$scenario [(]" "$tmp/result"
+done
+for scenario in invalid_path extra_bytes noncanonical short_signature oversize partial_cancel missing_EOF_deadline transport_cap invalid_signature fresh_after_failure; do
+  grep -Eq "^[[:space:]]+--- PASS: TestAssignmentCustodySocket/$scenario [(]" "$tmp/result"
 done
 for scenario in fresh repeated stale_nonce installation challenge plan anchor wrong_key unavailable substituted_anchor shared_role_key unbounded late; do
   grep -Eq "^[[:space:]]+--- PASS: TestAssignmentCustodyAuthority/$scenario [(]" "$tmp/result"
@@ -136,8 +170,13 @@ done
 grep -Fq 'interrupted assignment publication preserved both files without an anchor' "$tmp/result"
 grep -Fq 'assignment publication refused collisions and reuse' "$tmp/result"
 grep -Fq 'changed signed custody digest withheld the response before the final scope request' "$tmp/result"
-grep -Fq 'seven fresh assignment issuers checked one retained export' "$tmp/result"
+grep -Fq 'restarted issuers withheld signed replies after original and restart command changes' "$tmp/result"
+grep -Fq 'nine fresh assignment issuers checked one retained export' "$tmp/result"
 grep -Fq 'restarted issuers withheld signed replies after either administrator demotion and reservation drift' "$tmp/result"
+grep -q '^--- PASS: TestTeardownExportCommit (' "$tmp/result"
+for scenario in rollback lost_commit_ack; do
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownExportCommit/$scenario [(]" "$tmp/result"
+done
 for scenario in separate_installation_approvals enrollment-only_rollback prior_plan unassigned_plan other_node unassigned_node other_generation no_owners \
   not_deleted reservation_held duplicate_row duplicate_machine reused_owner reused_head \
   missing_project missing_machine missing_owner missing_head missing_stop_digest missing_delete_digest; do
@@ -180,7 +219,9 @@ grep -q 'another installation refused before authority$' "$tmp/result"
 grep -q 'same DATA with changed installation intent or completion refused before authority$' "$tmp/result"
 grep -q 'reopened challenge and execution key substitutions refused before authority$' "$tmp/result"
 grep -q 'wrong receipt and changed decision bytes refused before authority$' "$tmp/result"
+grep -q 'retained review refused busy DATA before authority and preserved the competing lock$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"
+grep -q 'retained review reacquired DATA independently after record creation and released it after every attempt$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownQualifiedClient (' "$tmp/result"
 for name in overlapping_anchor older_selection_with_newer_acceptance; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownQualifiedClient/$name [(]" "$tmp/result"

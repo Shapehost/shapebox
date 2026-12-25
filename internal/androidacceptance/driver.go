@@ -1298,7 +1298,7 @@ func (d *Driver) teardown(ctx context.Context) {
 		if d.checkpoint.CheckpointID != "" {
 			cp, err := d.API.Checkpoint(ctx, d.checkpoint.CheckpointID)
 			verified = err == nil && d.cleanedCheckpoint(cp, m.LifecycleOperationID) && cp.CleanupMatchesMachine(m)
-			d.check("teardown.checkpoint_delete", "teardown", "existing deletion has a matching checkpoint cleanup receipt", verified, errText(err, cp.State))
+			d.check("teardown.checkpoint_delete", "teardown", existingCheckpointCleanup, verified, errText(err, cp.State))
 		}
 		if verified {
 			d.check("teardown.deleted", "teardown", "machine observed deleted", true, "already deleted")
@@ -1327,7 +1327,7 @@ func (d *Driver) teardown(ctx context.Context) {
 					cleanup = &c
 				}
 			}
-			d.check("teardown.checkpoint_delete", "teardown", "retained checkpoint retired with artifacts removed", e == nil, errText(e, "retired"))
+			d.check("teardown.checkpoint_delete", "teardown", requestedCheckpointCleanup, e == nil, errText(e, "retired"))
 		} else if e == nil {
 			e = d.API.Lifecycle(ctx, d.name("teardown-delete"), "delete", m.ID)
 			d.check("teardown.delete_admitted", "teardown", "delete admitted", e == nil, errText(e, "admitted"))

@@ -101,6 +101,16 @@ remains outstanding.
 
 ## Local verification through 25 December
 
+The [hosted inventory and stop checks](execution.md#stop-retry-and-assignment-history-on-25-december)
+covered changed installation records and retry after a lost commit
+acknowledgement. The [archive and restore jobs](execution.md#native-archive-and-approval-reload-on-25-december)
+checked a separate 18-file CI build and both customer approval restore
+paths. The [integrated Linux run](execution.md#integrated-hosted-fixtures-on-25-december)
+also exercised the customer preview operator under separate accounts.
+The [native repeat build and issuer restart](execution.md#hosted-release-repeat-and-issuer-restart-on-25-december)
+matched four CI outputs across two empty build caches and checked both
+command generations after signing. Installed verification remains open.
+
 Two [fresh issuer processes](execution.md#assignment-anchor-recovery-on-25-december)
 reopened the same approved export using a separately pinned anchor.
 S04 still needs independent provisioning and installed verification.

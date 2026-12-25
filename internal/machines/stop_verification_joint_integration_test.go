@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -30,6 +31,19 @@ func TestStopVerificationJointApproval(t *testing.T) {
 	if !filepath.IsAbs(child) {
 		t.Fatal("expected absolute fixture path")
 	}
+	for _, scenario := range []string{"verified", "interrupted_work", "failed_route_sync", "rollback_before_ack", "lost_commit_ack"} {
+		t.Run(scenario, func(t *testing.T) { runStopVerificationJoint(t, child, scenario) })
+	}
+}
+
+func runStopVerificationJoint(t *testing.T, child, scenario string) {
+	t.Helper()
+	childScenario := scenario
+	missingAck := scenario == "rollback_before_ack" || scenario == "lost_commit_ack"
+	if missingAck {
+		childScenario = "verified"
+	}
+	want := strings.ToUpper(childScenario)
 	store, db, parent, cert, c := observationFixture(t)
 	auditSigner(t, store)
 	running := runtimeReport(c, "running", true)
@@ -72,8 +86,11 @@ func TestStopVerificationJointApproval(t *testing.T) {
 	defer closeIO()
 	send := json.NewEncoder(in)
 	public := store.signer.PublicKey()
-	if err = send.Encode(struct{ Node, Generation, Start, Command, Stop, Boot, Public string }{
-		c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256(), stop.OperationID, running.Status.GuestBootID, public,
+	if err = send.Encode(struct {
+		Node, Generation, Start, Command, Stop, Boot, Public string
+		Scenario                                             string
+	}{
+		c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256(), stop.OperationID, running.Status.GuestBootID, public, childScenario,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +100,7 @@ func TestStopVerificationJointApproval(t *testing.T) {
 		StopOperationID: stop.OperationID, GuestBootID: running.Status.GuestBootID, AgentEpoch: strings.Repeat("e", 32)}
 	limited := &io.LimitedReader{R: out, N: 64 << 10}
 	lines := bufio.NewScanner(limited)
-	approved, verified, passed := false, false, false
+	approved, observed, passed := false, false, false
 	for lines.Scan() {
 		line := lines.Text()
 		switch {
@@ -110,6 +127,17 @@ func TestStopVerificationJointApproval(t *testing.T) {
 			if wait := time.Until(created); wait > 0 {
 				time.Sleep(wait)
 			}
+			if missingAck {
+				// Neither rollback nor a lost commit acknowledgement may
+				// disclose an approval. Keep the child on its original
+				// challenge while the control plane checks the stop again.
+				fault := unconfirmedRelease(t, ctx, store, scenario == "lost_commit_ack")
+				got, err := fault.approveStopVerification(ctx, cert, r)
+				if !errors.Is(err, errReleaseCommit) || got != (executiongrant.StopVerificationApproval{}) {
+					t.Fatal("expected no approval after an unconfirmed transaction", err)
+				}
+				requirePendingStopHeld(t, ctx, db, c, stop)
+			}
 			approval, err := store.approveStopVerification(ctx, cert, r)
 			if err != nil || executiongrant.VerifyStopVerification(public, approval, expected, time.Now()) != nil {
 				t.Fatal("pending approval", err)
@@ -119,13 +147,13 @@ func TestStopVerificationJointApproval(t *testing.T) {
 			}
 			in.Close()
 			approved = true
-		case line == "VERIFIED":
-			if !approved || verified {
+		case line == "VERIFIED" || line == "INTERRUPTED_WORK" || line == "FAILED_ROUTE_SYNC":
+			if !approved || observed || line != want {
 				t.Fatal("unexpected verification")
 			}
-			verified = true
+			observed = true
 		case strings.HasPrefix(line, "--- PASS: TestStopVerificationJointFixture ("):
-			if !verified || passed {
+			if !observed || passed {
 				t.Fatal("unexpected fixture pass")
 			}
 			passed = true
@@ -137,7 +165,7 @@ func TestStopVerificationJointApproval(t *testing.T) {
 		t.Fatal("incomplete fixture output", lines.Err())
 	}
 	if err := cmd.Wait(); err != nil || !passed {
-		t.Fatal("missing verified fixture pass", err)
+		t.Fatal("missing expected fixture pass", err)
 	}
 	requirePendingStopHeld(t, ctx, db, c, stop)
 }

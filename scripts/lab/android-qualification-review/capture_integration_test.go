@@ -154,7 +154,6 @@ func TestCaptureThroughPostgres(t *testing.T) {
 	run(`UPDATE node_qualifications SET receipt=$1,receipt_sha256=$2,accepted_at=clock_timestamp(),valid_until=clock_timestamp()+interval '15 minutes'`, string(receipt), digest)
 	run(`UPDATE nodes SET qualification_id=q.id,qualification_valid_until=q.valid_until FROM node_qualifications q WHERE nodes.id=q.node_id`)
 	captureRow("accepted", true)
-
 	checkCurrent := func(want bool) {
 		t.Helper()
 		var current bool
@@ -165,6 +164,18 @@ func TestCaptureThroughPostgres(t *testing.T) {
 			t.Fatalf("linux_smoke_current = %t, want %t", current, want)
 		}
 	}
+	// Keep the accepted qualification fixed while moving only the heartbeat.
+	run(`UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '121 seconds'`)
+	checkCurrent(false)
+	captureRow("stale-heartbeat", false)
+	run(`UPDATE nodes SET last_heartbeat_at=clock_timestamp()+interval '1 hour'`)
+	// The view checks only the lower bound. Capture must reject the future time independently.
+	checkCurrent(true)
+	captureRow("future-heartbeat", false)
+	run(`UPDATE nodes SET last_heartbeat_at=clock_timestamp()`)
+	checkCurrent(true)
+	captureRow("fresh-heartbeat", true)
+
 	// A mismatched node epoch or generation is already stale in the view.
 	run(`UPDATE nodes SET qualification_epoch=2`)
 	checkCurrent(false)

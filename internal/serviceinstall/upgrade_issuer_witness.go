@@ -56,21 +56,38 @@ func (w upgradeIssuerWitness) challenge(ctx context.Context, node, install, trus
 // independent challenges. Only a successful result can become the next
 // separately retained checkpoint. This does not authorize an upgrade.
 func (w upgradeIssuerWitness) verify(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string) (upgradeIssuerHead, error) {
-	return w.review(ctx, s, scan, prior, rows, nil)
+	return w.review(ctx, s, scan, prior, rows, nil, time.Time{})
 }
 
 // verifyNext requires a separately reviewed digest of the exact proposal.
 // This offline projection neither consumes a grant nor writes an intent.
 func (w upgradeIssuerWitness) verifyNext(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string) (upgradeIssuerHead, error) {
-	if upgradeReviewExpired(ctx) || next.Review != "" || next.Clock == nil || len(next.Plan) > maxJSON || len(next.Observation) > 128<<10 || hash([]byte(next.Plan)) != reviewed {
+	if upgradeReviewExpired(ctx) || next.Clock == nil || !next.matchesReview(reviewed) {
 		return upgradeIssuerHead{}, ErrRecoveryRequired
 	}
-	return w.review(ctx, s, scan, prior, rows, &next)
+	return w.review(ctx, s, scan, prior, rows, &next, time.Time{})
 }
 
-func (w upgradeIssuerWitness) review(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, next *upgradeProposal) (upgradeIssuerHead, error) {
+func (next upgradeProposal) matchesReview(reviewed string) bool {
+	return next.Review == "" && len(next.Plan) <= maxJSON && len(next.Observation) <= 128<<10 && hash([]byte(next.Plan)) == reviewed
+}
+
+// Historical diagnosis checks authority only at the independently supplied
+// intent time. It cannot return a current issuer checkpoint.
+func (w upgradeIssuerWitness) verifyIntent(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, plan, reviewed string, proof upgradeHistoricalProof) error {
+	observation, err := json.Marshal(proof.upgradePlanEvidence)
+	next := upgradeProposal{Plan: plan, Observation: string(observation)}
+	if err != nil || proof.IntentTime.IsZero() || !next.matchesReview(reviewed) {
+		return ErrRecoveryRequired
+	}
+	_, err = w.review(ctx, s, scan, prior, rows, &next, proof.IntentTime)
+	return err
+}
+
+func (w upgradeIssuerWitness) review(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, next *upgradeProposal, intent time.Time) (upgradeIssuerHead, error) {
 	var zero upgradeIssuerHead
 	if upgradeReviewExpired(ctx) || w.Fetch == nil || scan == nil || s.Fetch == nil ||
+		(!intent.IsZero() && (next == nil || next.Clock != nil)) ||
 		!upgradeID.MatchString(s.NodeID) || len(w.Key) != ed25519.PublicKeySize || len(s.Witness) != ed25519.PublicKeySize ||
 		bytes.Equal(w.Key, s.Witness) || rows == nil || len(rows) > 1024 ||
 		len(s.Initial.Completion) > maxJSON || len(s.Initial.RuntimeTrust) > maxJSON {
@@ -99,22 +116,15 @@ func (w upgradeIssuerWitness) review(ctx context.Context, s upgradeCurrentSource
 		s.Releases[digest] = archive
 	}
 	install, trustHash := hash([]byte(s.Initial.Completion)), hash(trust)
-	// Compare wall times even when the clock supplies monotonic readings.
-	var checked time.Time
-	if next != nil {
-		clock := next.Clock
-		checked = clock().Round(0)
-		if checked.IsZero() || upgradeReviewExpired(ctx) {
+	var timer upgradeReviewClock
+	if !intent.IsZero() {
+		next.Clock = func() time.Time { return intent }
+	} else if next != nil {
+		timer.clock = next.Clock
+		if timer.sample().IsZero() || upgradeReviewExpired(ctx) {
 			return zero, ErrRecoveryRequired
 		}
-		next.Clock = func() time.Time {
-			now := clock().Round(0)
-			if now.Before(checked) {
-				return time.Time{}
-			}
-			checked = now
-			return now
-		}
+		next.Clock = timer.sample
 	}
 	head, err := w.current(ctx, s.NodeID, install, trustHash)
 	if err != nil || head.Count != len(rows) {
@@ -155,6 +165,9 @@ func (w upgradeIssuerWitness) review(ctx context.Context, s upgradeCurrentSource
 		// The outer issuer refresh can outlast the grant or certificate margin.
 		now := next.Clock()
 		if now.IsZero() || upgradeReviewExpired(ctx) || validateUpgradePlanAuthority(plan.Binding, auth, observed, now) != nil || upgradeReviewExpired(ctx) {
+			return zero, ErrRecoveryRequired
+		}
+		if intent.IsZero() && timer.check(ctx, plan.Authorization.Payload.ExpiresAt, observed.CertificateExpires) != nil {
 			return zero, ErrRecoveryRequired
 		}
 	}

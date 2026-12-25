@@ -27,6 +27,7 @@ func bindForwardObservations(root *os.File, e upgradePlanEvidence, helper upgrad
 	total := g.ResourceEnvelope.HostTotalBytes
 	var first stoppedUpgradeUnits
 	var ids [7]uint64
+	var forwardingID uint64
 	var control string
 	sample := func(ctx context.Context, isFrozen bool) error {
 		if upgradeReviewExpired(ctx) {
@@ -50,12 +51,16 @@ func bindForwardObservations(root *os.File, e upgradePlanEvidence, helper upgrad
 		if err != nil || current[2] != g.CgroupInode || upgradeReviewExpired(ctx) {
 			return ErrRecoveryRequired
 		}
+		forwarding, err := readForwardingGroup(root, g.CgroupDevice, current[1], e.Installed.Forwarding != nil, o.forwarding.control)
+		if err != nil || upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
 		if ids[2] == 0 {
 			if isFrozen {
 				return ErrRecoveryRequired
 			}
-			first, ids, control = o, current, props["ControlGroup"]
-		} else if o != first || current != ids {
+			first, ids, control, forwardingID = o, current, props["ControlGroup"], forwarding
+		} else if o != first || current != ids || forwarding != forwardingID {
 			return ErrRecoveryRequired
 		}
 		return nil

@@ -9,32 +9,70 @@ commit=$(git rev-parse HEAD)
 version=v0.0.0-ci
 base=$work/out/shapebox-$version-linux-amd64
 
+# Verification can fetch transitive go.mod files that vet never needed.
+# Finish that step before disabling lookups and generating the test key.
+if [[ ${SHAPEBOX_REPEAT_RELEASE:-false} == true ]]; then
+    go mod verify
+    git diff --exit-code HEAD -- go.mod go.sum
+fi
+
 # release-build removes GO* variables. Reuse the job's downloaded modules
 # with the network disabled for Go lookups, including nested go list calls.
 export CI_MODULES=$(go env GOMODCACHE)
 export GOPROXY=off
+unset CI_BUILD_CACHE
 cat > "$work/go-offline" <<'WRAPPER'
 #!/bin/sh
 export GOMODCACHE="$CI_MODULES" GOPROXY=off
+if [ -n "${CI_BUILD_CACHE:-}" ]; then export GOCACHE="$CI_BUILD_CACHE"; fi
 exec go "$@"
 WRAPPER
 chmod 700 "$work/go-offline"
 openssl genpkey -algorithm ed25519 -out "$work/key"
-openssl pkey -in "$work/key" -pubout -out "$work/pub"
-go run ./cmd/release-build --go "$work/go-offline" --output "$work/out" \
-    --compat scripts/ci/testdata/compat.json --signing-key-file "$work/key" --version "$version" > "$work/result"
+openssl pkey -in "$work/key" -pubout -out "$work/publisher.pem"
+build_release() {
+    go run ./cmd/release-build --go "$work/go-offline" --output "$work/$1" \
+        --compat scripts/ci/testdata/compat.json --signing-key-file "$work/key" --version "$version" > "$work/$1.result"
+}
+case ${SHAPEBOX_REPEAT_RELEASE:-false} in
+    true)
+        # The builder strips GO* variables. The wrapper must also select
+        # the new cache for each nested go build and go list.
+        for pass in out repeat; do
+            mkdir "$work/$pass.cache"
+            GOCACHE="$work/$pass.cache" CI_BUILD_CACHE="$work/$pass.cache" build_release "$pass"
+        done
+        ;;
+    false) build_release out ;;
+    *) exit 1 ;;
+esac
 rm "$work/key"
-auth=(--trusted-key "$work/pub" --manifest "$base.manifest.json" --signature "$base.manifest.sig")
+if [[ ${SHAPEBOX_REPEAT_RELEASE:-false} == true ]]; then
+    for suffix in shapebox tar.gz manifest.json manifest.sig; do
+        cmp "$base.$suffix" "$work/repeat/${base##*/}.$suffix"
+    done
+    echo 'Two fresh Go caches produced identical companion, archive, manifest and signature'
+fi
+auth=(--trusted-key "$work/publisher.pem" --manifest "$base.manifest.json" --signature "$base.manifest.sig")
 python3 -IB scripts/release/verify-bootstrap-v4.py "${auth[@]}" \
     --companion "$base.shapebox" --version "$version" --openssl /usr/bin/openssl
-# Exercise the published shell chain with a fresh non-executable copy.
-# A unittest skip must not count as a native extraction.
+# Check format isolation before exercising the README with a fresh
+# non-executable copy. Both tests use the same disposable publisher key.
+bootstrap_tests=(RealBuild.test_format_four_build_verifies_with_v4_only
+                 RealBuild.test_readme_extracts_verified_companion)
 HOME="$work" SHAPEBOX_TEST_OPENSSL=/usr/bin/openssl \
-    SHAPEBOX_TEST_RELEASE_DIR="$work/out" SHAPEBOX_TEST_RELEASE_KEY="$work/pub" \
+    SHAPEBOX_TEST_RELEASE_DIR="$work/out" SHAPEBOX_TEST_RELEASE_KEY="$work/publisher.pem" \
     SHAPEBOX_TEST_EXECUTE_COMPANION=1 \
     python3 -IB scripts/release/test_verify_bootstrap_v4.py -v \
-    RealBuild.test_readme_extracts_verified_companion 2>&1 | tee "$work/readme-test"
-grep -Fxq 'OK' "$work/readme-test"
+    "${bootstrap_tests[@]}" 2>&1 | tee "$work/bootstrap-tests"
+# Skips change the summary. Python 3.11 also added the method to the
+# parenthesized test name in verbose output.
+grep -Fxq 'OK' "$work/bootstrap-tests"
+for test_name in "${bootstrap_tests[@]}"; do
+    method=${test_name#RealBuild.}
+    grep -Fxq -e "$method (__main__.RealBuild) ... ok" \
+        -e "$method (__main__.$test_name) ... ok" "$work/bootstrap-tests"
+done
 chmod 700 "$base.shapebox"
 args=("${auth[@]}" --archive "$base.tar.gz" --os linux --arch amd64)
 mkdir "$work/scratch"

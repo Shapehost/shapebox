@@ -1,6 +1,7 @@
 package serviceinstall
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,13 +9,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type upgradeDestinationStamps struct {
+	parents   [2]upgradeJournalStamp
+	installed [2]upgradeJournalStamp
+}
+
 // The caller independently pins and protects /opt (the parent of releaseRoot)
 // for this offline review. A recorded stage already reserves its digest in
 // replay. A crash before that record can leave even an empty directory here.
 // Only ENOENT on the digest itself establishes absence, never on a parent.
-func upgradeDestination(opt *os.File, digest string) ([2]upgradeJournalStamp, error) {
-	var stamps [2]upgradeJournalStamp
-	if opt == nil || !validHash(digest) {
+func upgradeDestination(ctx context.Context, opt *os.File, installed Plan, digest string, verify bool) (upgradeDestinationStamps, error) {
+	var stamps upgradeDestinationStamps
+	size := installedUpgradeAgentSize(installed)
+	if opt == nil || !validHash(digest) || digest == installed.Agent.SHA256 || size <= 0 || size > 512<<20 || upgradeReviewExpired(ctx) {
 		return stamps, ErrRecoveryRequired
 	}
 	defer runtime.KeepAlive(opt)
@@ -38,9 +45,14 @@ func upgradeDestination(opt *os.File, digest string) ([2]upgradeJournalStamp, er
 		if unix.Fstat(fd, &st) != nil || st.Mode != unix.S_IFDIR|0755 || st.Uid != 0 || st.Gid != 0 {
 			return stamps, ErrRecoveryRequired
 		}
-		stamps[i] = upgradeJournalStamp{uint64(st.Dev), st.Ino, st.Ctim, st.Size}
+		stamps.parents[i] = interruptedStamp(st)
 		parent = fd
 	}
+	agent, err := interruptedAgent(ctx, parent, installed.Agent.SHA256, verify)
+	if err != nil || agent[1].Size != size || upgradeReviewExpired(ctx) {
+		return stamps, ErrRecoveryRequired
+	}
+	stamps.installed = agent
 	var target unix.Stat_t
 	if unix.Fstatat(parent, digest, &target, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
 		return stamps, ErrRecoveryRequired

@@ -207,6 +207,17 @@ class KeyTests(unittest.TestCase):
 
 
 class PlanTests(unittest.TestCase):
+    def test_go_path_must_be_absolute_before_plan_or_build(self):
+        for command in ('plan', 'build'):
+            with self.subTest(command=command), setup() as (cfg, host):
+                rc, _, err = main(command, '--checkout', str(cfg.checkout), '--rev', REV, '--day', DAY,
+                                  '--tools', str(cfg.tools), '--key-mode', tool.KEY_MODE, '--mac-go', './go',
+                                  runner=host)
+                self.assertEqual(rc, 2)
+                self.assertIn('Mac Go path must be absolute', err)
+                self.assertEqual(host.argvs, [])
+                self.assertFalse(cfg.release.exists())
+
     def test_plan_creates_nothing_and_lists_the_m3_c1_order(self):
         with tempfile.TemporaryDirectory() as d:
             rc, out, err = main('plan', '--checkout', d, '--rev', REV, '--day', DAY, '--tools', d, '--key-mode', 'disposable-lab',
@@ -279,6 +290,68 @@ class BuildTests(unittest.TestCase):
                 (cfg.release / path).write_bytes(b'substituted')
                 again = FakeHost(cfg)
                 with self.assertRaisesRegex(tool.Refused, message):
+                    tool.check_release(cfg, again, pin)
+                self.assertEqual(again.argvs, [])
+
+    def test_offline_recheck_refuses_linked_inputs_before_commands(self):
+        files = ('release-n-build.json', 'release-signing-test.pub.pem', 'tools/shapebox-darwin',
+                 'build-a.result.json', 'build-b.result.json', 'upgrade-check-dry.txt',
+                 'guest-bootstrap', 'reboot-inventory-inspect', 'build.sh', 'src.pack', 'migrations.json')
+        for name in (*files, 'tools', '.'):
+            for kind in (('symlink', 'hardlink') if name in files else ('symlink',)):
+                with self.subTest(name=name, kind=kind), setup() as (cfg, host):
+                    pin = sha(tool.record_text(tool.build(cfg, host)).encode())
+                    target = cfg.release / name
+                    alias = target.with_name('saved-' + target.name)
+                    if kind == 'symlink':
+                        target.rename(alias)
+                        target.symlink_to(alias)
+                    else:
+                        os.link(target, alias)
+                    again = FakeHost(cfg)
+                    with self.assertRaises(tool.Refused):
+                        tool.check_release(cfg, again, pin)
+                    self.assertEqual(again.argvs, [])
+
+    def test_offline_recheck_rejects_fifo_before_hashing_public_key(self):
+        from unittest.mock import patch
+        with setup() as (cfg, host):
+            pin = sha(tool.record_text(tool.build(cfg, host)).encode())
+            key = cfg.release / 'release-signing-test.pub.pem'
+            key.unlink()
+            os.mkfifo(key)
+            again = FakeHost(cfg)
+            with patch.object(tool, 'sha_file', side_effect=AssertionError('unexpected hash')):
+                with self.assertRaises(tool.Refused):
+                    tool.check_release(cfg, again, pin)
+            self.assertEqual(again.argvs, [])
+
+    def test_offline_recheck_requires_separate_flat_build_outputs(self):
+        for case in ('cross-build hard link', 'external hard link', 'empty directory', 'matching symlink'):
+            with self.subTest(case=case), setup() as (cfg, host):
+                record = tool.build(cfg, host)
+                pin = sha(tool.record_text(record).encode())
+                baseline = FakeHost(cfg)
+                self.assertEqual(tool.check_release(cfg, baseline, pin), record)
+                self.assertTrue(baseline.ran(str(tool.BOOTSTRAP)))
+                self.assertTrue(baseline.ran('verify'))
+
+                name = cfg.base + '.tar.gz'
+                a = cfg.release / 'build-a' / name
+                b = cfg.release / 'build-b' / name
+                if case == 'cross-build hard link':
+                    b.unlink()
+                    os.link(a, b)
+                elif case == 'external hard link':
+                    os.link(a, cfg.tools / 'another-copy')
+                elif case == 'empty directory':
+                    (b.parent / 'empty').mkdir()
+                else:
+                    b.unlink()
+                    b.symlink_to(a)
+                self.assertEqual(a.read_bytes(), b.read_bytes())
+                again = FakeHost(cfg)
+                with self.assertRaises(tool.Refused):
                     tool.check_release(cfg, again, pin)
                 self.assertEqual(again.argvs, [])
 

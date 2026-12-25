@@ -65,13 +65,32 @@ run_cases() {
     }
   done
 }
+# Each capture uses a new private PostgreSQL server and the real psql client.
+for attempt in 1 2 3; do
+  echo "Android qualification capture replay $attempt"
+  run_cases ./scripts/lab/android-qualification-review CaptureThroughPostgres CaptureThroughPostgres
+done
+run_cases ./internal/nodeteardown RetainedPublisherAcrossClusters RetainedPublisherAcrossClusters
+run_cases ./internal/cprecovery 'ScheduledBackupCycle|ScheduledInterruptedRetention|DropScratchRequiresNameAndOID|ScheduledBackupKeyIdentityCheck|BackupFailsWhenArtifactsDoNotReadBack|BackupRefusesOversizedArtifactsBeforeDump' \
+  ScheduledBackupCycle{,/changed_table_count,/sequence_maximum_off_by_one} \
+  ScheduledInterruptedRetention DropScratchRequiresNameAndOID \
+  ScheduledBackupKeyIdentityCheck{,/own_bundle,/custody_identity_missing,/not_configured} \
+  "ScheduledBackupKeyIdentityCheck/another_installation's_bundle" \
+  BackupFailsWhenArtifactsDoNotReadBack BackupRefusesOversizedArtifactsBeforeDump
+run_cases ./internal/serviceinstall 'UpgradeIssuer(CheckpointRestoreDrift|PublicationAcrossClusters)' \
+  UpgradeIssuerCheckpointRestoreDrift{,/asynchronous_role,/filtered_table,/rewritten_update,/update_rule,/inherited_checkpoint} \
+  UpgradeIssuerPublicationAcrossClusters{,/role,/schema,/prefix,/ahead} \
+  UpgradeIssuerPublicationAcrossClusters/reservation_{reserved,uncommitted,committed}_{outage,restart} \
+  UpgradeIssuerPublicationAcrossClusters/reservation_{restored_genesis,restored_history,reconciled_history} \
+  UpgradeIssuerPublicationAcrossClusters/reservation_{stale,divergent,locked,unlocked}_checkpoint
 run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
   RoleSplitBackupRestoreRoundTrip{,/pruned_outbox_replay,/runtime_role_cannot_restore,/restore_check_as_a_CREATEDB_non-superuser}
 # Build the control plane only for the loopback startup drill. Both
 # schedules remove the source before restoring to the second cluster.
 SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeoverAcrossClusters|ScheduledFencedStartup' \
   Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule} \
-  ScheduledFencedStartup/missing_receipt_{0,1,2} ScheduledFencedStartup/stale_receipt_{1,2}
+  ScheduledTakeoverAcrossClusters/{missing_receipt,changed_receipt,contradictory_receipt,wrong_signer,ready} \
+  ScheduledFencedStartup/{missing_receipt,retired_conflict}_{0,1,2} ScheduledFencedStartup/stale_{receipt,ca,execution}_{1,2}
 run_cases ./internal/cprecovery 'SealedMetadataAcrossClusters|SealedRecoveryAfterKeyCollision' \
   Sealed{MetadataAcrossClusters,RecoveryAfterKeyCollision}{,/source} \
   SealedRecoveryAfterKeyCollision/partial_key_installation

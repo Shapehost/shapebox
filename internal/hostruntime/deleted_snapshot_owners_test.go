@@ -12,6 +12,8 @@ func TestDeletedSnapshotOwners(t *testing.T) {
 	c := snapshotTestCommand()
 	c.ProjectID, c.OperationID, c.SourceStartOperationID = id("b"), id("3"), id("4")
 	a := DeletedSnapshotEvidence{Capture: c, Delete: SnapshotCommand{OperationID: id("5")}, Binding: RecoverySnapshotBinding{ManifestSHA256: id("e") + id("e")}}
+	a.Root = SnapshotDisk{Bytes: 4096, SHA256: strings.Repeat("a", 64)}
+	a.Data = SnapshotDisk{Bytes: 8192, SHA256: strings.Repeat("b", 64)}
 	b := a
 	b.Capture.SnapshotID, b.Capture.OperationID, b.Delete.OperationID = id("2"), id("6"), id("7")
 	fork := SnapshotRestoreSpec{SnapshotID: c.SnapshotID, ManifestSHA256: a.Binding.ManifestSHA256, ProjectID: c.ProjectID, OperationID: id("1")}
@@ -45,6 +47,26 @@ func TestDeletedSnapshotOwners(t *testing.T) {
 		}
 	}
 	refuse(nil)
+	for _, name := range []string{"root_digest", "data_digest", "root_size", "data_size"} {
+		t.Run(name, func(t *testing.T) {
+			changed := b
+			switch name {
+			case "root_digest":
+				changed.Root.SHA256 = strings.Repeat("c", 64)
+			case "data_digest":
+				changed.Data.SHA256 = strings.Repeat("d", 64)
+			case "root_size":
+				changed.Root.Bytes++
+			case "data_size":
+				changed.Data.Bytes++
+			}
+			for _, history := range [][]DeletedSnapshotEvidence{{a, changed}, {changed, a}} {
+				if got, err := deletedSnapshotOwners(history, nil); got != nil || !errors.Is(err, ErrRecoveryRequired) {
+					t.Fatalf("conflicting repeated capture returned owners %v, err %v", got, err)
+				}
+			}
+		})
+	}
 	reused := child
 	reused.Capture.SourceAssignmentID = c.SourceAssignmentID
 	refuse([]DeletedSnapshotEvidence{a, reused}, fork, second)
@@ -53,6 +75,7 @@ func TestDeletedSnapshotOwners(t *testing.T) {
 	successor.Capture.SourceAssignmentID = id("f")
 	refuse([]DeletedSnapshotEvidence{a, successor}, fork, second)
 	successor.Capture.SourceGeneration++
+	successor.Root.SHA256, successor.Data.SHA256 = a.Data.SHA256, a.Root.SHA256
 	check([]DeletedSnapshotEvidence{a, successor}, []SnapshotRestoreSpec{fork, second})
 	cycle := second
 	cycle.OperationID, cycle.Identity.MachineID = c.DiskOwnerOperationID, c.SourceMachineID

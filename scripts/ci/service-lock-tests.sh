@@ -17,6 +17,43 @@ require_pass() {
   done
 }
 
+require_pass TestRetainedWitnessOriginalVerify
+require_pass TestRetainedWitnessOriginalVerify/replacement_at_first_signature
+require_pass TestRetainedWitnessOriginalVerify/original_{node,intent,completion,DATA,plan,file,other_plan_bytes}
+require_pass TestRetainedWitnessOriginalVerify/{journal_changed_during_original_verification,failed_original,before_reuse,after_reuse}
+require_pass TestRetainedWitnessOriginalVerify/{busy_DATA,cancelled,extra_journal,plan_drift,receipt_drift,wrong_target,protected_inode,replacement_at_second_signature}
+require_pass TestRetainedWitnessOriginalVerify/{missing_proof,unsigned_original,failed_recheck,second_installation}
+
+require_pass TestUpgradeInterruptedPhaseTransitions TestUpgradeInterruptionRequiresExactIssuance TestUpgradeRollbackPhaseTransitions
+require_transition() {
+  grep -Eq "upgrade_interruption_phases_linux_test[.]go:[0-9]+: verified interrupted upgrade: $1$" "$results" || {
+    echo "Missing interrupted upgrade check for $1" >&2
+    exit 1
+  }
+}
+for phase in 'plan only' pending 'torn receipt' 'unwitnessed receipt'; do
+  require_transition "$phase"
+done
+for stage in intent staged admission_closed helper_quiescent helper_stopped swap_intent swapped \
+  helper_started helper_verified admission_reopen_intent node_started node_verified completed; do
+  require_transition "torn $stage"
+  require_transition "$stage"
+  require_pass "TestUpgradeInterruptionRequiresExactIssuance/$stage" \
+    "TestUpgradeRollbackPhaseTransitions/$stage" "TestUpgradeRollbackPhaseTransitions/retained/$stage"
+done
+
+require_pass TestUpgradeInterruptedIntentMargin TestUpgradeReviewClock
+require_pass TestUpgradePlanJournalWitnessWindow TestUpgradePlanJournalWitnessWindow/clock_pending
+require_pass TestUpgradePlanJournalInitialClock TestUpgradePlanJournalInitialClock/{pins,unlock,rollback}
+require_pass TestUpgradePlanJournalElapsed
+require_pass TestUpgradePlanJournalElapsed/{,witness_}{before_grant_expiry,at_grant_expiry,at_certificate_margin,below_certificate_margin}
+require_pass TestUpgradeIssuerNext/frozen_{stable,grant,certificate,historical}
+require_pass TestUpgradeReviewClock/{before_grant,at_grant,at_certificate_margin,below_certificate_margin,middle_jump_then_stall,middle_jump_before_expiry}
+require_pass TestUpgradeIssuerLockedNext TestUpgradeCatalogLockedReview
+require_pass TestUpgradeIssuerLockedNext/{stable,installed_and_retained,missing_installed_agent,wrong_installed_bytes,wrong_installed_size}
+require_pass TestUpgradeIssuerLockedNext/{installed_agent_replaced,late_staging,short_grant,short_certificate}
+require_pass TestUpgradeCatalogLockedReview/{initial,after_rollback,installed_and_retained,late_installed_agent_drift,replaced_releases}
+
 require_pass TestServiceInstallUpgradeJournal
 require_pass TestServiceInstallUpgradeJournal/{absent,empty,populated,file,symlink,dangling,lookup_failure}
 require_pass TestServiceInstallSharedUnitDirectory TestApplyUnitDirectoryLock TestApplyConfigurationDirectoryLock \
@@ -39,6 +76,10 @@ require_pass TestUpgradeBackupFormsLocked/rollback_{partial_swap,partial_restore
 require_pass TestUpgradeBackupFormsLocked/rollback_{missing_backup,replaced_intent,lock_lost,missing_intent}
 require_pass TestUpgradeBackupFormsLocked/rollback_floor_{local,target,equal}_{before,after}
 require_pass TestRollbackUnits/{forward_helper,disabled_without_forwarding,command_failure,cancelled,stopped_forwarding,running_node}
+require_pass TestRollbackForwardingGroups
+require_pass TestRollbackForwardingGroups/{present_empty,absent,unexpected,missing,frozen,freezing,populated,process,thread,child}
+require_pass TestRollbackForwardingGroups/{wrong_path,unmanaged,unmanaged_control,unmanaged_transition}
+require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_fifth_group_changed
 require_pass TestRollbackGroups/{both_present,wrong_helper_uid,wrong_helper_gid,helper_freeze_owner,node_freeze_group} \
   TestRollbackGroups/{slice_freeze_writable,slice_events_writable,helper_events_link}
 require_pass TestUpgradeBackupFormsLocked/rollback_files_{mixed,restart,reboot,displaced_group,pending_job,late_replacement,service_lock_lost}
@@ -67,6 +108,10 @@ require_pass TestUpgradeFreezerBinding/{forward_unchanged,wait_grant_expired} \
   TestUpgradeFreezerBinding/{publish_DATA_unlocked,final_intent_replaced} \
   TestUpgradeFreezerBinding/{freeze,thaw}_{request_changed,grant_expired,intent_replaced,journal_replaced,DATA_unlocked}
 
+require_pass TestUpgradeForwardObservations TestUpgradeStoppedResourceContinuity
+require_pass TestUpgradeForwardObservations/unmanaged_group
+require_pass TestUpgradeForwardObservations/forwarding_{present,absent,missing,unexpected,wrong_path,busy,frozen,appeared,replaced,thread}
+require_pass TestUpgradeStoppedResourceContinuity/{stage5,stage10}/forwarding_{static,present,unexpected,missing_group,late_replacement}
 require_pass TestUpgradeForwardObservations/authority_before_{inventory,probe,host}
 require_pass TestUpgradeForwardWorkspace/grant_expired_{during_check,in_revalidate}
 

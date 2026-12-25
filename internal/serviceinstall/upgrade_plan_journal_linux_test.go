@@ -306,14 +306,16 @@ func TestUpgradePlanJournalWitnessWindow(t *testing.T) {
 			}
 			if name == "clock pending" {
 				next := nextUpgradeFixture(t, c.f)
-				called := false
+				calls := 0
 				next.Clock = func() time.Time {
-					called = true
-					journalOK(t, os.WriteFile(c.j.pending, nil, 0600))
+					calls++
+					if calls == 2 {
+						journalOK(t, os.WriteFile(c.j.pending, nil, 0600))
+					}
 					return c.f.now
 				}
-				if err := source.checkNext(t.Context(), data, next); !called || reads != 2 || err != ErrRecoveryRequired {
-					t.Fatalf("late pending at clock: called=%t reads=%d err=%v", called, reads, err)
+				if err := source.checkNext(t.Context(), data, next); calls != 2 || reads != 2 || err != ErrRecoveryRequired {
+					t.Fatalf("late pending at clock: calls=%d reads=%d err=%v", calls, reads, err)
 				}
 				return
 			}
@@ -350,25 +352,91 @@ func TestUpgradePlanJournalElapsed(t *testing.T) {
 		{"at certificate margin", true, time.Second, nil},
 		{"below certificate margin", true, time.Second + time.Nanosecond, ErrRecoveryRequired},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := newLockedCatalogFixture(t, "after rollback")
-			if tc.certificate {
-				c.f.e.CertificateExpires = c.f.now.Add(30*time.Minute + time.Second)
-			} else {
-				c.f.a.ExpiresAt = c.f.now.Add(time.Second)
+		for _, delayWitness := range []bool{false, true} {
+			name := tc.name
+			if delayWitness {
+				name = "witness " + name
 			}
-			next := nextUpgradeFixture(t, c.f)
-			synctest.Test(t, func(t *testing.T) {
-				calls := 0
-				next.Clock = func() time.Time {
-					calls++
-					time.Sleep(tc.elapsed)
-					return c.f.now
+			t.Run(name, func(t *testing.T) {
+				c := newLockedCatalogFixture(t, "after rollback")
+				if tc.certificate {
+					c.f.e.CertificateExpires = c.f.now.Add(30*time.Minute + time.Second)
+				} else {
+					c.f.a.ExpiresAt = c.f.now.Add(time.Second)
 				}
-				if err := c.s.checkNext(t.Context(), c.j.data, next); err != tc.want || calls != 1 {
-					t.Fatalf("clock calls=%d err=%v, want one call and %v", calls, err, tc.want)
-				}
+				next := nextUpgradeFixture(t, c.f)
+				synctest.Test(t, func(t *testing.T) {
+					calls, reads := 0, 0
+					fetch := c.s.Fetch
+					c.s.Fetch = func(ctx context.Context, node string, nonce [32]byte) (upgradeCurrentReply, error) {
+						reads++
+						if calls != 1 {
+							t.Fatal("witness outside clock samples")
+						}
+						reply, err := fetch(ctx, node, nonce)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if delayWitness && reads == 2 {
+							time.Sleep(tc.elapsed)
+						}
+						return reply, nil
+					}
+					next.Clock = func() time.Time {
+						calls++
+						if !delayWitness && calls == 2 {
+							time.Sleep(tc.elapsed)
+						}
+						return c.f.now
+					}
+					if err := c.s.checkNext(t.Context(), c.j.data, next); err != tc.want || calls != 2 || reads != 2 {
+						t.Fatalf("clock calls=%d witness reads=%d err=%v, want two each and %v", calls, reads, err, tc.want)
+					}
+				})
 			})
+		}
+	}
+}
+
+func TestUpgradePlanJournalInitialClock(t *testing.T) {
+	for _, name := range []string{"pins", "unlock", "rollback"} {
+		t.Run(name, func(t *testing.T) {
+			c := newLockedCatalogFixture(t, "after rollback")
+			next := nextUpgradeFixture(t, c.f)
+			calls, reads := 0, 0
+			fetch := c.s.Fetch
+			c.s.Fetch = func(ctx context.Context, node string, nonce [32]byte) (upgradeCurrentReply, error) {
+				reads++
+				return fetch(ctx, node, nonce)
+			}
+			next.Clock = func() time.Time {
+				calls++
+				if calls == 1 {
+					switch name {
+					case "pins":
+						clear(c.s.Witness)
+						for _, archive := range c.s.Releases {
+							clear(archive.Key)
+						}
+						clear(c.s.Releases)
+					case "unlock":
+						journalOK(t, unix.Flock(int(c.j.data.Fd()), unix.LOCK_UN))
+					case "rollback":
+						return c.f.now.Add(time.Nanosecond)
+					}
+				}
+				return c.f.now
+			}
+			want, clocks, witnesses := ErrRecoveryRequired, 2, 2
+			switch name {
+			case "pins":
+				want = nil
+			case "unlock":
+				clocks, witnesses = 1, 0
+			}
+			if err := c.s.checkNext(t.Context(), c.j.data, next); !errors.Is(err, want) || calls != clocks || reads != witnesses {
+				t.Fatalf("calls=%d reads=%d err=%v, want %d %d %v", calls, reads, err, clocks, witnesses, want)
+			}
 		})
 	}
 }

@@ -156,12 +156,7 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		settled = h
 		return consumedUpgradeAuthorizations(h, snapshot.HeadSHA256)
 	}
-	observation, err := json.Marshal(proof.upgradePlanEvidence)
-	if err != nil {
-		return refuse()
-	}
-	next := upgradeProposal{Plan: records["plan.json"], Observation: string(observation), Clock: func() time.Time { return proof.IntentTime }}
-	if _, err := w.verifyNext(ctx, s, scan, prior, rows, next, reviewed); err != nil || result == upgradeRetainUnknown {
+	if err := w.verifyIntent(ctx, s, scan, prior, rows, records["plan.json"], reviewed, proof); err != nil || result == upgradeRetainUnknown {
 		return refuse()
 	}
 	if observe != nil && (result != upgradeInspectBackups || releases == nil || !initial.targetPresent) {

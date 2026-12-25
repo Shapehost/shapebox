@@ -120,15 +120,7 @@ func (s upgradeCurrentSource) initialPins(ctx context.Context, snapshot upgradeS
 	if err != nil || hash(manifest) != i.ManifestSHA256 {
 		return zero, ErrRecoveryRequired
 	}
-	var size int64
-	for _, a := range p.Snapshot.Artifacts {
-		if a.Kind == p.Agent.Kind {
-			if size != 0 || a.SHA256 != p.Agent.SHA256 || a.Path != p.Agent.Path || a.SizeBytes <= 0 {
-				return zero, ErrRecoveryRequired
-			}
-			size = a.SizeBytes
-		}
-	}
+	size := installedUpgradeAgentSize(p)
 	for _, entry := range m.Files {
 		if entry.Path == "bin/node-agent" && entry.Mode == 0755 && size > 0 && entry.Size == size && entry.SHA256 == p.Agent.SHA256 {
 			return upgradeHistoryPins{release: m.Version, dataFloor: c.Record.NodeRollbackFloor, securityFloor: c.Epoch(), plan: p.Digest,
@@ -140,4 +132,18 @@ func (s upgradeCurrentSource) initialPins(ctx context.Context, snapshot upgradeS
 
 func (a upgradeReleaseArchive) independent(nonPublishers map[string]bool) bool {
 	return nonPublishers != nil && len(a.Key) == ed25519.PublicKeySize && !nonPublishers[base64.RawURLEncoding.EncodeToString(a.Key)]
+}
+
+// The installed snapshot must identify exactly one agent matching the plan.
+func installedUpgradeAgentSize(p Plan) int64 {
+	var size int64
+	for _, a := range p.Snapshot.Artifacts {
+		if a.Kind == p.Agent.Kind {
+			if size != 0 || a.SHA256 != p.Agent.SHA256 || a.Path != p.Agent.Path || a.SizeBytes <= 0 {
+				return 0
+			}
+			size = a.SizeBytes
+		}
+	}
+	return size
 }

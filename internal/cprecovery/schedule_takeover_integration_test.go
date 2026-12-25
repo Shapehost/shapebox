@@ -2,8 +2,10 @@ package cprecovery
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,8 @@ import (
 
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/securityepoch"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // Recover a scheduled backup after the source has gone away. The older
@@ -21,6 +25,10 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 	target := testServerAt(t, os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL"))
 	if clusterID(t, source) == clusterID(t, target) {
 		t.Fatal("independent clusters required")
+	}
+	var binary string
+	if os.Getenv("SHAPEBOX_TEST_RECOVERY_STARTUP") == "1" {
+		binary = scheduledBinary(t)
 	}
 	pgBin := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN")
 	backupKey := filepath.Join(privateDir(t), "backup.key")
@@ -58,7 +66,11 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 		if err != nil || previous.NodeCACertSHA256 != expected.NodeCACertSHA256 || previous.ExecutionSigningPublicKey == expected.ExecutionSigningPublicKey {
 			t.Fatal("rotation", err)
 		}
-		if _, err = s.open(s.url(name, "", "", "")).Exec("UPDATE projects SET name='After rotation' WHERE id='scheduled'"); err != nil {
+		sourceDB := s.open(s.url(name, "", "", ""))
+		if observed, err := migrations.ApplyAndObserveSecurityFloor(t.Context(), sourceDB, securityepoch.Current); err != nil || observed.Floor != securityepoch.Current {
+			t.Fatal("source release floor", err)
+		}
+		if _, err = sourceDB.Exec("UPDATE projects SET name='After rotation' WHERE id='scheduled'"); err != nil {
 			t.Fatal(err)
 		}
 		role, password := s.role(managedVerifyRole)
@@ -195,4 +207,60 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 		t.Fatal("restored marker", err)
 	}
 	t.Logf("verified tables=%d rows=%d snapshot age at confirmed loss=%s loss through checks including refusals=%s", status.RestoreCheck.Tables, status.RestoreCheck.Rows, loss.Sub(*status.SnapshotAt), time.Since(loss))
+
+	if binary == "" {
+		return
+	}
+	cfg, roots, started := prepareScheduledStartup(t, fresh)
+	floor, err := migrations.ReadSecurityFloor(t.Context(), db)
+	if err != nil || floor.Floor != securityepoch.Current {
+		t.Fatal("takeover release floor", err)
+	}
+	t.Run("missing_receipt", func(t *testing.T) {
+		missing := cfg
+		missing.RecoveryReceiptFile = filepath.Join(privateDir(t), "absent.json")
+		refuseScheduledStartup(t, binary, missing, scheduledReceiptRefusal)
+	})
+	t.Run("changed_receipt", func(t *testing.T) {
+		changed := cfg
+		changed.RecoveryReceiptFile = filepath.Join(privateDir(t), "changed.json")
+		writeSecret(t, changed.RecoveryReceiptFile, append(expectedReceipt, ' '))
+		refuseScheduledStartup(t, binary, changed, scheduledReceiptRefusal)
+	})
+	t.Run("contradictory_receipt", func(t *testing.T) {
+		changed := cfg
+		changed.RecoveryReceiptFile = check.RecoveryReceiptFile
+		changed.RecoveryReceiptSHA256 = check.RecoveryReceiptSHA256
+		refuseScheduledStartup(t, binary, changed, scheduledReceiptRefusal)
+	})
+	t.Run("wrong_signer", func(t *testing.T) {
+		mixed := cfg
+		mixed.ExecutionSigningKeyFile = filepath.Join(privateDir(t), "different.key")
+		signer, err := executiongrant.GenerateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeSecret(t, mixed.ExecutionSigningKeyFile, signer)
+		r, err := LoadConfiguredReceipt(mixed)
+		if err != nil || r.CheckDatabase(t.Context(), db) != nil {
+			t.Fatal("unrelated signer failed before key comparison")
+		}
+		material, got, err := loadInstallationKeys(mixed)
+		if err != nil || got.NodeCACertSHA256 != expected.NodeCACertSHA256 || got.ExecutionSigningPublicKey == expected.ExecutionSigningPublicKey || r.CheckKeys([]byte(material.NodeCACertPEM), got.ExecutionSigningPublicKey) != errStartup {
+			t.Fatal("expected only a signing key mismatch", err)
+		}
+		refuseScheduledStartup(t, binary, mixed, keyRefusal)
+	})
+	t.Run("ready", func(t *testing.T) {
+		probeScheduledStartup(t, binary, fresh.configPath, cfg, roots, started, floor.Floor, func(ctx context.Context, _ *http.Client, _ *http.Transport) {
+			var name string
+			if err := db.QueryRowContext(ctx, "SELECT name FROM projects WHERE id='scheduled'").Scan(&name); err != nil || name != "After rotation" {
+				t.Fatal("missing takeover marker while serving", err)
+			}
+			if got, err := migrations.ReadSecurityFloor(ctx, db); err != nil || got != floor {
+				t.Fatal("changed takeover release floor", err)
+			}
+			t.Logf("loss through TLS readiness, metrics and marker including refusal probes=%s", time.Since(loss))
+		})
+	})
 }

@@ -44,7 +44,15 @@ func TestCustomerCommand(t *testing.T) {
 	if len(flag.Args()) == 6 && os.Getenv("SHAPEBOX_CUSTOMER_COMMAND_CHILD") == "1" {
 		os.Args = append([]string{"control-plane"}, flag.Args()...)
 		flag.CommandLine = flag.NewFlagSet("control-plane", flag.ContinueOnError)
-		if err := run(); err != nil {
+		err := run()
+		if os.Getenv("SHAPEBOX_EXPECT_CUSTOMER_REFUSAL") == "1" {
+			if err != errCustomerStartup {
+				t.Fatal("expected customer startup refusal")
+			}
+			fmt.Println("withdrawn review refused")
+			return
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -53,7 +61,7 @@ func TestCustomerCommand(t *testing.T) {
 	if f.OwnerURL == "" {
 		t.Skip("requires disposable postgres URL")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 65*time.Second)
 	defer cancel()
 	must := func(err error) {
 		t.Helper()
@@ -74,7 +82,7 @@ func TestCustomerCommand(t *testing.T) {
 	must(err)
 	const dashboard = "https://console.example.com"
 	const origin = "https://apps.example.org"
-	inputs := machines.CustomerCommandFixture(t, machines.NewStore(f.Owner), principal, ctx, projects[0].ID, dashboard, "", origin)
+	inputs, withdraw := machines.CustomerReplicaFixture(t, machines.NewStore(f.Owner), principal, ctx, projects[0].ID, dashboard, "", origin, false)
 	dir := t.TempDir()
 	write := func(name string, b []byte) string {
 		t.Helper()
@@ -204,17 +212,20 @@ func TestCustomerCommand(t *testing.T) {
 	must(metrics.Close())
 	var previousDigest string
 	exercise := func(mode string) {
+		revoked := mode == "withdrawal"
 		expire, outage := mode == "expiry", mode == "outage"
 		t.Helper()
 		previewRoots := roots
 		leafExpiry, serial := initialExpiry, int64(3)
 		review.End = time.Now().UTC().Add(25 * time.Second)
-		if expire {
+		if expire || revoked {
 			leafExpiry, serial = now.Add(45*time.Minute), 4
-			review.Preview.TLSCertFile, review.Preview.TLSKeyFile = issue(serial, "*.apps.example.org", leafExpiry, customerRoot, customerKey)
-			review.RootDER, review.DashboardRootDER = customerDER, der
+			if expire {
+				review.Preview.TLSCertFile, review.Preview.TLSKeyFile = issue(serial, "*.apps.example.org", leafExpiry, customerRoot, customerKey)
+				review.RootDER, review.DashboardRootDER = customerDER, der
+				review.End = time.Now().UTC().Add(12 * time.Second)
+			}
 			previewRoots = customerRoots
-			review.End = time.Now().UTC().Add(12 * time.Second)
 		}
 		raw, err := json.Marshal(review)
 		must(err)
@@ -250,7 +261,7 @@ func TestCustomerCommand(t *testing.T) {
 			waited = true
 			t.Fatal("control plane did not report readiness")
 		}
-		check := func(active bool) {
+		check := func(active bool) bool {
 			t.Helper()
 			tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "console.example.com"}, DisableKeepAlives: true}
 			req, e := http.NewRequestWithContext(ctx, "GET", "https://"+cfg.Listen+"/", nil)
@@ -276,7 +287,7 @@ func TestCustomerCommand(t *testing.T) {
 				t.Fatal("wrong customer publication metrics")
 			}
 			expiry := gaugeValue(t, values, "shapebox_preview_certificate_not_after_timestamp_seconds")
-			if active && expiry != float64(leafExpiry.Unix()) || !active && !math.IsNaN(expiry) {
+			if (active || !math.IsNaN(expiry)) && expiry != float64(leafExpiry.Unix()) {
 				t.Fatal("wrong served certificate expiry", expiry)
 			}
 			if result.StatusCode != http.StatusOK {
@@ -285,6 +296,7 @@ func TestCustomerCommand(t *testing.T) {
 			if resp.StatusCode != 200 || strings.Contains(resp.Header.Get("Content-Security-Policy"), "https://*.apps.example.org") != active {
 				t.Fatal("unexpected dashboard state", resp.StatusCode, active)
 			}
+			return active || math.IsNaN(expiry)
 		}
 		check(true)
 		d := tls.Dialer{Config: &tls.Config{RootCAs: previewRoots, MinVersion: tls.VersionTLS13, ServerName: strings.Repeat("a", 32) + ".apps.example.org"}}
@@ -334,8 +346,12 @@ func TestCustomerCommand(t *testing.T) {
 		if resp.StatusCode != http.StatusMethodNotAllowed || resp.Close {
 			t.Fatal("unexpected preview response", resp.StatusCode)
 		}
-		if outage {
-			must(os.Rename(inputs.Socket, inputs.Socket+".offline"))
+		if outage || revoked {
+			if revoked {
+				withdraw()
+			} else {
+				must(os.Rename(inputs.Socket, inputs.Socket+".offline"))
+			}
 			must(conn.SetReadDeadline(time.Now().Add(8 * time.Second)))
 		} else if !expire {
 			// A connection already closed by the server cannot prove shutdown.
@@ -356,11 +372,21 @@ func TestCustomerCommand(t *testing.T) {
 		if e, ok := err.(net.Error); ok && e.Timeout() {
 			t.Fatal("connection not closed")
 		}
-		if expire || outage {
-			check(false)
+		if expire || outage || revoked {
+			// EOF can precede the serving goroutine clearing the active
+			// certificate gauge. Retry only that transition.
+			until := time.Now().Add(2 * time.Second)
+			for !check(false) {
+				if time.Now().After(until) {
+					t.Fatal("retired preview still reports a served certificate")
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
 			if fresh, err := net.DialTimeout("tcp", review.Preview.Listen, time.Second); err == nil {
 				fresh.Close()
-				t.Fatal("expired publication still listening")
+				t.Fatal("retired publication still listening")
+			} else if !errors.Is(err, syscall.ECONNREFUSED) {
+				t.Fatal(err)
 			}
 			must(cmd.Process.Signal(syscall.SIGTERM))
 		}
@@ -372,15 +398,31 @@ func TestCustomerCommand(t *testing.T) {
 		if outage {
 			must(os.Rename(inputs.Socket+".offline", inputs.Socket))
 		}
-		if strings.Contains(stderr.String(), "customer preview retired after repeated approval check failures") != outage {
+		if strings.Contains(stderr.String(), "customer preview retired after repeated approval check failures") != (outage || revoked) {
 			t.Fatal("wrong customer approval retirement diagnostic")
 		}
 		if strings.Contains(stderr.String(), "customer preview listener failed") {
 			t.Fatal("normal expiry treated as failure")
+		}
+		if revoked {
+			// Reuse every argument from the successful startup. An elapsed
+			// review would produce the same refusal and invalidate this check.
+			_, err := loadCustomerReview(cfg, path, previousDigest)
+			must(err)
+			restartCtx, stop := context.WithTimeout(ctx, 8*time.Second)
+			defer stop()
+			retry := exec.CommandContext(restartCtx, exe, cmd.Args[1:]...)
+			retry.Env = append(cmd.Env, "SHAPEBOX_EXPECT_CUSTOMER_REFUSAL=1")
+			output, err := retry.Output()
+			must(err)
+			if string(output) != "withdrawn review refused\nPASS\n" || restartCtx.Err() != nil || !time.Now().Before(review.End) {
+				t.Fatal("missing refusal of unexpired review on restart")
+			}
 		}
 
 	}
 	exercise("signal")
 	exercise("outage")
 	exercise("expiry")
+	exercise("withdrawal")
 }

@@ -40,7 +40,8 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	}
 	var start struct {
 		stopBindingIDs
-		Public string
+		Public   string
+		Scenario string
 	}
 	read(&start)
 	if start.Public == "" {
@@ -68,7 +69,8 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	ownershipMust(t, executiongrant.VerifyStopVerification(start.Public, approval, request, time.Now()))
 
 	// Identify the exact descriptors and require successful completion of
-	// each barrier in order, followed by the final fleet route read.
+	// each barrier in order. Only an uninterrupted check may reach the
+	// workspace barrier and final fleet route read.
 	barriers := []struct {
 		label, kind string
 		object      ObjectIdentity
@@ -78,15 +80,38 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		{"stop-verification-work", "dirfsync", s.ownership.Work},
 		{"stop-verification-workspace", "dirfsync", ObjectIdentity{}},
 	}
-	completed, finalScan, allowIO := 0, false, false
+	attempt, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	completed, routeReads, routeSyncs := 0, 0, 0
+	allowIO, injected := false, false
 	prev := durableHook
 	defer func() { durableHook = prev }()
 	durableHook = func(op durableOp) error {
 		if !allowIO || !a.spent || (op.Kind != "fsync" && op.Kind != "dirfsync") {
 			t.Fatal("unexpected verification I/O", op)
 		}
-		if op.Done && completed == len(barriers) && op.Label == "read:"+s.id+".json" {
-			finalScan = true
+		// The final route scan syncs the entry and directory once during
+		// enumeration and once again when confirming the exact route.
+		if completed == len(barriers) {
+			switch {
+			case op.Kind == "fsync" && op.Label == "read:"+s.id+".json" && op.Done:
+				ownershipMust(t, op.Err)
+				if routeReads != routeSyncs || routeReads >= 2 {
+					t.Fatal("unexpected final route read")
+				}
+				routeReads++
+			case op.Kind == "dirfsync" && op.FD == int(f.lock.Fd()):
+				if routeReads != routeSyncs+1 {
+					t.Fatal("unexpected final fleet sync")
+				}
+				if op.Done {
+					ownershipMust(t, op.Err)
+					routeSyncs++
+				} else if start.Scenario == "failed_route_sync" && routeReads == 2 {
+					allowIO, injected = false, true
+					return os.ErrPermission
+				}
+			}
 		}
 		if !strings.HasPrefix(op.Label, "stop-verification") {
 			return nil
@@ -97,6 +122,12 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		if op.Done {
 			ownershipMust(t, op.Err)
 			completed++
+			if start.Scenario == "interrupted_work" && op.Label == "stop-verification-work" {
+				// Both disk checks and the work directory sync completed.
+				// No further route or workspace barrier is permitted.
+				allowIO = false
+				cancel()
+			}
 		} else if op.Label == "stop-verification-workspace" {
 			if op.FD != int(a.lock.Fd()) {
 				t.Fatal("workspace descriptor changed")
@@ -111,8 +142,8 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		return nil
 	}
 	metrics := new(GenerationMetrics)
-	verify := func(reply executiongrant.StopVerificationApproval) error {
-		_, err := metrics.Measure(t.Context(), "stop", func(ctx context.Context) (GenerationObservation, error) {
+	verify := func(parent context.Context, reply executiongrant.StopVerificationApproval) error {
+		_, err := metrics.Measure(parent, "stop", func(ctx context.Context) (GenerationObservation, error) {
 			return GenerationObservation{}, f.verifyStopStorageLocked(ctx, m, start.Public, reply)
 		})
 		return err
@@ -122,19 +153,37 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	if changed.Request.ShutdownRequestSHA256 == request.ShutdownRequestSHA256 {
 		changed.Request.ShutdownRequestSHA256 = strings.Repeat("1", 64)
 	}
-	if verify(changed) != ErrRecoveryRequired || a.spent {
+	if verify(t.Context(), changed) != ErrRecoveryRequired || a.spent {
 		t.Fatal("altered approval accepted or consumed the challenge")
 	}
 	allowIO = true
-	if err := verify(approval); err != nil {
-		t.Fatalf("approval failed: %v, spent=%t barriers=%d issued after challenge by %v", err, a.spent, completed, approval.IssuedAt.Sub(a.created))
-	}
+	err = verify(attempt, approval)
 	allowIO = false
-	if !a.spent || completed != len(barriers) || !finalScan {
-		t.Fatal("missing verification barriers or unspent challenge")
+	marker := "VERIFIED"
+	switch start.Scenario {
+	case "interrupted_work":
+		if err != ErrRecoveryRequired || attempt.Err() != context.Canceled || completed != 3 || routeReads != 0 || routeSyncs != 0 {
+			t.Fatal("unexpected interrupted verification", err, completed, routeReads, routeSyncs)
+		}
+		marker = "INTERRUPTED_WORK"
+	case "failed_route_sync":
+		if err != ErrRecoveryRequired || attempt.Err() != nil || completed != len(barriers) || routeReads != 2 || routeSyncs != 1 || !injected {
+			t.Fatal("wrong final route sync failure", err, completed, routeReads, routeSyncs, injected)
+		}
+		marker = "FAILED_ROUTE_SYNC"
+	case "verified":
+		if err != nil || completed != len(barriers) || routeReads != 2 || routeSyncs != 2 {
+			t.Fatal("incomplete verification", err, completed, routeReads, routeSyncs)
+		}
+	default:
+		t.Fatal("unknown verification scenario")
 	}
-	if verify(approval) != ErrRecoveryRequired {
-		t.Fatal("replayed approval")
+	// Replay with a live parent and valid approval, so cancellation or
+	// expiration cannot explain refusal of the spent challenge.
+	ownershipMust(t, t.Context().Err())
+	ownershipMust(t, executiongrant.VerifyStopVerification(start.Public, approval, request, time.Now()))
+	if !a.spent || verify(t.Context(), approval) != ErrRecoveryRequired {
+		t.Fatal("unspent challenge or replayed approval")
 	}
 	checks := metrics.Snapshot().Artifacts[generationOperationIndex("stop")]
 	for _, role := range []int{rootDiskRole, dataDiskRole} {
@@ -143,9 +192,9 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		}
 	}
 	if guest.calls != 1 || !a.spent || a.request != request || s.verification != a ||
-		!s.verificationOwner(m) || !m.unfinishedShutdown || m.active.Shutdown != nil || s.stopped {
+		!s.verificationOwner(m) || !m.unfinishedShutdown || m.active.State != "running" || m.active.Shutdown != nil || s.stopped {
 		t.Fatal("verification changed the original shutdown fence")
 	}
-	_, err = fmt.Println("VERIFIED")
+	_, err = fmt.Println(marker)
 	ownershipMust(t, err)
 }

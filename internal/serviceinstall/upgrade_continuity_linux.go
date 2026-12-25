@@ -116,6 +116,7 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 	window := timer
 	var first stoppedUpgradeUnits
 	var identities [7]uint64
+	var forwardingID uint64
 	for pass := range 2 {
 		o, err := r.observe(ctx)
 		if err != nil || upgradeReviewExpired(ctx) || o.bootID != g.BootID || !o.process.pinned() || len(o.meminfo) > 65536 || len(o.nodeMemory) > 4096 {
@@ -147,7 +148,11 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 		if err != nil || (!started && current[2] != g.CgroupInode) || (pass == 1 && current != identities) {
 			return ErrRecoveryRequired
 		}
-		identities = current
+		forwarding, err := readForwardingGroup(root, g.CgroupDevice, current[1], tail.Proof.Installed.Forwarding != nil, o.forwarding.control)
+		if err != nil || upgradeReviewExpired(ctx) || pass == 1 && forwarding != forwardingID {
+			return ErrRecoveryRequired
+		}
+		identities, forwardingID = current, forwarding
 		if pass == 0 {
 			// Keep the original monotonic deadline across both observations.
 			// The separate wall samples bound the helper's timestamp.

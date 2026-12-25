@@ -364,4 +364,57 @@ func TestRestartDisconnectDuringHandoff(t *testing.T) {
 	if err := verifyRestartPair(t.Context(), m.p, r.Spec.OperationID, r, false); err != nil {
 		t.Fatal(err)
 	}
+
+	// Reopen with no live manager state. Only the exact retry may reach
+	// profile preflight. The fixture uses root-owned disks and UID zero,
+	// which cannot pass production admission or launch a guest.
+	before := transitionObservationTree(t, m.p.Workspace)
+	root, data, err := sealRetainedPair(t.Context(), m.p, r.Spec.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"retry", "changed_command", "other_successor"} {
+		t.Run(name, func(t *testing.T) {
+			fresh := &PersistentManager{ctx: t.Context(), p: m.p}
+			spec := r.Spec
+			switch name {
+			case "changed_command":
+				spec.CommandSHA256 = strings.Repeat("f", 64)
+			case "other_successor":
+				spec.OperationID = strings.Repeat("d", 32)
+			}
+			got, err := fresh.Restart(t.Context(), spec)
+			if name == "retry" {
+				if err == nil || err.Error() != "version1 and reserved nonzero UID/GID required" {
+					t.Fatal("exact retry did not reach fixture profile rejection", err)
+				}
+			} else if !errors.Is(err, ErrProfileConflict) {
+				t.Fatal("changed restart identity escaped lineage checks", err)
+			}
+			if got.OperationID != "" || got.State != "" || fresh.session != nil || fresh.lock != nil {
+				t.Fatal("restart retained live state or lock", got)
+			}
+			lock, err := persistentProfileLock(fresh.p)
+			if err != nil {
+				t.Fatal("could not reacquire workspace", err)
+			}
+			defer lock.Close()
+			lineage, err := readRestartLineage(fresh.p.Workspace)
+			if err != nil || len(lineage.Records) != 1 || lineage.Successors[testID] != r.Spec.OperationID {
+				t.Fatal("restart changed successor", err)
+			}
+			next := lineage.Records[r.Spec.OperationID]
+			if !next.Retired || next.Launch || !sameRestartRecord(next.Record, r) {
+				t.Fatal("restart changed retired handoff")
+			}
+			history, err := fresh.historyLocked(lock, "")
+			if err != nil || len(history) != 1 || history[testID].State != "stopped" {
+				t.Fatal("unexpected successor runtime history", err)
+			}
+			gotRoot, gotData, err := sealRetainedPair(t.Context(), fresh.p, r.Spec.OperationID)
+			if err != nil || gotRoot != root || gotData != data || transitionObservationTree(t, fresh.p.Workspace) != before {
+				t.Fatal("restart changed retained disks or workspace", err)
+			}
+		})
+	}
 }

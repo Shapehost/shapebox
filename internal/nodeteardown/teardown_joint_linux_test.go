@@ -790,21 +790,27 @@ func jointComparator(t *testing.T, history jointHistory) {
 			}
 			if name == "fresh comparison" && !warm {
 				locks, builds, drains = 0, 0, 0
+				unlocked := func() {
+					t.Helper()
+					must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+					must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
+				}
 				next := jointFreshReview{
 					env: env, in: in, before: before, request: q, authority: authority,
 					refresh: *review.pairedRefresh, signed: signed, original: originalInstall,
 					client: *supplied.Qualified, acceptance: acceptance,
 					dir: dir, oldPin: recordPin, oldPlan: retained.binding,
-					locked: locked, send: send, receive: receive,
+					locked: locked, unlocked: unlocked, lockCount: func() int { return locks },
+					send: send, receive: receive,
 				}
 				next.compare(t, ctx)
-				// The two retained journal mismatches each add one baseline
-				// build and drain under the same lock, without a history walk.
-				if locks != 1 || builds != 14 || drains != 22 {
+				// Creation, contention, six locked substitutions, success, authority outage
+				// and fixture restoration. Changed decision bytes fail before locking.
+				if locks != 11 || builds != 14 || drains != 22 {
 					t.Fatal("incomplete service identity review", locks, builds, drains)
 				}
-				must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
-				must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
+				unlocked()
+				t.Log("retained review reacquired DATA independently after record creation and released it after every attempt")
 			}
 			after, err := Build(ctx, f.env, in)
 			if err != nil || !reflect.DeepEqual(after, before) {

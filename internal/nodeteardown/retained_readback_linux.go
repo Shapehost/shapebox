@@ -1,0 +1,133 @@
+package nodeteardown
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+
+	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"golang.org/x/sys/unix"
+)
+
+// reviewOriginalLocked compares a single original installation after reuse.
+// The caller authenticates the saved installation plan, journal pins, archive
+// identities and witness key independently. No live installation path is read.
+// A match authorizes no apply or change to retained history.
+func (w retainedWitness) reviewOriginalLocked(ctx context.Context, env Environment, root *fsys, host Host, pin retainedPin, anchors []Anchor, targets map[string]Identity, expected installationObservation, rawPlan []byte) bool {
+	if ctx == nil || ctx.Err() != nil || w.fetch == nil || !inventoryKeyPresent(w.key) ||
+		!nodeID.MatchString(expected.NodeID) || expected.Journal.Shape != ShapeComplete ||
+		len(rawPlan) > maxConfigFile || FileSHA256(rawPlan) != expected.Journal.InstallPlanFileSHA256 {
+		return false
+	}
+	ip, err := serviceinstall.ParsePlan(rawPlan)
+	if err != nil || ip.Digest != expected.Journal.PlanDigest {
+		return false
+	}
+	canonical, err := json.MarshalIndent(ip, "", "  ")
+	if err != nil || !bytes.Equal(rawPlan, append(canonical, '\n')) {
+		return false
+	}
+	digest, ok := originalDataDigest(ip, host)
+	if !ok || digest != expected.DataIdentity {
+		return false
+	}
+	// Local inventory callbacks must not be able to change the trust key.
+	w.key = bytes.Clone(w.key)
+	return withRetainedOriginal(ctx, env, root, host, pin, anchors, targets, func(ctx context.Context, _ retainedObservation, r Receipt, unchanged func() bool) bool {
+		if r.Install != expected.Journal || r.CP.NodeID != expected.NodeID {
+			return false
+		}
+		// The signed head must cover exactly this installation. A longer
+		// history requires its own independent review of every installation.
+		pins := []retainedPin{pin}
+		return w.verify(ctx, host, pins, func(_ context.Context, _ Host, current []retainedPin) bool {
+			return slices.Equal(current, pins) && unchanged()
+		}) && unchanged()
+	})
+}
+
+// readRetainedOriginal returns local evidence only. A signed review always
+// reconstructs the observation again under its own uninterrupted DATA lock.
+func readRetainedOriginal(ctx context.Context, env Environment, root *fsys, host Host, pin retainedPin, anchors []Anchor, targets map[string]Identity) (retainedObservation, bool) {
+	var result retainedObservation
+	ok := withRetainedOriginal(ctx, env, root, host, pin, anchors, targets, func(_ context.Context, o retainedObservation, _ Receipt, _ func() bool) bool {
+		result = o
+		return true
+	})
+	if !ok {
+		return retainedObservation{}, false
+	}
+	return result, true
+}
+
+func withRetainedOriginal(ctx context.Context, env Environment, root *fsys, host Host, pin retainedPin, anchors []Anchor, targets map[string]Identity, review func(context.Context, retainedObservation, Receipt, func() bool) bool) bool {
+	pins := []retainedPin{pin}
+	if review == nil || !retainedWitnessPins(pins) || len(targets) == 0 {
+		return false
+	}
+	seed := retainedObservation{Journals: []retainedJournal{{Name: pin.PlanSHA256}}, Anchors: anchors, Targets: targets}
+	return withRetainedLock(ctx, env, root, host, seed, func(ctx context.Context, fs *fsys, data int, held func() bool, o retainedObservation) bool {
+		mount, err := mountIDAt(data, "")
+		if err != nil || !held() {
+			return false
+		}
+		w := retainedJournalWalk{ctx: ctx, mount: mount, device: host.DataDevice, seen: map[uint64]bool{host.DataInode: true}}
+		w.reserveArchives(o)
+		j := &o.Journals[0]
+		if !w.dir(data, JournalDirName, []string{j.Name}, func(parent int) bool {
+			return w.dir(parent, j.Name, []string{"plan.json", "receipt.json", "steps"}, func(dir int) bool {
+				return w.readPinned(dir, "plan.json", pin.PlanSHA256, MaxPlanBytes, &j.Plan) &&
+					w.readPinned(dir, "receipt.json", pin.ReceiptSHA256, MaxReceiptBytes, &j.Receipt)
+			})
+		}) {
+			return false
+		}
+		r, err := DecodeReceipt(j.Receipt)
+		if err != nil || !slices.Equal(r.Anchors, o.Anchors) || len(r.Archived) != len(o.Targets) {
+			return false
+		}
+		got := make(map[string]Identity, len(r.Archived))
+		for _, a := range r.Archived {
+			got[a.To] = a.Identity
+		}
+		if !maps.Equal(got, o.Targets) || !held() {
+			return false
+		}
+		o.Anchors, o.Targets = r.Anchors, got
+
+		// The complete walk starts with DATA, then visits the same
+		// directories and files before checking every intent and result.
+		stamps := inspectRetainedJournals(ctx, data, host, pins, o)
+		if len(stamps) <= len(w.stamps) || !slices.Equal(stamps[1:1+len(w.stamps)], w.stamps) || !held() {
+			return false
+		}
+		archives := inspectRetainedArchives(ctx, env, fs, host, pins, o)
+		if archives == nil || !held() || !slices.Equal(stamps, inspectRetainedJournals(ctx, data, host, pins, o)) || !held() {
+			return false
+		}
+		// Preserve the stamps from before the first signed challenge.
+		// Equal contents cannot establish that the same files survived.
+		unchanged := func() bool {
+			return held() && maps.Equal(archives, inspectRetainedArchives(ctx, env, fs, host, pins, o)) &&
+				held() && slices.Equal(stamps, inspectRetainedJournals(ctx, data, host, pins, o)) && held()
+		}
+		return review(ctx, o, r, unchanged)
+	})
+}
+
+func (w *retainedJournalWalk) readPinned(dir int, name, digest string, limit int, dst *[]byte) bool {
+	return w.check(dir, name, unix.S_IFREG|0600, func(fd int, st unix.Stat_t) bool {
+		if st.Nlink != 1 || st.Size <= 0 || st.Size > int64(limit) {
+			return false
+		}
+		buf := make([]byte, int(st.Size)+1)
+		n, err := unix.Pread(fd, buf, 0)
+		if err != nil || n != int(st.Size) || FileSHA256(buf[:n]) != digest {
+			return false
+		}
+		*dst = buf[:n:n]
+		return true
+	})
+}

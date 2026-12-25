@@ -2,24 +2,25 @@ package serviceinstall
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
 
-func rollbackGroupTree(t *testing.T, node, helper bool) (*os.File, uint64, [4]uint64) {
+func rollbackGroupTree(t *testing.T, node, helper, forwarding bool) (*os.File, uint64, [5]uint64) {
 	t.Helper()
 	dir := t.TempDir()
 	root, err := os.Open(dir)
 	journalOK(t, err)
 	t.Cleanup(func() { root.Close() })
-	var ids [4]uint64
+	var ids [5]uint64
 	var st unix.Stat_t
 	journalOK(t, unix.Fstat(int(root.Fd()), &st))
 	ids[0] = st.Ino
 	device := uint64(st.Dev)
-	for i, path := range []string{"/system.slice", nodeMemoryCgroup, helperMemoryCgroup} {
-		if i == 1 && !node || i == 2 && !helper {
+	for i, path := range []string{"/system.slice", nodeMemoryCgroup, helperMemoryCgroup, "/system.slice/" + networkUnitName} {
+		if i == 1 && !node || i == 2 && !helper || i == 3 && !forwarding {
 			continue
 		}
 		p := dir + path
@@ -65,7 +66,7 @@ func TestRollbackGroups(t *testing.T) {
 			}
 			root, device, want := rollbackGroupTree(t,
 				node != "" && name != "node missing" || name == "node unexpected",
-				helper != "" && name != "helper missing" || name == "helper unexpected")
+				helper != "" && name != "helper missing" || name == "helper unexpected", false)
 			dir := root.Name()
 			write := func(path, value string) {
 				t.Helper()
@@ -158,13 +159,91 @@ func TestRollbackGroups(t *testing.T) {
 			case "trailing bytes":
 				write(helper+"/cgroup.freeze", "0\n0\n")
 			}
-			got, err := rollbackGroups(root, device, node, helper)
+			units := rollbackUnits{nodeControl: node, helperControl: helper}
+			got, err := rollbackGroups(root, device, units, false)
 			if valid {
 				if err != nil || got != want {
 					t.Fatalf("got %v, %v, want %v", got, err, want)
 				}
-			} else if err != ErrRecoveryRequired || got != [4]uint64{} {
+			} else if err != ErrRecoveryRequired || got != [5]uint64{} {
 				t.Fatalf("unexpected rollback observation %v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestRollbackForwardingGroups(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root-owned fixture directories")
+	}
+	const group = "/system.slice/" + networkUnitName
+	for _, name := range []string{
+		"present empty", "absent", "unexpected", "missing", "frozen", "freezing",
+		"populated", "process", "thread", "child", "wrong path",
+		"unmanaged", "unmanaged control", "unmanaged transition",
+	} {
+		t.Run(name, func(t *testing.T) {
+			managed := !strings.HasPrefix(name, "unmanaged")
+			root, device, want := rollbackGroupTree(t, true, true, name != "absent" && name != "missing" && name != "unmanaged transition")
+			units := rollbackUnits{nodeControl: nodeMemoryCgroup, helperControl: helperMemoryCgroup}
+			if managed {
+				// A static oneshot can remain active after systemd removes
+				// its empty group. Exercise both systemctl observations.
+				control := group
+				if name == "absent" || name == "unexpected" {
+					control = ""
+				}
+				raw := "Id=" + networkUnitName + "\nLoadState=loaded\nActiveState=active\nSubState=exited\n" +
+					"FragmentPath=/etc/systemd/system/" + networkUnitName + "\nUnitFileState=static\n" +
+					"DropInPaths=\nMainPID=0\nJob=\nTriggeredBy=\nControlPID=0\nControlGroup=" + control +
+					"\nStateChangeTimestampMonotonic=31\n"
+				_, _, forwarding := expectedStoppedUnits(Plan{Forwarding: &ForwardingPlan{}})
+				var err error
+				units.forwardingControl, units.forwardingChanged, err = parseRollbackUnit([]byte(raw), networkUnitName, forwarding)
+				journalOK(t, err)
+				if units.forwardingControl != control || units.forwardingChanged != 31 {
+					t.Fatal("lost forwarding observation")
+				}
+			}
+
+			dir := root.Name() + group
+			write := func(file, value string) {
+				t.Helper()
+				journalOK(t, os.WriteFile(dir+"/"+file, []byte(value), 0644))
+			}
+			switch name {
+			case "frozen":
+				write("cgroup.events", "populated 0\nfrozen 1\n")
+			case "freezing":
+				write("cgroup.freeze", "1\n")
+			case "populated", "unmanaged":
+				write("cgroup.events", "populated 1\nfrozen 0\n")
+				if !managed {
+					want[4] = 0
+				}
+			case "process":
+				write("cgroup.procs", "1000\n")
+			case "thread":
+				write("cgroup.threads", "1001\n")
+			case "child":
+				journalOK(t, os.Mkdir(dir+"/child", 0755))
+			case "wrong path":
+				units.forwardingControl = helperMemoryCgroup
+			case "unmanaged control":
+				units.forwardingControl = group
+			case "unmanaged transition":
+				units.forwardingChanged = 31
+			}
+			got, err := rollbackGroups(root, device, units, managed)
+			switch name {
+			case "present empty", "absent", "unmanaged":
+				if err != nil || got != want {
+					t.Fatalf("got %v, %v, want %v", got, err, want)
+				}
+			default:
+				if err != ErrRecoveryRequired || got != [5]uint64{} {
+					t.Fatalf("unexpected rollback observation %v, %v", got, err)
+				}
 			}
 		})
 	}

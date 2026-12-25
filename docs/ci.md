@@ -41,8 +41,14 @@ fork, that run waits for a maintainer's approval
 
 The lint job runs a format-4 round trip in the pinned Go container.
 It builds the five binaries from the clean checkout with a disposable
-test key and cached dependencies. The bootstrap verifier checks the
-companion before execution. The companion must verify the archive,
+test key and cached dependencies. The job requires explicit passes from
+both [real-build bootstrap tests](../scripts/release/test_verify_bootstrap_v4.py).
+The format-4 verifier must report the companion digest without executing
+it and reject a wrong version. Both pre-rename verifiers must refuse the
+same signed build. The README installation example must authenticate a
+fresh copy of the companion before enabling it for extraction.
+
+The companion must verify the archive,
 refuse extraction with the wrong version without leaving a tree and
 extract the correct version. The test compares the extracted companion,
 licence and notice byte for byte. Using the manifest bytes from both
@@ -50,6 +56,16 @@ receipts, it streams the same archive and checks each program’s embedded
 Go dependencies against its SPDX document, the notices and the checkout’s
 `go.sum`. It also compares licence text with the pinned Go toolchain and
 the cached module ZIPs offline. Missing inputs fail the job.
+
+On a normal manual dispatch to a GitHub-hosted runner, the lint
+step verifies the module cache before disabling Go lookups. This can
+fetch transitive module metadata. Any change to go.mod or go.sum fails
+the step. It then builds twice with separate empty Go build caches.
+Both builds use the same source, toolchain, module cache and disposable key. Before executing the companion, the
+step compares the companion, archive, manifest and signature byte for
+byte. The build reports contain different output paths and are excluded.
+This checks repeatability on one runner. Pull requests and pushes keep
+the single build.
 
 The [test declaration](../scripts/ci/testdata/compat.json) applies only
 to `v0.0.0-ci`. The builder inserts the checkout commit into the signed
@@ -140,7 +156,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 4 min 45 s |
 | `postgres` (other) | `go test -tags integration` of packages found at run time by scanning `*_test.go` for the integration build tag or the literal `SHAPEBOX_TEST_DATABASE_URL`. Excludes the four named suites, `cmd/shapebox` and `internal/nodeclient`. The job prints the package list and fails on an empty selection. Even a test fixture mentioning the variable, such as `internal/docscheck`, can select a package. | 46 s | 5 min 4 s |
 | `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step requires explicit passes for the [loopback and retention checks](#why-cmdshapebox-has-its-own-job) | — | 2 min 15 s |
-| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime`, then the signed qualification reader, [four Go and Python interoperability tests](#the-hostruntime-guard-selection), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s before the interoperability step | 3 min 54 s before that step |
+| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime`, then the signed qualification reader and deleted capture comparisons, [four Go and Python interoperability tests](#the-hostruntime-guard-selection), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s before the interoperability step | 3 min 54 s before that step |
 | `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
 | `node-tests` | `bash scripts/ci/node-tests.sh`: every tracked `*_test.mjs`, `*.test.mjs` and `test_*.mjs` under `internal/httpapi` and `scripts/lab`, each run with `node:test` on Node 22.22.3 ([below](#node-tests)) | 3 s (Mac) | 22 s (run [48946513766](https://github.com/Shapehost/shapebox/actions/runs/48946513766)) |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
@@ -164,7 +180,11 @@ without a routing expression: `runs-on: ubuntu-24.04`, so it can never go to a
 self-hosted runner. It uses no container, no secret, no `pip install` and no
 network after checkout and `actions/setup-python` (pinned by commit SHA; Python
 3.12 comes from the runner image). The tests use the standard library, `git`
-with the full history (`fetch-depth: 0`), `bash` and `openssl`.
+with the full history (`fetch-depth: 0`), `bash` and `openssl`. The job checks
+that both browser packages reference a two-parent merge in the checkout
+history and compares the source blobs at that merge to the published
+hashes. The separate publication test stages the checkout without a live
+configuration and works even in a shallow clone.
 
 [`scripts/ci/python-tests.sh`](../scripts/ci/README.md#python-testssh) starts
 each file and prints one line per file. Known failures are listed per test, not
@@ -242,6 +262,12 @@ admission and replay must pass in Chromium. The dashboard and gateway
 use loopback TLS and simulated operator approval. This does not qualify
 public DNS, a customer certificate or a deployed gateway.
 
+The same [runner](../scripts/ci/customer-preview-browser.sh) runs both
+[operation replay tests](../internal/httpapi/operation_events_integration_test.go)
+in Chromium. Native EventSource and the dashboard must each reconnect
+after revision zero using the same session and resume on a new handler.
+Both tests must report a pass. Installed failover remains unverified.
+
 The Node file runner sets `umask 022` and unsets every `NODE*` variable except its own
 `NODE` (`NODE_OPTIONS` would load code into every node process the tests
 start). Each file gets a private `TMPDIR` under the runner's temporary
@@ -277,6 +303,20 @@ It checks contention before fresh writes and on resume, forwarding with
 the original lock and synchronization of the receipt after the directory
 moves. Seven installation cases check absence, empty
 and populated upgrade directories, files, links and lookup failure.
+The retained witness test and all 24 subtests must pass. After a
+fixture reinstall, the reader must recover the original journal under
+the DATA lock and refuse a protected inode without opening it. Seven
+substitutions of the original installation evidence must fail before
+witness contact. The review must detect a byte-identical receipt
+replacement during either signature and keep the second teardown blocked.
+
+The interrupted upgrade fixture holds the same DATA lock through all
+13 forward stages. CI requires a completed diagnostic for each torn and
+complete stage, the plan alone, the pending marker and both receipt
+checks. Each stage also needs explicit passes for exact issuance and
+rollback with and without a retained rollback intent. These tests read
+fixture journals. Installed interruption and rollback remain open.
+
 The runner also checks all 31 freezer pin cases, 31 control
 cases and 20 binding cases. Grant expiry during the freeze wait must
 prevent inventory. Expiry during either transition must allow cleanup
@@ -284,9 +324,35 @@ with verified ownership and block the subsequent workspace scan.
 Five additional cases require fresh authority before inventory, the helper
 probe, the host observation and repeated workspace scans. A parent test
 can pass with skipped subtests.
-The runner also requires four rollback suites and 91 individual passes.
-These include 11 service state cases, eight cgroup cases and all 72
-backup comparisons. A skipped case cannot satisfy a required pass.
+The runner checks six [deadline boundaries](../internal/serviceinstall/upgrade_review_clock_test.go),
+four delayed issuer replies and the historical certificate margin under
+the installation lock. A fixed proposal clock cannot extend a fresh
+grant or reduce the required certificate margin.
+The [journal tests](../internal/serviceinstall/upgrade_plan_journal_linux_test.go)
+delay either the second witness reply or the final clock sample at
+four deadline boundaries. They also check pin isolation, lock loss,
+clock rollback and a pending marker written during the last sample.
+
+For managed forwarding, the runner requires eleven [forward cases](../internal/serviceinstall/upgrade_forward_observe_linux_test.go)
+and five [stopped cases](../internal/serviceinstall/upgrade_continuity_linux_test.go)
+at each of stages 5 and 10. These check agreement with systemd and
+refusal of changed cgroup identity using simulated files.
+
+The runner requires both locked proposal suites and 14 selected subtests.
+The [issuer review](../internal/serviceinstall/upgrade_issuer_next_linux_test.go)
+checks the installed agent before any witness request and rejects an
+identical replacement during the second response. The
+[catalog review](../internal/serviceinstall/upgrade_catalog_review_linux_test.go)
+checks late changes to the agent after a rollback and leaves changed
+bytes untouched.
+
+The runner also requires five rollback suites and 106 individual passes.
+These include 11 service state cases, 22 cgroup cases and all 73
+backup comparisons. The forwarding oneshot can remain active after its
+empty group disappears. The reported path and directory must agree.
+A populated, frozen or subdivided forwarding group blocks rollback
+review when the installation manages forwarding. The fourth sample
+must also reject a change in the fifth cgroup identity slot. A skipped case cannot satisfy a required pass.
 Six cases check local and target rollback floors at swap intent and
 after swap, including equal versions with different build metadata.
 Replacing a backup with identical content or rewriting a live unit
@@ -321,12 +387,25 @@ with `SHAPEBOX_REGISTER_COUNTS_STRICT=1`, also fails on stale counters
 
 ### Customer preview operator
 
+The hosted Python job checks the [unit examples](operator/customer-preview-operator.md#example-systemd-units-for-one-assignment)
+with `systemd-analyze verify` on Ubuntu. It substitutes `/usr/bin/true`
+for the uninstalled executable in a temporary copy. The [contract tests](../scripts/ci/test_preview_operator_units.py)
+check the original command, accounts, socket mode and stream handling.
+Neither check activates units or validates the installed accounts.
+
 The Linux unit job runs [preview operator checks](../scripts/ci/preview-operator.sh)
 in its disposable container. It requires 35 configuration passes under
-an unprivileged UID and the service test with all eight cases. The
+an unprivileged UID and the service test with all ten cases. The
 fixture passes a connected Unix stream to the compiled CLI and checks
 the signature, stale floor, peer identity, changed assignment and key,
-and exclusive custody. It rejects a shared UID. The withdrawal case
+and exclusive custody. It rejects a shared UID. The socket group case
+uses the example's directory and socket modes with numeric test accounts.
+An unrelated account must receive a permission error. A second account
+in the allowed group can connect but must receive no reply. Only the
+pinned caller gets a signed approval. A complete challenge without
+a write half-close must receive no reply before the operator closes
+the stream. The fixture then acquires the exclusive review lock and
+checks a fresh signed reply under the same review. The withdrawal case
 advances the independent floor, replaces the binding and restores
 the original files and pin. The old review must stay silent. The
 fixture uses synthetic files and requires no live preview domain.
@@ -363,10 +442,14 @@ partial read failures. The installer lock fixture requires an existing
 exclusive lock for both teardown inventory paths. The unit job requires the descriptor lock
 parent and all eight cases to pass, including a lock on a different open
 file description and a released lock. The node client job
-requires 53 individual passes. One checks that a gap in collection pages
+requires 70 individual passes. One checks that a gap in collection pages
 stops further requests before deletion.
 Ten cover rotation and certificate recovery across file and directory
-sync failures, both on retry and after reopening. The other 42 cover
+sync failures, both on retry and after reopening. Seventeen cover
+publication recovery, including lost manifest replies with a missing
+or damaged data object in each format and a damaged compressed root.
+The worker must refuse completion until the original bytes are restored.
+The other 42 cover
 capture progress, deletion progress, restart with two failed captures
 and restart after a lost helper or completion reply. The full node
 client package still runs. These fixtures use synthetic inputs.
@@ -383,6 +466,19 @@ It uses a disposable root-owned workspace under the container's writable
 home. This checks historical records and leaves current eligibility and
 installed teardown authorization open.
 
+The [deleted capture comparison](../internal/hostruntime/deleted_snapshot_evidence_linux_test.go)
+checks each deleted pair alone before combining the histories. Two
+captures of the same stopped start must agree on root and data sizes
+and digests. The reader must return no history or owners on disagreement
+and leave the workspace unchanged. A later start can have new contents.
+CI requires the matching pair, both digest refusals and all four portable
+[owner comparisons](../internal/hostruntime/deleted_snapshot_owners_test.go).
+The [reboot inventory cases](../internal/hostruntime/reboot_inventory_repeated_linux_test.go)
+check two ready pairs and a ready pair alongside a deleted one. Each
+pair must pass separately. The combined inventory must reject root,
+data or assignment drift for the same start and allow changed disks
+for a later start. The runner requires the parent and all ten cases.
+
 The interoperability step sets
 `SHAPEBOX_TEST_PYTHON=/usr/bin/python3` in the pinned Go image. It builds
 `./scripts/lab/release-plan-review` at `$TMPDIR/release-plan-review`,
@@ -395,6 +491,19 @@ and `TestReleaseNServices`, `TestReleaseNPlanReview` and
 The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
 A skip or missing test fails the step even when `go test` exits successfully.
 The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
+
+The PostgreSQL `other` job also runs `TestPendingRegistrationIssuerHandoff`
+with the race detector and the pinned image's Python interpreter. It
+requires explicit passes for `inspect`, `inspect/persisted_history` and
+`withdraw_unused`. The history case reads fresh issuer receipts when it
+reopens the saved observations. A restart alone cannot prove removal,
+and revocation must prevent reuse of the completed history. The fixture
+keeps the independent history digest in memory. The
+issuer uses a disposable schema. The Python producer hands the ticket
+to the Go writer through private pipes. One case redeems the ticket and
+checks heartbeat continuity and revocation. In the other, withdrawal
+after staging prevents redemption and retirement. Restart and reboot
+state are simulated. No installed ticket is read or removed.
 
 Run the selector on Linux for release evidence. At `6f46ae269`, macOS selected
 24 of the 63 Linux tests. A read-only container also needs a private writable
@@ -417,18 +526,48 @@ the race detector. A skipped case, a missing required pass, a leftover
 temporary database, a leftover test role or a failed server shutdown fails
 the job. The source keeps its original empty test database until shutdown.
 
+Three Android qualification replays use separate synthetic records
+and real psql reads. Each must reject stale and future heartbeats.
+The retained publisher test checks recovery after a lost acknowledgement
+and refuses divergent history across independent clusters. The scheduled
+backup tests check interrupted retention, scratch database identity,
+custody key identity, table counts, sequence values and artifact reads.
+These tests use the non-root restore job because the standard integration
+container lacks the required server setup.
+
+The upgrade issuer tests start their own disposable clusters and require
+24 named passes. Thirteen comparisons use the same retained review to
+distinguish a pending reservation from a committed one across restarts
+and recovery. Outage, stale or divergent checkpoints and lock contention
+must leave the outcome unknown. The reader cannot sign or write.
+
 The split-role round trip uses the source cluster. It requires refusal
 for the runtime role and a successful restore check with a non-superuser
 that can create databases. It also checks operation replay and retained
 outbox rows after pruning one of two synthetic runtime observations.
-Scheduled takeover and fenced startup use
-the second cluster after removing the source database. The startup test
-builds the control plane and opens TLS and metrics listeners on loopback.
-It restores the newer point, the older point and the newer point again,
+
+Scheduled takeover and fenced startup use the second cluster after
+removing the source database. Both start the control plane with TLS and
+metrics listeners on loopback. After signer rotation, takeover must refuse
+a missing receipt, a changed receipt under its original pin, a contradictory
+receipt under a matching pin and a different valid signer. The matching
+configuration must reach TLS readiness with the restored project marker
+and release floor intact.
+
+Fenced startup restores the newer point, the older point and the newer point again,
 checking enrollment, heartbeat and the release floor at each startup.
-Before each startup the binary must refuse a missing receipt. On both
+Before each startup the binary must refuse a missing receipt. It must
+also refuse a valid list of four retired execution keys when the receipt
+requires a fifth key from the source. The test verifies that the database
+and active keys match the receipt and that three configured keys leave
+room for the source key. CI requires all three conflict cases. On both
 later attempts it must also refuse the previous valid receipt under
 the new digest. Each refusal requires the specific receipt error.
+On each of those two attempts the test separately substitutes the
+previous target's node CA pair and execution signing key. The current
+receipt and database must still match. The binary must report the
+owner-role warning, any expected release floor warning and the exact
+authority refusal, exit with status one and emit no serving message.
 Separate sealed restores compare 20,000 project memberships after
 source removal and exercise recovery after a partial key installation.
 The larger operation history fixture stays opt-in.
@@ -489,7 +628,7 @@ skipped test is not evidence.
 The [joint workflow](../.github/workflows/teardown-joint.yml) runs on
 same-repository pull requests to `main` that change the workflow, its
 runners or the listed teardown, service installation, enrollment,
-qualification and stop verification paths. It also supports manual
+qualification, launch cancellation and stop verification paths. It also supports manual
 dispatch. The Linux job requires the node client to retain its qualified
 identity across restart.
 It runs separately from the five required checks. A skipped job provides
@@ -543,7 +682,12 @@ non-root user for `initdb` and a local Docker socket. This job runs on
 GitHub-hosted Ubuntu 24.04 directly. It verifies the Go 1.27.3 archive,
 uses PostgreSQL 16 over a private Unix socket and pulls the pinned
 Alpine image before starting the tests. The Linux children have no
-network or host mounts. The parent runs with race detection and checks
+network or host mounts. Two additional containers exercise ordinary
+inventory review with a standalone configuration mount and with the
+installation planner's shared configuration filesystem. For both initial
+and restarted workspaces, the stable review must pass and the reviewer
+must refuse changes to a terminal receipt or paired history during the
+last checkpoint read. The parent runs with race detection and checks
 for explicit passes from all six joint tests, the ordinary `single`
 and `restart` subcases and the SQL qualification comparison. It requires
 evidence that the resumed client bound the original provenance and that
@@ -555,6 +699,12 @@ processes and successful service plan verification after the fixture
 restores the administrator role. The original planner must refuse a
 different DATA identity before the plan challenge. The reopened reviewer
 must repeat three history checks and refuse an authority outage.
+The fixture releases DATA after publishing the record. A separate
+descriptor must be able to lock DATA between attempts. While that
+descriptor holds DATA, the reviewer must refuse before contacting the
+authority and leave the competing lock intact. After release the
+reviewer must acquire its own lock and hold it through
+the authority callbacks. Changed decision bytes must fail before locking.
 Reusing DATA must still fail before authority lookup when either the
 installation intent or completion digest changes. The runner requires
 all fourteen issuer input cases, including refusal of a signed reply
@@ -588,30 +738,49 @@ The runner requires the anchor codec test and the file recovery marker.
 It checks exclusive publication and requires the restart fixture to
 refuse collisions and reuse. Cancellation after creating the plan must
 preserve the export and empty plan without publishing an anchor.
-The runner also requires both issuer record tests and seven fresh issuer
+The runner also requires both issuer record tests and nine fresh issuer
 processes. Each receives a different challenge against the same export.
-Two baseline replies and one reply after restoration must verify. Three
+Two baseline replies and one reply after restoration must verify. Five
 other issuers must withhold their responses after signing when either
-administrator loses access or a released reservation becomes active.
+administrator loses access, a released reservation becomes active or
+the original or restart command changes.
 The supervisor checks replay refusal and counts one committed export.
-A separate custodian must answer 35 distinct challenges across seven
-issuers. On the sixth issuer's final lookup the same custodian signs
+A separate custodian must answer 45 distinct challenges across nine
+issuers. On the eighth issuer's final lookup the same custodian signs
 a different anchor digest. The issuer must refuse before requesting
-scope again. The seventh issuer must accept the original record.
+scope again. The ninth issuer must accept the original record.
 The runner requires the single-record bootstrap check and all
 13 custody authority cases, including stale replies, mismatched selectors,
 key separation, unavailable custody and deadline expiry.
+The separate restart check requires twelve [reader cases](../internal/machines/teardown_inventory_assignment_reopen_test.go)
+and three [child processes](../internal/machines/teardown_inventory_assignment_reopen_process_test.go).
+Each child receives a fresh nonce. Only the middle run receives an
+obsolete digest after signing and must return no proof or signature.
+Ten [socket cases](../internal/machines/teardown_inventory_assignment_socket_test.go)
+cover path validation, reply framing, signature checks, cancellation,
+the parent deadline, the two-second transport limit and a successful
+fresh exchange after refusal.
 The final custody lookup tests demotion of either administrator and
 a restored reservation. The runner checks that approvals cannot transfer
 between installations and that the SQL comparison refuses overlapping
 anchors and an older selection after a newer acceptance.
 
 The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
-the race-enabled parent before the Linux child's 180-second timer starts.
-It uses a fresh database and requires explicit passes for
-`TestStopVerificationDiskSync/issued_before_challenge` and
-`TestStopVerificationJointApproval`. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
-ends with the stop pending and reservations held. LNX-24 still needs
+the race-enabled parent before the container's 300-second timer starts.
+Before database startup, a separate invocation of the same isolated
+binary checks launch cancellation, guest drain, handoff and torn
+snapshot routes. It requires ten top-level passes and 27 subtest passes
+and rejects skips. The [restart fixture](reports/launch-cancellation-2026-12-16.md#manager-retry-after-disconnect)
+stops at profile validation.
+
+The stop runner rejects skips and requires all 40 disk sync cases and
+five joint approval cases. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
+must leave all five stops pending with reservations held. In addition
+to `verified`, `interrupted_work` and `failed_route_sync`, it requires
+`rollback_before_ack` and `lost_commit_ack`. Both require an empty
+approval on error and a successful retry on the same live challenge.
+The fixture cancels one attempt after syncing the work directory and fails another at the
+final fleet directory sync. Each must refuse replay under a live context. LNX-24 still needs
 installed recovery and a durable terminal result after interruption.
 
 To reproduce all three runs, check out the tested revision on an approved

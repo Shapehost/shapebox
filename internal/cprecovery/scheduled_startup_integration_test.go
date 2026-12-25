@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -28,9 +29,12 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
-// Only the receipt path changes. Keep the current independent pin, database,
-// keys and TLS settings. Run waits for the child even if the deadline kills it.
-func refuseScheduledReceipt(t *testing.T, binary string, cfg config.Config) {
+const keyRefusal = "control plane failed: restored installation keys are missing, do not match the restored metadata, or are the source installation's keys\n"
+const scheduledReceiptRefusal = "control plane failed: restored installation receipt is missing, incomplete or does not match configuration\n"
+
+// Require the exact startup stage. A timeout or unrelated failure cannot
+// prove refusal. Run waits for the child even if the deadline kills it.
+func refuseScheduledStartup(t *testing.T, binary string, cfg config.Config, refusal string) {
 	t.Helper()
 	raw, err := json.Marshal(cfg)
 	if err != nil {
@@ -41,20 +45,30 @@ func refuseScheduledReceipt(t *testing.T, binary string, cfg config.Config) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "--config", path)
-	var stderr bytes.Buffer
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err = cmd.Run()
-	const refusal = "control plane failed: restored installation receipt is missing, incomplete or does not match configuration\n"
 	exit, ok := err.(*exec.ExitError)
-	if ctx.Err() != nil || !ok || exit.ExitCode() != 1 || stderr.String() != refusal {
-		t.Fatal("expected the restored control plane to refuse the receipt at startup")
+	log := stderr.String()
+	if refusal != scheduledReceiptRefusal {
+		// Receipt failures precede database preparation. A key mismatch
+		// is checked after this fixture's owner-role startup warning.
+		line, rest, found := strings.Cut(log, "\n")
+		if !found || cfg.RoleSplit() || !strings.HasPrefix(line, "audit_role_split: off: ") {
+			t.Fatal("missing database preparation warning before authority check")
+		}
+		log = rest
+	}
+	if ctx.Err() != nil || !ok || exit.ExitCode() != 1 || stdout.Len() != 0 || log != refusal {
+		t.Fatal("unexpected restored control plane refusal stage or exit status")
 	}
 }
 
 // Start the actual restored control plane. Keep the receipt-bound origin,
 // but route the probe only to this fixture's loopback listener. A fresh
 // certificate per launch prevents a different listener from proving readiness.
-func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config) {
+func prepareScheduledStartup(t *testing.T, fresh restoreTarget) (config.Config, *x509.CertPool, time.Time) {
 	t.Helper()
 	cfg := fresh.cfg
 	origin, err := url.Parse(cfg.ExternalOrigin)
@@ -111,12 +125,58 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 	}
 	writeSecret(t, fresh.configPath, raw)
 
+	return cfg, roots, now
+}
+
+func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config) {
+	t.Helper()
+	cfg, roots, now := prepareScheduledStartup(t, fresh)
 	// Each point has a positive startup below. A previous receipt is valid
 	// for this origin and schema but belongs to a different recovery point.
 	t.Run("missing_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
 		missing := cfg
 		missing.RecoveryReceiptFile = filepath.Join(privateDir(t), "absent.json")
-		refuseScheduledReceipt(t, binary, missing)
+		refuseScheduledStartup(t, binary, missing, scheduledReceiptRefusal)
+	})
+	warning := (migrations.SecurityFloorObservation{Epoch: securityepoch.Current, Floor: floor}).Message()
+	if warning != "" {
+		warning += "\n"
+	}
+	t.Run("retired_conflict_"+strconv.Itoa(attempt), func(t *testing.T) {
+		// Four configured keys are valid on their own. Retaining the source
+		// execution key would need a fifth slot on this fenced target.
+		full := cfg
+		full.ExecutionRetiredPublicKeys = make([]string, maxRetiredExecutionKeys)
+		for i := range full.ExecutionRetiredPublicKeys {
+			pub, priv, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clear(priv)
+			full.ExecutionRetiredPublicKeys[i] = base64.RawURLEncoding.EncodeToString(pub)
+		}
+		if err := full.Validate(); err != nil {
+			t.Fatal("expected a valid full retired key configuration", err)
+		}
+		r, err := LoadConfiguredReceipt(full)
+		if err != nil || r.SourceKeys == nil || r.SourceExecutionKey != SourceExecutionKeyRetained ||
+			r.SourceKeys.ExecutionSigningPublicKey == "" || r.CheckDatabase(t.Context(), db) != nil {
+			t.Fatal("expected a matching fenced receipt with retained source history")
+		}
+		material, got, err := loadInstallationKeys(full)
+		if err != nil || got != r.Keys || r.CheckKeys([]byte(material.NodeCACertPEM), got.ExecutionSigningPublicKey) != nil {
+			t.Fatal("retired key fixture changed the active authorities")
+		}
+		keys := full.ExecutionRetiredPublicKeys
+		if allowed, err := r.ExecutionRetiredKeys(keys[:len(keys)-1]); err != nil ||
+			len(allowed) != len(keys) || allowed[len(keys)-1] != r.SourceKeys.ExecutionSigningPublicKey {
+			t.Fatal("expected the last available slot to retain the source key")
+		}
+		if retired, err := r.ExecutionRetiredKeys(keys); err != errStartup || retired != nil {
+			t.Fatal("expected a retired execution key capacity conflict")
+		}
+		const conflict = "control plane failed: restored installation retired execution keys conflict with the restore receipt\n"
+		refuseScheduledStartup(t, binary, full, warning+conflict)
 	})
 	if attempt > 0 {
 		t.Run("stale_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
@@ -126,10 +186,51 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 			if err != nil || old.CheckConfig(stale) != nil || priorReceipt.RecoveryReceiptSHA256 == cfg.RecoveryReceiptSHA256 {
 				t.Fatal("expected a valid previous receipt with a distinct pin")
 			}
-			refuseScheduledReceipt(t, binary, stale)
+			refuseScheduledStartup(t, binary, stale, scheduledReceiptRefusal)
 		})
+		// The current receipt passes configuration and database checks.
+		// Substitute only one usable authority from the previous restore.
+		old, err := LoadConfiguredReceipt(priorReceipt)
+		if err != nil {
+			t.Fatal("missing previous recovery receipt")
+		}
+		current, err := LoadConfiguredReceipt(cfg)
+		if err != nil || current.Keys.sharesKey(old.Keys) {
+			t.Fatal("expected independent restore authorities")
+		}
+
+		for _, name := range []string{"stale_ca_", "stale_execution_"} {
+			t.Run(name+strconv.Itoa(attempt), func(t *testing.T) {
+				mixed := cfg
+				want := current.Keys
+				if name == "stale_ca_" {
+					mixed.NodeCACertFile, mixed.NodeCAKeyFile = priorReceipt.NodeCACertFile, priorReceipt.NodeCAKeyFile
+					want = old.Keys
+					want.ExecutionSigningPublicKey = current.Keys.ExecutionSigningPublicKey
+				} else {
+					mixed.ExecutionSigningKeyFile = priorReceipt.ExecutionSigningKeyFile
+					want.ExecutionSigningPublicKey = old.Keys.ExecutionSigningPublicKey
+				}
+				r, err := LoadConfiguredReceipt(mixed)
+				if err != nil || r.Keys != current.Keys || r.CheckDatabase(t.Context(), db) != nil {
+					t.Fatal("mixed authority fixture failed before the installed key check")
+				}
+				material, got, err := loadInstallationKeys(mixed)
+				if err != nil || got != want || r.CheckKeys([]byte(material.NodeCACertPEM), got.ExecutionSigningPublicKey) == nil {
+					t.Fatal("expected exactly one mismatched authority")
+				}
+				refuseScheduledStartup(t, binary, mixed, warning+keyRefusal)
+			})
+		}
 	}
 
+	probeScheduledStartup(t, binary, fresh.configPath, cfg, roots, now, floor, func(ctx context.Context, client *http.Client, transport *http.Transport) {
+		scheduledEnrollment(t, ctx, db, prior, cfg, client, transport)
+	})
+}
+
+func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config, roots *x509.CertPool, now time.Time, floor int, probe func(context.Context, *http.Client, *http.Transport)) {
+	t.Helper()
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp4", cfg.Listen)
@@ -142,10 +243,10 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 	// The outer deadline also bounds shutdown if the child ignores Interrupt.
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "--config", fresh.configPath)
+	cmd := exec.CommandContext(ctx, binary, "--config", path)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err = cmd.Start(); err != nil {
+	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -204,7 +305,7 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 			if !restoredFloorMetrics(t, ctx, cfg.Metrics.Listen, floor, now) {
 				continue
 			}
-			scheduledEnrollment(t, ctx, db, prior, cfg, client, transport)
+			probe(ctx, client, transport)
 			return
 		}
 	}

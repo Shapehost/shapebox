@@ -27,11 +27,16 @@ func TestScheduledFencedStartup(t *testing.T) {
 	if os.Getenv("SHAPEBOX_TEST_RECOVERY_STARTUP") != "1" {
 		t.Skip("requires opt-in control plane build and loopback TLS listeners")
 	}
+	testScheduledFencedRecoveryPoints(t, scheduledBinary(t))
+}
+
+func scheduledBinary(t *testing.T) string {
+	t.Helper()
 	binary := filepath.Join(t.TempDir(), "control-plane")
 	if err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../../cmd/control-plane").Run(); err != nil {
 		t.Fatal("build control plane", err)
 	}
-	testScheduledFencedRecoveryPoints(t, binary)
+	return binary
 }
 
 func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {

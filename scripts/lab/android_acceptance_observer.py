@@ -114,11 +114,17 @@ def host_listeners():
 
 
 def exposure(rt, proof):
+    try:
+        publish_all = inspect_json(rt, '{{json .HostConfig.PublishAllPorts}}')
+    except json.JSONDecodeError as exc:
+        raise RuntimeError('Invalid PublishAllPorts observation') from exc
+    if type(publish_all) is not bool:
+        raise RuntimeError('Missing or non-boolean PublishAllPorts observation')
     return {
         'guest_listeners': out(rt, '/usr/bin/ss', '-H', '-ltn'),
         'container_ports': inspect_json(rt, '{{json .NetworkSettings.Ports}}') or {},
         'port_bindings': inspect_json(rt, '{{json .HostConfig.PortBindings}}') or {},
-        'publish_all_ports': inspect_json(rt, '{{json .HostConfig.PublishAllPorts}}') is True,
+        'publish_all_ports': publish_all,
         'network_mode': inspect_json(rt, '{{json .HostConfig.NetworkMode}}') or '',
         'firewall_input_v4': out(rt, '/usr/sbin/iptables', '-S', 'INPUT'),
         'firewall_input_v6': out(rt, '/usr/sbin/ip6tables', '-S', 'INPUT'),
@@ -380,6 +386,31 @@ def unified_cgroup(entry):
     return ''
 
 
+def vmm_tasks(vmm):
+    # A prefix cannot establish the privilege state of every VMM thread.
+    tasks = []
+    with os.scandir(vmm / 'task') as entries:
+        for entry in entries:
+            if len(tasks) >= MAX_THREADS:
+                raise RuntimeError('VMM thread count exceeds observation bound')
+            tasks.append(entry.name)
+    if not tasks:
+        raise RuntimeError('Missing VMM thread evidence')
+    return sorted(tasks, key=int)
+
+
+def helper_members(path):
+    # cgroup.procs reports one decimal PID per line. Bound the read as
+    # well as the number of members before resolving any executables.
+    limit = MAX_LISTED * 11
+    with path.open('r', encoding='ascii') as stream:
+        raw = stream.read(limit + 1)
+    listed = raw.split()
+    if len(raw) > limit or len(listed) > MAX_LISTED:
+        raise RuntimeError('Too many helper cgroup members')
+    return listed
+
+
 def privilege(rt, proof, owner, operation, *, proc=Path('/proc'), cgroups=HELPER_CGROUP):
     """Raw evidence that the Android container's privilege stays inside the
     jailed microVM: the VMM's per-thread identity, seccomp and capabilities,
@@ -388,15 +419,19 @@ def privilege(rt, proof, owner, operation, *, proc=Path('/proc'), cgroups=HELPER
     privileged container. The verdict is computed by the driver."""
     pid = proof['launched']['process']['pid']
     vmm = proc / str(pid)
-    threads = []
-    for task in sorted((vmm / 'task').iterdir(), key=lambda p: int(p.name))[:MAX_THREADS]:
-        threads.append(status_fields((task / 'status').read_text()))
+    tasks = vmm_tasks(vmm)
+    try:
+        threads = [status_fields((vmm / 'task' / tid / 'status').read_text()) for tid in tasks]
+    except FileNotFoundError as exc:
+        raise RuntimeError('VMM thread disappeared during observation') from exc
+    if tasks != vmm_tasks(vmm):
+        raise RuntimeError('VMM thread set changed during observation')
     members = []
     try:
-        listed = (cgroups / operation / 'cgroup.procs').read_text().split()
+        listed = helper_members(cgroups / operation / 'cgroup.procs')
     except OSError:
         listed = []
-    for member in listed[:MAX_LISTED]:
+    for member in listed:
         members.append({'pid': int(member), 'exe': executable(proc / member)})
     container = container_id(rt)
     privileged = inspect_json(rt, '{{json .HostConfig.Privileged}}') if container else None

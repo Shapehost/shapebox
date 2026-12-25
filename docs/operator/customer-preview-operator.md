@@ -115,6 +115,43 @@ Process startup and the client's database checks also consume the
 client's two-second budget. Bound service concurrency and queueing
 accordingly. A slow or unavailable operator must leave previews closed.
 
+## Example systemd units for one assignment
+
+Review the [socket](examples/shapebox-preview-operator.socket) and
+[service template](examples/shapebox-preview-operator@.service) together.
+The example uses a dedicated group named `shapebox-cp`. Its only
+member must be the non-root control-plane account. Pin that account's
+numeric UID in `PeerUID`. Run the responder as the separate static
+`shapebox-operator` account with its own group and private files under
+`/var/lib/shapebox-operator`. Keep the caller's PID and UID visible
+to the responder.
+
+Have systemd-tmpfiles create the socket directory at each boot with
+this entry in `/etc/tmpfiles.d/shapebox-preview-operator.conf`.
+
+```text
+d /run/shapebox-preview-operator 0710 root shapebox-cp -
+```
+
+Check its owner, group and mode before enabling the socket. Without
+that setup the socket unit creates a root-only directory. The control
+plane connects to `/run/shapebox-preview-operator/answer.sock`. The
+responder receives the connected descriptor directly. The packaged
+control-plane service leaves customer previews disabled. To opt in,
+preserve its existing arguments and add both `--customer-preview-review`
+and `--customer-preview-sha256` with the control plane's own review path
+and approved digest.
+
+Keep the unit files and `/opt/shapebox/bin/shapebox` under root control.
+Replace both service placeholders with the independently approved values
+above. Verify the installed pair with `systemd-analyze verify` and check
+the effective units including overrides. Reload the manager after changes.
+Activate only the socket when ready for a private rehearsal. Check the
+peer UID, fresh approval, refusal after withdrawal and end-to-end latency
+under expected concurrency before considering public use. The example
+limits concurrent connections to 16 with a backlog of eight. Its three-second
+process limit does not extend the client's deadline.
+
 ## Withdraw or replace an assignment
 
 1. Fence customer traffic on every replica. Stop socket activation and

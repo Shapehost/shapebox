@@ -13,6 +13,26 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const testForwardingControl = "/system.slice/" + networkUnitName
+
+func makeForwardingGroup(t *testing.T, dir string) {
+	t.Helper()
+	path := dir + testForwardingControl
+	journalOK(t, os.Mkdir(path, 0755))
+	for file, value := range map[string]string{
+		"cgroup.type": "domain\n", "cgroup.freeze": "0\n",
+		"cgroup.events": "populated 0\nfrozen 0\n", "cgroup.procs": "", "cgroup.threads": "",
+	} {
+		journalOK(t, os.WriteFile(path+"/"+file, []byte(value), 0644))
+	}
+}
+
+func replaceForwardingGroup(t *testing.T, dir string) {
+	t.Helper()
+	journalOK(t, os.Rename(dir+testForwardingControl, dir+"/previous"))
+	makeForwardingGroup(t, dir)
+}
+
 // Drive the forward window with ordinary files. Only the simulated freezer
 // writes controller state. No systemd unit or running helper is involved.
 func TestUpgradeForwardObservations(t *testing.T) {
@@ -32,6 +52,17 @@ func TestUpgradeForwardObservations(t *testing.T) {
 		success     bool
 	}{
 		{"stable", complete, true},
+		{"unmanaged group", complete, true},
+		{"forwarding present", complete, true},
+		{"forwarding absent", complete, true},
+		{"forwarding missing", "", false},
+		{"forwarding unexpected", "", false},
+		{"forwarding wrong path", "", false},
+		{"forwarding busy", "", false},
+		{"forwarding frozen", "", false},
+		{"forwarding appeared", prepared, false},
+		{"forwarding replaced", cleaned, false},
+		{"forwarding thread", complete, false},
 		{"authority before inventory", attempted + " owner thaw", false},
 		{"authority before probe", drained, false},
 		{"authority before host", complete, false},
@@ -148,7 +179,32 @@ func TestUpgradeForwardObservations(t *testing.T) {
 				bootID: g.BootID, process: proc, meminfo: "MemTotal: 8388608 kB\n",
 				nodeMemory: "MainPID=0\nControlGroup=" + control + "\nMemoryMax=268435456\nMemorySwapMax=0\n",
 			}
+			if strings.HasPrefix(tc.name, "forwarding ") {
+				p := f.e.Installed
+				p.Config.ManagedIPv4Forwarding = true
+				p.Forwarding = &ForwardingPlan{Before: forwardingFixture()}
+				f.e.Installed = SealPlan(p)
+				_, _, state := expectedStoppedUnits(f.e.Installed)
+				units.forwarding = upgradeUnitObservation{ServiceState: state, changed: 103}
+				if tc.name != "forwarding absent" && tc.name != "forwarding appeared" {
+					units.forwarding.control = testForwardingControl
+					if tc.name != "forwarding missing" {
+						makeForwardingGroup(t, dir)
+					}
+				}
+			}
 			switch tc.name {
+			case "unmanaged group":
+				makeForwardingGroup(t, dir)
+				write(dir+testForwardingControl+"/cgroup.procs", "9999\n")
+			case "forwarding unexpected":
+				units.forwarding.control = ""
+			case "forwarding wrong path":
+				units.forwarding.control = nodeMemoryCgroup
+			case "forwarding busy":
+				write(dir+testForwardingControl+"/cgroup.procs", "9999\n")
+			case "forwarding frozen":
+				write(dir+testForwardingControl+"/cgroup.events", "populated 0\nfrozen 1\n")
 			case "active node":
 				units.node.ActiveState = "active"
 			case "node control mismatch":
@@ -237,6 +293,8 @@ func TestUpgradeForwardObservations(t *testing.T) {
 					cancel()
 				case "inventory failure":
 					return os.ErrPermission
+				case "forwarding replaced":
+					replaceForwardingGroup(t, dir)
 				case "replace during inventory":
 					replace()
 				case "helper transition during inventory":
@@ -287,6 +345,8 @@ func TestUpgradeForwardObservations(t *testing.T) {
 				}
 				h := f.e.Host
 				switch tc.name {
+				case "forwarding thread":
+					write(dir+testForwardingControl+"/cgroup.threads", "9999\n")
 				case "host machine":
 					h.MachineIDHash = hash(nil)
 				case "host device":
@@ -316,6 +376,8 @@ func TestUpgradeForwardObservations(t *testing.T) {
 			bound.intent = func(ctx context.Context) error {
 				record(ctx, "intent")
 				switch tc.name {
+				case "forwarding appeared":
+					makeForwardingGroup(t, dir)
 				case "replace at intent":
 					replace()
 				case "node transition at intent":
@@ -344,7 +406,7 @@ func TestUpgradeForwardObservations(t *testing.T) {
 			if strings.HasPrefix(tc.name, "authority before ") && (!refused || hostCalls != 0 || frozen) {
 				t.Fatalf("refused=%t hostCalls=%d frozen=%t", refused, hostCalls, frozen)
 			}
-			if (tc.success || strings.HasPrefix(tc.name, "host ")) && hostCalls != 1 {
+			if (tc.success || tc.name == "forwarding thread" || strings.HasPrefix(tc.name, "host ")) && hostCalls != 1 {
 				t.Fatal("missing fresh host observation")
 			}
 			var want error = ErrRecoveryRequired

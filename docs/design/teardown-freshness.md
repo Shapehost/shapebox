@@ -1063,24 +1063,46 @@ installed before the first open.
 The [custodian fixture](../../internal/machines/teardown_inventory_assignment_custodian_integration_test.go)
 receives the original anchor digest, installation, review challenge and
 plan record digest once at publication. It generates a separate signing
-key and retains that record in memory across seven serial issuer processes.
+key and retains that record in memory across nine serial issuer processes.
 The supervisor supplies its public key and the expected selectors to
-each issuer. The issuer sends fresh nonces over dedicated inherited
-pipes. It verifies a [signed response](../../internal/machines/teardown_inventory_assignment_custody.go)
+each issuer. Each lookup opens a [fresh Unix stream](../../internal/machines/teardown_inventory_assignment_socket.go)
+in a private directory. The issuer sends exactly 32 nonce bytes and
+half-closes its write side. It requires one canonical JSON reply of at
+most 8192 bytes followed by EOF. Cancellation closes the stream. The
+earlier of the review deadline and two seconds bounds the exchange.
+The issuer verifies a [signed response](../../internal/machines/teardown_inventory_assignment_custody.go)
 before opening the anchor and again at each of four live scope lookups.
 The first check also compares the canonical anchor and excludes reuse of
 the inventory, administrator, witness and response keys.
 
-A valid signature alone is insufficient. On the sixth issuer's fifth
+A valid signature alone is insufficient. On the eighth issuer's fifth
 challenge, the fixture signs a different anchor digest with the original
 key. The issuer must withhold its answer before the last scope request.
-The seventh issuer must verify the original record without republishing.
+The ninth issuer must verify the original record without republishing.
 
 This fixture exercises process separation under trusted provisioning.
 It loses its state when the custodian exits. Independent durable storage,
 trusted key distribution, live scope and witness services and installed
 DATA verification remain necessary. A failed lookup grants no authority
 to reconstruct the digest from the local files.
+
+### Reopening assignment custody on 25 December
+
+The [restart reader](../../internal/machines/teardown_inventory_assignment_reopen.go)
+uses the independently retained digest from successful publication.
+Each challenge reopens the private anchor and compares the installation,
+challenge and exact plan digest to the operator's configuration. The
+reader checks the current digest before and after each scope read,
+on both sides of signing. It verifies the returned signature and
+withholds the proof on expiry, file replacement or changed custody.
+
+The [process test](../../internal/machines/teardown_inventory_assignment_reopen_process_test.go)
+starts a fresh child for each challenge. The supervisor retains the
+key, digest and scope. A change to the fifth digest lookup withholds
+the reply even after signing. The next child can verify the original
+anchor. This test assumes the supervisor survives. It does not prove
+durable operator storage or replace fresh administrator and history
+checks under the installation lock.
 
 ### Publishing the assignment evidence
 
@@ -1105,7 +1127,11 @@ The [restart fixture](../../internal/machines/teardown_inventory_assignment_proc
 opens new database connections and the three private files in each
 child. The supervisor signs once per challenge. On the fourth scope
 lookup, after signing, it can revoke either administrator or restore a
-reservation before the final assignment read. In each case the child
+reservation before the final assignment read. Two more issuers face
+a change to the assignment ID of the original or restart command.
+Each replacement is a valid command with a different digest. The
+fixture restores the exact database payload before moving to the
+next challenge. In each case the child
 must return a conflict with no observation or signature while the
 export is still live. The supervisor checks a new response after
 restoring the disposable database. This exercises the response boundary

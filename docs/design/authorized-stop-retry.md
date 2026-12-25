@@ -582,12 +582,40 @@ retains one helper session through a simulated shutdown and source timeout.
 The [parent](../../internal/machines/stop_verification_joint_integration_test.go)
 reconstructs the shutdown digest and checks the full challenge before
 requesting a signature against the pending stop. Only the public key,
-fixture identifiers, challenge, timing and approval cross the test pipes.
+fixture identifiers, scenario selection, challenge, timing and approval
+cross the test pipes.
 The helper refuses a modified approval without spending the attempt.
 It spends the exact approval once, syncs both files, checks both sources,
 syncs the work directory and workspace, checks the fleet route again
 and refuses replay. The guest received one shutdown request. PostgreSQL
 still reported a pending stop and all reservations held.
+
+Two cases interrupt the approval transaction before the helper receives
+a reply. One rolls back and the other commits but loses the acknowledgement.
+Both must return a commit error and an empty approval. The parent checks
+the pending stop and all reservations before requesting approval again
+for the same challenge. Only the confirmed reply crosses the pipe.
+The helper must finish verification once and refuse replay. This retry
+is possible only while the original challenge remains live and unspent.
+
+The additional interruption case uses its own pending stop and child.
+It cancels the verification context after the work directory sync,
+before the workspace sync. Both source reads must have succeeded.
+The attempt stays spent, even when the child presents the same valid
+approval with a live context. The parent requires the interruption
+marker and a successful child exit before checking that the operation
+remains pending at revision zero with compute and disk reserved.
+This exercises cancellation within a running process. Recovery after
+process loss still needs installed evidence.
+
+A third child exercises the last fleet directory sync with the context
+still live. After both disk syncs and both directory barriers, the
+helper reads the route during enumeration and again during confirmation.
+The fixture permits the first fleet directory sync and injects a failure
+at the second. Both route file syncs must have succeeded. The approval
+stays spent, the guest sees one shutdown and PostgreSQL must retain the
+pending stop and reservations. The successful case requires both fleet
+directory syncs to complete.
 
 The first run refused an approval dated 1.69 ms before the challenge.
 The fixture now waits up to one second for the slower clock before

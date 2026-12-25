@@ -28,15 +28,28 @@ type operatorGatewayCase struct {
 	Want     customerApproval
 	Previous *customerApproval
 	UID      uint32
+	GID      uint32
+	DenyDial bool
 	Approve  bool
 	Silent   bool
+	KeepOpen bool
 }
 
 func checkOperatorGateway(t *testing.T) {
 	t.Helper()
 	var c operatorGatewayCase
-	if err := json.NewDecoder(os.Stdin).Decode(&c); err != nil || c.UID == 0 || uint32(os.Geteuid()) != c.UID {
+	if err := json.NewDecoder(os.Stdin).Decode(&c); err != nil || c.UID == 0 || uint32(os.Geteuid()) != c.UID || c.GID == 0 || uint32(os.Getegid()) != c.GID {
 		t.Fatal("invalid gateway fixture", err)
+	}
+	if c.DenyDial {
+		conn, err := net.DialTimeout("unix", c.Client.Socket, 2*time.Second)
+		if conn != nil {
+			conn.Close()
+		}
+		if !errors.Is(err, unix.EACCES) {
+			t.Fatal("expected socket permission denial", err)
+		}
+		return
 	}
 	var nonce [32]byte
 	rand.Read(nonce[:])
@@ -47,13 +60,20 @@ func checkOperatorGateway(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer conn.Close()
-		if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := conn.Write(append([]byte(customerQueryDomain), nonce[:]...)); err != nil {
 			t.Fatal(err)
 		}
-		if err := conn.CloseWrite(); err != nil {
+		if !c.KeepOpen {
+			if err := conn.CloseWrite(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Let the supervisor start even an immediately refusing CLI
+		// only once the entire challenge is queued.
+		if _, err := unix.Write(3, []byte{1}); err != nil {
 			t.Fatal(err)
 		}
 		var one [1]byte
@@ -81,6 +101,9 @@ func checkOperatorGateway(t *testing.T) {
 func TestCustomerPreviewOperatorService(t *testing.T) {
 	if os.Getenv("SHAPEBOX_TEST_OPERATOR_GATEWAY") == "1" {
 		checkOperatorGateway(t)
+		if _, err := os.Stdout.WriteString("GATEWAY CHECKED\n"); err != nil {
+			t.Fatal(err)
+		}
 		return
 	}
 	cli := os.Getenv("SHAPEBOX_TEST_OPERATOR_CLI")
@@ -98,7 +121,7 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 	// stream as stdin, just like a service manager with per-connection activation.
 	const operator, gateway = 61021, 61022
 	t.Setenv("TMPDIR", "/tmp")
-	for _, name := range []string{"valid", "floor", "peer", "same_uid", "assignment", "key", "custody", "withdrawal"} {
+	for _, name := range []string{"valid", "socket_group", "floor", "peer", "same_uid", "assignment", "key", "custody", "missing_eof", "withdrawal"} {
 		t.Run(name, func(t *testing.T) {
 			must := func(err error) {
 				t.Helper()
@@ -143,15 +166,27 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 				must(os.Chown(file, operator, operator))
 			}
 			must(os.Chmod(parent, 0711))
-			client.Socket = filepath.Join(parent, "op")
+			socketDir := parent
+			if name == "socket_group" {
+				socketDir = filepath.Join(parent, "run")
+				must(os.Mkdir(socketDir, 0700))
+				must(os.Chown(socketDir, 0, gateway))
+				must(os.Chmod(socketDir, 0710))
+			}
+			client.Socket = filepath.Join(socketDir, "op")
 			l, err := net.ListenUnix("unix", &net.UnixAddr{Name: client.Socket, Net: "unix"})
 			must(err)
 			defer l.Close()
-			must(os.Chmod(client.Socket, 0600))
-			must(os.Chown(client.Socket, int(uid), int(uid)))
+			if name == "socket_group" {
+				must(os.Chown(client.Socket, 0, gateway))
+				must(os.Chmod(client.Socket, 0660))
+			} else {
+				must(os.Chmod(client.Socket, 0600))
+				must(os.Chown(client.Socket, int(uid), int(uid)))
+			}
 
 			var previous *customerApproval
-			request := func(approve, silent bool) {
+			exchange := func(user, group uint32, denyDial, approve, silent bool) {
 				t.Helper()
 				ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 				defer cancel()
@@ -164,21 +199,57 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 					cmd.Env = []string{"GORACE=atexit_sleep_ms=0"}
 					return cmd
 				}
-				raw, err := json.Marshal(operatorGatewayCase{Client: client, Want: want, Previous: previous, UID: uid, Approve: approve, Silent: silent})
+				raw, err := json.Marshal(operatorGatewayCase{Client: client, Want: want, Previous: previous, UID: user, GID: group, DenyDial: denyDial, Approve: approve, Silent: silent, KeepOpen: silent && name == "missing_eof"})
 				must(err)
-				gw := command(uid, exe, "-test.run=^TestCustomerPreviewOperatorService$")
+				gw := command(user, exe, "-test.run=^TestCustomerPreviewOperatorService$")
+				gw.SysProcAttr.Credential.Gid = group
 				gw.Env = append(gw.Env, "SHAPEBOX_TEST_OPERATOR_GATEWAY=1")
 				gw.Stdin = bytes.NewReader(raw)
 				var log bytes.Buffer
 				gw.Stdout, gw.Stderr = &log, &log
-				must(gw.Start())
+				var ready, signal *os.File
+				if silent {
+					ready, signal, err = os.Pipe()
+					must(err)
+					defer ready.Close()
+					if err := ready.SetReadDeadline(deadline); err != nil {
+						signal.Close()
+						t.Fatal(err)
+					}
+					gw.ExtraFiles = []*os.File{signal}
+				}
+				if err := gw.Start(); err != nil {
+					if silent {
+						signal.Close()
+					}
+					t.Fatal(err)
+				}
 				defer func() {
-					if err := gw.Wait(); err != nil {
+					if err := gw.Wait(); err != nil || !strings.Contains(log.String(), "GATEWAY CHECKED\n") {
 						t.Errorf("gateway: %v, %s", err, log.String())
 					}
 				}()
+				if silent {
+					must(signal.Close())
+				}
+				if denyDial {
+					return
+				}
 				conn, err := l.AcceptUnix()
 				must(err)
+				if silent {
+					var b [1]byte
+					if _, err := io.ReadFull(ready, b[:]); err != nil || b[0] != 1 {
+						conn.Close()
+						t.Fatal("gateway did not queue challenge", err)
+					}
+				}
+				if name == "socket_group" {
+					if actual, ok := customerOperatorPeer(conn); !ok || actual != user {
+						conn.Close()
+						t.Fatalf("unexpected peer UID %d, want %d", actual, user)
+					}
+				}
 				stream, err := conn.File()
 				must(conn.Close())
 				must(err)
@@ -186,16 +257,27 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 					"--review-sha256", hex.EncodeToString(pin[:]), "--minimum-invalid-through", strconv.FormatInt(floor, 10))
 				var output bytes.Buffer
 				server.Stdin, server.Stdout, server.Stderr = stream, &output, &output
-				err = server.Start()
-				must(stream.Close())
-				must(err)
+				started := time.Now()
+				if err := server.Start(); err != nil {
+					stream.Close()
+					t.Fatal(err)
+				}
+				closeErr := stream.Close()
 				err = server.Wait()
+				must(closeErr)
 				must(ctx.Err())
+				if name == "missing_eof" && silent && time.Since(started) < 2*time.Second {
+					t.Fatal("operator refused a complete challenge before the read deadline")
+				}
 				if approve {
 					must(err)
 				} else if server.ProcessState.ExitCode() != 1 || output.String() != "customer preview operator request refused\n" {
 					t.Fatal("unexpected operator failure", err, output.String())
 				}
+			}
+			request := func(approve, silent bool) {
+				t.Helper()
+				exchange(uid, uid, false, approve, silent)
 			}
 			lock, err := os.Open(path)
 			must(err)
@@ -203,6 +285,23 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 			acquire := func() { must(unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)) }
 			release := func() { must(unix.Flock(int(lock.Fd()), unix.LOCK_UN)) }
 			switch name {
+			case "peer", "same_uid":
+				request(false, true)
+			case "socket_group":
+				// Changing just the group permits a connection, but only
+				// the pinned UID can obtain a signed reply.
+				const outsider = gateway + 1
+				exchange(outsider, outsider, true, false, false)
+				request(true, false)
+				exchange(outsider, gateway, false, false, true)
+				request(true, false)
+			case "missing_eof":
+				// Leave a complete challenge open through the operator deadline.
+				// The same review must still work on a fresh stream.
+				request(false, true)
+				acquire()
+				release()
+				request(true, false)
 			case "custody":
 				acquire()
 				request(false, true)

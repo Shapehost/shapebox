@@ -145,13 +145,7 @@ func (p *planner) reviewOrdinaryInventoryLocked(signed inventoryExport, review i
 		}
 		defer after.close()
 		if after.mount != pin.mount || after.descriptor.SHA256() != pin.descriptor.SHA256() ||
-			hostruntime.VerifyNoPairedHistoryAt(ctx, workspace) != nil {
-			return empty, errInventoryPreview
-		}
-		// Re-enumerate to catch a newly added owner as well as a changed
-		// record in the original set.
-		final, err := inventoryTerminals(ctx, workspace)
-		if err != nil || !slices.Equal(final, original) {
+			!ordinaryHistoryMatches(ctx, workspace, original) {
 			return empty, errInventoryPreview
 		}
 		return ordinaryObservation{NoPairedHistory: true, QualificationReceiptSHA256: receipt, GenerationSHA256: digest, Terminals: terminals}, nil
@@ -159,17 +153,38 @@ func (p *planner) reviewOrdinaryInventoryLocked(signed inventoryExport, review i
 	if err != nil || !checkpointLive(p.ctx) || request.walks != 3 || !hexDigest.MatchString(request.digest) || !hexDigest.MatchString(graphDigest) {
 		return zero, errInventoryPreview
 	}
-	// A final checkpoint read can block. Hold the original workspace
-	// chain through the last comparison with the named DATA directory.
-	if verified.assignmentAuthority.NodeID != "" {
-		final, err := p.pinInventoryRoot(host, workspacePath, ordinaryWorkspacePath)
-		if err != nil {
-			return zero, errInventoryPreview
-		}
-		defer final.close()
-		if pin == nil || final.mount != pin.mount || final.descriptor.SHA256() != pin.descriptor.SHA256() || !checkpointLive(p.ctx) {
-			return zero, errInventoryPreview
-		}
+	// The last checkpoint read can block after the third walk. The
+	// workspace directory can stay pinned while a nested receipt changes
+	// or a paired journal appears. Recheck both through the original pin.
+	if pin == nil || len(pin.children) == 0 {
+		return zero, errInventoryPreview
+	}
+	final, err := p.pinInventoryRoot(host, workspacePath, ordinaryWorkspacePath)
+	if err != nil {
+		return zero, errInventoryPreview
+	}
+	defer final.close()
+	if final.mount != pin.mount || final.descriptor.SHA256() != pin.descriptor.SHA256() || !checkpointLive(p.ctx) {
+		return zero, errInventoryPreview
+	}
+	fd, err := unix.FcntlInt(uintptr(pin.children[len(pin.children)-1]), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return zero, errInventoryPreview
+	}
+	workspace := os.NewFile(uintptr(fd), workspacePath)
+	defer workspace.Close()
+	if !ordinaryHistoryMatches(p.ctx, workspace, original) {
+		return zero, errInventoryPreview
 	}
 	return pairedInventoryReview{verifiedInventory: verified, inventoryPlanBinding: inventoryPlanBinding{requestSHA256: request.digest, graphSHA256: graphDigest}}, nil
+}
+
+// Re-enumerate to catch a newly added owner as well as a changed
+// record in the original set.
+func ordinaryHistoryMatches(ctx context.Context, workspace *os.File, original []hostruntime.TeardownTerminal) bool {
+	if len(original) == 0 || !checkpointLive(ctx) || hostruntime.VerifyNoPairedHistoryAt(ctx, workspace) != nil {
+		return false
+	}
+	current, err := inventoryTerminals(ctx, workspace)
+	return err == nil && slices.Equal(current, original) && checkpointLive(ctx)
 }

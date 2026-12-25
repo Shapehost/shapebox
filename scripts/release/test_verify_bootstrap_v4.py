@@ -524,9 +524,12 @@ class RealBuild(unittest.TestCase):
         manifest_value = json.loads(mp.read_bytes())
         self.assertEqual((manifest_value['format'], manifest_value['product']), (4, 'shapebox'))
         self.assertIn('bin/shapebox', [f['path'] for f in manifest_value['files']])
-        self.assertEqual(run_helper(V4, OPENSSL, key, mp, sp, companion, version + '.wrong').returncode, 1)
-        for helper in (V3, V1):
-            self.assertEqual(run_helper(helper, OPENSSL, key, mp, sp, companion, version).returncode, 1, helper.name)
+        for helper, requested in ((V4, version + '.wrong'), (V3, version), (V1, version)):
+            with self.subTest(helper=helper.name, version=requested):
+                refused = run_helper(helper, OPENSSL, key, mp, sp, companion, requested)
+                self.assertEqual(refused.returncode, 1)
+                self.assertEqual(refused.stdout, b'')
+                self.assertEqual(refused.stderr, b'Release bootstrap verification failed; no artifact executed.\n')
 
 
 if __name__ == '__main__':

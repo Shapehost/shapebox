@@ -205,6 +205,13 @@ Known limits of the M6-04 evidence:
    `current_operation` for the requested runtime. A machine ID and boot ID
    can remain unchanged across resumes.
    Refresh both observer and driver pins when staging this correction.
+   For M6-05, Docker must return an explicit boolean for
+   `PublishAllPorts`. An enabled flag fails the exposure check. A missing
+   or malformed value cannot establish that publication is disabled.
+   The observer compares the VMM thread IDs before and after reading
+   their status. A changed set, more than 512 threads or more than 64
+   helper cgroup members invalidates the sample. Matching snapshots
+   cannot exclude short-lived threads between the two observations.
    For M6-03, require a hexadecimal Android ID on both observations.
    A missing settings value cannot establish a copy. Optional SSH host
    public keys and ADB authorization files count as absent only when a
@@ -574,6 +581,19 @@ The reviewer recomputes that summary and checks each frame against the
 resume duration and the time available in its cycle. The final input and
 collection assertions must fall within one cycle duration of the suspend
 assertion. Reports missing individual frame times cannot pass this review.
+
+Both the driver and offline reviewer compare the recorded observations
+with the pass verdict. Each cycle must report suspension, warm resume,
+Binder and display readiness on the cold boot, a 720x1280 frame and
+no ADB exposure findings. The boot ID and container epoch must remain
+constant and the agent and profile comparisons must pass. From cycle
+two onward the previous checkpoint must be retired.
+
+A recorded source stop must precede checkpoint retirement and report
+`stopped`. A source already deleted must have the matching cleanup
+receipt assertion and no stop attempt. Both paths require a retired
+checkpoint and an empty leak scan that echoes the full operation list,
+including transient runtimes.
 
 The reviewer cannot replay the observer scan. A two-cycle pilot
 reports `m0_10_count_met=false`. Even a consistent 100-cycle report yields

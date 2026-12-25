@@ -103,8 +103,8 @@ func verifyDeletedSnapshotHistoryAt(ctx context.Context, workspace *os.File, for
 		}
 		out = append(out, e)
 	}
-	for _, item := range out {
-		c := item.Capture
+	for i := range out {
+		c := out[i].Capture
 		if operations[c.SourceStartOperationID] || operations[c.DiskOwnerOperationID] || operations[c.StopOperationID] {
 			return nil, ErrRecoveryRequired
 		}

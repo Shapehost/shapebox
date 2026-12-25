@@ -28,6 +28,7 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 			"ancestor freezing", "frozen helper", "supervisor freezing", "node freezing", "late branch", "excess entries",
 			"other stage", "expired", "cancelled", "late expiry", "journal drift", "late process", "false hierarchy",
 			"late supervisor replacement", "late certificate margin", "clock reversal", "ambiguous start",
+			"forwarding present", "forwarding unexpected", "forwarding missing group", "forwarding late replacement",
 			"forwarding static", "forwarding missing", "forwarding unloaded", "forwarding inactive",
 			"forwarding running", "forwarding pid", "forwarding enabled", "forwarding override",
 			"forwarding dropin", "forwarding late change", "unexpected forwarding",
@@ -112,6 +113,13 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					o.forwarding = upgradeUnitObservation{ServiceState: ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "exited", FragmentPath: unitPath(networkUnitName), UnitFileState: "static"}, changed: 103}
 				}
 				switch name {
+				case "forwarding present", "forwarding late replacement":
+					makeForwardingGroup(t, dir)
+					o.forwarding.control = testForwardingControl
+				case "forwarding unexpected":
+					makeForwardingGroup(t, dir)
+				case "forwarding missing group":
+					o.forwarding.control = testForwardingControl
 				case "forwarding missing":
 					o.forwarding = upgradeUnitObservation{}
 				case "forwarding unloaded":
@@ -228,6 +236,8 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 							o.node.changed++
 						case "late helper transition":
 							o.helper.changed++
+						case "forwarding late replacement":
+							replaceForwardingGroup(t, dir)
 						case "forwarding late transition":
 							o.forwarding.changed++
 						case "forwarding late change":
@@ -330,16 +340,16 @@ func TestUpgradeStoppedResourceContinuity(t *testing.T) {
 					return
 				}
 				switch name {
-				case "node control mismatch", "wrong helper", "wrong start", "wrong supervisor", "intent mismatch", "missing helper stamp", "active", "boot drift":
+				case "forwarding unexpected", "forwarding missing group", "node control mismatch", "wrong helper", "wrong start", "wrong supervisor", "intent mismatch", "missing helper stamp", "active", "boot drift":
 					if probes != 0 {
 						t.Fatal("unverified helper reached probe")
 					}
-				case "late node transition", "late helper transition", "forwarding late transition", "late supervisor replacement", "late certificate margin", "clock reversal", "forwarding late change", "late inode", "late change time":
+				case "forwarding late replacement", "late node transition", "late helper transition", "forwarding late transition", "late supervisor replacement", "late certificate margin", "clock reversal", "forwarding late change", "late inode", "late change time":
 					if calls != 2 {
 						t.Fatalf("refused before the second observation: %d calls", calls)
 					}
 				}
-				if name == "empty" || name == "absent" || name == "forwarding static" || (prefix == 8 && name == "recreated helper") {
+				if name == "empty" || name == "absent" || name == "forwarding static" || name == "forwarding present" || (prefix == 8 && name == "recreated helper") {
 					if err != nil || calls != 2 || probes != 1 {
 						t.Fatalf("expected two checks and one probe, got %d and %d: %v", calls, probes, err)
 					}

@@ -2051,8 +2051,14 @@ the DATA lock, the proposal reviewer opens both root-owned release parents
 without crossing mounts or following links. It requires the target agent
 digest entry to be absent before and after the callbacks and compares parent
 identities and metadata. Even an empty directory or dangling symlink requires
-recovery. This read-only check reserves no path. Live staging still needs
-exclusive creation under lock.
+recovery. The same walk requires the installed rollback agent under its
+own digest directory. Before the first challenge and after the callbacks,
+the reviewer hashes the root-owned, single-link, mode 0555 executable and
+compares its size with the installed plan. It reopens the path after each
+hash and compares directory and file identities and metadata. Replacing
+the executable with identical bytes still requires recovery. Other
+retained versions may coexist. This read-only check reserves no path.
+Live staging still needs exclusive creation under lock.
 
 The [combined verifier](../../internal/serviceinstall/upgrade_projected_review.go)
 requires independent approval of both the private journal SHA-256 and the
@@ -2068,8 +2074,21 @@ issuer before and after the journal review. The verified chain must include
 both every consumed grant and the unused proposal's exact authorization
 digest and ID. Later unused issuances are allowed. A mismatch, a repeated
 ID, a wall-clock rollback or a missed deadline yields no checkpoint.
+The [review clock](../../internal/serviceinstall/upgrade_review_clock.go)
+retains elapsed time across samples, including time spent waiting for
+the clock itself. A clock that stalls after a forward jump cannot extend
+a grant. At completion the grant must still be valid and the certificate
+must have at least 30 minutes remaining. Host observations use the
+original supplied timestamps. [Interrupted reviews](upgrade-interruption-review.md)
+evaluate the recorded intent time and cannot return a current checkpoint.
 The issuer chain records issuance only. It cannot establish delivery or
 rule out a subsequent invalidation.
+
+The [journal proposal check](../../internal/serviceinstall/upgrade_plan_journal_linux.go)
+copies the witness and release keys before sampling the clock. It
+rechecks the DATA lock before contacting the witness. Elapsed time
+includes both replies, the final clock sample and the closing journal
+scan, even when the supplied wall clock stalls.
 
 The [Linux rehearsal](../../internal/serviceinstall/upgrade_issuer_next_linux.go)
 locks a separately selected DATA directory and matches its identity to

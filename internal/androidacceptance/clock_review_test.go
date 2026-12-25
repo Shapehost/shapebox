@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -137,5 +139,134 @@ func TestClockReview(t *testing.T) {
 			c.ClockSample.CurrentOperation = r.Cycles[0].ResumeOperationID
 			check(false)
 		})
+	}
+}
+
+func checkReportEvidence(t *testing.T, r *Report, want bool) {
+	t.Helper()
+	if ok := r.checkCycleEvidence() == nil; ok != want {
+		t.Errorf("live review accepted=%t, want %t", ok, want)
+	}
+	raw, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok := ReviewClock(append(raw, '\n'), r.RunID, r.Identity["machine_id"], r.Identity["source_create_operation_id"], r.RequestedCycle, 0, 0); ok != want {
+		t.Errorf("archived review accepted=%t, want %t", ok, want)
+	}
+}
+
+func TestCheckpointObservationsMatchVerdict(t *testing.T) {
+	for _, n := range []int{2, 100} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			r := run(t, nil, n)
+			r.RunID = "android-accept-abcdef123456"
+			checkReportEvidence(t, r, true)
+			observations := make(map[string]*string)
+			for i, a := range r.Assertions {
+				if a.Cycle == 1 && a.ID == "M0-10.same_incarnation" {
+					observations["M0-10.first_incarnation"] = &r.Assertions[i].Observed
+				}
+				if a.Cycle == n || a.ID == "M0-10.cold_new_boot" {
+					observations[a.ID] = &r.Assertions[i].Observed
+				}
+			}
+			if observations["M0-10.same_incarnation"] == nil || observations["M0-10.cold_new_boot"] == nil {
+				t.Fatal("missing incarnation or cold boot in fixture")
+			}
+			t.Run("uniform_malformed_epoch", func(t *testing.T) {
+				// Equality across resumes alone would accept this malformed epoch.
+				saved := r.Assertions
+				defer func() { r.Assertions = saved }()
+				r.Assertions = append([]Assertion(nil), saved...)
+				for i, a := range r.Assertions {
+					if a.ID == "M0-10.same_incarnation" {
+						r.Assertions[i].Observed = "boot " + *observations["M0-10.cold_new_boot"] +
+							" container_epoch abc agent_match=true profile_match=true"
+					}
+				}
+				checkReportEvidence(t, r, false)
+			})
+			const otherBoot = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+			for _, tc := range []struct{ step, bad string }{
+				{"cold_new_boot", otherBoot},
+				{"first_incarnation", strings.Replace(*observations["M0-10.same_incarnation"], *observations["M0-10.cold_new_boot"], otherBoot, 1)},
+				{"suspend", "running"},
+				{"resume", "running warm=false"},
+				{"binder_display_ready", "ready " + otherBoot},
+				{"same_incarnation", strings.Replace(*observations["M0-10.same_incarnation"], "agent_match=true", "agent_match=false", 1)},
+				{"same_incarnation", "boot " + *observations["M0-10.cold_new_boot"] + " container_epoch " + strings.Repeat("f", 64) + " agent_match=true profile_match=true"},
+				{"adb_loopback_only", "unexpected listener"},
+				{"display", "1280x720"},
+				{"collect", "running"},
+			} {
+				t.Run(tc.step, func(t *testing.T) {
+					value := observations["M0-10."+tc.step]
+					if value == nil || *value == tc.bad {
+						t.Fatal("missing or unchanged fixture observation")
+					}
+					saved := *value
+					defer func() { *value = saved }()
+					*value = tc.bad
+					checkReportEvidence(t, r, false)
+				})
+			}
+		})
+	}
+}
+
+func TestTeardownObservationsMatchVerdict(t *testing.T) {
+	r := run(t, map[string]int{"pending_restart_operation": 1}, 2)
+	r.RunID = "android-accept-abcdef123456"
+	checkReportEvidence(t, r, true)
+	ops := r.Teardown["operations"].([]string)
+	extra := slices.Index(ops, hexN(0xffff, 32))
+	if extra < 0 {
+		t.Fatal("fixture did not scan the transient runtime")
+	}
+	short := slices.Delete(slices.Clone(ops), extra, extra+1)
+	t.Run("omitted transient runtime", func(t *testing.T) {
+		defer func() { r.Teardown["operations"] = ops }()
+		r.Teardown["operations"] = short
+		checkReportEvidence(t, r, false)
+	})
+	for _, tc := range []struct{ name, id, observed string }{
+		{"failed stop", "teardown.stop", "running"},
+		{"mixed deletion paths", "teardown.deleted", "already deleted"},
+		{"unretired checkpoint", "teardown.checkpoint_delete", "running"},
+		{"running machine", "teardown.deleted", "running"},
+		{"live process", "teardown.leaks", fmt.Sprintf("%+v", Leaks{Version: 1, Verb: "leaks", Operations: ops, LiveProcesses: []string{"firecracker 123"}})},
+		{"partial scan", "teardown.leaks", fmt.Sprintf("%+v", Leaks{Version: 1, Verb: "leaks", Operations: short})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			i := slices.IndexFunc(r.Assertions, func(a Assertion) bool { return a.ID == tc.id })
+			if i < 0 {
+				t.Fatalf("missing %s", tc.id)
+			}
+			saved := r.Assertions[i]
+			defer func() { r.Assertions[i] = saved }()
+			r.Assertions[i].Observed = tc.observed
+			checkReportEvidence(t, r, false)
+		})
+	}
+	// The driver can find a source already deleted with a matching receipt.
+	withStop := slices.Clone(r.Assertions)
+	r.Assertions = slices.DeleteFunc(r.Assertions, func(a Assertion) bool { return a.ID == "teardown.stop" })
+	checkReportEvidence(t, r, true)
+	for i, a := range r.Assertions {
+		switch a.ID {
+		case "teardown.checkpoint_delete":
+			r.Assertions[i].Expected = "existing deletion has a matching checkpoint cleanup receipt"
+		case "teardown.deleted":
+			r.Assertions[i].Observed = "already deleted"
+		}
+	}
+	checkReportEvidence(t, r, true)
+	for i, a := range withStop {
+		if a.ID == "teardown.stop" {
+			r.Assertions = slices.Insert(r.Assertions, i, a)
+			checkReportEvidence(t, r, false)
+			break
+		}
 	}
 }

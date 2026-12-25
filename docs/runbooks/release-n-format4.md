@@ -56,12 +56,23 @@ Use the same arguments and trusted helper. No Docker or network is needed.
 python3 -I -B scripts/lab/release_n_build.py check "${args[@]}" --record-sha256 "$RECORD_SHA256"
 ```
 
+Keep `R` and `R/tools` as real directories. The offline check requires
+regular files with a single link for the record, public key, Mac verifier,
+both build receipts, upgrade result, guest bootstrap, inventory inspector,
+build script, source pack and migration list. It checks their types before
+opening any of them. Continue to exclude concurrent writers throughout
+verification because a path can change after this check.
+
 Require exit 0. The checker hashes the record before trusting its public key
 and Mac verifier digests. Keep both `build-a.result.json` and
 `build-b.result.json` in `R`. Each must list exactly the archive, manifest,
 signature and companion for the selected version under its own container
 directory (`/out/build-a/` or `/out/build-b/`). The checker compares these
 paths with the expected inventory before invoking either verifier.
+Keep the four files directly inside each build directory. Rechecking
+rejects subdirectories, symbolic links and files with additional hard
+links, including links between matching outputs. Preserve the two
+independent build results until the comparison is complete.
 The pinned bootstrap script verifies the Linux
 companion without executing it. The Mac verifier checks the archive and
 rejects a wrong version. The checker refuses duplicate fields, noncanonical

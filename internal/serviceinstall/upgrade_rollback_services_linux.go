@@ -27,11 +27,11 @@ func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, d
 	if !roots() || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}
-	services := rollbackServices{units: observeRollbackUnits, groups: func(device uint64, node, helper string) ([4]uint64, error) {
+	services := rollbackServices{units: observeRollbackUnits, groups: func(device uint64, units rollbackUnits, managed bool) ([5]uint64, error) {
 		if !roots() {
-			return [4]uint64{}, ErrRecoveryRequired
+			return [5]uint64{}, ErrRecoveryRequired
 		}
-		return rollbackGroups(cgroups, device, node, helper)
+		return rollbackGroups(cgroups, device, units, managed)
 	}}
 	forms, err := services.review(ctx, w, data, opt, s, prior, rows, reviewed, historical, files)
 	if err != nil || !roots() || upgradeReviewExpired(ctx) {
@@ -42,7 +42,7 @@ func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, d
 
 type rollbackServices struct {
 	units  func(context.Context, Plan) (rollbackUnits, error)
-	groups func(uint64, string, string) ([4]uint64, error)
+	groups func(uint64, rollbackUnits, bool) ([5]uint64, error)
 }
 
 // Keep the first authenticated service and file observations private to
@@ -52,7 +52,7 @@ func (r rollbackServices) review(ctx context.Context, w upgradeIssuerWitness, da
 	var stamp upgradeJournalStamp
 	var first upgradeFormScan
 	var previous rollbackUnits
-	var ids [4]uint64
+	var ids [5]uint64
 	intact := func(step context.Context) bool {
 		now, err := lockedUpgradeDataStamp(data)
 		return err == nil && now == stamp && !upgradeReviewExpired(step)
@@ -65,7 +65,7 @@ func (r rollbackServices) review(ctx context.Context, w upgradeIssuerWitness, da
 		if err != nil || units.bootID != proof.Generation.BootID || !intact(step) {
 			return false
 		}
-		groups, err := r.groups(proof.Generation.CgroupDevice, units.nodeControl, units.helperControl)
+		groups, err := r.groups(proof.Generation.CgroupDevice, units, proof.Installed.Forwarding != nil)
 		if err != nil || !intact(step) {
 			return false
 		}

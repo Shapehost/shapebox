@@ -407,13 +407,31 @@ func (o ExternalObserver) Readiness(ctx context.Context, m MachineRef) (Readines
 	return r, e
 }
 
-func (o ExternalObserver) Exposure(ctx context.Context, m MachineRef) (Exposure, error) {
-	var r Exposure
-	e := o.run(ctx, &r, "exposure", machineArgs(m)...)
-	if e == nil && (r.Version != 1 || r.Verb != "exposure" || r.MachineID != m.ID || !r.matches(m)) {
-		e = errors.New("observer exposure envelope differs")
+// A missing or ambiguous flag cannot establish that Docker disabled
+// automatic publication. Keep the public Exposure value a plain boolean.
+type exposurePublication struct{ seen, enabled bool }
+
+func (p *exposurePublication) UnmarshalJSON(raw []byte) error {
+	if p.seen || (string(raw) != "true" && string(raw) != "false") {
+		return errors.New("invalid publish_all_ports flag")
 	}
-	return r, e
+	p.seen, p.enabled = true, string(raw) == "true"
+	return nil
+}
+
+func (o ExternalObserver) Exposure(ctx context.Context, m MachineRef) (Exposure, error) {
+	var r struct {
+		Exposure
+		Publication exposurePublication `json:"publish_all_ports"`
+	}
+	if err := o.run(ctx, &r, "exposure", machineArgs(m)...); err != nil {
+		return Exposure{}, err
+	}
+	if r.Version != 1 || r.Verb != "exposure" || r.MachineID != m.ID || !r.matches(m) || !r.Publication.seen {
+		return Exposure{}, errors.New("observer exposure envelope differs")
+	}
+	r.PublishAllPorts = r.Publication.enabled
+	return r.Exposure, nil
 }
 
 // Clock samples for a live resume must contain all three readings. Zero

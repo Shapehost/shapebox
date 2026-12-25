@@ -223,6 +223,14 @@ profile, artifact list or both pinned the original initrd. Matching pins
 returned the receipt digest. The capture, review and absent-initrd tests
 passed under the race detector without skips.
 
+On 25 December, three repetitions against disposable PostgreSQL 16
+servers kept the accepted receipt fixed and changed only the heartbeat.
+At 121 seconds old the inventory reported stale smoke. At one hour in
+the future the inventory still reported current smoke. The collector
+rejected both observations without writing a capture. Resetting the
+heartbeat to the database clock restored capture and digest verification.
+The restore workflow requires three separate passes without skips.
+
 **Installed Android qualification remains open.** Obtain a current receipt
 from an authorized installation and compare it with the approved service
 review and staged artifacts before the separate Android pin review. The

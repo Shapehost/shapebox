@@ -19,7 +19,7 @@ import (
 )
 
 func TestCustomerPublication(t *testing.T) {
-	for _, mode := range []string{"expiry", "database", "operator"} {
+	for _, mode := range []string{"expiry", "database", "operator", "pool"} {
 		t.Run(mode, func(t *testing.T) { testCustomerPublication(t, mode) })
 	}
 }
@@ -119,11 +119,40 @@ func testCustomerPublication(t *testing.T, mode string) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if mode != "expiry" {
+	timeout := 7 * time.Second
+	var recoverPool func()
+	if mode == "pool" {
+		// Keep the reviewed assignment intact but deny the monitor a
+		// connection for three consecutive two-second approval checks.
+		held, err := f.db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer held.Close()
+		// Count only waits after our own acquisition. Drop spare idle
+		// connections before restricting this fixture's private pool.
+		f.db.SetMaxIdleConns(0)
+		waits := f.db.Stats().WaitCount
+		f.db.SetMaxOpenConns(1)
+		timeout = 11 * time.Second
+		recoverPool = func() {
+			t.Helper()
+			if f.db.Stats().WaitCount-waits < 3 {
+				t.Fatal("publication retired without three blocked database checks")
+			}
+			f.db.SetMaxIdleConns(1)
+			if err := held.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if !binding.PublicationCurrent(ctx) {
+				t.Fatal("unchanged assignment did not recover with the pool")
+			}
+		}
+	} else if mode != "expiry" {
 		withdraw()
 	}
 	select {
-	case <-time.After(7 * time.Second):
+	case <-time.After(timeout):
 		t.Fatal("idle publication survived cutoff or withdrawal")
 	case err := <-done:
 		if err != nil || ctx.Err() != nil || (mode == "expiry") == time.Now().Before(material.End) {
@@ -139,6 +168,10 @@ func testCustomerPublication(t *testing.T, mode string) {
 		}
 	default:
 		t.Fatal("Serve returned before the approval monitor stopped")
+	}
+	if recoverPool != nil {
+		recoverPool()
+		verifyCustomerListenerClosed(t, ctx, raw.Addr().String())
 	}
 	checkDashboard(false)
 	if _, err := io.WriteString(writer, `{"key":"late","port":8080}`); err != nil {
