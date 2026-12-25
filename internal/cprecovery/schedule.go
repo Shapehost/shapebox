@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -763,6 +764,28 @@ func (r BackupRecord) validForRetention(name string) bool {
 	return true
 }
 
+// The v1 writer always emits these fields, even when zero or false.
+// validForRetention rejects zero values for the other required fields.
+// Check presence after strict decoding so null and missing fields cannot
+// silently supply matching row counts or declare a plaintext backup.
+func explicitRetentionEvidence(raw []byte) bool {
+	var fields struct {
+		Inventory struct {
+			Rows      *int64 `json:"rows"`
+			Sequences *int   `json:"sequences"`
+		} `json:"inventory"`
+		RestoreCheck struct {
+			Rows   *int64 `json:"rows"`
+			Millis *int64 `json:"duration_ms"`
+		} `json:"restore_check"`
+		Encrypted *bool `json:"encrypted"`
+	}
+	return jsonv2.Unmarshal(raw, &fields) == nil &&
+		fields.Inventory.Rows != nil && fields.Inventory.Sequences != nil &&
+		fields.RestoreCheck.Rows != nil && fields.RestoreCheck.Millis != nil &&
+		fields.Encrypted != nil
+}
+
 // readRecord reports whether the entry's record makes it verified. A record
 // that is present but cannot be read as a protected file or decoded as
 // this job's verification record makes the entry foreign rather than
@@ -778,7 +801,7 @@ func readRecord(dir, name string, files []entryFile) (r BackupRecord, verified, 
 		_, present := sizes[recordFile]
 		return r, false, present
 	}
-	if strictJSON(raw, &r) != nil || !r.validForRetention(name) {
+	if strictJSON(raw, &r) != nil || !r.validForRetention(name) || !explicitRetentionEvidence(raw) {
 		return r, false, true
 	}
 	// Every file the record lists must still be there at its sealed size, and
