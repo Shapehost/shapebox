@@ -10512,3 +10512,16 @@ All 81 release source tests passed locally, along with
 `TestSBOMAndNoticesAreSignedManifestEntriesAndDeterministic`. These
 use fixtures. REL-11 still needs evidence for the remaining release
 contents. Production signing and independent verification remain open.
+
+### Browser source in release reproduction on 25 December
+
+S09 now requires the [extraction check](../../../scripts/ci/check_release_extract.py)
+on each Linux AMD64 builder to compare browser notices and vendor hashes
+with the Git commit named by the verified manifest. The [offline comparison](../../signed-release-archives.md)
+also supports this check with extracted binaries.
+
+Locally, 84 source tests and 18 CI release tests passed. A synthetic SPDX
+fixture matched four browser licences and 63 payloads from Git at
+`9a3c416be`. Verification against newly built archives remains pending.
+This leaves public source verification, signing custody and independent
+review open.

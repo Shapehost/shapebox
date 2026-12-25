@@ -16,7 +16,7 @@ def compare_source(raw, tree, go, module_cache, archive):
     # The companion receipts already matched this manifest.
     return release_source_buildinfo.compare(
         raw, hashlib.sha256(raw).hexdigest(), tree, go,
-        module_cache=module_cache, archive=archive)
+        module_cache=module_cache, archive=archive, browser=True)
 
 
 def check(args):

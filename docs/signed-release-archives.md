@@ -218,8 +218,16 @@ local Go module cache. Use an intact trusted Go installation with
 recomputes each module's Go checksum from the cached ZIP and compares
 root licence and notice files and the toolchain licence with the combined
 notices. It requires the ZIPs even if the unpacked modules are present.
-It never downloads modules. Use the separate browser source comparison
-for vendored browser libraries.
+It never downloads modules.
+
+Add `--browser` in either archive or extracted mode from a Git checkout
+containing the authenticated manifest commit. The checker reads that
+commit's blobs, compares LICENSE and NOTICE, and verifies browser licence
+texts and vendor hashes against the notices, provenance and SPDX inventory.
+The JSON `browser_checks` object reports `browser_licences` and
+`vendor_payloads`. Both Linux AMD64 reproduction builders require this
+comparison. Use the public source checker below to establish publication
+on main separately.
 
 ### Automated comparison for a release on main
 

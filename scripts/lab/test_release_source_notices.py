@@ -4,10 +4,12 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 sys.path.insert(0, str(LAB))
+import release_source_vendor as vendor  # noqa: E402
 import release_source_notices as check  # noqa: E402
 from test_release_source_go import creation, invalid_dependency_metadata  # noqa: E402
 
@@ -85,6 +87,31 @@ class SourceNotices(unittest.TestCase):
     def verify(self, **changes):
         args = dict(commit=COMMIT, public=self.public, notices=self.notices, spdx=encoded(self.spdx))
         return check.check_notices(**{**args, **changes})
+
+    def test_local_browser_uses_only_manifest_revision(self):
+        files = {path: self.public[path] for path in ('LICENSE', 'NOTICE')}
+        files.update({'THIRD_PARTY_NOTICES': self.notices, 'sbom/control-plane.spdx.json': encoded(self.spdx)})
+
+        def read(*args):
+            self.assertEqual(args[:2], ('cat-file', 'blob'))
+            revision, path = args[2].split(':', 1)
+            self.assertEqual(revision, COMMIT)
+            return self.public[path]
+
+        with patch.object(vendor, 'git', side_effect=read) as git, patch.object(vendor, 'check_vendor', return_value=63) as tree:
+            with self.assertRaises(ValueError):
+                vendor.check_local_browser('HEAD', files)
+            git.assert_not_called()
+            self.assertEqual(vendor.check_local_browser(COMMIT, files), {'browser_licences': 4, 'vendor_payloads': 63})
+            tree.assert_called_once_with(COMMIT, self.public, files['sbom/control-plane.spdx.json'])
+            tree.reset_mock()
+            for name in files:
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    vendor.check_local_browser(COMMIT, {**files, name: b'changed'})
+            tree.assert_not_called()
+            tree.side_effect = ValueError('vendor drift')
+            with self.assertRaisesRegex(ValueError, 'vendor drift'):
+                vendor.check_local_browser(COMMIT, files)
 
     def test_summary(self):
         self.assertEqual(self.verify(), {
