@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"testing"
@@ -20,20 +21,11 @@ const (
 	changedCustodyRun      = 6
 )
 
-// This fixture trusts the publisher once. Only the two live challenge
-// pipes are inherited by successive issuers. The key stays in the child.
-type assignmentCustodyChannel struct {
-	request, response *os.File
-	key               [32]byte
-}
-
-type assignmentCustodyReply struct {
-	Proof     assignmentCustodyProof
-	Signature []byte
-}
-
-func startAssignmentCustodian(t *testing.T, proof assignmentCustodyProof) *assignmentCustodyChannel {
+// Each new issuer gets the same public key and socket path.
+// Only the custodian receives the bootstrap record and holds the key.
+func startAssignmentCustodian(t *testing.T, proof assignmentCustodyProof) (assignmentCustodySocket, [32]byte) {
 	t.Helper()
+	socket := assignmentSocketPath(t)
 	raw, err := json.Marshal(proof)
 	if err != nil {
 		t.Fatal(err)
@@ -47,33 +39,34 @@ func startAssignmentCustodian(t *testing.T, proof assignmentCustodyProof) *assig
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestTeardownAssignmentIssuerRestart$")
 	cmd.Env = []string{"SHAPEBOX_TEST_ASSIGNMENT_CUSTODIAN=1", "GORACE=atexit_sleep_ms=0"}
 	cmd.Stdin = bytes.NewReader(raw)
-	pipe := func() (*os.File, *os.File) {
-		r, w, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { r.Close(); w.Close() })
-		return r, w
+	cmd.Env = append(cmd.Env, "SHAPEBOX_TEST_CUSTODY_SOCKET="+socket)
+	response, outbound, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
 	}
-	inbound, request := pipe()
-	response, outbound := pipe()
-	cmd.ExtraFiles = []*os.File{inbound, outbound}
+	defer response.Close()
+	defer outbound.Close()
+	cmd.ExtraFiles = []*os.File{outbound}
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	inbound.Close()
 	outbound.Close()
 	t.Cleanup(func() {
-		request.Close()
+		if t.Failed() {
+			cancel()
+		}
 		if err := cmd.Wait(); err != nil {
 			t.Error("assignment custodian failed", err)
 		}
 	})
-	c := &assignmentCustodyChannel{request: request, response: response}
-	if _, err = io.ReadFull(response, c.key[:]); err != nil || c.key == [32]byte{} {
-		t.Fatal("missing custodian key")
+	var key [32]byte
+	if response.SetReadDeadline(time.Now().Add(10*time.Second)) != nil {
+		t.Fatal("cannot bound custodian startup")
 	}
-	return c
+	if _, err = io.ReadFull(response, key[:]); err != nil || key == [32]byte{} {
+		t.Fatal("missing custodian key", err)
+	}
+	return assignmentCustodySocket(socket), key
 }
 
 func readAssignmentBootstrap(r io.Reader) (assignmentCustodyProof, error) {
@@ -125,43 +118,59 @@ func runAssignmentCustodian(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(priv)
-	in, out := os.NewFile(3, "custody-request"), os.NewFile(4, "custody-response")
-	defer in.Close()
+	socket := os.Getenv("SHAPEBOX_TEST_CUSTODY_SOCKET")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := os.Chmod(socket, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := os.NewFile(3, "custodian-key")
 	defer out.Close()
-	if _, err = out.Write(pub); err != nil {
+	if _, err := out.Write(pub); err != nil {
 		t.Fatal(err)
 	}
 	seen := map[[32]byte]bool{}
-	for {
-		var nonce [32]byte
-		_, err := io.ReadFull(in, nonce[:])
-		if err == io.EOF {
-			break
+	for len(seen) < assignmentIssuerRuns*assignmentCustodyReads {
+		conn, err := l.AcceptUnix()
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err != nil || seen[nonce] || len(seen) >= assignmentIssuerRuns*assignmentCustodyReads {
-			t.Fatal("invalid custody challenge")
-		}
-		seen[nonce] = true
-		// Sign a different digest on the last scope lookup after signing.
-		// Keep the provisioned record intact for the next fresh issuer.
-		reply := p
-		if len(seen) == changedCustodyRun*assignmentCustodyReads {
-			reply.Anchor[0] ^= 1
-		}
-		msg, err := reply.message(nonce, [32]byte(pub))
-		if err != nil || json.NewEncoder(out).Encode(assignmentCustodyReply{reply, ed25519.Sign(priv, msg)}) != nil {
-			t.Fatal("custody response failed")
-		}
-	}
-	if len(seen) != assignmentIssuerRuns*assignmentCustodyReads {
-		t.Fatal("expected five fresh custody challenges for each issuer", len(seen))
+		respondAssignmentCustody(t, conn, p, priv, seen)
 	}
 }
 
-func (c *assignmentCustodyChannel) fetch(ctx context.Context, nonce [32]byte) (assignmentCustodyProof, []byte, error) {
-	var r assignmentCustodyReply
-	if _, err := c.request.Write(nonce[:]); err != nil || json.NewDecoder(io.LimitReader(c.response, 8192)).Decode(&r) != nil || ctx.Err() != nil {
-		return assignmentCustodyProof{}, nil, ErrConflict
+func respondAssignmentCustody(t *testing.T, conn *net.UnixConn, p assignmentCustodyProof, priv ed25519.PrivateKey, seen map[[32]byte]bool) {
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
 	}
-	return r.Proof, r.Signature, nil
+	raw, err := io.ReadAll(io.LimitReader(conn, 33))
+	if err != nil || len(raw) != 32 {
+		t.Fatal("invalid custody frame", err)
+	}
+	nonce := [32]byte(raw)
+	if seen[nonce] {
+		t.Fatal("duplicate custody challenge")
+	}
+	seen[nonce] = true
+	// Sign a different digest on the last scope lookup after signing.
+	// Keep the provisioned record intact for the next fresh issuer.
+	reply := p
+	if len(seen) == changedCustodyRun*assignmentCustodyReads {
+		reply.Anchor[0] ^= 1
+	}
+	msg, err := reply.message(nonce, [32]byte(priv.Public().(ed25519.PublicKey)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(assignmentCustodyReply{reply, ed25519.Sign(priv, msg)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := conn.Write(body); err != nil || n != len(body) {
+		t.Fatal("custody response failed", err)
+	}
 }

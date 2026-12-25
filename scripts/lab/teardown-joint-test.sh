@@ -125,10 +125,13 @@ createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
-go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
   tee "$tmp/result"
-for name in AssignmentCustodyBootstrap AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
+for name in AssignmentCustodyBootstrap AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
+done
+for scenario in invalid_path extra_bytes noncanonical short_signature oversize partial_cancel missing_EOF_deadline transport_cap invalid_signature fresh_after_failure; do
+  grep -Eq "^[[:space:]]+--- PASS: TestAssignmentCustodySocket/$scenario [(]" "$tmp/result"
 done
 for scenario in fresh repeated stale_nonce installation challenge plan anchor wrong_key unavailable substituted_anchor shared_role_key unbounded late; do
   grep -Eq "^[[:space:]]+--- PASS: TestAssignmentCustodyAuthority/$scenario [(]" "$tmp/result"

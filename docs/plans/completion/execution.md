@@ -8123,3 +8123,19 @@ The [container runner](../../../scripts/ci/preview-operator.sh) requires
 this case explicitly. Linux AMD64 compilation, vet and Bash syntax checks
 passed. The responder unit test passed with race detection, including
 its missing EOF case. The separate Linux process case awaits CI.
+
+## Assignment custody stream checks on 25 December
+
+The [restart fixture](../../../internal/machines/teardown_inventory_assignment_custodian_integration_test.go)
+used a fresh Unix connection for each of 35 challenges across seven
+issuers. On PostgreSQL 16.16 the shuffled race run passed the bootstrap,
+authority, socket and restart tests. The sixth issuer withheld its reply
+after the custodian signed a different anchor. The seventh verified the
+original record. All ten socket cases passed, including cancellation
+during a partial reply and a complete reply held open through the
+two-second limit. Integration vet passed. The runner rejected each
+of ten individually omitted socket results.
+
+This covered a disposable database and one in-memory custodian. Durable
+custody across custodian restarts and installed review under the original
+DATA lock remain open. No retained archive was opened or changed.

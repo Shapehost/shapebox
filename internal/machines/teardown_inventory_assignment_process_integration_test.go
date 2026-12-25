@@ -31,7 +31,7 @@ type assignmentRestartSetup struct {
 	CustodianKey, PlanSHA256                     [32]byte
 	Installation                                 teardownInstallationPins
 	Challenge                                    string
-	custody                                      *assignmentCustodyChannel
+	CustodySocket                                assignmentCustodySocket
 	AnchorPath                                   string
 	IssuerPath, PlanPath                         string
 	OwnerURL, ReaderURL, Owner, Reader, Database string
@@ -167,8 +167,7 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 		setup.AnchorPath = paths.Anchor
 		setup.Installation, setup.Challenge, setup.PlanSHA256 = scope.Installation, scope.Challenge, anchor.PlanSHA256
 		proof := assignmentCustodyProof{Anchor: published, PlanSHA256: anchor.PlanSHA256, Installation: scope.Installation, Challenge: scope.Challenge}
-		setup.custody = startAssignmentCustodian(t, proof)
-		setup.CustodianKey = setup.custody.key
+		setup.CustodySocket, setup.CustodianKey = startAssignmentCustodian(t, proof)
 		if !proof.matches(anchor, setup.CustodianKey) {
 			t.Fatal("invalid assignment custodian")
 		}
@@ -259,7 +258,7 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, exp
 	}
 	defer selector.Close()
 	defer provision.Close()
-	cmd.ExtraFiles = []*os.File{selector, setup.custody.request, setup.custody.response}
+	cmd.ExtraFiles = []*os.File{selector}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -358,14 +357,11 @@ func runAssignmentResponder(t *testing.T) {
 	if receive.Decode(&request) != nil || setup.Owner == setup.Reader {
 		t.Fatal("invalid assignment challenge or roles")
 	}
-	channel := assignmentCustodyChannel{request: os.NewFile(4, "custody-request"), response: os.NewFile(5, "custody-response")}
-	defer channel.request.Close()
-	defer channel.response.Close()
-	// A broken pipe or invalid signature must not count as refusal of a
+	// A socket failure or invalid signature must not count as refusal of a
 	// correctly signed substitution. Validate every transport reply here.
 	reads := 0
 	fetch := func(step context.Context, nonce [32]byte) (assignmentCustodyProof, []byte, error) {
-		proof, sig, err := channel.fetch(step, nonce)
+		proof, sig, err := setup.CustodySocket.fetch(step, nonce)
 		msg, encodeErr := proof.message(nonce, setup.CustodianKey)
 		if err != nil || encodeErr != nil || !ed25519.Verify(setup.CustodianKey[:], msg, sig) {
 			t.Fatal("invalid fixture custody reply")

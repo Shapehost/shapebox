@@ -1065,8 +1065,12 @@ receives the original anchor digest, installation, review challenge and
 plan record digest once at publication. It generates a separate signing
 key and retains that record in memory across seven serial issuer processes.
 The supervisor supplies its public key and the expected selectors to
-each issuer. The issuer sends fresh nonces over dedicated inherited
-pipes. It verifies a [signed response](../../internal/machines/teardown_inventory_assignment_custody.go)
+each issuer. Each lookup opens a [fresh Unix stream](../../internal/machines/teardown_inventory_assignment_socket.go)
+in a private directory. The issuer sends exactly 32 nonce bytes and
+half-closes its write side. It requires one canonical JSON reply of at
+most 8192 bytes followed by EOF. Cancellation closes the stream. The
+earlier of the review deadline and two seconds bounds the exchange.
+The issuer verifies a [signed response](../../internal/machines/teardown_inventory_assignment_custody.go)
 before opening the anchor and again at each of four live scope lookups.
 The first check also compares the canonical anchor and excludes reuse of
 the inventory, administrator, witness and response keys.

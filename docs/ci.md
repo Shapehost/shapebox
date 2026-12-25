@@ -599,6 +599,10 @@ scope again. The seventh issuer must accept the original record.
 The runner requires the single-record bootstrap check and all
 13 custody authority cases, including stale replies, mismatched selectors,
 key separation, unavailable custody and deadline expiry.
+Ten [socket cases](../internal/machines/teardown_inventory_assignment_socket_test.go)
+cover path validation, reply framing, signature checks, cancellation,
+the parent deadline, the two-second transport limit and a successful
+fresh exchange after refusal.
 The final custody lookup tests demotion of either administrator and
 a restored reservation. The runner checks that approvals cannot transfer
 between installations and that the SQL comparison refuses overlapping
