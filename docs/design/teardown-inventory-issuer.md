@@ -489,8 +489,21 @@ The enrolled Linux fixture sends its verified teardown journal digests
 before the locked comparison. The PostgreSQL fixture holds the original
 signed inventory, both approvals, enrollment evidence and witnessed
 history. These tests use synthetic local workspaces and fixture custody.
-The paired history test still simulates the disclosure verdicts. Installed
-custody and a transport covering multiple installations remain open.
+The [two-installation test](../../internal/machines/teardown_retained_disclosure_integration_test.go)
+uses a single [Linux child](../../internal/nodeteardown/retained_pair_joint_linux_test.go)
+and two disposable PostgreSQL databases. Each reserved node ID binds
+its original installer files before ticket redemption. The parent keeps
+the signed disclosures and records the child’s original teardown digests
+before the locked traversal. It compares both positions in order and
+then exchanges only the audit rows at the second and first positions in
+separate trials. Each exchange must stop the review at that position.
+
+The child generates both journals in temporary storage. It first checks
+that the earlier records block a second teardown, then isolates those
+fixture files to construct the second example. It restores the pair
+before review and checks that the review leaves the records unchanged.
+The pipe between test processes does not establish independent custody
+or a deployed transport. Installed histories remain unverified.
 
 The [historical disclosure check](../../internal/machines/teardown_inventory_successor.go)
 compares one independently pinned installation and enrollment with

@@ -39,10 +39,15 @@ type enrolledTeardownNode struct {
 // lifecycle rows are all written by the ordinary stores.
 func newEnrolledTeardownNode(t *testing.T, ctx context.Context, db *sql.DB, child string) enrolledTeardownNode {
 	t.Helper()
-	return newEnrolledTeardownNodeWithPins(t, ctx, db, child, fixtureInstallationPins(), strings.Repeat("a", 64))
+	return newEnrolledTeardownNodeWithPins(t, ctx, db, func(nodeID string) (*enrolledDirectory, teardownInstallationPins, string) {
+		if child != "" {
+			return openEnrolledDirectory(t, child, nodeID)
+		}
+		return nil, fixtureInstallationPins(), strings.Repeat("a", 64)
+	})
 }
 
-func newEnrolledTeardownNodeWithPins(t *testing.T, ctx context.Context, db *sql.DB, child string, installation teardownInstallationPins, plan string) enrolledTeardownNode {
+func newEnrolledTeardownNodeWithPins(t *testing.T, ctx context.Context, db *sql.DB, bind func(string) (*enrolledDirectory, teardownInstallationPins, string)) enrolledTeardownNode {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -65,10 +70,7 @@ func newEnrolledTeardownNodeWithPins(t *testing.T, ctx context.Context, db *sql.
 	must(err)
 	// Bind the original installation while the ticket is still outstanding.
 	// No later observation can supply or replace these pins.
-	var directory *enrolledDirectory
-	if child != "" {
-		directory, installation, plan = openEnrolledDirectory(t, child, ticket.ReservedNodeID)
-	}
+	directory, installation, plan := bind(ticket.ReservedNodeID)
 	_, request, err := nodepki.GenerateAgentCSR()
 	must(err)
 	want := enrollment.TicketExpectation{TicketID: ticket.ID, ReservedNodeID: ticket.ReservedNodeID, Pool: ticket.Pool, RequestKey: "teardown-fixture", TTL: time.Minute, ExpiresAt: ticket.ExpiresAt, CSRPEM: request}

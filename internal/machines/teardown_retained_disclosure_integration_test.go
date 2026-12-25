@@ -29,21 +29,32 @@ type retainedDisclosureFixture struct {
 // database, redeemed ticket, ordinary machine lifecycle and signed handoff.
 func completedDisclosureFixture(t *testing.T, name string, data [32]byte) retainedDisclosureFixture {
 	t.Helper()
-	ctx := t.Context()
 	hash := func(role string) [32]byte { return sha256.Sum256([]byte(name + "/" + role)) }
 	digest := func(b [32]byte) string { return hex.EncodeToString(b[:]) }
 	installation := teardownInstallationPins{
 		PlanFile: hash("installer file"), Intent: hash("intent"), Complete: hash("completion"), DataIdentity: data,
 	}
 	f, _, pool := assignmentReaderFixture(t)
-	node := newEnrolledTeardownNodeWithPins(t, ctx, f.Owner, "", installation, digest(hash("installer plan")))
-	scope, key := ordinaryEnrolledReview(t, node, f.Schema)
+	node := newEnrolledTeardownNodeWithPins(t, t.Context(), f.Owner, func(string) (*enrolledDirectory, teardownInstallationPins, string) {
+		return nil, installation, digest(hash("installer plan"))
+	})
+	record := completeEnrolledDisclosure(t, node, f.Schema, pool)
+	record.pin.plan, record.pin.receipt = digest(hash("teardown plan")), digest(hash("teardown receipt"))
+	return record
+}
+
+func completeEnrolledDisclosure(t *testing.T, node enrolledTeardownNode, schema string, pool *sql.DB) retainedDisclosureFixture {
+	t.Helper()
+	ctx := t.Context()
+	scope, key := ordinaryEnrolledReview(t, node, schema)
+	installation := node.installation
+	digest := func(b [32]byte) string { return hex.EncodeToString(b[:]) }
 	local := teardownproof.Installation{
 		NodeID: node.pin.NodeID, PlanDigest: node.pin.InstallPlanSHA256, PlanFile: digest(installation.PlanFile),
-		Intent: digest(installation.Intent), Complete: digest(installation.Complete), DataIdentity: data,
+		Intent: digest(installation.Intent), Complete: digest(installation.Complete), DataIdentity: installation.DataIdentity,
 	}
-	authority, tip, _ := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
-	pins, approve := testExportApprovals(t, f.Owner, scope, tip)
+	authority, tip, _ := testAssignmentAuthority(t, node.store.db, pool, ctx, scope)
+	pins, approve := testExportApprovals(t, node.store.db, scope, tip)
 	revision := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 	observe := func(ctx context.Context, s teardownReviewScope) (teardownproof.Installation, *teardownInventoryEvidence, error) {
 		e, err := node.store.teardownEvidence(ctx, s.Schema, s.Actor, s.NodeID, s.GenerationSHA256, s.QualificationChallengeID)
@@ -76,8 +87,7 @@ func completedDisclosureFixture(t *testing.T, name string, data [32]byte) retain
 		t.Fatal("enrollment changed after handoff", err)
 	}
 	return retainedDisclosureFixture{
-		pin: retainedDisclosurePin{plan: digest(hash("teardown plan")), receipt: digest(hash("teardown receipt")),
-			export: pins, successor: handoff.successor.Anchor},
+		pin:   retainedDisclosurePin{export: pins, successor: handoff.successor.Anchor},
 		local: local, review: handoff.revalidation.candidate, approvals: handoff.revalidation.approvals,
 		enrollment: enrollment, rows: rows,
 	}
@@ -140,4 +150,80 @@ func TestTeardownRetainedDisclosurePair(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The isolated child owns both fixture journals. The parent keeps the
+// separately authorized SQL disclosures and never sends them to the child.
+func TestTeardownEnrolledRetainedPair(t *testing.T) {
+	child := jointInventoryChild(t)
+	public, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send, receive, finish := openJointFixture(t, child, "TestTeardownRetainedPairChild", public, "retained-pair")
+	var records [2]retainedDisclosureFixture
+	var baseline [2]teardownproof.RetainedRequest
+	for i := range records {
+		f, _, pool := assignmentReaderFixture(t)
+		var original teardownproof.Installation
+		node := newEnrolledTeardownNodeWithPins(t, t.Context(), f.Owner, func(nodeID string) (*enrolledDirectory, teardownInstallationPins, string) {
+			send(nodeID)
+			receive(&original)
+			return nil, jointInstallationPins(t, original, nodeID), original.PlanDigest
+		})
+		record := completeEnrolledDisclosure(t, node, f.Schema, pool)
+		if record.local != original {
+			t.Fatal("installation changed during SQL disclosure", i)
+		}
+		send(true)
+		// The child supplies the verified digests after original observation.
+		// No request during the later locked review can change these pins.
+		receive(&baseline[i])
+		pin := baseline[i]
+		if pin.Index != i || pin.Count != len(records) || pin.Installation != original {
+			t.Fatal("wrong original fixture position or installation", i)
+		}
+		record.pin.plan, record.pin.receipt = pin.PlanSHA256, pin.ReceiptSHA256
+		records[i] = record
+	}
+	if records[0].pin.successor.Hash == records[1].pin.successor.Hash {
+		t.Fatal("expected independent audit histories")
+	}
+	pins := []retainedDisclosurePin{records[0].pin, records[1].pin}
+	// The three locked traversals exercise full success, refusal at the
+	// second position and immediate refusal at the first position. Swap
+	// only the SQL history so the remaining evidence still matches.
+	for _, refuseAt := range []int{-1, 1, 0} {
+		reads := 0
+		check := retainedDisclosureReviewer(pins, func(ctx context.Context, index int) (teardownAssignmentReview, [2][]byte, [32]byte, []audit.Row, error) {
+			if ctx.Err() != nil || index != reads || index >= len(records) {
+				t.Fatal("unexpected disclosure read", index, reads)
+			}
+			reads++
+			record := records[index]
+			if index == refuseAt {
+				record.rows = records[1-index].rows
+			}
+			return record.review, record.approvals, record.enrollment, record.rows, nil
+		})
+		if check == nil {
+			t.Fatal("invalid original disclosure pins")
+		}
+		for i, expected := range baseline {
+			var request teardownproof.RetainedRequest
+			receive(&request)
+			if request != expected {
+				t.Fatal("locked request differs from original", i)
+			}
+			accepted := check(t.Context(), request)
+			if accepted != (i != refuseAt) || reads != i+1 {
+				t.Fatalf("refuseAt=%d index=%d accepted=%v reads=%d", refuseAt, i, accepted, reads)
+			}
+			send(accepted)
+			if !accepted {
+				break
+			}
+		}
+	}
+	finish()
 }
