@@ -387,6 +387,47 @@ function coldAdmissionOperation(request,result){
  }
  return selected;
 }
+// A replay can include commands admitted after the original request.
+// Only the requested action identifies the operation to follow. A fenced
+// deletion transfers custody without returning a node cleanup command.
+function checkpointAdmissionOperation(request,result){
+ if(request.action.startsWith('checkpoint-cold-'))return coldAdmissionOperation(request,result)||null;
+ if(typeof result?.replayed!=='boolean')return null;
+ if(request.action==='checkpoint-damage-fence'){
+  const f=result.fence;
+  return validAdmissionEnvelope(result,'fence')&&f.machine_id===request.target&&validAdmissionID(f.checkpoint_id)&&validAdmissionID(f.operation_id)?f.operation_id:null;
+ }
+ const cp=result.checkpoint,d=cp?.discovery,s=d?.source;
+ if(!validAdmissionEnvelope(result,'checkpoint')||cp.project_id!==projectID||cp.machine_id!==request.target||!validAdmissionID(cp.id)||
+    d?.checkpoint_id!==cp.id||s?.project_id!==projectID||s.machine_id!==cp.machine_id||!validAdmissionID(s.start_operation_id)||
+    !validAdmissionID(s.suspend_operation_id)||s.start_operation_id===s.suspend_operation_id)return null;
+ const matchesManifest=m=>m?.checkpoint_id===cp.id&&m.source?.project_id===s.project_id&&m.source.machine_id===s.machine_id&&
+  m.source.start_operation_id===s.start_operation_id&&m.source.suspend_operation_id===s.suspend_operation_id;
+ const distinct=id=>validAdmissionID(id)&&id!==s.start_operation_id&&id!==s.suspend_operation_id;
+ switch(request.action){
+ case 'suspend':return result.replayed||(cp.state==='discovering'&&!('suspend_command' in cp||'resume_command' in cp||'cleanup_command' in cp))?s.suspend_operation_id:null;
+ case 'resume':{
+  const c=cp.resume_command,r=c?.checkpoint_resume;
+  return c?.machine_id===cp.machine_id&&c.action==='machine.resume'&&distinct(c.operation_id)&&
+   r?.identity?.operation_id===c.operation_id&&matchesManifest(r.manifest)?c.operation_id:null;
+ }
+ case 'checkpoint-abort':{
+  const c=cp.abort_command,id=c?.resume?.identity?.operation_id;
+  return distinct(c?.operation_id)&&distinct(id)&&id!==c.operation_id&&matchesManifest(c.resume.manifest)?c.operation_id:null;
+ }
+ case 'checkpoint-suspend-abort':{
+  const id=cp.suspend_abort?.operation_id;
+  return distinct(id)?id:null;
+ }
+ case 'checkpoint-delete':{
+  const c=cp.cleanup_command;
+  if(cp.state==='damage_fenced')return c===undefined?'':null;
+  return c?.machine_id===cp.machine_id&&distinct(c.operation_id)&&Array.isArray(c.checkpoints)&&
+   c.checkpoints.some(pin=>pin?.checkpoint_id===cp.id)?c.operation_id:null;
+ }
+ default:return null;
+ }
+}
 function validMachineAdmission(request,result){
  if(['create','start','restore'].includes(request.action)){
   const m=result?.machine;
@@ -394,7 +435,7 @@ function validMachineAdmission(request,result){
   if(request.action==='start')return m.id===request.target&&m.current_operation_id!==m.operation_id;
   return m.current_operation_id===m.operation_id&&(request.action!=='create'||m.template_id===request.body.template_id);
  }
- if(request.action!=='stop'&&request.action!=='delete')return true;
+ if(request.action!=='stop'&&request.action!=='delete')return false;
  const field=request.action==='stop'?'stop':'deletion',admission=result?.[field];
  return validAdmissionEnvelope(result,field)&&admission.machine_id===request.target&&validAdmissionID(admission.operation_id)&&
   validAdmissionID(admission.create_operation_id)&&admission.operation_id!==admission.create_operation_id;
@@ -431,13 +472,15 @@ function validRecoveryAdmission(request,result){
  return false;
 }
 async function sendMachine(){if(!machineRequest||machineBusy||!canManage)return;const g=projectEpoch,id=projectID,request=machineRequest;let accepted=false;machineBusy=true;renderMachines();try{const result=await api(request.path,'POST',request.body);if(!machineCurrent(g,id))return;
- const cold=request.action.startsWith('checkpoint-cold-');
- const coldOperation=cold?coldAdmissionOperation(request,result):'';
- if(cold ? !coldOperation : !validMachineAdmission(request,result)){
+ const checkpoint=request.action.startsWith('checkpoint-')||['suspend','resume'].includes(request.action);
+ const checkpointOperation=checkpoint?checkpointAdmissionOperation(request,result):null;
+ if(checkpoint ? checkpointOperation===null : !validMachineAdmission(request,result)){
   el('machine-message').textContent='The reply did not identify the requested machine and operation. Retry the same request with its preserved key.';
   return;
  }
- selectedMachineID=cold?request.target:result.machine?.id||result.stop?.machine_id||result.deletion?.machine_id||result.checkpoint?.machine_id||'';selectedGeneration=result.machine?.generation??null;operationID=coldOperation||result.machine?.current_operation_id||result.machine?.operation_id||result.stop?.operation_id||result.deletion?.operation_id||result.checkpoint?.cleanup_command?.operation_id||result.checkpoint?.abort_command?.operation_id||result.checkpoint?.suspend_abort?.operation_id||'';operationDone=false;machineRequest=null;accepted=true;el('machine-operation').textContent='Request accepted. '+(operationID?'Lifecycle operation '+operationID+' status has not been confirmed.':'Refreshing observed state.');}catch(error){if(!machineCurrent(g,id))return;if(error.status&&error.status<500&&error.status!==408&&error.status!==429){machineRequest=null;el('machine-message').textContent='Request rejected: '+error.message;}else el('machine-message').textContent='The reply was lost or the service is unavailable. Retry the same request; its key and inputs are preserved.';}finally{if(machineCurrent(g,id)){machineBusy=false;renderMachines();if(accepted){pollCount=0;await refreshMachines();}}}}
+ selectedMachineID=checkpoint?request.target:result.machine?.id||result.stop?.machine_id||result.deletion?.machine_id||'';selectedGeneration=result.machine?.generation??null;
+ operationID=checkpoint?checkpointOperation:result.machine?.current_operation_id||result.machine?.operation_id||result.stop?.operation_id||result.deletion?.operation_id||'';
+ operationDone=false;machineRequest=null;accepted=true;el('machine-operation').textContent='Request accepted. '+(operationID?'Lifecycle operation '+operationID+' status has not been confirmed.':'Refreshing observed state.');}catch(error){if(!machineCurrent(g,id))return;if(error.status&&error.status<500&&error.status!==408&&error.status!==429){machineRequest=null;el('machine-message').textContent='Request rejected: '+error.message;}else el('machine-message').textContent='The reply was lost or the service is unavailable. Retry the same request; its key and inputs are preserved.';}finally{if(machineCurrent(g,id)){machineBusy=false;renderMachines();if(accepted){pollCount=0;await refreshMachines();}}}}
 el('project-select').addEventListener('change',()=>{if(!machineRequest&&!machineBusy&&!recoveryRequest&&!recoveryBusy)selectProject(el('project-select').value);});
 el('machine-template').addEventListener('change',templateInfo);
 el('create-machine').addEventListener('click',()=>beginMachine('create'));
