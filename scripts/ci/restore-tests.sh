@@ -110,6 +110,11 @@ run_cases ./internal/machines 'CustomerApproval(Archive)?Restore|Customer(Route|
   CustomerApproval{,Archive}Restore{,/signature,/nonce_replay,/unknown_signer,/denied,/unavailable,/signed_error,/installation,/project,/binding,/generation,/assignment,/receipt,/cancelled} \
   CustomerApproval{,Archive}Restore/reload_{stale_floor,replay,unavailable,cancelled,signed_error} \
   CustomerRouteFencedRestore CustomerAccessFencedRestore UpgradeReconcileFencedBackups{,/before-report,/after-report}
+if [[ $(uname -s) == Linux ]]; then
+  run_cases ./internal/machines 'CustomerDNS(Config|ConfigRefusals|ReviewHandoff)' \
+    CustomerDNSConfig{,/stable,/identical_replacement} CustomerDNSReviewHandoff \
+    CustomerDNSConfigRefusals{,/withdrawn,/stale_floor,/private_server,/duplicate_field,/wrong_pin}
+fi
 run_cases ./internal/machines PublicationRestoreTerminalFailureReleasesThroughAbort \
   PublicationRestoreTerminalFailureReleasesThroughAbort{,/store_missing,/integrity_mismatch}
 run_cases ./internal/machines RuntimeReplayAfterSourceRemoval \

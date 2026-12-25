@@ -783,6 +783,25 @@ attachment. With approval lookup unavailable, the original binding can
 discard an unsent open and release the other attachment. The released
 row remains for accounting.
 
+## Linux review before DNS verification
+
+The [private verifier](../../internal/machines/preview_customer_dns_config_linux.go)
+takes the approved scope, dashboard and shared origin, minimum withdrawal
+generation and SHA-256 pin independently of the review file. The file
+contains version 1, the assignment, binding ID, invalidated generation
+and one to eight distinct authoritative IP addresses in compact Go JSON.
+The operator must verify the delegation and complete address set. No
+signing seed or customer-supplied resolver belongs in this file.
+
+The verifier holds a shared file lock through the audit transaction.
+Writers must hold the exclusive lock when changing or withdrawing the
+review. The reader rechecks the file identity and assignment expiry
+during verification. Replacing the file during lookup invalidates that
+observation even if its bytes are unchanged. Only a fresh review can
+retry the outstanding challenge. The [database fixture](../../internal/machines/preview_customer_dns_config_integration_linux_test.go)
+supplies a synthetic TXT answer. An authenticated provisioning entry
+point, independent custody and a live delegation check remain open.
+
 ## Private assignment record handoff
 
 The project owner reserves the customer origin. A separate platform
