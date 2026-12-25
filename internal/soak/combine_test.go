@@ -58,7 +58,13 @@ func writeRun(t *testing.T, r fakeRun) string {
 	}
 	rec.Sample(Sample{Time: at(r.steady), Target: "cp", Phase: PhaseSteady, OK: true, Values: cp(5)})
 	for _, m := range r.final {
-		rec.Sample(Sample{Time: at(m), Target: "cp", Phase: PhaseFinal, OK: !r.failedFinal && !r.badFinal[m], Values: cp(r.finalReserved)})
+		s := Sample{Time: at(m), Target: "cp", Phase: PhaseFinal}
+		if r.failedFinal || r.badFinal[m] {
+			s.Error = "unreachable"
+		} else {
+			s.OK, s.Values = true, cp(r.finalReserved)
+		}
+		rec.Sample(s)
 	}
 	ev := r.events
 	if ev == nil {

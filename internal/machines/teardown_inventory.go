@@ -30,6 +30,12 @@ func (s *Store) teardownEvidenceSnapshot(ctx context.Context, scope teardownRevi
 // A paired-only handoff has an authenticated audit tip but no ordinary
 // assignment head. Check the tip independently of assignment coverage.
 func (s *Store) teardownEvidenceAt(ctx context.Context, scope teardownReviewScope, tip teardownAssignmentAnchor, approved *approvedTeardownExport) (*teardownInventoryEvidence, error) {
+	return s.teardownEvidenceInSnapshot(ctx, scope, tip, approved, false)
+}
+
+// A cold installation observer must compare its independently retained
+// head in the issuer snapshot even before an export event exists.
+func (s *Store) teardownEvidenceInSnapshot(ctx context.Context, scope teardownReviewScope, tip teardownAssignmentAnchor, approved *approvedTeardownExport, requireTip bool) (*teardownInventoryEvidence, error) {
 	expectedSchema, actor, node, generation, qualificationID := scope.Schema, scope.Actor, scope.NodeID, scope.GenerationSHA256, scope.QualificationChallengeID
 	if !teardownRequesterMatches(ctx, actor) {
 		return nil, ErrUnauthorized
@@ -83,6 +89,8 @@ func (s *Store) teardownEvidenceAt(ctx context.Context, scope teardownReviewScop
 				return nil, err
 			}
 		}
+	}
+	if approved != nil || requireTip {
 		if err := audit.CheckAssignmentTip(ctx, tx, expectedSchema, tip.Seq, tip.Hash); err != nil {
 			return nil, err
 		}

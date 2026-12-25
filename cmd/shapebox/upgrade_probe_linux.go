@@ -22,6 +22,14 @@ var (
 // The parent supplies only the already observed helper PID. The child
 // cannot select a socket or request any operation beyond observation.
 func upgradeProbeChild(args []string, out io.Writer) error {
+	return runUpgradeProbeChild(args, out, false)
+}
+
+func upgradeGenerationChild(args []string, out io.Writer) error {
+	return runUpgradeProbeChild(args, out, true)
+}
+
+func runUpgradeProbeChild(args []string, out io.Writer, generation bool) error {
 	if len(args) != 1 {
 		return errUpgradeProbePID
 	}
@@ -37,7 +45,15 @@ func upgradeProbeChild(args []string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	reply, err := localhelper.ProbeProcess(ctx, "/run/shapebox-helper/helper.sock", int(pid))
+	const socket = "/run/shapebox-helper/helper.sock"
+	if generation {
+		g, err := localhelper.GenerationProcess(ctx, socket, int(pid))
+		if err != nil || !g.Valid() || !g.Generation.ValidQualificationGeneration() {
+			return errors.New("upgrade helper generation unavailable")
+		}
+		return writeUpgradeObservation(ctx, out, g)
+	}
+	reply, err := localhelper.ProbeProcess(ctx, socket, int(pid))
 	if err != nil {
 		return err
 	}
@@ -45,6 +61,10 @@ func upgradeProbeChild(args []string, out io.Writer) error {
 	// details, findings and artifact paths before crossing the pipe.
 	s := reply.Snapshot
 	reply.Snapshot = installer.Snapshot{ObservedAt: s.ObservedAt, BootID: s.BootID, DataDir: s.DataDir, Status: s.Status}
+	return writeUpgradeObservation(ctx, out, reply)
+}
+
+func writeUpgradeObservation(ctx context.Context, out io.Writer, reply any) error {
 	raw, err := json.Marshal(reply)
 	if err != nil || len(raw) > 16384 || ctx.Err() != nil {
 		return errors.New("upgrade helper observation unavailable")

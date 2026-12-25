@@ -1,0 +1,176 @@
+package serviceinstall
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestRunningUpgradeUnits(t *testing.T) {
+	const invocation = "0123456789abcdef0123456789abcdef"
+	const properties = "NRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
+	invalid := map[string][2]string{
+		"restarted":            {"NRestarts=0", "NRestarts=1"},
+		"restart_format":       {"NRestarts=0", "NRestarts=00"},
+		"restart_missing":      {"NRestarts=0\n", ""},
+		"restart_duplicate":    {"NRestarts=0", "NRestarts=0\nNRestarts=0"},
+		"invocation_zero":      {invocation, strings.Repeat("0", 32)},
+		"invocation_upper":     {invocation, strings.ToUpper(invocation)},
+		"invocation_short":     {invocation, invocation[:31]},
+		"invocation_nonhex":    {invocation, strings.Repeat("g", 32)},
+		"invocation_missing":   {"InvocationID=" + invocation + "\n", ""},
+		"invocation_duplicate": {invocation, invocation + "\nInvocationID=" + invocation},
+		"start_zero":           {"=90\n", "=0\n"},
+		"start_format":         {"=90\n", "=090\n"},
+		"start_late":           {"=90\n", "=101\n"},
+		"start_overflow":       {"=90\n", "=18446744073709551616\n"},
+		"start_missing":        {"ExecMainStartTimestampMonotonic=90\n", ""},
+		"start_duplicate":      {"=90\n", "=90\nExecMainStartTimestampMonotonic=90\n"},
+	}
+	cases := []string{
+		"stable", "disabled", "forwarding", "node_stopped", "no_node_group", "shared_pid",
+		"node_transition", "helper_transition", "forwarding_transition", "pending_job", "boot_change",
+		"health_pid", "wrong_digest", "wrong_executable", "canceled", "cgroup_change",
+		"start_equal", "late_restart", "invocation_drift", "start_drift",
+	}
+	for name := range invalid {
+		cases = append(cases, name)
+	}
+	for _, name := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var installed Plan
+			state := "enabled"
+			if name == "disabled" {
+				state = "disabled"
+			}
+			installed.Config.Installer.EnableService = state == "enabled"
+			if name == "forwarding" || name == "forwarding_transition" {
+				installed.Forwarding = &ForwardingPlan{}
+			}
+			boot := "12345678-1234-1234-1234-123456789abc"
+			calls := 0
+			read := func() (runningUpgradeUnits, error) {
+				calls++
+				o, err := readRunningUpgradeUnits(ctx, installed, boot, func(_ context.Context, unit string) ([]byte, error) {
+					pid, sub, enabled, group := 123, "running", state, "/system.slice/"+unit
+					active, changed, job := "active", 100, ""
+					extra := ""
+					switch unit {
+					case nodeUnitName:
+						extra = properties
+						if bad, ok := invalid[name]; ok {
+							extra = strings.Replace(extra, bad[0], bad[1], 1)
+						}
+						if name == "start_equal" {
+							extra = strings.Replace(extra, "=90\n", "=100\n", 1)
+						}
+						if calls == 2 {
+							switch name {
+							case "late_restart":
+								extra = strings.Replace(extra, "NRestarts=0", "NRestarts=1", 1)
+							case "invocation_drift":
+								extra = strings.Replace(extra, invocation, strings.Repeat("a", 32), 1)
+							case "start_drift":
+								extra = strings.Replace(extra, "=90\n", "=91\n", 1)
+							}
+						}
+						if name == "node_stopped" {
+							pid, active, sub = 0, "inactive", "dead"
+						}
+						if name == "no_node_group" {
+							group = ""
+						}
+						if calls == 2 && name == "node_transition" {
+							changed++
+						}
+					case helperUnitName:
+						if name != "shared_pid" {
+							pid = 234
+						}
+						if calls == 2 && name == "helper_transition" {
+							changed++
+						}
+						if calls == 2 && name == "pending_job" {
+							job = "7"
+						}
+					case networkUnitName:
+						if installed.Forwarding == nil {
+							t.Fatal("queried unmanaged forwarding unit")
+						}
+						pid, sub, enabled = 0, "exited", "static"
+						if calls == 2 && name == "forwarding_transition" {
+							changed++
+						}
+					default:
+						t.Fatal("unexpected service", unit)
+					}
+					return fmt.Appendf(nil, "Id=%s\nLoadState=loaded\nActiveState=%s\nSubState=%s\nFragmentPath=%s\nDropInPaths=\nMainPID=%d\n%sUnitFileState=%s\nControlPID=0\nJob=%s\nTriggeredBy=\nControlGroup=%s\nStateChangeTimestampMonotonic=%d\n", unit, active, sub, unitPath(unit), pid, extra, enabled, job, group, changed), nil
+				})
+				if err != nil {
+					return o, err
+				}
+				o.cgroupDevice, o.cgroupInode = 1, 2
+				if calls == 2 && name == "cgroup_change" {
+					o.cgroupInode++
+				}
+				if calls == 2 && name == "canceled" {
+					cancel()
+				}
+				return o, nil
+			}
+			first, err := read()
+			if _, bad := invalid[name]; bad || name == "node_stopped" || name == "no_node_group" || name == "shared_pid" {
+				if err != ErrRecoveryRequired || first != (runningUpgradeUnits{}) {
+					t.Fatal("accepted invalid units", first, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			health := Result{Node: first.node.ServiceState, Helper: first.helper.ServiceState}
+			digest := strings.Repeat("a", 64)
+			helper := upgradeHelperProcess{pid: 234, start: 5, digest: digest, executable: upgradeJournalStamp{Dev: 1, Ino: 3, Size: 10}}
+			node := helper
+			node.pid, node.start = 123, 9
+			switch name {
+			case "boot_change":
+				boot = "12345678-1234-1234-1234-123456789abd"
+			case "health_pid":
+				health.Node.MainPID++
+			case "wrong_digest":
+				helper.digest = strings.Repeat("b", 64)
+			case "wrong_executable":
+				node.executable.Ino++
+			}
+			got, err := confirmRunningUpgrade(ctx, first, digest, health, helper, node, read)
+			if name == "stable" || name == "disabled" || name == "forwarding" || name == "start_equal" {
+				first.process, first.nodeProcess = helper, node
+				if err != nil || got != first || calls != 2 || (got.forwarding.changed != 0) != (installed.Forwarding != nil) {
+					t.Fatal("lost running service observation", got, err)
+				}
+			} else if (name == "late_restart" || name == "invocation_drift" || name == "start_drift") && calls != 2 {
+				t.Fatal("did not reach second observation")
+			} else if err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) {
+				t.Fatal("released changed observation", got, err)
+			}
+		})
+	}
+}
+
+func TestUpgradeNodeStart(t *testing.T) {
+	stat := []byte("731 (node-agent) S" + strings.Repeat(" 0", 18) + " 42 100\n")
+	status := []byte("Uid:\t61002\t61002\t61002\t61002\nGid:\t61002\t61002\t61002\t61002\n")
+	if got, err := upgradeProcessStart(731, stat, status, UID); err != nil || got != 42 {
+		t.Fatal(got, err)
+	}
+	if _, err := upgradeHelperStart(731, stat, status); err != ErrRecoveryRequired {
+		t.Fatal("node accepted as root helper")
+	}
+	if _, err := upgradeProcessStart(731, stat, []byte(strings.Replace(string(status), "61002", "0", 1)), UID); err != ErrRecoveryRequired {
+		t.Fatal("inconsistent node credentials")
+	}
+}

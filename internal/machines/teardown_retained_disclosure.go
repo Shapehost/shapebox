@@ -3,7 +3,7 @@ package machines
 import (
 	"context"
 	"slices"
-	"strings"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/teardownproof"
@@ -22,26 +22,14 @@ type retainedDisclosurePin struct {
 // the entire audit chain at disclosure and independent enrollment evidence.
 type retainedDisclosureSource func(context.Context, int) (teardownAssignmentReview, [2][]byte, [32]byte, []audit.Row, error)
 
-func retainedDisclosureReviewer(pins []retainedDisclosurePin, read retainedDisclosureSource) teardownproof.RetainedDisclosureCheck {
+func retainedDisclosureReviewer(pins []retainedDisclosurePin, read retainedDisclosureSource, custody retainedDisclosureCustody) teardownproof.RetainedDisclosureCheck {
 	if len(pins) == 0 || len(pins) > 32 || read == nil {
 		return nil
 	}
 	pins = slices.Clone(pins)
-	for i, pin := range pins {
-		scope := pin.export.Scope
-		if !pin.export.valid() || !commandHash.MatchString(pin.plan) || !commandHash.MatchString(pin.receipt) ||
-			pin.plan == pin.receipt || pin.plan == strings.Repeat("0", 64) || pin.receipt == strings.Repeat("0", 64) ||
-			scope.Installation.DataIdentity != pins[0].export.Scope.Installation.DataIdentity {
-			return nil
-		}
-		for _, earlier := range pins[:i] {
-			prior := earlier.export.Scope
-			if pin.plan == earlier.plan || pin.receipt == earlier.receipt ||
-				pin.plan == earlier.receipt || pin.receipt == earlier.plan || scope.NodeID == prior.NodeID ||
-				scope.InstallPlanSHA256 == prior.InstallPlanSHA256 || scope.Installation.Enrollment == prior.Installation.Enrollment {
-				return nil
-			}
-		}
+	digest, err := retainedDisclosureDigest(pins, custody.key)
+	if err != nil || custody.fetch == nil {
+		return nil
 	}
 	// The locked caller controls traversal and requires a match at every
 	// index. Never search for another position or cache a prior decision.
@@ -53,7 +41,12 @@ func retainedDisclosureReviewer(pins []retainedDisclosurePin, read retainedDiscl
 		if pin.plan != req.PlanSHA256 || pin.receipt != req.ReceiptSHA256 || !pin.export.Scope.matchesInstallation(req.Installation) {
 			return false
 		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if !custody.current(ctx, digest) {
+			return false
+		}
 		review, approvals, enrollment, rows, err := read(ctx, req.Index)
-		return err == nil && pin.export.matchesRetainedExport(ctx, req.Installation, enrollment, pin.successor, review, approvals, rows)
+		return err == nil && pin.export.matchesRetainedExport(ctx, req.Installation, enrollment, pin.successor, review, approvals, rows) && custody.current(ctx, digest)
 	}
 }

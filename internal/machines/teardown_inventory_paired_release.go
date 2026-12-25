@@ -75,6 +75,10 @@ func (s *Store) releaseTeardownPairs(ctx context.Context, reader *Store, authori
 // Only the issuer retains the revalidation state. Never return it to the
 // node or reconstruct it from a disclosure event.
 func (s *Store) releaseTeardownPairsWithRefresh(ctx context.Context, reader *Store, authority teardownAssignmentAuthority, p teardownExportPins, source teardownReviewSource, inv teardownSignedReview, approve teardownExportApprover) (*teardownSignedReview, *pairedRevalidation, error) {
+	return s.releasePairedWithHandoff(ctx, reader, authority, p, source, inv, approve, nil)
+}
+
+func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, authority teardownAssignmentAuthority, p teardownExportPins, source teardownReviewSource, inv teardownSignedReview, approve teardownExportApprover, handoff *coldTeardownHandoff) (*teardownSignedReview, *pairedRevalidation, error) {
 	if ctx == nil || assignmentReviewExpired(ctx) || s == nil || s.db == nil || reader == nil || reader.db == nil || reader.db == s.db ||
 		source == nil || approve == nil || !authority.validForRead() || !p.valid() || !teardownRequesterMatches(ctx, p.Scope.Actor) ||
 		len(inv.Body) > 4<<20 || len(inv.Signature) != ed25519.SignatureSize {
@@ -141,7 +145,26 @@ func (s *Store) releaseTeardownPairsWithRefresh(ctx context.Context, reader *Sto
 		return nil, nil, err
 	}
 
+	// Only a confirmed append can cross into the disclosure phase. A
+	// failed handoff withholds the export and leaves the event consumed.
+	var retained teardownAssignmentAnchor
+	if handoff != nil {
+		if !live() {
+			return nil, nil, ErrConflict
+		}
+		retained, err = handoff.successor(ctx)
+		if err != nil || !live() || !exactColdSuccessor(p.Tip, retained) {
+			return nil, nil, ErrConflict
+		}
+		// Keep the issuer's predecessor pin for the independent prefix check.
+		after := authority
+		after.Retained = retained
+		source = handoff.pin.coldInstallationSource(handoff.nodes, handoff.want, p.Scope, handoff.revision, s, reader.db, after, approved, handoff.locked)
+	}
 	successor, err := s.checkPairedHandoff(ctx, reader, authority, source, approved, released.Body)
+	if handoff != nil && (err != nil || successor != retained || !live()) {
+		return nil, nil, ErrConflict
+	}
 	if err != nil {
 		return nil, nil, err
 	}

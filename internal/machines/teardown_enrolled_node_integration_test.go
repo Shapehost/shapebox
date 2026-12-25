@@ -306,7 +306,7 @@ func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, sc
 		reads := 0
 		directory.retain(func(original teardownproof.RetainedRequest) teardownproof.RetainedDisclosureCheck {
 			pins := []retainedDisclosurePin{{plan: original.PlanSHA256, receipt: original.ReceiptSHA256, export: p, successor: retainedHead}}
-			return retainedDisclosureReviewer(pins, func(ctx context.Context, index int) (teardownAssignmentReview, [2][]byte, [32]byte, []audit.Row, error) {
+			return fixtureDisclosureReviewer(t, pins, func(ctx context.Context, index int) (teardownAssignmentReview, [2][]byte, [32]byte, []audit.Row, error) {
 				if index != 0 || ctx.Err() != nil {
 					t.Fatal("wrong retained record")
 				}

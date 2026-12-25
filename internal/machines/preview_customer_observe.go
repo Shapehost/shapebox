@@ -30,6 +30,9 @@ type customerAuthoritySet struct {
 type customerReviewSource struct {
 	mu     sync.RWMutex
 	active *customerAuthoritySet
+	// File-backed sources recheck their pinned input under the same lock
+	// before lookup, after observation and before committing the proof.
+	intact func() bool
 }
 
 type customerDNSReview struct {
@@ -57,7 +60,7 @@ func (r customerDNSReview) acquire() bool {
 	if r.source == nil || r.set == nil || !r.source.mu.TryRLock() {
 		return false
 	}
-	if r.source.active != r.set {
+	if r.source.active != r.set || (r.source.intact != nil && !r.source.intact()) {
 		r.release()
 		return false
 	}
@@ -74,15 +77,15 @@ func (r customerDNSReview) current() bool {
 	return true
 }
 
-func (s *Store) checkCustomerDNS(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview) ([32]byte, error) {
+func (s *Store) checkCustomerDNS(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview) (customerProofRecord, error) {
 	return s.observeReviewedCustomerProof(ctx, p, dashboard, shared, review, previeworigin.ReadCustomerTXT)
 }
 
 // Verify authority on both sides of the network wait. The read callback
 // receives the stored canonical origin and a copy of the reviewed addresses. Neither the session row nor
 // the project's advisory lock should be held while the resolver is busy.
-func (s *Store) observeReviewedCustomerProof(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview, read func(context.Context, string, []netip.Addr) (string, error)) ([32]byte, error) {
-	var zero [32]byte
+func (s *Store) observeReviewedCustomerProof(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview, read func(context.Context, string, []netip.Addr) (string, error)) (customerProofRecord, error) {
+	var zero customerProofRecord
 	if read == nil || !review.current() {
 		return zero, ErrInvalid
 	}

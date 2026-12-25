@@ -715,7 +715,9 @@ nonnegative integer. A counter absent throughout is omitted. An incident
 followed by a reset between scrapes can go undetected.
 
 A duplicate series or nonfinite value for a refusal or OOM counter
-invalidates the scrape. Every such failure counts toward
+invalidates the scrape. A recorded failure must give an error and carry
+no measurements. Single and combined reports reject inconsistent rows
+even within the configured failure tolerance. Every such failure counts toward
 `scrape_failure_ratio`. Failures strictly before the selected baseline
 do not affect the incident check. From the baseline timestamp onward,
 a malformed counter fails its check even when the scrape failure ratio

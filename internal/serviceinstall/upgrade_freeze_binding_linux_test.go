@@ -147,7 +147,7 @@ func TestUpgradeForwardFreeze(t *testing.T) {
 						want := upgradeFreezeIntent{
 							Version: 1, Nonce: got.Nonce, NodeID: evidence.NodeID, InstalledPlanSHA256: evidence.Installed.Digest,
 							DataDevice: snapshot.DataDevice, DataInode: snapshot.DataInode,
-							Attempt:               upgradeReplayBinding{evidence.HeadReceiptSHA256, tail.Reviewed, hash(c.raw)},
+							Attempt:               upgradeReplayBinding{FromReceiptSHA256: evidence.HeadReceiptSHA256, PlanSHA256: tail.Reviewed, AuthorizationSHA256: hash(c.raw)},
 							AdmissionClosedSHA256: hash([]byte(tail.Records["admission_closed.json"])),
 							GenerationSHA256:      g.SHA256(), BootID: g.BootID, CgroupDevice: g.CgroupDevice, CgroupInode: g.CgroupInode,
 							HelperPID: helper.pid, HelperStart: helper.start, HelperSHA256: helper.digest, Executable: helper.executable,

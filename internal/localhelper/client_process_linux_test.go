@@ -11,21 +11,40 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
-func TestProbeProcess(t *testing.T) {
+func processListener(t *testing.T, mode string) (context.Context, string, int) {
+	t.Helper()
 	// Bind in a child so the peer is never the container's PID 1.
 	const child = "SHAPEBOX_TEST_PROBE_LISTENER"
-	if os.Getenv(child) == "1" {
+	if reply := os.Getenv(child); reply != "" {
 		listener, err := net.Listen("unix", "helper.sock")
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer listener.Close()
 		server := http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet || r.RequestURI != "/v1/probe" {
+			if r.Method != http.MethodGet {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if reply != "probe" && r.RequestURI == "/v1/linux-smoke/generation" {
+				g := runtimeObservation()
+				if reply == "invalid" {
+					g.Ready = true
+				}
+				json.NewEncoder(w).Encode(g)
+				if reply == "trailing" {
+					io.WriteString(w, "{}")
+				}
+				return
+			}
+			if reply != "probe" || r.RequestURI != "/v1/probe" {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -38,10 +57,10 @@ func TestProbeProcess(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, "/proc/self/exe", "-test.timeout=15s", "-test.run=^TestProbeProcess$")
 	cmd.Dir = t.TempDir()
-	cmd.Env = append(os.Environ(), child+"=1")
+	cmd.Env = append(os.Environ(), child+"="+mode)
 	cmd.Stderr = os.Stderr
 	ready, err := cmd.StdoutPipe()
 	if err != nil {
@@ -50,17 +69,20 @@ func TestProbeProcess(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		cancel()
 		_ = cmd.Wait()
-	}()
+	})
 	var signal [1]byte
 	if _, err := io.ReadFull(ready, signal[:]); err != nil || signal[0] != '!' {
 		t.Fatal("listener did not start", err)
 	}
 
-	socket := filepath.Join(cmd.Dir, "helper.sock")
-	pid := cmd.Process.Pid
+	return ctx, filepath.Join(cmd.Dir, "helper.sock"), cmd.Process.Pid
+}
+
+func TestProbeProcess(t *testing.T) {
+	ctx, socket, pid := processListener(t, "probe")
 	check := ProbeProcess
 	probe, err := check(ctx, socket, pid)
 	if os.Geteuid() != 0 {
@@ -87,6 +109,14 @@ func TestProbeProcess(t *testing.T) {
 		t.Fatal("accepted canceled probe")
 	}
 
+	requireReplacementRefusal(t, ctx, socket, func() error {
+		_, err := check(ctx, socket, pid)
+		return err
+	})
+}
+
+func requireReplacementRefusal(t *testing.T, ctx context.Context, socket string, check func() error) {
+	t.Helper()
 	// Keep the original listener alive while a process with the same UID
 	// binds its name. The replacement must receive no HTTP bytes.
 	if err := os.Rename(socket, socket+".original"); err != nil {
@@ -97,7 +127,7 @@ func TestProbeProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer replacement.Close()
-	if _, err := check(ctx, socket, pid); err == nil || ctx.Err() != nil {
+	if err := check(); err == nil || ctx.Err() != nil {
 		t.Fatal("replacement was accepted or rejection waited for timeout")
 	}
 	deadline := time.Now().Add(time.Second)
@@ -112,7 +142,49 @@ func TestProbeProcess(t *testing.T) {
 	if err := conn.SetReadDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
+	var signal [1]byte
 	if n, err := conn.Read(signal[:]); n != 0 || err != io.EOF {
 		t.Fatalf("expected close before HTTP, read %d bytes, err %v", n, err)
+	}
+}
+
+func TestGenerationProcess(t *testing.T) {
+	for _, mode := range []string{"valid", "invalid", "trailing"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, socket, pid := processListener(t, mode)
+			check := GenerationProcess
+			requireZero := func(g hostruntime.GenerationObservation, err error) {
+				t.Helper()
+				if err == nil || !reflect.DeepEqual(g, hostruntime.GenerationObservation{}) {
+					t.Fatal("expected refusal without generation evidence", err)
+				}
+			}
+			if os.Geteuid() != 0 {
+				requireZero(GenerationProcess(ctx, socket, pid))
+				// Exercise the transport on non-root CI without relaxing the public API.
+				check = func(ctx context.Context, path string, expected int) (hostruntime.GenerationObservation, error) {
+					return generationForPeer(ctx, path, clientPeer{uid: uint32(os.Geteuid()), pid: expected})
+				}
+			}
+			got, err := check(ctx, socket, pid)
+			if mode != "valid" {
+				requireZero(got, err)
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, runtimeObservation()) {
+				t.Fatal("unexpected generation observation", err)
+			}
+			for _, invalid := range []int{-1, 0, 1} {
+				requireZero(GenerationProcess(ctx, socket, invalid))
+			}
+			canceled, cancel := context.WithCancel(ctx)
+			cancel()
+			requireZero(check(canceled, socket, pid))
+			requireReplacementRefusal(t, ctx, socket, func() error {
+				got, err := check(ctx, socket, pid)
+				requireZero(got, err)
+				return err
+			})
+		})
 	}
 }

@@ -49,7 +49,7 @@ func verifiedManifest(ctx context.Context, mp, sp string, pub ed25519.PublicKey,
 	if e != nil || len(sig) != ed25519.SignatureSize || !ed25519.Verify(pub, append([]byte(domain), b...), sig) {
 		return zero, Digests{}, ErrInvalid
 	}
-	if m.KeyID != KeyID(pub) || m.Version != want.Version || m.OS != want.OS || m.Arch != want.Arch {
+	if m.KeyID != KeyID(pub) || m.Version != want.Version || m.OS != want.OS || m.Arch != want.Arch || !want.matchesReview(m) {
 		return zero, Digests{}, ErrInvalid
 	}
 	mh, sh := sha256.Sum256(b), sha256.Sum256(sig)

@@ -125,3 +125,18 @@ after cancellation and the store directory was empty after cleanup. The
 tests inject cancellation at return boundaries. They provide no timing
 bound for a blocked system call. [Operational handling](../runbooks/checkpoint-fault-gates.md#blocked-checkpoint-io-ckp-24)
 still needs an installed drill. CKP-24 remains open.
+
+### Hosted Linux verification
+
+At `d9d7e2d90` the [checkpoint job](https://github.com/Shapehost/shapebox/actions/runs/51773505757/job/160056275044)
+recorded a pass for each of the five store cases above. The
+[host runtime job](https://github.com/Shapehost/shapebox/actions/runs/51773505757/job/160056274694)
+also passed the pre-cancelled read and all six cases of
+[`TestCheckpointContextReaderAfterBlockedRead`](../../internal/hostruntime/checkpoint_backend_linux_test.go).
+Each cancelled read produced zero destination writes, including the two
+cases that preserved a source error. The live control copied all four
+bytes in one write when the source returned data and EOF together.
+
+The host runtime job skipped `TestTransitionSpawnGuardRefusalSettlesOnRealBoot`.
+The reader fixture controls when the blocked read returns. It cannot
+establish a kernel I/O deadline or a real boot outcome.

@@ -27,3 +27,25 @@ func TestReleaseDispatchRejectsMissingKeyWithoutReceipt(t *testing.T) {
 		t.Fatalf("unexpected result: %v", err)
 	}
 }
+
+func checkReleaseReviewPins(t *testing.T, args []string, commit, digest string, receipt []byte) {
+	t.Helper()
+	const source = "--expected-source-commit"
+	const archive = "--expected-archive-sha256"
+	var out bytes.Buffer
+	if err := releaseCommand(append(args, source, commit, archive, digest), &out); err != nil || !bytes.Equal(out.Bytes(), receipt) {
+		t.Fatalf("%s with matching review pins changed the receipt: %v", args[0], err)
+	}
+	for _, pins := range [][]string{
+		{source, commit}, {archive, digest}, {source + "=", archive + "="},
+		{source, commit, archive, digest, source, commit},
+		{source, commit, archive, digest, archive, digest},
+		{source, strings.Repeat("b", 40), archive, digest},
+		{source, commit, archive, strings.Repeat("b", 64)},
+	} {
+		out.Reset()
+		if err := releaseCommand(append(args, pins...), &out); err == nil || out.Len() != 0 {
+			t.Fatalf("%s accepted invalid review pins %q", args[0], pins)
+		}
+	}
+}

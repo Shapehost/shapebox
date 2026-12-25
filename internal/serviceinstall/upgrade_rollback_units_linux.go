@@ -76,11 +76,24 @@ func parseRollbackUnit(raw []byte, name string, want ServiceState) (string, uint
 // Only the forward helper may have a live main process.
 type upgradeUnitObservation struct {
 	ServiceState
-	control string
-	changed uint64
+	control    string
+	changed    uint64
+	invocation string
+	started    uint64
 }
 
 func parseUpgradeUnit(raw []byte, name string) (upgradeUnitObservation, error) {
+	return parseUpgradeUnitState(raw, name, false)
+}
+
+func parseUpgradeUnitState(raw []byte, name string, runningNode bool) (upgradeUnitObservation, error) {
+	properties := upgradeUnitProperties
+	if runningNode {
+		if name != nodeUnitName {
+			return upgradeUnitObservation{}, ErrRecoveryRequired
+		}
+		properties = runningNodeProperties
+	}
 	if len(raw) == 0 || len(raw) > 4096 || raw[len(raw)-1] != '\n' {
 		return upgradeUnitObservation{}, ErrRecoveryRequired
 	}
@@ -92,7 +105,7 @@ func parseUpgradeUnit(raw []byte, name string) (upgradeUnitObservation, error) {
 		}
 		values[k] = v
 	}
-	for key := range strings.SplitSeq(upgradeUnitProperties, ",") {
+	for key := range strings.SplitSeq(properties, ",") {
 		if _, ok := values[key]; !ok {
 			return upgradeUnitObservation{}, ErrRecoveryRequired
 		}
@@ -101,7 +114,7 @@ func parseUpgradeUnit(raw []byte, name string) (upgradeUnitObservation, error) {
 	stamp := values["StateChangeTimestampMonotonic"]
 	changed, err := strconv.ParseUint(stamp, 10, 64)
 	pid, pidErr := strconv.ParseUint(values["MainPID"], 10, 31)
-	if len(values) != strings.Count(upgradeUnitProperties, ",")+1 ||
+	if len(values) != strings.Count(properties, ",")+1 ||
 		values["Id"] != name || values["DropInPaths"] != "" ||
 		values["ControlPID"] != "0" || values["Job"] != "" || values["TriggeredBy"] != "" ||
 		group != "" && group != "/system.slice/"+name ||
@@ -109,11 +122,20 @@ func parseUpgradeUnit(raw []byte, name string) (upgradeUnitObservation, error) {
 		err != nil || changed == 0 || changed == ^uint64(0) || strconv.FormatUint(changed, 10) != stamp {
 		return upgradeUnitObservation{}, ErrRecoveryRequired
 	}
-	return upgradeUnitObservation{
+	unit := upgradeUnitObservation{
 		ServiceState: ServiceState{
 			LoadState: values["LoadState"], ActiveState: values["ActiveState"], SubState: values["SubState"],
 			FragmentPath: values["FragmentPath"], MainPID: int(pid), UnitFileState: values["UnitFileState"],
 		},
 		control: group, changed: changed,
-	}, nil
+	}
+	if runningNode {
+		unit.invocation = values["InvocationID"]
+		rawStart := values["ExecMainStartTimestampMonotonic"]
+		unit.started, err = strconv.ParseUint(rawStart, 10, 64)
+		if values["NRestarts"] != "0" || err != nil || strconv.FormatUint(unit.started, 10) != rawStart || !unit.validInvocation() {
+			return upgradeUnitObservation{}, ErrRecoveryRequired
+		}
+	}
+	return unit, nil
 }

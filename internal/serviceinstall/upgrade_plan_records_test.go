@@ -8,6 +8,9 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 func upgradeRecords(t *testing.T, f *upgradeFixture, attempt upgradeReplayAttempt) map[string]string {
@@ -19,13 +22,13 @@ func upgradeRecords(t *testing.T, f *upgradeFixture, attempt upgradeReplayAttemp
 	plan := upgradeJSON(t, upgradeJournalPlan{1, f.b, auth})
 	records := map[string]string{"plan.json": string(plan)}
 	prev := hash(plan)
-	b := upgradeReplayBinding{f.b.FromReceiptSHA256, prev, f.b.AuthorizationSHA256}
+	b := upgradeReplayBinding{FromReceiptSHA256: f.b.FromReceiptSHA256, PlanSHA256: prev, AuthorizationSHA256: f.b.AuthorizationSHA256}
 	for _, name := range attempt.Stages {
 		raw := upgradeJSON(t, upgradeJournalStage{name, b, prev})
 		records[name+".json"] = string(raw)
 		prev = hash(raw)
 	}
-	records["receipt.json"] = string(upgradeJSON(t, upgradeJournalReceipt{b, attempt.Stages, prev, attempt.Outcome}))
+	records["receipt.json"] = string(upgradeJSON(t, upgradeJournalReceipt{Binding: b, Stages: attempt.Stages, LastStageSHA256: prev, Outcome: attempt.Outcome}))
 	return records
 }
 
@@ -202,5 +205,118 @@ func TestUpgradePlanRetainedRollbackIntent(t *testing.T) {
 				t.Fatal("invalid journal produced a projection", err)
 			}
 		})
+	}
+}
+
+func upgradeFullRecords(t *testing.T, f *upgradeFixture, fromManifest, preflight, toGeneration string) map[string]string {
+	t.Helper()
+	records := upgradeRecords(t, f, upgradeReplayFixture().Attempts[1])
+	var receipt upgradeJournalReceipt
+	target, ok := upgradedPlan(f.e.Installed, f.e.Manifest)
+	if !ok || !canonicalUpgradeRecord(records["receipt.json"], &receipt) {
+		t.Fatal("invalid completed fixture")
+	}
+	c := &upgradegrant.Completion{
+		Version: 1, Class: "ii", Ready: "not_claimed",
+		FromManifestSHA256: fromManifest, ToManifestSHA256: f.b.ManifestSHA256,
+		FromGenerationSHA256: f.b.GenerationSHA256, ToGenerationSHA256: toGeneration,
+	}
+	for i := range receipt.Stages {
+		c.StageTimes = append(c.StageTimes, f.now.UTC().Add(time.Duration(i)*time.Second))
+	}
+	add := func(path, digest string, mode uint32) {
+		c.Files = append(c.Files, upgradegrant.ReceiptFile{Path: path, SHA256: digest, Mode: mode, Device: 1, Inode: uint64(100 + len(c.Files))})
+	}
+	add(configRoot+"/preflight.json", preflight, 0600)
+	add(unitPath(helperUnitName), hash([]byte(target.HelperUnit)), 0644)
+	if target.Forwarding != nil {
+		add(unitPath(networkUnitName), hash([]byte(target.Forwarding.Unit)), 0644)
+	}
+	add(unitPath(nodeUnitName), hash([]byte(target.NodeUnit)), 0644)
+	add(installedAgentPath(target), target.Agent.SHA256, 0555)
+	receipt.Completion = c
+	if !receipt.ValidCompletion() {
+		t.Fatal("invalid full fixture")
+	}
+	records["receipt.json"] = string(upgradeJSON(t, receipt))
+	return records
+}
+
+func TestUpgradePlanCompletionBindings(t *testing.T) {
+	for _, forwarding := range []bool{false, true} {
+		f := newUpgradeFixture(t)
+		if forwarding {
+			p := f.e.Installed
+			p.Config.ManagedIPv4Forwarding = true
+			p.Forwarding = &ForwardingPlan{Before: forwardingFixture()}
+			f.e.Installed = SealPlan(p)
+			f.b.FromPlanSHA256 = f.e.Installed.Digest
+		}
+		inv := upgradeInventory{NodeID: f.a.NodeID, History: map[string]upgradeHistoricalProof{f.b.FromReceiptSHA256: {f.e, f.now}}}
+		records := upgradeFullRecords(t, f, hash([]byte("previous manifest")), hash([]byte("preflight")), hash([]byte("new generation")))
+		a, err := inv.verifyRecords(records)
+		if err != nil || a.Completion == nil || a.AuthorizationID != f.a.ID {
+			t.Fatal("lost valid completion", forwarding, err)
+		}
+		compact := upgradeRecords(t, f, upgradeReplayFixture().Attempts[1])
+		if got, err := inv.verifyRecords(compact); err != nil || got.Completion != nil {
+			t.Fatal("compact replay changed", err)
+		}
+		early := *f
+		early.a.IssuedAt = f.now.Add(time.Second)
+		if _, err := inv.verifyRecords(upgradeRecords(t, &early, upgradeReplayFixture().Attempts[1])); err != nil {
+			t.Fatal("legacy clock skew", err)
+		}
+		if _, err := inv.verifyRecords(upgradeFullRecords(t, &early, hash([]byte("previous manifest")), hash([]byte("preflight")), hash([]byte("new generation")))); err != ErrRecoveryRequired {
+			t.Fatal("full intent precedes issuance", err)
+		}
+		for _, fault := range []string{"intent", "source generation", "target manifest", "wrong executable", "helper", "node", "forwarding", "missing time", "rollback"} {
+			t.Run(fault, func(t *testing.T) {
+				bad := maps.Clone(records)
+				var receipt upgradeJournalReceipt
+				if !canonicalUpgradeRecord(bad["receipt.json"], &receipt) {
+					t.Fatal("invalid full receipt")
+				}
+				c := receipt.Completion
+				other := hash([]byte("substitution"))
+				switch fault {
+				case "intent":
+					c.StageTimes[0] = c.StageTimes[0].Add(time.Millisecond)
+				case "source generation":
+					c.FromGenerationSHA256 = other
+				case "target manifest":
+					c.ToManifestSHA256 = other
+				case "wrong executable":
+					last := &c.Files[len(c.Files)-1]
+					last.SHA256, last.Path = other, releaseRoot+"/releases/"+other+"/node-agent"
+				case "helper":
+					c.Files[1].SHA256 = other
+				case "node":
+					c.Files[len(c.Files)-2].SHA256 = other
+				case "forwarding":
+					if forwarding {
+						c.Files = slices.Delete(c.Files, 2, 3)
+					} else {
+						c.Files = slices.Insert(c.Files, 2, upgradegrant.ReceiptFile{Path: unitPath(networkUnitName), SHA256: other, Mode: 0644, Device: 1, Inode: 500})
+					}
+				case "missing time":
+					c.StageTimes = nil
+				case "rollback":
+					bad = upgradeRecords(t, f, upgradeReplayFixture().Attempts[0])
+					receipt = upgradeJournalReceipt{}
+					if !canonicalUpgradeRecord(bad["receipt.json"], &receipt) {
+						t.Fatal("invalid rollback fixture")
+					}
+					receipt.Completion = c
+				}
+				if fault != "missing time" && fault != "rollback" && !receipt.ValidCompletion() {
+					t.Fatal("substitution should pass shape checks")
+				}
+				bad["receipt.json"] = string(upgradeJSON(t, receipt))
+				if got, err := inv.verifyRecords(bad); err != ErrRecoveryRequired || got.Completion != nil || got.AuthorizationID != "" || got.Stages != nil {
+					t.Fatal("replayed conflicting completion", err)
+				}
+			})
+		}
 	}
 }

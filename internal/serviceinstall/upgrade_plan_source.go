@@ -128,11 +128,12 @@ func (s upgradeCurrentSource) current(ctx context.Context) (upgradeCurrentReply,
 // transitions valid. This projection covers only class (ii) binary changes.
 // Neither runtime trust rotation nor a security floor override is encoded.
 type upgradeHistoryPins struct {
-	// Even a verified rollback consumes the attempt. A later host check
-	// cannot come from before the preceding intent.
-	lastIntent               time.Time
+	// Full receipts bind the last stage. Compact receipts and verified
+	// rollbacks establish only the intent time as a lower bound.
+	lastObservationFloor     time.Time
 	nonPublishers            map[string]bool
 	plan, release, dataFloor string
+	manifestSHA256           string
 	securityFloor            int
 	artifacts                hostruntime.RuntimeArtifacts
 	preflight                string
@@ -244,7 +245,7 @@ func (pins upgradeHistoryPins) target(e upgradePlanEvidence, initial upgradeInit
 func (pins upgradeHistoryPins) matches(e upgradePlanEvidence) bool {
 	order, err := release.CompareVersions(e.DataFloor, pins.dataFloor)
 	g := e.Generation
-	return !e.Host.ObservedAt.Before(pins.lastIntent) && err == nil && order >= 0 && e.SecurityFloor != nil && *e.SecurityFloor >= pins.securityFloor &&
+	return !e.Host.ObservedAt.Before(pins.lastObservationFloor) && err == nil && order >= 0 && e.SecurityFloor != nil && *e.SecurityFloor >= pins.securityFloor &&
 		e.InstalledRelease == pins.release && e.Installed.Digest == pins.plan &&
 		(pins.preflight == "" || (g.Artifacts != nil && pins.preflight == g.PreflightPolicySHA256 && pins.artifacts == *g.Artifacts))
 }
@@ -252,7 +253,7 @@ func (pins upgradeHistoryPins) matches(e upgradePlanEvidence) bool {
 // advance follows a verified terminal receipt and its authenticated target.
 // The first proof starts from the independent install. Each later proof must
 // continue the full expected plan, including after a rollback.
-func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeReplayAttempt, initial upgradeInitialInstall) bool {
+func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeReplayAttempt, initial upgradeInitialInstall, targetManifestSHA256 string) bool {
 	if !pins.matches(proof.upgradePlanEvidence) {
 		return false
 	}
@@ -265,7 +266,17 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 	}
 	g := proof.Generation
 	next := *pins
-	next.lastIntent = proof.IntentTime
+	next.lastObservationFloor = proof.IntentTime
+	if completion := a.Completion; completion != nil {
+		// verifyRecords checks the ordered stages and file inventory.
+		// Only the installation history supplies the predecessor manifest
+		// and the original helper input needed to derive the new preflight.
+		if completion.FromManifestSHA256 != pins.manifestSHA256 || len(completion.Files) == 0 ||
+			completion.Files[0].SHA256 != to || len(completion.StageTimes) == 0 {
+			return false
+		}
+		next.lastObservationFloor = completion.StageTimes[len(completion.StageTimes)-1]
+	}
 	next.dataFloor, next.securityFloor = proof.DataFloor, *proof.SecurityFloor
 	next.artifacts, next.preflight = *g.Artifacts, g.PreflightPolicySHA256
 	c := proof.Compat.Record
@@ -292,6 +303,7 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 	}
 	if a.Outcome == "completed" {
 		next.release = proof.Manifest.Version
+		next.manifestSHA256 = targetManifestSHA256
 		next.securityFloor = c.Epoch()
 		next.plan = target.Digest
 		next.installedPreflightSHA256 = to
@@ -471,8 +483,9 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 		// verifyRecords has bound the canonical manifest digest to the CP
 		// authorization. Require the exact independently authenticated outputs.
 		manifest, err := release.Canonical(proof.Manifest)
-		archive := s.Releases[hash(manifest)]
-		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advance(proof, a, s.Initial) {
+		targetManifestSHA256 := hash(manifest)
+		archive := s.Releases[targetManifestSHA256]
+		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advance(proof, a, s.Initial, targetManifestSHA256) {
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
 		used[a.Intent.AuthorizationSHA256] = a.AuthorizationID

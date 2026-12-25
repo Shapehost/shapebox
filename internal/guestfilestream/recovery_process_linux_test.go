@@ -263,3 +263,75 @@ func checkInterruptedCommit(t *testing.T, published bool, point, base, torn stri
 		t.Fatal("durable evidence replaced")
 	}
 }
+
+// A name collision is definitive only after the refusal has been recorded.
+// Exit in a separate process so session cleanup cannot finish the refusal.
+func TestRecoveryProcessRefusedPut(t *testing.T) {
+	for _, tc := range []struct {
+		name, point     string
+		refused, staged bool
+	}{
+		{"before_refusal", "refused.json:create", false, true},
+		{"before_unlink", "refused:unlink", true, true},
+		{"before_release", "released.json:create", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			e, root := engineFixture(t)
+			data := []byte("new payload")
+			c := engineCommand("1", data)
+			d := preparedPut(t, e, c, data)
+			target := filepath.Join(root, "workspace", c.Name)
+			write(t, target, "existing data")
+			original, err := os.Lstat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = e.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			dir := journalDir(root, c.TransferID)
+			payload := filepath.Join(dir, "payload")
+			interruptRecovery(t, root, interruptionRequest{Command: c, Commit: &d}, tc.point)
+			before := tree(t, dir)
+			if before["commit.json"] == "" || (before["refused.json"] != "") != tc.refused || before["released.json"] != "" || exists(payload) != tc.staged {
+				t.Fatal("wrong interrupted refusal boundary", names(t, dir))
+			}
+			after := reopen(t, root, epochB)
+			next := commandAt("2", "next.bin", epochB, []byte("next"))
+			if !tc.refused {
+				if _, err := after.Prepare(ctx, next); !errors.Is(err, ErrCapacity) {
+					t.Fatal("unproved refusal lost staging hold", err)
+				}
+				if _, err := after.Release(ctx, c); !errors.Is(err, ErrUncertain) {
+					t.Fatal("unproved refusal released", err)
+				}
+				if !reflect.DeepEqual(before, tree(t, dir)) {
+					t.Fatal("uncertain journal changed")
+				}
+			} else {
+				var recorded diskRecord
+				if err := json.Unmarshal([]byte(before["refused.json"]), &recorded); err != nil || recorded.Receipt == nil {
+					t.Fatal("no refusal receipt", err)
+				}
+				refusedReceipt(t, c, d, *recorded.Receipt)
+				nd := preparedPut(t, after, next, []byte("next"))
+				if _, err := after.Commit(ctx, next, nd); err != nil {
+					t.Fatal("new upload failed", err)
+				}
+				for range 2 {
+					status, err := after.Lookup(ctx, c)
+					if err != nil || status.State != "released" || status.Receipt == nil || *status.Receipt != *recorded.Receipt || exists(payload) {
+						t.Fatal("refusal did not replay exactly", err)
+					}
+				}
+			}
+			if current, err := os.Lstat(target); err != nil || !os.SameFile(original, current) {
+				t.Fatal("tenant file replaced", err)
+			}
+			if got, err := os.ReadFile(target); err != nil || string(got) != "existing data" {
+				t.Fatal("tenant contents changed", err)
+			}
+		})
+	}
+}

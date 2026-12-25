@@ -19,6 +19,33 @@ type customerPreviewRecord struct {
 	Receipt    [32]byte
 }
 
+// Keep the bytes immutable until the verification transaction commits.
+// The operator must deliver the pin separately from the record.
+type customerProofRecord struct {
+	raw          string
+	pin, receipt [32]byte
+	expires      int64
+}
+
+func makeCustomerProofRecord(scope previeworigin.CustomerScope, dashboard, shared string, a customerPreviewAssignment, binding string, digest [32]byte, expires int64) (customerProofRecord, error) {
+	var zero customerProofRecord
+	if expires <= 0 || expires > a.Expires.Unix() {
+		return zero, ErrConflict
+	}
+	original := a.commitment(binding)
+	a.Expires = a.Expires.UTC()
+	raw, err := json.Marshal(customerPreviewRecord{Version: 1, Assignment: a, BindingID: binding, Receipt: digest})
+	if err != nil {
+		return zero, ErrConflict
+	}
+	pin := sha256.Sum256(raw)
+	proof, err := decodeCustomerPreviewRecord(scope, dashboard, shared, raw, pin)
+	if err != nil || proof.assignment.commitment(scope.Binding) != original {
+		return zero, ErrConflict
+	}
+	return customerProofRecord{raw: string(raw), pin: pin, receipt: digest, expires: expires}, nil
+}
+
 func decodeCustomerPreviewRecord(scope previeworigin.CustomerScope, dashboard, shared string, raw []byte, pin [32]byte) (customerRouteProof, error) {
 	var zero customerRouteProof
 	if len(raw) == 0 || len(raw) > guestpreview.MaxEnvelopeBytes || pin == [32]byte{} ||

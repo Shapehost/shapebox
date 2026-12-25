@@ -55,7 +55,13 @@ INSTALL_TOOL = HERE.parent / 'release_n_lab02_install.py'
 PLACEHOLDER = '<pinned at merge>'
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
 RUN_FILE = re.compile(r'^r([1-9])\.json$')
-PROBES = ('impersonating_origin', 'wrong_execution_key', 'source_keys', 'tampered_receipt', 'missing_receipt')
+PROBES = ('impersonating_origin', 'wrong_execution_key', 'source_keys', 'tampered_receipt', 'missing_receipt', 'changed_receipt')
+RECEIPT_REASON = 'control plane failed: restored installation receipt is missing, incomplete or does not match configuration'
+KEY_REASON = ("control plane failed: restored installation keys are missing, do not match the restored metadata, "
+              "or are the source installation's keys")
+REQUIRED_CHECKS = {'served', 'snapshot_before_t0', 'receipt_complete_fenced', 'fresh_keys', 'verify_restore_dropped',
+                   'marker_absent_in_target', 'marker_on_original_after_snapshot', 'older_data_present', 'fencing_complete',
+                   'publications_restorable', 'target_stopped', 'startup_refusals_all_refused'}
 RTO_PARTS = ('copy', 'unseal', 'key_bundle_check', 'verify_restore', 'provision_target', 'restore', 'startup')
 MIN_RUNS, MIN_ENTRIES = 3, 2
 # Anything that looks like a credential, URL with credentials or key material.
@@ -231,6 +237,19 @@ def milliseconds(value):
     return int(ms)
 
 
+def verified_refusals(probes):
+    """A crash, unrelated startup error or missing probe is not a gate refusal."""
+    if not isinstance(probes, dict) or set(probes) != set(PROBES):
+        return False
+    for name, result in probes.items():
+        expected = KEY_REASON if name in ('wrong_execution_key', 'source_keys') else RECEIPT_REASON
+        if (not isinstance(result, dict) or result.get('result') != 'refused'
+                or type(result.get('exit')) is not int or result['exit'] != 1
+                or result.get('reason') != expected):
+            return False
+    return True
+
+
 def verified_before(entries, name, entry):
     """Match the restore to exactly one verified entry observed at O.1."""
     if not isinstance(entries, list) or not isinstance(name, str) or not re.fullmatch(r'cp-[0-9]{8}T[0-9]{6}Z', name):
@@ -355,28 +374,35 @@ def evaluate(evidence, key_custody, objectives, tool):
         ok &= need(r.get('release_sha256') == {'control-plane': pins['bin/control-plane'],
                                                'control-plane-recovery': pins['bin/control-plane-recovery']},
                    '%s: binaries are not release N' % tag)
-        checks = r.get('checks') or {}
+        checks = fields(r.get('checks'))
+        required = REQUIRED_CHECKS | ({'key_bundle_verified'} if key_custody == 'onhost' else set())
+        ok &= need(required.issubset(checks), '%s: incomplete restore checks' % tag)
         ok &= need(checks and all(v is True for v in checks.values()), '%s: a check failed: %s' % (
             tag, ','.join(sorted(k for k, v in checks.items() if v is not True)) or 'none recorded'))
         refusals = r.get('startup_refusals') or {}
-        ok &= need(sorted(refusals) == sorted(PROBES) and all((v or {}).get('result') == 'refused' for v in refusals.values()),
-                   '%s: not all five startup refusals held' % tag)
+        ok &= need(verified_refusals(refusals), '%s: not all six startup refusals held' % tag)
         rs = r.get('restored_state') or {}
         ok &= need(rs.get('marker_rows_target') == 0 and rs.get('marker_after_snapshot_original') == 1,
                    '%s: marker not absent in the target or not on the original after the snapshot' % tag)
         ok &= need(rs.get('projects_missing_in_target') == 0 and (rs.get('projects_at_snapshot_original') or 0) >= 1,
                    '%s: older data missing' % tag)
         ok &= need(rs.get('nodes_not_revoked') == 0 and rs.get('unrevoked_sessions') == 0, '%s: fencing incomplete' % tag)
-        receipt = r.get('receipt') or {}
-        ok &= need(receipt.get('mode') == 'fenced' and receipt.get('completed') is True and receipt.get('keys_differ_from_source') is True
-                   and HEX64.match(str(receipt.get('sha256', ''))), '%s: receipt not a complete fenced restore with fresh keys' % tag)
+        receipt = fields(r.get('receipt'))
+        digest = receipt.get('sha256')
+        receipt_ok = need(receipt.get('mode') == 'fenced' and receipt.get('completed') is True
+                          and receipt.get('keys_differ_from_source') is True and receipt.get('source_execution_key') == 'retained'
+                          and isinstance(digest, str) and HEX64.fullmatch(digest),
+                          '%s: receipt not a complete fenced restore with fresh keys' % tag)
+        receipt_ok &= need(checks.get('receipt_bytes_match') is True and checks.get('startup_receipt_pinned') is True,
+                           '%s: missing receipt comparison or startup pin' % tag)
         entry = r.get('entry_record') if isinstance(r.get('entry_record'), dict) else {}
         times = r.get('times_utc') if isinstance(r.get('times_utc'), dict) else {}
         manifest = entry.get('manifest_sha256')
         backup_ok = need(verified_before(before.get('entries'), r.get('entry'), entry),
                          '%s: expected one matching verified entry in observe-before' % tag)
         backup_ok &= need(receipt.get('backup_manifest_sha256') == manifest, '%s: receipt names another backup' % tag)
-        ok &= backup_ok
+        backup_ok &= need(r.get('manifest_pin_sha256') == manifest, '%s: independent manifest pin differs' % tag)
+        ok &= backup_ok and receipt_ok
         if key_custody == 'offhost':
             try:
                 kb = get('key-bundle-r%d.json' % n)
@@ -387,8 +413,11 @@ def evaluate(evidence, key_custody, objectives, tool):
             ok &= need((r.get('key_bundle') or {}).get('result') == 'verified', '%s: key bundle not verified on host' % tag)
         try:
             c = get('cleanup-r%d.json' % n)
+            receipt_ok &= need(c.get('receipt_sha256') == digest, '%s: cleanup receipt digest differs' % tag)
+            ok &= receipt_ok
             ok &= need(c.get('verdict') == 'clean' and c.get('n') == n and c.get('run') == window, '%s: cleanup not clean' % tag)
         except Refused as e:
+            receipt_ok = False
             ok &= need(False, '%s: %s' % (tag, e))
         try:
             oa = get('observe-after-r%d.json' % n)
@@ -402,7 +431,7 @@ def evaluate(evidence, key_custody, objectives, tool):
         timing_ok = consistent_timing(r, key_custody)
         ok &= need(timing_ok, '%s: missing or inconsistent recovery timing' % tag)
         # A duration without a verified source cannot support a recovery objective.
-        timing_ok &= backup_ok
+        timing_ok &= backup_ok and receipt_ok
         d = r.get('durations_s') if timing_ok else {}
         rec.update({'pass': bool(ok), 'manifest_sha256': manifest, 'snapshot_at': entry.get('snapshot_at'),
                     't0': times.get('t0'), 't_serving': times.get('t_serving'),
@@ -450,6 +479,8 @@ def evaluate(evidence, key_custody, objectives, tool):
         judged = {'status': 'not judged: invalid backup schedule evidence'}
     elif not per_run or any(r['rto_s'] is None for r in per_run):
         judged = {'status': 'not judged: incomplete recovery timing'}
+    elif failures:
+        judged = {'status': 'not judged: incomplete recovery evidence'}
     else:
         judged = {'status': 'judged', 'decided_by': objectives['decided_by'], 'rpo_s': objectives['rpo_s'], 'rto_s': objectives['rto_s'],
                   'rpo_met': worst is not None and worst <= objectives['rpo_s'],

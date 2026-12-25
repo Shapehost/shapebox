@@ -8,7 +8,7 @@ The payloads need root on lab02. These tests run them past the host check on a
 relocated temporary root, with fakes for id, runuser, psql, pg_lsclusters,
 pg_createcluster, pg_dropcluster, systemctl, openssl, the release's
 control-plane-recovery and control-plane (the fake control plane listens on
-a free loopback port in place of 127.0.0.1:18544 and applies the startup gate's five refusals), and a fake /proc.
+a free loopback port in place of 127.0.0.1:18544 and applies the startup gate's six refusals), and a fake /proc.
 Nothing here touches PostgreSQL or any host. The pin rows are checked by
 test_lw12_dr_pins.py, a separate file, so filling them changes no pinned file.
 """
@@ -37,6 +37,9 @@ BOOT = 'd7a1d856-0f6c-4926-9782-064907e41b68'
 RUN = 'lw12-20261214-a'
 ENTRY1, ENTRY2 = 'cp-20261127T023112Z', 'cp-20261128T024501Z'
 MARKER = 'dr-drill-marker-20261214-r1'
+RECEIPT_REASON = 'control plane failed: restored installation receipt is missing, incomplete or does not match configuration'
+KEY_REASON = ("control plane failed: restored installation keys are missing, do not match the restored metadata, "
+              "or are the source installation's keys")
 PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|opt|var|sys|proc|run|usr/lib/postgresql)(?=/)')
 ME = getpass.getuser()
 PY = sys.executable
@@ -205,6 +208,8 @@ def arg(k):
     return a[a.index(k) + 1]
 with open(os.path.join(fake, 'calls.log'), 'a') as f:
     f.write('recovery %s %s\n' % (cmd, ' '.join(a)))
+if cmd in ('decrypt-backup', 'verify-restore', 'restore'):
+    assert a.count('--backup-manifest-sha256') == 1 and arg('--backup-manifest-sha256') == st['manifest_sha256']
 if st.get('fail') == cmd:
     sys.stderr.write('control-plane-recovery: control-plane recovery refused: %s: injected\n' % cmd); sys.exit(1)
 if cmd == 'decrypt-backup':
@@ -225,6 +230,7 @@ elif cmd == 'restore':
     if '--source-execution-key' not in a or arg('--source-execution-key') not in ('retained', 'compromised'):
         sys.stderr.write('control-plane-recovery: control-plane recovery refused: fenced restore requires --source-execution-key\n'); sys.exit(1)
     cfg = json.load(open(arg('--target-config')))
+    assert 'recovery_receipt_sha256' not in cfg
     for k in ('node_ca_cert_file', 'node_ca_key_file', 'execution_signing_key_file'):
         fd = os.open(cfg[k], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600); os.write(fd, b'fresh'); os.close(fd)
     keys = {'node_ca_cert_sha256': 'n' * 64, 'node_ca_spki_sha256': 's' * 64, 'execution_signing_public_key': 'fresh-exec'}
@@ -233,7 +239,7 @@ elif cmd == 'restore':
     if st.get('same_exec_key'):
         src['execution_signing_public_key'] = keys['execution_signing_public_key']
     receipt = {'format': 'agents-cloud-restore-receipt-v2', 'completed': True, 'mode': 'fenced', 'restored_at': '2026-12-14T10:00:05Z',
-               'backup_manifest_sha256': st['manifest_sha256'], 'source_snapshot_at': '2026-11-27T02:31:01.123456Z',
+               'backup_manifest_sha256': st.get('receipt_manifest', st['manifest_sha256']), 'source_snapshot_at': '2026-11-27T02:31:01.123456Z',
                'source_external_origin': 'https://127.0.0.1:18443', 'target_external_origin': cfg['external_origin'], 'schema': 'public',
                'migrations': {'version': 78, 'plan_sha256': 'p' * 64}, 'keys': keys, 'source_keys': src,
                'source_execution_key': st.get('receipt_source_execution_key', arg('--source-execution-key')),
@@ -241,34 +247,51 @@ elif cmd == 'restore':
                'fencing': {'revoked_nodes': 1, 'revoked_auth_sessions': 3}, 'stages': [{'name': 'pg_restore', 'duration_ms': 900}],
                'total_ms': 1500}
     fd = os.open(cfg['recovery_receipt_file'], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    os.write(fd, json.dumps(receipt, indent=2).encode()); os.close(fd)
-    print(json.dumps(receipt))
+    raw = (json.dumps(receipt, indent=2) + '\n').encode()
+    os.write(fd, raw); os.close(fd)
+    output = st.get('receipt_output')
+    if output == 'lost':
+        sys.stderr.write('control-plane-recovery: restore committed but receipt output failed. Keep the target offline.\n')
+        sys.exit(1)
+    if output == 'sync_failure':
+        sys.stderr.write('warning: restore committed but receipt cleanup sync failed.\n')
+    if output == 'empty':
+        sys.exit(0)
+    if output == 'crlf':
+        raw = raw.replace(b'\n', b'\r\n')
+    if output == 'missing_newline':
+        raw = raw[:-1]
+    sys.stdout.buffer.write(raw)
 else:
     sys.exit(9)
 '''
 
 FAKE_CP = r'''#!PY
-# fake control plane: the startup gate's five refusals, then serve on the listen address
-import json, os, signal, socket, sys, time
+# fake control plane: the startup gate's six refusals, then serve on the listen address
+import hashlib, json, os, signal, socket, sys, time
 fake = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'FAKE')).read().strip()
 st = json.load(open(os.path.join(fake, 'cli.json')))
 cfg = json.load(open(sys.argv[sys.argv.index('--config') + 1]))
 def refuse(why):
-    sys.stderr.write('control-plane: ' + why + '\n'); sys.exit(1)
+    sys.stderr.write(why + '\n'); sys.exit(1)
+if st.get('unrelated_failure') and st['unrelated_failure'] in sys.argv[-1]:
+    refuse('control plane failed: unrelated failure')
 serve_anyway = st.get('serve_probe') and st['serve_probe'] in sys.argv[-1]
 if st.get('hang_probe') and st['hang_probe'] in sys.argv[-1]:
     time.sleep(600)
 if not serve_anyway:
     if not cfg['external_origin'].startswith('https://lw12-dr-target.invalid'):
-        refuse('restored installation verification failed: origin')
+        refuse(RECEIPT_REASON)
     if not cfg['execution_signing_key_file'].endswith('/keys/execution.key') or not cfg['node_ca_cert_file'].endswith('/keys/node-ca.crt'):
-        refuse('restored installation verification failed: keys')
+        refuse(KEY_REASON)
     try:
-        r = json.load(open(cfg['recovery_receipt_file']))
+        raw = open(cfg['recovery_receipt_file'], 'rb').read()
     except OSError:
-        refuse('restored installation verification failed: receipt')
-    if r.get('completed') is not True:
-        refuse('restored installation verification failed: receipt incomplete')
+        refuse(RECEIPT_REASON)
+    if 'recovery_receipt_sha256' in cfg and cfg['recovery_receipt_sha256'] != hashlib.sha256(raw).hexdigest():
+        refuse(RECEIPT_REASON)
+    if json.loads(raw).get('completed') is not True:
+        refuse(RECEIPT_REASON)
 if st.get('never_serve'):
     time.sleep(600)
 host, port = cfg['listen'].rsplit(':', 1)
@@ -302,7 +325,8 @@ class Fixture:
             write(self.bin / name, body.replace('#!PY', '#!' + PY), 0o755)
         bindir = self.root / 'opt/agents-cloud/bin'
         write(bindir / 'control-plane-recovery', FAKE_RECOVERY.replace('#!PY', '#!' + PY), 0o755)
-        write(bindir / 'control-plane', FAKE_CP.replace('#!PY', '#!' + PY), 0o755)
+        write(bindir / 'control-plane', FAKE_CP.replace('#!PY', '#!' + PY).replace(
+            'KEY_REASON', repr(KEY_REASON)).replace('RECEIPT_REASON', repr(RECEIPT_REASON)), 0o755)
         write(bindir / 'vmctl', 'vmctl\n', 0o755)
         write(bindir / 'FAKE', str(self.fake) + '\n')
         write(self.root / 'usr/lib/postgresql/16/bin/pg_dump', '#!/bin/sh\necho "pg_dump (PostgreSQL) 16.10"\n', 0o755)
@@ -411,7 +435,8 @@ class Fixture:
 
     def restore_values(self, n='1', entry=ENTRY1, custody=None, key_custody='onhost', **kw):
         v = {'BOOT_ID': BOOT, 'RUN': RUN, 'N': n, 'ENTRY': entry, 'MARKER': MARKER, 'CUSTODY_DIR': str(custody or self.dir / 'custody'),
-             'KEY_CUSTODY': key_custody, 'RECOVERY_SHA256': self.pins['control-plane-recovery'],
+             'KEY_CUSTODY': key_custody, 'MANIFEST_SHA256': self.manifest_sha,
+             'RECOVERY_SHA256': self.pins['control-plane-recovery'],
              'CONTROL_PLANE_SHA256': self.pins['control-plane'], 'LAB_CONFIRM': '--lab-confirm=restore:%s:%s:%s' % (RUN, n, entry)}
         v.update(kw)
         return v
@@ -475,7 +500,7 @@ class Text(unittest.TestCase):
         body = text('lw12-dr-restore.sh')
         self.assertNotIn("'takeover'", body)
         self.assertNotIn("'--attestation'", body)
-        restore = body[body.index("args = ['restore'"):body.index('recovery(stage, args, 7300)')]
+        restore = body[body.index("args = ['restore'"):body.index('restore_receipt(args)', body.index("args = ['restore'"))]
         self.assertNotIn('keys.bundle', restore)
         self.assertNotIn('wrapping', restore)
         self.assertIn("'--mode', 'fenced'", restore)
@@ -541,6 +566,7 @@ class Refusals(unittest.TestCase):
         good = f.restore_values()
         for k, bad in (('BOOT_ID', 'X'), ('RUN', 'lw12-2026-a'), ('N', '0'), ('N', '10'), ('ENTRY', 'cp-1'), ('MARKER', 'marker'),
                        ('CUSTODY_DIR', 'relative'), ('CUSTODY_DIR', '/a/../b'), ('KEY_CUSTODY', 'files'), ('KEY_CUSTODY', ''),
+                       ('MANIFEST_SHA256', 'A' * 64), ('MANIFEST_SHA256', 'a' * 63),
                        ('RECOVERY_SHA256', 'A' * 64), ('CONTROL_PLANE_SHA256', '<pinned at merge>'),
                        ('LAB_CONFIRM', '--lab-confirm=restore:%s:2:%s' % (RUN, ENTRY1))):
             v = dict(good, **{k: bad})
@@ -747,16 +773,37 @@ class Restore(unittest.TestCase):
         f.provision()
         return f
 
+    def assert_pinned_restore(self, f, d):
+        target = f.root / 'var/lib/agents-cloud-lab-dr' / RUN / 'r1/target'
+        self.assertEqual(d['manifest_pin_sha256'], f.manifest_sha)
+        self.assertIs(d['checks']['receipt_bytes_match'], True)
+        self.assertIs(d['checks']['startup_receipt_pinned'], True)
+        receipt = target / 'restore-receipt.json'
+        digest = sha(receipt)
+        self.assertEqual(d['receipt']['sha256'], digest)
+        config = json.loads((target / 'server.json').read_text())
+        self.assertNotIn('recovery_receipt_sha256', config)
+        config['recovery_receipt_sha256'] = digest
+        self.assertEqual(json.loads((target / 'server-pinned.json').read_text()), config)
+        self.assertIn(str(target / 'server-pinned.json'), (target.parent.parent / 'journal.jsonl').read_text())
+        probe = json.loads((target / 'probe-changed_receipt.json').read_text())
+        changed = Path(probe['recovery_receipt_file'])
+        self.assertEqual(probe['recovery_receipt_sha256'], digest)
+        self.assertEqual(json.loads(changed.read_bytes()), json.loads(receipt.read_bytes()))
+        self.assertNotEqual(sha(changed), digest)
+
     def test_a_passing_run(self):
         f = self.fixture()
         r, d = f.restore()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(d['verdict'], 'pass')
         self.assertTrue(all(d['checks'].values()), d['checks'])
+        self.assert_pinned_restore(f, d)
         self.assertEqual(sorted(d['startup_refusals']), sorted(record.PROBES))
         for name, v in d['startup_refusals'].items():
             self.assertEqual(v['result'], 'refused', name)
-            self.assertIn('verification failed', v['reason'])
+            self.assertEqual(v['exit'], 1)
+            self.assertEqual(v['reason'], KEY_REASON if name in ('wrong_execution_key', 'source_keys') else RECEIPT_REASON)
         for k in ('copy', 'unseal', 'key_bundle_check', 'verify_restore', 'provision_target', 'restore', 'startup', 'rto_total'):
             self.assertIsInstance(d['durations_s'][k], float, k)
         self.assertEqual(d['durations_s']['unseal'], 0.0)
@@ -813,6 +860,7 @@ class Restore(unittest.TestCase):
         f = self.fixture(sealed=True, custody=())
         r, d = f.restore(key_custody='offhost')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assert_pinned_restore(f, d)
         self.assertIsInstance(d['durations_s']['unseal'], float)
         self.assertIsNone(d['durations_s']['key_bundle_check'])
         self.assertIn('offhost', d['key_bundle']['result'])
@@ -821,6 +869,35 @@ class Restore(unittest.TestCase):
         self.assertIn(str(f.dir / 'custody/backup.key'), calls[0])
         self.assertFalse(any('verify-key-bundle' in c for c in calls))
         self.assertTrue(any('/unsealed/' + ENTRY1 in c for c in calls if c.startswith('recovery restore')))
+
+    def test_wrong_manifest_pin_stops_before_copy_or_recovery(self):
+        for sealed in (False, True):
+            with self.subTest(sealed=sealed):
+                f = self.fixture(sealed=sealed)
+                r, d = f.restore(MANIFEST_SHA256='0' * 64)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn('verification.json', d['refused'])
+                self.assertFalse(any(c.startswith('recovery ') for c in f.calls()))
+                self.assertFalse((f.root / 'var/lib/agents-cloud-lab-dr' / RUN / 'r1').exists())
+
+    def test_committed_restore_requires_exact_stdout_before_startup(self):
+        for fault in ('empty', 'lost', 'missing_newline', 'crlf', 'other_manifest', 'sync_failure'):
+            with self.subTest(fault=fault):
+                f = self.fixture()
+                f.cli({'receipt_manifest': '0' * 64} if fault == 'other_manifest' else {'receipt_output': fault})
+                r, d = f.restore()
+                self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+                self.assertEqual(d['failed_stage'], 'restore')
+                if fault in ('empty', 'missing_newline', 'crlf'):
+                    self.assertIn('receipt bytes mismatch', d['failed'])
+                if fault == 'sync_failure':
+                    self.assertIn('receipt cleanup sync failed', d['failed'])
+                run_dir = f.root / 'var/lib/agents-cloud-lab-dr' / RUN
+                self.assertTrue((run_dir / 'r1/target/restore-receipt.json').is_file())
+                self.assertFalse((run_dir / 'r1/target/server-pinned.json').exists())
+                self.assertNotIn('"start_target"', (run_dir / 'journal.jsonl').read_text())
+                self.assertEqual(sum(c.startswith('recovery restore ') for c in f.calls()), 1)
+                self.assertNotIn('fresh-exec', r.stdout + r.stderr)
 
     def test_sealed_entry_needs_the_backup_key(self):
         f = Fixture(self)
@@ -865,6 +942,8 @@ class Restore(unittest.TestCase):
                            ({'dropped': False}, 'verify_restore_dropped'),
                            ({'receipt_source_execution_key': 'compromised'}, 'receipt_complete_fenced'),
                            ({'serve_probe': 'probe-source_keys'}, 'startup_refusals_all_refused'),
+                           ({'serve_probe': 'probe-changed_receipt'}, 'startup_refusals_all_refused'),
+                           ({'unrelated_failure': 'probe-changed_receipt'}, 'startup_refusals_all_refused'),
                            ({'serve_probe': 'probe-missing_receipt'}, 'startup_refusals_all_refused')):
             with self.subTest(cli=cli):
                 f = self.fixture()
@@ -921,7 +1000,7 @@ class Restore(unittest.TestCase):
                 r, d = f.restore()
                 self.assertEqual(r.returncode, 4, r.stdout)
                 self.assertEqual(d['verdict'], 'failed')
-                self.assertIn('injected', d['failed_detail'])
+                self.assertIn('restore exited 1' if fail == 'restore' else 'injected', d['failed_detail'])
                 self.assertTrue((f.root / 'var/lib/agents-cloud-lab-dr' / RUN / 'kept/r1.json').exists())
         f = self.fixture()
         f.pg(psql_fail='CREATE DATABASE')
@@ -1180,12 +1259,20 @@ class Record(unittest.TestCase):
             entry, msha = backup['name'], backup['manifest_sha256']
             put('r%d.json' % n, {
                 'run': RUN, 'n': n, 'entry': entry, 'verdict': 'pass', 'key_custody': key_custody, 'release_sha256': rel,
-                'checks': {'served': True, 'fencing_complete': True},
-                'startup_refusals': {p: {'result': 'refused'} for p in record.PROBES},
+                'manifest_pin_sha256': msha,
+                'checks': {'served': True, 'fencing_complete': True, 'receipt_bytes_match': True, 'startup_receipt_pinned': True,
+                           'snapshot_before_t0': True, 'receipt_complete_fenced': True, 'fresh_keys': True,
+                           'verify_restore_dropped': True, 'marker_absent_in_target': True,
+                           'marker_on_original_after_snapshot': True, 'older_data_present': True,
+                           'publications_restorable': True, 'target_stopped': True, 'startup_refusals_all_refused': True,
+                           **({'key_bundle_verified': True} if key_custody == 'onhost' else {})},
+                'startup_refusals': {p: {'result': 'refused', 'exit': 1,
+                                         'reason': KEY_REASON if p in ('wrong_execution_key', 'source_keys') else RECEIPT_REASON}
+                                     for p in record.PROBES},
                 'restored_state': {'marker_rows_target': 0, 'marker_after_snapshot_original': 1, 'projects_missing_in_target': 0,
                                    'projects_at_snapshot_original': 3, 'nodes_not_revoked': 0, 'unrevoked_sessions': 0},
                 'receipt': {'mode': 'fenced', 'completed': True, 'keys_differ_from_source': True, 'sha256': 'f' * 64,
-                            'backup_manifest_sha256': msha, 'source_snapshot_at': backup['snapshot_at'],
+                            'source_execution_key': 'retained', 'backup_manifest_sha256': msha, 'source_snapshot_at': backup['snapshot_at'],
                             'total_ms': 1500, 'stages': [], 'artifacts': {'logical_mib': 0}},
                 'entry_record': {'manifest_sha256': msha, 'encrypted': backup['encrypted'],
                                  'snapshot_at': '2026-12-14T%02d:03:20+02:00' % (5 - index)},
@@ -1195,7 +1282,7 @@ class Record(unittest.TestCase):
                 'rpo_s': 25000.0 + 3600 * index + n, 'durations_s': {'rto_total': 30.0 + n, 'copy': 1.0, 'unseal': 0.0,
                     'key_bundle_check': None if key_custody == 'offhost' else 1.0, 'verify_restore': 2.0,
                     'provision_target': 3.0, 'restore': 10.0, 'startup': 12.0}})
-            put('cleanup-r%d.json' % n, {'verdict': 'clean', 'run': RUN, 'n': n})
+            put('cleanup-r%d.json' % n, {'verdict': 'clean', 'run': RUN, 'n': n, 'receipt_sha256': 'f' * 64})
             put('observe-after-r%d.json' % n, {'observation': 'complete', 'run': RUN, 'units': units, 'schedule': schedule, 'status': status})
             if key_custody == 'offhost':
                 put('key-bundle-r%d.json' % n, {'key_bundle': 'verified', 'keys': {}})
@@ -1218,6 +1305,57 @@ class Record(unittest.TestCase):
         md = record.markdown(s)
         self.assertIn('| r1 | `cp-20261214T030320Z` |', md)
         self.assertIn('Objectives: not judged', md)
+
+    def test_restore_evidence_requires_manifest_and_receipt_pins(self):
+        for case, mutate in (
+                ('missing manifest pin', lambda doc: doc.pop('manifest_pin_sha256')),
+                ('changed manifest pin', lambda doc: doc.update(manifest_pin_sha256='0' * 64)),
+                ('missing publication check', lambda doc: doc['checks'].pop('publications_restorable')),
+                ('missing custody check', lambda doc: doc['checks'].pop('key_bundle_verified')),
+                ('missing byte check', lambda doc: doc['checks'].pop('receipt_bytes_match')),
+                ('missing startup check', lambda doc: doc['checks'].pop('startup_receipt_pinned')),
+                ('nonboolean startup check', lambda doc: doc['checks'].update(startup_receipt_pinned=1)),
+                ('wrong source key', lambda doc: doc['receipt'].update(source_execution_key='compromised')),
+                ('changed receipt digest', lambda doc: doc['receipt'].update(sha256='0' * 64)),
+                ('missing changed probe', lambda doc: doc['startup_refusals'].pop('changed_receipt')),
+                ('wrong exit', lambda doc: doc['startup_refusals']['changed_receipt'].update(exit=0)),
+                ('boolean exit', lambda doc: doc['startup_refusals']['changed_receipt'].update(exit=True)),
+                ('generic failure', lambda doc: doc['startup_refusals']['changed_receipt'].update(reason='startup failed')),
+                ('wrong key refusal', lambda doc: doc['startup_refusals']['source_keys'].update(reason=RECEIPT_REASON)),
+                ('wrong receipt refusal', lambda doc: doc['startup_refusals']['changed_receipt'].update(reason=KEY_REASON))):
+            with self.subTest(case=case):
+                d = self.evidence()
+                path = d / 'r2.json'
+                doc = doc_of(path.read_text())
+                mutate(doc)
+                path.write_text(json.dumps(doc) + '\n')
+                result = self.evaluate(d, objectives={'rpo_s': 90000, 'rto_s': 60, 'decided_by': 'fixture'})
+                self.assertEqual(result['drill'], 'fail')
+                self.assertIn('not judged', result['objectives']['status'])
+                self.assertFalse(result['runs'][1]['pass'])
+        # Even two identical digest fields must contain exactly 64 lowercase hex characters.
+        for digest in ('F' * 64, 'f' * 64 + '\n', 10**63):
+            with self.subTest(malformed_digest=digest):
+                d = self.evidence()
+                for path in (d / 'r1.json', d / 'cleanup-r1.json'):
+                    doc = doc_of(path.read_text())
+                    if 'receipt' in doc:
+                        doc['receipt']['sha256'] = digest
+                    else:
+                        doc['receipt_sha256'] = digest
+                    path.write_text(json.dumps(doc) + '\n')
+                self.assertEqual(self.evaluate(d)['drill'], 'fail')
+        for digest in (None, '0' * 64, 'f' * 64 + '\n', 1):
+            with self.subTest(cleanup_digest=digest):
+                d = self.evidence()
+                path = d / 'cleanup-r1.json'
+                doc = doc_of(path.read_text())
+                if digest is None:
+                    doc.pop('receipt_sha256')
+                else:
+                    doc['receipt_sha256'] = digest
+                path.write_text(json.dumps(doc) + '\n')
+                self.assertEqual(self.evaluate(d)['drill'], 'fail')
 
     def test_restore_requires_one_verified_backup_in_the_initial_inventory(self):
         for case, mutate in (
@@ -1468,9 +1606,9 @@ class Record(unittest.TestCase):
             ('before non-boolean', set_('observe-before.json', ['status', 'success'], 1), 'did not succeed before'),
             ('before release', set_('observe-before.json', ['release_sha256', 'control-plane-recovery'], 'e' * 64), 'observe-before'),
             ('check', set_('r1.json', ['checks', 'served'], False), 'r1: a check failed: served'),
-            ('probe', set_('r1.json', ['startup_refusals', 'source_keys', 'result'], 'SERVED'), 'five startup refusals'),
+            ('probe', set_('r1.json', ['startup_refusals', 'source_keys', 'result'], 'SERVED'), 'six startup refusals'),
             ('probe missing', lambda d: set_('r1.json', ['startup_refusals'], {p: {'result': 'refused'} for p in record.PROBES[:4]})(d),
-             'five startup refusals'),
+             'six startup refusals'),
             ('marker', set_('r1.json', ['restored_state', 'marker_rows_target'], 1), 'marker'),
             ('older', set_('r1.json', ['restored_state', 'projects_missing_in_target'], 1), 'older data'),
             ('fencing', set_('r1.json', ['restored_state', 'unrevoked_sessions'], 1), 'fencing'),

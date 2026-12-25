@@ -17,10 +17,18 @@ type upgradeDeliveryReview struct {
 // under the same retained installation lock. Both have independently supplied
 // pins. Neither side may select a planning response for first delivery.
 func (w upgradeIssuerWitness) compareFirstReportLocked(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reporter string, capability []byte, responder upgradeCurrentResponder) error {
+	_, err := w.reviewFirstReportIssuerLocked(ctx, data, s, prior, rows, reporter, capability, responder)
+	return err
+}
+
+// Release no evidence until the final journal, marker and lock comparisons
+// have all succeeded. The result alone cannot authorize settlement.
+func (w upgradeIssuerWitness) reviewFirstReportIssuerLocked(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reporter string, capability []byte, responder upgradeCurrentResponder) (upgradeReportIssuerEvidence, error) {
+	var evidence upgradeReportIssuerEvidence
 	if upgradeReviewExpired(ctx) || len(capability) > 16<<10 || reporter != s.NodeID ||
 		s.firstReportSHA256 != "" || len(w.Key) != ed25519.PublicKeySize || !responder.catalog.boundedPins() ||
 		!bytes.Equal(responder.issuer, w.Key) || !bytes.Equal(responder.catalog.Witness, s.Witness) {
-		return ErrRecoveryRequired
+		return upgradeReportIssuerEvidence{}, ErrRecoveryRequired
 	}
 	// The issuer's first callback precedes both journal challenges.
 	responder.catalog = responder.catalog.clonePins()
@@ -32,7 +40,7 @@ func (w upgradeIssuerWitness) compareFirstReportLocked(ctx context.Context, data
 		}
 		return responder.replyFirstReportLocked(ctx, data, node, nonce, capability)
 	}
-	return verifyUpgradeReportMarker(ctx, data, capability, func(ctx context.Context, terminal upgradeReport) (string, error) {
+	err := verifyUpgradeReportMarker(ctx, data, capability, func(ctx context.Context, terminal upgradeReport) (string, error) {
 		// The witnessed journal must belong to this DATA directory, even
 		// when an exact copy of every record is available on another host.
 		if len(s.Initial.Plan) > maxJSON {
@@ -49,19 +57,13 @@ func (w upgradeIssuerWitness) compareFirstReportLocked(ctx context.Context, data
 		if err != nil || upgradeReviewExpired(ctx) {
 			return "", ErrRecoveryRequired
 		}
-		var receipt string
 		delivery := upgradeDeliveryReview{report: terminal}
 		scan := func(snapshot upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
 			pins := upgradeJournalPins{snapshot.InstallIntentSHA256, snapshot.InstallReceiptSHA256, snapshot.HeadSHA256}
-			return reviewUpgradeJournal(data, pins, func(records map[string]string) (upgradeReplayAttempt, error) {
-				a, err := verify(records)
-				if err == nil && a.Intent.AuthorizationSHA256 == terminal.Authorization {
-					receipt = records["receipt.json"]
-				}
-				return a, err
-			}, &delivery)
+			return reviewUpgradeJournal(data, pins, verify, &delivery)
 		}
-		if err := w.compareCurrentReport(ctx, s, scan, prior, rows, reporter, capability); err != nil {
+		evidence, err = w.reviewCurrentReportIssuer(ctx, s, scan, prior, rows, reporter, capability)
+		if err != nil {
 			return "", err
 		}
 		// Both witness refreshes run after the scanner's own second walk.
@@ -70,6 +72,10 @@ func (w upgradeIssuerWitness) compareFirstReportLocked(ctx context.Context, data
 		if err != nil || !reflect.DeepEqual(before, delivery.snapshot) || !reflect.DeepEqual(before, final) || upgradeReviewExpired(ctx) {
 			return "", ErrRecoveryRequired
 		}
-		return receipt, nil
+		return evidence.Receipt, nil
 	})
+	if err != nil || upgradeReviewExpired(ctx) {
+		return upgradeReportIssuerEvidence{}, ErrRecoveryRequired
+	}
+	return evidence, nil
 }

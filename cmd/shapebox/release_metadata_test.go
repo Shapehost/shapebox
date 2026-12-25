@@ -39,6 +39,7 @@ func TestReleaseMetadataWithoutArchive(t *testing.T) {
 	if err := run(append([]string{"release"}, args...), &out); err != nil {
 		t.Fatal(err)
 	}
+	checkReleaseReviewPins(t, args, m.SourceCommit, m.Archive.SHA256, out.Bytes())
 	var got struct {
 		Operation       string          `json:"operation"`
 		ArchiveVerified *bool           `json:"archive_verified"`

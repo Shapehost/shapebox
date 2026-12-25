@@ -158,3 +158,132 @@ the outstanding transport, installation and recovery work.
 | Installed | Interrupt before and after each acknowledgement and marker replacement. Verify the recovered chain, operator-visible outcome and separate qualification gate. Require an approved disposable Linux window. |
 
 No installed or signed-report acceptance is claimed.
+
+### File review of a completed attempt
+
+The [private Linux comparison](../../internal/serviceinstall/upgrade_report_files_linux.go)
+pins both agent executables, unit files, preflight configuration and
+backups during review of the pending first report. The witness must
+confirm the same final historical proof. All live forms must match the
+replacement and all backup forms must match the predecessor. The caller
+retains DATA and must exclude concurrent service and namespace changes.
+This comparison cannot prove inode identity at receipt creation, process
+health or post-upgrade generation. It leaves the report pending.
+
+On 25 December, [hosted Linux CI](https://github.com/Shapehost/shapebox/actions/runs/51780778634/job/160079498875)
+at `ddaaa99db` passed `TestUpgradeFirstReportFiles` and all 11 subtests.
+The [owner lock checks](https://github.com/Shapehost/shapebox/actions/runs/51780778634/job/160079498927)
+also passed `TestOwnerLocksApplyRebootRecoveryFence` and
+`TestOwnerLockGuardRejectsUnfencedPrimitives`. An installed upgrade and
+first-report acknowledgement still require separate evidence.
+
+### Listener identity during generation review
+
+The Linux [generation client](../../internal/localhelper/client_linux.go)
+can require both UID 0 and the independently observed helper PID on the
+connected Unix socket before sending a request. A failed observation
+returns no generation. The caller still needs to check unit ownership,
+process start time and executable identity around the request, compare
+the generation with the approved plan and establish post-start health.
+The client alone cannot acknowledge a first report.
+
+### Comparing a running replacement
+
+The [running comparison](../../internal/serviceinstall/upgrade_report_files_linux.go)
+adds a live observation to the locked first-report review. It checks the
+witnesses, journal, executables, replacement files and backups before
+contacting the helper. The operator must keep exclusive control of service
+changes and the installed host namespaces throughout the review.
+
+The [Linux observer](../../internal/serviceinstall/upgrade_running_linux.go)
+samples both systemd units, process start times, credentials, executable
+identities, boot ID and cgroups on each side of the request. The operator
+CLI runs the socket request under the node account with no supplementary
+groups. The root reviewer compares the reported helper cgroup to the live
+one and checks both executables against the same pinned replacement.
+
+The [generation comparison](../../internal/serviceinstall/upgrade_report_generation.go)
+checks the signed plan at intent time. It allows the replacement binary
+and a new helper cgroup inode. It preserves the approved stack, workspace,
+boot and resource policy. The reviewer rechecks the files and journal
+before releasing the service locks. This read-only check cannot establish
+the timing of stage 2, prove uninterrupted ownership or acknowledge delivery.
+
+### Comparing a retry after completion
+
+The [private comparison](../../internal/machines/upgrade_report_retry.go)
+takes the transport-verified peer certificate, independently pinned
+installation and execution key, and the four parsed report fields. It
+checks the enrolled identity before and after reading the locked history.
+The exact signed issuance can precede a later grant. Its stored receipt
+must have the canonical completed stages and match all four fields.
+The comparison needs no live marker. It changes no outcome and emits no
+event. First acceptance, delivery and marker removal remain separate work.
+
+The [Linux process test](../../internal/serviceinstall/upgrade_node_process_linux_test.go)
+runs an observer and child under the node account. It checks the child's
+start time and executable, including replacement with identical bytes.
+This setup does not exercise systemd or cross-account process inspection.
+
+### Private settlement and locked observations on 25 December
+
+The [issuer comparison](../../internal/serviceinstall/upgrade_report.go)
+retains the matching grant position and the independently refreshed issuer
+head separately. The [Linux review](../../internal/serviceinstall/upgrade_report_files_linux.go)
+checks the exact receipt, authorization and current generation before
+calling an inspector under DATA, unit and configuration locks. Changes
+to the report or supplied history during observation stop this handoff.
+Offline file comparison alone cannot invoke the inspector.
+
+The separate [storage operation](../../internal/machines/upgrade_report_settlement.go)
+takes an independently reviewed completion and a transport-verified peer.
+It requires an already accepted heartbeat for the same sequence and
+resulting generation. It checks the peer, issuer head and exact grant,
+locks the outcome and commits the receipt with one node audit event.
+Earlier expiry and void observations survive. A failed audit write rolls
+back the receipt. An identical retry can use the retained outcome.
+
+Only tests supply these inputs. The Linux inspector does not call the
+storage operation. An installed receipt writer, independent service health
+evidence, authenticated delivery and an approved handoff remain open.
+Neither path clears a marker, acknowledges delivery or grants Ready.
+
+### Completion receipt checks
+
+The private [version 1 completion body](../../internal/upgradegrant/receipt.go)
+records class `ii`, readiness `not_claimed`, distinct source and target
+manifest digests and distinct generation digests. Its thirteen UTC times
+follow journal stage order and may coincide. Replay checks intent against
+the historical evidence and carries the last known completion time across
+older compact entries. It also checks manifest and preflight continuity.
+
+The sorted file list covers preflight configuration, helper and node
+units, the network unit for forwarding installations and the target agent.
+Each entry pins the path, digest, device, inode, permission bits and root
+ownership. [Linux review](../../internal/serviceinstall/upgrade_receipt_files_linux.go)
+compares those entries with files already opened under lock and checks
+the observed generation. Receipt paths never select files to open.
+
+First settlement requires this body. It checks the source generation,
+target manifest and agent against the signed grant, intent within the
+grant lifetime and completion by the accepted heartbeat and recording
+time. A later heartbeat cannot extend a retained report's deadline.
+Historical compact receipts remain usable for replay and matching a
+previously recorded outcome. These comparisons establish consistency.
+Independent observations must still establish when the files changed
+and whether the services ran successfully.
+
+### Running node continuity
+
+The [running node reader](../../internal/serviceinstall/upgrade_running_linux.go)
+requests the restart count, invocation ID and monotonic main process
+start time in the same systemd query as the PID and unit state. It requires
+zero automatic restarts, a nonzero invocation ID and a positive start time
+no later than the state transition. The invocation and start time must
+stay unchanged across local health checks and the generation probe.
+The helper, forwarding and stopped unit queries keep their existing fields.
+
+Manual starts can reset the restart count. Matching samples cover the
+review interval only. They cannot establish uninterrupted service since
+the recorded start, a clean journal, the first accepted heartbeat or the
+stage deadlines in [§3.5](node-service-upgrade.md#35-health-check).

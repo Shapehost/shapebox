@@ -68,7 +68,7 @@ done
 launch_tests=(
   FleetCanceledCreateReservations FleetCanceledRestartRoute FleetCanceledSnapshotRestoreRoute
   AuthorizedStopCancellationDuringGuestDrain PersistentLaunchContexts PersistentLaunchBudgetNotRenewed
-  RestartDisconnectDuringHandoff RestartHandoffPreservesBothRetainedImages
+  RestartDisconnectDuringHandoff RestartDeadlineDuringHandoff RestartHandoffPreservesBothRetainedImages
   RestartPartialPairRebuildAndCommittedRetirementRecovery SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords
 )
 pattern=$(IFS='|'; echo "${launch_tests[*]}")
@@ -79,6 +79,7 @@ for name in "${launch_tests[@]}" \
   FleetCanceledCreateReservations/{before_admission,during_admission,retry_existing_route} \
   FleetCanceledSnapshotRestoreRoute/{none,routed} AuthorizedStopCancellationDuringGuestDrain/{file,job,exec} \
   PersistentLaunchBudgetNotRenewed/{grant,service,local} RestartDisconnectDuringHandoff/{retry,changed_command,other_successor} \
+  RestartDeadlineDuringHandoff/{grant_root,grant_data,service_root,service_data} \
   RestartPartialPairRebuildAndCommittedRetirementRecovery/{partial-pair,partial-retirement} \
   SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords/{canceled,torn,owner-workspace-exists,reference-exists} \
   SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords/{mode-0644,mode-0700,foreign-owner,content,directory,fifo,references-symlink}; do
@@ -104,6 +105,6 @@ export SHAPEBOX_TEST_STOP_CHILD="$tmp/child"
   tee "$tmp/result"
 if grep -q -- '--- SKIP:' "$tmp/result"; then exit 1; fi
 grep -q '^--- PASS: TestStopVerificationJointApproval (' "$tmp/result"
-for outcome in verified interrupted_work failed_route_sync rollback_before_ack lost_commit_ack; do
+for outcome in verified interrupted_work exit_after_work failed_route_sync rollback_before_ack lost_commit_ack; do
   grep -Eq "^[[:space:]]+--- PASS: TestStopVerificationJointApproval/$outcome [(]" "$tmp/result"
 done

@@ -52,7 +52,7 @@ func captureFreezePrefix(data *os.File, reviewed string) (*freezePrefix, error) 
 	if err != nil || hash(auth) != b.AuthorizationSHA256 || hash([]byte(receipt)) != b.FromReceiptSHA256 {
 		return nil, ErrRecoveryRequired
 	}
-	binding := upgradeReplayBinding{b.FromReceiptSHA256, reviewed, b.AuthorizationSHA256}
+	binding := upgradeReplayBinding{FromReceiptSHA256: b.FromReceiptSHA256, PlanSHA256: reviewed, AuthorizationSHA256: b.AuthorizationSHA256}
 	prev := reviewed
 	for _, name := range []string{"intent", "staged", "admission_closed"} {
 		var stage upgradeJournalStage
@@ -106,7 +106,7 @@ func (s *upgradeJournalSnapshot) readyForFreeze(e upgradePlanEvidence, b upgrade
 		digest := plan.Binding.AuthorizationSHA256
 		if seen[digest] || e.Consumed[digest] == "" || e.Consumed[digest] != plan.Authorization.Payload.ID ||
 			plan.Binding.FromReceiptSHA256 != head || hash([]byte(records["plan.json"])) != dir[5:] ||
-			receipt.Binding != (upgradeReplayBinding{head, dir[5:], digest}) {
+			receipt.Binding != (upgradeReplayBinding{FromReceiptSHA256: head, PlanSHA256: dir[5:], AuthorizationSHA256: digest}) {
 			return false
 		}
 		seen[digest] = true

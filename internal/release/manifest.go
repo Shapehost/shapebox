@@ -96,6 +96,22 @@ type Manifest struct {
 type Expectation struct {
 	Version, OS, Arch string
 	MinSecurityEpoch  int
+
+	// Supply both pins from an independent review or leave both empty.
+	// VerifyMetadata compares the signed archive digest only. It never
+	// reads the archive or attests to its contents.
+	ExpectedSourceCommit, ExpectedArchiveSHA256 string
+}
+
+func (want Expectation) matchesReview(m Manifest) bool {
+	commit, archive := want.ExpectedSourceCommit, want.ExpectedArchiveSHA256
+	if commit == "" && archive == "" {
+		return true
+	}
+	// The canonical manifest already requires lowercase hexadecimal
+	// fields of the exact lengths. Reject zero placeholders as well.
+	return commit == m.SourceCommit && archive == m.Archive.SHA256 &&
+		commit != strings.Repeat("0", 40) && archive != strings.Repeat("0", 64)
 }
 
 func KeyID(pub ed25519.PublicKey) string {

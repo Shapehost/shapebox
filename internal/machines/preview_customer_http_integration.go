@@ -7,7 +7,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/json"
 	"net/netip"
 	"sync/atomic"
 	"testing"
@@ -17,6 +16,18 @@ import (
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/previeworigin"
 )
+
+// Only integration fixtures may substitute an in-memory assignment for
+// the operator's pinned DNS review when issuing a challenge.
+func fixedCustomerReview(i [32]byte, project string, b customerReservation, a customerPreviewAssignment) customerDNSReview {
+	var source customerReviewSource
+	return source.publish(customerAuthoritySet{installation: i, project: project, binding: b, assignment: a, origin: a.Origin})
+}
+
+func (s *Store) issueCustomerProof(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, assignment customerPreviewAssignment, ttlSeconds int64) (customerProofChallenge, error) {
+	review := fixedCustomerReview(installation, project, b, assignment)
+	return s.issueReviewedCustomerProof(ctx, p, dashboard, shared, review, ttlSeconds)
+}
 
 // CustomerHTTPFixture uses the disposable HTTP installation's authenticated
 // bootstrap owner for the audited reservation, proof and withdrawal. Only
@@ -30,7 +41,16 @@ func CustomerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 // approval while keeping the audited SQL reservation and proof intact.
 func CustomerHTTPWithdrawalFixture(t *testing.T, s *Store, p auth.Principal, ctx context.Context, project, dashboard, shared, origin string, operatorOnly bool) (*CustomerPreview, func()) {
 	t.Helper()
-	return customerHTTPFixture(t, s, p, ctx, project, dashboard, shared, origin, operatorOnly, nil)
+	return customerHTTPFixture(t, s, p, p, ctx, project, dashboard, shared, origin, operatorOnly, nil)
+}
+
+// CustomerHTTPHandoffFixture follows a non-platform project owner's
+// reservation through proof and withdrawal by a separate administrator.
+func CustomerHTTPHandoffFixture(t *testing.T, s *Store, owner, admin auth.Principal, ctx context.Context, project, dashboard, shared, origin string) (*CustomerPreview, func(), string, int64) {
+	t.Helper()
+	binding, withdraw := customerHTTPFixture(t, s, owner, admin, ctx, project, dashboard, shared, origin, false, nil)
+	b := binding.proof.reservation
+	return binding, withdraw, b.BindingID, b.Generation
 }
 
 type CustomerFixtureInputs struct {
@@ -40,9 +60,9 @@ type CustomerFixtureInputs struct {
 	Floor        int64
 }
 
-func customerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.Context, project, dashboard, shared, origin string, operatorOnly bool, inputs *CustomerFixtureInputs) (*CustomerPreview, func()) {
+func customerHTTPFixture(t *testing.T, s *Store, owner, admin auth.Principal, ctx context.Context, project, dashboard, shared, origin string, operatorOnly bool, inputs *CustomerFixtureInputs) (*CustomerPreview, func()) {
 	t.Helper()
-	ctx = audit.WithRequest(ctx, audit.Request{UserID: p.User.ID, AuthnMethod: audit.AuthnSession, AuthSessionID: p.SessionID})
+	ownerCtx := audit.WithRequest(ctx, audit.Request{UserID: owner.User.ID, AuthnMethod: audit.AuthnSession, AuthSessionID: owner.SessionID})
 	registration, err := previeworigin.CustomerRegistration(dashboard, shared, origin)
 	if err != nil {
 		t.Fatal("customer registration", err)
@@ -53,17 +73,23 @@ func customerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 		Project: project, Origin: origin, Registration: registration,
 		Generation: 1, Expires: time.Now().UTC().Add(time.Hour),
 	}
-	b, err := s.reserveCustomerPreview(ctx, p, installation, dashboard, shared, project, origin, 0, a)
+	b, err := s.reserveCustomerPreview(ownerCtx, owner, installation, dashboard, shared, project, origin, 0, a)
 	if err != nil {
 		t.Fatal("customer reservation", err)
 	}
-	challenge, err := s.issueCustomerProof(ctx, p, installation, dashboard, shared, project, b, a, 300)
+	if owner.User.ID != admin.User.ID {
+		if got, err := s.issueCustomerProof(ownerCtx, owner, installation, dashboard, shared, project, b, a, 300); err != ErrUnauthorized || got != (customerProofChallenge{}) {
+			t.Fatal("expected owner challenge refusal", err)
+		}
+	}
+	ctx = audit.WithRequest(ctx, audit.Request{UserID: admin.User.ID, AuthnMethod: audit.AuthnSession, AuthSessionID: admin.SessionID})
+	challenge, err := s.issueCustomerProof(ctx, admin, installation, dashboard, shared, project, b, a, 300)
 	if err != nil {
 		t.Fatal("customer challenge", err)
 	}
 	var source customerReviewSource
 	review := source.publish(customerAuthoritySet{installation: installation, project: project, binding: b, assignment: a, origin: origin})
-	receipt, err := s.observeReviewedCustomerProof(ctx, p, dashboard, shared, review, func(_ context.Context, got string, _ []netip.Addr) (string, error) {
+	record, err := s.observeReviewedCustomerProof(ctx, admin, dashboard, shared, review, func(_ context.Context, got string, _ []netip.Addr) (string, error) {
 		if got != origin {
 			t.Fatal("unexpected proof origin")
 		}
@@ -72,6 +98,7 @@ func customerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 	if err != nil {
 		t.Fatal("customer observation", err)
 	}
+	receipt := record.receipt
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -88,13 +115,12 @@ func customerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 			return ed25519.Sign(private, msg), nil
 		})
 	}}
-	raw, err := json.Marshal(customerPreviewRecord{Version: 1, Assignment: a, BindingID: b.BindingID, Receipt: receipt})
-	if err != nil {
-		t.Fatal(err)
+	raw, pin := []byte(record.raw), record.pin
+	if record.expires != challenge.ExpiresAt || sha256.Sum256(raw) != pin {
+		t.Fatal("wrong committed proof expiry or record pin")
 	}
-	pin := sha256.Sum256(raw)
 	scope := previeworigin.CustomerScope{Installation: installation, Project: project, Binding: b.BindingID, Origin: origin, Generation: uint64(b.Generation)}
-	load := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, authority, review, receipt, challenge.ExpiresAt, raw, pin, inputs)
+	load := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, authority, review, receipt, record.expires, raw, pin, inputs)
 	var nonces [2][32]byte
 	var binding *CustomerPreview
 	for attempt := int64(1); attempt <= 2; attempt++ {
@@ -115,7 +141,7 @@ func customerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 		probes.Add(1)
 		return authority.Fetch(check, nonce)
 	}
-	reload := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, probe, review, receipt, challenge.ExpiresAt, raw, pin, nil)
+	reload := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, probe, review, receipt, record.expires, raw, pin, nil)
 	if got, err := reload(); err != nil || got == nil || probes.Load() != 1 {
 		t.Fatal("customer reload probe did not obtain approval", err)
 	}
@@ -131,7 +157,7 @@ func customerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 			}
 			return
 		}
-		if err := s.withdrawCustomerPreview(ctx, p, installation, project, b, "revoked"); err != nil {
+		if err := s.withdrawCustomerPreview(ctx, admin, installation, project, b, "revoked"); err != nil {
 			t.Fatal("customer withdrawal", err)
 		}
 		if got, err := reload(); err == nil || got != nil || probes.Load() != 1 || ctx.Err() != nil {

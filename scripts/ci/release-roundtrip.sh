@@ -88,6 +88,11 @@ for test_name in "${bootstrap_tests[@]}"; do
         -e "$method (__main__.$test_name) ... ok" "$work/bootstrap-tests"
 done
 chmod 700 "$base.shapebox"
+# Rehearse the verifier interface with this job's own candidate.
+archive=$(sha256sum "$base.tar.gz")
+pins=(--expected-source-commit "$commit" --expected-archive-sha256 "${archive%% *}")
+other=$(sha256sum "$base.manifest.json")
+wrong_pins=(--expected-source-commit "$commit" --expected-archive-sha256 "${other%% *}")
 args=("${auth[@]}" --archive "$base.tar.gz" --os linux --arch amd64)
 mkdir "$work/scratch"
 tree=$work/scratch/tree
@@ -104,14 +109,15 @@ for op in verify extract; do
     extra=()
     if [[ $op == extract ]]; then extra=(--destination "$tree"); fi
     expect_refusal "$op" 'invalid release artifact' "${args[@]}" --version v0.0.0-wrong "${extra[@]}"
+    expect_refusal "$op" 'invalid release artifact' "${args[@]}" --version "$version" "${wrong_pins[@]}" "${extra[@]}"
     entries=("$work/scratch"/*)
     [[ ${#entries[@]} == 0 ]]
     expect_refusal "$op" "$floor_error" "${args[@]}" --version "$version" --min-security-epoch 1 "${extra[@]}"
     entries=("$work/scratch"/*)
     [[ ${#entries[@]} == 0 ]]
 done
-"$base.shapebox" release verify "${args[@]}" --version "$version" > "$work/verify"
-"$base.shapebox" release extract "${args[@]}" --version "$version" \
+"$base.shapebox" release verify "${args[@]}" "${pins[@]}" --version "$version" > "$work/verify"
+"$base.shapebox" release extract "${args[@]}" "${pins[@]}" --version "$version" \
     --destination "$tree" > "$work/extract"
 entries=("$work/scratch"/*)
 [[ ${#entries[@]} == 1 && ${entries[0]} == "$tree" ]]
@@ -122,7 +128,8 @@ cp "$tree"/{LICENSE,NOTICE,THIRD_PARTY_NOTICES} "$metadata/"
 cp "$tree"/sbom/*.spdx.json "$metadata/sbom/"
 cp "$tree/share/shapebox/compat.json" "$metadata/share/shapebox/"
 documents=("${auth[@]}" --metadata-dir "$metadata" --version "$version" --os linux --arch amd64)
-"$base.shapebox" release verify-metadata "${documents[@]}" > "$work/verify-metadata"
+expect_refusal verify-metadata 'invalid release artifact' "${documents[@]}" "${wrong_pins[@]}"
+"$base.shapebox" release verify-metadata "${documents[@]}" "${pins[@]}" > "$work/verify-metadata"
 expect_refusal verify-metadata "$floor_error" "${documents[@]}" --min-security-epoch 1
 # A same-size document substitution must fail before the floor comparison.
 python3 -IB - "$metadata/NOTICE" <<'PYTHON'

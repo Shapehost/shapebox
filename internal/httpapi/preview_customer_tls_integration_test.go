@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/previeworigin"
 )
@@ -89,7 +90,12 @@ func TestCustomerPreviewHandshake(t *testing.T) {
 	f, machine, _ := terminalRunningFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	p, err := f.service.Authenticate(ctx, f.token)
+	admin, err := f.service.Authenticate(ctx, f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerToken, _ := gatewayMember(t, f, f.project, "owner")
+	owner, err := f.service.Authenticate(ctx, ownerToken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +109,28 @@ func TestCustomerPreviewHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, withdraw := machines.CustomerHTTPFixture(t, f.handler.machines, p, ctx, f.project, dashboard, "https://apps.example.net:8443", origin)
+	if owner.User.PlatformAdmin || !admin.User.PlatformAdmin || owner.User.ID == admin.User.ID || owner.SessionID == admin.SessionID {
+		t.Fatal("expected independent owner and administrator sessions")
+	}
+	binding, withdraw, bindingID, generation := machines.CustomerHTTPHandoffFixture(t, f.handler.machines, owner, admin, ctx, f.project, dashboard, "https://apps.example.net:8443", origin)
+	var last int64
+	check := func(action string, actor auth.Principal) {
+		t.Helper()
+		var count int
+		var seq int64
+		err := f.db.QueryRowContext(ctx, `SELECT count(*), coalesce(max(seq) FILTER (
+ WHERE actor_kind='user' AND actor_id=$3 AND authn_method='session' AND auth_session_id=$4
+ AND platform_admin=$5 AND project_id=$6 AND details->'generation'=to_jsonb($7::bigint)), 0)
+ FROM audit_events WHERE action=$1 AND target_id=$2 AND outcome='succeeded'`,
+			action, bindingID, actor.User.ID, actor.SessionID, actor.User.PlatformAdmin, f.project, generation).Scan(&count, &seq)
+		if err != nil || count != 1 || seq <= last {
+			t.Fatal("missing or inconsistent customer handoff audit", action, err)
+		}
+		last = seq
+	}
+	check("preview.customer.reserve", owner)
+	check("preview.customer.issue", admin)
+	check("preview.customer.verify", admin)
 	material, leaf := customerHandshakeCertificates(t)
 	defer clear(material.KeyPEM)
 	refuse := func(candidate previeworigin.Policy, certs previeworigin.CustomerCertificates) {
@@ -189,6 +216,7 @@ func TestCustomerPreviewHandshake(t *testing.T) {
 	handshake("invalid.apps.example.org", false)
 	handshake(host, true)
 	withdraw()
+	check("preview.customer.withdraw", admin)
 	handshake(host, false)
 	refuse(policy, material)
 }

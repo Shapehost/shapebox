@@ -114,11 +114,19 @@ func signJointPairs(t *testing.T, ctx context.Context, s *Store, scope teardownR
 	if err != nil || signed == nil || !bytes.Equal(body, signed.Body) || !ed25519.Verify(scope.Key[:], body, signed.Signature) {
 		t.Fatal("paired SQL review", err)
 	}
+	checkJointPairClaims(t, scope, body, pairs)
+	return jointtest.Review{Signed: *signed, Actor: scope.Actor, Challenge: scope.Challenge, ExportSHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Snapshot: scope.Snapshot, Key: scope.Key}
+}
+
+// Compare the entire signed projection to independently observed Linux
+// receipts. A mixed history also carries one standalone terminal.
+func checkJointPairClaims(t *testing.T, scope teardownReviewScope, body []byte, pairs []jointPairEvidence, ordinary ...teardownproof.Terminal) {
+	t.Helper()
 	var claims teardownproof.Claims
-	if err = decodeStrictJSON(body, &claims); err != nil || claims.Paired == nil || len(pairs) == 0 || len(claims.Machines) != 2*len(pairs) {
+	if err := decodeStrictJSON(body, &claims); err != nil || claims.Paired == nil || len(pairs) == 0 || len(claims.Machines) != 2*len(pairs)+len(ordinary) {
 		t.Fatal("incomplete signed owners", err)
 	}
-	var terminals []teardownproof.Terminal
+	terminals := slices.Clone(ordinary)
 	for _, pair := range pairs {
 		terminals = append(terminals, pair.source, pair.fork)
 	}
@@ -150,5 +158,4 @@ func signJointPairs(t *testing.T, ctx context.Context, s *Store, scope teardownR
 		delete(captures, id)
 		delete(restores, op)
 	}
-	return jointtest.Review{Signed: *signed, Actor: scope.Actor, Challenge: scope.Challenge, ExportSHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Snapshot: scope.Snapshot, Key: scope.Key}
 }

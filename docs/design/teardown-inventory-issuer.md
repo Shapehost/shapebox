@@ -1069,14 +1069,27 @@ original files through the last witness comparison. These private checks
 do not create a durable authorization or enable mutation.
 
 For ordinary assignments, the [private pre-apply observation](../../internal/nodeteardown/inventory_assignment_plan_linux.go)
-requires a caller-held exclusive DATA lock. It reopens the saved record
-and checks its digest, the installer plan and the local workspace graph.
+requires a caller-held exclusive DATA lock. It freezes the selected file
+and verifies the requested digest. Before contacting the authorities,
+the hostname confirmation must match the locked host and the selected
+file digest must match both the rebuilt canonical plan and the plan
+digest in the independently pinned record. Check-only and resume
+requests refuse. The review also checks the installer plan and the
+local workspace graph.
 The issuer checks both administrator accounts and compares the witnessed
 history and retained files before and after signing. The [assignment
 message](../../internal/teardownproof/assignment_plan.go) uses a separate
 purpose from plan confirmation. The fixture selects that purpose independently
 of the node request. This path returns only a comparison result. It cannot
 turn a saved plan into permission to apply or modify any archive.
+
+At `93aa14024f387b2a6d1e07182c37a45861b5048b`, the [hosted joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/51776922075/job/160067115886)
+logged 732 PASS lines with no skips or failures. For both `restart=false`
+and `restart=true`, `TestTeardownJointOrdinaryInventory` verified three
+fresh responses while the caller held the exclusive DATA lock. A wrong
+hostname or a different plan with a recomputed digest failed before
+either authority was contacted. The fixture used disposable records.
+Installed custody, apply, receipt verification and reinstall remain open.
 
 The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
 checks the candidate against the blocked plan, request and workspace graph.
@@ -1413,3 +1426,43 @@ times, including original installation review and paired revalidation.
 These results cover private review only. The installed teardown still
 requires independent witnesses and fresh administrator checks for each
 installation under its original DATA lock.
+
+### Comparison at the apply boundary
+
+The [private comparison](../../internal/nodeteardown/inventory_apply_review_linux.go)
+uses the same plan validation and DATA acquisition as apply. It accepts
+exactly one independently selected history and refuses operator inventory
+overrides. It checks the lock, host identity and absence of an active
+journal before and after fresh review. The comparator cannot start a
+service action, commit a journal or produce a reusable authorization.
+Version 1 still refuses inventory-backed apply.
+
+On 25 December, the [hosted joint test](https://github.com/Shapehost/shapebox/actions/runs/51780774096/job/160079483877)
+at `ddaaa99db` passed the ordinary single and restart cases with three
+fresh responses under DATA. The paired inventory, qualified comparison
+and stale journal checks also passed. These fixtures do not establish
+custody of the retained installations or authorize teardown.
+
+### Mixed owner evidence within one installation
+
+The [mixed comparison](../../internal/nodeteardown/inventory_mixed_assignment_linux.go)
+binds the canonical candidate after a paired walk has checked the snapshot
+and fork journals and matched all remaining ordinary owners against the
+assignment checkpoint. The caller must independently verify the original
+DATA identity under lock. The comparison checks the original installer
+plan, intent, completion and qualification against the reviewed result.
+It keeps the same ten assignment pins as an ordinary review and rejects
+journal-only authority. The output is a commitment for custody.
+
+The [read-only pre-apply comparison](../../internal/nodeteardown/inventory_mixed_preapply_linux.go)
+requires an explicit mixed review. It checks the selected candidate
+against the blocked plan under the original DATA lock and reopens the
+installer file and assignment record. Three fresh responses bind that
+plan to the current administrators and history. After the final checkpoint
+read the reviewer rebuilds the blocked plan and walks the workspace again.
+The caller receives only success or refusal.
+
+The [joint fixture](../../internal/nodeteardown/joint_mixed_assignment_linux_test.go)
+combines one cold snapshot pair and one standalone assignment. It uses
+simulated enrollment. Unassigned owners and histories from different
+installations remain blocked. Version 1 apply remains unchanged.

@@ -16,7 +16,9 @@ runs with root:root non-writable-by-others directory ancestors. Check full NSS
 records match by name and number before sanitizing them for this input.
 verification is the output of teardown-verify for that exact receipt, or null
 if unavailable. Any retained marker still blocks the baseline, even with
-a verified report. Never supply secrets.
+a verified report. The output-only retained_review records the limits of
+this check. Neither marker counts nor a receipt prove installation ownership
+or separate two-administrator approval. Never supply secrets.
 
 matches_preprovisioned covers account shape only. T3 retains this account and
 the installer verifies it. The fresh lab harness requires absence and creates
@@ -198,8 +200,17 @@ def assess(raw, *, require_v2=False, default_approval=None):
     if identity != 'absent':
         blocked.append('dedicated_account')
     scope = 'offline-default-mount-baseline-v3' if o['version'] == 3 else 'offline-baseline-subset'
-    return {'scope': scope, 'applicable': False, 'account': identity,
-            'blockers': sorted(blocked)}
+    result = {'scope': scope, 'applicable': False, 'account': identity,
+              'blockers': sorted(blocked)}
+    if 'previous_teardown_requires_review' in blocked:
+        # Never infer the number of installations from matching names or
+        # report the status of approvals outside this observation.
+        result['retained_review'] = {
+            'installation_attribution': 'not_verified',
+            'two_admin_approval_per_installation': 'not_verified',
+            'archive_changes_authorized': False,
+        }
+    return result
 
 
 def main():

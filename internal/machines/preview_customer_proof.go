@@ -104,14 +104,21 @@ func (a customerProofAuthority) event(p auth.Principal, action string, expires i
 
 // Return the public TXT value only once, after its commitment and audit
 // entry commit. Lost responses and expired challenges require a new generation.
-func (s *Store) issueCustomerProof(ctx context.Context, p auth.Principal, installation [32]byte, dashboard, shared, project string, b customerReservation, assignment customerPreviewAssignment, ttlSeconds int64) (customerProofChallenge, error) {
+func (s *Store) issueReviewedCustomerProof(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview, ttlSeconds int64) (customerProofChallenge, error) {
 	var zero customerProofChallenge
+	if !review.current() {
+		return zero, ErrConflict
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	set := review.set
+	b := set.binding
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return zero, err
 	}
 	defer tx.Rollback()
-	a, err := lockCustomerProof(ctx, tx, p, installation, dashboard, shared, project, b, assignment)
+	a, err := lockCustomerProof(ctx, tx, p, set.installation, dashboard, shared, set.project, b, set.assignment)
 	if err != nil {
 		return zero, err
 	}
@@ -121,7 +128,7 @@ func (s *Store) issueCustomerProof(ctx context.Context, p auth.Principal, instal
 	}
 	expires := issued + ttlSeconds
 	// The public challenge must never advertise time beyond the assignment.
-	if expires > assignment.Expires.Unix() {
+	if expires > set.assignment.Expires.Unix() {
 		return zero, ErrUnauthorized
 	}
 	name, value, hash, err := previeworigin.IssueControlProof(dashboard, a.scope, issued, expires)
@@ -138,6 +145,12 @@ func (s *Store) issueCustomerProof(ctx context.Context, p auth.Principal, instal
 	if err != nil {
 		return zero, err
 	}
+	// The review may have changed while waiting on a lock or the insert.
+	// Keep it current through the same audit and commit as the challenge.
+	if set.origin != a.scope.Origin || !review.acquire() {
+		return zero, ErrConflict
+	}
+	defer review.release()
 	if err = audit.RecordAndCommit(ctx, tx, a.event(p, "preview.customer.issue", expires)); err != nil {
 		return zero, err
 	}
@@ -170,8 +183,8 @@ func (a customerProofAuthority) pending(ctx context.Context, tx *sql.Tx) (pendin
 
 // The observation must come from an independent authoritative resolver
 // before opening the transaction. A receipt does not enable traffic.
-func (s *Store) verifyReviewedCustomerProof(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview, answer previeworigin.TXTObservation) ([32]byte, error) {
-	var zero [32]byte
+func (s *Store) verifyReviewedCustomerProof(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview, answer previeworigin.TXTObservation) (customerProofRecord, error) {
+	var zero customerProofRecord
 	if !review.current() {
 		return zero, ErrConflict
 	}
@@ -210,6 +223,10 @@ func (s *Store) verifyReviewedCustomerProof(ctx context.Context, p auth.Principa
 	if err != nil {
 		return zero, err
 	}
+	record, err := makeCustomerProofRecord(a.scope, dashboard, shared, set.assignment, b.BindingID, digest, expires)
+	if err != nil {
+		return zero, err
+	}
 	// The review may have changed while waiting for database locks.
 	// Serialize only the final audit and commit with local replacement.
 	if set.origin != a.scope.Origin || !review.acquire() {
@@ -219,5 +236,5 @@ func (s *Store) verifyReviewedCustomerProof(ctx context.Context, p auth.Principa
 	if err = audit.RecordAndCommit(ctx, tx, a.event(p, "preview.customer.verify", expires)); err != nil {
 		return zero, err
 	}
-	return digest, nil
+	return record, nil
 }

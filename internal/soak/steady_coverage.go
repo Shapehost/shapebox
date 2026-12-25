@@ -47,7 +47,10 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 	for _, s := range samples {
 		c := byName[s.Target]
 		rank := ranks[s.Phase]
-		if c == nil || rank == 0 || (s.OK && s.Error != "") {
+		// Scrape publishes measurements only after successful parsing.
+		// A failure must explain the gap and carry no partial readings.
+		if c == nil || rank == 0 || (s.OK && s.Error != "") ||
+			(!s.OK && (s.Error == "" || len(s.Values) != 0)) {
 			return nil, "invalid scrape target, phase or outcome"
 		}
 		if rank > phase {

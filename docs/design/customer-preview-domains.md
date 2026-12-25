@@ -783,6 +783,67 @@ attachment. With approval lookup unavailable, the original binding can
 discard an unsent open and release the other attachment. The released
 row remains for accounting.
 
+## Linux review before DNS verification
+
+The [private verifier](../../internal/machines/preview_customer_dns_config_linux.go)
+takes the approved scope, dashboard and shared origin, minimum withdrawal
+generation and SHA-256 pin independently of the review file. The file
+contains version 1, the assignment, binding ID, invalidated generation
+and one to eight distinct authoritative IP addresses in compact Go JSON.
+The operator must verify the delegation and complete address set. No
+signing seed or customer-supplied resolver belongs in this file.
+
+After reservation, the private Linux issuer loads the pinned review
+before starting the challenge transaction. It checks the platform
+administrator and locked binding, then rechecks the review after inserting
+the challenge and before committing its audit event. Failure rolls back
+the insert and returns no TXT value. A lost response after a successful
+commit requires a new generation.
+
+Issuance and verification each take a shared file lock through their
+own audit transaction.
+Writers must hold the exclusive lock when changing or withdrawing the
+review. The reader rechecks the file identity and assignment expiry
+during verification. Replacing the file during lookup invalidates that
+observation even if its bytes are unchanged. Only a fresh review can
+retry the outstanding challenge. The [database fixture](../../internal/machines/preview_customer_dns_config_integration_linux_test.go)
+supplies a synthetic TXT answer. An authenticated provisioning entry
+point, independent custody and a live delegation check remain open.
+
+## Private assignment record handoff
+
+The project owner reserves the customer origin. A separate platform
+administrator issues the TXT challenge and verifies the observation.
+The [verification transaction](../../internal/machines/preview_customer_proof.go)
+must use the locked assignment, its binding ID and the verified proof digest
+to prepare the canonical [assignment record](../../internal/machines/preview_customer_record.go).
+Release the private bytes, their SHA-256 pin and the proof expiry only
+after the proof and its audit event commit together. A failed commit
+must return none of those outputs.
+
+The [two-account fixture](../../internal/machines/preview_customer_http_integration.go)
+must feed the returned record and pin directly to the private loader and
+use the separate proof expiry for operator review. The
+[TLS scenario](../../internal/httpapi/preview_customer_tls_integration_test.go)
+checks that the owner cannot issue the challenge and follows the same
+binding through administrator verification and withdrawal. The DNS
+answer and operator are simulated. The fixture grants no public routing
+authority.
+
+On 25 December 2026, a disposable PostgreSQL 16 run with the Go race
+detector passed `TestCustomerPreviewHandshake`, `TestCustomerPreviewFile`,
+`TestCustomerPreviewRecord`, `TestCustomerPreviewProof` and
+`TestObserveCustomerProof`. Withdrawal during a rejected audit commit
+returned an empty result and left neither proof nor verification event.
+The local run skipped the opt-in Chromium scenario. The
+[hosted browser job](https://github.com/Shapehost/shapebox/actions/runs/51778642376/job/160072628545)
+at `dc0552927` passed both fresh and replayed previews, native event
+stream replay and dashboard replay. Two other jobs on that revision
+rejected direct audit assertions in the integration helper. Moving
+those assertions into the TLS test preserved the ordered actor and
+session checks. All three audit guards and the handshake then passed
+locally under the race detector.
+
 ## Private assignment reload on 17 December 2026
 
 The [Unix reader](../../internal/machines/preview_customer_file.go)
@@ -1210,3 +1271,13 @@ label from the project, machine and pending request key. It checks
 that the request is still current after computing the digest. The
 admission service remains responsible for the authorized base domain.
 A delayed form cleanup cannot erase a refreshed ticket.
+
+## Linux DNS file checks on 25 December 2026
+
+At `41a3599f5` the [hosted restore job](https://github.com/Shapehost/shapebox/actions/runs/51779530993/job/160075497515)
+passed the DNS configuration, refusal and database handoff tests. An
+identical replacement during the simulated lookup left no proof or
+verification audit event. A fresh review consumed the outstanding
+challenge and returned a decodable record with the challenge expiry.
+The subsequent lock refactor shares one regular-file reader between
+DNS review and operator approval. The earlier job predates that change.

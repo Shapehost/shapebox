@@ -3,12 +3,13 @@
 # It restores one scheduled backup entry, in fenced mode, into a fresh database
 # on the scratch cluster (lw12-dr-scratch-pg.sh), starts a target control plane
 # on 127.0.0.1:18544 from that restore, checks the restored state, stops it and
-# probes the five startup-gate refusals. The original installation keeps running;
+# probes the six startup-gate refusals. The original installation keeps running;
 # its database is only read (READ ONLY transaction). Prepend:
 #   BOOT_ID=<lowercase boot UUID>
 #   RUN=lw12-<YYYYMMDD>-<1..12 [a-z0-9]>      the window (scratch-pg provisioned for it)
 #   N=<1..9>                                   the run number within RUN
 #   ENTRY=cp-<YYYYMMDD>T<HHMMSS>Z              a verified entry of the backup schedule
+#   MANIFEST_SHA256=<64 lowercase hex>         independently retained backup manifest pin
 #   MARKER=dr-drill-marker-<1..40 [a-z0-9-]>   the name of the marker project created on
 #                                              the original through the product AFTER the
 #                                              entry's snapshot_at (runbook R.1)
@@ -26,7 +27,7 @@
 # Refuses (exit 2, nothing changed) unless: root on lab02 in BOOT_ID; both
 # installed binaries equal the prepended pins; the scratch cluster recorded for
 # RUN is online; RUN/r<N> and RUN/kept/r<N>.json do not exist; ENTRY is a
-# directory under the schedule's backup root with a verification.json naming it;
+# directory under the schedule's backup root with a verification.json matching it and MANIFEST_SHA256;
 # CUSTODY_DIR is a real agents-cloud-cp 0700 directory holding backup.key when the
 # entry is sealed (and keys.bundle and wrapping.key when KEY_CUSTODY=onhost), each
 # a single-link agents-cloud-cp 0600 file; 127.0.0.1:18544 is free; no target from
@@ -44,8 +45,8 @@
 # released, dispatched, reservation held, not cancelled, not tombstoned.
 # Then, outside the timed path: the restored-state checks (counts only; project
 # IDs are compared in memory and never printed), the original's marker read, the
-# target stop and the five refusal probes (impersonating origin, wrong execution
-# key, the original's keys, a tampered receipt, a missing receipt).
+# target stop and the six refusal probes (impersonating origin, wrong execution
+# key, the original's keys, a tampered receipt, a missing receipt, a whitespace-only change).
 #
 # Every change is appended to RUN/journal.jsonl first. Output: one JSON document,
 # also written to RUN/kept/r<N>.json (root 0600): times, durations, RPO and the
@@ -60,6 +61,7 @@ refuse() { echo "refused: $*"; exit 2; }
 [[ ${RUN-} =~ ^lw12-20[0-9]{6}-[a-z0-9]{1,12}$ ]] || refuse 'RUN must be prepended as lw12-<YYYYMMDD>-<1..12 [a-z0-9]>'
 [[ ${N-} =~ ^[1-9]$ ]] || refuse 'N must be prepended as the run number 1..9'
 [[ ${ENTRY-} =~ ^cp-20[0-9]{6}T[0-9]{6}Z$ ]] || refuse 'ENTRY must be prepended as cp-<YYYYMMDD>T<HHMMSS>Z'
+[[ ${MANIFEST_SHA256-} =~ ^[0-9a-f]{64}$ ]] || refuse 'MANIFEST_SHA256 must be prepended as the independent backup manifest pin'
 [[ ${MARKER-} =~ ^dr-drill-marker-[a-z0-9-]{1,40}$ ]] || refuse 'MARKER must be prepended as dr-drill-marker-<1..40 [a-z0-9-]>'
 [[ ${CUSTODY_DIR-} =~ ^/[A-Za-z0-9._/-]{1,200}$ ]] && [[ ! $CUSTODY_DIR =~ (^|/)\.\.?(/|$) ]] || refuse 'CUSTODY_DIR must be prepended as a clean absolute path (H-KEY)'
 [[ ${KEY_CUSTODY-} =~ ^(onhost|offhost)$ ]] || refuse 'KEY_CUSTODY must be prepended as onhost or offhost (H-KEY; no default)'
@@ -70,10 +72,10 @@ refuse() { echo "refused: $*"; exit 2; }
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr '[:upper:]' '[:lower:]' < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 [ "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" = "$BOOT_ID" ] || refuse 'not the boot BOOT_ID names (lab02 rebooted?)'
-python3 -I - "$RUN" "$N" "$ENTRY" "$MARKER" "$CUSTODY_DIR" "$KEY_CUSTODY" "$RECOVERY_SHA256" "$CONTROL_PLANE_SHA256" <<'PY'
+python3 -I - "$RUN" "$N" "$ENTRY" "$MARKER" "$CUSTODY_DIR" "$KEY_CUSTODY" "$RECOVERY_SHA256" "$CONTROL_PLANE_SHA256" "$MANIFEST_SHA256" <<'PY'
 import calendar, hashlib, json, os, pwd, re, signal, socket, stat, subprocess, sys, time
 
-RUN, N, ENTRY, MARKER, CUSTODY, KEY_CUSTODY, RECOVERY_PIN, CP_PIN = sys.argv[1:9]
+RUN, N, ENTRY, MARKER, CUSTODY, KEY_CUSTODY, RECOVERY_PIN, CP_PIN, MANIFEST_PIN = sys.argv[1:10]
 BIN = '/opt/agents-cloud/bin'
 RECOVERY, CONTROL_PLANE = BIN + '/control-plane-recovery', BIN + '/control-plane'
 PGBIN = '/usr/lib/postgresql/16/bin'
@@ -99,13 +101,16 @@ SERVING = 'is serving'
 SERVE_WAIT_S, STOP_WAIT_S, PROBE_S = 180, 30, 20
 IDENT = re.compile(r'^[a-z_][a-z0-9_]{0,62}$')
 LOCALE = re.compile(r'^[A-Za-z0-9_.@-]{1,64}$')
-HEX64 = re.compile(r'^[0-9a-f]{64}$')
 # The environment of every command and of the target (no inherited variables).
 ENV = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'LANG': 'C.UTF-8'}
-REFUSAL_PROBES = ('impersonating_origin', 'wrong_execution_key', 'source_keys', 'tampered_receipt', 'missing_receipt')
+REFUSAL_PROBES = ('impersonating_origin', 'wrong_execution_key', 'source_keys', 'tampered_receipt', 'missing_receipt',
+                  'changed_receipt')
+RECEIPT_REASON = 'control plane failed: restored installation receipt is missing, incomplete or does not match configuration'
+KEY_REASON = ("control plane failed: restored installation keys are missing, do not match the restored metadata, "
+              "or are the source installation's keys")
 
 doc = {'payload': 'lw12-dr-restore', 'version': 1, 'run': RUN, 'n': int(N), 'entry': ENTRY, 'marker': MARKER,
-       'key_custody': KEY_CUSTODY, 'target_database': TARGET_DB, 'target_origin': TARGET_ORIGIN,
+       'manifest_pin_sha256': MANIFEST_PIN, 'key_custody': KEY_CUSTODY, 'target_database': TARGET_DB, 'target_origin': TARGET_ORIGIN,
        'utc_start': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
 state = {'mutated': False, 'target': None}
 SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
@@ -214,6 +219,39 @@ def recovery(stage, args, timeout):
         return json.loads(out)
     except ValueError:
         raise StepFailed(stage + ': output is not JSON')
+
+
+def check_installed_receipt(raw):
+    limit = 1 << 20
+    fd = os.open(T + '/restore-receipt.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as installed:
+        st = os.fstat(fd)
+        if not (stat.S_ISREG(st.st_mode) and st.st_uid == cp.pw_uid and stat.S_IMODE(st.st_mode) == 0o600 and st.st_nlink == 1):
+            raise StepFailed('restore receipt is not a private regular file')
+        if not 0 < len(raw) <= limit or installed.read(limit + 1) != raw:
+            raise StepFailed('restore receipt bytes mismatch')
+
+
+def restore_receipt(args):
+    # A failed output may follow commit. Never retry or derive the pin from
+    # the installed file. Binary capture preserves even line endings.
+    try:
+        p = subprocess.run(['runuser', '-u', CP_USER, '--', RECOVERY] + args, capture_output=True, timeout=7300, env=ENV)
+    except (OSError, subprocess.TimeoutExpired):
+        raise StepFailed('restore outcome unknown')
+    if p.returncode != 0:
+        doc['failed_detail'] = 'restore exited %d' % p.returncode
+        raise StepFailed('restore')
+    if b'restore committed but receipt cleanup sync failed' in p.stderr:
+        raise StepFailed('restore committed but receipt cleanup sync failed')
+    check_installed_receipt(p.stdout)
+    try:
+        receipt = json.loads(p.stdout.decode('utf-8'))
+    except ValueError:
+        raise StepFailed('invalid restore receipt')
+    if not isinstance(receipt, dict) or receipt.get('backup_manifest_sha256') != MANIFEST_PIN:
+        raise StepFailed('restore receipt does not match MANIFEST_SHA256')
+    return receipt, p.stdout
 
 
 def psql(port, db, sql, variables=(), timeout=60):
@@ -336,8 +374,8 @@ try:
     record = read_json(os.path.join(entry_dir, 'verification.json'))
 except (OSError, ValueError):
     refuse('ENTRY has no readable verification.json (not a verified entry)')
-if record.get('name') != ENTRY or not HEX64.match(str(record.get('manifest_sha256', ''))):
-    refuse('verification.json does not name ENTRY')
+if not isinstance(record, dict) or record.get('name') != ENTRY or record.get('manifest_sha256') != MANIFEST_PIN:
+    refuse('verification.json does not name ENTRY and match MANIFEST_SHA256')
 try:
     snapshot_at = parse_utc(record.get('snapshot_at'))
 except ValueError:
@@ -392,7 +430,7 @@ if not all(isinstance(p, str) and p.startswith('/') for p in source_key_paths):
 for s in SIGNALS:
     signal.signal(s, on_signal)
 durations, times = {}, {}
-checks = {}
+checks = doc['checks'] = {}
 stage = 'prepare'
 try:
     if not os.path.isdir(KEPT):
@@ -422,8 +460,8 @@ try:
         t = time.time()
         journal('decrypt-backup', entry=ENTRY)
         out = recovery(stage, ['decrypt-backup', '--sealed', backup + '/backup.sealed', '--encryption-key', CUSTODY + '/backup.key',
-                               '--output', RN + '/unsealed/' + ENTRY], 3600)
-        if out.get('backup_manifest_sha256') != record['manifest_sha256']:
+                               '--backup-manifest-sha256', MANIFEST_PIN, '--output', RN + '/unsealed/' + ENTRY], 3600)
+        if out.get('backup_manifest_sha256') != MANIFEST_PIN:
             raise StepFailed('unseal: manifest digest differs from verification.json')
         backup = RN + '/unsealed/' + ENTRY
         durations['unseal'] = round(time.time() - t, 3)
@@ -431,7 +469,7 @@ try:
         durations['unseal'] = 0.0
     manifest = read_json(backup + '/manifest.json')
     inventory = read_json(backup + '/inventory.json', 64 << 20)
-    if sha256_file(backup + '/manifest.json') != record['manifest_sha256']:
+    if sha256_file(backup + '/manifest.json') != MANIFEST_PIN:
         raise StepFailed('unseal: manifest.json digest differs from verification.json')
     source = manifest.get('source') or {}
     schema, source_db = source.get('schema', ''), source.get('database', '')
@@ -463,7 +501,7 @@ try:
     t = time.time()
     journal('verify-restore', cluster='/'.join(CLUSTER))
     vr = recovery(stage, ['verify-restore', '--backup', backup, '--scratch-database-url', SCRATCH_URL, '--postgres-bin', PGBIN,
-                          '--timeout', '30m'], 2000)
+                          '--backup-manifest-sha256', MANIFEST_PIN, '--timeout', '30m'], 2000)
     durations['verify_restore'] = round(time.time() - t, 3)
     doc['verify_restore'] = {k: vr.get(k) for k in ('tables', 'rows', 'duration_ms', 'scratch_database_dropped')}
 
@@ -501,13 +539,15 @@ try:
     t = time.time()
     journal('restore', mode='fenced', database=TARGET_DB)
     # A planned drill: the source execution key is not compromised (runbook step 6).
-    args = ['restore', '--backup', backup, '--target-config', T + '/server.json', '--postgres-bin', PGBIN, '--mode', 'fenced',
+    args = ['restore', '--backup', backup, '--backup-manifest-sha256', MANIFEST_PIN,
+            '--target-config', T + '/server.json', '--postgres-bin', PGBIN, '--mode', 'fenced',
             '--source-execution-key', 'retained', '--timeout', '2h'] + (['--publication-backend', backend] if has_backend else [])
-    recovery(stage, args, 7300)
+    receipt, receipt_bytes = restore_receipt(args)
+    receipt_pin = hashlib.sha256(receipt_bytes).hexdigest()
+    checks['receipt_bytes_match'] = True
     durations['restore'] = round(time.time() - t, 3)
-    receipt = read_json(T + '/restore-receipt.json')
     keys, src_keys = receipt.get('keys') or {}, receipt.get('source_keys') or {}
-    doc['receipt'] = {'sha256': sha256_file(T + '/restore-receipt.json'), 'format': receipt.get('format'), 'mode': receipt.get('mode'),
+    doc['receipt'] = {'sha256': receipt_pin, 'format': receipt.get('format'), 'mode': receipt.get('mode'),
                       'completed': receipt.get('completed'), 'total_ms': receipt.get('total_ms'), 'stages': receipt.get('stages'),
                       'backup_manifest_sha256': receipt.get('backup_manifest_sha256'),
                       'source_snapshot_at': receipt.get('source_snapshot_at'), 'source_execution_key': receipt.get('source_execution_key'),
@@ -519,10 +559,13 @@ try:
 
     stage = 'startup'
     t = time.time()
-    journal('start_target', config=T + '/server.json')
-    proc = spawn_cp(T + '/server.json', T + '/cp.out', T + '/cp.err')
+    target['recovery_receipt_sha256'] = receipt_pin
+    pinned = T + '/server-pinned.json'
+    write_cp(pinned, json.dumps(target, indent=2, sort_keys=True) + '\n')
+    journal('start_target', config=pinned)
+    proc = spawn_cp(pinned, T + '/cp.out', T + '/cp.err')
     state['target'] = proc
-    write_cp(T + '/cp.pid', '%d %s\n' % (proc.pid, T + '/server.json'))
+    write_cp(T + '/cp.pid', '%d %s\n' % (proc.pid, pinned))
     deadline = time.time() + SERVE_WAIT_S
     while SERVING not in read_text(T + '/cp.out'):
         if proc.poll() is not None or time.time() > deadline:
@@ -536,6 +579,8 @@ try:
     s = socket.create_connection(('127.0.0.1', TARGET_PORT), timeout=5)
     s.close()
     checks['served'] = True
+    check_installed_receipt(receipt_bytes)
+    checks['startup_receipt_pinned'] = read_json(pinned) == target
 
     # ------------------------------------------------------------ untimed checks
     stage = 'restored_state'
@@ -596,7 +641,9 @@ COMMIT;
     os.chmod(wrong_key, 0o600)
     tampered = dict(receipt, completed=False)
     write_cp(T + '/tampered-receipt.json', json.dumps(tampered, indent=2) + '\n')
+    write_cp(T + '/changed-receipt.json', receipt_bytes.decode('utf-8') + ' ')
     variants = {
+        'changed_receipt': dict(target, recovery_receipt_file=T + '/changed-receipt.json'),
         'impersonating_origin': dict(target, external_origin=source.get('external_origin') or ''),
         'wrong_execution_key': dict(target, execution_signing_key_file=wrong_key),
         'source_keys': dict(target, node_ca_cert_file=source_key_paths[0], node_ca_key_file=source_key_paths[1],
@@ -624,7 +671,11 @@ COMMIT;
             refusals[name] = {'result': 'STILL_RUNNING'}
         else:
             last = (read_text(T + '/probe.err').strip().splitlines() or [''])[-1]
-            refusals[name] = {'result': 'refused', 'exit': stopped['exit'], 'reason': printable(last)}
+            expected = KEY_REASON if name in ('wrong_execution_key', 'source_keys') else RECEIPT_REASON
+            if stopped['exit'] == 1 and last == expected:
+                refusals[name] = {'result': 'refused', 'exit': 1, 'reason': expected}
+            else:
+                refusals[name] = {'result': 'UNEXPECTED_EXIT', 'exit': stopped['exit']}
     doc['startup_refusals'] = refusals
     stage = 'done'
 except (StepFailed, Interrupted, OSError, ValueError, KeyError, TypeError) as e:
@@ -646,7 +697,7 @@ if 'failed_stage' in doc:
 rs, rc_ = doc['restored_state'], doc['receipt']
 checks.update({
     'snapshot_before_t0': doc['rpo_s'] > 0,
-    'receipt_complete_fenced': rc_['completed'] is True and rc_['mode'] == 'fenced' and rc_['backup_manifest_sha256'] == record['manifest_sha256']
+    'receipt_complete_fenced': rc_['completed'] is True and rc_['mode'] == 'fenced' and rc_['backup_manifest_sha256'] == MANIFEST_PIN
                                and rc_['source_execution_key'] == 'retained',
     'fresh_keys': rc_['keys_differ_from_source'],
     'verify_restore_dropped': doc['verify_restore'].get('scratch_database_dropped') is True,
@@ -659,6 +710,5 @@ checks.update({
     'startup_refusals_all_refused': sorted(doc['startup_refusals']) == sorted(REFUSAL_PROBES)
                                     and all(v['result'] == 'refused' for v in doc['startup_refusals'].values()),
 })
-doc['checks'] = checks
 emit(0 if all(checks.values()) else 5, 'pass' if all(checks.values()) else 'fail')
 PY

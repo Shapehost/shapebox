@@ -9,7 +9,11 @@ import (
 // upgradeHelperStart checks one sample from a pinned helper process.
 // The caller must independently verify its executable and lifetime.
 func upgradeHelperStart(pid int, stat, status []byte) (uint64, error) {
-	if pid <= 1 || pid > 1<<31-1 || len(stat) > 4096 || len(status) > 65536 ||
+	return upgradeProcessStart(pid, stat, status, 0)
+}
+
+func upgradeProcessStart(pid int, stat, status []byte, uid uint32) (uint64, error) {
+	if uid != 0 && uid != UID || pid <= 1 || pid > 1<<31-1 || len(stat) > 4096 || len(status) > 65536 ||
 		bytes.IndexByte(stat, 0) >= 0 || bytes.IndexByte(status, 0) >= 0 {
 		return 0, ErrRecoveryRequired
 	}
@@ -37,7 +41,7 @@ func upgradeHelperStart(pid int, stat, status []byte) (uint64, error) {
 	}
 
 	// Real, effective, saved and filesystem IDs must all match the unit.
-	want := map[string]string{"Uid": "0", "Gid": strconv.FormatUint(uint64(GID), 10)}
+	want := map[string]string{"Uid": strconv.FormatUint(uint64(uid), 10), "Gid": strconv.FormatUint(uint64(GID), 10)}
 	seen := make(map[string]bool)
 	for _, line := range strings.Split(string(status), "\n") {
 		key, raw, _ := strings.Cut(line, ":")

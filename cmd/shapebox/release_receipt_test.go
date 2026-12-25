@@ -152,6 +152,7 @@ func TestReleaseReceiptCompatIsOptional(t *testing.T) {
 	if e := releaseCommand(args, &out); e != nil {
 		t.Fatal(e)
 	}
+	checkReleaseReviewPins(t, args, m.SourceCommit, m.Archive.SHA256, out.Bytes())
 	// The receipt type before U1, encoded the same way.
 	var want bytes.Buffer
 	if e := json.NewEncoder(&want).Encode(struct {

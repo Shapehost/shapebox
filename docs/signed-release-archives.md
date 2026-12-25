@@ -440,3 +440,28 @@ Omitting all three flags retains the original build behavior. The repeated
 CI build exercises the flags using a disposable key and the first build
 in the same job. That rehearsal establishes neither independent approval
 nor production key custody.
+
+## Verify a reviewed candidate
+
+Use the authenticated CLI and publisher public key on the verification
+host. Obtain the full commit and archive SHA-256 from the independent
+review. Copying these values from the downloaded manifest would defeat
+the comparison. A publisher can sign more than one build of a version.
+
+```sh
+shapebox release verify --manifest "$manifest" --signature "$signature" \
+  --archive "$archive" --trusted-key "$publisher_pem" \
+  --version "$version" --os linux --arch amd64 \
+  --expected-source-commit "${reviewed_commit:?missing commit}" \
+  --expected-archive-sha256 "${reviewed_archive:?missing archive digest}"
+```
+
+Pass the same pair to `release extract` and retain any required
+`--min-security-epoch` floor. A mismatch prevents extraction and receipt
+output. Both review flags are optional together for existing callers.
+Each must appear once when used. Use 40 lowercase hexadecimal digits for
+the commit and 64 for the digest.
+
+With `verify-metadata` the pair constrains the signed manifest. The
+archive remains unread and the receipt still says `"archive_verified":false`.
+Verify the full archive before distribution.

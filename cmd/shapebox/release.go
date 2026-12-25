@@ -21,7 +21,7 @@ var decimalEpoch = regexp.MustCompile(`^(0|[1-9][0-9]{0,4})$`)
 
 func releaseCommand(args []string, out io.Writer) error {
 	if len(args) == 0 || (args[0] != "verify" && args[0] != "extract" && args[0] != "verify-metadata") {
-		return errors.New("usage: shapebox release verify|extract|verify-metadata --manifest FILE --signature FILE (--archive FILE or --metadata-dir DIRECTORY for verify-metadata) --trusted-key FILE --version VERSION --os linux --arch amd64 [--min-security-epoch N] [--destination NEW_DIRECTORY]")
+		return errors.New("usage: shapebox release verify|extract|verify-metadata --manifest FILE --signature FILE (--archive FILE or --metadata-dir DIRECTORY for verify-metadata) --trusted-key FILE --version VERSION --os linux --arch amd64 [--expected-source-commit COMMIT --expected-archive-sha256 SHA256] [--min-security-epoch N] [--destination NEW_DIRECTORY]")
 	}
 	flags := flag.NewFlagSet("release "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -37,6 +37,18 @@ func releaseCommand(args []string, out io.Writer) error {
 	version := flags.String("version", "", "required release version")
 	targetOS := flags.String("os", "", "required target operating system")
 	arch := flags.String("arch", "", "required target architecture")
+	var commit, digest string
+	pin := func(dst *string) func(string) error {
+		return func(value string) error {
+			if *dst != "" || value == "" {
+				return errors.New("release review pins must be nonempty and supplied once")
+			}
+			*dst = value
+			return nil
+		}
+	}
+	flags.Func("expected-source-commit", "independently reviewed source commit", pin(&commit))
+	flags.Func("expected-archive-sha256", "independently reviewed archive SHA-256", pin(&digest))
 	// --min-security-epoch is an optional floor the operator asserts
 	// (docs/design/release-anti-rollback.md §3.6). A release below it is refused with
 	// release_below_security_floor; one without compat.json has epoch 0. Without the
@@ -46,7 +58,13 @@ func releaseCommand(args []string, out io.Writer) error {
 	if args[0] == "extract" {
 		flags.StringVar(&destination, "destination", "", "new destination under a protected existing parent")
 	}
-	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || *manifest == "" || *signature == "" || (archive == "" && metadataDir == "") || *key == "" || *version == "" || *targetOS == "" || *arch == "" || (args[0] == "extract" && destination == "") {
+	if err := flags.Parse(args[1:]); err != nil {
+		return errors.New("invalid release flags")
+	}
+	if (commit == "") != (digest == "") {
+		return errors.New("supply --expected-source-commit and --expected-archive-sha256 together")
+	}
+	if flags.NArg() != 0 || *manifest == "" || *signature == "" || (archive == "" && metadataDir == "") || *key == "" || *version == "" || *targetOS == "" || *arch == "" || (args[0] == "extract" && destination == "") {
 		return errors.New("release requires manifest, signature, archive (metadata-dir for verify-metadata), trusted-key, explicit version/os/arch, and a new destination for extract")
 	}
 	floor := 0
@@ -71,7 +89,8 @@ func releaseCommand(args []string, out io.Writer) error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(interrupt, 10*time.Minute)
 	defer cancel()
-	expect := release.Expectation{Version: *version, OS: *targetOS, Arch: *arch, MinSecurityEpoch: floor}
+	expect := release.Expectation{Version: *version, OS: *targetOS, Arch: *arch, MinSecurityEpoch: floor,
+		ExpectedSourceCommit: commit, ExpectedArchiveSHA256: digest}
 	if args[0] == "verify-metadata" {
 		receipt, err := release.VerifyMetadata(ctx, *manifest, *signature, metadataDir, pub, expect)
 		if err != nil {

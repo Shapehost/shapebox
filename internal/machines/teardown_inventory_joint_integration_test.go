@@ -37,6 +37,10 @@ func TestTeardownJointOrdinaryInventory(t *testing.T) {
 	t.Run("restart", func(t *testing.T) { jointInventory(t, child, jointtest.Start{Restart: true}) })
 }
 
+func TestTeardownJointMixedAssignmentInventory(t *testing.T) {
+	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true}, jointtest.Start{})
+}
+
 func TestTeardownJointPairedInventory(t *testing.T) {
 	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true})
 }
@@ -123,7 +127,11 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 	defer cancel()
 	fixture := "TestTeardownJointOrdinaryFixture"
 	var args []string
-	if len(starts) == 2 && starts[0] == (jointtest.Start{Fork: true}) && starts[1] == (jointtest.Start{Fork: true, Warm: true}) {
+	mixedAssignment := len(starts) == 2 && starts[0] == (jointtest.Start{Fork: true}) && starts[1] == (jointtest.Start{})
+	if mixedAssignment {
+		fixture = "TestTeardownJointMixedAssignmentFixture"
+		args = []string{"mixed-assignment"}
+	} else if len(starts) == 2 && starts[0] == (jointtest.Start{Fork: true}) && starts[1] == (jointtest.Start{Fork: true, Warm: true}) {
 		fixture = "TestTeardownJointFourOwnerFixture"
 		args = []string{"four"}
 	} else if len(starts) != 1 {
@@ -135,7 +143,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		fixture = "TestTeardownJointPairedFixture"
 		args = []string{"paired"}
 	}
-	if starts[0].Fork && (f.OwnerURL == "" || readerURL == "") {
+	if starts[0].Fork && !mixedAssignment && (f.OwnerURL == "" || readerURL == "") {
 		t.Fatal("paired responder requires disposable PostgreSQL URLs")
 	}
 	// Pin the disposable refresh key before receiving any inventory messages.
@@ -328,7 +336,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		installation = scope.Installation
 	}
 	var exportSHA string
-	if starts[0].Fork {
+	if starts[0].Fork && !mixedAssignment {
 
 		// Paired histories have no ordinary assignment head. Even here the
 		// Linux child only receives the bytes returned by the audited release.
@@ -1132,7 +1140,15 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 		set.Owners[0].HeadOperationID = head.OperationID
 		set.Owners[0].CommandSHA256 = head.SHA256()
 		inspectAssignmentExport(t, db, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
-			if p.Evidence == nil || p.Evidence.Paired != nil || len(p.Evidence.Owners) != 1 || p.Evidence.Owners[0] != want {
+			if mixedAssignment {
+				// Only the final standalone create requires an assignment.
+				// The cold source and fork must match the paired journals.
+				if len(pairs) != 1 || p.Evidence == nil || p.Evidence.Paired == nil || len(p.Evidence.Owners) != 3 ||
+					len(p.Evidence.ordinary) != 1 || p.Evidence.ordinary[0] != set.Owners[0] {
+					t.Fatal("expected a cold pair and one independent assignment")
+				}
+				checkJointPairClaims(t, scope, signed.Body, pairs, want)
+			} else if p.Evidence == nil || p.Evidence.Paired != nil || len(p.Evidence.Owners) != 1 || p.Evidence.Owners[0] != want {
 				t.Fatal("expected the original owner and exact final Linux receipts")
 			}
 			exportSHA = p.ExportSHA256
@@ -1189,7 +1205,13 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 			const comparisons = "RWRWRWC" + "PWPWPWC"
 			// One more signed response races a byte-identical record replacement.
 			// A requests a fresh pre-apply observation under caller-held DATA.
-			const sequence = comparisons + "AWAWAWC" + "P" + "RWRWRW" + "R" + "RW" + "RWR"
+			const success = comparisons + "AWAWAWC"
+			sequence := success + "P" + "RWRWRW" + "R" + "RW" + "RWR"
+			if mixedAssignment {
+				// Reopen custody and revoke the second administrator after
+				// the first successful pre-apply walk of the next comparison.
+				sequence = success + "AWA"
+			}
 			for i, kind := range sequence {
 				switch kind {
 				case 'C':
@@ -1201,10 +1223,10 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 					if i == len("RWRWRWC")-1 {
 						send(recordPin)
 					}
-					if i == len(comparisons+"AWAWAWC")-1 {
+					if !mixedAssignment && i == len(success)-1 {
 						t.Logf("ordinary pre-apply verified three fresh responses under caller-held DATA restart=%t", starts[0].Restart)
 					}
-					if i == len(comparisons)-1 {
+					if !mixedAssignment && i == len(comparisons)-1 {
 						t.Logf("ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=%t", starts[0].Restart)
 					}
 					continue
@@ -1215,7 +1237,24 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 						t.Fatal("unexpected ordinary plan challenge", i)
 					}
 					seen[request.Nonce] = true
+					revoke := mixedAssignment && i == len(sequence)-1
+					if revoke {
+						result, err := db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=false WHERE id=$1 AND platform_admin", p.Revalidation.SecondAdmin)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if n, err := result.RowsAffected(); err != nil || n != 1 {
+							t.Fatal("expected one administrator demotion", n, err)
+						}
+					}
 					observation, sig, err := p.revalidateReopenedPlan(ctx, request.Nonce, request.Plan, anchorPin, anchorPath, issuerPath, planPath, kind == 'A')
+					if revoke {
+						if err != ErrConflict || observation != (teardownproof.Revalidation{}) || sig != nil || ctx.Err() != nil {
+							t.Fatal("demotion did not stop mixed pre-apply disclosure", err)
+						}
+						send(jointtest.RefreshResponse{})
+						continue
+					}
 					msg, messageErr := p.Revalidation.PlanMessage(retained, request.Nonce)
 					if kind == 'A' {
 						if messageErr != nil || ed25519.Verify(refreshKey, msg, sig) {
@@ -1275,6 +1314,9 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 		t.Fatal("node reviewed a different inventory")
 	}
 	finish()
+	if mixedAssignment {
+		t.Log("mixed assignment pre-apply verified three fresh responses and refused second administrator demotion under caller-held DATA")
+	}
 }
 
 func openJointFixture(t *testing.T, child, fixture string, refreshKey ed25519.PublicKey, args ...string) (send, receive func(any), finish func()) {

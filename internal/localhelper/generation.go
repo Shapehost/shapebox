@@ -42,17 +42,17 @@ func serveGeneration(w http.ResponseWriter, r *http.Request, observe generationO
 
 // Generation retains the existing client deadline for operator and reboot requests.
 func Generation(ctx context.Context, path string) (hostruntime.GenerationObservation, error) {
-	return requestGeneration(ctx, path, generationTimeout)
+	return requestGeneration(ctx, path, clientPeer{uid: 0}, generationTimeout)
 }
 
 // GenerationForHeartbeat allows a slower fresh observation on the monitoring path.
 func GenerationForHeartbeat(ctx context.Context, path string) (hostruntime.GenerationObservation, error) {
-	return requestGeneration(ctx, path, heartbeatGenerationTimeout)
+	return requestGeneration(ctx, path, clientPeer{uid: 0}, heartbeatGenerationTimeout)
 }
 
-func requestGeneration(ctx context.Context, path string, timeout time.Duration) (hostruntime.GenerationObservation, error) {
+func requestGeneration(ctx context.Context, path string, peer clientPeer, timeout time.Duration) (hostruntime.GenerationObservation, error) {
 	var g hostruntime.GenerationObservation
-	if e := helperRequest(ctx, path, 0, timeout, http.MethodGet, "/v1/linux-smoke/generation", nil, &g); e != nil {
+	if e := helperRequestForPeer(ctx, path, peer, timeout, http.MethodGet, "/v1/linux-smoke/generation", nil, &g); e != nil {
 		return g, e
 	}
 	if !g.Valid() {

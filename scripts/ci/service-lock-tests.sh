@@ -5,6 +5,38 @@ results=$(mktemp)
 trap 'rm -f "$results"' EXIT
 go test -count=1 -timeout 45m -v ./internal/serviceinstall ./internal/nodeteardown 2>&1 | tee "$results"
 
+# Run the opt-in probes sequentially in the disposable unit container. The
+# node needs to execute the test binary, but only root may read helper DATA.
+(
+  test "$(id -u):$(id -g)" = 0:0
+  test "$(stat -f -c %T /tmp)" = tmpfs
+  umask 077
+  stage=$(mktemp -d /tmp/node-probe.XXXXXXXX)
+  private=
+  cli=
+  cleanup_probe() {
+    if [[ -n $cli ]]; then rm -f -- "$cli"; fi
+    if [[ -n $private ]]; then rm -rf -- "$private"; fi
+    rm -rf -- "$stage"
+  }
+  trap cleanup_probe EXIT
+  private=$(mktemp -d /root/node-probe.XXXXXXXX)
+  go build -o "$stage/shapebox" ./cmd/shapebox
+  go test -c -o "$stage/serviceinstall.test" ./internal/serviceinstall
+  chmod 0555 "$stage/shapebox" "$stage/serviceinstall.test"
+  chmod 0711 "$stage"
+  # Publish without replacing a preexisting file, directory or symlink.
+  # The launcher checks the CLI has exactly one link.
+  ln -T "$stage/shapebox" /tmp/shapebox
+  cli=/tmp/shapebox
+  rm -- "$stage/shapebox"
+  env -i HOME=/root TMPDIR="$private" SHAPEBOX_TEST_NODE_PROBE=1 \
+    "$stage/serviceinstall.test" -test.v -test.timeout=90s \
+    -test.run='^Test(HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess)$' 2>&1 | tee "$private/probes.log"
+  if grep -F -- '--- SKIP:' "$private/probes.log"; then exit 1; fi
+  cat "$private/probes.log" >> "$results"
+)
+
 verified=()
 require_pass() {
   local name
@@ -17,6 +49,8 @@ require_pass() {
   done
 }
 
+require_pass TestUpgradeHelperProcess TestUpgradeNodeProcess
+require_pass TestHelperNodeProbe TestUpgradeGenerationNodeProbe TestUpgradeGenerationProbeOutput
 require_pass TestUpgradeCurrentResponder TestUpgradePlanCurrentSourceHistoryOrder
 require_pass TestUpgradeCurrentResponder/{issuer_witness,issuer_execution,issuer_length,unused_witness,unused_issuer,unused_execution,oversized_key,excess_entries}
 require_pass TestUpgradeCurrentResponder/{node,nonce,pin,missing,oversized,signature,snapshot,installation,unverified,proof,signer,canceled,drift,second_scan}
@@ -31,6 +65,9 @@ require_pass TestRetainedWitnessOriginalVerify/original_{next_decision,decision_
 require_pass TestRetainedPairLocked
 require_pass TestRetainedPairLocked/{originals,swapped_records,second_refused,missing_proof,first_refused}
 require_pass TestRetainedWitnessOriginalVerify
+require_pass TestRetainedWitnessOriginalVerify/{missing_disclosure,refused_disclosure,replacement_during_disclosure,cancelled_during_disclosure}
+require_pass TestMixedApplySelection TestMixedApplySelection/{both_assignments,both_journals,all,ordinary_plan,check_only,caller_inventory}
+require_pass TestMixedAssignmentEvidence TestMixedAssignmentEvidence/{ordinary,ambiguous,missing_checkpoint,changed_assignment,changed_successor,same_admin,changed_receipt,bad_signature,changed_body,changed_request,changed_graph,changed_blocker}
 require_pass TestRetainedWitnessOriginalVerify/chain_{original,successor,mixed,longer}
 require_pass TestRetainedWitnessOriginalVerify/replacement_at_first_signature
 require_pass TestRetainedWitnessOriginalVerify/original_{node,intent,completion,DATA,plan,file,other_plan_bytes}
@@ -105,6 +142,14 @@ require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{bac
 require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{transition,displaced_group,lock_lost,cancel,unit_read_error,group_read_error}
 
 # A successful parent alone does not establish that the root-owned fixture ran.
+require_pass TestUpgradeNodeStart TestRunningUpgradeUnits TestUpgradeReportGeneration
+require_pass TestRunningUpgradeUnits/{start_equal,restarted,restart_format,restart_missing,restart_duplicate,invocation_zero,invocation_upper,invocation_short,invocation_nonhex,invocation_missing,invocation_duplicate,start_zero,start_format,start_late,start_overflow,start_missing,start_duplicate,late_restart,invocation_drift,start_drift}
+require_pass TestRunningUpgradeUnits/{stable,disabled,forwarding,node_stopped,no_node_group,shared_pid,node_transition,helper_transition,forwarding_transition,pending_job,boot_change,health_pid,wrong_digest,wrong_executable,canceled,cgroup_change}
+require_pass TestUpgradeReportGeneration/{exact,policy_only,plan_version,changed_grant,changed_source,expired_at_intent,changed_target,prior_helper,reused_inode,missing_cgroup,cgroup_device,boot,workspace,profile,preflight,kernel,envelope_missing,envelope_capacity,node_executable,artifacts_missing,firecracker,jailer,guest_kernel,initrd,rootfs,data_disk,signed_stack_change}
+require_pass TestUpgradeReportIssuerEvidence TestUpgradeReportIssuerEvidence/{verified,changed_head,ignored_failure,canceled}
+require_pass TestUpgradeCompletionFiles TestUpgradeCompletionFiles/{ordinary,forwarding,missing_completion,generation,target_digest,target_replacement,unit_replacement,backup_inode,device,mode,owner,group,body,missing_stamp,extra_stamp,missing_live,duplicate_path,foreign_path,missing_forwarding}
+require_pass TestUpgradeFirstReportFiles/live_{stable,compact,receipt_inode,receipt_generation,process,invocation,start,cgroup,digest,unit,target,stale,refusal,capability,rows}
+require_pass TestUpgradeFirstReportFiles TestUpgradeFirstReportFiles/{stable,bad_backup,old_live_unit,bad_preflight,bad_target,changed_proof,early_old_replacement,late_target_replacement,late_backup_replacement,late_unit_replacement,late_preflight_rewrite}
 require_pass TestUpgradeFirstReportLockedJournal TestUpgradeFirstReportLockedJournal/{stable,other_path,other_device,other_inode}
 require_pass TestUpgradeFirstReportWitness TestUpgradeFirstReportWitness/{stable,second_marker_replacement,late_marker_replacement,wrong_authorization,planning,planning_signature,wrong_issuer,wrong_witness,second_observation_drift}
 require_pass TestUpgradeCurrentResponderJournal TestUpgradeCurrentResponderJournal/{initial,after_rollback,between_challenges,second_challenge_drift}

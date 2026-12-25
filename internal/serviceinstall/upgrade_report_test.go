@@ -1,7 +1,11 @@
 package serviceinstall
 
 import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -77,4 +81,91 @@ func (inv upgradeInventory) compareUpgradeReport(raw []byte, reporter, head stri
 		return ErrRecoveryRequired
 	}
 	return r.compare(a, head, envelope, records)
+}
+
+func TestUpgradeReportIssuerEvidence(t *testing.T) {
+	f, catalog := archivedUpgradeFixture(t)
+	node, install := f.a.NodeID, f.b.FromReceiptSHA256
+	records := upgradeRecords(t, f, upgradeReplayFixture().Attempts[1])
+	receipt := records["receipt.json"]
+	envelope := f.sign(t)
+	report := upgradeReport{hash(envelope), hash([]byte(records["plan.json"])), hash([]byte(receipt)), "completed"}
+	inventory, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := upgradeSnapshot{1, node, hash(installIntentBytes(f.e.Installed)), install, report.Receipt}
+	reply := upgradeCurrentReply{Envelope: string(signUpgradeSnapshot(t, key, snapshot)), Proofs: []string{string(upgradeJSON(t, upgradeHistoricalProof{f.e, f.now}))}}
+	s := fixtureUpgradeSource(inventory, key, node, &reply)
+	s.Initial, s.Releases = f.initial, catalog
+	prior := initialUpgradeIssuerHead(node, install)
+	// Unused issuances on both sides make the matching grant distinct
+	// from both the journal position (1) and the current issuer head (3).
+	head := prior
+	var history []string
+	total := 0
+	for _, id := range []string{strings.Repeat("d", 32), f.a.ID, strings.Repeat("e", 32)} {
+		grant := *f
+		grant.a.ID = id
+		row := upgradeIssuerEntry{head.Count + 1, head.SHA256, strings.Repeat("c", 32), hash([]byte(id)), grant.sign(t)}
+		raw := string(upgradeJSON(t, row))
+		history = append(history, raw)
+		total += len(raw)
+		head = upgradeIssuerHead{row.Sequence, hash([]byte(raw))}
+	}
+	want := upgradeReportIssuerEvidence{
+		Head: head, Sequence: 2, CanonicalBytes: total, Envelope: string(envelope),
+		Receipt: receipt, InstallSHA256: install, PublicKey: base64.RawURLEncoding.EncodeToString(f.key.Public().(ed25519.PublicKey)), Report: report,
+	}
+	pub, signer, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"verified", "changed head", "ignored failure", "canceled"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			rows := append([]string(nil), history...)
+			body := []byte(fmt.Sprintf(`{"authorization_sha256":%q,"plan_sha256":%q,"receipt_sha256":%q,"outcome":"completed"}`, report.Authorization, report.Plan, report.Receipt))
+			calls := 0
+			w := upgradeIssuerWitness{Key: pub}
+			w.Fetch = func(_ context.Context, n, i string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
+				calls++
+				clear(body)
+				clear(rows)
+				h := head
+				if calls == 2 {
+					switch name {
+					case "changed head":
+						h.SHA256 = hash(nil)
+					case "canceled":
+						cancel()
+					}
+				}
+				statement := upgradeIssuerStatement{n, i, hash(f.e.RuntimeTrust), h.Count, h.SHA256}
+				msg := append([]byte(upgradeIssuerWitnessDomain), nonce[:]...)
+				return h, ed25519.Sign(signer, append(msg, upgradeJSON(t, statement)...)), nil
+			}
+			scan := func(_ upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
+				batch := maps.Clone(records)
+				a, err := verify(batch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				clear(batch)
+				if name == "ignored failure" {
+					_, _ = verify(nil)
+				}
+				return upgradeConsumption{a.Intent.AuthorizationSHA256: a.AuthorizationID}, nil
+			}
+			got, err := w.reviewCurrentReportIssuer(ctx, s, scan, prior, rows, node, body)
+			if name == "verified" {
+				if err != nil || got != want || calls != 2 {
+					t.Fatalf("unexpected evidence or witness count: calls=%d err=%v", calls, err)
+				}
+			} else if err != ErrRecoveryRequired || got != (upgradeReportIssuerEvidence{}) {
+				t.Fatal("returned evidence after failed review", err)
+			}
+		})
+	}
 }

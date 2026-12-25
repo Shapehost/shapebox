@@ -76,14 +76,39 @@ func openCustomerOperatorInput(ctx context.Context, path string, min, max int64)
 	return file, nil
 }
 
+// openCustomerReview pins one regular review file through its caller's
+// transaction. Cooperating writers hold the exclusive review lock across
+// changes to the review and any files it names.
+func openCustomerReview(ctx context.Context, path string, pin [32]byte) (*pairedPrivateFile, []byte, error) {
+	if ctx == nil || ctx.Err() != nil || pin == ([32]byte{}) {
+		return nil, nil, ErrConflict
+	}
+	config, err := openCustomerOperatorInput(ctx, path, 1, guestpreview.MaxEnvelopeBytes)
+	if err != nil {
+		return nil, nil, ErrConflict
+	}
+	if unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB) != nil {
+		config.close()
+		return nil, nil, ErrConflict
+	}
+	raw := make([]byte, config.record.size)
+	if n, err := config.file.ReadAt(raw, 0); err != nil || n != len(raw) || sha256.Sum256(raw) != pin || !customerOperatorInputIntact(config) || ctx.Err() != nil {
+		clear(raw)
+		config.close()
+		return nil, nil, ErrConflict
+	}
+	return config, raw, nil
+}
+
 func loadCustomerOperator(ctx context.Context, path string, pin [32]byte, minimumInvalidThrough int64) (*customerOperatorFiles, error) {
 	if pin == [32]byte{} || minimumInvalidThrough < 0 {
 		return nil, ErrConflict
 	}
-	config, err := openCustomerOperatorInput(ctx, path, 1, guestpreview.MaxEnvelopeBytes)
+	config, raw, err := openCustomerReview(ctx, path, pin)
 	if err != nil {
 		return nil, ErrConflict
 	}
+	defer clear(raw)
 	f := &customerOperatorFiles{config: config}
 	loaded := false
 	defer func() {
@@ -91,16 +116,6 @@ func loadCustomerOperator(ctx context.Context, path string, pin [32]byte, minimu
 			f.close()
 		}
 	}()
-	// Cooperating writers must hold the exclusive review lock across
-	// changes to any of the three files.
-	if unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB) != nil {
-		return nil, ErrConflict
-	}
-	raw := make([]byte, config.record.size)
-	defer clear(raw)
-	if n, err := config.file.ReadAt(raw, 0); err != nil || n != len(raw) || sha256.Sum256(raw) != pin || !config.intact() {
-		return nil, ErrConflict
-	}
 	// The caller must not run as the owner of the operator credentials.
 	var c customerOperatorConfig
 	if previewDecode(raw, &c) != nil || c.Version != 1 || c.PeerUID == 0 || c.PeerUID == ^uint32(0) || c.PeerUID == config.record.uid ||

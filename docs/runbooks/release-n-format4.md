@@ -220,6 +220,20 @@ python3 -I -B scripts/lab/release_n_reinstall_preflight.py --require-v2 < "$BASE
 Exit 2 with JSON lists blockers. Exit 2 without JSON indicates invalid or
 incomplete input. Either outcome requires a stop. A verified receipt cannot
 clear prior markers. Preserve all archives and the dedicated account.
+
+When `previous_teardown_requires_review` appears, the checker includes
+a `retained_review` object in its output only. Both `installation_attribution`
+and `two_admin_approval_per_installation` say `not_verified` because
+this baseline checks neither. It always reports `archive_changes_authorized`
+as `false` in that object. The same rule applies to the default mount
+below. A target approval covers only the target and mount in this check.
+
+Marker counts describe matching names. They cannot tell you how many
+installations created them. Follow the [separate review rule](../design/teardown-inventory-issuer.md#installation-boundaries-after-reinstall)
+under each original installation's verified `DATA` lock. Require a separate
+two-administrator approval and audit event per export. Unassigned or
+ambiguous history still blocks teardown. Keep all records in place.
+
 Exit 0 covers only the supplied baseline subset and still reports
 `applicable=false`. The checker cannot establish freshness, receipt
 provenance, workspace ownership, released holds or an authorized

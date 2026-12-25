@@ -8,8 +8,8 @@ import (
 
 func upgradeReplayFixture() upgradeReplayHistory {
 	root, rollback := hash([]byte("fresh install")), hash([]byte("rolled back"))
-	first := upgradeReplayBinding{root, hash([]byte("plan 1")), hash([]byte("authorization 1"))}
-	second := upgradeReplayBinding{rollback, hash([]byte("plan 2")), hash([]byte("authorization 2"))}
+	first := upgradeReplayBinding{FromReceiptSHA256: root, PlanSHA256: hash([]byte("plan 1")), AuthorizationSHA256: hash([]byte("authorization 1"))}
+	second := upgradeReplayBinding{FromReceiptSHA256: rollback, PlanSHA256: hash([]byte("plan 2")), AuthorizationSHA256: hash([]byte("authorization 2"))}
 	return upgradeReplayHistory{InstallReceiptSHA256: root, PendingResolved: true, Attempts: []upgradeReplayAttempt{
 		{Sequence: 1, AuthorizationID: "00000000000000000000000000000001", DirectoryPlanSHA256: first.PlanSHA256, ReviewedPlan: first, Intent: first, Receipt: first,
 			Stages: []string{"intent", "staged", "admission_closed"}, ReopenAbsent: true,

@@ -71,6 +71,6 @@ func customerHTTPRecordLoader(t *testing.T, s *Store, ctx context.Context, scope
 func CustomerReplicaFixture(t *testing.T, s *Store, p auth.Principal, ctx context.Context, project, dashboard, shared, origin string, operatorOnly bool) (CustomerFixtureInputs, func()) {
 	t.Helper()
 	var inputs CustomerFixtureInputs
-	_, withdraw := customerHTTPFixture(t, s, p, ctx, project, dashboard, shared, origin, operatorOnly, &inputs)
+	_, withdraw := customerHTTPFixture(t, s, p, p, ctx, project, dashboard, shared, origin, operatorOnly, &inputs)
 	return inputs, withdraw
 }

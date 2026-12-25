@@ -96,23 +96,23 @@ func TestUpgradePreflightReceiptContinuity(t *testing.T) {
 	}
 	for _, a := range upgradeReplayFixture().Attempts {
 		next := pins
-		if !next.advance(proof, a, f.initial) {
+		if !next.advance(proof, a, f.initial, f.b.ManifestSHA256) {
 			t.Fatalf("refused %s", a.Outcome)
 		}
 		if a.Outcome == "rolled_back" {
-			if next.installedPreflightSHA256 != before || next.plan != p.Digest {
+			if next.manifestSHA256 != f.initial.ManifestSHA256 || next.installedPreflightSHA256 != before || next.plan != p.Digest {
 				t.Fatal("rollback advanced installed pins")
 			}
 		} else {
 			target, ok := upgradedPlan(p, f.e.Manifest)
 			from, to, valid := upgradedPreflights(p, target, f.initial)
-			if !ok || !valid || hash(from) != before || hash(to) != next.installedPreflightSHA256 || next.plan != target.Digest {
+			if next.manifestSHA256 != f.b.ManifestSHA256 || !ok || !valid || hash(from) != before || hash(to) != next.installedPreflightSHA256 || next.plan != target.Digest {
 				t.Fatal("completion pins do not match installed files")
 			}
 		}
 		next = pins
 		next.installedPreflightSHA256 = hash([]byte("wrong preflight"))
-		if next.advance(proof, a, f.initial) || next.plan != p.Digest {
+		if next.advance(proof, a, f.initial, f.b.ManifestSHA256) || next.plan != p.Digest {
 			t.Fatal("accepted inconsistent from digest")
 		}
 	}

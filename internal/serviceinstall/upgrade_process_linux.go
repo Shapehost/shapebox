@@ -106,6 +106,10 @@ func confirmForwardUnits(ctx context.Context, installed Plan, before stoppedUpgr
 // A pidfd detects exit and reuse during the hash. It does not prevent exec,
 // so compare the kernel executable identity and credentials on both sides.
 func observeUpgradeHelper(ctx context.Context, releases, pid int, digest string) (upgradeHelperProcess, error) {
+	return observeUpgradeProcess(ctx, releases, pid, digest, 0)
+}
+
+func observeUpgradeProcess(ctx context.Context, releases, pid int, digest string, uid uint32) (upgradeHelperProcess, error) {
 	var zero upgradeHelperProcess
 	if upgradeReviewExpired(ctx) || pid <= 1 || pid > 1<<31-1 || !validHash(digest) {
 		return zero, ErrRecoveryRequired
@@ -126,7 +130,7 @@ func observeUpgradeHelper(ctx context.Context, releases, pid int, digest string)
 		var st unix.Stat_t
 		stat, e1 := boundedMemoryRead(proc + "/stat")
 		status, e2 := boundedMemoryRead(proc + "/status")
-		ticks, e3 := upgradeHelperStart(pid, stat, status)
+		ticks, e3 := upgradeProcessStart(pid, stat, status, uid)
 		if e1 != nil || e2 != nil || e3 != nil || unix.Stat(proc+"/exe", &st) != nil {
 			return zero, ErrRecoveryRequired
 		}

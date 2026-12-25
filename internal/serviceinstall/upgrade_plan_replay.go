@@ -1,6 +1,10 @@
 package serviceinstall
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+)
 
 // These are projections of independently verified class (ii) records, not a
 // journal format. The reader must enumerate every directory, verify the full
@@ -25,11 +29,10 @@ type upgradeReplayAttempt struct {
 	// Checked separately from decoded stages. Even an empty reopen marker
 	// rules out a rolled-back outcome.
 	ReopenAbsent bool
+	Completion   *upgradegrant.Completion
 }
 
-type upgradeReplayBinding struct {
-	FromReceiptSHA256, PlanSHA256, AuthorizationSHA256 string
-}
+type upgradeReplayBinding = upgradegrant.ReplayBinding
 
 // consumedUpgradeAuthorizations derives upgradePlanEvidence.Consumed for a
 // new attempt only. The expected head comes from the independently checked
@@ -84,8 +87,8 @@ func upgradeRollbackPredecessor(forwardCount int) string {
 func (a upgradeReplayAttempt) settled() bool {
 	// §3.4 starts durable records at stage 2. A verified rollback may
 	// terminate any uninterrupted prefix through stage 10.
-	beforeReopen := []string{"intent", "staged", "admission_closed", "helper_quiescent",
-		"helper_stopped", "swap_intent", "swapped", "helper_started", "helper_verified"}
+	completed := upgradegrant.CompletedStages()
+	beforeReopen := completed[:9]
 	switch a.Outcome {
 	case "rolled_back":
 		forward := a.Stages
@@ -100,8 +103,7 @@ func (a upgradeReplayAttempt) settled() bool {
 		n := len(forward)
 		return a.ReopenAbsent && n > 0 && n <= len(beforeReopen) && slices.Equal(forward, beforeReopen[:n])
 	case "completed":
-		return !a.ReopenAbsent && slices.Equal(a.Stages, append(beforeReopen,
-			"admission_reopen_intent", "node_started", "node_verified", "completed"))
+		return !a.ReopenAbsent && slices.Equal(a.Stages, completed)
 	default:
 		return false
 	}

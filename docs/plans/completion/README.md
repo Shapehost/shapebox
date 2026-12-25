@@ -101,6 +101,12 @@ remains outstanding.
 
 ## Local verification through 25 December
 
+The [terminal reconnect test](../../reports/s18-early-reconnect-2026-12-14.md#uncertain-open-after-a-busy-reconnect-on-25-december)
+recovered the same session after a busy reconnect and an uncertain open.
+Hosted Linux checks covered [inventory review under DATA](../../design/teardown-inventory-issuer.md#comparison-at-the-apply-boundary)
+and [upgrade file comparison](../../design/upgrade-report.md#file-review-of-a-completed-attempt).
+Installed verification remains open.
+
 The [two-installation fixture](execution.md#two-disclosures-under-one-data-lock-on-25-december)
 checked both enrolled disclosures during one locked review. Independent
 [Linux AMD64 builds](execution.md#independent-linux-amd64-payload-builds-on-25-december)
@@ -317,7 +323,7 @@ The planning baseline is local commit `b2451d8c31d976fb1fc10512e52e651671520a81`
 
 | Measure | Current state | Completion test |
 |---|---|---|
-| Required tasks | 50 total, 7 done, 41 in progress, 2 TODO | Require reviewed evidence for every criterion. [M1-01](../../reports/m1-component-review-2026-12-14.md), [M1-02](../../reports/m1-identity-2026-12-16.md), [M1-03](../../reports/m1-packaging-2026-12-16.md) and [M4-05](../../reports/s22-snapshot-browser-2026-12-14.md#source-disk-size-and-retention) join the bounded M0-03, M0-06 and M5-04 results. |
+| Required tasks | 50 total, 7 done, 41 in progress, 2 TODO | Require reviewed evidence for every criterion. [M1-01](../../reports/m1-component-review-2026-12-14.md), [M1-02](../../reports/m1-identity-2026-12-16.md), [M1-03](../../reports/m1-packaging-2026-12-16.md) and [M4-05](../../reports/s22-snapshot-browser-2026-12-14.md#source-disk-size-and-retention) join the bounded M0-03, M0-06 and M5-04 results. [M4-02](../../reports/m4-recovery-2026-12-16.md) advanced from TODO to IN_PROGRESS. Second-host restore and guest boot remain open. |
 | Milestone gates | 0 of 8 formally closed | Named review, precise candidate, evidence, residual risks and decision for each gate |
 | Findings requiring action | 120 open, 50 needing lab proof, 1 proposed exception | Every row has an explicit supported disposition. No confirmed blocker remains unresolved. |
 | Other findings | 476 fixed and 55 accepted risks | Verify affected fixes and confirm that each exception still applies to the target release. |
@@ -338,7 +344,7 @@ admission and all four human decisions remain pending.
 | [Assignment queue](assignments.csv) | 43 source and preparation roles, 21 installed evidence roles, 8 gate reviewers. Filter on prerequisites and available resources. Populate assignee, scope, base and result only after authorization. |
 | [Integration queue](integrations.csv) | 13 proposed roles for optional integrations. Use their [briefs](integrations.md) and the original handoff. Keep these separate from formal milestone counts. |
 | [Delegation briefs](delegation.md) | Copy the common handoff plus the card matching the assignment ID. Each card defines scope, expected work and observable results. |
-| [Milestone ledger](milestones.csv) | One row per required task with the original acceptance text, primary owner, collaborators, lab routes and gate reviewer. |
+| [Milestone ledger](milestones.csv) | One row per required task with the baseline tracker state, original acceptance text, primary owner, collaborators, lab routes and gate reviewer. |
 | [Findings ledger](findings.csv) | 697 original IDs and five added during execution with severity and status, primary owner, lab routes and review lead. Register anchors resolve relative to this directory. Use the register for current status. The ledger preserves baseline status and links subsequent evidence. |
 
 The [ledger check](../../../internal/docscheck/completion_test.go) checks assignment references and register coverage. A verified assignment covers only the work in its result column. The [findings register](../../security/findings-register.md), tracker and [owner decisions](../../decisions-brief.md) remain authoritative. A mapped ID is a responsibility to investigate and verify. It does not declare the original diagnosis current. Preserve historic evidence, link superseding results and do not silently change the denominator.
@@ -390,7 +396,7 @@ Refill a slot as soon as it frees up. Pick the earliest eligible row by candidat
 
 ### Proposed blocker routing
 
-Of the 172 actionable findings, 9 have proposed blocker severity, 40 high, 89 medium and 34 low. The original 11 proposed blockers include SEC-03 under a beta exception and REL-01 marked fixed. Revalidate both at release review. Prioritize actual unresolved risk, using the full register descriptions.
+Of the 171 actionable findings, 9 have proposed blocker severity, 40 high, 89 medium and 33 low. The original 11 proposed blockers include SEC-03 under a beta exception and REL-01 marked fixed. Revalidate both at release review. Prioritize actual unresolved risk, using the full register descriptions.
 
 | Proposed blockers still requiring action | Primary work | Proof or decision |
 |---|---|---|

@@ -31,7 +31,7 @@ func TestStopVerificationJointApproval(t *testing.T) {
 	if !filepath.IsAbs(child) {
 		t.Fatal("expected absolute fixture path")
 	}
-	for _, scenario := range []string{"verified", "interrupted_work", "failed_route_sync", "rollback_before_ack", "lost_commit_ack"} {
+	for _, scenario := range []string{"verified", "interrupted_work", "failed_route_sync", "rollback_before_ack", "lost_commit_ack", "exit_after_work"} {
 		t.Run(scenario, func(t *testing.T) { runStopVerificationJoint(t, child, scenario) })
 	}
 }
@@ -101,6 +101,7 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 	limited := &io.LimitedReader{R: out, N: 64 << 10}
 	lines := bufio.NewScanner(limited)
 	approved, observed, passed := false, false, false
+	exitBoundary := false
 	for lines.Scan() {
 		line := lines.Text()
 		switch {
@@ -147,6 +148,11 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 			}
 			in.Close()
 			approved = true
+		case line == "EXIT_AFTER_WORK":
+			if scenario != "exit_after_work" || !approved || exitBoundary || observed || passed {
+				t.Fatal("unexpected process exit boundary")
+			}
+			exitBoundary = true
 		case line == "VERIFIED" || line == "INTERRUPTED_WORK" || line == "FAILED_ROUTE_SYNC":
 			if !approved || observed || line != want {
 				t.Fatal("unexpected verification")
@@ -158,13 +164,24 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 			}
 			passed = true
 		default:
+			if scenario == "exit_after_work" && (approved || line == "PASS") {
+				t.Fatal("unexpected output from interrupted process", line)
+			}
 			t.Log(line)
 		}
 	}
 	if lines.Err() != nil || limited.N == 0 {
 		t.Fatal("incomplete fixture output", lines.Err())
 	}
-	if err := cmd.Wait(); err != nil || !passed {
+	err = cmd.Wait()
+	if scenario == "exit_after_work" {
+		// A timeout, test failure or Docker error cannot stand in for the
+		// deliberate exit. The original process must never report success.
+		var exit *exec.ExitError
+		if ctx.Err() != nil || !exitBoundary || observed || passed || !errors.As(err, &exit) || exit.ExitCode() != 83 {
+			t.Fatal("missing deliberate exit after work sync", err, ctx.Err(), exitBoundary)
+		}
+	} else if err != nil || !passed {
 		t.Fatal("missing expected fixture pass", err)
 	}
 	requirePendingStopHeld(t, ctx, db, c, stop)

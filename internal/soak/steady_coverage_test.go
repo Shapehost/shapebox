@@ -223,6 +223,57 @@ func TestObservationWindowForRecordedReports(t *testing.T) {
 	}
 }
 
+func TestFailedScrapeReplay(t *testing.T) {
+	a, b := soakPair()
+	b.steady, b.drain = a.steady, a.drain
+	b.started, b.baseline, b.baselineReserved = a.started, a.baseline, a.baselineReserved
+	// Two good samples cover 72 hours with a 36-hour gap limit.
+	// One failed request falls within the configured failure tolerance.
+	record := func(run fakeRun, failed Sample) string {
+		dir := writeRun(t, run)
+		editSamples(t, dir, func(samples []Sample) []Sample {
+			first := samples[2]
+			next := first
+			next.Time = first.Time.Add(36 * time.Hour)
+			failed.Time, failed.Phase, failed.Target = first.Time.Add(time.Hour), PhaseSteady, first.Target
+			return []Sample{samples[0], samples[1], first, failed, next, samples[3]}
+		})
+		return dir
+	}
+	peer := record(b, Sample{Error: "unreachable"})
+	for _, tc := range []struct {
+		name   string
+		sample Sample
+		valid  bool
+	}{
+		{"ordinary failure", Sample{Error: "unreachable"}, true},
+		{"missing error", Sample{}, false},
+		{"partial readings", Sample{Error: "parse", Values: map[string]float64{"count": 1}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := record(a, tc.sample)
+			one, err := BuildReport(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			both, err := Combine([]string{dir, peer})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rep := range []Report{one, both} {
+				c := check(rep, "recorded_run")
+				if c == nil || c.Target != a.id || c.Status != statusOf(tc.valid) || rep.Pass != tc.valid {
+					t.Fatalf("%s recorded_run=%+v pass=%v", rep.RunID, c, rep.Pass)
+				}
+				rep.Require72HourCoverage(36 * time.Hour)
+				if rep.Pass != tc.valid || check(rep, "observation_72h").Status != statusOf(tc.valid) {
+					t.Errorf("%s credited inconsistent coverage: %+v", rep.RunID, rep.Observation)
+				}
+			}
+		})
+	}
+}
+
 func TestObservationWindowBoundsAndSparseData(t *testing.T) {
 	start := at(1)
 	run := recordedRun{info: RunInfo{RunID: "a", Started: at(0), SteadyStart: start, DrainStart: start.Add(73 * time.Hour), Finished: start.Add(74 * time.Hour), Duration: Duration{72 * time.Hour}, Targets: []string{"cp"}}}
@@ -230,7 +281,7 @@ func TestObservationWindowBoundsAndSparseData(t *testing.T) {
 		return Sample{Time: start.Add(d), Phase: PhaseSteady, Target: "cp", OK: true, Values: map[string]float64{"count": 1}}
 	}
 	failed, empty := sample(20*time.Hour), sample(50*time.Hour)
-	failed.OK = false
+	failed.OK, failed.Error, failed.Values = false, "unreachable", nil
 	empty.Values = nil
 	run.samples = []Sample{failed, sample(36 * time.Hour), sample(36 * time.Hour), empty, sample(73 * time.Hour)}
 	r := Report{Pass: true, Observation: observationWindow([]recordedRun{run})}

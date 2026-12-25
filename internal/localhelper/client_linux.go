@@ -5,8 +5,10 @@ package localhelper
 import (
 	"context"
 	"errors"
-	"golang.org/x/sys/unix"
 	"net"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"golang.org/x/sys/unix"
 )
 
 // ProbeProcess checks the root UID and the independently observed listener
@@ -17,6 +19,27 @@ func ProbeProcess(ctx context.Context, socketPath string, expectedPID int) (Prob
 		return ProbeResponse{}, errors.New("invalid helper process ID")
 	}
 	return probeForPeer(ctx, socketPath, clientPeer{uid: 0, pid: expectedPID})
+}
+
+// GenerationProcess binds the generation GET to a root listener with the
+// independently observed PID. The caller must also verify service ownership,
+// process start time and executable continuity across the observation.
+func GenerationProcess(ctx context.Context, socketPath string, expectedPID int) (hostruntime.GenerationObservation, error) {
+	if expectedPID <= 1 || expectedPID > 1<<31-1 {
+		return hostruntime.GenerationObservation{}, errors.New("invalid helper process ID")
+	}
+	return generationForPeer(ctx, socketPath, clientPeer{uid: 0, pid: expectedPID})
+}
+
+func generationForPeer(ctx context.Context, path string, peer clientPeer) (hostruntime.GenerationObservation, error) {
+	g, err := requestGeneration(ctx, path, peer, generationTimeout)
+	if err != nil {
+		return hostruntime.GenerationObservation{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return hostruntime.GenerationObservation{}, err
+	}
+	return g, nil
 }
 
 func clientIdentity(conn net.Conn) (clientPeer, error) {

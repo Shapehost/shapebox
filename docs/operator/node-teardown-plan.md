@@ -168,9 +168,16 @@ control-plane statement). A stale or forged record can make the plan retain the
 workspace, never delete it, and nothing on the control plane follows from the
 plan or its receipt. The tree digest covers the path, type, mode, owner, size,
 inode and change times of every entry, so any change after review makes
-`teardown-apply` refuse with `plan_changed`. After apply the host can be
-installed again: the install journal is archived, and `service-apply` re-runs
-the drain verifier on the retained workspace before it installs over it.
+`teardown-apply` refuse with `plan_changed`.
+
+After apply, the installer can reuse archived installation paths and
+`service-apply` rechecks the drain status of the retained workspace.
+**Reinstalling does not clear the next teardown.** A new plan refuses
+prior archive names with `foreign_anchor` and an existing teardown
+journal with `teardown_journal_present`. Preserve these records. Follow
+the [installation boundaries after reinstall](../design/teardown-inventory-issuer.md#installation-boundaries-after-reinstall)
+for each original installation. Unassigned or ambiguous history blocks
+teardown even if a later installation uses the same host and paths.
 
 ## Reading the plan
 
