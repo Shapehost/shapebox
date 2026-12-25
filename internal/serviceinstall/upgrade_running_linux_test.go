@@ -9,8 +9,10 @@ import (
 
 func TestRunningUpgradeUnits(t *testing.T) {
 	const invocation = "0123456789abcdef0123456789abcdef"
-	const properties = "NRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
+	const properties = "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
 	invalid := map[string][2]string{
+		"result_failure":       {"Result=success", "Result=exit-code"},
+		"result_missing":       {"Result=success\n", ""},
 		"restarted":            {"NRestarts=0", "NRestarts=1"},
 		"restart_format":       {"NRestarts=0", "NRestarts=00"},
 		"restart_missing":      {"NRestarts=0\n", ""},
@@ -172,5 +174,30 @@ func TestUpgradeNodeStart(t *testing.T) {
 	}
 	if _, err := upgradeProcessStart(731, stat, []byte(strings.Replace(string(status), "61002", "0", 1)), UID); err != ErrRecoveryRequired {
 		t.Fatal("inconsistent node credentials")
+	}
+}
+
+func TestActiveHelperPin(t *testing.T) {
+	const invocation = "0123456789abcdef0123456789abcdef"
+	base := fmt.Sprintf("Id=%s\nLoadState=loaded\nActiveState=active\nSubState=running\nFragmentPath=%s\nDropInPaths=\nMainPID=234\nUnitFileState=enabled\nControlPID=0\nJob=\nTriggeredBy=\nControlGroup=%s\nStateChangeTimestampMonotonic=100\n", helperUnitName, unitPath(helperUnitName), helperMemoryCgroup)
+	initial, err := parseUpgradeUnit([]byte(base), helperUnitName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string][2]string{
+		"stable": {"234", "234"}, "pid": {"234\n", "235\n"}, "invocation": {invocation, strings.Repeat("0", 32)}, "changed": {"=100\n", "=101\n"}, "failure": {"Result=success", "Result=exit-code"}, "restart": {"NRestarts=0", "NRestarts=1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			helper := initial
+			raw := base + "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
+			err := bindActiveHelper(&helper, []byte(strings.Replace(raw, change[0], change[1], 1)))
+			if name == "stable" {
+				if err != nil || helper.invocation != invocation || helper.started != 90 {
+					t.Fatal("helper pin", err)
+				}
+			} else if err != ErrRecoveryRequired || helper != initial {
+				t.Fatal("accepted changed helper", err)
+			}
+		})
 	}
 }
