@@ -58,8 +58,17 @@ for name in initial resumed null empty unknown malformed duplicate short_certifi
   grep -Eq "^[[:space:]]+--- PASS: TestJointWorkerCompletion/$name [(]" "$tmp/identity"
 done
 # The process test starts its own children with private inputs.
-go test -race -count=1 -v -run '^TestQualifiedCustody(Process|Reopen|Changes|FinalLookup)$' ./internal/machines |
+go test -race -count=1 -v -run '^TestQualified(IssuerInput|Custody(Process|Reopen|Changes|FinalLookup))$' ./internal/machines |
   tee "$tmp/custody"
+grep -q '^--- PASS: TestQualifiedIssuerInput (' "$tmp/custody"
+for name in fresh_scope cancelled_after_refresh stale_selector closed_selector missing_authority \
+  authority_error selector_replaced_during_fetch closed_anchor signed_refresh_timeout replayed_refresh_signature \
+  selector_lost_during_refresh anchor_lost_during_refresh cancelled_before_refresh cancelled_during_refresh; do
+  grep -Eq "^[[:space:]]+--- PASS: TestQualifiedIssuerInput/$name [(]" "$tmp/custody" || {
+    echo "Missing pass for TestQualifiedIssuerInput/$name" >&2
+    exit 1
+  }
+done
 for name in Process Reopen Changes FinalLookup \
   Reopen/{wrong_key,wrong_digest,wrong_installation,wrong_challenge,missing_current,missing_scope,missing_signer,unavailable_current,stale_selector,different_anchor} \
   Changes/{wrong_pin,pin_changed_while_signing,pin_changed_after_second_scope,stale_scope,scope_changed_while_signing,final_scope_error,final_digest_error} \
@@ -130,6 +139,7 @@ grep -q 'different DATA identity refused before fresh plan challenge$' "$tmp/res
 grep -q 'three additional history walks completed for the independent service plan review$' "$tmp/result"
 grep -q 'initial DATA identity receipt and decision substitutions refused before authority$' "$tmp/result"
 grep -q 'another installation refused before authority$' "$tmp/result"
+grep -q 'same DATA with changed installation intent or completion refused before authority$' "$tmp/result"
 grep -q 'reopened challenge and execution key substitutions refused before authority$' "$tmp/result"
 grep -q 'wrong receipt and changed decision bytes refused before authority$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"

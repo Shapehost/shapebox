@@ -443,6 +443,10 @@ processes and successful service plan verification after the fixture
 restores the administrator role. The original planner must refuse a
 different DATA identity before the plan challenge. The reopened reviewer
 must repeat three history checks and refuse an authority outage.
+Reusing DATA must still fail before authority lookup when either the
+installation intent or completion digest changes. The runner requires
+all fourteen issuer input cases, including refusal of a signed reply
+returned with a timeout and a signature from the preceding challenge.
 Before launching the fixture the runner also requires
 the valid control and refusals for a changed administrator, approval,
 audit tip or role. A timeout on the third observation must fail, as

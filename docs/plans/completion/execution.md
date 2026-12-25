@@ -6909,3 +6909,25 @@ for both packages and HTTP. The joint runner rejected each of 23
 single omissions in synthetic output. Hosted execution of the new
 retained history assertions remains open. These checks do not authorize
 installed teardown or changes to retained archives.
+
+## Rechecking retained inputs on 25 December
+
+Both seeded and archive restore tests rechecked the loaded customer
+record with a fresh operator challenge. After withdrawal the same
+record failed locally without another operator call. Changing file or
+directory permissions during approval blocked loading until private
+permissions were restored and approval repeated. Eight selected tests
+passed under race detection on two PostgreSQL 16.16 clusters. No
+temporary databases or roles remained and both clusters stopped.
+
+The [issuer input test](../../../internal/machines/teardown_inventory_issuer_input_test.go)
+refused a signed timeout and the prior signature at the second lookup.
+The joint runner required 47 issuer and custody passes. Removing each
+result separately caused refusal. Linux AMD64 integration compilation
+and vet passed for machines and node teardown.
+
+The Linux fixture now checks changed installation intent and completion
+independently when DATA is reused. Each reopened refusal adds one
+baseline build and drain under the lock without contacting the authority.
+The expected totals are fourteen builds and twenty-two drains. Hosted
+execution and verification on an installed node remain open.
