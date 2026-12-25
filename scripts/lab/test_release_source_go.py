@@ -265,6 +265,33 @@ class GoNotices(unittest.TestCase):
                     with self.subTest(binary=binary, field=field, identity=identity), self.assertRaises(ValueError):
                         self.check(**{binary: dict(doc, **{field: [dict(SPDXID=identity)]})})
 
+    def test_stdlib_has_no_module_source_claim(self):
+        for binary in BINS:
+            for claim in (None, False, '', 'Go module hash ' + H1 + ' (go.sum h1, verified against the module cache).'):
+                doc = inventory(binary)
+                doc['packages'][1]['sourceInfo'] = claim
+                with self.subTest(binary=binary, claim=claim), self.assertRaises(ValueError):
+                    self.check(**{binary: doc})
+
+    def test_extra_relationships_cannot_contradict_static_links(self):
+        for binary in BINS:
+            doc = inventory(binary)
+            # Keep every real edge so a missing required link cannot explain refusal.
+            for link in doc['relationships'][1:]:
+                target = link['relatedSpdxElement']
+                for relation, source, dest in (
+                        ('DYNAMIC_LINK', 'root', target),
+                        ('UNKNOWN', 'root', target),
+                        ('CONTAINS', 'missing', target),
+                        ('CONTAINS', target, 'missing')):
+                    extra = dict(relationshipType=relation, spdxElementId=source, relatedSpdxElement=dest)
+                    with self.subTest(binary=binary, edge=extra), self.assertRaises(ValueError):
+                        self.check(**{binary: dict(doc, relationships=[*doc['relationships'], extra])})
+                if binary != 'control-plane':
+                    extra = dict(link, relationshipType='CONTAINS')
+                    with self.subTest(binary=binary, edge=extra), self.assertRaises(ValueError):
+                        self.check(**{binary: dict(doc, relationships=[*doc['relationships'], extra])})
+
     def test_missing_duplicate_or_wrong_static_link(self):
         doc = inventory('shapebox')
         forward, std, dep = doc['relationships']

@@ -10878,3 +10878,18 @@ at `b50af1bd2` passed all ten assignment isolation subtests, including
 the access checks before and after the successor, the two refusals
 inside the successor exchange and the restart. This fixture uses
 separate accounts controlled by one supervisor.
+
+### Release dependency relationships on 26 December
+
+M7-05 [release source comparison](../../signed-release-archives.md#automated-comparison-for-a-release-on-main)
+now checks relationship endpoints and distinguishes Go static links
+from browser file ownership. Conflicting links and unexpected source
+statements on the standard library, browser packages or vendored files
+failed review with the original package hashes intact. Matching inverse
+descriptions and unrelated snippet identifiers still passed.
+
+All 97 source tests and 18 CI release tests passed. The two Go builder
+tests verified deterministic signed manifest entries for SBOMs and
+notices and the repository licence and noVNC notice. These fixtures
+leave the candidate build comparison, independent verification and
+offline signing custody open.

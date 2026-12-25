@@ -272,11 +272,22 @@ Go and browser checks require exactly one `DESCRIBES` relationship from
 `SPDXRef-DOCUMENT` to the shipped binary. Any `documentDescribes` list
 or inverse `DESCRIBED_BY` relationship for the document must agree.
 Packages, files, snippets and the document must have distinct IDs.
+Each relationship must refer to elements in that document. The checker
+requires one static link from the binary to each Go dependency. Only the
+control plane may contain vendored browser packages, and each package
+must own the files listed for it in the reviewed source. The checker
+rejects additional relationship types, including a dynamic link alongside
+a static one. It accepts a matching inverse description and unrelated
+file or snippet IDs subject to the browser inventory checks.
 The source comparison requires the producer's SPDX data licence
 `CC0-1.0`, fixed timestamp `1970-01-01T00:00:00Z` and sole creator
 `Tool: shapebox-release-build`. Go and browser dependencies must set
 `filesAnalyzed` to the JSON boolean `false` and `copyrightText` to
 `NOASSERTION`. These checks apply to the current release source comparison.
+
+The builder uses `sourceInfo` for programs and Go module hashes. The
+standard library, browser packages and browser files must omit that field.
+An empty string or explicit null also fails review.
 
 Each document must match the current producer's source statements in both
 `creationInfo.comment` and the binary package's `sourceInfo`. A second

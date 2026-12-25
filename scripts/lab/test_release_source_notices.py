@@ -240,6 +240,33 @@ class SourceNotices(unittest.TestCase):
                             self.verify()
                 row[field] = original
 
+    def test_vendored_elements_have_no_source_info(self):
+        # The producer reserves sourceInfo for the binary and Go modules.
+        # Keep all browser URLs, hashes and attribution rows unchanged.
+        for row in self.spdx['packages'][1:] + self.spdx['files']:
+            self.assertNotIn('sourceInfo', row)
+            for claim in (None, '', 'Built from another revision'):
+                row['sourceInfo'] = claim
+                with self.subTest(element=row['SPDXID'], claim=claim), self.assertRaises(ValueError):
+                    self.verify()
+            del row['sourceInfo']
+
+    def test_conflicting_browser_relationships(self):
+        doc = self.spdx['SPDXID']
+        root, browser = (row['SPDXID'] for row in self.spdx['packages'][:2])
+        file_id = self.spdx['files'][0]['SPDXID']
+        for source, relation, target in (
+                (browser, 'DESCRIBES', file_id),
+                (root, 'DESCRIBED_BY', browser),
+                (doc, 'DESCRIBES', 'SPDXRef-Unknown'),
+                (root, 'STATIC_LINK', 'SPDXRef-Unknown'),
+                (root, 'STATIC_LINK', browser),
+                (browser, 'DEPENDS_ON', file_id)):
+            extra = dict(spdxElementId=source, relationshipType=relation, relatedSpdxElement=target)
+            changed = dict(self.spdx, relationships=[*self.spdx['relationships'], extra])
+            with self.subTest(edge=extra), self.assertRaises(ValueError):
+                self.verify(spdx=encoded(changed))
+
     def test_document_must_describe_control_plane(self):
         edges = self.spdx['relationships']
         for target in (self.spdx['files'][0], self.spdx['packages'][1]):
