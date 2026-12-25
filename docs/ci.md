@@ -242,6 +242,12 @@ admission and replay must pass in Chromium. The dashboard and gateway
 use loopback TLS and simulated operator approval. This does not qualify
 public DNS, a customer certificate or a deployed gateway.
 
+The same [runner](../scripts/ci/customer-preview-browser.sh) runs both
+[operation replay tests](../internal/httpapi/operation_events_integration_test.go)
+in Chromium. Native EventSource and the dashboard must each reconnect
+after revision zero using the same session and resume on a new handler.
+Both tests must report a pass. Installed failover remains unverified.
+
 The Node file runner sets `umask 022` and unsets every `NODE*` variable except its own
 `NODE` (`NODE_OPTIONS` would load code into every node process the tests
 start). Each file gets a private `TMPDIR` under the runner's temporary

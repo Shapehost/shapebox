@@ -82,8 +82,9 @@ From the repository root, pass the absolute path of the compiled
 `SHAPEBOX_PLAYWRIGHT_MODULE` to the installed Playwright entry point and
 `SHAPEBOX_TEST_DATABASE_URL` to a disposable `shapebox_test` database on
 a literal loopback address. See the [fixture setup](../../docs/design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026).
-The runner enables the browser test and requires explicit passes for
-the parent and both scenarios. Keep the test database separate from
+The runner requires explicit passes for the customer preview parent,
+fresh admission and replay. It then enables SHAPEBOX_OPERATION_BROWSER
+and requires both native EventSource and dashboard reconnect tests. Keep the test database separate from
 any installed service.
 
 ## node-tests.sh

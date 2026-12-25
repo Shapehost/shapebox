@@ -6190,7 +6190,7 @@ message tests passed. INS-46 remains open. No retained archive was used.
 
 ## Customer assignment reload on 17 December
 
-At `f1bac8832` the [record loader](../../internal/machines/preview_customer_record.go)
+At `f1bac8832` the [record loader](../../../internal/machines/preview_customer_record.go)
 refused a withdrawn generation in a restored database. A reconciled
 assignment loaded with a new approval challenge. A stale withdrawal
 floor, replayed signature, unavailable authority, cancellation after
@@ -8334,3 +8334,16 @@ subtests with race detection and shuffling. The CI runner accepted 25
 synthetic passes and rejected each individual skip. Linux execution and
 installed pre-apply checks remain outstanding. INS-46 stays open.
 This comparison grants no permission to change retained archives.
+
+## Browser operation replay on 25 December
+
+The hosted Node job now enables the native EventSource and dashboard
+replay fixtures alongside customer previews. The [runner](../../../scripts/ci/customer-preview-browser.sh)
+requires five explicit passes. On macOS with PostgreSQL 16.16 and
+Chromium 151.0.7922.34, both clients resumed on a replacement handler,
+observed revisions 0, 1 and 2 and confirmed the terminal state by GET.
+Fresh customer admission and replay also passed. The disposable server
+stopped. The runner rejected each of five simulated skips.
+
+This local run used the integration binary with CGO disabled. Hosted
+execution, installed failover and public routing remain unverified.
