@@ -94,6 +94,30 @@ const (
 
 var artifactStepNames = [artifactStepCount]string{"setup", "copy", "clone", "root_verify", "data_verify", "sync"}
 
+// Items are fixed roles, never caller-supplied paths or names. Zero values
+// describe the initial workspace setup before the first copy.
+type artifactItem uint8
+
+const (
+	itemWorkspace artifactItem = iota
+	itemFirecracker
+	itemJailer
+	itemKernel
+	itemInitrd
+	itemRoot
+	itemData
+	itemDirectories
+	itemCount
+)
+
+var artifactItemNames = [itemCount]string{"workspace", "firecracker", "jailer", "kernel", "initrd", "root", "data", "directories"}
+
+type artifactInterval struct {
+	step     artifactStep
+	item     artifactItem
+	duration time.Duration
+}
+
 // launchStageTimer times one launch. A nil timer does nothing.
 type launchStageTimer struct {
 	m                *LaunchStageMetrics
@@ -105,6 +129,9 @@ type launchStageTimer struct {
 	artifactFailedAt time.Time
 	artifactBudgetMS int64
 	artifactPart     artifactStep
+	item             artifactItem
+	activeDuration   time.Duration
+	longest          artifactInterval
 	artifactSince    time.Time
 	artifactTime     [artifactStepCount]time.Duration
 	logger           *slog.Logger
@@ -175,12 +202,12 @@ func (t *launchStageTimer) artifactBudget(ctx context.Context) {
 
 // Accumulate repeated work (copies, syncs) within one launch. Time from
 // stage entry until the first step belongs to setup.
-func (t *launchStageTimer) artifact(step artifactStep) {
+func (t *launchStageTimer) artifact(step artifactStep, item artifactItem) {
 	if t == nil || t.done || t.stage != launchStageIndex("runtime_artifacts") {
 		return
 	}
 	t.measureArtifact(t.now())
-	t.artifactPart = step
+	t.artifactPart, t.item = step, item
 }
 
 func (t *launchStageTimer) measureArtifact(now time.Time) {
@@ -188,7 +215,12 @@ func (t *launchStageTimer) measureArtifact(now time.Time) {
 	if since.IsZero() {
 		since = t.at
 	}
-	t.artifactTime[t.artifactPart] += max(0, now.Sub(since))
+	t.activeDuration = max(0, now.Sub(since))
+	t.artifactTime[t.artifactPart] += t.activeDuration
+	// Compare individual intervals before rounding. Keep the earliest tie.
+	if t.activeDuration > t.longest.duration {
+		t.longest = artifactInterval{t.artifactPart, t.item, t.activeDuration}
+	}
 	t.artifactSince = now
 }
 
@@ -235,7 +267,9 @@ func (t *launchStageTimer) finish(err error) {
 		elapsed := max(0, t.artifactFailedAt.Sub(t.at))
 		t.logger.Info(event, "path", LaunchPaths[t.path], "elapsed_ms", elapsed.Milliseconds(),
 			"entry_budget_ms", t.artifactBudgetMS, "unwind_ms", unwindMS,
-			"step", artifactStepNames[t.artifactPart], "setup_ms", t.artifactTime[artifactSetup].Milliseconds(),
+			"step", artifactStepNames[t.artifactPart], "active_item", artifactItemNames[t.item], "active_ms", t.activeDuration.Milliseconds(),
+			"longest_step", artifactStepNames[t.longest.step], "longest_item", artifactItemNames[t.longest.item], "longest_ms", t.longest.duration.Milliseconds(),
+			"setup_ms", t.artifactTime[artifactSetup].Milliseconds(),
 			"copy_ms", t.artifactTime[artifactCopy].Milliseconds(), "clone_ms", t.artifactTime[artifactClone].Milliseconds(),
 			"root_verify_ms", t.artifactTime[artifactRootVerify].Milliseconds(), "data_verify_ms", t.artifactTime[artifactDataVerify].Milliseconds(),
 			"sync_ms", t.artifactTime[artifactSync].Milliseconds())

@@ -46,8 +46,10 @@ case "${1:-}" in
     done
     ;;
   hostruntime)
-    pattern='^Test(TeardownInventoryInstallerLock|LaunchArtifactCancelPartialCopy|GenerationHelperDigest|GenerationHelperReadFailure)$'
-    required=(TestTeardownInventoryInstallerLock TestGenerationHelperDigest TestGenerationHelperReadFailure TestLaunchArtifactCancelPartialCopy TestLaunchArtifactCancelPartialCopy/{firecracker,jailer,vmlinux,initrd}/{before_read,before_write})
+    pattern='^Test(TeardownInventoryInstallerLock|LaunchArtifactCancelPartialCopy|LaunchArtifactCancelClone|LaunchStageArtifactLongestInterval|GenerationHelperDigest|GenerationHelperReadFailure)$'
+    required=(TestLaunchStageArtifactLongestInterval{,/earlier_slow_copy,/exact_tie_keeps_first,/compare_before_rounding}
+              TestLaunchArtifactCancelClone{,/root_verify,/data_verify})
+    required+=(TestTeardownInventoryInstallerLock TestGenerationHelperDigest TestGenerationHelperReadFailure TestLaunchArtifactCancelPartialCopy TestLaunchArtifactCancelPartialCopy/{firecracker,jailer,vmlinux,initrd}/{before_read,before_write})
     ;;
   *) exit 2 ;;
 esac

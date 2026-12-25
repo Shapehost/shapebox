@@ -224,6 +224,23 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	}
 	applied := m.ObservedState != "cold_disposed" && m.ObservedState != "cold_target_recovered" && m.ObservedState != "cold_contained_recovered" && m.ObservedState != "resume_refused" && m.ObservedState != "recovery_required" && m.ObservedState != "suspended" && m.ObservedState != "resuming" && m.ObservedState != "stopped" && m.ObservedState != "deleted" && (input.Status.State == "stopped" || previousObserved == nil || input.ObservedAt.After(*previousObserved))
 	if applied {
+		// A terminal observation cannot be replaced. CompleteStop must be able
+		// to match its embedded shutdown to the pending stop for this runtime.
+		if shutdown := input.Status.Shutdown; shutdown != nil {
+			var digest string
+			e = tx.QueryRowContext(ctx, `SELECT command_sha256 FROM machine_stops
+ WHERE machine_id=$1 AND operation_id=$2 AND create_operation_id=$3 AND node_id=$4
+ AND completed_at IS NULL FOR UPDATE`, m.ID, shutdown.StopOperationID, c.OperationID, node).Scan(&digest)
+			if errors.Is(e, sql.ErrNoRows) {
+				return empty, false, ErrConflict
+			}
+			if e != nil {
+				return empty, false, e
+			}
+			if digest != input.CommandSHA256 {
+				return empty, false, ErrConflict
+			}
+		}
 		if m.ObservedRevision == math.MaxInt64 {
 			return empty, false, ErrConflict
 		}

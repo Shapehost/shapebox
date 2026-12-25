@@ -17,6 +17,9 @@ ARTIFACT = dict(msg='runtime_artifacts_failed', path='start', step='data_verify'
                 elapsed_ms=101, entry_budget_ms=90, unwind_ms=60000,
                 setup_ms=15, copy_ms=4, clone_ms=22, root_verify_ms=11,
                 data_verify_ms=23, sync_ms=26)
+INTERVALS = dict(active_item='data', active_ms=23, longest_step='data_verify',
+                 longest_item='data', longest_ms=23)
+DETAILED = dict(ARTIFACT, **INTERVALS)
 CREATE = dict(action='machine.create', status='failed', revision=1,
               watch_status='failed', watch_revision=1, desired='running', observed='stopped',
               started_receipt=False, cleanup_verified=True, guest_ready=False,
@@ -73,6 +76,67 @@ class Review(unittest.TestCase):
         for changes in (dict(path='resume'), dict(step='verify'), dict(step=[]),
                         dict(msg='runtime_artifacts_success'), dict(msg='runtime_artifacts_cancelled')):
             self.review(1, artifact=dict(ARTIFACT, **changes))
+
+    def test_exact_legacy_or_complete_interval_record(self):
+        for artifact in (ARTIFACT, DETAILED):
+            self.review(0, artifact=artifact)
+            self.review(2, artifact=artifact, delete=None)
+            self.review(0, artifact=dict(artifact, msg='runtime_artifacts_canceled'), node_outcome='failure')
+        for field in INTERVALS:
+            with self.subTest(field=field):
+                partial = DETAILED.copy()
+                del partial[field]
+                self.review(1, artifact=partial)
+                self.review(1, artifact=dict(ARTIFACT, **{field: INTERVALS[field]}))
+        self.review(1, artifact=dict(DETAILED, private_path='/private-detail'))
+        raw = line(dict(ROW, artifact=DETAILED))
+        self.invoke(raw.replace(b'"active_ms":', b'"active_ms": 23, "active_ms":'), 1)
+
+    def test_step_item_pairs(self):
+        items = dict(setup=('workspace', 'root', 'data'),
+                     copy=('firecracker', 'jailer', 'kernel', 'initrd'), clone=('root', 'data'),
+                     root_verify=('root',), data_verify=('data',), sync=('root', 'data', 'directories'))
+        zero = dict.fromkeys((step + '_ms' for step in STEPS), 0)
+        base = dict(DETAILED, **zero, elapsed_ms=0, active_ms=0, longest_ms=0)
+        for step, valid in items.items():
+            for item in ('workspace', 'root', 'data', 'firecracker', 'jailer', 'kernel',
+                         'initrd', 'directories', 'private-detail', None, [], {}):
+                with self.subTest(step=step, item=item):
+                    expected = 0 if item in valid else 1
+                    self.review(expected, artifact=dict(base, step=step, active_item=item))
+                    self.review(expected, artifact=dict(base, longest_step=step, longest_item=item))
+        for value in (None, [], 'other'):
+            self.review(1, artifact=dict(base, longest_step=value))
+
+    def test_interval_bounds_and_repeated_items(self):
+        for field in ('active_ms', 'longest_ms'):
+            for bad in (True, False, None, '23', 23.0, -1, MAX_MS + 1):
+                self.review(1, artifact=dict(DETAILED, **{field: bad}))
+        # Only one data verification. Its interval must equal the total.
+        self.review(1, artifact=dict(DETAILED, active_ms=22))
+        self.review(1, artifact=dict(DETAILED, longest_ms=24))
+        self.review(1, artifact=dict(DETAILED, active_ms=22, longest_ms=22))
+        # A category total can exceed the longest individual interval.
+        event = dict(DETAILED, step='sync', active_item='data', active_ms=3,
+                     longest_step='sync', longest_item='root')
+        self.review(0, artifact=event)
+        self.review(1, artifact=dict(event, active_ms=4))
+        self.review(0, artifact=dict(event, longest_item='data'))
+        self.review(1, artifact=dict(event, longest_item='data', active_ms=4))
+        self.review(1, artifact=dict(event, active_ms=24, sync_ms=47, elapsed_ms=122))
+        self.review(1, artifact=dict(event, active_item='directories', longest_item='directories'))
+        self.review(1, artifact=dict(DETAILED, step='copy', active_item='kernel', active_ms=5))
+
+    def test_longest_bound_allows_rounded_submillisecond_intervals(self):
+        zero = dict.fromkeys((step + '_ms' for step in STEPS), 0)
+        event = dict(DETAILED, **zero, elapsed_ms=3, active_ms=0,
+                     longest_step='copy', longest_item='firecracker', longest_ms=0)
+        event['copy_ms'] = 3
+        self.review(0, artifact=event)
+        self.review(1, artifact=dict(event, elapsed_ms=4, copy_ms=4))
+        event.update(copy_ms=0, data_verify_ms=MAX_MS, elapsed_ms=MAX_MS, active_ms=MAX_MS,
+                     longest_step='data_verify', longest_item='data', longest_ms=MAX_MS)
+        self.review(0, artifact=event)
 
     def test_six_independently_rounded_steps(self):
         for difference in range(-1, 7):

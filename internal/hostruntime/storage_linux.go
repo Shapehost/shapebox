@@ -46,7 +46,11 @@ func reflinkPinned(ctx context.Context, a Artifact, dest string, uid, gid uint32
 }
 
 func reflinkPinnedTimed(ctx context.Context, a Artifact, dest string, uid, gid uint32, clone func(int, int) error, launch *launchStageTimer, verify artifactStep, limits ...int64) error {
-	launch.artifact(artifactSetup)
+	item := itemRoot
+	if verify == artifactDataVerify {
+		item = itemData
+	}
+	launch.artifact(artifactSetup, item)
 	maximum, e := artifactBound(limits)
 	if e != nil {
 		return e
@@ -76,7 +80,7 @@ func reflinkPinnedTimed(ctx context.Context, a Artifact, dest string, uid, gid u
 	if e = ctx.Err(); e != nil {
 		return cancelEmptyArtifact(out, e)
 	}
-	launch.artifact(artifactClone)
+	launch.artifact(artifactClone, item)
 	// A blocking ioctl or sync can outlive the launch deadline. Check the
 	// budget on return before advancing the timer or starting more I/O.
 	if e = clone(int(out.Fd()), int(src.Fd())); e != nil {
@@ -85,21 +89,21 @@ func reflinkPinnedTimed(ctx context.Context, a Artifact, dest string, uid, gid u
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	launch.artifact(artifactSync)
+	launch.artifact(artifactSync, item)
 	if e = out.Sync(); e != nil {
 		return e
 	}
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	launch.artifact(verify)
+	launch.artifact(verify, item)
 	if e = verifyArtifact(ctx, Artifact{Path: dest, SHA256: a.SHA256}, maximum); e != nil {
 		return e
 	}
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	launch.artifact(artifactSetup)
+	launch.artifact(artifactSetup, item)
 	if e = out.Chown(int(uid), int(gid)); e != nil {
 		return e
 	}
@@ -109,7 +113,7 @@ func reflinkPinnedTimed(ctx context.Context, a Artifact, dest string, uid, gid u
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	launch.artifact(artifactSync)
+	launch.artifact(artifactSync, item)
 	if e = out.Sync(); e != nil {
 		return e
 	}
