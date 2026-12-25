@@ -243,10 +243,31 @@ locks the outcome and commits the receipt with one node audit event.
 Earlier expiry and void observations survive. A failed audit write rolls
 back the receipt. An identical retry can use the retained outcome.
 
-Only tests supply these inputs. The Linux inspector does not call the
-storage operation. An installed receipt writer, independent service health
-evidence, authenticated delivery and an approved handoff remain open.
-Neither path clears a marker, acknowledges delivery or grants Ready.
+### Comparing the live terminal heartbeat
+
+The [private comparison](../../internal/machines/upgrade_report_live.go)
+accepts a transport-verified peer leaf and original capabilities. It
+commits ordinary liveness first. A failed comparison preserves that
+heartbeat and withholds the settlement acknowledgement. The
+[parser](../../internal/upgradegrant/terminal_capabilities.go) rejects
+duplicate names and aliases for the report and generation. It supplies
+the exact report bytes to the independent reviewer. Reading the stored
+JSONB document cannot recover these bytes.
+
+Before first settlement the reviewer must bind the node, certificate,
+sequence, generation, installation, issuer and all four terminal fields.
+It must keep the installation evidence valid through commit. Under the
+node lock, storage checks the sequence, heartbeat time, generation and
+full JSONB inventory against the accepted request. A newer heartbeat
+invalidates that comparison.
+
+Only a committed result yields the private acknowledgement containing
+the node and terminal fields. Without a reviewer, a fresh authenticated
+heartbeat can only confirm a matching retained outcome. This path
+rechecks inventory and issuer history without emitting a second event.
+No public handler uses this comparison. The independent evidence
+transport, installed review through commit, delivery to the agent and
+marker retirement remain open. No result grants Ready.
 
 ### Completion receipt checks
 
@@ -281,9 +302,988 @@ start time in the same systemd query as the PID and unit state. It requires
 zero automatic restarts, a nonzero invocation ID and a positive start time
 no later than the state transition. The invocation and start time must
 stay unchanged across local health checks and the generation probe.
-The helper, forwarding and stopped unit queries keep their existing fields.
+Both running services require a successful systemd result. A separate
+helper sample binds its invocation and start time to the same PID, unit
+state and cgroup while the node is stopped and again while it runs.
+Forwarding and inactive unit queries keep their existing fields.
 
 Manual starts can reset the restart count. Matching samples cover the
 review interval only. They cannot establish uninterrupted service since
 the recorded start, a clean journal, the first accepted heartbeat or the
 stage deadlines in [§3.5](node-service-upgrade.md#35-health-check).
+
+### Journal evidence at node startup
+
+The private [stage two comparison](../../internal/serviceinstall/upgrade_health_stage_linux.go)
+needs a baseline captured while the node is stopped, immediately before
+the planned start. The installer must keep the original DATA lock and
+exclusive service ownership. The baseline binds the boot, exact plan,
+monotonic time, last node unit cursor and a digest of its selected fields.
+The [reader](../../internal/serviceinstall/upgrade_health_reader_linux.go)
+asks for the same cursor inclusively. A nearby entry after rotation cannot
+replace it. The comparison ignores JSON member order.
+
+Within 180 seconds of that baseline, the comparison samples both services,
+checks the helper generation, reviews the journal and samples both services
+again. It requires the same node invocation and executable throughout.
+The [journal check](../../internal/serviceinstall/upgrade_health_journal.go)
+requires output from the observed node PID after its monotonic start. A
+previous stop at the retained cursor is allowed. A later exit, failure,
+revocation, restart, duplicate cursor, attribution change or reported loss
+of messages stops review. The reader rejects command failures, diagnostics,
+streams above 1 MiB, more than 4,096 entries or lines above 64 KiB.
+It returns no raw journal text to the operator.
+
+The check cannot detect every omitted record. It provides no evidence
+of the first accepted heartbeat. The installed apply path still needs
+the independent acknowledgement, continuous ownership and an explicit
+decision on failure before writing `node_verified`. A later first report
+cannot recreate the pre-start baseline or restart the 180-second clock.
+
+### First heartbeat during node startup
+
+While the node is stopped, the private [installer comparison](../../internal/serviceinstall/upgrade_start_sequence_linux.go)
+reads the persisted sequence from `DATA/service-agent/identity.json`.
+It takes the [existing agent lock](../../internal/serviceinstall/upgrade_agent_lock_linux.go)
+exclusively across the journal baseline. It opens no client and writes
+no state. The [identity check](../../internal/nodeclient/enrollment_review.go)
+requires canonical state, the expected node, server and trust material,
+a matching certificate expiry and an independent control-plane pin for
+the SHA-256 digest of the DER certificate. The sequence must be
+nonnegative with room for one more heartbeat.
+
+The installer rechecks the locks, identity and pending marker after
+reading the journal. Revocation, a prior acknowledgement or its temporary
+file stops capture. The installer releases the agent lock before startup.
+That advisory lock excludes cooperating clients only. The caller must
+still prevent unrelated service starts and keep DATA locked. Heartbeat
+persistence can replace the identity file and change the directory
+timestamps. Review requires the original state directory device and
+inode, the same DATA stamp and the original pending marker.
+
+The private [agent path](../../internal/nodeclient/upgrade_ack_linux.go)
+requires an explicit attempt. Ordinary heartbeats do not opt in. Only
+the next sequence can count. The agent checks its invocation, pending
+marker and helper generation, then sends the two pending digests as
+`service_upgrade`. It requires an authenticated HTTP 200 echoing the node,
+sequence, generation and pending pair in Validating or Ready state. The
+invocation stays local. A lost reply leaves the sequence consumed.
+
+Before qualification the agent writes `service-upgrade-ack.json.tmp`,
+syncs it, renames without replacement to `service-upgrade-ack.json` and
+syncs the directory. Both the pending marker and acknowledgement must be
+single-link mode 0400 files in mode 0700 `DATA/service-agent`, all owned
+by 61002:61002. The [version 1 record](../../internal/upgradegrant/heartbeat.go)
+uses compact Go JSON in declared field order without a trailing newline.
+An existing temporary file requires recovery.
+
+The [installer](../../internal/serviceinstall/upgrade_health_ack_linux.go)
+holds both files open across the journal and process review. It checks
+the DATA lock, file identity, contents and original 180-second deadline
+again before returning the generation. This agent-owned record alone
+cannot establish independent control-plane acceptance. The installer still lacks an apply command that
+starts the exchange, clears the marker and writes a terminal receipt.
+
+The agent rechecks the original identity before rename and after directory
+sync. A change during sync stops qualification and can leave a temporary
+or final file. The installer syncs the pinned directory itself before its
+last comparison because rename can expose the file before the agent's sync
+returns. All clock reads during the comparison must be nondecreasing.
+Planning and interruption review refuse an orphan acknowledgement or
+temporary file, including a dangling link. No reader deletes evidence.
+A visible record cannot prove the agent completed its final identity check.
+
+### Publication confirmation
+
+The private [publication protocol](../../internal/upgradegrant/publication_linux.go)
+uses a dedicated Linux Unix-domain sequenced packet connection for one
+attempt. The agent checks the root peer before posting. After both syncs
+and the final identity check it sends the canonical acknowledgement and
+its open file’s device, inode, change time and size. This happens before
+qualification. A failed send leaves the file for recovery.
+
+The installer requires a single canonical packet of at most 2,048 bytes
+within the original startup deadline. It compares the acknowledgement
+with independently corroborated control-plane acceptance, the file stamp
+with the original open file and the connecting PID with both live node
+samples. The peer must have UID and GID 61002. A missing or mismatched
+packet stops verification even if the file is visible.
+
+Linux `SO_PEERCRED` identifies the process at connection time. Neither end
+may pass the connection to another process. The private startup adapter owns the listener
+and closes both endpoints on return in their respective processes.
+
+### Single-use startup grant
+
+The [installer channel](../../internal/upgradegrant/start_channel_linux.go)
+binds an abstract Linux Unix socket before starting the service. The pending
+digests select a public name in the shared network namespace. An occupied
+name stops the attempt. The first connection consumes the listener even
+if the peer is wrong. A local process can therefore prevent progress.
+A service restart cannot reuse the listener.
+
+After durable `node_started` the installer compares the connecting PID
+with two observations of the service around the helper generation check.
+It checks both executables, the boot, invocation, dispatch interval and
+stopped identity. It sends the process ID and exact expected heartbeat
+once and keeps the connection open for release. Both later health samples must
+still match the original processes. The installer separately requires
+the control plane to corroborate that heartbeat.
+
+The [agent](../../internal/nodeclient/upgrade_start_linux.go) checks the
+root peer and its own PID, invocation, node, saved identity, lock, pending
+pair and next sequence before the heartbeat. It uses the same connection
+for publication confirmation. Failure requires recovery. Neither a marker
+nor an environment variable grants authority. The [installed run command](../../cmd/node-agent/upgrade.go)
+uses the systemd credential path and checks the installed helper, trust,
+ticket and state paths. [Service opening](../../internal/nodeclient/upgrade_open_linux.go)
+requires an existing enrolled identity and lock for a pending attempt.
+It refuses to repair missing state or rebind trust. It also refuses
+malformed records and existing acknowledgement or temporary files.
+A completed four-field marker without those files selects ordinary startup.
+Terminal report delivery remains separate.
+
+### Releasing the agent after verification
+
+The initial bucket protection check precedes the controlled heartbeat.
+The agent emits a fixed startup journal line and consumes its one grant.
+Version 3 of the socket protocol keeps qualification waiting after the agent
+confirms publication. Only after durable `node_verified` and the final
+identity checks does the installer send the [release](../../internal/upgradegrant/release_linux.go)
+with a fresh 32-byte nonce, the exact publication and peer PID. It then
+closes its write direction. After validating the packet and end of stream,
+the agent checks the original files, lock and identity one last time.
+It echoes the nonce, publication and PID in a confirmation on the same
+connection and closes its write direction. The installer requires the
+exact confirmation and end of stream before replacing the pending file.
+A disconnect alone cannot release the node. If confirmation is lost,
+the agent may have proceeded. Recovery must account for both possibilities.
+
+Reconciliation workers start after the controlled call succeeds or returns
+an accepted heartbeat with deferred qualification. The first loop iteration
+uses that result and its original start time. Enrollment, rotation and a
+duplicate post are skipped for that iteration. A failed exchange never falls
+through to ordinary startup.
+
+### Installed preflight under the installer lock
+
+The private [installed attempt](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
+holds DATA from proposal verification through the forward sequence. The
+read-only rehearsal still releases its lock on return. Only a projected
+proposal with independent document and journal pins can pass verified
+history directly into the writer. Both witness checks and the fresh
+host observation must finish within the review deadline. The forward
+sequence uses the caller's separate deadline and rechecks the grant.
+
+The live check samples both services around the helper generation, node
+identity, runtime trust and host reads. The installer verifies immutable
+records against the original installation, checks current unit and
+preflight bytes and compares replacement files with the latest successful
+completion receipt. A compact completion without file evidence cannot
+establish those identities. Missing original artifact paths or a changed
+generation also stop this path.
+
+An early workspace drain precedes preparation of the private directories.
+Only a new empty terminal staging directory may extend the settled scan.
+The binding drain after thaw is still required. The installed command,
+independent service exclusion and confirmation transport remain separate
+requirements. This function has no public entry point.
+
+### Recording intent
+
+The [private publisher](../../internal/serviceinstall/upgrade_publish_intent_linux.go)
+requires an independently authenticated proposal, settled history, pinned
+source and original helper, service locks and exclusive freezer control.
+It checks the source digest and destination before creating a new attempt.
+It writes the canonical plan exclusively and syncs the plan, attempt,
+journal and DATA directories. The journal must still extend the original
+history after the first directory creation and each subsequent sync.
+
+The caller supplies a protected root-owned 0700 directory at
+`DATA/service-upgrade-backups`. Each plan gets a new directory named
+by its digest, separate from the record-only journal. The
+[backup writer](../../internal/serviceinstall/upgrade_publish_backups_linux.go)
+compares the live service units and preflight with the expected originals,
+preserves their bytes, mode and ownership, and syncs the files and directory.
+The publisher syncs the backup parent and checks both copies again across
+the intent append. It passes the verified journal and open backup directory
+directly to staging. A partial write remains for recovery. No subsequent
+attempt can adopt a leftover directory.
+
+### Staging the target release
+
+The private [staging path](../../internal/serviceinstall/upgrade_stage_target_linux.go)
+takes an authenticated intent and a protected source descriptor. It verifies
+the plan, live identity, backups and original executable while the node runs.
+The [copy](../../internal/serviceinstall/upgrade_stage_release_linux.go)
+checks the signed size and digest before creating the release directory,
+copies from offset zero without consuming the caller's file position and
+checks the copied bytes. It syncs the executable, its directory and the
+releases directory in order, then reopens and hashes the executable.
+
+An existing directory or an uncertain write requires recovery. The writer
+never replaces or deletes a prior release. Only a verified target and
+unchanged running services permit the durable `staged` record. Heartbeats
+may update identity metadata in the same agent directory until shutdown.
+A changed certificate, revocation or pending marker stops the handoff.
+
+### Closing admission
+
+The private [stop step](../../internal/serviceinstall/upgrade_admission_linux.go)
+requires an authenticated staged journal, original service files and backups,
+both release executables and the installed node certificate. The running
+agent can update its identity file while retaining the same directory.
+After two matching running observations, the installer requests one node
+stop. It checks the monotonic transition time and requires the original
+helper and forwarding state through the durable `admission_closed` append.
+The command and checks share a 30-second deadline.
+
+The stopped identity is checked under the agent lock. Its directory and
+the entire journal must then match the inventory used for freezing.
+An uncertain stop or append requires recovery. The installer cannot
+repeat a stop from journal contents alone.
+
+### From thaw to helper shutdown
+
+For installations with a resource policy and no generation envelope,
+the [installer](../../internal/serviceinstall/upgrade_forward_workspace_linux.go)
+reads the live node and [memory controls](../../internal/hostruntime/upgrade_controls_linux.go)
+before closing admission. It checks the original helper executable and
+process across the read. These separate observations constrain the
+freezer inventory. They never enter the signed generation. After thaw
+the installer requires a fresh helper generation matching the original
+digest as well as a successful drain and host observation.
+
+The [handoff](../../internal/serviceinstall/upgrade_freeze_handoff_linux.go)
+records `helper_quiescent` while the freeze intent, workspace and agent
+and staging directories remain pinned. It checks the grant deadline and
+the thawed helper across both syncs. After the final workspace check the
+installer passes the original service locks and freezer descriptors
+directly to the stop step. Recovery cannot reconstruct this ownership.
+
+The combined path rejects installations with an envelope before publication.
+The installed command still needs to supply the authenticated proposal,
+protected directories and continuous service exclusion for a host drill.
+
+### Stopping the original helper
+
+The private [stop step](../../internal/serviceinstall/upgrade_helper_stop_linux.go)
+borrows the original freezer descriptors after the active writer records
+`helper_quiescent`. It checks that the helper has thawed, the original
+process still runs in its supervisor group, the node stays down and the
+forwarding state is unchanged. The installer checks the protected originals
+and reserves journal space before dispatch.
+
+The single helper stop and first observation of empty or absent service
+groups must fit inside the unit's 40-second stop limit. A surviving helper
+group must have the original inode. The installer repeats the observations
+across the durable `helper_stopped` and `swap_intent` records and checks
+them through the swap and up to replacement dispatch. An interrupted stop
+can leave a job pending. It gives no authority to retry.
+
+### Swapping the service files
+
+The private [swap writer](../../internal/serviceinstall/upgrade_swap_linux.go)
+requires the active attempt through `swap_intent`. It checks both release
+hashes, the original backups and the stopped services before changing any
+file. Every live file must still match its original. The writer refuses a
+partial swap, even when each file is individually recognizable.
+
+The [file writer](../../internal/serviceinstall/upgrade_swap_files_linux.go)
+uses the plan digest in each exclusive sibling name. It syncs and reads
+back the replacement before renaming it over the original. It replaces
+the helper unit, node unit, optional forwarding unit and preflight file
+in that order. The writer checks the directory locks and expected file
+identities around each change. It syncs the unit and configuration
+directories before [verifying the units](../../internal/serviceinstall/upgrade_swap_reload_linux.go)
+and reloading systemd once. Only a matching stopped observation with
+the expected fragments and no overrides allows the `swapped` record.
+
+Failure can leave a staged sibling, a partial live set or a manager
+that already loaded the replacement. Keep the original backups and
+journal for recovery. No forward retry is authorized by those files.
+
+### Helper health before reopening
+
+The active installer enters the [dispatch step](../../internal/serviceinstall/upgrade_helper_dispatch_linux.go)
+with the authenticated journal through `swapped`. It observes the stopped
+node and helper and the planned forwarding state twice. Between observations
+it hashes both releases, checks the original and replacement file identities,
+checks the protected backups and live files, and reserves journal capacity
+through the receipt. A change in the boot, unit transition times or control
+groups prevents dispatch.
+
+The installer starts only the helper. After synchronous success it appends
+`helper_started` and syncs the file and attempt directory. A timeout can
+leave a queued job or a durable record. The caller must review the retained
+state before recovery and must never retry the start on that evidence.
+The health probe compares the node and forwarding observations with their
+pre-dispatch values.
+
+The [stage one review](../../internal/serviceinstall/upgrade_helper_health_linux.go)
+takes the original helper identity and the monotonic time immediately
+before dispatch of its replacement. The 60-second budget includes time
+already spent starting the helper and recording that start. It covers the
+probe, repeated process and cgroup observations and durable verification.
+
+The node must remain stopped. The helper must have a later process start
+than its predecessor and run the pinned replacement. The node and forwarding
+unit must have no later transition than dispatch. The installer probes the
+observed helper PID as the node account. It checks the complete generation
+against the class (ii) plan, including the preflight policy and delegated
+cgroup identity. Only then can it append `helper_verified` and sync the
+attempt directory. The running generation must match again before the
+startup grant.
+
+This path currently requires an installation without a resource envelope.
+The [resource measurement](../../internal/hostruntime/resource_envelope_linux.go)
+requires a running node. The stopped continuity diagnostic cannot supply
+that measurement. The installer refuses this case before recording helper
+verification. A separate stopped-node design awaits an owner decision.
+
+### Controlled node start
+
+The private Linux [start window](../../internal/serviceinstall/upgrade_start_window_linux.go)
+borrows the original DATA, unit and configuration locks after durable
+`helper_quiescent` and performs shutdown, the swap and stage one. A separate authority must keep unrelated service
+operations excluded throughout. Before reopening, the installer checks
+the stopped agent's existing lock, saved identity, certificate and trust.
+It keeps the identity file open across publication.
+
+The [reopening writer](../../internal/serviceinstall/upgrade_reopen_linux.go)
+checks the signed plan and journal prefix, reserves the remaining journal
+space and exclusively creates `admission_reopen_intent.json`. It syncs the
+record and attempt directory before [publishing the pending pair](../../internal/serviceinstall/upgrade_pending_publish_linux.go).
+The installer syncs the new file and protected staging directory, moves
+the file without replacing an existing entry and syncs the agent and
+staging directories. It checks the helper, files, service ownership and
+journal across these changes. Any reopening record, even a torn one,
+rules out automatic rollback. Only the successful writer hands its new
+journal snapshot and original marker descriptor to the startup checks.
+
+The installer compares both stopped samples around sequence capture with
+the final stage-one observation. The helper process and executable, boot,
+unit transitions, forwarding state, node memory properties and host memory
+total must agree. Other host memory counters may change. It rechecks the agent lock and identity before
+issuing a single start. The original pending file stays open.
+
+The same 180-second budget covers the second stopped sample, start,
+durable [`node_started` write](../../internal/serviceinstall/upgrade_start_record_linux.go), acknowledgement wait and running review.
+The invocation must start between dispatch of the synchronous start
+command and its return, measured on the same monotonic clock.
+Both running samples must preserve the helper process, executable, boot
+and forwarding observation. After both samples and independent heartbeat corroboration the installer
+appends `node_verified` under the same deadline. It links the exact
+`node_started` bytes and syncs the new file and attempt directory.
+Both journal records and the original acknowledgement stay open through
+the final checks of ownership, file identity, contents and deadline. An uncertain result requires recovery. The window
+never retries the start or rolls back automatically.
+
+Before dispatch the installer compares the authenticated journal snapshot,
+settled receipt chain, signed plan and every stage through
+`admission_reopen_intent`. It keeps the attempt directory and pending
+marker open. After start it exclusively creates the root-owned 0600
+record, syncs the file and directory and checks the updated journal
+against the expected bytes and file identities. A failed sync leaves
+the record in place for recovery. The agent checks its saved identity
+against the incremented state before posting and through both acknowledgement
+syncs. Even a byte-identical replacement after preflight fails the check.
+
+No installer apply command invokes this adapter yet. Its caller must authenticate
+the journal prefix, provide continuous service ownership and corroborate
+the accepted heartbeat independently. A visible acknowledgement alone
+cannot prove the agent finished publication. Returning a generation
+does not publish a completion receipt or establish readiness.
+
+### Matching the first heartbeat at the control plane
+
+The private [acceptance path](../../internal/enrollment/upgrade_acceptance.go)
+takes an independently supplied attempt and the original authenticated
+request. The control plane and agent use the same pending capability
+comparison. Duplicate members and ambiguous spellings of the generation
+or upgrade fields fail before JSONB storage. Other capability keys remain
+available. The expected sequence comes from the stopped agent. It can
+exceed the last database sequence by more than one after failed attempts.
+
+Under the node lock the presenting certificate must be active and match
+the expected DER digest and expiry. The transaction checks the node,
+sequence, generation, timestamp and stored capabilities against the
+inventory response. Only a successful commit can return that observation.
+Ordinary heartbeats still allow an overlapping certificate. The existing
+generation invalidation and audit rules apply to both paths.
+
+The agent checks that its open descriptor holds the exclusive state lock
+and that no revocation record exists through acknowledgement publication.
+A pending marker alone cannot select this flow. The installed caller and
+authenticated delivery of the independent attempt and confirmation remain
+open. The local invocation ID stays with the installer.
+
+### Registering the first heartbeat before the startup grant
+
+The [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
+registers the node, active certificate fingerprint and expiry, next local
+sequence, observed generation and pending pair before granting the agent
+permission to post. Registration may block. The installer rechecks the
+saved identity, directory, ownership and original deadline before sending
+the grant. The local invocation remains part of the publication check.
+
+The [control plane](../../internal/enrollment/upgrade_confirmation.go)
+stores one [temporary observation](../../migrations/0110_upgrade_heartbeat.sql)
+under the node lock. Its digest binds the phase, deadline, prior database
+sequence and installer pins. A second registration cannot replace an
+unexpired one. The first accepted heartbeat can reach another replica.
+It compares the authenticated active peer and original capability bytes
+against the registration in the inventory transaction. A mismatch clears
+the observation while preserving ordinary heartbeat behavior. A rollback
+leaves the prior registration intact. Any later accepted heartbeat clears
+an unconsumed confirmation.
+
+The reader locks the node before checking time, certificate, revocation,
+sequence and current capabilities. Only a committed removal returns the
+acceptance time. The registration expires after at most 180 seconds and
+cannot extend the installer's remaining time. An expired value takes no
+additional history and can be replaced. The private registration and
+reader still need an authenticated installer transport. No agent route
+can create a registration. This observation neither establishes readiness
+nor acknowledges a terminal receipt.
+
+### Checking the grant used at intent
+
+The [registration reviewer](../../internal/machines/upgrade_registration.go)
+requires a separate authenticated observation of the installation, issuer
+head, journal intent, plan and target generation. A fresh review has at
+most 30 seconds to register. The waiter retains the original startup
+budget. The control plane checks the schema and locks the node before
+checking the pinned issuer head, signed history, exact envelope digest
+and unreported outcome in the registration transaction.
+
+The grant binds the source generation, target manifest and helper. Its
+validity window applies at the original intent. A void at or before that
+intent refuses registration. A later void can accompany a legitimate
+change of generation. Confirmation cannot authorize another apply or
+mark the upgrade complete.
+
+The [offline apply design](node-service-upgrade.md#42-two-step-where-destructive)
+still needs an owner decision on how the independent installer review
+reaches this private operation. A node certificate authenticates the
+heartbeat sender only. The grant cannot independently attest to a plan
+created after issuance. No new credential or network route is enabled.
+
+### Repeating the completed report
+
+The installed Linux service selects a [completed marker](../../internal/upgradegrant/terminal.go)
+at open or follows its pending pair after the installer releases the
+first heartbeat. A deferred qualification preserves that release. A
+failed startup does not enable reporting. Clients opened outside the
+installed service ignore the marker.
+
+On each ordinary heartbeat the [agent](../../internal/nodeclient/upgrade_terminal_linux.go)
+checks the state directory, exclusive lock, ownership and marker identity.
+The transition from pending requires a replacement file with the same
+plan and authorization. A retained startup acknowledgement must match
+the released invocation. The first completed file fixes the receipt
+and file identity for retries. A missing, malformed or replaced file
+or an oversized request omits the optional comparison and leaves the
+ordinary heartbeat available.
+
+The agent preserves the file across inventory replies. Reporting the
+four fields only requests comparison. The control plane
+must explicitly acknowledge committed settlement before marker removal.
+
+### Writing the local completion receipt
+
+Before dispatch the [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
+checks the protected backups and live replacements and reserves journal
+space for the remaining stages and the maximum 16 KiB receipt. The apply
+owner supplies the authenticated history and three observed UTC stage
+times through admission closure. The installer records the next nine times
+after helper quiescence, helper stop, swap intent, the swap, helper startup, helper verification, pending publication, node startup and node
+verification are durable. It samples
+the completion time after installer release. File timestamps cannot
+replace missing stage observations.
+
+The [builder](../../internal/serviceinstall/upgrade_completion_linux.go)
+constructs the linked completion record and receipt together. It checks
+the proposed bytes against the replay verifier, prior installation,
+manifest and preflight history, observed generation, protected file
+inventory and executable identity. The receipt explicitly leaves
+readiness unclaimed.
+
+The [writer](../../internal/serviceinstall/upgrade_completion_write_linux.go)
+retains the original attempt, pending marker and startup acknowledgement.
+It creates `completed.json` exclusively and syncs the file and directory
+before creating and syncing `receipt.json` the same way. It compares
+the services, generation, files, acknowledgement and journal before,
+between and after these writes. A failure leaves every created record
+for recovery. There is no automatic retry or rollback.
+
+### Publishing the completed marker
+
+The apply owner must create and sync the empty root-owned 0700 directory
+`DATA/service-upgrade-stage` and sync DATA before pinning its metadata.
+The [staging check](../../internal/serviceinstall/upgrade_terminal_stage_linux.go)
+requires the same mount and the original locked DATA directory. The
+installer must retain exclusive control of staging throughout the operation.
+
+Only the writer that synced the receipt can [publish the marker](../../internal/serviceinstall/upgrade_terminal_publish_linux.go).
+It binds the receipt to the confirmed startup publication, writes the
+agent-owned 0400 terminal file exclusively and syncs it and staging.
+It exchanges the file with the pending marker using `RENAME_EXCHANGE`.
+After verifying both objects and syncing both directories, it moves the
+startup acknowledgement into staging with `RENAME_NOREPLACE` and syncs
+both directories again. Only the matching displaced objects are removed
+from staging. The installer syncs staging and rechecks the published file.
+
+An uncertain operation requires recovery. Ordinary journal review rejects
+nonempty staging. Neither the receipt alone nor a restart authorizes a
+retry. The terminal marker stays in place pending explicit control-plane
+acknowledgement of committed settlement.
+
+### Retiring an acknowledged terminal marker
+
+The [private installer operation](../../internal/serviceinstall/upgrade_terminal_retire_linux.go)
+borrows the original DATA lock and protected staging directory. Its
+caller supplies independently established installation digests, historical
+evidence and the expected terminal report. Before requesting confirmation
+it checks both original installation records and replays every settled
+attempt to the expected receipt. The final attempt must include the
+extended completion evidence.
+
+After a full rollback, the caller must supply the signed inventory entry
+and its independently retained current digest. The installer binds the
+original plan to the locked DATA path, device and inode. It checks every
+ordered proof and publisher archive, including the approved legacy
+source, the retained failed candidate and the restored generation.
+A later completion must use a distinct target. The installer repeats
+the signed replay after confirmation and before moving the marker.
+The compact reader continues to refuse full rollback receipts.
+
+Only an authenticated [settlement acknowledgement](../../internal/upgradegrant/settlement.go)
+for the enrolled node and all four terminal fields permits cleanup. The
+shared type compares fields. It cannot authenticate the sender. The
+installer retains the original marker descriptor and checks the journal,
+locks, staging and marker again after confirmation. A revoked agent or
+a leftover startup acknowledgement blocks cleanup.
+
+The installer moves the marker into staging without replacing any entry.
+It verifies the displaced file, syncs both directories and verifies again
+before unlinking only the staged object. It syncs staging and checks the
+journal and marker absence once more. A failure requires recovery. After a
+rename the marker may already be in staging, and after the final unlink
+only the journal may remain. No automatic replay follows either failure.
+The operation has no installed caller pending approved delivery of the
+authenticated result. No agent heartbeat directly deletes the marker.
+
+## Rollback intent during a stopped swap
+
+The [swap writer](../../internal/serviceinstall/upgrade_swap_linux.go)
+can attempt one rollback intent after failed replacement or unit verification,
+before dispatching a manager reload.
+It still holds the authenticated `swap_intent` snapshot. It compares both
+release digests, the stopped services and groups, and the original backup
+identities and contents. Each live file must match its original or target
+form. A remaining temporary sibling for this plan blocks the append.
+
+The [journal writer](../../internal/serviceinstall/upgrade_reopen_linux.go)
+checks the same state-write declaration and rollback floors as the
+interruption reader. It links the intent to the exact forward prefix and
+syncs the file and attempt directory. It never publishes a pending marker.
+The writer also understands the three later prefixes through
+`helper_verified`. Those require separate service evidence before use.
+
+The [stopped restoration](../../internal/serviceinstall/upgrade_restore_linux.go)
+uses the exact mixed inventory held across the durable intent. It stages
+a fresh copy of each original, including files still in their old form.
+It checks each copy before rename and syncs both directories. Every
+step requires the original locks, stopped services and unchanged rollback
+journal. It verifies the original units before one manager reload and
+checks the stopped services again afterward.
+
+The active path stops with recovery required. It never retries an
+uncertain journal append, races a dispatched manager reload or assumes
+a dispatched helper failed to start.
+
+## Restored helper health
+
+After a verified source reload the [active writer](../../internal/serviceinstall/upgrade_start_window_linux.go)
+holds the restored file inventory and the journal containing rollback
+intent. It rechecks release bytes and both stopped service groups before
+one [source helper start](../../internal/serviceinstall/upgrade_restore_helper_linux.go).
+The start and socket probe share a 60-second monotonic budget. The node
+must stay stopped and the forwarding service must retain its prior state.
+
+The new helper process must run the pinned original executable. Its
+generation must match the source generation in every field except for
+a fresh delegated cgroup inode. The installer checks the same process,
+memory total and cgroup around the probe. It appends no forward record.
+A missing reply permits no retry. Even success leaves the node drained.
+Later failure paths, node restart, source heartbeat verification and a
+terminal rollback outcome remain outstanding.
+
+## Legacy source node health
+
+The [legacy comparison](../../internal/serviceinstall/upgrade_restore_node_linux.go)
+checks the source executable for both processes, the verified helper
+invocation and forwarding state, and the same generation observed during
+helper recovery. It uses the original journal cursor and the 180-second
+monotonic startup window. The [route 2 gate](../../scripts/lab/m5_lab02/node-unit-restart.sh)
+requires two deferred heartbeats at least 20 seconds apart from one PID.
+The comparison requires the complete deferred message emitted by the
+source, validates the node invocation and scans through the end for
+failures. A generic heartbeat line cannot substitute for either message.
+
+The [source check](../../internal/serviceinstall/upgrade_restore_source.go)
+requires an independently identified acknowledgement-free manifest
+and agent digest. It compares both to the authenticated installation
+history and rechecks the proposal, source policy and rollback floors
+before examining the live processes. It conservatively applies the
+candidate startup floor even if the exact startup point is uncertain.
+No installed release has been designated and no start is authorized.
+The catalog
+allows an initial format 4 source without a compatibility record under
+the [source policy checks](node-service-upgrade.md#independent-historical-release-verification).
+That absence cannot establish which protocol the binary implements.
+The pre-rename REV_S3 installation requires reinstall. Missing startup
+acknowledgement never selects the legacy comparison. A modern rollback
+also needs heartbeat evidence without a pending upgrade marker.
+
+## Candidate generation failure before admission reopens
+
+After a confirmed start and durable `helper_started`, the active writer
+can [stop the candidate](../../internal/serviceinstall/upgrade_candidate_stop_linux.go)
+once if its generation probe fails while the same process, invocation,
+delegated cgroup and service peers remain observable. An expired probe,
+a conflicting cgroup in a valid reply or an uncertain journal append
+leaves recovery to the operator. A restored helper cannot take this path.
+
+The writer checks the target files, original backups, release identities,
+rollback floors and state-write declaration before it syncs rollback
+intent. It checks the same journal before and after the stop. A lost
+reply prevents [file restoration](../../internal/serviceinstall/upgrade_candidate_restore_linux.go).
+After a confirmed stop, the empty helper group may disappear or retain
+the candidate inode. Restoration and reload use this new stopped sample.
+The source helper must start in a group distinct from both previous
+groups. The node stays stopped and the result remains recovery required.
+
+## Node startup failure after reopening
+
+Once the installer dispatches node startup, a failed start or health
+review leaves admission uncertain. The [failure writer](../../internal/serviceinstall/upgrade_unverified_linux.go)
+can sync one `receipt.json` with outcome `node_unverified` while it still
+holds the exact journal, marker and service locks. It checks both release
+trees and the installed files around publication. It leaves the pending
+marker and any acknowledgement in place. It performs no service action.
+
+The [receipt](../../internal/upgradegrant/receipt.go) ends at
+`admission_reopen_intent` or the durable `node_started` record. Its
+`evidence` field carries the actual stage times, replacement identities,
+source and target manifests, source generation and the helper generation
+verified before dispatch. Ready remains `not_claimed`. The receipt cannot
+settle history or publish a completed marker. An uncertain stage append,
+a lost lock, a changed marker or an expired apply context stops publication.
+A failed sync leaves any created bytes for operator review. The installer
+returns recovery required even when both receipt syncs succeed.
+
+## Source helper restart failure
+
+When the original files have been restored and reloaded, the active
+writer can record [rollback failure](../../internal/serviceinstall/upgrade_rollback_failure_linux.go)
+if the dispatched source helper fails to start or pass health review.
+The journal must end in `rollback_intent` immediately after `swap_intent`
+or `helper_started`. The writer records the intent time when the append
+returns. It checks the original files against backups and independently
+rechecks the two release trees before and after writing the receipt.
+
+The `rollback_failed` receipt identifies the restored service files and
+the retained target executable. It carries the original generation and
+leaves the target generation empty because no replacement passed stage 1.
+It cannot settle history, publish a pending marker or establish readiness.
+An acknowledgement, revocation, pending marker, ownership loss or journal
+change prevents a confirmed write. The writer preserves any bytes already
+created and takes no further service action. Earlier failures without
+a verified restoration still require operator review.
+
+## Restored unit verification and reload failures
+
+After restoring every original file, the [rollback writer](../../internal/serviceinstall/upgrade_restore_linux.go)
+also handles a command error from unit verification or the single manager
+reload. A lost reply leaves the manager configuration uncertain. The
+writer never repeats the command or starts either service. It can record
+`rollback_failed` only while the same stopped units, original files,
+backups, releases and rollback intent remain pinned. It checks these
+observations around the receipt write. A changed service transition,
+pending marker or loss of authority prevents a confirmed receipt.
+The receipt describes files on disk and makes no claim about which
+configuration the manager loaded.
+
+## Reviewing a retained failure receipt
+
+The private [failure reader](../../internal/serviceinstall/upgrade_failure_review_linux.go)
+requires a receipt digest and source manifest digest supplied independently
+of DATA. The caller holds the installer lock and protects the release,
+backup, unit and configuration directories throughout the review. The
+reader checks the prior inventory and issuance history, the linked stages
+through the last record and the actual files against the receipt. It
+hashes both release executables and compares the recorded target identity.
+It checks the journal, marker, directory and file identities again after
+the witness calls.
+
+A `node_unverified` result requires the matching pending marker and all
+replacement forms. A `rollback_failed` result requires original forms,
+the rollback intent and absence of reopening and startup acknowledgement.
+The result identifies the retained outcome only. The reported stage times
+and helper generation remain historical claims bound by the external
+digest. This review cannot establish service health, authorize a retry
+or advance the settled history. The ordinary interruption and settled
+replay readers continue to refuse both failure receipts.
+
+## Restored node dispatch under the rollback lock
+
+The private [restart window](../../internal/serviceinstall/upgrade_restore_restart_linux.go)
+belongs to the active rollback writer. It consumes its one start attempt
+even on an early refusal. It compares the authenticated plan and forward
+chain through the durable rollback intent, checks the original DATA
+identity and lock, and pins the agent directory. Revocation, pending
+upgrade state or startup acknowledgements prevent a start. The caller
+must retain service ownership and recheck files, releases, identity and
+external authority through the last observation.
+
+Before dispatch the writer captures the journal cursor, compares the
+stopped node and verified helper with stage 1 and samples the monotonic
+clock again. It rejects a node that started before dispatch. The wait
+callback can only delay observation. Health still requires both journal
+heartbeats and the same restored generation, within the original
+180-second window. A clock regression invalidates the result.
+
+The Linux fixtures supply simulated service operations and a test-only
+source identity. The installed writer still stops after restoring the
+helper. This window neither selects an installed release nor writes a
+successful rollback receipt.
+
+## Successful rollback receipt
+
+The [private writer](../../internal/serviceinstall/upgrade_rollback_receipt_linux.go)
+keeps the canonical receipt bytes at the end of the restored node health
+review. Only the same writer may publish them. It checks the original
+lock, agent directory, authenticated journal, restored generation and
+both running processes through publication. The caller must retain and
+recheck release identity, file inventory and authority. A failed sync or
+a late refusal may leave a receipt. The writer cannot retry or replace it
+with a failure receipt.
+
+The [receipt](../../internal/upgradegrant/rollback.go) covers the exact
+forward stages through swap intent or candidate helper startup, then
+rollback intent. The target manifest and staged agent describe the
+retained candidate. The file records describe the restored originals.
+The second generation digest describes the restored source, whose only
+permitted generation change is the helper cgroup inode. The receipt
+records that inode and the UTC health verification time separately from
+the journal stage times. It makes no Ready claim.
+
+Only the authenticated snapshot path can accept this format in history.
+The installed path still needs independent source evidence, a decision on
+modern heartbeat proof and an installed recovery drill.
+
+## Read-only review of successful rollback
+
+The [rollback reader](../../internal/serviceinstall/upgrade_rollback_review_linux.go)
+takes independent digests for the approved legacy manifest and executable,
+the receipt and the restored generation. The operator must protect the
+installation and exclude service changes while holding the DATA lock.
+The reader checks the journal links, the original signed archive, both
+witnesses, the retained candidate, the restored files and their backups.
+It rejects pending startup state, revocation or a receipt dated in the
+future.
+
+The source generation with only the recorded cgroup inode changed must
+match both the external digest and a fresh generation probe. The reader
+checks the node and helper on both sides of that probe. Both processes
+must use the verified source executable, and the node must have started
+after the helper. It checks the files, journal and lock again before
+returning the restored generation.
+
+This observation cannot reconstruct the original accepted heartbeats,
+authorize another start or advance the signed inventory. A later manual
+restart can change process identity. Independent custody of the original
+receipt and health evidence remains necessary.
+
+## Signed rollback history
+
+The [history reader](../../internal/serviceinstall/upgrade_rollback_history.go)
+and challenge responder each need independent approval of the original
+legacy manifest and executable. Each verifies the signed snapshot against
+the full receipt bytes, then checks the authorization, stage links,
+publisher archives, original service files and staged target. A matching
+receipt alone cannot establish approval.
+
+The next observation must match the restored generation and occur at or
+after health verification. The original plan remains installed. The staged
+agent remains reserved and cannot serve as the live helper. Installed
+preflight checks the restored file identities and uses the prior executable
+identity when available. A compact rollback after a full one cannot prove
+continuity. [Terminal retirement](#retiring-an-acknowledged-terminal-marker)
+requires a subsequent full completion. Installed issuance and settlement
+still require independent custody and authenticated delivery.
+
+## Rollback inventory proposal
+
+The [proposal builder](../../internal/serviceinstall/upgrade_rollback_proposal_linux.go)
+requires a separately retained digest of the signed predecessor and its
+ordered proofs. Every inventory challenge must match that digest. The
+issuer must confirm the consumed grant. During the locked live review,
+the builder appends one historical proof, replaces the head with the
+full receipt digest and replays the entire journal. The final process
+sample follows this replay. A change to the journal, service files,
+revocation state or DATA lock during review invalidates the result.
+
+The result is unsigned. An independent custodian still needs to verify
+the original health evidence and exact proposal, sign the successor
+and condition promotion on the same retained predecessor. A proposed
+snapshot cannot make a node eligible for another upgrade.
+
+## Rollback inventory witness
+
+The private [witness](../../internal/serviceinstall/upgrade_rollback_witness.go)
+uses its own protected copies of the previous and proposed journals.
+It accepts one new historical proof after the exact retained prefix.
+Only the receipt head may change in the snapshot. The witness checks
+the complete rollback receipt, restored generation and approved legacy
+release against its own observations. It verifies the pre-start anchor,
+dispatch time, boot, process and invocation window and two accepted
+deferred heartbeats at least twenty seconds apart. A later failure in
+that window invalidates the pair.
+
+Before and after signing, the witness replays both histories and challenges
+the issuer against the retained issuance prefix and all consumed grants.
+It verifies the signature and requires unchanged evidence before returning
+the signed snapshot and ordered proofs. Signing leaves the current head
+unchanged. The custodian must protect the returned digest and condition
+promotion on the same predecessor.
+
+## Capturing rollback evidence
+
+The [restart writer](../../internal/serviceinstall/upgrade_restore_restart_linux.go)
+keeps the original pre-start anchor, dispatch time, verified journal
+bytes and final observation window in memory. It pairs them with the
+historical proof, restored generation and exact proposed receipt only
+after successful health verification. The reader copies bounded journal
+data before sampling the clock so a reused buffer cannot change the
+observation. Raw heartbeat logs stay out of the installation journal.
+
+The [receipt writer](../../internal/serviceinstall/upgrade_rollback_receipt_linux.go)
+requires a separate observer to supply the retained record without
+receiving expected values. It compares all fields between process samples
+before and after publication. A late mismatch can leave a receipt on
+disk and requires recovery. The writer cannot retry or replace it.
+
+## Separate restart observation
+
+The [observer](../../internal/serviceinstall/upgrade_restore_observer_linux.go)
+takes its own pre-start journal anchor before the writer samples the
+same cursor. It checks the original attempt, approved legacy source,
+stopped helper, file identities and stage times before dispatch. It
+then samples the running services and generation around a second read
+of the journal. Both clocks must advance monotonically within the
+original three-minute budget.
+
+The observer starts its window no later than the writer and ends it no
+earlier. Its dispatch sample must fall between the writer's dispatch
+sample and node startup. After checking those bounds, it uses the
+writer's event times and the common UTC verification time to reproduce
+the exact report from independently supplied inputs. The process samples,
+journal bytes and reconstructed receipt must match. Additional journal
+rows or a change in JSON member order can therefore cause refusal.
+
+The retention callback runs before the last authority and deadline
+checks. A retained observation alone cannot authorize publication or
+retry. The fixtures use separate readers in one process. Independent
+provisioning, durable external custody, protected signing keys and an
+installed recovery drill remain open.
+
+## Conditional rollback inventory promotion
+
+The [witness](../../internal/serviceinstall/upgrade_rollback_witness.go)
+can promote a previously signed successor. Both signed versions must
+remain available by digest throughout the review. The custodian reads
+the predecessor independently, verifies the staged signature and replays
+the journals, health evidence and issuer history. It advances the digest
+only from that predecessor. It then reads back the new digest and repeats
+the review without invoking the signing key. An error after the write can
+mean the new digest is already current. Preserve both records and review
+the committed state before taking further action.
+
+The [private digest directory](../../internal/serviceinstall/upgrade_inventory_pins.go)
+holds only the previous and next digests in numbered files. A separate
+open directory handle serializes each operation. Each append requires
+the entire prefix to match, exclusively creates one file and syncs the
+file and directory. A cold read checks every link from the independent
+anchor, syncs the last file and directory and checks all identities again.
+Malformed or partial records require recovery. An empty directory cannot
+distinguish a new installation from deletion of every record. The custodian
+must protect the directory and retain an independent current digest to
+detect removal of a complete suffix.
+
+The tests use disposable storage. The custodian still needs independent
+protection against rollback.
+
+## Recovering a lost promotion reply
+
+The [recovery reader](../../internal/serviceinstall/upgrade_rollback_recovery.go)
+requires the original predecessor digest and independent confirmation
+of the current digest. The intended successor alone cannot establish
+that the write committed. If independent confirmation is unavailable,
+keep both versions and leave recovery pending.
+
+Under the digest directory lock, the reader checks that the final row
+connects those exact digests with no intervening update. It reopens
+both signed archive entries, replays both journal views, checks the
+independent health record and challenges the issuer twice. The file
+identities and complete digest prefix must remain stable through the
+last challenge. Success returns the confirmed digest. Failure returns
+no digest. Neither outcome signs a snapshot or appends a row.
+
+## Signed inventory archive
+
+The [archive](../../internal/serviceinstall/upgrade_inventory_archive.go)
+keeps each signed snapshot and its ordered proof bytes in an exclusive
+private file named by their combined digest. It rejects challenge replies.
+A version tag precedes the envelope and proofs. Each length is an unsigned
+four-byte big-endian integer. The reader limits each proof to 128 KiB,
+the total to 16 MiB and the count to 1024. It checks the signature and
+digest, syncs the file and directory and rechecks both identities. An
+uncertain write leaves its name reserved. Reopen using the independently
+known digest and retain partial files for review.
+
+The signature authenticates the snapshot. The separate current digest
+binds the ordered proofs. The responder must still replay the actual
+journal. Keep the archive independent from the current digest directory
+and installation. A successful reopen in a fixture cannot establish
+independent custody or authorize an installed upgrade.
+
+## Serving a reopened inventory
+
+The [Linux responder](../../internal/serviceinstall/upgrade_inventory_current_linux.go)
+needs the current digest from an independent custodian even after a
+restart. It refuses to derive that value from the archive or local
+digest history. An older installation journal, archive and digest prefix
+can agree with each other after the newest records disappear.
+
+The responder checks the existing installation lock and takes the digest
+directory lock for the entire challenge. It requires distinct directories
+for DATA, the archive and the digest history. It reads the archive and
+checks the digest history on each side of signing. Changed record
+identities, an unexpected head or a concurrent change during sync
+invalidate the response. First delivery also requires the exact retained
+terminal marker and binds the signature to the report capability.
+
+The operator must protect the directory names and supply the independent
+digest. The local reader cannot detect rollback of all copies together.
+
+For the first report, the issuer review holds that same digest lock
+across both issuer challenges and both journal challenges. It checks
+the stored prefix and signed archive before and after each issuer call.
+This catches an in-place rewrite during the final issuer refresh, even
+when the directory entries and the bytes still match. The final DATA
+and marker comparisons follow the last storage callback. Failure
+returns no issuer evidence. The review leaves the marker in place and
+cannot acknowledge settlement.

@@ -132,6 +132,17 @@ Two [fresh issuer processes](execution.md#assignment-anchor-recovery-on-25-decem
 reopened the same approved export using a separately pinned anchor.
 S04 still needs independent provisioning and installed verification.
 
+S08 Linux fixtures passed [candidate stop and restoration](https://github.com/Shapehost/shapebox/actions/runs/51826256147/job/160224424789)
+on `9a5333ef7` and [unverified node startup receipts](https://github.com/Shapehost/shapebox/actions/runs/51826880914/job/160226434684)
+on `c0495d331`. The [rollback failure writer](https://github.com/Shapehost/shapebox/actions/runs/51827455158/job/160228271277)
+passed on `cfebc25eb`. The [Linux job on ac6898664](https://github.com/Shapehost/shapebox/actions/runs/51828567376/job/160231820388)
+passed the expanded manager failure and retained receipt tests.
+[Legacy source selection](execution.md#legacy-source-selection-on-25-december)
+still needs independent release evidence. Linux CI passed the
+[68 journal interruption cases](execution.md#journal-writer-process-death-on-25-december).
+The [restored generation review](execution.md#restored-generation-review-on-25-december)
+awaits hosted verification.
+
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery
 and publication retention. Installed recovery and public preview traffic
@@ -189,7 +200,9 @@ action or installed evidence.
    preserved the locked comparison while the supervisor held the signing
    key and selector digest. The [local journal check](../../design/teardown-freshness.md#rebuilding-local-history-on-17-december-2026)
    reconstructs the owner list under the original installation lock.
-   Direct review on an installed host remains open.
+   [Cold successor recovery](../../design/teardown-freshness.md#cold-successor-custody-across-process-exit)
+   survived a signer exit after commit. Independent retention and direct
+   review on an installed host remain open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
@@ -199,7 +212,25 @@ action or installed evidence.
    also rejected late file and service changes. [Linux host checks](../../design/upgrade-interruption-review.md#linux-host-observations-on-17-december-2026)
    covered real system units, absent Shapebox cgroups and a separate
    refusal without systemd. Full generation measurement requires the
-   running node after startup.
+   running node after startup. The [candidate recovery tests](execution.md#candidate-generation-failure-on-25-december)
+   leave the node stopped. The [signed history tests](execution.md#signed-rollback-history-on-25-december)
+   check continuity after a simulated restart. The [inventory proposal](execution.md#rollback-inventory-proposal-on-25-december)
+   passed a [signing review](execution.md#rollback-inventory-witness-on-25-december)
+   with fixture keys. The [receipt writer](execution.md#rollback-evidence-capture-on-25-december)
+   compares the original observations with a separate retained record.
+   A [second observer](execution.md#separate-restart-observation-on-25-december)
+   reads the journal and samples the live services independently.
+   [Conditional promotion](execution.md#conditional-rollback-promotion-on-25-december)
+   and [archive reopen](execution.md#signed-inventory-archive-on-25-december)
+   passed in disposable storage. The [reopened witness](execution.md#reopened-inventory-challenges-on-25-december)
+   requires an independently retained current digest. The [first report
+   review](execution.md#stored-issuer-review-on-25-december) holds the
+   digest lock across both witnesses. [Terminal retirement](execution.md#terminal-retirement-after-rollback-on-25-december)
+   replays the prior rollback and the later completion. [Lost reply
+   recovery](execution.md#rollback-promotion-recovery-on-25-december)
+   needs independent confirmation of the current digest. Custody remains open.
+   Verify source node restart and an independent heartbeat on an installed
+   host before claiming successful rollback.
 3. **M0-10** needs an available approved qualification host and verified
    inputs before enrollment. Qualification alone cannot close the separate
    Android cycle campaign.
