@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Run the compiled integration fixture from its package so Node can load
+# testdata. The Go test requires a loopback shapebox_test database.
+set -euo pipefail
+umask 077
+[[ $# == 1 && $1 == /* && -x $1 ]]
+: "${SHAPEBOX_TEST_DATABASE_URL:?disposable PostgreSQL required}"
+[[ -f ${SHAPEBOX_PLAYWRIGHT_MODULE:?locked Playwright module required} ]]
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/customer-preview.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cd internal/httpapi
+SHAPEBOX_CUSTOMER_BROWSER=1 TMPDIR="$tmp" "$1" -test.v -test.timeout=4m \
+  -test.run='^TestCustomerPreviewBrowser$' | tee "$tmp/result"
+for suffix in '' /fresh /replay; do
+  grep -Eq "^[[:space:]]*--- PASS: TestCustomerPreviewBrowser$suffix [(]" "$tmp/result" || {
+    echo "Missing customer preview browser pass for TestCustomerPreviewBrowser$suffix" >&2
+    exit 1
+  }
+done

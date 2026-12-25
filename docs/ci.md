@@ -227,7 +227,15 @@ build. The [runner](../scripts/ci/README.md#node-testssh) gives each file
 600 seconds, reports skipped tests and fails on unexpected failures.
 No failures are currently expected.
 
-The script sets `umask 022` and unsets every `NODE*` variable except its own
+The job also runs the [customer preview fixture](../scripts/ci/customer-preview-browser.sh)
+outside the Node file discovery step. The pinned Go image compiles the
+integration binary with CGO disabled. The hosted runner executes it with
+a separate PostgreSQL 16 service published only on loopback. Both fresh
+admission and replay must pass in Chromium. The dashboard and gateway
+use loopback TLS and simulated operator approval. This does not qualify
+public DNS, a customer certificate or a deployed gateway.
+
+The Node file runner sets `umask 022` and unsets every `NODE*` variable except its own
 `NODE` (`NODE_OPTIONS` would load code into every node process the tests
 start). Each file gets a private `TMPDIR` under the runner's temporary
 directory.
