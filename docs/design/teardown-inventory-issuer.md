@@ -595,7 +595,9 @@ authenticated transport, a live directory lock and fresh issuer reconstruction
 against the independently witnessed history. Before export that history ends
 at the approved tip. After export it must include the exact authorized
 successor. Neither approval path currently invokes this source in production.
-Each installation still needs its own two administrators and its own review.
+Each installation requires a separate two-admin review. The same
+administrators may review another installation, but approvals cannot
+carry over. Unassigned history blocks teardown.
 
 ### Enrolled node handoff on 16 December 2026
 
@@ -970,29 +972,6 @@ time. In the paired, warm and mixed cases, the independent planner built
 an applicable candidate and check refused it for missing authority.
 The parent controlled signing and witness responses. No installed plan
 was applied. The test database stopped and the containers were removed.
-
-### Binding and freshness before apply
-
-On 16 December 2026 the owner required the teardown plan to bind the
-exact signed export, the original installation and the reviewed workspace
-history. Immediately before apply, while holding the exclusive DATA lock,
-obtain a fresh control-plane check that both approving administrators
-remain active platform administrators and that the reviewed history
-remains unchanged. The decision grants no authority to alter archives.
-
-For verification, vary the signed body and signature separately. Keep the
-request and graph constant while substituting another installation or
-approval. Exercise loss of either administrator, a changed history,
-an expired or replayed response, an unreachable authority and loss of
-the original lock. Each case must stop before any mutation. A response
-from plan or check cannot be reused at apply.
-
-The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
-checks the candidate against the blocked plan, request and workspace graph.
-The current v1 plan does not bind the exact signed export. The
-[preview refresh](teardown-freshness.md) does not cover apply.
-Keep this path disabled until both requirements are implemented and
-verified on an installed candidate.
 
 ### Binding and freshness before apply
 

@@ -33,10 +33,19 @@ cleanup() {
 }
 trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
 # Check identity pins and qualified responses before starting any child or database.
-go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
+go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedReviewWindow|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
   tee "$tmp/identity"
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
+grep -q '^--- PASS: TestPairedReviewWindow (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
+for name in fresh replayed_response v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error \
+  different_{plan,signature,plan_file,intent,complete,data_identity,request,graph,response_key}; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/$name [(]" "$tmp/identity"
+done
+grep -q '^--- PASS: TestPairedInventoryRevalidation (' "$tmp/identity"
+for name in valid changed_admin changed_approval changed_audit_tip demotion final_authority_outage final_signed_error; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryRevalidation/$name [(]" "$tmp/identity"
+done
 for name in private_key CSR leaf_node CA server_URL server_CA duplicate_node sequence node_CA_hash trailing_certificate trailing_key; do
   grep -Eq "^[[:space:]]+--- PASS: TestJointClientIdentityPin/$name [(]" "$tmp/identity"
 done
@@ -117,6 +126,9 @@ grep -q 'fresh service identity plan verified after prior selector refusal$' "$t
 grep -q 'both qualified plans refused after administrator demotion$' "$tmp/result"
 grep -q 'two service issuers and twelve fresh custody processes completed$' "$tmp/result"
 grep -q 'service plan verified again after fixture administrator restoration$' "$tmp/result"
+grep -q 'different DATA identity refused before fresh plan challenge$' "$tmp/result"
+grep -q 'three additional history walks completed for the independent service plan review$' "$tmp/result"
+grep -q 'retained review refused after authority outage$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownQualifiedClient (' "$tmp/result"
 grep -q 'resumed client bound the original qualification provenance$' "$tmp/result"
 grep -q 'heartbeat change withheld the signed response until a fresh sequence review$' "$tmp/result"

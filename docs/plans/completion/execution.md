@@ -6072,6 +6072,29 @@ guards, two SEC08 guards, transfer grant review and integration vet for
 machines, HTTP and gateway passed. Only the fixture constructs a customer
 binding. L17 still requires live operator and installed browser evidence.
 
+## Installation identity during fresh review on 17 December
+
+At `50590eb0d` the [joint fixture](../../../internal/nodeteardown/joint_fresh_linux_test.go)
+changed only the supplied DATA identity. The locked reviewer rejected the
+retained record before requesting a fresh plan signature. The original
+identity then passed with the same record and pin. All six PostgreSQL
+and Linux scenarios passed, including refusal after administrator
+demotion and verification after restoration. Linux ARM64 integration vet,
+four administrator guards and two message tests passed. This exercises
+the [installation rule](../../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply)
+with synthetic inputs. Installed verification remains open under INS-46.
+No archive was changed.
+
+## Reopening a paired review on 17 December
+
+At `6bc89c5a0` all six joint PostgreSQL and Linux tests passed in
+52.368 seconds with race detection on the supervisor. The [retained
+record comparison](../../design/teardown-freshness.md#reopening-a-retained-paired-review-on-17-december-2026)
+required three new history challenges and refused a later authority
+outage under the same DATA lock. Linux ARM64 integration vet, four
+administrator guards and two message tests passed. INS-46 remains open
+for installed comparison and authorization before apply.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6251,6 +6274,21 @@ Integration vet passed for machines, HTTP and the preview gateway.
 PostgreSQL 16.16 stopped cleanly. The fixture supplied the customer
 binding and simulated the relay. Installed customer configuration and
 browser qualification remain open.
+
+## Retained review and authority loss on 24 December
+
+The [paired review regression](../../../internal/nodeteardown/inventory_paired_revalidation_test.go)
+returned an unchanged authority value with a timeout on observation
+three. The context remained active. Only two history challenges and
+two walks completed, and the reviewer returned no verified inventory.
+The portable runner checks and focused race tests passed. The Linux
+AMD64 integration build included the retained reviewer. Integration vet
+passed for node teardown, machines and host runtime.
+
+The runner rejected seven synthetic logs, each missing one required
+message. A hosted joint run on this revision remains pending. The
+fixture supplies owner evidence. It does not establish installed
+collection, independent custody or authorization to apply.
 
 ## Qualified identity and joint evidence on 24 December
 
@@ -6579,3 +6617,47 @@ without changing routes. After withdrawal, cleanup distinguished the
 original binding from a different project or binding. Both HTTP cases
 checked the revoked route ID, phase and timestamp against the database.
 The relay and operator were fixtures. Public access remains unverified.
+
+## Retained review after a failed final challenge on 24 December
+
+The [paired reviewer](../../../internal/nodeteardown/inventory_paired_revalidation_test.go)
+received an unchanged, correctly signed reply with a timeout on its
+third challenge. The caller context stayed live. The reviewer completed
+only two history walks and returned no verified inventory. The separate
+observation timeout stopped before sending the third challenge.
+
+All four portable runner tests passed with race detection. Both Linux
+AMD64 integration binaries compiled and vet passed. The combined runner
+rejected all nineteen single omissions from a synthetic result log.
+This fixture still needs hosted execution.
+
+After integration, a separate timeout on the qualified plan challenge
+also returned no authority despite a valid signature and a live caller.
+All five reviewer and worker tests and four custody tests passed with
+race detection, including all eight qualified plan response cases.
+The Linux AMD64 reviewer compiled and integration vet passed for it.
+
+The earlier [hosted job](https://github.com/Shapehost/shapebox/actions/runs/51635340807/job/159604517227)
+at `16a49df07` passed the six joint tests, both ordinary subcases, the
+SQL qualification comparison and both stop tests. It reported resumed
+provenance, matching enrollment without redelivery and a withheld reply
+until fresh heartbeat review. Both databases stopped. This predates
+the retained review and supplies no installed teardown approval.
+
+## Qualified plan binding on 25 December
+
+At `94316e0de` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51686707117/job/159774943325)
+reported 32 distinct custody passes. The paired fixture refused both
+plans after administrator demotion and verified the service plan again
+after the fixture restored the administrator. This run predates the
+retained reviewer cases below.
+
+The [portable reviewer](../../../internal/nodeteardown/inventory_paired_revalidation_test.go)
+refused a reply signed with the trusted key and fresh nonce after a
+single change to the plan digest, signature digest, plan file, intent,
+completion, DATA identity, request, graph or response key. All six
+selected tests passed with race detection and shuffling. Removing each
+of the seventeen response results or the review window pass from the
+actual log caused the runner checks to fail. Linux AMD64 integration
+compilation and vet passed for node teardown. Hosted retained review
+and installed pre-apply verification remain open.

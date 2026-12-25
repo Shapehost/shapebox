@@ -429,8 +429,20 @@ review. The paired run must also reject the previous selector, verify
 a fresh service identity plan and refuse both plans after administrator
 demotion. It must confirm two service issuers, twelve fresh custody
 processes and successful service plan verification after the fixture
-restores the administrator role. The regular PostgreSQL job skips the six
-joint tests without the isolated child.
+restores the administrator role. The original planner must refuse a
+different DATA identity before the plan challenge. The reopened reviewer
+must repeat three history checks and refuse an authority outage.
+Before launching the fixture the runner also requires
+the valid control and refusals for a changed administrator, approval,
+audit tip or role. A timeout on the third observation must fail, as
+must a timeout returned with a valid signature on the final challenge.
+The runner checks the signed review window and seventeen qualified
+plan response cases separately. Nine keep the signer and fresh nonce
+fixed and change one field at a time in the signed plan. A signed
+reply accompanied by a timeout must return no authority even when the
+caller's context remains live.
+The regular PostgreSQL job skips the six joint tests without the
+isolated child.
 
 The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
 the race-enabled parent before the Linux child's 180-second timer starts.

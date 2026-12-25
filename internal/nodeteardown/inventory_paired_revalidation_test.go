@@ -52,7 +52,7 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 	claims.Paired = &inventoryPairedProofs{Version: 1, Snapshots: []inventorySnapshotProof{pair}}
 	body := marshal(claims)
 	signed := inventoryExport{Body: body, Signature: ed25519.Sign(issuer, body)}
-	for name, want := range map[string]int{"valid": 3, "second replay": 1, "final replay": 2, "changed audit tip": 2, "changed approval": 2, "changed admin": 2, "demotion": 1, "canceled": 2, "failed fetch": 1, "wrong key": 0, "missing fetch": 0, "assignment witness": 0, "ordinary refresh": 0, "ordinary head": 0, "same admin": 0, "execution key": 0, "inventory key": 0, "different receipt": 0, "different generation": 0, "expiry extension": 0} {
+	for name, want := range map[string]int{"valid": 3, "second replay": 1, "final replay": 2, "changed audit tip": 2, "changed approval": 2, "changed admin": 2, "demotion": 1, "final authority outage": 2, "final signed error": 2, "canceled": 2, "failed fetch": 1, "wrong key": 0, "missing fetch": 0, "assignment witness": 0, "ordinary refresh": 0, "ordinary head": 0, "same admin": 0, "execution key": 0, "inventory key": 0, "different receipt": 0, "different generation": 0, "expiry extension": 0} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -67,6 +67,10 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 			var first []byte
 			review := inventoryReview{pairedRefresh: v, observe: func(context.Context) (inventoryAuthority, error) {
 				observations++
+				if name == "final authority outage" && observations == 3 {
+					// Even an unchanged response is unusable when the authority times out.
+					return current, context.DeadlineExceeded
+				}
 				if name == "demotion" && observations == 2 {
 					current.PlatformAdmin = false
 				}
@@ -101,6 +105,9 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 					t.Fatal(e)
 				}
 				sig := ed25519.Sign(signer, msg)
+				if name == "final signed error" && walks == 2 {
+					return reply, sig, context.DeadlineExceeded
+				}
 				if walks == 0 {
 					first = sig
 				}
@@ -144,6 +151,12 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 				}
 				return pairedIndex(*claims.Paired, p.Owners)
 			}, func() bool { return true })
+			if name == "final authority outage" && (observations != 3 || len(seen) != 2 || ctx.Err() != nil) {
+				t.Fatal("expected final observation failure before refresh", observations, len(seen), ctx.Err())
+			}
+			if name == "final signed error" && (observations != 3 || len(seen) != 3 || ctx.Err() != nil) {
+				t.Fatal("expected a signed failure on the third fresh challenge", observations, len(seen), ctx.Err())
+			}
 			if walks != want {
 				t.Fatalf("walks = %d, want %d, error %v", walks, want, err)
 			}
@@ -222,7 +235,12 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	for _, name := range []string{"fresh", "replayed response", "v1 response", "different certificate", "different sequence", "different challenge", "non-plan refresh"} {
+	for _, name := range []string{
+		"fresh", "replayed response", "v1 response", "different certificate", "different sequence",
+		"different challenge", "non-plan refresh", "signed error",
+		"different plan", "different signature", "different plan file", "different intent", "different complete",
+		"different data identity", "different request", "different graph", "different response key",
+	} {
 		t.Run(name, func(t *testing.T) {
 			pin := client
 			r := pairedInventoryRevalidation{expected: expected, key: public, qualified: &pin}
@@ -241,14 +259,35 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 					return expected, saved, nil
 				}
 				first = nonce
+				// Keep the trusted signer and fresh challenge fixed while
+				// substituting one field in the signed response.
+				signedPlan := plan
 				other := client
 				switch name {
 				case "different certificate":
 					other.Certificate[0] ^= 0x80
 				case "different sequence":
 					other.Sequence++
+				case "different plan":
+					signedPlan.Plan[0] ^= 0x80
+				case "different signature":
+					signedPlan.Signature[0] ^= 0x80
+				case "different plan file":
+					signedPlan.PlanFile[0] ^= 0x80
+				case "different intent":
+					signedPlan.Intent[0] ^= 0x80
+				case "different complete":
+					signedPlan.Complete[0] ^= 0x80
+				case "different data identity":
+					signedPlan.DataIdentity[0] ^= 0x80
+				case "different request":
+					signedPlan.Request[0] ^= 0x80
+				case "different graph":
+					signedPlan.Graph[0] ^= 0x80
+				case "different response key":
+					signedPlan.ResponseKey = [32]byte(key(4).Public().(ed25519.PublicKey))
 				}
-				msg, err := expected.QualifiedPlanMessage(plan, other, nonce)
+				msg, err := expected.QualifiedPlanMessage(signedPlan, other, nonce)
 				if name == "v1 response" {
 					msg, err = expected.PlanMessage(plan, nonce)
 				}
@@ -256,6 +295,9 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 					t.Fatal(err)
 				}
 				saved = ed25519.Sign(signer, msg)
+				if name == "signed error" {
+					return expected, saved, context.DeadlineExceeded
+				}
 				return expected, saved, nil
 			}
 			if name == "different challenge" {
@@ -283,7 +325,7 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 					t.Fatal("previous signature was never presented")
 				}
 			}
-			if err != errInventoryPreview || !reflect.DeepEqual(got, inventoryAuthority{}) {
+			if ctx.Err() != nil || err != errInventoryPreview || !reflect.DeepEqual(got, inventoryAuthority{}) {
 				t.Fatal("expected refusal without authority", err)
 			}
 		})
