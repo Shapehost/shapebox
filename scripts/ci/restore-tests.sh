@@ -121,7 +121,7 @@ run_cases ./internal/machines ControlPlaneDisasterRecovery \
   ControlPlaneDisasterRecovery/{post-restore_mismatch_fences_and_blocks_startup,fenced_restore_after_a_key_compromise} \
   ControlPlaneDisasterRecovery/interrupted_restore_requires_a_fresh_target/{pg_restore,receipt}
 # Keep the server, its credentials and the disposable bucket within this
-# one hosted test. The outer cleanup removes its files after the server exits.
+# hosted test group. The outer cleanup removes its files after the server exits.
 if [[ ${1-} == --hosted-disks ]]; then
   (
     store=$tmp/seaweed
@@ -182,9 +182,14 @@ if [[ ${1-} == --hosted-disks ]]; then
       sleep 1
     done
     [[ $ready == true ]] || { echo "Bucket readiness failed ($listener, GET $anonymous, HEAD $signed)" >&2; exit 1; }
-    SHAPEBOX_TEST_RECOVERY_DISKS=1 SHAPEBOX_TEST_S3_ENDPOINT="$endpoint" SHAPEBOX_TEST_S3_BUCKET="$bucket" \
-      SHAPEBOX_TEST_S3_ACCESS_KEY="$access" SHAPEBOX_TEST_S3_SECRET_KEY="$secret" \
-      run_cases ./internal/machines ScheduledFencedDiskRecovery ScheduledFencedDiskRecovery{,/schedule,/truncated_copy,/wrong_manifest,/takeover}
+    export SHAPEBOX_TEST_RECOVERY_DISKS=1 SHAPEBOX_TEST_S3_ENDPOINT="$endpoint" SHAPEBOX_TEST_S3_BUCKET="$bucket"
+    export SHAPEBOX_TEST_S3_ACCESS_KEY="$access" SHAPEBOX_TEST_S3_SECRET_KEY="$secret"
+    run_cases ./internal/machines ScheduledFencedDiskRecovery \
+      ScheduledFencedDiskRecovery{,/schedule,/truncated_copy,/corrupt_chunk,/wrong_manifest,/takeover}
+    run_cases ./internal/nodeclient 'PublicationRestore(OnDisposableS3|LateDataFailureAndRetry|TerminalAtFifthCountedFailure)' \
+      PublicationRestoreLateDataFailureAndRetry/{v1,v2}/{missing,corrupt} \
+      PublicationRestoreTerminalAtFifthCountedFailure/{store_missing,integrity_mismatch} \
+      PublicationRestoreOnDisposableS3 PublicationRestoreOnDisposableS3/{v1,v2}/{store_missing,integrity_mismatch,control}
   )
 fi
 remaining=$(sql "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" "SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'")

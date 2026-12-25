@@ -602,11 +602,21 @@ The runner verifies both the archive and executable hashes, checks
 that anonymous access fails and verifies authenticated bucket access.
 It stops the store and removes its files on exit.
 
-After removal of the source database and configuration, unavailable
-chunks must prevent recovery before target writes. A successful retry
+After removal of the source database and configuration, a missing chunk
+or a one-bit change in a chunk read must prevent recovery before target
+writes. A successful retry
 must reconstruct and rehash both 128 MiB scratch disks. The test uses
 one machine and synthetic lifecycle records. Independent storage and
 guest boot still need installed verification.
+
+The [restore worker fixture](../internal/nodeclient/publication_restore_store_integration_test.go)
+uses separate prefixes in the same disposable bucket. It closes the writer
+and clears the in-memory objects before opening a fresh reader. For each
+manifest version, missing and damaged data chunks must produce distinct
+failure reports, leave the pair unsealed and persist the abort after the
+fifth counted failure. The simulated controller refuses the drain, so
+this checks the pending abort only. The intact control must seal the
+pair once and match both disk hashes. The helper is simulated.
 
 The tests cover audit timestamps before and after actor removal,
 customer approval after a [fenced logical restore](design/customer-preview-domains.md#fenced-logical-restore-on-24-december),

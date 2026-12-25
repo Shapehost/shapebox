@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -109,6 +110,34 @@ func (b unavailableRecoveryChunks) Open(ctx context.Context, key string) (io.Rea
 		return nil, snapshotpublication.ErrNotFound
 	}
 	return b.Backend.Open(ctx, key)
+}
+
+// Flip one bit across all concurrent chunk reads. Keep the stream length,
+// errors and underlying Close intact and leave the bucket unchanged for retry.
+type corruptRecoveryChunks struct {
+	snapshotpublication.Backend
+	injected atomic.Bool
+}
+
+func (b *corruptRecoveryChunks) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	body, err := b.Backend.Open(ctx, key)
+	if err != nil || !strings.Contains(key, "/chunks/") {
+		return body, err
+	}
+	return &corruptRecoveryChunk{ReadCloser: body, injected: &b.injected}, nil
+}
+
+type corruptRecoveryChunk struct {
+	io.ReadCloser
+	injected *atomic.Bool
+}
+
+func (r *corruptRecoveryChunk) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if n > 0 && r.injected.CompareAndSwap(false, true) {
+		p[0] ^= 1
+	}
+	return n, err
 }
 
 // The caller provides a disposable loopback bucket and removes it afterwards.
@@ -339,6 +368,24 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 	}
 	untouched(t, fresh, db)
 	opts.Backends[backendKey] = store
+	if !t.Run("corrupt_chunk", func(t *testing.T) {
+		damaged := &corruptRecoveryChunks{Backend: store}
+		bad := opts
+		bad.Backends = map[cprecovery.BackendKey]snapshotpublication.Backend{backendKey: damaged}
+		denied, err := cprecovery.Restore(t.Context(), bad)
+		if !damaged.injected.Load() {
+			t.Fatal("restore never read a chunk to corrupt", err)
+		}
+		want := cprecovery.ArtifactFail{PublicationID: ref.PublicationID, Reason: "manifest, chunk or disk digest mismatch or unavailable"}
+		a := denied.Artifacts
+		if !errors.Is(err, cprecovery.ErrRefused) || denied.Completed || a == nil || a.References != 1 ||
+			a.Verified != 0 || a.LogicalMiB != 0 || len(a.Failures) != 1 || a.Failures[0] != want {
+			t.Fatal("unexpected recovery result for corrupt chunk", err, a)
+		}
+		untouched(t, fresh, db)
+	}) {
+		return
+	}
 	if !t.Run("wrong_manifest", func(t *testing.T) {
 		wrong := opts
 		wrong.BackupManifestSHA256 = strings.Repeat("0", 64)
