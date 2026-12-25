@@ -68,17 +68,7 @@ func matchCompletedUpgradeRetry(ctx context.Context, db *sql.DB, node string, le
 	if err := migrations.LockUpgradeSchema(ctx, tx); err != nil {
 		return err
 	}
-	authenticate := func() error {
-		id, err := enrollment.LockIdentity(ctx, tx, peer)
-		if err != nil {
-			return err
-		}
-		if id != node {
-			return ErrConflict
-		}
-		return nil
-	}
-	if err := authenticate(); err != nil {
+	if err := authenticateUpgradeReporter(ctx, tx, peer, node); err != nil {
 		return err
 	}
 	var count int
@@ -109,6 +99,32 @@ func matchCompletedUpgradeRetry(ctx context.Context, db *sql.DB, node string, le
 	if !report.matches(raw) {
 		return ErrConflict
 	}
+	if err := checkUpgradeReportHistory(ctx, tx, node, install, key, publicKey, count); err != nil {
+		return err
+	}
+	// Certificate validity and rotation overlap can lapse during lock waits.
+	if err := authenticateUpgradeReporter(ctx, tx, peer, node); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func authenticateUpgradeReporter(ctx context.Context, tx *sql.Tx, peer *x509.Certificate, node string) error {
+	id, err := enrollment.LockIdentity(ctx, tx, peer)
+	if err != nil {
+		return err
+	}
+	if id != node {
+		return ErrConflict
+	}
+	return nil
+}
+
+// The caller holds the installation head across both scans.
+func checkUpgradeReportHistory(ctx context.Context, tx *sql.Tx, node, install, key, publicKey string, count int) error {
 	history, err := readUpgradeHistory(ctx, tx, node, install, key)
 	if err != nil {
 		return err
@@ -116,15 +132,5 @@ func matchCompletedUpgradeRetry(ctx context.Context, db *sql.DB, node string, le
 	if len(history) != count || count == 0 {
 		return ErrConflict
 	}
-	if err := checkIssuerRequests(ctx, tx, node, install, publicKey, history); err != nil {
-		return err
-	}
-	// Certificate validity and rotation overlap can lapse during lock waits.
-	if err := authenticate(); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return ctx.Err()
+	return checkIssuerRequests(ctx, tx, node, install, publicKey, history)
 }

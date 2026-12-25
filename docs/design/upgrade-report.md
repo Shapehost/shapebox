@@ -224,3 +224,26 @@ The [Linux process test](../../internal/serviceinstall/upgrade_node_process_linu
 runs an observer and child under the node account. It checks the child's
 start time and executable, including replacement with identical bytes.
 This setup does not exercise systemd or cross-account process inspection.
+
+### Private settlement and locked observations on 25 December
+
+The [issuer comparison](../../internal/serviceinstall/upgrade_report.go)
+retains the matching grant position and the independently refreshed issuer
+head separately. The [Linux review](../../internal/serviceinstall/upgrade_report_files_linux.go)
+checks the exact receipt, authorization and current generation before
+calling an inspector under DATA, unit and configuration locks. Changes
+to the report or supplied history during observation stop this handoff.
+Offline file comparison alone cannot invoke the inspector.
+
+The separate [storage operation](../../internal/machines/upgrade_report_settlement.go)
+takes an independently reviewed completion and a transport-verified peer.
+It requires an already accepted heartbeat for the same sequence and
+resulting generation. It checks the peer, issuer head and exact grant,
+locks the outcome and commits the receipt with one node audit event.
+Earlier expiry and void observations survive. A failed audit write rolls
+back the receipt. An identical retry can use the retained outcome.
+
+Only tests supply these inputs. The Linux inspector does not call the
+storage operation. A full §3.7 receipt with file identities and health
+evidence, authenticated delivery and an approved handoff remain open.
+Neither path clears a marker, acknowledges delivery or grants Ready.

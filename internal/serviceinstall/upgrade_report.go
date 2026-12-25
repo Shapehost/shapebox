@@ -72,39 +72,61 @@ func (r upgradeReport) compare(a upgradeReplayAttempt, head string, envelope []b
 	return nil
 }
 
+// The matching grant can precede the current issuer head. Neither its
+// sequence nor the issuer count is the node's journal position.
+type upgradeReportIssuerEvidence struct {
+	Head           upgradeIssuerHead
+	Sequence       int
+	CanonicalBytes int
+	Envelope       string
+	Receipt        string
+	InstallSHA256  string
+	PublicKey      string
+	Report         upgradeReport
+}
+
 // compareCurrentReport authenticates both histories around the same scan.
 // Require the independently authenticated reporter and a caller-held lock.
 // A matching projection conveys no permission to update or acknowledge.
 func (w upgradeIssuerWitness) compareCurrentReport(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, reporter string, raw []byte) error {
+	_, err := w.reviewCurrentReportIssuer(ctx, s, scan, prior, rows, reporter, raw)
+	return err
+}
+
+func (w upgradeIssuerWitness) reviewCurrentReportIssuer(ctx context.Context, s upgradeCurrentSource, scan upgradeScanner, prior upgradeIssuerHead, rows []string, reporter string, raw []byte) (upgradeReportIssuerEvidence, error) {
+	var zero upgradeReportIssuerEvidence
 	if upgradeReviewExpired(ctx) || scan == nil || reporter != s.NodeID || len(rows) == 0 || len(rows) > 1024 {
-		return ErrRecoveryRequired
+		return zero, ErrRecoveryRequired
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	r, err := parseUpgradeReport(raw)
 	if err != nil || r.Outcome != "completed" {
-		return ErrRecoveryRequired
+		return zero, ErrRecoveryRequired
 	}
 	rows = slices.Clone(rows)
 	// Select only a candidate. The witness verifies the full sequence,
 	// signatures and consumed IDs before this function can return success.
 	var envelope []byte
+	var sequence int
+	var receipt string
 	left := 16 << 20
 	for _, row := range rows {
 		var entry upgradeIssuerEntry
 		if upgradeReviewExpired(ctx) || len(row) > left || !canonicalUpgradeRecord(row, &entry) {
-			return ErrRecoveryRequired
+			return zero, ErrRecoveryRequired
 		}
 		left -= len(row)
 		if hash(entry.Authorization) == r.Authorization {
 			if envelope != nil {
-				return ErrRecoveryRequired
+				return zero, ErrRecoveryRequired
 			}
 			envelope = entry.Authorization
+			sequence = entry.Sequence
 		}
 	}
 	if envelope == nil {
-		return ErrRecoveryRequired
+		return zero, ErrRecoveryRequired
 	}
 	matched, failed := false, false
 	check := func(snapshot upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
@@ -126,13 +148,20 @@ func (w upgradeIssuerWitness) compareCurrentReport(ctx context.Context, s upgrad
 					failed = true
 					return upgradeReplayAttempt{}, ErrRecoveryRequired
 				}
+				receipt = records["receipt.json"]
 				matched = true
 			}
 			return a, nil
 		})
 	}
-	if _, err := w.verify(ctx, s, check, prior, rows); err != nil || failed || !matched || upgradeReviewExpired(ctx) {
-		return ErrRecoveryRequired
+	head, err := w.verify(ctx, s, check, prior, rows)
+	var trust runtimeTrustDocument
+	if err != nil || failed || !matched || decode([]byte(s.Initial.RuntimeTrust), &trust) != nil || upgradeReviewExpired(ctx) {
+		return zero, ErrRecoveryRequired
 	}
-	return nil
+	return upgradeReportIssuerEvidence{
+		Head: head, Sequence: sequence, CanonicalBytes: (16 << 20) - left,
+		Envelope: string(envelope), Receipt: receipt, InstallSHA256: hash([]byte(s.Initial.Completion)),
+		PublicKey: trust.PublicKey, Report: r,
+	}, nil
 }

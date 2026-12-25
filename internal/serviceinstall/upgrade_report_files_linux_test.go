@@ -15,7 +15,7 @@ import (
 
 func TestUpgradeFirstReportFiles(t *testing.T) {
 	for _, name := range []string{
-		"live stable", "live process", "live cgroup", "live digest", "live unit", "live target", "live stale",
+		"live stable", "live refusal", "live capability", "live rows", "live process", "live cgroup", "live digest", "live unit", "live target", "live stale",
 		"stable", "bad backup", "old live unit", "bad preflight", "bad target", "changed proof",
 		"early old replacement", "late target replacement", "late backup replacement",
 		"late unit replacement", "late preflight rewrite",
@@ -149,6 +149,8 @@ func checkFirstReportFiles(t *testing.T, name string) {
 		sample.nodeProcess.pid++
 		sample.helper.MainPID, sample.node.MainPID = pin.pid, sample.nodeProcess.pid
 		observations, probes := 0, 0
+		rows := []string{f.row}
+		capability := bytes.Clone(f.raw)
 		live := runningReportReview{
 			observe: func(ctx context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
 				if calls != 2 || installed.Agent.SHA256 != digest || digest != pin.digest {
@@ -169,6 +171,10 @@ func checkFirstReportFiles(t *testing.T, name string) {
 					t.Fatal("wrong helper or observation order")
 				}
 				switch name {
+				case "live capability":
+					capability[0] ^= 1
+				case "live rows":
+					rows[0] += " "
 				case "live unit":
 					replace(filepath.Join(files.units.Name(), helperUnitName), 0644)
 				case "live target":
@@ -183,7 +189,42 @@ func checkFirstReportFiles(t *testing.T, name string) {
 				return out, nil
 			},
 		}
-		err = f.w.reviewFirstReportLocked(t.Context(), f.j.data, opt, f.s, f.prior, []string{f.row}, f.s.NodeID, f.raw, f.responder, files, historical, &live)
+		inspections := 0
+		inspect := func(step context.Context, got runningReportEvidence) error {
+			inspections++
+			deadline, ok := step.Deadline()
+			report, err := parseUpgradeReport(f.raw)
+			journalOK(t, err)
+			if !ok || step.Err() != nil || time.Until(deadline) > 30*time.Second || observations != 2 || probes != 1 ||
+				got.node != f.s.NodeID || got.capabilitySHA256 != hash(f.raw) || got.generation != g.SHA256() ||
+				got.sourceGeneration != proof.Generation.SHA256() || got.intentTime != proof.IntentTime || got.grantID == "" ||
+				got.issuer.Report != report || got.issuer.Head.Count != 1 || got.issuer.Sequence != 1 || got.issuer.CanonicalBytes != len(f.row) ||
+				got.issuer.InstallSHA256 != hash([]byte(f.s.Initial.Completion)) || got.fromReceipt != got.issuer.InstallSHA256 ||
+				hash([]byte(got.issuer.Envelope)) != report.Authorization || hash([]byte(got.issuer.Receipt)) != report.Receipt {
+				t.Fatal("wrong locked projection")
+			}
+			for _, root := range []*os.File{f.j.data, files.units, files.config} {
+				probe, err := os.Open(root.Name())
+				journalOK(t, err)
+				err = unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB)
+				journalOK(t, probe.Close())
+				if err != unix.EWOULDBLOCK {
+					t.Fatal("projection after lock release")
+				}
+			}
+			if name == "live refusal" {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		err = f.w.reviewFirstReportLocked(t.Context(), f.j.data, opt, f.s, f.prior, rows, f.s.NodeID, capability, f.responder, files, historical, &live, inspect)
+		want := 0
+		if name == "live stable" || name == "live refusal" {
+			want = 1
+		}
+		if inspections != want {
+			t.Fatal("inspection count", inspections)
+		}
 		if probes != 1 || ((name == "live stable" || name == "live process" || injected) && observations != 2) {
 			t.Fatal("observation count", observations, probes)
 		}

@@ -9335,3 +9335,17 @@ The latter used signed grants and seeded outcomes. Two simultaneous
 retries left the outcomes and audit count unchanged. The service plan,
 report and upgrade grant checks passed with race detection. Linux vet
 passed with integration tags. The new node process test awaits hosted CI.
+
+### Upgrade report storage on 25 December
+
+Local PostgreSQL 16 race tests passed the
+[settlement cases](../../../internal/machines/upgrade_report_settlement_integration_test.go),
+[refusals](../../../internal/machines/upgrade_report_refusal_integration_test.go)
+and all thirteen retry cases. Concurrent duplicate reports produced one
+event. Conflicting receipts produced one winner. A forced audit failure
+left the outcome and audit head unchanged. The generation change case
+used a real enrollment heartbeat and preserved its earlier void.
+The [private review](../../design/upgrade-report.md#private-settlement-and-locked-observations-on-25-december)
+still requires independently verified evidence for installed use.
+Four issuer evidence cases passed locally with race detection. Linux
+vet passed with integration tags. Hosted Linux lock checks remain pending.
