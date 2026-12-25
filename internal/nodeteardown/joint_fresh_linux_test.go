@@ -4,7 +4,9 @@ package nodeteardown
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"os"
 	"reflect"
 	"slices"
@@ -31,7 +33,6 @@ type jointFreshReview struct {
 	oldPlan       teardownproof.PairedPlan
 	locked        func()
 	send, receive func(any)
-	observe       func(*planner, Host) inventoryObservation
 }
 
 // Keep the actual service-written inode installed from the first blocked
@@ -102,7 +103,6 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		reads++
 		return r.authority, nil
 	}}
-	var local inventoryObservation
 	var record retainedPairedRecord
 	var want teardownproof.PairedPlan
 	fetch := func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
@@ -112,13 +112,45 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		}
 		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &client})
 	}
+	// Reusing DATA and the install plan does not transfer a prior review.
+	// Change only one independently supplied journal digest at a time.
+	otherIntent, otherCompletion := r.original, r.original
+	otherIntent.Intent = sum([]byte("another installation intent"))
+	otherCompletion.Complete = sum([]byte("another installation completion"))
+	if otherIntent == r.original || otherCompletion == r.original {
+		t.Fatal("expected distinct installation journal pins")
+	}
 	blocked, err := buildWithLockedReview(ctx, r.env, r.in, func(p *planner, h Host, rebuild func() bool) error {
 		r.locked()
 		if h != host || p.blockedDigest == r.before.Digest || !slices.Equal(p.unattributed, r.before.Unattributed) {
 			t.Fatal("unexpected service identity baseline")
 		}
-		local = r.observe(p, h)
-		result, e := p.reviewPairedInventoryLocked(r.signed, review, local, h, func() bool { r.locked(); checks++; return rebuild() })
+		pins := pairedJournalPins{
+			original: r.original, qualification: r.authority.Qualification,
+			receipt: r.acceptance.ReceiptSHA256, decision: dvJSON(t, r.in.Decision),
+		}
+		for _, field := range []string{"DATA identity", "intent", "completion", "receipt", "decision"} {
+			wrong := pins
+			switch field {
+			case "DATA identity":
+				wrong.original.DataIdentity[0] ^= 1
+			case "intent":
+				wrong.original = otherIntent
+			case "completion":
+				wrong.original = otherCompletion
+			case "decision":
+				wrong.decision = append([]byte(" "), pins.decision...)
+			case "receipt":
+				wrong.receipt = sum([]byte("another qualification receipt"))
+			}
+			got, e := p.reviewPairedJournalLocked(r.signed, review, wrong, h, func() bool { checks++; return false })
+			if e != errInventoryPreview || !reflect.DeepEqual(got, pairedInventoryReview{}) || reads != 0 || walks != 0 || answers != 0 || checks != 0 {
+				t.Fatal("wrong journal pin exposed evidence or reached authority or rebuild", field, e, reads, walks, answers, checks)
+			}
+			r.locked()
+		}
+		t.Log("initial DATA identity receipt and decision substitutions refused before authority")
+		result, e := p.reviewPairedJournalLocked(r.signed, review, pins, h, func() bool { r.locked(); checks++; return rebuild() })
 		must(e)
 		if p.pairedOutput.acceptance != r.acceptance || reads != 3 || walks != 3 || checks != 1 {
 			t.Fatal("incomplete service identity walks", reads, walks, checks)
@@ -165,12 +197,59 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		must(e)
 		r.locked()
 		r.send(jointtest.FreshReview{Record: pin, Commitment: commitment, Plan: want})
-		record = retainedPairedRecord{original: r.original, installPath: r.dir + "/install.json", recordPath: path, pin: pin}
+		record = retainedPairedRecord{original: r.original, installPath: r.dir + "/install.json", recordPath: path, pin: pin,
+			qualification: r.authority.Qualification, receipt: r.acceptance.ReceiptSHA256, decision: dvJSON(t, r.in.Decision)}
 		return nil
 	})
 	must(err)
 	r.locked()
-	must(reviewRetainedPairedRecord(ctx, r.env, r.in, record, r.signed, review, local, fetch))
+	wrong := record
+	wrong.original.DataIdentity[0] ^= 1
+	if err := reviewRetainedPairedRecord(ctx, r.env, r.in, wrong, r.signed, review, fetch); err != errInventoryPreview || reads != 3 || walks != 3 || answers != 0 {
+		t.Fatal("another installation reached authority", err)
+	}
+	t.Log("another installation refused before authority")
+	for field, original := range map[string]teardownproof.Installation{"intent": otherIntent, "completion": otherCompletion} {
+		wrong = record
+		wrong.original = original
+		if err := reviewRetainedPairedRecord(ctx, r.env, r.in, wrong, r.signed, review, fetch); err != errInventoryPreview || reads != 3 || walks != 3 || answers != 0 || checks != 1 || ctx.Err() != nil {
+			t.Fatal("changed installation journal reached authority or rebuild", field, err, reads, walks, answers, checks)
+		}
+		r.locked()
+	}
+	t.Log("same DATA with changed installation intent or completion refused before authority")
+	// The inputs are independently supplied and syntactically valid. A
+	// mismatch with local evidence must stop before any remote observation.
+	pub, _, err := ed25519.GenerateKey(nil)
+	must(err)
+	for _, field := range []string{"challenge", "execution key"} {
+		wrong = record
+		if field == "challenge" {
+			wrong.qualification.QualificationChallengeID = sum([]byte("other challenge"))[:32]
+		} else {
+			wrong.qualification.ExecutionPublicKey = base64.RawURLEncoding.EncodeToString(pub)
+		}
+		if !wrong.qualification.valid() || wrong.qualification == record.qualification {
+			t.Fatal("invalid substitution fixture", field)
+		}
+		if err := reviewRetainedPairedRecord(ctx, r.env, r.in, wrong, r.signed, review, fetch); err != errInventoryPreview || reads != 3 || walks != 3 || answers != 0 {
+			t.Fatal("wrong qualification reached authority", field, err, reads, walks, answers)
+		}
+		r.locked()
+	}
+	t.Log("reopened challenge and execution key substitutions refused before authority")
+	wrong = record
+	wrong.receipt = sum([]byte("another qualification receipt"))
+	if err := reviewRetainedPairedRecord(ctx, r.env, r.in, wrong, r.signed, review, fetch); err != errInventoryPreview || reads != 3 || walks != 3 || answers != 0 {
+		t.Fatal("wrong receipt reached authority", err)
+	}
+	wrong = record
+	wrong.decision = append([]byte(" "), record.decision...)
+	if err := reviewRetainedPairedRecord(ctx, r.env, r.in, wrong, r.signed, review, fetch); err != errInventoryPreview || reads != 3 || walks != 3 || answers != 0 {
+		t.Fatal("changed decision bytes reached authority", err)
+	}
+	t.Log("wrong receipt and changed decision bytes refused before authority")
+	must(reviewRetainedPairedRecord(ctx, r.env, r.in, record, r.signed, review, fetch))
 	r.locked()
 	if sha256.Sum256(readPairedRecord(t, r.dir)) != r.oldPin || !reflect.DeepEqual(blocked, expectedBlocked) || blocked.Applicable || checks != 1 || reads != 6 || walks != 6 || answers != 1 || ctx.Err() != nil {
 		t.Fatal("missing final service identity review", checks, answers)
@@ -184,7 +263,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		attempts++
 		return r.authority, context.DeadlineExceeded
 	}
-	if err := reviewRetainedPairedRecord(ctx, r.env, r.in, record, r.signed, unavailable, local, fetch); err != errInventoryPreview || attempts != 1 || walks != 6 || answers != 1 || ctx.Err() != nil {
+	if err := reviewRetainedPairedRecord(ctx, r.env, r.in, record, r.signed, unavailable, fetch); err != errInventoryPreview || attempts != 1 || walks != 6 || answers != 1 || ctx.Err() != nil {
 		t.Fatal("retained review reused authority", err, attempts, walks, answers)
 	}
 	r.locked()

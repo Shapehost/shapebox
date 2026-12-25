@@ -5,7 +5,10 @@ package machines
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/json"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,13 +57,35 @@ func CustomerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { clear(private) })
+	var calls atomic.Int64
+	var nonces [2][32]byte
 	authority := customerAuthority{Key: [32]byte(public), Fetch: func(check context.Context, nonce [32]byte) (customerApproval, []byte, error) {
+		// Later gateway requests may call this authority concurrently.
+		if n := calls.Add(1); n <= 2 {
+			nonces[n-1] = nonce
+		}
 		return review.answerCustomerApproval(check, receipt, 0, nonce, func(_ context.Context, msg []byte) ([]byte, error) {
 			return ed25519.Sign(private, msg), nil
 		})
 	}}
-	if !s.customerProofCurrent(ctx, authority, a, b, receipt, project, origin, b.Generation) {
-		t.Fatal("customer proof rejected")
+	raw, err := json.Marshal(customerPreviewRecord{Version: 1, Assignment: a, BindingID: b.BindingID, Receipt: receipt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := sha256.Sum256(raw)
+	scope := previeworigin.CustomerScope{Installation: installation, Project: project, Binding: b.BindingID, Origin: origin, Generation: uint64(b.Generation)}
+	load := func() (*CustomerPreview, error) {
+		return s.loadCustomerPreview(ctx, scope, dashboard, shared, authority, raw, pin)
+	}
+	var binding *CustomerPreview
+	for attempt := int64(1); attempt <= 2; attempt++ {
+		binding, err = load()
+		if err != nil || binding == nil || calls.Load() != attempt || nonces[attempt-1] == [32]byte{} {
+			t.Fatalf("customer record load %d did not obtain a fresh approval: %v", attempt, err)
+		}
+	}
+	if nonces[0] == nonces[1] {
+		t.Fatal("customer record reload reused its approval challenge")
 	}
 	// Keep the operator decision current to exercise independent SQL withdrawal.
 	withdraw := func() {
@@ -68,6 +93,10 @@ func CustomerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 		if err := s.withdrawCustomerPreview(ctx, p, installation, project, b, "revoked"); err != nil {
 			t.Fatal("customer withdrawal", err)
 		}
+		before := calls.Load()
+		if got, err := load(); err == nil || got != nil || calls.Load() != before || ctx.Err() != nil {
+			t.Fatal("withdrawn customer record must fail before operator lookup", err)
+		}
 	}
-	return &CustomerPreview{store: s, authority: authority, proof: customerRouteProof{a, b, receipt}}, withdraw
+	return binding, withdraw
 }

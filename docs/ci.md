@@ -358,6 +358,9 @@ The tests cover audit timestamps before and after actor removal,
 customer approval after a [fenced logical restore](design/customer-preview-domains.md#fenced-logical-restore-on-24-december),
 [upgrade history](reports/upgrade-fenced-history-2026-12-14.md#verification)
 before and after reporting, interrupted restore, fencing and takeover.
+For both seeded and archive restores the runner requires individual
+passes for reload refusal after a stale withdrawal floor, replay,
+unavailable authority, cancellation or a signed response with an error.
 The runner also requires `TestCustomerRouteFencedRestore` to pass.
 It checks that a pending route survives both snapshots unchanged
 and that neither an old nor a fresh session can replay a withdrawn
@@ -440,6 +443,10 @@ processes and successful service plan verification after the fixture
 restores the administrator role. The original planner must refuse a
 different DATA identity before the plan challenge. The reopened reviewer
 must repeat three history checks and refuse an authority outage.
+Reusing DATA must still fail before authority lookup when either the
+installation intent or completion digest changes. The runner requires
+all fourteen issuer input cases, including refusal of a signed reply
+returned with a timeout and a signature from the preceding challenge.
 Before launching the fixture the runner also requires
 the valid control and refusals for a changed administrator, approval,
 audit tip or role. A timeout on the third observation must fail, as

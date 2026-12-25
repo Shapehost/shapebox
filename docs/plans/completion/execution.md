@@ -6162,6 +6162,54 @@ gateway race suite and integration vet passed. L17 remains open.
 The binding came from the fixture. The installed control plane still
 needs an independent assignment source and live approval service.
 
+## Retained owner evidence on 17 December
+
+At `db45edbfc` the [locked review](../../design/teardown-freshness.md#rebuilding-local-history-on-17-december-2026)
+reconstructed local owner evidence and refused another installation,
+a different receipt and changed decision bytes before authority refresh.
+The six joint inventory and handoff tests passed with isolated Linux
+ARM64 fixtures and disposable PostgreSQL 16.16. The server stopped.
+Linux integration vet, four administrator audit checks and two paired
+message tests passed. INS-46 remains open. No retained archive was used.
+
+## Customer assignment reload on 17 December
+
+At `f1bac8832` the [record loader](../../../internal/machines/preview_customer_record.go)
+refused a withdrawn generation in a restored database. A reconciled
+assignment loaded with a new approval challenge. A stale withdrawal
+floor, replayed signature, unavailable authority, cancellation after
+signing and withdrawal during approval returned no binding. Changing
+expiry by one nanosecond failed even with a recomputed record digest.
+
+Six focused tests passed three shuffled runs with the race detector
+on disposable PostgreSQL 16.16. The server stopped. Integration vet
+passed for the machine store and HTTP handler. The fixture supplied
+the trusted scope, record digest, DNS answer and approval service.
+Independent custody and installed gateway verification remain open for L17.
+
+## Qualified issuer inputs on 17 December
+
+At `a3d013e02` the [issuer](../../design/teardown-freshness.md#qualified-issuer-inputs-on-17-december-2026)
+refused a replacement selector or anchor and a cancelled opening
+context even with a separately bounded refresh. Nine tests passed
+three shuffled runs under the race detector. Six joint Linux tests,
+integration vet, four administrator audits and two paired message
+tests passed. The disposable PostgreSQL 16.16 servers stopped.
+INS-46 still needs installed custody and a fresh check of both
+administrators and unchanged history under each installation's DATA
+lock before apply. The tests used no retained archives.
+
+## Customer assignment file on 17 December
+
+At `540ba9bdd` the [private reader](../../design/customer-preview-domains.md#private-assignment-reload-on-17-december-2026)
+refused identical content under a replacement file or directory during
+signed approval. A wrong pin, loose permissions, links and oversized
+records stopped before operator lookup. Seven focused tests passed
+three shuffled runs with the race detector. Integration vet passed for
+the store and HTTP handler. The disposable PostgreSQL 16.16 server
+stopped. L17 still requires an installed authority, gateway and public
+browser evidence.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6385,6 +6433,23 @@ create and revoke uploads. Before the second lifecycle check these returned
 503 and 403 respectively. Both now return 404. Eleven HTTP tests and the
 proof observation and TLS handshake tests passed under the race detector.
 These fixtures do not establish public DNS, TLS or customer browser isolation.
+
+## Retained history and qualification selection on 24 December
+
+Fourteen selected machine, HTTP and teardown tests passed without skips
+under the Go race detector with PostgreSQL 16.16. They include separate
+installation approvals, refusal during the final authority outage and
+[qualification history](../../../internal/machines/teardown_qualified_client_integration_test.go)
+with overlapping anchors or an older selection after newer acceptance.
+
+The [locked fixture](../../../internal/nodeteardown/joint_fresh_linux_test.go)
+now changes the decision bytes before the initial review and requires
+an empty result without an authority read, history walk, rebuild or answer.
+The [Linux runner](../../../scripts/lab/teardown-joint-test.sh) rejected
+each of eleven synthetic omissions independently. Linux AMD64 compilation
+and integration vet passed. Hosted execution of the new assertions remains
+pending. Installed revalidation under the original DATA lock before apply
+and independent custody of retained history remain open.
 
 ## Qualified identity and joint evidence on 24 December
 
@@ -6826,3 +6891,46 @@ loopback Chromium with race detection and PostgreSQL 16.16. Both
 temporary database runs stopped cleanly. The tests used simulated
 origins and replacement handlers in one process. Public routing and
 installed failover remain open.
+
+## Reloading reconciled customer records on 24 December
+
+The seeded schema and fenced archive both required a new operator
+challenge when [reloading the record](../../../internal/machines/preview_customer_authority_integration_test.go).
+Each rejected a lower withdrawal floor, replay, unavailability,
+cancellation and a valid signed approval returned with a delivery
+error. No failed reload exposed a preview.
+
+The restore runner now requires all ten reload results. It rejected
+each of 57 individual omissions in synthetic output. This checks the
+runner separately from the hosted takeover drill.
+
+Eleven machines tests, one HTTP management test and five teardown
+tests passed under the race detector. No target database remained
+and both PostgreSQL 16.16 clusters stopped. Linux AMD64 integration
+builds for machines and teardown passed, along with integration vet
+for both packages and HTTP. The joint runner rejected each of 23
+single omissions in synthetic output. Hosted execution of the new
+retained history assertions remains open. These checks do not authorize
+installed teardown or changes to retained archives.
+
+## Rechecking retained inputs on 25 December
+
+Both seeded and archive restore tests rechecked the loaded customer
+record with a fresh operator challenge. After withdrawal the same
+record failed locally without another operator call. Changing file or
+directory permissions during approval blocked loading until private
+permissions were restored and approval repeated. Eight selected tests
+passed under race detection on two PostgreSQL 16.16 clusters. No
+temporary databases or roles remained and both clusters stopped.
+
+The [issuer input test](../../../internal/machines/teardown_inventory_issuer_input_test.go)
+refused a signed timeout and the prior signature at the second lookup.
+The joint runner required 47 issuer and custody passes. Removing each
+result separately caused refusal. Linux AMD64 integration compilation
+and vet passed for machines and node teardown.
+
+The Linux fixture now checks changed installation intent and completion
+independently when DATA is reused. Each reopened refusal adds one
+baseline build and drain under the lock without contacting the authority.
+The expected totals are fourteen builds and twenty-two drains. Hosted
+execution and verification on an installed node remain open.

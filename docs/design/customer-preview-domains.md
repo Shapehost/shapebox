@@ -736,7 +736,16 @@ and the management and socket endpoints return 404. The handler checks
 again after decoding a request body so a slow upload cannot start a
 management operation after shutdown.
 
-Only the integration fixture constructs this binding. The installed
+The [record loader](../../internal/machines/preview_customer_record.go)
+checks one bounded version 1 record against a separately supplied SHA-256
+digest. The caller supplies the installation, project, binding, generation,
+customer origin, dashboard and shared origin independently. The loader
+recomputes the registration and requires the exact JSON encoding, including
+the receipt and assignment expiry. A fresh signed operator decision sits
+between two database reads. A restored database alone cannot reinstate
+a withdrawn generation. Later requests still require their own checks.
+
+Only the integration fixture supplies these inputs. The installed
 configuration still selects the shared path. An operator needs a live
 assignment source and independent approval service before enabling
 customer routing. Multiple customer sites also need coordinated TLS
@@ -771,3 +780,19 @@ checks that another project or binding cannot release the first or discard the s
 attachment. With approval lookup unavailable, the original binding can
 discard an unsent open and release the other attachment. The released
 row remains for accounting.
+
+## Private assignment reload on 17 December 2026
+
+The [Unix reader](../../internal/machines/preview_customer_file.go)
+requires an operator-selected absolute path and an independent digest.
+The immediate directory must be owned by the process user with mode
+0700. The assignment must be a regular file owned by the same user
+with mode 0600, one link and at most 16 KiB. The reader keeps both
+descriptors open across the database reads and fresh operator approval.
+Replacing either object during approval invalidates this load even if
+the assignment bytes are identical. A later load makes a new challenge.
+
+The operator still has to protect higher directories and supply the
+expected scope, policy, authority and withdrawal floor independently.
+The descriptors close on return. Later requests still require live
+checks. The installed gateway does not yet select this reader.

@@ -784,14 +784,11 @@ func jointComparator(t *testing.T, history jointHistory) {
 					client: *supplied.Qualified, acceptance: acceptance,
 					dir: dir, oldPin: recordPin, oldPlan: retained.binding,
 					locked: locked, send: send, receive: receive,
-					observe: func(p *planner, host Host) inventoryObservation {
-						observed := local
-						observed.Owners = jointPairedTerminals(t, p, host, root, q, graph, authority.Qualification, input.Receipt, capture)
-						return observed
-					},
 				}
 				next.compare(t, ctx)
-				if locks != 1 || builds != 8 || drains != 16 {
+				// The two retained journal mismatches each add one baseline
+				// build and drain under the same lock, without a history walk.
+				if locks != 1 || builds != 14 || drains != 22 {
 					t.Fatal("incomplete service identity review", locks, builds, drains)
 				}
 				must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))

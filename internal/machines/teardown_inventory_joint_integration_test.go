@@ -748,7 +748,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			stale.Sequence++
 			changed.Qualified = &stale
 			challengeResponder(t, changed, authority, refreshSigner, "changed client")
-			for _, scenario := range []string{"pre-sign reference", "pre-sign selector", "late selector", "late envelope", "late scope", "answer"} {
+			for _, scenario := range []string{"pre-sign reference", "pre-sign selector", "late selector", "late anchor", "late envelope", "late scope", "answer"} {
 				challengeResponder(t, qualifiedInput, authority, refreshSigner, scenario)
 			}
 		}
