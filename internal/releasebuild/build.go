@@ -59,7 +59,23 @@ const maxPackagedBytes = 64 << 10
 type Options struct {
 	Repository, OutputDir, Version, SigningKeyFile, GoBinary, Compat string
 	ManifestFormat                                                   int
+
+	// Supply all three independent review pins or leave all three empty.
+	ExpectedSourceCommit, ExpectedArchiveSHA256, ExpectedKeyID string
 }
+
+func validReviewPin(value string, length int) bool {
+	if len(value) != length || value == strings.Repeat("0", length) {
+		return false
+	}
+	for _, c := range value {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 type Result struct{ Archive, Manifest, Signature, Companion string }
 type runner func(context.Context, string, []string, []string, string) ([]byte, error)
 
@@ -153,6 +169,10 @@ func goEnvironment() []string {
 	return append(env, "GOENV=off", "GOWORK=off", "GOTOOLCHAIN=local", "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "SOURCE_DATE_EPOCH=0")
 }
 func build(ctx context.Context, o Options, run runner) (result Result, err error) {
+	reviewed := o.ExpectedSourceCommit != "" || o.ExpectedArchiveSHA256 != "" || o.ExpectedKeyID != ""
+	if reviewed && (!validReviewPin(o.ExpectedSourceCommit, 40) || !validReviewPin(o.ExpectedArchiveSHA256, 64) || !validReviewPin(o.ExpectedKeyID, 64)) {
+		return fail("invalid or incomplete release review pins")
+	}
 	if len(o.Version) > 128 || !regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`).MatchString(o.Version) {
 		return fail("invalid release version")
 	}
@@ -180,6 +200,9 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e != nil {
 		return Result{}, e
 	}
+	if reviewed && head != o.ExpectedSourceCommit {
+		return fail("release source differs from review")
+	}
 	output, e := filepath.Abs(o.OutputDir)
 	if e != nil || o.OutputDir == "" {
 		return fail("invalid output directory")
@@ -201,11 +224,17 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e != nil || inside(repo, resolved) || inside(output, resolved) {
 		return fail("signing key must be outside checkout and output")
 	}
-	key, keyID, e := loadKey(keyPath)
-	if e != nil {
-		return Result{}, e
+	// Without a reviewed publisher pin, keep the original signer fixed
+	// across the build. With one, wait for the candidate digest first.
+	var key ed25519.PrivateKey
+	var keyID string
+	if !reviewed {
+		key, keyID, e = loadKey(keyPath)
+		if e != nil {
+			return Result{}, e
+		}
+		defer clear(key)
 	}
-	defer clear(key)
 	goBinary := o.GoBinary
 	if goBinary == "" {
 		goBinary = "go"
@@ -316,7 +345,24 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e != nil {
 		return fail("release archive hash failed")
 	}
-	m := release.Manifest{Format: release.Format, Product: release.Product, Version: o.Version, SourceCommit: head, GoVersion: GoVersion, OS: "linux", Arch: "amd64", KeyID: keyID, Archive: release.Archive{Name: archiveName, Size: size, SHA256: hex.EncodeToString(h.Sum(nil))}, Files: entries}
+	archiveSHA256 := hex.EncodeToString(h.Sum(nil))
+	if reviewed {
+		if archiveSHA256 != o.ExpectedArchiveSHA256 {
+			return fail("release archive differs from review")
+		}
+		if ctx.Err() != nil {
+			return fail("release build canceled")
+		}
+		key, keyID, e = loadKey(keyPath)
+		if e != nil {
+			return Result{}, e
+		}
+		defer clear(key)
+		if keyID != o.ExpectedKeyID {
+			return fail("release publisher differs from review")
+		}
+	}
+	m := release.Manifest{Format: release.Format, Product: release.Product, Version: o.Version, SourceCommit: head, GoVersion: GoVersion, OS: "linux", Arch: "amd64", KeyID: keyID, Archive: release.Archive{Name: archiveName, Size: size, SHA256: archiveSHA256}, Files: entries}
 	if ctx.Err() != nil {
 		return fail("release build canceled")
 	}

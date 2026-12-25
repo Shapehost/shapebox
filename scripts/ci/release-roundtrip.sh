@@ -30,15 +30,24 @@ WRAPPER
 chmod 700 "$work/go-offline"
 openssl genpkey -algorithm ed25519 -out "$work/key"
 openssl pkey -in "$work/key" -pubout -out "$work/publisher.pem"
+review=()
 build_release() {
     go run ./cmd/release-build --go "$work/go-offline" --output "$work/$1" \
-        --compat scripts/ci/testdata/compat.json --signing-key-file "$work/key" --version "$version" > "$work/$1.result"
+        --compat scripts/ci/testdata/compat.json --signing-key-file "$work/key" --version "$version" "${review[@]}" > "$work/$1.result"
 }
 case ${SHAPEBOX_REPEAT_RELEASE:-false} in
     true)
         # The builder strips GO* variables. The wrapper must also select
         # the new cache for each nested go build and go list.
         for pass in out repeat; do
+            if [[ $pass == repeat ]]; then
+                # Exercise the reviewed signing path with the disposable
+                # publisher and first build. This is a same-job rehearsal.
+                archive=$(sha256sum "$base.tar.gz")
+                publisher=$(openssl pkey -pubin -in "$work/publisher.pem" -outform DER | sha256sum)
+                review=(--expected-source-commit "$commit" --expected-archive-sha256 "${archive%% *}"
+                        --expected-key-id "${publisher%% *}")
+            fi
             mkdir "$work/$pass.cache"
             GOCACHE="$work/$pass.cache" CI_BUILD_CACHE="$work/$pass.cache" build_release "$pass"
         done
