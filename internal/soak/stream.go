@@ -438,20 +438,71 @@ func streamStats(records []StreamRecord) []StreamStats {
 	return out
 }
 
-// Keep every attempt in streamStats and in the pooled action failure ratio.
-// Only a completed session with verified traffic proves the requested workload.
-func verifiedSessions(info RunInfo, records []StreamRecord) int {
-	n := 0
-	for _, s := range records {
-		// Browser streams use positive lifecycle workers. Negative worker
-		// numbers identify guest exec sessions. An omitted kinds list
-		// uses the runner default of all supported browser kinds.
-		if info.Stream != nil && len(info.Stream.Kinds) != 0 && !slices.Contains(info.Stream.Kinds, string(s.Kind)) {
+func (info RunInfo) streamAttempt(s *StreamRecord) bool {
+	return info.Mix.Stream > 0 && info.duringSteady(s.Phase, s.Time) && s.Worker > 0 && s.Worker <= info.Workers &&
+		validMachineLabel(s.Machine) && slices.Contains(streamdriver.Kinds, s.Kind) &&
+		(info.Stream == nil || len(info.Stream.Kinds) == 0 || slices.Contains(info.Stream.Kinds, string(s.Kind)))
+}
+
+// CheckStreamActions pairs every attempt with its workload event before
+// pooling tenants. Each worker records the stream first, then its action.
+// Other workers can finish in a different order between the two writes.
+func (info RunInfo) CheckStreamActions(events []Event, records []StreamRecord) Check {
+	c := Check{Name: "stream_actions", Target: info.RunID, Status: "fail", Limit: "one matching action per stream attempt"}
+	queues := make(map[int][]int)
+	for i := range records {
+		s := &records[i]
+		if !info.streamAttempt(s) {
+			c.Detail = "stream outside configured workload"
+			return c
+		}
+		queues[s.Worker] = append(queues[s.Worker], i)
+	}
+	last := make(map[int]time.Time)
+	for i := range events {
+		e := &events[i]
+		if !strings.HasPrefix(e.Action, "stream_") && e.Action != "stream" {
 			continue
 		}
-		if info.duringSteady(s.Phase, s.Time) && s.Worker > 0 && s.Worker <= info.Workers &&
-			validMachineLabel(s.Machine) && slices.Contains(streamdriver.Kinds, s.Kind) &&
-			s.Streams > 0 && s.Steps > 0 && s.Error == "" && s.IntegrityFailures == 0 {
+		q := queues[e.Worker]
+		if len(q) == 0 {
+			c.Detail = "stream action without an attempt"
+			return c
+		}
+		s := &records[q[0]]
+		queues[e.Worker] = q[1:]
+		outcome, category := "success", ""
+		if s.Error != "" {
+			outcome, category = "failure", errorCategory(streamFailure(s.Error))
+		}
+		if !info.duringSteady(e.Phase, e.Time) || e.Time.Before(s.Time) || s.Time.Before(last[e.Worker]) ||
+			e.Machine != s.Machine || e.Action != "stream_"+string(s.Kind) || e.Outcome != outcome || e.Error != category ||
+			e.Step != "" || e.Operation != "" || e.ClientWindow != nil {
+			c.Detail = "stream and action disagree"
+			return c
+		}
+		last[e.Worker] = e.Time
+		c.Final++
+	}
+	if int(c.Final) != len(records) {
+		c.Detail = "stream attempt without an action"
+		return c
+	}
+	c.Status = "pass"
+	return c
+}
+
+func (rep *Report) verifiedSessions(info RunInfo, events []Event, records []StreamRecord) int {
+	c := info.CheckStreamActions(events, records)
+	if c.Status == "fail" || len(records) > 0 || info.Mix.Stream > 0 {
+		rep.Checks = append(rep.Checks, c)
+	}
+	if c.Status == "fail" {
+		return 0
+	}
+	n := 0
+	for _, s := range records {
+		if s.Streams > 0 && s.Steps > 0 && s.Error == "" && s.IntegrityFailures == 0 {
 			n++
 		}
 	}
@@ -462,8 +513,8 @@ func verifiedSessions(info RunInfo, records []StreamRecord) int {
 // Stream failures already count in action_failure_ratio through their
 // events; stream_integrity fails on any verification failure, and
 // stream_sessions requires verified traffic when the mix asked for streams.
-func addStreams(rep *Report, info RunInfo, records []StreamRecord) {
-	addStreamChecks(rep, info, records, verifiedSessions(info, records))
+func addStreams(rep *Report, info RunInfo, events []Event, records []StreamRecord) {
+	addStreamChecks(rep, info, records, rep.verifiedSessions(info, events, records))
 }
 
 // In a combined report each run supplies its own steady interval.

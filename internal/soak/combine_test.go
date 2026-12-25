@@ -15,6 +15,7 @@ var t0 = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
 // fakeRun is a recorded run for Combine; minutes are offsets from t0.
 type fakeRun struct {
+	explicitStreamEvents    bool
 	sessions                int
 	id                      string
 	started, steady, drain  int
@@ -71,6 +72,15 @@ func writeRun(t *testing.T, r fakeRun) string {
 	ev := r.events
 	if ev == nil {
 		ev = []Event{{Time: at(r.steady), Phase: PhaseSteady, Action: "create", Outcome: "success", Seconds: 1}}
+	}
+	if !r.explicitStreamEvents {
+		for _, s := range r.streams {
+			e := Event{Time: s.Time, Phase: s.Phase, Worker: s.Worker, Machine: s.Machine, Action: "stream_" + string(s.Kind), Outcome: "success"}
+			if s.Error != "" {
+				e.Outcome, e.Error = "failure", "stream_"+s.Error
+			}
+			ev = append(ev, e)
+		}
 	}
 	for _, e := range ev {
 		rec.Event(e)
@@ -530,7 +540,7 @@ func TestStreamAttemptsCannotSupplyTenantEvidence(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, b := overlapping()
 			a.finalReserved = a.baselineReserved
-			a.events = []Event{{Time: at(6), Phase: PhaseSteady, Action: "create", Outcome: "success"}, {Time: at(6), Phase: PhaseSteady, Action: "stream_desktop", Outcome: "failure", Error: "stream_login_failed"}}
+			a.events = []Event{{Time: at(6), Phase: PhaseSteady, Action: "create", Outcome: "success"}}
 			a.streams = []StreamRecord{{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: trial}}
 			b.streams = []StreamRecord{{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: good}}
 			da, db := writeRun(t, a), writeRun(t, b)
@@ -564,9 +574,9 @@ func TestCombineCountsVerifiedSessionsInTheirOwnWindow(t *testing.T) {
 		t.Fatalf("outside A: %v %+v", err, rep.Checks)
 	}
 	session.Time = at(6)
-	a.streams = append(a.streams, session)
+	a.streams = []StreamRecord{session}
 	rep, err = Combine([]string{db, writeRun(t, a)})
-	if err != nil || !rep.Pass || check(rep, "stream_sessions").Final != 2 || rep.Streams[0].Sessions != 3 {
+	if err != nil || !rep.Pass || check(rep, "stream_sessions").Final != 2 || rep.Streams[0].Sessions != 2 {
 		t.Fatalf("both verified: %v %+v", err, rep.Checks)
 	}
 }

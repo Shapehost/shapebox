@@ -133,7 +133,7 @@ func BuildReport(dir string) (Report, error) {
 	rep.Observation = observationWindow([]recordedRun{{info: info, samples: samples, events: events}})
 	addKernel(&rep, inv)
 	addStorage(&rep, []recordedRun{{dir: dir, info: info}})
-	addStreams(&rep, info, streams)
+	addStreams(&rep, info, events, streams)
 	rep.Pass = passOf(rep.Checks)
 	return rep, nil
 }

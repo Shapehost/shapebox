@@ -228,8 +228,8 @@ func Combine(dirs []string) (Report, error) {
 		rep.Runs = append(rep.Runs, r.info.RunID)
 		rep.Checks = append(rep.Checks, rep.recordedRunCheck(r.info, r.samples, r.events))
 		rep.addWorkloadChecks(r.info, r.events)
+		n := rep.verifiedSessions(r.info, r.events, r.streams)
 		if r.info.Mix.Stream > 0 {
-			n := verifiedSessions(r.info, r.streams)
 			verified += n
 			rep.Checks = append(rep.Checks, Check{Name: "run_stream_sessions", Target: r.info.RunID, Status: statusOf(n > 0), Final: float64(n), Limit: "> 0 verified sessions when mix.stream > 0"})
 		}

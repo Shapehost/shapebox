@@ -459,3 +459,13 @@ Race tests passed locally for the soak package and CLI on macOS ARM64.
 Vet passed for macOS ARM64 and Linux AMD64. These synthetic replays
 establish [report behaviour](../runbooks/soak.md#session-evidence-and-simultaneous-leak-readings).
 They provide no installed guest, sustained load or elapsed soak evidence.
+
+### Browser action correspondence on 25 December
+
+[Replay tests](../../internal/soak/stream_actions_test.go) cover missing
+and surplus records, failure attribution and independent worker ordering.
+The latency reader applies the same check. Capacity proposal tests also
+reject inflated session counts when a kind lacks traffic, and inconsistent
+integrity verdicts. A matching summary alone cannot establish that the same
+worker performed both actions. This fixture evidence leaves the installed
+72-hour run and independent host observations open.

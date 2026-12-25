@@ -1245,3 +1245,19 @@ sessions, open HTTP streams and helper process counts. These counts
 must be nonnegative integers. An absent sparse series equals zero.
 A conflict fails `leak_checks` in either directory order. Inspect the
 original measurements before interpreting growth.
+
+### Reconciling browser attempts during replay
+
+Keep the original order of both JSONL files. Within each worker, a stream
+result precedes its workload event, including on failure. Different workers
+can finish in either order. The per-run `stream_actions` check compares
+machine, kind, outcome, error category and timestamps before pooling tenants.
+Its final count includes matched failures. A failed check withholds all
+verified sessions for that run. Preserve both files and investigate the
+first mismatch before using a latency result. Sorting or dropping rows
+would invalidate the recorded manifest.
+
+For capacity review, compare `stream_sessions` with successful attempts,
+opened streams and verified steps for each kind. An older summary without
+`stream_actions` can establish only aggregate consistency. Replay its
+original records to verify worker identity and order.

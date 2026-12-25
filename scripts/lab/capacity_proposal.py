@@ -261,6 +261,92 @@ def _check_totals(rel, records, report):
             raise ReceiptError(f"{rel}: no workload actions")
 
 
+def _check_stream_integrity(rel, sessions, checks):
+    if len(checks) != 1 or checks[0].get("target"):
+        raise ReceiptError(f"{rel}: missing or inconsistent stream_integrity check")
+    failures = 0
+    intact = True
+    for row in sessions:
+        count = row.get("integrity_failures")
+        overflow = row.get("integrity_overflow", False)
+        if (type(count) is not int or not 0 <= count < 2**63 or type(overflow) is not bool
+                or (overflow and count != 2**63 - 1)):
+            raise ReceiptError(f"{rel}: invalid stream_integrity counts")
+        failures += count
+        if count or "integrity" in row.get("errors", {}):
+            intact = False
+
+    # Go sums individual counts into float64, while per-kind integer sums
+    # saturate on overflow. Beyond exact integer precision require the
+    # failure verdict and a total at least as large as the precision limit.
+    final = checks[0].get("final", 0)
+    if (checks[0]["status"] != ("pass" if intact else "fail")
+            or type(final) not in (int, float) or not 0 <= final <= sys.float_info.max
+            or (failures <= 2**53 and (type(final) is not int or final != failures))
+            or (failures > 2**53 and final < 2**53)):
+        raise ReceiptError(f"{rel}: inconsistent stream_integrity verdict")
+
+
+def _check_stream_actions(rel, run, report, enabled):
+    # Runner.stream records a session and one action, even on failure.
+    # A session can open multiple streams. Only the harness sees the
+    # individual worker, machine and timestamp pairs.
+    actions = {a["action"]: a for a in report["actions"]
+               if a["action"] == "stream" or a["action"].startswith("stream_")}
+    sessions = report.get("streams", [])
+    checks = [c for c in report["checks"] if c["name"] == "stream_sessions"]
+    pairs = [c for c in report["checks"] if c["name"] == "stream_actions"]
+    integrity = [c for c in report["checks"] if c["name"] == "stream_integrity"]
+    if not enabled:
+        if actions or sessions or checks or pairs or integrity:
+            raise ReceiptError(f"{rel}: stream evidence without mix.stream")
+        return
+
+    supported = ("desktop", "terminal", "file")
+    config = run.get("stream", {})
+    kinds = config.get("kinds", []) if isinstance(config, dict) else None
+    if (not isinstance(kinds, list) or not all(k in supported for k in kinds)
+            or len(set(kinds)) != len(kinds)):
+        raise ReceiptError(f"{rel}: invalid stream.kinds")
+    successful = 0
+    for row in sessions:
+        kind = row["kind"]
+        action = actions.pop("stream_" + kind, None)
+        errors = {"stream_" + key: n for key, n in row.get("errors", {}).items()}
+        if (kind not in (kinds or supported) or action is None
+                or action["count"] != row["sessions"] or action["failures"] != row["failures"]
+                or action.get("errors", {}) != errors):
+            raise ReceiptError(f"{rel}: inconsistent stream actions and sessions")
+        # A session requires at least one stream and one verified step.
+        # Extra transfers of one kind cannot supply another kind's traffic.
+        if any(type(row.get(k)) is not int or not 0 <= row[k] < 2**63 for k in ("streams", "steps")):
+            raise ReceiptError(f"{rel}: invalid stream traffic counts")
+        successful += min(row["sessions"] - row["failures"], row["streams"], row["steps"])
+    if actions:
+        raise ReceiptError(f"{rel}: stream actions without sessions")
+
+    _check_stream_integrity(rel, sessions, integrity)
+
+    # Earlier manifests predate worker-by-worker reconciliation.
+    if pairs:
+        total = sum(row["sessions"] for row in sessions)
+        matched = pairs[0].get("final", 0)
+        if (len(pairs) != 1 or pairs[0].get("target") != run["run_id"]
+                or type(matched) is not int or not 0 <= matched <= total
+                or pairs[0]["status"] not in ("pass", "fail")
+                or (pairs[0]["status"] == "pass" and matched != total)):
+            raise ReceiptError(f"{rel}: inconsistent stream_actions verdict")
+        if pairs[0]["status"] == "fail":
+            successful = 0
+
+    if len(checks) != 1 or checks[0].get("target"):
+        raise ReceiptError(f"{rel}: missing or inconsistent stream_sessions check")
+    count = checks[0].get("final", 0)
+    if (type(count) is not int or not 0 <= count <= successful
+            or checks[0]["status"] != ("pass" if count else "fail")):
+        raise ReceiptError(f"{rel}: inconsistent stream_sessions verdict")
+
+
 def _check_workloads(rel, run, report):
     # soak.Mix always writes checkpoint and pressure weights, even at zero.
     # Only the harness sees event timing, worker identity and operation IDs.
@@ -292,6 +378,7 @@ def _check_workloads(rel, run, report):
             raise ReceiptError(f"{rel}: inconsistent {name} verdict")
         return count
 
+    _check_stream_actions(rel, run, report, enabled("stream", 0))
     cycle = ("suspend", "resume", "canary_verify") if canary else ("suspend", "resume")
     cycles = verdict("run_checkpoint_cycles", enabled("checkpoint_cycle"), cycle)
     verdict("run_storage_pressure", enabled("storage_pressure"), ("storage_pressure",))

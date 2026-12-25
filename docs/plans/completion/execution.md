@@ -10612,3 +10612,31 @@ checks guest sessions and browser streams per tenant, preserves integrity
 failures and rejects conflicting active counts at simultaneous leak
 endpoints. Local race tests and both vet targets passed. The installed
 72-hour run and independent host observations remain open.
+
+### Hosted witness and packaging results on 25 December
+
+S04 [restart and joint handoff tests](https://github.com/Shapehost/shapebox/actions/runs/51849334626/job/160298223731)
+at `762a70892` passed ordinary review and pre-apply, paired custody
+with 127 witness processes, signing with 161 and joint cold handoff.
+The supervisor still selected SQL snapshots and the tests used fixture
+approval keys. Installed custody remains open.
+
+S09 [first](https://github.com/Shapehost/shapebox/actions/runs/51850293939/job/160301264222)
+and [second](https://github.com/Shapehost/shapebox/actions/runs/51850293939/job/160301264391)
+Linux AMD64 builders for `d7c49cfec` used the synthetic merge
+`aaf099378257f2f9b78dc5fe11217e0e7d36b634`. Each verified 18 files and
+three receipts. All four packaging hashes matched. The
+[comparison](https://github.com/Shapehost/shapebox/actions/runs/51850293939/job/160301892106)
+reported archive SHA-256
+`8e19dc3bbc5683f77c57d622db21c6790e8b638285bb8ebfc123719e986919fe`
+and companion SHA-256
+`c0d14e99bac834882aebd232a00cbb006971350574774eb5907eaa3bd7dced3f`.
+Anonymous publication and production key custody remain open.
+
+### Browser workload evidence on 25 December
+
+S34 and S35 [browser reconciliation](../../reports/s35-soak-evidence-2026-12-14.md#browser-action-correspondence-on-25-december)
+passed local race tests for the harness, soak library and latency reader,
+native and Linux AMD64 vet, and 104 capacity proposal tests. The
+[runbook](../../runbooks/soak.md#reconciling-browser-attempts-during-replay)
+distinguishes per-worker verification from summary checks.

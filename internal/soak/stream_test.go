@@ -191,18 +191,18 @@ func TestStreamActionWithoutStreamAPI(t *testing.T) {
 func TestStreamSessionsCheckWhenNoneRan(t *testing.T) {
 	info := RunInfo{Mix: Mix{Create: 1, Stream: 1}}
 	rep := Report{Pass: true}
-	addStreams(&rep, info, nil)
+	addStreams(&rep, info, nil, nil)
 	if rep.Pass || check(rep, "stream_sessions").Status != "fail" {
 		t.Fatalf("%+v", rep)
 	}
 	rep = Report{Pass: true}
-	addStreams(&rep, RunInfo{Mix: Mix{Create: 1}}, nil)
+	addStreams(&rep, RunInfo{Mix: Mix{Create: 1}}, nil, nil)
 	if !rep.Pass || len(rep.Checks) != 0 || rep.Streams != nil {
 		t.Fatalf("%+v", rep)
 	}
 	// An earlier failed check keeps the report failed.
 	rep = Report{Pass: false, Checks: []Check{{Name: "x", Status: "fail"}}}
-	addStreams(&rep, info, []StreamRecord{{Result: streamdriver.Result{Kind: "terminal"}}})
+	addStreams(&rep, info, nil, []StreamRecord{{Result: streamdriver.Result{Kind: "terminal"}}})
 	if rep.Pass {
 		t.Fatal("failed check ignored")
 	}
@@ -731,7 +731,7 @@ func TestStreamIntegrityEvidence(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rep := Report{Pass: true}
-			addStreams(&rep, RunInfo{}, records)
+			addStreams(&rep, RunInfo{}, nil, records)
 			if name == "overflow" && (!rep.Streams[0].IntegrityOverflow || rep.Streams[0].IntegrityFailures != maxInt) {
 				t.Fatal("wrapped stream mismatch total")
 			}

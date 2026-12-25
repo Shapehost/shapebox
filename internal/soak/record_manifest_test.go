@@ -32,7 +32,7 @@ func TestReplayChecksEveryRecordedFile(t *testing.T) {
 		must(rec.Sample(Sample{Time: at(i), Phase: phase, Target: "cp", OK: true, Values: withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": reserved})}))
 	}
 	for i := 1; i <= 2; i++ {
-		must(rec.Event(Event{Time: at(1), Phase: PhaseSteady, Worker: i, Action: "stream", Outcome: "success"}))
+		must(rec.Event(Event{Time: at(1), Phase: PhaseSteady, Worker: i, Action: "stream_terminal", Machine: "m00001", Outcome: "success"}))
 		must(rec.Stream(StreamRecord{Time: at(1), Phase: PhaseSteady, Worker: i, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1}}))
 	}
 	records, err := rec.closeWithManifest()
