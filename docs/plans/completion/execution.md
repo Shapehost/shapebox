@@ -8390,3 +8390,22 @@ all substitutions before issuing a verifier command.
 The build suite passed 24 tests and skipped the opt-in two-build run.
 All 20 migration tests passed. These results cover simulated outputs.
 Actual build reproducibility and independent signing custody remain open.
+
+## Service locks and retained review contention on 25 December
+
+The [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51704192421/job/159832554911)
+at `477f57e16` verified 186 distinct required passes including 174
+subtests. The final rollback checks covered replacement and rewrite
+after file confirmation, service drift, read failures, loss of the lock
+and cancellation. These results predate the following contention case.
+
+The [joint fixture](../../../internal/nodeteardown/joint_fresh_linux_test.go)
+now holds DATA on a separate descriptor after publishing the record.
+A review of the valid record must attempt the lock once, leave it held
+by the competing descriptor and refuse before authority contact. The
+subsequent successful comparison requires its own lock. The fixture
+expects eleven lock attempts, fourteen builds and 22 drains.
+
+Linux AMD64 integration compilation and vet passed. The runner accepted
+a simulated contention marker and rejected its omission. Hosted execution
+of this case and installed review remain open. No teardown is authorized.

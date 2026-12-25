@@ -15,6 +15,7 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
+	"golang.org/x/sys/unix"
 )
 
 type jointFreshReview struct {
@@ -226,6 +227,24 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	r.locked()
 	release()
 	r.unlocked()
+
+	// A competing installer acquired DATA after publication. Use a
+	// separate open file description so the planner cannot share its lock.
+	func() {
+		competitor, err := os.Open(r.request.Root.AllowedParent.Path)
+		must(err)
+		defer func() { must(competitor.Close()) }()
+		must(unix.Flock(int(competitor.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+		r.locked()
+		before := r.lockCount()
+		err = reviewRetainedPairedRecord(ctx, r.env, r.in, record, r.signed, review, fetch)
+		r.locked()
+		if err != errInventoryPreview || r.lockCount() != before+1 || reads != 3 || walks != 3 || answers != 0 || ctx.Err() != nil {
+			t.Fatal("busy DATA reached authority or bypassed lock", err, reads, walks, answers)
+		}
+	}()
+	r.unlocked()
+	t.Log("retained review refused busy DATA before authority and preserved the competing lock")
 
 	// Each attempt must acquire DATA through the ordinary planner and
 	// discard the lock on both successful comparison and refusal.

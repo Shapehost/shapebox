@@ -804,9 +804,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 					send: send, receive: receive,
 				}
 				next.compare(t, ctx)
-				// Creation, six locked substitutions, success, authority outage
+				// Creation, contention, six locked substitutions, success, authority outage
 				// and fixture restoration. Changed decision bytes fail before locking.
-				if locks != 10 || builds != 14 || drains != 22 {
+				if locks != 11 || builds != 14 || drains != 22 {
 					t.Fatal("incomplete service identity review", locks, builds, drains)
 				}
 				unlocked()

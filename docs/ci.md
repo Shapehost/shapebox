@@ -602,8 +602,10 @@ restores the administrator role. The original planner must refuse a
 different DATA identity before the plan challenge. The reopened reviewer
 must repeat three history checks and refuse an authority outage.
 The fixture releases DATA after publishing the record. A separate
-descriptor must be able to lock DATA between attempts. Every review
-that reaches the planner must acquire its own lock and hold it through
+descriptor must be able to lock DATA between attempts. While that
+descriptor holds DATA, the reviewer must refuse before contacting the
+authority and leave the competing lock intact. After release the
+reviewer must acquire its own lock and hold it through
 the authority callbacks. Changed decision bytes must fail before locking.
 Reusing DATA must still fail before authority lookup when either the
 installation intent or completion digest changes. The runner requires
