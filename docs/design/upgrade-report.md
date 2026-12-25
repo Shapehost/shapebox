@@ -849,6 +849,15 @@ it checks both original installation records and replays every settled
 attempt to the expected receipt. The final attempt must include the
 extended completion evidence.
 
+After a full rollback, the caller must supply the signed inventory entry
+and its independently retained current digest. The installer binds the
+original plan to the locked DATA path, device and inode. It checks every
+ordered proof and publisher archive, including the approved legacy
+source, the retained failed candidate and the restored generation.
+A later completion must use a distinct target. The installer repeats
+the signed replay after confirmation and before moving the marker.
+The compact reader continues to refuse full rollback receipts.
+
 Only an authenticated [settlement acknowledgement](../../internal/upgradegrant/settlement.go)
 for the enrolled node and all four terminal fields permits cleanup. The
 shared type compares fields. It cannot authenticate the sender. The
@@ -1112,8 +1121,9 @@ after health verification. The original plan remains installed. The staged
 agent remains reserved and cannot serve as the live helper. Installed
 preflight checks the restored file identities and uses the prior executable
 identity when available. A compact rollback after a full one cannot prove
-continuity. Independent snapshot issuance and retirement after a rollback
-still require separate work.
+continuity. [Terminal retirement](#retiring-an-acknowledged-terminal-marker)
+requires a subsequent full completion. Installed issuance and settlement
+still require independent custody and authenticated delivery.
 
 ## Rollback inventory proposal
 

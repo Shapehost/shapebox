@@ -13,6 +13,50 @@ import (
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
+func fullRollbackRecords(t *testing.T, f *upgradeFixture, n int, target Plan, from []byte) (map[string]string, upgradegrant.RollbackReceipt) {
+	t.Helper()
+	p := f.e.Installed
+	restored := f.e.Generation
+	restored.CgroupInode++
+	stages := append(upgradegrant.CompletedStages()[:n], "rollback_intent")
+	records := upgradeRecords(t, f, upgradeReplayAttempt{Stages: stages, Outcome: "rolled_back"})
+	var compact upgradeJournalReceipt
+	if !canonicalUpgradeRecord(records["receipt.json"], &compact) {
+		t.Fatal("missing rollback chain")
+	}
+	e := upgradegrant.Completion{
+		Version: 1, Class: "ii", Ready: "not_claimed",
+		FromManifestSHA256: f.initial.ManifestSHA256, ToManifestSHA256: f.b.ManifestSHA256,
+		FromGenerationSHA256: f.b.GenerationSHA256, ToGenerationSHA256: restored.SHA256(),
+	}
+	for i := range stages {
+		e.StageTimes = append(e.StageTimes, f.now.Add(time.Duration(i)*time.Second))
+	}
+	add := func(path, digest string, mode uint32) {
+		e.Files = append(e.Files, upgradegrant.ReceiptFile{Path: path, SHA256: digest, Mode: mode, Device: 1, Inode: uint64(200 + len(e.Files))})
+	}
+	add(configRoot+"/preflight.json", hash(from), 0600)
+	units := installationUnits(p)
+	slices.Sort(units)
+	for _, unit := range units {
+		path := unitPath(unit)
+		raw, ok := InstalledFileBytes(p, path)
+		if !ok {
+			t.Fatal("missing original unit", path)
+		}
+		add(path, hash(raw), 0644)
+	}
+	add(installedAgentPath(target), target.Agent.SHA256, 0555)
+	r := upgradegrant.RollbackReceipt{
+		UnverifiedReceipt: upgradegrant.UnverifiedReceipt{
+			Binding: compact.Binding, Stages: stages, LastStageSHA256: compact.LastStageSHA256,
+			Outcome: "rolled_back", Evidence: e,
+		},
+		RestoredCgroupInode: restored.CgroupInode, VerifiedAt: f.now.Add(time.Minute),
+	}
+	return records, r
+}
+
 // Sign each mutated history independently so the snapshot signature cannot
 // mask a missing receipt, file, generation or predecessor check.
 func TestRollbackSnapshotHistory(t *testing.T) {
@@ -53,42 +97,8 @@ func TestRollbackSnapshotHistory(t *testing.T) {
 			if fault == "swap" {
 				n = 6
 			}
-			stages := append(upgradegrant.CompletedStages()[:n], "rollback_intent")
-			records := upgradeRecords(t, f, upgradeReplayAttempt{Stages: stages, Outcome: "rolled_back"})
-			var compact upgradeJournalReceipt
-			if !canonicalUpgradeRecord(records["receipt.json"], &compact) {
-				t.Fatal("missing rollback chain")
-			}
-			e := upgradegrant.Completion{
-				Version: 1, Class: "ii", Ready: "not_claimed",
-				FromManifestSHA256: f.initial.ManifestSHA256, ToManifestSHA256: f.b.ManifestSHA256,
-				FromGenerationSHA256: f.b.GenerationSHA256, ToGenerationSHA256: restored.SHA256(),
-			}
-			for i := range stages {
-				e.StageTimes = append(e.StageTimes, f.now.Add(time.Duration(i)*time.Second))
-			}
-			add := func(path, digest string, mode uint32) {
-				e.Files = append(e.Files, upgradegrant.ReceiptFile{Path: path, SHA256: digest, Mode: mode, Device: 1, Inode: uint64(100 + len(e.Files))})
-			}
-			add(configRoot+"/preflight.json", hash(from), 0600)
-			units := installationUnits(p)
-			slices.Sort(units)
-			for _, unit := range units {
-				path := unitPath(unit)
-				raw, ok := InstalledFileBytes(p, path)
-				if !ok {
-					t.Fatal("missing original unit", path)
-				}
-				add(path, hash(raw), 0644)
-			}
-			add(installedAgentPath(target), target.Agent.SHA256, 0555)
-			r := upgradegrant.RollbackReceipt{
-				UnverifiedReceipt: upgradegrant.UnverifiedReceipt{
-					Binding: compact.Binding, Stages: stages, LastStageSHA256: compact.LastStageSHA256,
-					Outcome: "rolled_back", Evidence: e,
-				},
-				RestoredCgroupInode: restored.CgroupInode, VerifiedAt: f.now.Add(time.Minute),
-			}
+			records, r := fullRollbackRecords(t, f, n, target, from)
+			stages := r.Stages
 			s := upgradeCurrentSource{Initial: f.initial, NodeID: f.e.NodeID, Releases: maps.Clone(catalog), Witness: witness}
 			s.rollbackSource = legacyNodeSource{f.initial.ManifestSHA256, p.Agent.SHA256}
 			other := hash([]byte("different"))
@@ -112,7 +122,7 @@ func TestRollbackSnapshotHistory(t *testing.T) {
 			case "unit":
 				r.Evidence.Files[1].SHA256 = other
 			case "staged_agent":
-				agent := &r.Evidence.Files[len(e.Files)-1]
+				agent := &r.Evidence.Files[len(r.Evidence.Files)-1]
 				agent.Path, agent.SHA256 = installedAgentPath(p), p.Agent.SHA256
 			case "from_generation":
 				r.Evidence.FromGenerationSHA256 = other
@@ -161,7 +171,7 @@ func TestRollbackSnapshotHistory(t *testing.T) {
 				t.Fatal("missing witnessed consumption", err)
 			}
 			if fault == "candidate" {
-				testRollbackSnapshotSigner(t, s, key, snapshot, reply, scan, f.sign(t), records["receipt.json"], compact.Binding.PlanSHA256, restored.BootID, restored.SHA256())
+				testRollbackSnapshotSigner(t, s, key, snapshot, reply, scan, f.sign(t), records["receipt.json"], r.Binding.PlanSHA256, restored.BootID, restored.SHA256())
 			}
 			responder := fixtureCurrentResponder(s, key, &reply, scan)
 			s.Fetch = responder.reply

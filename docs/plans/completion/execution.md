@@ -10312,3 +10312,19 @@ Local checks passed 52 top-level race tests, owner lock and host path
 guards, shell syntax and Linux integration vet. Both foreign-owner cases
 skipped locally. Independent custody, installed recovery and retirement
 after a prior full rollback remain open.
+
+### Terminal retirement after rollback on 25 December
+
+S08 verified both signed rollback paths in the [Linux job at 4af730ff3](https://github.com/Shapehost/shapebox/actions/runs/51837207588/job/160259428744).
+A new two-attempt fixture replays a full rollback followed by a full
+completion with a different agent. It checks consumption of both grants,
+retention of all three agents and transition from the restored generation
+to the new release.
+
+[Marker retirement](../../design/upgrade-report.md#retiring-an-acknowledged-terminal-marker)
+checks the signed history before and after confirmation. Hosted CI must
+pass 17 Linux cases covering exact settlement, refusal and changes during
+confirmation. These cases await execution. The portable run passed 53
+top-level race tests. Owner lock and host path guards, shell syntax and
+Linux integration vet passed. Two foreign-owner cases skipped locally.
+Installed delivery, independent custody and recovery remain open.
