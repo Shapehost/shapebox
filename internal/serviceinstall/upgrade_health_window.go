@@ -85,7 +85,10 @@ func (b nodeHealthBaseline) remaining(now uint64) time.Duration {
 }
 
 func (r nodeHealthReader) check(ctx context.Context, b nodeHealthBaseline, w nodeJournalWindow) (uint64, error) {
-	if upgradeReviewExpired(ctx) || r.read == nil || r.clock == nil || w.bootID != b.bootID || w.cursor != b.cursor || w.from != b.from || !w.valid() {
+	return r.checkWindow(ctx, b, w, nodeJournalWindow.verify)
+}
+func (r nodeHealthReader) checkWindow(ctx context.Context, b nodeHealthBaseline, w nodeJournalWindow, verify func(nodeJournalWindow, []byte) error) (uint64, error) {
+	if verify == nil || upgradeReviewExpired(ctx) || r.read == nil || r.clock == nil || w.bootID != b.bootID || w.cursor != b.cursor || w.from != b.from || !w.valid() {
 		return 0, ErrRecoveryRequired
 	}
 	raw, err := r.read(ctx, b.cursor)
@@ -97,7 +100,7 @@ func (r nodeHealthReader) check(ctx context.Context, b nodeHealthBaseline, w nod
 		return 0, ErrRecoveryRequired
 	}
 	w.until = end
-	if w.verify(raw) != nil || anchorDigest(raw) != b.digest || upgradeReviewExpired(ctx) {
+	if verify(w, raw) != nil || anchorDigest(raw) != b.digest || upgradeReviewExpired(ctx) {
 		return 0, ErrRecoveryRequired
 	}
 	return end, nil

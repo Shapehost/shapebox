@@ -96,7 +96,11 @@ func observeStoppedUpgrade(ctx context.Context, digest string, installed Plan) (
 	if err != nil {
 		return stoppedUpgradeUnits{}, ErrRecoveryRequired
 	}
-	return confirmForwardUnits(ctx, installed, o, showUpgradeUnit)
+	confirmed, err := confirmForwardUnits(ctx, installed, o, showUpgradeUnit)
+	if err != nil || pinActiveHelper(ctx, &confirmed.helper) != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	return confirmed, nil
 }
 
 // Hashing the helper can take long enough for a new job or a service

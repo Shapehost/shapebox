@@ -112,8 +112,14 @@ func (a nodeHealthAttempt) reviewAcknowledged(ctx context.Context, data *os.File
 }
 
 func (b nodeHealthBaseline) review(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, reader nodeHealthReader, live runningReportReview) (string, error) {
+	return b.reviewWindow(ctx, proof, plan, reader, reader.check, func(step context.Context, inspect func(runningUpgradeUnits) error) (string, error) {
+		return live.compareDuring(step, proof, plan, target, inspect)
+	})
+}
+
+func (b nodeHealthBaseline) reviewWindow(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, reader nodeHealthReader, check func(context.Context, nodeHealthBaseline, nodeJournalWindow) (uint64, error), compare func(context.Context, func(runningUpgradeUnits) error) (string, error)) (string, error) {
 	raw, err := json.Marshal(plan)
-	if err != nil || upgradeReviewExpired(ctx) || reader.clock == nil || reader.read == nil || hash(raw) != b.plan || proof.Generation.BootID != b.bootID || !validHash(b.digest) || !validNodeJournalCursor(b.cursor) {
+	if err != nil || check == nil || compare == nil || upgradeReviewExpired(ctx) || reader.clock == nil || reader.read == nil || hash(raw) != b.plan || proof.Generation.BootID != b.bootID || !validHash(b.digest) || !validNodeJournalCursor(b.cursor) {
 		return "", ErrRecoveryRequired
 	}
 	start, err := reader.clock()
@@ -124,13 +130,13 @@ func (b nodeHealthBaseline) review(ctx context.Context, proof upgradeHistoricalP
 	ctx, cancel := context.WithTimeout(ctx, remaining)
 	defer cancel()
 	var checked uint64
-	generation, err := live.compareDuring(ctx, proof, plan, target, func(o runningUpgradeUnits) error {
+	generation, err := compare(ctx, func(o runningUpgradeUnits) error {
 		now, err := reader.clock()
 		if err != nil || now < start || o.node.changed > start {
 			return ErrRecoveryRequired
 		}
 		window := nodeJournalWindow{bootID: o.bootID, invocation: o.node.invocation, cursor: b.cursor, pid: o.node.MainPID, from: b.from, started: o.node.started, until: now}
-		checked, err = reader.check(ctx, b, window)
+		checked, err = check(ctx, b, window)
 		return err
 	})
 	if err != nil || checked == 0 {

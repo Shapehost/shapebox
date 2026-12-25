@@ -10012,3 +10012,21 @@ terminal receipts and installed recovery drills.
 Local Linux integration vet, host path inventory, shell syntax and nine
 portable race tests passed. Hosted Linux execution is pending for 33
 restored health cases and 12 start sequences. No installed service ran.
+
+### Source node health on 25 December
+
+The private [legacy comparison](../../design/upgrade-report.md#legacy-source-node-health)
+checks the source processes and generation around the journal heartbeat
+gate. Local Linux integration vet, host path guard, shell syntax and ten
+portable race tests passed, including 13 legacy journal cases. Hosted
+execution is pending for 18 source review cases, six helper checks
+and two service result refusals. S08 remains open for authenticated
+legacy selection, modern rollback heartbeat proof, startup, terminal
+receipts and installed drills. No installed action ran.
+
+[Rollback intent](https://github.com/Shapehost/shapebox/actions/runs/51822360688/job/160212029444)
+passed both Linux suites on `1945fe1`. The [restoration job](https://github.com/Shapehost/shapebox/actions/runs/51822924034/job/160213819366)
+on `98c4de1` failed all nine sequences at service lock acquisition.
+The fixture used a writable ancestor. Revision `e0be42a` moved the
+fixture under the protected test root and `bc08e8b` carries the fix
+into helper recovery. The production lock checks remain unchanged.

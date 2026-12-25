@@ -135,6 +135,17 @@ func (r nodeJournalRow) failed() bool {
 // continuity. Seeing node output is necessary but cannot establish full
 // journal delivery or acceptance of a heartbeat by the control plane.
 func (w nodeJournalWindow) verify(raw []byte) error {
+	return w.verifyWindow(raw, false)
+}
+
+// Only for a verified legacy source without startup acknowledgements.
+// Route 2 requires deferred heartbeats from this invocation at least
+// twenty seconds apart. Keep scanning after the pair for later failures.
+func (w nodeJournalWindow) verifyLegacy(raw []byte) error {
+	return w.verifyWindow(raw, true)
+}
+
+func (w nodeJournalWindow) verifyWindow(raw []byte, legacy bool) error {
 	if !w.valid() || len(raw) == 0 || len(raw) > nodeJournalMaxBytes || raw[len(raw)-1] != '\n' ||
 		bytes.Count(raw, []byte{'\n'}) > nodeJournalMaxRows {
 		return ErrRecoveryRequired
@@ -148,6 +159,7 @@ func (w nodeJournalWindow) verify(raw []byte) error {
 	boot := strings.ReplaceAll(w.bootID, "-", "")
 	last := w.from
 	observed, started := false, false
+	var firstDeferred, lastDeferred uint64
 	for line := range bytes.SplitSeq(rest[:len(rest)-1], []byte{'\n'}) {
 		row, ok := parseNodeJournalRow(line, boot)
 		if !ok || seen[row.cursor] || row.usec < last || row.usec > w.until || row.failed() {
@@ -173,8 +185,14 @@ func (w nodeJournalWindow) verify(raw []byte) error {
 			return ErrRecoveryRequired
 		}
 		observed = true
+		if legacy && row.message == "Heartbeat accepted; qualification unavailable or awaiting recovery; continuing lifecycle reconciliation" {
+			if firstDeferred == 0 {
+				firstDeferred = row.usec
+			}
+			lastDeferred = row.usec
+		}
 	}
-	if !observed {
+	if !observed || legacy && lastDeferred-firstDeferred < 20_000_000 {
 		return ErrRecoveryRequired
 	}
 	return nil

@@ -302,7 +302,10 @@ start time in the same systemd query as the PID and unit state. It requires
 zero automatic restarts, a nonzero invocation ID and a positive start time
 no later than the state transition. The invocation and start time must
 stay unchanged across local health checks and the generation probe.
-The helper, forwarding and stopped unit queries keep their existing fields.
+Both running services require a successful systemd result. A separate
+helper sample binds its invocation and start time to the same PID, unit
+state and cgroup while the node is stopped and again while it runs.
+Forwarding and inactive unit queries keep their existing fields.
 
 Manual starts can reset the restart count. Matching samples cover the
 review interval only. They cannot establish uninterrupted service since
@@ -907,3 +910,22 @@ memory total and cgroup around the probe. It appends no forward record.
 A missing reply permits no retry. Even success leaves the node drained.
 Later failure paths, node restart, source heartbeat verification and a
 terminal rollback outcome remain outstanding.
+
+## Legacy source node health
+
+The [legacy comparison](../../internal/serviceinstall/upgrade_restore_node_linux.go)
+checks the source executable for both processes, the verified helper
+invocation and forwarding state, and the same generation observed during
+helper recovery. It uses the original journal cursor and the 180-second
+monotonic startup window. The [route 2 gate](../../scripts/lab/m5_lab02/node-unit-restart.sh)
+requires two deferred heartbeats at least 20 seconds apart from one PID.
+The comparison requires the complete deferred message emitted by the
+source, validates the node invocation and scans through the end for
+failures. A generic heartbeat line cannot substitute for either message.
+
+This review cannot select a source or authorize a start. The catalog
+and original installation reader currently require compatibility metadata.
+Supporting an older source requires authenticating its archive and binding
+the target-supplied compatibility facts and floors. Missing startup
+acknowledgement never selects the legacy comparison. A modern rollback
+also needs heartbeat evidence without a pending upgrade marker.
