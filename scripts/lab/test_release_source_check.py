@@ -1,5 +1,6 @@
 """Offline checks for the public release comparison. No network or live release."""
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -11,6 +12,7 @@ from unittest.mock import patch, call
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_source_check as source
+from release_source_packaging import PACKAGING
 import test_release_source_go as fixture
 
 
@@ -22,6 +24,9 @@ class SourceTest(unittest.TestCase):
         self.entries, self.files = fixture.program_documents()
         self.files.update({name: name.encode() for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES')})
         self.public = {path: path.encode() for path in source.PUBLIC_PATHS}
+        self.units = {'packaging/' + suffix: suffix.encode() for suffix in PACKAGING}
+        self.packaging = self.mock('check_packaging', return_value={
+            k: hashlib.sha256(v).hexdigest() for k, v in self.units.items()})
         self.manifest = self.mock('check_manifest', return_value=(self.rev, self.files))
         self.go_check = self.mock('check_go_notices', return_value={'binaries': 5})
         self.notices = self.mock('check_notices', return_value={'checked': True})
@@ -41,7 +46,7 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(host, 'raw.githubusercontent.com')
         prefix = '/Shapehost/shapebox/' + self.rev + '/'
         self.assertTrue(path.startswith(prefix))
-        return self.public[path[len(prefix):]]
+        return (self.units | self.public)[path[len(prefix):]]
 
     def blob(self, *args):
         if args[0] == 'merge-base':
@@ -59,14 +64,24 @@ class SourceTest(unittest.TestCase):
         result = self.compare()
         self.assertEqual(result['public_tip'], self.tip)
         self.assertTrue(result['review_required'])
-        self.assertEqual(len(result['public_sha256']), 10)
+        self.assertEqual(len(result['public_sha256']), 14)
         self.go_check.assert_called_once_with(self.rev, self.files, b'go.sum')
         self.assertEqual(result['go_checks'], {'binaries': 5})
-        self.assertEqual(self.fetch.call_count, 11)
+        self.assertEqual(self.fetch.call_count, 15)
         self.notices.assert_called_once_with(self.rev, self.public, b'THIRD_PARTY_NOTICES',
                                               self.files['sbom/control-plane.spdx.json'])
         self.vendor.assert_called_once_with(self.rev, self.public, self.files['sbom/control-plane.spdx.json'])
         self.assertEqual(result['vendor_payloads'], 63)
+
+    def test_packaging_mismatch(self):
+        for path in self.units:
+            with patch.dict(self.units, {path: b'changed'}), self.assertRaisesRegex(ValueError, 'public packaging'):
+                self.compare()
+        self.fetch.reset_mock()
+        self.packaging.side_effect = ValueError('invalid packaging source')
+        with self.assertRaisesRegex(ValueError, 'invalid packaging source'):
+            self.compare()
+        self.fetch.assert_not_called()
 
     def test_notice_and_git_payload_failures_stop_comparison(self):
         self.notices.side_effect = ValueError('notice mismatch')
