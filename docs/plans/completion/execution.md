@@ -10826,3 +10826,22 @@ vet passed and the runner passed shell syntax checking. Hosted Linux must
 still confirm access checks for all three accounts in both phases and
 the restarted successor exchange. This synthetic history cannot establish
 independent custody of any retained installation or authorize teardown.
+
+### Detached enrollment observations on 26 December
+
+S04 [paired comparison](../../design/teardown-freshness.md#paired-comparison-witnesses-on-26-december)
+now checks separate enrollment witnesses for the two custody reads. Local
+PostgreSQL 16.16 race tests passed for the cold installation source and
+paired issuer restart. Each successful restart required six ordered pairs
+of observations. The custody and signing groups used 127 and 161 issuer
+witness processes respectively. Integration vet and shell syntax passed.
+
+[Linux inventory job 160320405659](https://github.com/Shapehost/shapebox/actions/runs/51856225164/job/160320405659)
+at `e4b772b4e` verified the earlier 221 issuer and 72 service enrollment
+challenges. Hosted Linux must still verify the expanded comparison with
+438 total enrollment challenges. Independent installed custody remains open.
+
+S07 [enrollment job 160330312494](https://github.com/Shapehost/shapebox/actions/runs/51859303578/job/160330312494)
+at `2d0119eb1` passed the full PostgreSQL enrollment package in 245.616
+seconds. That job reports package results. The named confirmation and
+invalidation cases were verified locally.

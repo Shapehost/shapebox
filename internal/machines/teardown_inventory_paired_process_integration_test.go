@@ -35,7 +35,7 @@ type restartInput struct {
 	AnchorPin                                    [32]byte
 	OwnerURL, ReaderURL, Owner, Reader, Database string
 	Scope                                        teardownReviewScope
-	Source                                       teardownReviewSource
+	Sources                                      [2]teardownReviewSource
 	Pins                                         teardownExportPins
 	RecordPath                                   string
 	RecordPin, LockedReview                      [32]byte
@@ -274,7 +274,21 @@ func checkPairedRestart(t *testing.T, group string) {
 		success := func() {
 			t.Helper()
 			before := len(nonces)
-			challengeResponder(t, input, authority, private, "answer")
+			observed := input
+			reads := 0
+			for i := range observed.Sources {
+				observed.Sources[i] = func(step context.Context) (teardownReviewScope, error) {
+					if reads%2 != i {
+						t.Fatal("wrong custodian observation order")
+					}
+					reads++
+					return source(step)
+				}
+			}
+			challengeResponder(t, observed, authority, private, "answer")
+			if reads != 12 {
+				t.Fatal("expected two observations for each of six scope challenges", reads)
+			}
 			if len(nonces) != before+10 {
 				t.Fatal("missing fresh witness observations")
 			}
@@ -521,7 +535,7 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 				t.Fatal("repeated or extra scope request")
 			}
 			seenScopes[m.Nonce] = true
-			proof := input.custodian.challenge(t, ctx, m.Nonce, input.Scope, input.Source, scenario == "late scope" && len(seenScopes) == 6)
+			proof := input.custodian.challenge(t, ctx, m.Nonce, input.Scope, input.Sources, scenario == "late scope" && len(seenScopes) == 6)
 			if send.Encode(proof) != nil {
 				t.Fatal("sending current scope")
 			}
@@ -540,7 +554,7 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 			t.Fatal("unexpected custody challenge before selector verification")
 		}
 	} else if scenario == "foreign scope" || scenario == "wrong anchor pin" || scenario == "missing locked review" ||
-		scenario == "missing original custody" || scenario == "demoted" && input.Source != nil {
+		scenario == "missing original custody" || scenario == "demoted" && input.Sources[0] != nil {
 		read("anchor refused")
 		if len(seenScopes) != 1 {
 			t.Fatal("expected refusal before SQL")

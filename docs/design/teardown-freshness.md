@@ -1563,9 +1563,24 @@ witness on exhaustion.
 | Cold with detached signing | 221 at the Linux comparison | Includes the fresh service plan and pre-apply under the DATA lock |
 
 The extended cold fault tests run on another disclosure with the original
-simulated issuer witness. They still exercise administrator, ticket,
-custody, signature and heartbeat changes. The main enrollment observer
-also remains simulated. Both cold runs give the reopened service custodian
+simulated issuer witness and main enrollment observer. They still exercise
+administrator, ticket, custody, signature and heartbeat changes.
+
+The detached cold test provisions four enrollment witnesses before approval.
+Each has its own signing key and reservation directory, separate from the
+issuer witness. The custodian selects the observer by read position within
+each challenge. A refusal on the first read cannot change which observer
+starts the next challenge. The Linux runner requires these counts before
+the additional administrator demotion probes.
+
+| Enrollment observation | Scope reads | Signed challenges |
+| --- | ---: | ---: |
+| Signing, release, recovery, ordinary replies and service walks | 39 | 78 |
+| First read for each of six custody challenges across twelve plans | 72 | 144 |
+| Second read for the same challenges | 72 | 144 |
+| Reopened service custody through pre-apply | 36 | 72 |
+
+Both cold runs give the reopened service custodian
 its own [enrollment observer](../../internal/machines/teardown_joint_source_integration_test.go)
 before approval. Its separate key and replay ledger must account for two
 witness processes on each of 36 scope reads through pre-apply. The observer

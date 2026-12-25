@@ -371,21 +371,42 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 			authority, _, nonces = testAssignmentAuthority(t, db, pool, ctx, scope)
 		}
 		var source, serviceSource teardownReviewSource
+		var planSources [2]teardownReviewSource
+		var directNonces map[[32]byte]bool
+		var planNonces [2]map[[32]byte]bool
 		source = func(context.Context) (teardownReviewScope, error) { return scope, nil }
 		if cold {
-			enrollment, baseline, _ := testAssignmentAuthority(t, db, pool, ctx, scope)
-			if baseline != tip {
-				t.Fatal("enrollment witness disagrees with issuer tip")
+			// Allocate by observation before disclosure. Each plan observer sees
+			// six challenges per plan and checks history twice per observation.
+			keys := map[[32]byte]bool{[32]byte(authority.Witness): true}
+			observer := func(w teardownAssignmentAuthority) teardownReviewSource {
+				t.Helper()
+				key := [32]byte(w.Witness)
+				if keys[key] {
+					t.Fatal("reused enrollment witness")
+				}
+				keys[key] = true
+				return jointEnrolledSource(w, enrolled, pool, &scope, plan, tip, &approved)
 			}
-			source = jointEnrolledSource(enrollment, enrolled, pool, &scope, plan, tip, &approved)
-			// Only the reopened service custodian uses this observer. Bind
-			// its independent key and history before the disclosure.
-			var service teardownAssignmentAuthority
-			service, serviceNonces = restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
-			if bytes.Equal(service.Witness, authority.Witness) || bytes.Equal(service.Witness, enrollment.Witness) {
-				t.Fatal("reused service witness")
+			fresh := func() (teardownReviewSource, map[[32]byte]bool) {
+				t.Helper()
+				w, seen := restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
+				return observer(w), seen
 			}
-			serviceSource = jointEnrolledSource(service, enrolled, pool, &scope, plan, tip, &approved)
+			if detachedCold {
+				source, directNonces = fresh()
+				for i := range planSources {
+					planSources[i], planNonces[i] = fresh()
+				}
+			} else {
+				enrollment, baseline, _ := testAssignmentAuthority(t, db, pool, ctx, scope)
+				if baseline != tip {
+					t.Fatal("enrollment witness disagrees with issuer tip")
+				}
+				source = observer(enrollment)
+				planSources = [2]teardownReviewSource{source, source}
+			}
+			serviceSource, serviceNonces = fresh()
 		}
 		review := signJointPairs(t, ctx, s, scope, key, pairs, source)
 		pins, signApprovals := testExportApprovals(t, db, scope, tip)
@@ -478,17 +499,19 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 			readOriginal := selected.Custody.commitmentFor(selected.LockedReview)
 			qualified, read := jointQualifiedCustody(t, ctx, selected.LockedReview, selected.Expected, selected.Plan, *review.Qualified, readOriginal)
 			selected.Custody = qualified
-			selected.Source = func(step context.Context) (teardownReviewScope, error) {
-				if got, err := readOriginal(step); err != nil || got != original {
-					if reopen {
-						t.Fatal("missing service plan custody before live scope check", err)
+			if reopen {
+				selected.Sources = [2]teardownReviewSource{serviceSource, serviceSource}
+			}
+			for i, observe := range selected.Sources {
+				selected.Sources[i] = func(step context.Context) (teardownReviewScope, error) {
+					if got, err := readOriginal(step); err != nil || got != original {
+						if reopen {
+							t.Fatal("missing service plan custody before live scope check", err)
+						}
+						return teardownReviewScope{}, ErrConflict
 					}
-					return teardownReviewScope{}, ErrConflict
+					return observe(step)
 				}
-				if reopen {
-					return serviceSource(step)
-				}
-				return source(step)
 			}
 			if reopen {
 				selected.retainServiceAnchor(t)
@@ -687,7 +710,7 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 					input = newInput(reviewed, lockedReview, custody)
 					input.Challenge = challenge.Nonce
 					if cold {
-						input.Source = source
+						input.Sources = planSources
 						qualifiedInput, qualifiedCustody = retainQualified(input, false)
 					}
 					input.retainAnchor(t)
@@ -702,6 +725,13 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 				selected.Challenge = challenge.Nonce
 				before := len(nonces)
 				sig = exchangePairedChallenge(t, ctx, selected, authority, refreshSigner, "answer")
+				if detachedCold {
+					for pos, seen := range planNonces {
+						if len(seen) != (i-5)*6*2 {
+							t.Fatal("missing enrollment observations", i, pos, len(seen))
+						}
+					}
+				}
 				if len(nonces) != before+10 {
 					t.Fatal("missing witnessed plan observations", i)
 				}
@@ -725,6 +755,11 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 			want := 5 + 2 + 7*4 + 9*10
 			if cold {
 				want += 3*10 + 9*4 + 3*10
+				// Signing, release, recovery, plain replies and service walks.
+				if len(directNonces) != 2*(2+4+1+7*2+9*2) {
+					t.Fatal("wrong direct enrollment count", len(directNonces))
+				}
+				t.Logf("cold enrollment challenges direct=%d first=%d second=%d service=%d", len(directNonces), len(planNonces[0]), len(planNonces[1]), len(serviceNonces))
 			}
 			if len(nonces) != want {
 				t.Fatalf("paired Linux review used %d witness processes, want %d", len(nonces), want)
@@ -786,7 +821,7 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 				t.Fatal("missing restored service witness comparisons")
 			}
 			t.Log("service plan verified again after fixture administrator restoration")
-			if qualifiedInput.Source == nil || qualifiedInput.SelectorPath == "" || qualifiedInput.custodian == nil || !qualifiedInput.custodian.qualified || qualifiedInput.custodian.publication != nil || qualifiedInput.Enrollment != nil || qualifiedInput.Qualified == nil {
+			if qualifiedInput.Sources[0] == nil || qualifiedInput.SelectorPath == "" || qualifiedInput.custodian == nil || !qualifiedInput.custodian.qualified || qualifiedInput.custodian.publication != nil || qualifiedInput.Enrollment != nil || qualifiedInput.Qualified == nil {
 				t.Fatal("missing qualified supervisor evidence")
 			}
 			func() {
