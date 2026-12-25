@@ -125,6 +125,61 @@ func TestTeardownInventoryRevalidation(t *testing.T) {
 			if err != nil || ed25519.Verify(public, plain, sig) {
 				t.Fatal("plan signature crossed domains", err)
 			}
+			t.Run("pre_apply", func(t *testing.T) {
+				// Reuse the review nonce so only the purpose separates the signatures.
+				preMessage, err := response.expected.PreApplyMessage(plan, nonce)
+				if err != nil || ed25519.Verify(public, preMessage, sig) {
+					t.Fatal("review signature accepted for pre-apply", err)
+				}
+				t.Run("stable", func(t *testing.T) {
+					n, r, w := signs, reads, len(nonces)
+					result, signature, err := response.answerPreApply(ctx, s, reader, authority, source, pk, sign, nonce, plan, custody)
+					if err != nil || result != response.expected || signs-n != 1 || reads-r != 4 || len(nonces)-w != 8 {
+						t.Fatal("pre-apply response", err, signs-n, reads-r, len(nonces)-w)
+					}
+					if !ed25519.Verify(public, preMessage, signature) || ed25519.Verify(public, message, signature) || ed25519.Verify(public, plain, signature) {
+						t.Fatal("wrong pre-apply signature domain")
+					}
+				})
+				for _, tc := range []struct {
+					name, actor string
+					atSign      bool
+				}{
+					{"first_admin_before", p.Scope.Actor, false},
+					{"first_admin_during", p.Scope.Actor, true},
+					{"second_admin_before", p.SecondAdmin, false},
+					{"second_admin_during", p.SecondAdmin, true},
+					{"custody_before", "", false},
+					{"custody_during", "", true},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						change := func() {
+							if tc.actor == "" {
+								pin[0] ^= 1
+								t.Cleanup(func() { pin[0] ^= 1 })
+								return
+							}
+							exec("UPDATE auth_users SET platform_admin=false WHERE id=$1 AND platform_admin", tc.actor)
+							t.Cleanup(func() {
+								exec("UPDATE auth_users SET platform_admin=true WHERE id=$1 AND NOT platform_admin", tc.actor)
+							})
+						}
+						wantSigns := 0
+						if tc.atSign {
+							wantSigns = 1
+							during = change
+							defer func() { during = nil }()
+						} else {
+							change()
+						}
+						n := signs
+						result, signature, err := response.answerPreApply(ctx, s, reader, authority, source, pk, sign, nonce, plan, custody)
+						if err == nil || result != (teardownproof.Revalidation{}) || signature != nil || signs-n != wantSigns || during != nil || ctx.Err() != nil {
+							t.Fatal("unexpected pre-apply response", err, signs-n, ctx.Err())
+						}
+					})
+				}
+			})
 			t.Run("held_record", func(t *testing.T) {
 				switch runtime.GOOS {
 				case "windows", "plan9", "js", "wasip1":
