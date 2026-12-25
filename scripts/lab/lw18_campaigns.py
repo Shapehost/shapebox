@@ -74,6 +74,7 @@ def review(stream):
         raise ValueError('invalid JSON or duplicate field') from None
     selection = None
     selected = {}
+    cleanup_keys = {}
     if type(rows) is dict:
         require(rows.keys() == {'selection', 'runs'}, 'invalid ledger envelope')
         selection, rows = rows['selection'], rows['runs']
@@ -95,7 +96,14 @@ def review(stream):
                     and network['host'] in (selection['host_a'], selection['host_b']),
                     'invalid Linux network selection')
             selected['linux_network_100'] = (network['host'], *configuration_key(network))
+        for role in ('host_a', 'host_b'):
+            context = (selection[role], *configuration_key(selection))
+            cleanup_keys['linux_disk_100', context] = f'linux_disk_100_{role}'
+        for campaign, context in selected.items():
+            for name in (FIRST[campaign], campaign):
+                cleanup_keys[name, context] = name
     require(type(rows) is list and rows, 'expected a nonempty array')
+    cleanup = {key: dict(failed_runs=0, latest_ok=None) for key in cleanup_keys.values()}
     runs, assertions = {}, set()
     complete, contexts = set(), set()
     # LW18 §7 calls for a full Linux disk run on each host in tier 2.
@@ -103,6 +111,7 @@ def review(stream):
     disk_hosts = set()
     disk_hosts_by_context = {}
     after_pilot = set()
+    selected_missing = dict.fromkeys(selected, 0)
     undiagnosed = set()
     incomplete = missing_context = 0
     for number, row in enumerate(rows, 1):
@@ -126,10 +135,18 @@ def review(stream):
 
         runs[row['run']] = row
         assertions.add(row['assertions'])
+        key = cleanup_keys.get((campaign, context))
+        if key is not None:
+            # A later clean run says nothing about an earlier run's resources.
+            cleanup[key]['latest_ok'] = row['cleanup_ok']
+            if not row['cleanup_ok']:
+                cleanup[key]['failed_runs'] += 1
         # Context differences need review, e.g. a new release after a fix.
         # Neither an earlier attempt nor another host contributes any cycles.
         if campaign in FIRST and (FIRST[campaign], context) not in contexts:
             missing_context += 1
+            if selected.get(campaign) == context:
+                selected_missing[campaign] += 1
         if finished:
             # A later pilot cannot validate an earlier 100-cycle run.
             if selected.get(campaign) == context and (FIRST[campaign], context) in contexts:
@@ -150,13 +167,21 @@ def review(stream):
                   linux_disk_100_max_host_aliases_per_context=max(map(len, disk_hosts_by_context.values()), default=0),
                   admission=False, qualification=False)
     if selection is not None:
+        result['selected_cleanup'] = cleanup
         pair = {selection['host_a'], selection['host_b']}
-        matching = disk_hosts_by_context.get(configuration_key(selection), set())
+        disk = configuration_key(selection)
+        matching = disk_hosts_by_context.get(disk, set())
         result['selected_linux_disk_100_complete_host_count'] = len(pair & matching)
+        # Historical completions can coexist with later unexplained failures.
+        result['selected_linux_disk_100_undiagnosed_runs'] = sum(
+            ('linux_disk_100', (host, *disk)) in undiagnosed for host in pair)
     for campaign, context in selected.items():
         pilot = FIRST[campaign]
+        result[f'selected_{campaign}_missing_prior_two_cycle_context'] = selected_missing[campaign]
         result[f'selected_{pilot}_complete'] = (pilot, context) in contexts
         result[f'selected_{campaign}_after_2_complete'] = campaign in after_pilot
+        for name in (pilot, campaign):
+            result[f'selected_{name}_undiagnosed_runs'] = int((name, context) in undiagnosed)
     return result
 
 

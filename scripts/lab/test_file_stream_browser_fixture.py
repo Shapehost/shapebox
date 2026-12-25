@@ -16,6 +16,19 @@ class ReceiptTests(unittest.TestCase):
         validate_receipt(self.receipt, self.binding, CHECKS)
         self.assertEqual(DIGEST, '281e519df3077b557c6b03f5da83c4e8d397219259615dd7c3308f89cae8f2a6')
 
+    def test_matching_nonpositive_generations_are_invalid(self):
+        for generation in (0, -1):
+            with self.subTest(generation=generation), self.assertRaises(RuntimeError):
+                validate_receipt(dict(self.receipt, generation=generation),
+                                 dict(self.binding, generation=generation), CHECKS)
+
+    def test_generation_requires_exact_integers(self):
+        for generation in (True, 1.0):
+            with self.subTest(receipt=generation), self.assertRaises(RuntimeError):
+                validate_receipt(dict(self.receipt, generation=generation), self.binding, CHECKS)
+            with self.subTest(binding=generation), self.assertRaises(RuntimeError):
+                validate_receipt(self.receipt, dict(self.binding, generation=generation), CHECKS)
+
     def test_stale_or_foreign_receipt_rejected(self):
         for key in self.binding:
             receipt = dict(self.receipt, **{key: 'wrong'})

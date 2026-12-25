@@ -186,8 +186,8 @@ profiles on the same pair.
 }
 ```
 
-Only this option adds the following two results. Both require the selected
-host B and all three Android references.
+The Android completion checks require the selected host B and all three
+Android references.
 
 - `selected_android_2_complete` requires a complete two-cycle run with
   cold readiness and cleanup.
@@ -203,12 +203,47 @@ To review the Linux network witness runs, include `linux_network` in
 {"host":"A","profile":"desktop","release":"linux-n","harness":"witness-n"}
 ```
 
-Only this option adds `selected_linux_network_2_complete` and
+The network completion checks are `selected_linux_network_2_complete` and
 `selected_linux_network_100_after_2_complete`. The first requires a complete
 two-cycle run. The second requires that pilot and a later complete
 100-cycle run. Both runs must match all four references and pass cleanup.
 Use the same harness alias for the same verified harness revision.
 Preserve separate run IDs, bundle pins and witness proofs for each run.
+
+For each selected campaign, `selected_android_100_missing_prior_two_cycle_context`
+or `selected_linux_network_100_missing_prior_two_cycle_context` counts every
+100-cycle attempt before a completed two-cycle pilot with the same host,
+profile, release and harness. Failed and interrupted attempts count too.
+A later successful pilot or long run leaves these counts unchanged.
+
+A completed run stays in the summary even if a later attempt fails.
+Read the completion fields alongside these counts of runs with a failure
+reference and no diagnosis. Each count uses the same host, profile,
+release and harness as the corresponding completion check.
+
+| Selection | Counts of undiagnosed runs |
+|---|---|
+| Pair | `selected_linux_disk_100_undiagnosed_runs` across A and B |
+| `android` | `selected_android_2_undiagnosed_runs` and `selected_android_100_undiagnosed_runs` on B |
+| `linux_network` | `selected_linux_network_2_undiagnosed_runs` and `selected_linux_network_100_undiagnosed_runs` on the chosen host |
+
+The checker omits counts for unselected campaigns. Each campaign can
+have at most one undiagnosed run per matching host because the checker
+refuses another attempt in that context until a diagnosis is recorded.
+Zero can also mean no attempt was recorded.
+
+With a selection, `selected_cleanup` reports disk cleanup separately for
+`linux_disk_100_host_a` and `linux_disk_100_host_b`. Each optional selection
+adds its two campaign names, such as `android_2` and `android_100`.
+Each entry uses only the exact selected host, profile, release and harness.
+
+- `failed_runs` counts all matching attempts with `cleanup_ok: false`,
+  including diagnosed failures.
+- `latest_ok` gives the cleanup result of the last matching attempt in
+  ledger order, or `null` if none matched. A partial run can pass cleanup.
+
+A clean rerun leaves earlier failures in the count. Verify their resolution
+against the original cleanup receipts.
 
 The remaining totals cover the entire ledger. Review every failure and
 interruption even if another run completed. Verify order against the

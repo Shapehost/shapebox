@@ -267,6 +267,22 @@ def prepare_source(cfg, run):
     return listing
 
 
+def check_verifier_info(info, verifier, rev):
+    # Match the one requested file. VCS-like text in a path or another
+    # setting is not a build setting for the verifier.
+    lines = info.removesuffix('\n').split('\n')
+    require(lines[0] == str(verifier) + ': ' + GO_VERSION,
+            'Mac shapebox expected verifier path and toolchain ' + GO_VERSION)
+    require(all(line.startswith('\t') for line in lines[1:]), 'unexpected Mac shapebox build info record')
+    require([line for line in lines[1:] if line.startswith('\tpath\t')] ==
+            ['\tpath\tgithub.com/shapehost/shapebox/cmd/shapebox'], 'unexpected Mac verifier package')
+    for key, expected in (('vcs', 'git'), ('vcs.revision', rev), ('vcs.modified', 'false'),
+                          ('GOOS', 'darwin'), ('GOARCH', 'arm64'), ('CGO_ENABLED', '0')):
+        prefix = '\tbuild\t' + key + '='
+        values = [line[len(prefix):] for line in lines[1:] if line.startswith(prefix)]
+        require(values == [expected], 'Mac shapebox expected exactly one %s=%s' % (key, expected))
+
+
 def mac_shapebox(cfg, run):
     """Step 4: the Mac shapebox, built twice and identical, naming REV unmodified."""
     tools = cfg.release / 'tools'
@@ -277,9 +293,7 @@ def mac_shapebox(cfg, run):
     info = run(cfg.mac_go, 'version', '-m', tools / 'shapebox-darwin', env=env).stdout
     if run.dry_run:
         return None
-    require(re.search(r'\bvcs\.revision=%s\b' % cfg.rev, info) and re.search(r'\bvcs\.modified=false\b', info),
-            'Mac shapebox build info does not name REV unmodified')
-    require(info.splitlines()[0].endswith(': ' + GO_VERSION), 'Mac shapebox is not built with ' + GO_VERSION)
+    check_verifier_info(info, tools / 'shapebox-darwin', cfg.rev)
     digest = sha_file(tools / 'shapebox-darwin')
     require(digest == sha_file(tools / 'shapebox-darwin-2'), 'the two Mac shapebox builds differ')
     os.unlink(tools / 'shapebox-darwin-2')

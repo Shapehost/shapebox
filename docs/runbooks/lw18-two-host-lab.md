@@ -77,6 +77,28 @@ the OS drive and the read-only §1 worksheet. It excluded data drive
 formatting, firewall changes, test reboots, fencing, Shapebox installation
 and workloads. That approval ended with cleanup.
 
+Before each case, run the [offline time check](../../scripts/lab/lw18_window.py)
+with UTC Unix seconds. Use the first request for either host and the
+earliest rental deadline. Calculate the cost deadline independently from
+the approved total, both rates and billing increments. Reserve enough
+time to verify removal of both hosts and keys. Include observation and
+failure handling in the case duration. Defer if any input is unknown.
+
+This example uses synthetic times. One hour has elapsed. The earlier
+cost deadline leaves three hours for the case and cleanup combined.
+
+```sh
+python3 -IB scripts/lab/lw18_window.py --first-request 1800000000 \
+  --observed-now 1800003600 --rental-end 1800018000 --cost-end 1800014400 \
+  --case-seconds 7200 --cleanup-seconds 3600
+```
+
+Exit 0 means the supplied durations fit. Here the margin is zero, so
+even a one-second delay requires a new calculation. Exit 1 means defer
+the case. Exit 2 means invalid input. Record the cutoff and margin with
+the worksheet. The tool starts no work and always reports
+`admission=false`.
+
 Record each applicable gate in the report. Stop before a step if its
 required approval or evidence is missing.
 
@@ -385,6 +407,25 @@ profile, release and harness. Check both `selected_android_2_complete`
 and `selected_android_100_after_2_complete` against the original host B
 receipts. Overall campaign totals include other hosts and releases.
 Review the recorded order, cold readiness and cleanup separately.
+
+Check `selected_android_100_missing_prior_two_cycle_context` and
+`selected_linux_network_100_missing_prior_two_cycle_context` when selected.
+Reconcile each count against all 100-cycle attempts that lacked an earlier
+completed pilot for the exact host, profile, release and harness. Even if
+a later pilot and long run both passed, review every earlier attempt.
+
+Review the selected undiagnosed counts for disk, network and Android
+alongside the historical completions. For example, a successful Android
+pilot followed by a failed cold readiness check can leave
+`selected_android_2_complete` true and
+`selected_android_2_undiagnosed_runs` at one. Find that attempt in the
+protected ledger and investigate before repeating the pilot. Reconcile
+the global `undiagnosed_runs` separately for other hosts and releases.
+
+Review `selected_cleanup` for each disk host and each selected pilot
+and long run. Compare `failed_runs` with `latest_ok` and check every
+failed cleanup against the protected receipts. A diagnosis or a clean
+rerun cannot establish that earlier resources were removed.
 
 For M0-12, present Linux, Android, storage and checkpoints for independent proceed or revise
 decisions. Use measured throughput and remaining bookings to update the

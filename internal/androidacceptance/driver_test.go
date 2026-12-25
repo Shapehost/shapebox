@@ -927,6 +927,14 @@ func (o fakeObserver) Readiness(ctx context.Context, m MachineRef) (Readiness, e
 		stage = "display"
 	}
 	b := f.binding()
+	if f.phase == "restart" && stage == "ready" {
+		if o.w.on("foreign_restart_boot") {
+			b.GuestBootID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+		}
+		if o.w.on("foreign_restart_container") {
+			b.ContainerID = hexN(999, 64)
+		}
+	}
 	if f.phase == "resume" && o.w.hit("foreign_ready_container") {
 		b.ContainerID = hexN(999, 64)
 	}
@@ -1316,6 +1324,8 @@ func TestProbeLifecycleContinuity(t *testing.T) {
 		fault, assertion string
 		cycles           int
 	}{
+		{"foreign_restart_boot", "M6-01.cold_restart_describe", 0},
+		{"foreign_restart_container", "M6-01.cold_restart_describe", 0},
 		{"cold_keeps_taps", "M0-10.cold.probe_visible", 0},
 		{"cold_double_tap", "M0-10.cold.tap", 0},
 		{"resume_agent_changed", "M0-10.same_incarnation", 2},
