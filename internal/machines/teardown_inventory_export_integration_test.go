@@ -33,7 +33,7 @@ type InventoryTestProjection struct {
 	revalidatePlan         func(context.Context, [32]byte, teardownproof.AssignmentPlan, assignmentPlanCustody) (teardownproof.Revalidation, []byte, error)
 	publishIssuer          func(context.Context, teardownproof.AssignmentPlan, assignmentIssuerPaths) ([32]byte, error)
 	retainIssuer           func(teardownproof.AssignmentPlan) ([]byte, assignmentIssuerAnchor, error)
-	revalidateReopenedPlan func(context.Context, [32]byte, teardownproof.AssignmentPlan, [32]byte, string, string, string) (teardownproof.Revalidation, []byte, error)
+	revalidateReopenedPlan func(context.Context, [32]byte, teardownproof.AssignmentPlan, [32]byte, string, string, string, bool) (teardownproof.Revalidation, []byte, error)
 }
 
 func (p InventoryTestProjection) RevalidatePlan(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan, custody func(context.Context) ([32]byte, error)) (teardownproof.Revalidation, []byte, error) {
@@ -174,7 +174,7 @@ func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx co
 	}
 	// Only the retention step may consult the in-memory export. Answer each
 	// plan challenge from independently pinned files and fresh SQL reads.
-	revalidateReopenedPlan := func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan, anchorPin [32]byte, anchorPath, issuerPath, planPath string) (teardownproof.Revalidation, []byte, error) {
+	revalidateReopenedPlan := func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan, anchorPin [32]byte, anchorPath, issuerPath, planPath string, preApply bool) (teardownproof.Revalidation, []byte, error) {
 		anchor, err := openAssignmentAnchor(ctx, anchorPath, anchorPin)
 		if err != nil {
 			return teardownproof.Revalidation{}, nil, err
@@ -184,7 +184,7 @@ func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx co
 			t.Fatal("unexpected assignment issuer pins")
 		}
 		before := len(nonces)
-		observation, signature, err := anchor.answerReopenedPlan(ctx, s, NewStore(pool), authority, source, sign, nonce, plan, issuerPath, planPath)
+		observation, signature, err := anchor.answerReopened(ctx, s, NewStore(pool), authority, source, sign, nonce, plan, issuerPath, planPath, preApply)
 		if err == nil && len(nonces) != before+8 {
 			t.Fatal("expected eight fresh witness challenges for held plan", len(nonces)-before)
 		}

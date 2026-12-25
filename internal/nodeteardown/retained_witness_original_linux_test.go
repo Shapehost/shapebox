@@ -385,9 +385,11 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 				return body, ed25519.Sign(witnessKey, append(msg, body...)), nil
 			}}
 			reviews := 0
-			compare := func(step context.Context, pin retainedPin, observed teardownproof.Installation) bool {
+			compare := func(step context.Context, request teardownproof.RetainedRequest) bool {
 				reviews++
-				if calls != 1 || pin != pins[0] || observed != expected.localInstallation() || step.Err() != nil {
+				if calls != 1 || step.Err() != nil || request.Index != 0 || request.Count != 1 ||
+					request.PlanSHA256 != pins[0].PlanSHA256 || request.ReceiptSHA256 != pins[0].ReceiptSHA256 ||
+					request.Installation != expected.localInstallation() {
 					t.Fatal("unexpected installation disclosure")
 				}
 				return true

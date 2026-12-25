@@ -32,7 +32,7 @@ func (checked *approvedTeardownExport) observation(head verifiedAssignmentHead) 
 }
 
 func (r teardownRevalidation) answer(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte) (teardownproof.Revalidation, []byte, error) {
-	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, nil, nil)
+	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, nil, nil, false)
 }
 
 // The commitment must come from the independent custodian of the first
@@ -40,10 +40,14 @@ func (r teardownRevalidation) answer(ctx context.Context, issuer, reader *Store,
 type assignmentPlanCustody func(context.Context) ([32]byte, error)
 
 func (r teardownRevalidation) answerPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, custody assignmentPlanCustody) (teardownproof.Revalidation, []byte, error) {
-	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, &plan, custody)
+	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, &plan, custody, false)
 }
 
-func (r teardownRevalidation) answerObservation(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan *teardownproof.AssignmentPlan, custody assignmentPlanCustody) (teardownproof.Revalidation, []byte, error) {
+func (r teardownRevalidation) answerPreApply(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, custody assignmentPlanCustody) (teardownproof.Revalidation, []byte, error) {
+	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, &plan, custody, true)
+}
+
+func (r teardownRevalidation) answerObservation(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan *teardownproof.AssignmentPlan, custody assignmentPlanCustody, preApply bool) (teardownproof.Revalidation, []byte, error) {
 	var zero teardownproof.Revalidation
 	p, expected := r.pins, r.expected
 	if ctx == nil || assignmentReviewExpired(ctx) || issuer == nil || issuer.db == nil || reader == nil || reader.db == nil || issuer.db == reader.db ||
@@ -58,6 +62,9 @@ func (r teardownRevalidation) answerObservation(ctx context.Context, issuer, rea
 	var message []byte
 	var commitment [32]byte
 	if plan == nil {
+		if preApply {
+			return zero, nil, ErrConflict
+		}
 		message, err = expected.Message(nonce)
 	} else {
 		install := p.Scope.Installation
@@ -69,7 +76,11 @@ func (r teardownRevalidation) answerObservation(ctx context.Context, issuer, rea
 		if err != nil || commitment == [32]byte{} {
 			return zero, nil, ErrConflict
 		}
-		message, err = expected.PlanMessage(*plan, nonce)
+		if preApply {
+			message, err = expected.PreApplyMessage(*plan, nonce)
+		} else {
+			message, err = expected.PlanMessage(*plan, nonce)
+		}
 	}
 	if err != nil || !teardownExportLive(ctx, checked.issued, checked.expires, time.Now().Unix()) {
 		return zero, nil, ErrConflict

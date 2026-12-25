@@ -12,11 +12,11 @@ import (
 )
 
 func TestTeardownEnrolledOrdinaryHandoff(t *testing.T) {
-	ordinaryEnrolledHandoff(t, "")
+	ordinaryEnrolledHandoff(t, "", false)
 }
 
 func TestTeardownJointEnrolledOrdinaryHandoff(t *testing.T) {
-	ordinaryEnrolledHandoff(t, jointInventoryChild(t))
+	ordinaryEnrolledHandoff(t, jointInventoryChild(t), false)
 }
 
 type enrolledDirectory struct {
@@ -24,6 +24,7 @@ type enrolledDirectory struct {
 	observe  func() teardownproof.Installation
 	drift    func()
 	finish   func()
+	retain   func(func(teardownproof.RetainedRequest) teardownproof.RetainedDisclosureCheck)
 }
 
 func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirectory, teardownInstallationPins, string) {
@@ -38,6 +39,7 @@ func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirecto
 	receive(&first)
 	pins := jointInstallationPins(t, first, nodeID)
 	expected := first
+	reviewed := false
 	return &enrolledDirectory{
 		enrolled: func() { send("enrolled") },
 		observe: func() teardownproof.Installation {
@@ -53,21 +55,64 @@ func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirecto
 			send("drift")
 			expected = teardownproof.Installation{}
 		},
-		finish: func() { send("done"); finish() },
+		retain: func(bind func(teardownproof.RetainedRequest) teardownproof.RetainedDisclosureCheck) {
+			send("retain")
+			var baseline, observed teardownproof.RetainedRequest
+			receive(&baseline)
+			if baseline.Count != 1 || baseline.Index != 0 || baseline.Installation != first {
+				t.Fatal("wrong original fixture installation")
+			}
+			check := bind(baseline)
+			if check == nil {
+				t.Fatal("invalid original disclosure pins")
+			}
+			send("pinned")
+			receive(&observed)
+			if !check(t.Context(), observed) {
+				t.Fatal("locked retained disclosure rejected")
+			}
+			send("accepted")
+			var result string
+			receive(&result)
+			if result != "reviewed" {
+				t.Fatal("incomplete locked review")
+			}
+			reviewed = true
+		},
+		finish: func() {
+			if !reviewed {
+				send("done")
+			}
+			finish()
+		},
 	}, pins, first.PlanDigest
 }
 
-func ordinaryEnrolledHandoff(t *testing.T, child string) {
+func TestTeardownJointEnrolledOrdinaryRetained(t *testing.T) {
+	ordinaryEnrolledHandoff(t, jointInventoryChild(t), true)
+}
+
+func ordinaryEnrolledHandoff(t *testing.T, child string, retain bool) {
 	f, _, pool := assignmentReaderFixture(t)
 	ctx := t.Context()
 	node := newEnrolledTeardownNode(t, ctx, f.Owner, child)
+	scope, key := ordinaryEnrolledReview(t, node, f.Schema)
+	checkEnrolledHandoff(t, node, pool, scope, key, false, retain)
+	if node.directory != nil {
+		node.directory.finish()
+	}
+}
+
+func ordinaryEnrolledReview(t *testing.T, node enrolledTeardownNode, schema string) (teardownReviewScope, ed25519.PrivateKey) {
+	t.Helper()
+	ctx := t.Context()
 	s, cert, pin := node.store, node.cert, node.pin
 	cmd := execStoreMachine(t, s, ctx, cert, node.template, "initial")
 	stop, _, err := s.Stop(ctx, "operator", execProject, cmd.MachineID, "stop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopped := observeTeardownStop(t, ctx, s, f.Owner, cert, cmd)
+	stopped := observeTeardownStop(t, ctx, s, s.db, cert, cmd)
 	if _, _, err := s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: cmd.SHA256(), Status: stopped.Status}); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +137,7 @@ func ordinaryEnrolledHandoff(t *testing.T, child string) {
 	var nonce [32]byte
 	rand.Read(nonce[:])
 	scope := teardownReviewScope{
-		Installation: node.installation, Schema: f.Schema, Actor: "admin",
+		Installation: node.installation, Schema: schema, Actor: "admin",
 		NodeID: pin.NodeID, GenerationSHA256: pin.GenerationSHA256,
 		QualificationChallengeID: pin.ChallengeID, InstallPlanSHA256: pin.InstallPlanSHA256,
 		Challenge: hex.EncodeToString(nonce[:]), Snapshot: 1, Key: [32]byte(pub),
@@ -105,10 +150,7 @@ func ordinaryEnrolledHandoff(t *testing.T, child string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkEnrolledHandoff(t, node, pool, scope, key, false)
-	if node.directory != nil {
-		node.directory.finish()
-	}
+	return scope, key
 }
 
 func jointInstallationPins(t *testing.T, first teardownproof.Installation, nodeID string) teardownInstallationPins {

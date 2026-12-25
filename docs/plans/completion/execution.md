@@ -9107,6 +9107,36 @@ separate original verification records. The disclosure callbacks are
 simulated. The fixture cannot establish independent custody or grant
 permission to move or remove any installed archive.
 
+At `72e196161`, the [hosted Linux service tests](https://github.com/Shapehost/shapebox/actions/runs/51758812150/job/160008899412)
+verified 490 mandatory passes. All five two-installation cases passed,
+including refusal on swapped records, either failed disclosure and a
+missing proof. The broader unit job logged 26 skips.
+
+At `22c25d7ea`, the [joint inventory fixture](https://github.com/Shapehost/shapebox/actions/runs/51759624506/job/160011526337)
+logged 710 passes without skips. Both ordinary and paired enrollment
+matched one verified teardown receipt to the historical SQL disclosure
+under the DATA lock. All ten reviewer regressions passed. The child
+supplied the initial journal digests and used synthetic workspace data.
+Independent installed custody and multiple installed histories remain open.
+
+## Ordinary pre-apply observations on 25 December
+
+At `5ba5c2bea`, the [hosted PostgreSQL and Linux job](https://github.com/Shapehost/shapebox/actions/runs/51761173246/job/160016510823)
+logged 725 passes without skips. The ordinary fixture verified three
+fresh pre-apply replies under the caller’s existing DATA lock for each
+restart setting. A review signature could not substitute for a pre-apply
+signature with the same nonce. Losing either administrator or changing
+the custody digest before or during signing withheld the response.
+The qualified paired fixture also refused either disabled administrator
+even when the administrator role remained assigned.
+
+Two disposable SQL installations supplied separate enrollments, approvals
+and histories. Both original positions passed. Exchanging the records,
+approvals, enrollment evidence, histories or position-specific requests
+failed. The shared DATA identity and file digests in this test were
+synthetic. The locked two-installation fixture and the SQL comparison
+remain separate. No installed archive was reviewed or modified.
+
 ## Hosted heartbeat recovery on 25 December
 
 At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)
