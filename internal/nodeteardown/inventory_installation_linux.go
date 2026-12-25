@@ -45,10 +45,16 @@ func originalDataDigest(ip serviceinstall.Plan, live Host) ([32]byte, bool) {
 // The planner owns the exclusive DATA descriptor. Check a fresh open and
 // the descriptor on both sides of the final locked reconstruction.
 func (p *planner) installationLockMatches(host Host) bool {
-	if !checkpointLive(p.ctx) || p.env.heldData == nil || p.layout.DataDir != host.DataDir {
+	return p.layout.DataDir == host.DataDir && p.installationLockHeld(&host)
+}
+
+// Before any host callbacks, verify the caller's lock against the named
+// directory. Once host facts are available, also compare the observed pins.
+func (p *planner) installationLockHeld(host *Host) bool {
+	if !checkpointLive(p.ctx) || p.env.heldData == nil {
 		return false
 	}
-	named, err := p.fs.openDir(host.DataDir)
+	named, err := p.fs.openDir(p.layout.DataDir)
 	if err != nil {
 		return false
 	}
@@ -57,11 +63,11 @@ func (p *planner) installationLockMatches(host Host) bool {
 	fd := int(p.env.heldData.Fd())
 	mount, e := statxMountID(fd, "")
 	other, e2 := statxMountID(named, "")
-	held, ok := pairedRootComponent(fd, host.DataDir)
-	live, found := pairedRootComponent(named, host.DataDir)
-	return e == nil && e2 == nil && mount == other && strconv.FormatUint(mount, 10) == host.MountID &&
+	held, ok := pairedRootComponent(fd, p.layout.DataDir)
+	live, found := pairedRootComponent(named, p.layout.DataDir)
+	return e == nil && e2 == nil && mount == other &&
 		ok && found && held == live && held.Mode == 0700 && held.UID == 0 && held.GID == 0 &&
-		held.Identity.Device == host.DataDevice && held.Identity.Inode == host.DataInode &&
+		(host == nil || strconv.FormatUint(mount, 10) == host.MountID && held.Identity.Device == host.DataDevice && held.Identity.Inode == host.DataInode) &&
 		fsidentity.ExclusiveFlockHeld(fd, held.Identity.Inode)
 }
 

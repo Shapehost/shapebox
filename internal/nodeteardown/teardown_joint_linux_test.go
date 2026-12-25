@@ -937,6 +937,10 @@ func jointComparator(t *testing.T, history jointHistory) {
 	}
 	shared := f.env
 	shared.Lock, shared.heldData = nil, other
+	shared.FilesystemUUID = func(int) (string, error) {
+		t.Fatal("shared lock reached host observation")
+		return "", errInventoryPreview
+	}
 	must(unix.Flock(int(other.Fd()), unix.LOCK_SH|unix.LOCK_NB))
 	if req.checkBeforeApply(ctx, shared, in, record) != errInventoryPreview {
 		t.Fatal("accepted shared DATA lock")

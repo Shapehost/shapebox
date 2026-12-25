@@ -110,6 +110,9 @@ func buildReview(ctx context.Context, env Environment, in Input, review, ordinar
 	p := &planner{ctx: ctx, env: env, fs: fs, ip: ip, layout: serviceinstall.TeardownLayoutOf(ip), objects: map[string]Object{}, ownJournal: in.ownJournal}
 	fs.owned = map[string]uint32{p.layout.State: env.ServiceUID}
 	data := p.layout.DataDir
+	if preApply && !p.installationLockHeld(nil) {
+		return empty, errInventoryPreview
+	}
 	dataStat, dataUUID, err := observeData(env, fs, data)
 	if err != nil {
 		return empty, &Refusal{Reason: RefusalUnsafeDataDirectory, Path: data}
@@ -124,6 +127,9 @@ func buildReview(ctx context.Context, env Environment, in Input, review, ordinar
 		}
 		defer lock.Close()
 		p.env.heldData, _ = lock.(*os.File)
+	}
+	if preApply && !p.installationLockHeld(nil) {
+		return empty, errInventoryPreview
 	}
 	facts, err := env.Facts(ctx, ip)
 	if err != nil || !bootIDPattern.MatchString(facts.BootID) || facts.Hostname == "" || len(facts.Hostname) > 253 {
