@@ -1419,3 +1419,25 @@ a key with a fresh directory. The fixture assumes exclusive custody and
 intact storage. An operator who can delete or roll back the directory
 can defeat this check. Independent retention and installed recovery
 remain open.
+
+### Separate Linux witness accounts
+
+The [isolated comparison](../../internal/machines/teardown_assignment_isolation_linux_test.go)
+runs before the fixture database starts. The container has no network
+and uses a private temporary filesystem. Three unprivileged user IDs
+represent the issuer, witness and digest custodian. The [access checks](../../internal/machines/teardown_assignment_roles_linux_test.go)
+require each role to open its own evidence and receive permission errors
+when opening the other roles' files for reading or writing. The checks
+also verify group membership, capabilities and the child environment.
+
+The issuer chooses a fresh challenge. The custodian holds its predecessor
+record open and sends the digest directly to the witness through a pipe.
+The witness generates its own key during setup and reopens its private
+seed and reservation directory for each challenge. The coordinator waits
+for the custodian's final check before forwarding the signed reply. A
+second exchange starts all three processes again with the same files.
+
+The privileged test coordinator provisions a synthetic history and can
+access every directory. This comparison covers one predecessor under
+separate accounts. The PostgreSQL handoff still runs under one account.
+Independent operators, installed keys and live approval checks remain open.

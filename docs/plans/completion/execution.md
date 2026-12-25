@@ -10468,3 +10468,18 @@ vet and shell syntax checks passed.
 Hosted joint verification remains pending. The witness relies on the
 integrity of its private reservation directory. Independent protection
 against storage rollback and installed verification remain open.
+
+### Separate Linux witness accounts on 25 December
+
+S04 verified all 21 input cases, the stale directory refusal and the
+joint handoff in the [Linux job at cee1627b6](https://github.com/Shapehost/shapebox/actions/runs/51843869057/job/160280675403).
+All 23 retention cases, late replacement and the joint handoff passed
+in the [Linux job at f52ca176d](https://github.com/Shapehost/shapebox/actions/runs/51844584406/job/160282943261).
+
+The new [three-account comparison](../../design/teardown-freshness.md#separate-linux-witness-accounts)
+cross-compiled for Linux AMD64. Integration vet, shell syntax for both
+the runner and child, owner lock and host path guards and the local
+witness and publisher race tests passed. Hosted Linux CI must verify
+all three access checks and both exchanges without skips. These results
+remain pending. The privileged coordinator still supplies the original
+fixture data. Independent custody and installed review remain open.

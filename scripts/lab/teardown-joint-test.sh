@@ -87,10 +87,10 @@ mkdir "$tmp/docker"
 arch=$(engine image inspect "$image" --format '{{.Architecture}}')
 [[ $arch == amd64 || $arch == arm64 ]]
 GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go test -tags integration -c -o "$tmp/" \
-  ./internal/hostruntime ./internal/nodeteardown
+  ./internal/hostruntime ./internal/nodeteardown ./internal/machines
 mkdir -p "$tmp/hostruntime/testdata" "$tmp/nodeteardown"
 cp internal/hostruntime/testdata/reboot-v3-contract.json "$tmp/hostruntime/testdata/"
-# The child inherits no database URL. Stream only the two executables and
+# The child inherits no database URL. Stream only the selected executables and
 # fixture directory into a private tmpfs. No host paths or sockets are mounted.
 printf '#!/bin/bash\nendpoint=%q\nimage=%q\n' "$endpoint" "$image" > "$tmp/child"
 cat >> "$tmp/child" <<'CHILD'
@@ -100,6 +100,7 @@ binary=./hostruntime.test
 config_mount=/etc
 case "${1-}" in
   "") fixture=TestTeardownJointOrdinaryFixture;;
+  assignment-roles) binary=./machines.test; fixture=TestAssignmentIsolation;;
   ordinary-review) config_mount=/etc/shapebox-services; fixture=TestTeardownOrdinaryFixture;;
   composed-review) fixture=TestTeardownOrdinaryComposedFixture;;
   paired-review) fixture=TestTeardownPairedComposedFixture;;
@@ -114,7 +115,7 @@ case "${1-}" in
 esac
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
 case "${1-}" in
-  ordinary-review|composed-review|paired-review) unset SHAPEBOX_TEST_REFRESH_KEY;;
+  assignment-roles|ordinary-review|composed-review|paired-review) unset SHAPEBOX_TEST_REFRESH_KEY;;
   *) [[ $SHAPEBOX_TEST_REFRESH_KEY =~ ^[0-9a-f]{64}$ ]];;
 esac
 cid=$(engine run -d --cidfile "$PWD/cid-$$" --rm --pull=never --network none --read-only \
@@ -125,15 +126,30 @@ cid=$(engine run -d --cidfile "$PWD/cid-$$" --rm --pull=never --network none --r
   -e SHAPEBOX_TEST_REFRESH_KEY -e HOME=/root -e TMPDIR=/root -e SHAPEBOX_CHECKPOINT_TEST_PARENT=/root -e SHAPEBOX_TEST_ISOLATED_TEARDOWN=1 \
   "$image" sleep 180)
 trap 'engine rm -f "$cid" >/dev/null' EXIT
-COPYFILE_DISABLE=1 tar cf - hostruntime.test nodeteardown.test hostruntime nodeteardown |
+if [[ $binary == ./machines.test ]]; then
+  files=(machines.test)
+else
+  files=(hostruntime.test nodeteardown.test hostruntime nodeteardown)
+fi
+COPYFILE_DISABLE=1 tar cf - "${files[@]}" |
   engine exec -i -w /tmp "$cid" tar xf -
 if [[ $config_mount == /etc ]]; then
   engine exec "$cid" sh -ec 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " " > /etc/machine-id'
 fi
-engine exec -w /tmp "$cid" chmod 0755 nodeteardown.test
+if [[ $binary == ./machines.test ]]; then
+  engine exec -w /tmp "$cid" chmod 0755 machines.test
+else
+  engine exec -w /tmp "$cid" chmod 0755 nodeteardown.test
+fi
 engine exec -i -w /tmp "$cid" "$binary" -test.run="^${fixture}$" -test.v -test.timeout=150s
 CHILD
 chmod 700 "$tmp/child"
+# Separate unprivileged roles run before any fixture database exists.
+"$tmp/child" assignment-roles | tee "$tmp/roles"
+if grep -Fq -- '--- SKIP:' "$tmp/roles"; then exit 1; fi
+for role in TestAssignmentIsolation{,/issuer,/custodian,/witness,/initial,/restart}; do
+  grep -Fq -- "--- PASS: $role (" "$tmp/roles"
+done
 # Each parent invokes its comparator once per initial and restarted workspace.
 for mode in ordinary composed; do
   parent=TestTeardownOrdinaryFixture
