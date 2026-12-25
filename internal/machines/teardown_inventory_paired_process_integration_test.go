@@ -48,8 +48,9 @@ type restartInput struct {
 // The supervisor locates the file. The custodian or operator writes its expected
 // digest to the separate pipe. Legacy reviews still use inline trust.
 type restartSelector struct {
-	Trust restartTrust
-	Path  string
+	Purpose string
+	Trust   restartTrust
+	Path    string
 }
 
 // The request supplies neither the trust selector nor the retained digest.
@@ -388,12 +389,24 @@ func challengeResponder(t *testing.T, input restartInput, authority teardownAssi
 
 // The Linux comparator supplies its own nonce. Preserve it across the
 // responder process boundary and return only a verified child response.
+const (
+	restartReview   = "review"
+	restartPreApply = "pre-apply"
+)
+
 func exchangePairedChallenge(t *testing.T, parent context.Context, input restartInput, authority teardownAssignmentAuthority, key ed25519.PrivateKey, scenario string) []byte {
+	t.Helper()
+	return exchangeForPurpose(t, parent, input, authority, key, scenario, restartReview)
+}
+
+func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput, authority teardownAssignmentAuthority, key ed25519.PrivateKey, scenario, purpose string) []byte {
 	t.Helper()
 	var response []byte
 	var message []byte
 	var err error
-	if input.Qualified != nil {
+	if purpose == restartPreApply && input.Qualified != nil {
+		message, err = input.Expected.QualifiedPreApplyMessage(input.Plan, *input.Qualified, input.Challenge)
+	} else if input.Qualified != nil {
 		message, err = input.Expected.QualifiedPlanMessage(input.Plan, *input.Qualified, input.Challenge)
 	} else {
 		message, err = input.Expected.PlanMessage(input.Plan, input.Challenge)
@@ -463,7 +476,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 		}
 	}()
 	selector.Close()
-	selection := restartSelector{Path: input.SelectorPath}
+	selection := restartSelector{Path: input.SelectorPath, Purpose: purpose}
 	if !input.custodian.qualified {
 		selection.Trust = input.custodian.trust
 	}
@@ -502,7 +515,7 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 	}
 	// An enrolled supervisor checks both administrators while observing
 	// the approved successor, before the responder opens either pool.
-	if scenario == "wrong selector pin" || scenario == "short pin" || scenario == "republished selector" || scenario == "lost selector" ||
+	if scenario == "invalid purpose" || scenario == "wrong selector pin" || scenario == "short pin" || scenario == "republished selector" || scenario == "lost selector" ||
 		scenario == "missing qualification" || scenario == "missing enrollment" || scenario == "missing both" ||
 		scenario == "missing path" || scenario == "missing pin" {
 		read("selector refused")
@@ -571,10 +584,21 @@ func exchangePairedChallenge(t *testing.T, parent context.Context, input restart
 			}
 		} else {
 			check()
-			if !bytes.Equal(read("sign").Data, message) || send.Encode(restartFrame{Data: ed25519.Sign(key, message)}) != nil {
+			toSign := message
+			if scenario == "review signature" {
+				toSign, err = input.Expected.QualifiedPlanMessage(input.Plan, *input.Qualified, input.Challenge)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !bytes.Equal(read("sign").Data, message) || send.Encode(restartFrame{Data: ed25519.Sign(key, toSign)}) != nil {
 				t.Fatal("unexpected response request")
 			}
 			switch scenario {
+			case "review signature":
+				if len(read("plan refused").Data) != 0 || len(seenScopes) != 4 {
+					t.Fatal("wrong refusal boundary for review signature")
+				}
 			case "changed commitment":
 				custody("alter result")
 				read("plan refused")
@@ -697,7 +721,9 @@ func runPairedResponder(t *testing.T) {
 			t.Fatal("closing digest pipe")
 		}
 	}
-	if err != nil || qualified != (in.Qualified != nil) || !qualified && selection.Path != "" {
+	// Only the independently provisioned selector can request pre-apply.
+	validPurpose := selection.Purpose == restartReview || qualified && selection.Purpose == restartPreApply
+	if !validPurpose || err != nil || qualified != (in.Qualified != nil) || !qualified && selection.Path != "" {
 		if send.Encode(restartFrame{Kind: "selector refused"}) != nil {
 			t.Fatal("sending selector refusal")
 		}
@@ -811,7 +837,9 @@ func runPairedResponder(t *testing.T) {
 	}}
 	var got teardownproof.PairedRevalidation
 	var sig []byte
-	if in.Qualified != nil {
+	if selection.Purpose == restartPreApply {
+		got, sig, err = state.answerHeldQualifiedPreApply(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody, *in.Qualified)
+	} else if in.Qualified != nil {
 		got, sig, err = state.answerHeldQualifiedPlan(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody, *in.Qualified)
 	} else {
 		got, sig, err = state.answerHeldPlan(ctx, issuer, restricted, authority, source, a.ResponseKey, sign, in.Challenge, in.Plan, custody)

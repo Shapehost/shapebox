@@ -1004,9 +1004,15 @@ with a fresh nonce. The final [signed message](../../internal/teardownproof/qual
 uses a distinct pre-apply purpose over the same qualified commitment.
 Even identical nonces and record bytes cannot make a plan response valid
 for that purpose. The issuer checks both administrators and custody on
-each side of signing. Only the private in-process fixture uses this path.
-The separate responder remains limited to review. A successful comparison
-does not create a durable authorization or enable mutation.
+each side of signing.
+
+The [separate responder fixture](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+takes its purpose from the supervisor through a separate pipe. The node
+request cannot select it. Only a qualified client can use the pre-apply
+purpose. A missing or unknown purpose stops the exchange before custody
+requests or database access. The responder retains the selector and
+original files through the last witness comparison. These private checks
+do not create a durable authorization or enable mutation.
 
 The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
 checks the candidate against the blocked plan, request and workspace graph.

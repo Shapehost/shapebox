@@ -9013,8 +9013,8 @@ through three new history walks and a fresh qualified challenge. The
 in-process issuer made eight witness comparisons for the final response.
 It refused a plan signature, a replay and loss of either administrator
 during signing. The [binding rules](../../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply)
-still require installed evidence. The separate process responder only
-supports review. Inventory-backed apply stays disabled.
+still require installed evidence. At that revision the separate process
+responder supported only review. Inventory-backed apply stays disabled.
 
 ## Hosted heartbeat recovery on 25 December
 

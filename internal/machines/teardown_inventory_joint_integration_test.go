@@ -537,7 +537,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				// Retain the new record separately before seeing its challenge.
 				// The earlier records must remain available for refusal checks.
 				separate := writeJointCustody(t, ctx, refresh.expected, fresh.Record, fresh.Commitment)
-				selected, serviceCustody := retainQualified(newInput(fresh.Plan, fresh.Record, separate), true)
+				selected, _ := retainQualified(newInput(fresh.Plan, fresh.Record, separate), true)
 				serviceInput = selected
 				stale := selected
 				stale.SelectorPath = qualifiedInput.SelectorPath
@@ -579,13 +579,16 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					t.Fatal("pre-apply challenge differs from retained plan or client")
 				}
 				before = len(nonces)
-				got, proof, err := refresh.answerQualifiedPreApply(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign,
-					final.Nonce, selected.Plan, serviceCustody, qualifiedPlanReview{pin: enrolled.pin, client: *selected.Qualified})
-				if err != nil || got != selected.Expected || len(proof) != ed25519.SignatureSize || len(nonces) != before+8 {
-					t.Fatal("missing witnessed pre-apply response", err)
+				selected.Challenge = final.Nonce
+				proof := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", restartPreApply)
+				reviewMessage, err := selected.Expected.QualifiedPlanMessage(selected.Plan, *selected.Qualified, final.Nonce)
+				if err != nil || len(proof) != ed25519.SignatureSize || len(nonces) != before+10 ||
+					ed25519.Verify(refreshKey, reviewMessage, proof) {
+					t.Fatal("wrong witnessed pre-apply response", err)
 				}
-				send(jointtest.PairedRefreshResponse{Observation: got, Signature: proof})
-				t.Log("fresh qualified pre-apply response after three new walks and eight witness comparisons")
+				operator.check(t, 18, 36, 18)
+				send(jointtest.PairedRefreshResponse{Observation: selected.Expected, Signature: proof})
+				t.Log("fresh pre-apply issuer completed six custody processes and ten witness comparisons")
 			}
 			challenge := nextChallenge()
 			if i == total-1 {
@@ -671,7 +674,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		if cold {
 			challengeResponder(t, qualifiedInput, authority, refreshSigner, "demoted")
 			challengeResponder(t, serviceInput, authority, refreshSigner, "demoted")
-			serviceInput.custodian.reopened.check(t, 13, 25, 12)
+			serviceInput.custodian.reopened.check(t, 19, 37, 18)
 			t.Log("both qualified plans refused after administrator demotion")
 		}
 		// Reuse every previously accepted plan field with a fresh challenge.
@@ -705,7 +708,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			// must not masquerade as an administrator refusal.
 			before := len(nonces)
 			challengeResponder(t, serviceInput, authority, refreshSigner, "answer")
-			serviceInput.custodian.reopened.check(t, 19, 37, 18)
+			serviceInput.custodian.reopened.check(t, 25, 49, 24)
 			if len(nonces) != before+10 {
 				t.Fatal("missing restored service witness comparisons")
 			}
@@ -724,6 +727,18 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				}()
 				challengeResponder(t, qualifiedInput, authority, refreshSigner, "missing original custody")
 			}()
+			// Only the supervisor can request the final comparison. Use
+			// the same qualified files for the wrong-signature probe.
+			probePurpose := func(candidate restartInput, scenario, purpose string) {
+				t.Helper()
+				rand.Read(candidate.Challenge[:])
+				exchangeForPurpose(t, ctx, candidate, authority, refreshSigner, scenario, purpose)
+			}
+			probePurpose(input, "invalid purpose", restartPreApply)
+			probePurpose(qualifiedInput, "invalid purpose", "")
+			probePurpose(qualifiedInput, "invalid purpose", "unknown")
+			probePurpose(qualifiedInput, "review signature", restartPreApply)
+			t.Log("issuer refused unqualified or unknown purpose and a same-nonce review signature")
 			changed := qualifiedInput
 			changed.Qualified = nil
 			challengeResponder(t, changed, authority, refreshSigner, "missing qualification")
