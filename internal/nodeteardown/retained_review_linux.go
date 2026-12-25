@@ -44,25 +44,23 @@ func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root
 			}
 			return body, sig, err
 		}
-		var current []retainedPin
-		var journals []retainedJournalStamp
-		var archives map[string]retainedArchiveStamp
-		if !w.verify(ctx, host, prior, func(c context.Context, h Host, pins []retainedPin) bool {
-			if !slices.Equal(pins, prior) {
-				return false
-			}
-			current = slices.Clone(pins)
-			journals = inspectRetainedJournals(c, data, h, current, o)
-			if journals == nil {
-				return false
-			}
-			archives = inspectRetainedArchives(c, env, fs, h, current, o)
-			return archives != nil
-		}) || journals == nil || archives == nil || !checkpointLive(ctx) {
+		// Pin local identities before the first challenge. Matching bytes
+		// alone cannot show whether a file survived either exchange.
+		journals := inspectRetainedJournals(ctx, data, host, prior, o)
+		if journals == nil || !held() {
 			return false
 		}
-		return maps.Equal(archives, inspectRetainedArchives(ctx, env, fs, host, current, o)) &&
-			slices.Equal(journals, inspectRetainedJournals(ctx, data, host, current, o)) && checkpointLive(ctx)
+		archives := inspectRetainedArchives(ctx, env, fs, host, prior, o)
+		if archives == nil || !held() {
+			return false
+		}
+		unchanged := func() bool {
+			return held() && maps.Equal(archives, inspectRetainedArchives(ctx, env, fs, host, prior, o)) &&
+				held() && slices.Equal(journals, inspectRetainedJournals(ctx, data, host, prior, o)) && held()
+		}
+		return w.verify(ctx, host, prior, func(_ context.Context, _ Host, pins []retainedPin) bool {
+			return slices.Equal(pins, prior) && unchanged()
+		}) && unchanged()
 	})
 }
 
