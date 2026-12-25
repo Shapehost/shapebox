@@ -110,7 +110,10 @@ class Campaigns(unittest.TestCase):
         def check(rows, expected):
             legacy = self.invoke(rows, True)
             self.assertNotIn(key, legacy)
+            self.assertNotIn('selected_cleanup', legacy)
             selected = self.invoke(dict(selection=selection, runs=rows), True)
+            self.assertEqual(set(selected.pop('selected_cleanup')),
+                             {'linux_disk_100_host_a', 'linux_disk_100_host_b'})
             self.assertNotIn('selected_linux_disk_100_undiagnosed_runs', legacy)
             self.assertEqual(selected, {**legacy, key: expected, 'selected_linux_disk_100_undiagnosed_runs': 0})
 
@@ -148,6 +151,8 @@ class Campaigns(unittest.TestCase):
             self.assertIs(result.pop('selected_android_100_after_2_complete'), long_ok)
             self.assertEqual(result.pop('selected_android_2_undiagnosed_runs'), short_open)
             self.assertEqual(result.pop('selected_android_100_undiagnosed_runs'), long_open)
+            for name in ('android_2', 'android_100'):
+                result['selected_cleanup'].pop(name)
             self.assertEqual(result, disk)
 
         disk = row('linux_disk_100', 'disk', host=pair['host_b'])
@@ -206,6 +211,8 @@ class Campaigns(unittest.TestCase):
             self.assertIs(selected.pop('selected_linux_network_100_after_2_complete'), long_ok)
             self.assertEqual(selected.pop('selected_linux_network_2_undiagnosed_runs'), short_open)
             self.assertEqual(selected.pop('selected_linux_network_100_undiagnosed_runs'), long_open)
+            for name in ('linux_network_2', 'linux_network_100'):
+                selected['selected_cleanup'].pop(name)
             self.assertEqual(selected, disk)
 
         check([pilot, full], True, True)
@@ -269,6 +276,55 @@ class Campaigns(unittest.TestCase):
         self.assertEqual(result['selected_android_100_undiagnosed_runs'], 0)
         self.assertEqual(result['selected_linux_network_2_undiagnosed_runs'], 0)
         self.assertEqual(result['selected_linux_network_100_undiagnosed_runs'], 1)
+
+    def test_selected_cleanup_history_by_host_and_campaign(self):
+        config = dict(profile='private-profile', release='private-build', harness='private-harness')
+        selection = dict(host_a='private-A', host_b='private-B', **config,
+                         android=config, linux_network=dict(host='private-A', **config))
+        targets = {
+            'linux_disk_100_host_a': ('linux_disk_100', 'private-A'),
+            'linux_disk_100_host_b': ('linux_disk_100', 'private-B'),
+            'android_2': ('android_2', 'private-B'),
+            'android_100': ('android_100', 'private-B'),
+            'linux_network_2': ('linux_network_2', 'private-A'),
+            'linux_network_100': ('linux_network_100', 'private-A'),
+        }
+        for key, (campaign, host) in targets.items():
+            with self.subTest(key=key):
+                rows = [row(campaign, 'initial', host=host, **config)]
+                expected = {name: dict(failed_runs=0, latest_ok=None) for name in targets}
+
+                def check(count, latest):
+                    result = self.invoke(dict(selection=selection, runs=rows), True)
+                    expected[key] = dict(failed_runs=count, latest_ok=latest)
+                    self.assertEqual(result['selected_cleanup'], expected)
+                    self.assertIs(result['selected_cleanup'][key]['latest_ok'], latest)
+                    self.assertEqual(result['undiagnosed_runs'], 0)
+
+                check(0, True)
+                for run in ('first', 'second'):
+                    rows.append(row(campaign, run, host=host, cleanup_ok=False,
+                                    failure='private-loss', diagnosis='private-review', **config))
+                for field in ('host', 'profile', 'release', 'harness'):
+                    other = dict(config, host=host)
+                    other[field] = 'private-other'
+                    rows.append(row(campaign, field, **other))
+                check(2, False)
+                rows.append(row(campaign, 'retry', host=host, rerun_of='second', **config))
+                check(2, True)
+
+    def test_cleanup_independent_of_completion(self):
+        pair = dict(host_a='A', host_b='B', profile='desktop', release='release-n', harness='commit-a')
+        rows = [row('linux_disk_100', 'a', host='A'), row('linux_disk_100', 'b'),
+                row('linux_disk_100', 'again', cleanup_ok=False, failure='cleanup'),
+                row('linux_disk_100', 'partial', host='A', attempted=1, passed=1, failure='interruption')]
+        result = self.invoke(dict(selection=pair, runs=rows), True)
+        self.assertEqual(result['selected_linux_disk_100_complete_host_count'], 2)
+        self.assertEqual(result['selected_linux_disk_100_undiagnosed_runs'], 2)
+        self.assertEqual(result['selected_cleanup'], {
+            'linux_disk_100_host_a': dict(failed_runs=0, latest_ok=True),
+            'linux_disk_100_host_b': dict(failed_runs=1, latest_ok=False),
+        })
 
     def test_selected_network_input_refusals(self):
         network = dict(host='A', profile='private-joint', release='linux-n', harness='witness-n')

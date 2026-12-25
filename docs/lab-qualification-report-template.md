@@ -226,6 +226,19 @@ have at most one undiagnosed run per matching host because the checker
 refuses another attempt in that context until a diagnosis is recorded.
 Zero can also mean no attempt was recorded.
 
+With a selection, `selected_cleanup` reports disk cleanup separately for
+`linux_disk_100_host_a` and `linux_disk_100_host_b`. Each optional selection
+adds its two campaign names, such as `android_2` and `android_100`.
+Each entry uses only the exact selected host, profile, release and harness.
+
+- `failed_runs` counts all matching attempts with `cleanup_ok: false`,
+  including diagnosed failures.
+- `latest_ok` gives the cleanup result of the last matching attempt in
+  ledger order, or `null` if none matched. A partial run can pass cleanup.
+
+A clean rerun leaves earlier failures in the count. Verify their resolution
+against the original cleanup receipts.
+
 The remaining totals cover the entire ledger. Review every failure and
 interruption even if another run completed. Verify order against the
 original timestamps.

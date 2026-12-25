@@ -394,6 +394,11 @@ pilot followed by a failed cold readiness check can leave
 protected ledger and investigate before repeating the pilot. Reconcile
 the global `undiagnosed_runs` separately for other hosts and releases.
 
+Review `selected_cleanup` for each disk host and each selected pilot
+and long run. Compare `failed_runs` with `latest_ok` and check every
+failed cleanup against the protected receipts. A diagnosis or a clean
+rerun cannot establish that earlier resources were removed.
+
 For M0-12, present Linux, Android, storage and checkpoints for independent proceed or revise
 decisions. Use measured throughput and remaining bookings to update the
 delivery estimate.
