@@ -10077,3 +10077,17 @@ Linux integration vet, shell syntax and the host path guard passed. CI
 requires 17 Linux failure receipt cases. The earlier [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51825369935/job/160221605322)
 passed both catalog suites and the source policy tests on `a80843a`.
 No installed action ran.
+
+### Failed source helper restart on 25 December
+
+S08 records [rollback failure](../../design/upgrade-report.md#source-helper-restart-failure)
+after a dispatched source helper start fails or its generation cannot be
+verified. Either supported rollback prefix requires restored service files,
+a retained staged release and the original journal. The writer stops after
+one attempt. Successful node rollback, earlier failure paths, independent
+heartbeat confirmation and installed rehearsals remain open.
+
+The local race run passed 19 selected suites, including both failure
+receipt forms and compact completion compatibility. Linux integration
+vet, shell syntax and the host path guard passed. CI requires 16 Linux
+writer cases. No installed drill ran.

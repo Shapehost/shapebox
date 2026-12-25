@@ -49,7 +49,7 @@ func (e upgradeCompletionEvidence) build(records map[string]string) (completed, 
 	if err != nil {
 		return nil, nil, ErrRecoveryRequired
 	}
-	c, err := e.replacementEvidence(records, b)
+	c, err := e.replacementEvidence(records, b, false)
 	if err != nil {
 		return nil, nil, ErrRecoveryRequired
 	}
@@ -79,7 +79,7 @@ func (e upgradeCompletionEvidence) build(records map[string]string) (completed, 
 
 // Both verified and unverified outcomes describe the same installed
 // replacements. Only the completed path can advance the source history.
-func (e upgradeCompletionEvidence) replacementEvidence(records map[string]string, b upgradePlanBinding) (*upgradegrant.Completion, error) {
+func (e upgradeCompletionEvidence) replacementEvidence(records map[string]string, b upgradePlanBinding, restored bool) (*upgradegrant.Completion, error) {
 	c := &upgradegrant.Completion{
 		Version: 1, Class: "ii", Ready: "not_claimed",
 		FromManifestSHA256: e.pins.manifestSHA256, ToManifestSHA256: b.ManifestSHA256,
@@ -87,7 +87,7 @@ func (e upgradeCompletionEvidence) replacementEvidence(records map[string]string
 		StageTimes: slices.Clone(e.times),
 	}
 	live := e.forms.files[1]
-	if _, err := compareUpgradeFileRecords(e.proof, records, e.initial, e.forms.files[0], live, false); err != nil {
+	if _, err := compareUpgradeFileRecords(e.proof, records, e.initial, e.forms.files[0], live, restored); err != nil || restored && !maps.Equal(live, e.forms.files[0]) {
 		return nil, ErrRecoveryRequired
 	}
 	if len(live) != 3 && len(live) != 4 {

@@ -9,11 +9,22 @@ import (
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
-// Keep the exact prefix observed by the active writer. The generation
-// comes from the verified helper. No heartbeat or node health is implied.
-func (e upgradeCompletionEvidence) unverified(records map[string]string) ([]byte, error) {
+// Keep the exact prefix observed by the active writer. Only the forward
+// path has a verified target generation. Neither outcome proves health.
+func (e upgradeCompletionEvidence) failureReceipt(records map[string]string, restored bool) ([]byte, error) {
 	n := len(e.times)
-	if (n != 10 && n != 11) || len(records) != n+1 || e.observed.IsZero() || e.observed.Location() != time.UTC || e.observed.Year() < 1 || e.observed.Year() > 9999 || e.times[n-1].After(e.observed) || !e.pins.matches(e.proof.upgradePlanEvidence) {
+	if restored {
+		if n != 7 && n != 9 || e.generation != "" || e.proof.Compat == nil {
+			return nil, ErrRecoveryRequired
+		}
+		disposition, err := rollbackDisposition(e.proof, n-1)
+		if err != nil || disposition != upgradeInspectBackups {
+			return nil, ErrRecoveryRequired
+		}
+	} else if n != 10 && n != 11 {
+		return nil, ErrRecoveryRequired
+	}
+	if len(records) != n+1 || e.observed.IsZero() || e.observed.Location() != time.UTC || e.observed.Year() < 1 || e.observed.Year() > 9999 || e.times[n-1].After(e.observed) || !e.pins.matches(e.proof.upgradePlanEvidence) {
 		return nil, ErrRecoveryRequired
 	}
 	if _, _, ok := e.pins.target(e.proof.upgradePlanEvidence, e.initial); !ok {
@@ -31,6 +42,9 @@ func (e upgradeCompletionEvidence) unverified(records map[string]string) ([]byte
 	prev := hash([]byte(records["plan.json"]))
 	binding := upgradeReplayBinding{FromReceiptSHA256: b.FromReceiptSHA256, PlanSHA256: prev, AuthorizationSHA256: b.AuthorizationSHA256}
 	stages := upgradegrant.CompletedStages()[:n]
+	if restored {
+		stages[n-1] = "rollback_intent"
+	}
 	for _, name := range stages {
 		raw := records[name+".json"]
 		var stage upgradeJournalStage
@@ -39,15 +53,25 @@ func (e upgradeCompletionEvidence) unverified(records map[string]string) ([]byte
 		}
 		prev = hash([]byte(raw))
 	}
-	c, err := e.replacementEvidence(records, b)
+	c, err := e.replacementEvidence(records, b, restored)
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
 	receipt := upgradegrant.UnverifiedReceipt{Binding: binding, Stages: stages, LastStageSHA256: prev, Outcome: "node_unverified", Evidence: *c}
-	if !receipt.Valid() || !e.proof.matchesCompletion(b, c) {
-		return nil, ErrRecoveryRequired
+	var raw []byte
+	if restored {
+		failure := upgradegrant.RollbackFailureReceipt(receipt)
+		failure.Outcome = "rollback_failed"
+		if !failure.Valid() || !e.times[0].Equal(e.proof.IntentTime) {
+			return nil, ErrRecoveryRequired
+		}
+		raw, err = json.Marshal(failure)
+	} else {
+		if !receipt.Valid() || !e.proof.matchesCompletion(b, c) {
+			return nil, ErrRecoveryRequired
+		}
+		raw, err = json.Marshal(receipt)
 	}
-	raw, err := json.Marshal(receipt)
 	if err != nil || len(raw) > 16<<10 {
 		return nil, ErrRecoveryRequired
 	}
@@ -68,7 +92,7 @@ func (r *nodeStartRecord) recordUnverified(ctx context.Context, e upgradeComplet
 	if r.file != nil && records[nodeStartedName] != string(r.raw) {
 		return ErrRecoveryRequired
 	}
-	raw, err := e.unverified(records)
+	raw, err := e.failureReceipt(records, false)
 	if err != nil || int64(len(raw)) > r.journal.remaining || check(ctx) != nil || r.verify(ctx) != nil {
 		return ErrRecoveryRequired
 	}

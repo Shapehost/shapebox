@@ -135,7 +135,13 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return nil
 	}
 	restartFrom := func(step context.Context, restored *restoredSwap, expected stoppedGroupSample, inode uint64) error {
-		protected := func(current context.Context) error {
+		dispatched, lost := false, false
+		protected := func(current context.Context) (err error) {
+			defer func() {
+				if err != nil {
+					lost = true
+				}
+			}()
 			if swapCheck(current) != nil || !in.stage.intact() {
 				return ErrRecoveryRequired
 			}
@@ -162,7 +168,10 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 				}
 				return protected(current)
 			},
-			start: func(current context.Context) error { return runSystemctl(current, "start", helperUnitName) },
+			start: func(current context.Context) error {
+				dispatched = true
+				return runSystemctl(current, "start", helperUnitName)
+			},
 		}
 		health := helperHealthReview{clock: nodeHealthUsec, observe: observeStoppedUpgrade, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
 		health.cgroup = func() (uint64, uint64, error) {
@@ -173,6 +182,25 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return dev, ino, e
 		}
 		_, _, e := startRestoredHelper(step, proof, plan, original, expected.units, dispatch, health, protected)
+		if e != nil && dispatched && !lost {
+			evidence := upgradeCompletionEvidence{proof: proof, pins: in.pins, initial: in.initial, target: target, forms: restored.forms, times: append(slices.Clone(in.prior), restored.intentAt), observed: time.Now().UTC()}
+			// The append checks the journal on both sides of the write.
+			// Check the remaining pins independently of its changing prefix.
+			checkFailure := func(current context.Context) error {
+				if swapCheck(current) != nil {
+					return ErrRecoveryRequired
+				}
+				live, err := scan(current, true)
+				if err != nil || live != pinned {
+					return ErrRecoveryRequired
+				}
+				_, _, err = files.confirm(current, restored.forms)
+				return err
+			}
+			if restored.recordFailure(step, in.stage, evidence, checkFailure, (*os.File).Sync) != nil {
+				return ErrRecoveryRequired
+			}
+		}
 		return e
 	}
 	forms, authenticated, stopped, err := applyUpgradeSwap(ctx, roots, files, forms, in, proof, plan, installed, authenticated, stillStopped, func(step context.Context) error {

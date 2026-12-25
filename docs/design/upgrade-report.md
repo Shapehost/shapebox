@@ -967,3 +967,22 @@ settle history or publish a completed marker. An uncertain stage append,
 a lost lock, a changed marker or an expired apply context stops publication.
 A failed sync leaves any created bytes for operator review. The installer
 returns recovery required even when both receipt syncs succeed.
+
+## Source helper restart failure
+
+When the original files have been restored and reloaded, the active
+writer can record [rollback failure](../../internal/serviceinstall/upgrade_rollback_failure_linux.go)
+if the dispatched source helper fails to start or pass health review.
+The journal must end in `rollback_intent` immediately after `swap_intent`
+or `helper_started`. The writer records the intent time when the append
+returns. It checks the original files against backups and independently
+rechecks the two release trees before and after writing the receipt.
+
+The `rollback_failed` receipt identifies the restored service files and
+the retained target executable. It carries the original generation and
+leaves the target generation empty because no replacement passed stage 1.
+It cannot settle history, publish a pending marker or establish readiness.
+An acknowledgement, revocation, pending marker, ownership loss or journal
+change prevents a confirmed write. The writer preserves any bytes already
+created and takes no further service action. Earlier failures without
+a verified restoration still require operator review.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"reflect"
+	"time"
 )
 
 // Called only by the writer that observed the failed generation probe.
@@ -35,6 +36,7 @@ func recoverStartedCandidate(ctx context.Context, roots *upgradeServiceRoots, fi
 		}
 		return review(step)
 	}
+	var intentAt time.Time
 	var held *upgradeJournalSnapshot
 	intent := func(step context.Context, stable func(context.Context) error) (func(context.Context) error, error) {
 		updated, e := recordRollbackIntent(step, in.stage, started, proof, plan, func(current context.Context) error {
@@ -46,6 +48,7 @@ func recoverStartedCandidate(ctx context.Context, roots *upgradeServiceRoots, fi
 		if e != nil || updated == nil {
 			return nil, ErrRecoveryRequired
 		}
+		intentAt = time.Now().UTC()
 		held = updated
 		return func(current context.Context) error {
 			live, e := scanUpgradeRecords(roots.data)
@@ -69,7 +72,7 @@ func recoverStartedCandidate(ctx context.Context, roots *upgradeServiceRoots, fi
 		}
 		return nil
 	}
-	restored, err := restoreAfterIntent(ctx, roots, files, mixed, proof, held, stopped.units, stillStopped, revalidate, review, manager)
+	restored, err := restoreAfterIntent(ctx, intentAt, roots, files, mixed, proof, held, stopped.units, stillStopped, revalidate, review, manager)
 	if err != nil {
 		return nil, zero, ErrRecoveryRequired
 	}

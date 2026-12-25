@@ -33,6 +33,10 @@ type UnverifiedReceipt struct {
 	Evidence        Completion `json:"evidence"`
 }
 
+// RollbackFailureReceipt records the restored service files and the
+// retained staged agent. Only the original generation was verified.
+type RollbackFailureReceipt UnverifiedReceipt
+
 // CompletedStages returns a fresh slice in journal order.
 func CompletedStages() []string {
 	return []string{"intent", "staged", "admission_closed", "helper_quiescent",
@@ -54,7 +58,7 @@ type Completion struct {
 	Files                []ReceiptFile `json:"files"`
 }
 
-// ReceiptFile records the replacement file with permission bits only.
+// ReceiptFile records the observed file with permission bits only.
 type ReceiptFile struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
@@ -84,15 +88,30 @@ func (r UnverifiedReceipt) Valid() bool {
 		r.Evidence.validEvidence(r.Binding, r.LastStageSHA256, n)
 }
 
+// Valid requires rollback_intent immediately after swap_intent or
+// helper_started. The caller must compare the files with the originals
+// and the staged release before publishing the receipt.
+func (r RollbackFailureReceipt) Valid() bool {
+	n := len(r.Stages)
+	return r.Outcome == "rollback_failed" && (n == 7 || n == 9) &&
+		r.Stages[n-1] == "rollback_intent" && slices.Equal(r.Stages[:n-1], CompletedStages()[:n-1]) &&
+		r.Evidence.ToGenerationSHA256 == "" &&
+		r.Evidence.validCommonEvidence(r.Binding, r.LastStageSHA256, n)
+}
+
 func (c *Completion) validEvidence(binding ReplayBinding, lastStage string, stages int) bool {
+	return c != nil && receiptDigest.MatchString(c.ToGenerationSHA256) &&
+		c.FromGenerationSHA256 != c.ToGenerationSHA256 && c.validCommonEvidence(binding, lastStage, stages)
+}
+
+func (c *Completion) validCommonEvidence(binding ReplayBinding, lastStage string, stages int) bool {
 	if c == nil || c.Version != 1 || c.Class != "ii" || c.Ready != "not_claimed" ||
-		len(c.StageTimes) != stages || c.FromManifestSHA256 == c.ToManifestSHA256 ||
-		c.FromGenerationSHA256 == c.ToGenerationSHA256 {
+		len(c.StageTimes) != stages || c.FromManifestSHA256 == c.ToManifestSHA256 {
 		return false
 	}
 	for _, digest := range []string{binding.FromReceiptSHA256, binding.PlanSHA256,
 		binding.AuthorizationSHA256, lastStage, c.FromManifestSHA256,
-		c.ToManifestSHA256, c.FromGenerationSHA256, c.ToGenerationSHA256} {
+		c.ToManifestSHA256, c.FromGenerationSHA256} {
 		if !receiptDigest.MatchString(digest) {
 			return false
 		}

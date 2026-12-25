@@ -66,6 +66,19 @@ func appendStoppedJournal(ctx context.Context, s *terminalStage, authenticated *
 	if err != nil || !reflect.DeepEqual(expected, authenticated) || !roomForStart(expected.remaining, raw, intent, next) {
 		return nil, nil, ErrRecoveryRequired
 	}
+	var pending *upgradegrant.Pending
+	if !rollback && next == 9 {
+		pending = &upgradegrant.Pending{Authorization: intent.Binding.AuthorizationSHA256, Plan: intent.Binding.PlanSHA256}
+	}
+	return appendClosedRecord(ctx, s, expected, name, intent.Stage+".json", raw, next <= 1, pending, check, syncFile)
+}
+
+// The writer supplies a private copy of the exact journal it just
+// authenticated. Only admission_reopen_intent can publish a marker.
+func appendClosedRecord(ctx context.Context, s *terminalStage, expected *upgradeJournalSnapshot, name, file string, raw []byte, liveAgent bool, pending *upgradegrant.Pending, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
+	if (pending != nil) != (file == "admission_reopen_intent.json") || len(raw) == 0 || len(raw) > 16<<10 || int64(len(raw)) > expected.remaining {
+		return nil, nil, ErrRecoveryRequired
+	}
 	pins := upgradeJournalSnapshot{stamps: make(map[string]upgradeJournalStamp)}
 	parent, err := pins.open(s.data, "service-upgrade", true)
 	if err != nil {
@@ -121,7 +134,7 @@ func appendStoppedJournal(ctx context.Context, s *terminalStage, authenticated *
 		// Intent and staging run with a live agent. A heartbeat may replace
 		// identity.json while checked still pins the directory and
 		// excludes revocation and startup acknowledgements.
-		return checked(ctx) == nil && (next <= 1 || pins.stamps[state.Name()] == original) && s.intact() && upgradeAgentRecordAbsent(state, upgradeReportMarkerName)
+		return checked(ctx) == nil && (liveAgent || pins.stamps[state.Name()] == original) && s.intact() && upgradeAgentRecordAbsent(state, upgradeReportMarkerName)
 	}
 	if !absent() {
 		return nil, nil, ErrRecoveryRequired
@@ -131,10 +144,10 @@ func appendStoppedJournal(ctx context.Context, s *terminalStage, authenticated *
 			held.Close()
 		}
 	}()
-	if appendStartFile(dir, expected, name, intent.Stage+".json", raw, &held, syncFile) != nil || !absent() {
+	if appendStartFile(dir, expected, name, file, raw, &held, syncFile) != nil || !absent() {
 		return nil, nil, ErrRecoveryRequired
 	}
-	if rollback || next != 9 {
+	if pending == nil {
 		err = held.Close()
 		held = nil
 		if err != nil || upgradeReviewExpired(ctx) {
@@ -142,8 +155,7 @@ func appendStoppedJournal(ctx context.Context, s *terminalStage, authenticated *
 		}
 		return expected, nil, nil
 	}
-	pair := upgradegrant.Pending{Authorization: intent.Binding.AuthorizationSHA256, Plan: intent.Binding.PlanSHA256}
-	marker, err := s.publishPending(ctx, pair, checked, syncFile)
+	marker, err := s.publishPending(ctx, *pending, checked, syncFile)
 	if err != nil {
 		return nil, nil, ErrRecoveryRequired
 	}
