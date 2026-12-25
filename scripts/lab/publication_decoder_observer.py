@@ -1,0 +1,199 @@
+"""Read-only Linux observer for an authorized, supervised v2 decoder drill.
+
+Call from outside the service cgroup. The driver supplies validated product
+records at synchronous response boundaries. No grants or request bodies.
+"""
+from contextlib import contextmanager, ExitStack
+from copy import deepcopy
+import hashlib
+import json
+import os
+import re
+import select
+import stat
+import time
+
+from node_memory_pressure import CG, LEAF, check_mounts, process, protected_directory, read
+from publication_crash_fixture import node_executable
+from publication_decoder_evidence import SELECTOR, canonical, compare_decoder, number, require, unique
+
+
+def _counter(raw):
+    require(re.fullmatch(r'(?:0|[1-9][0-9]{0,19})', raw) and int(raw) < 2**64,
+            'invalid kernel counter')
+    return int(raw)
+
+
+def _events(raw):
+    counters = {}
+    for line in raw.removesuffix('\n').split('\n'):
+        name, value = line.split(' ')
+        require(re.fullmatch('[a-z][a-z0-9_]*', name) and name not in counters,
+                'invalid memory event')
+        counters[name] = _counter(value)
+    require({'low', 'high', 'max', 'oom', 'oom_kill'} <= counters.keys(),
+            'missing memory event')
+    return counters
+
+
+def _leaf_read(directory, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+    try:
+        require(stat.S_ISREG(os.fstat(fd).st_mode), 'unexpected cgroup entry')
+        raw = bytearray()
+        while len(raw) <= 4096:
+            block = os.read(fd, 4097 - len(raw))
+            if not block:
+                require(raw.endswith(b'\n'), 'incomplete cgroup observation')
+                return raw.decode('ascii')
+            raw.extend(block)
+        raise ValueError('oversized cgroup observation')
+    finally:
+        os.close(fd)
+
+
+def _stamp(st):
+    require(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022
+            and st.st_mode & 0o111 and st.st_size > 0, 'untrusted node executable')
+    return st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns, st.st_mtime_ns
+
+
+def _open_node(stack, digest):
+    path = node_executable(digest)
+    protected_directory(path.parent)
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    stack.callback(os.close, fd)
+    expected = _stamp(os.fstat(fd))
+    h = hashlib.sha256()
+    remaining = expected[2]
+    while remaining:
+        block = os.read(fd, min(remaining, 1 << 20))
+        require(block, 'short node executable')
+        h.update(block)
+        remaining -= len(block)
+    require(not os.read(fd, 1) and h.hexdigest() == digest, 'node executable digest')
+    return path, fd, expected
+
+
+def _mounts():
+    raw = read('/proc/self/mountinfo')
+    check_mounts(raw)
+    for line in raw.splitlines():
+        fields = line.split(' ')
+        target = fields[4]
+        if target == '/sys/fs/cgroup':
+            require(fields[3] == '/', 'unexpected cgroup root')
+        elif target.startswith('/sys/fs/cgroup/'):
+            service = '/sys/fs/cgroup' + CG
+            require(not (service == target or service.startswith(target + '/')
+                         or target.startswith(service + '/')), 'overlaid service cgroup')
+
+
+def _identity(directory, node, watcher):
+    path, fd, expected = node
+    _mounts()
+    own = read('/proc/self/cgroup').removesuffix('\n')
+    require(own.startswith('0::/') and '\n' not in own and own != '0::' + CG
+            and not own.startswith('0::' + CG + '/'), 'observer inside node service')
+    st = os.fstat(directory)
+    require(protected_directory(LEAF) == [st.st_dev, st.st_ino], 'service cgroup replaced')
+    with os.scandir(directory) as entries:
+        require(not any(entry.is_dir(follow_symlinks=False) for entry in entries),
+                'unexpected node subgroup')
+    pid = _counter(_leaf_read(directory, 'cgroup.procs').removesuffix('\n'))
+    require(pid > 1, 'invalid node pid')
+    current = process(pid, path)
+    require(current['state'] in ('R', 'S', 'D') and not watcher.poll(0), 'node exited or stopped')
+    require(_stamp(path.lstat()) == expected == _stamp(os.fstat(fd)), 'node executable changed')
+    return dict(pid=pid, start_ticks=_counter(current['start_ticks']),
+                boot_id=read('/proc/sys/kernel/random/boot_id', 64).removesuffix('\n'),
+                cgroup=CG, cgroup_device=st.st_dev, cgroup_inode=st.st_ino)
+
+
+def _memory(directory):
+    before = _events(_leaf_read(directory, 'memory.events.local'))
+    sample = {name: _counter(_leaf_read(directory, name).removesuffix('\n'))
+              for name in ('memory.current', 'memory.peak', 'memory.max', 'memory.swap.max')}
+    require(_events(_leaf_read(directory, 'memory.events.local')) == before,
+            'memory event during observation')
+    sample['memory.events.local'] = before
+    return sample
+
+
+@contextmanager
+def decoder_window(*, pins, command):
+    """Yield a single-use collector. Call record at each handoff, then finish."""
+    pins, command = deepcopy(pins), deepcopy(command)
+    require(hashlib.sha256(canonical(command)).hexdigest() == pins['command_sha256']
+            and command['version'] == 4 and command['action'] == 'machine.restore.publication'
+            and canonical(command['publication_restore']['publication_format']) == canonical(SELECTOR)
+            and command['publication_restore']['publication_manifest_sha256'] == pins['publication_manifest_sha256']
+            and command['node_id'] == pins['node_id']
+            and command['node_generation_sha256'] == pins['node_generation_sha256'],
+            'unreviewed restore')
+    raw = pins['policy_json']
+    require(hashlib.sha256(raw).hexdigest() == pins['resource_policy_sha256'], 'policy pin')
+    policy = json.loads(raw, object_pairs_hook=unique)['node']
+    require(number(policy['transfer_slots']) == 1 and number(policy['swap_max_bytes']) == 0,
+            'node policy')
+    limit = number(policy['memory_max_bytes'], 1)
+    with ExitStack() as stack:
+        _mounts()
+        node = _open_node(stack, pins['node_executable_sha256'])
+        directory = os.open(LEAF, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        stack.callback(os.close, directory)
+        watcher = select.poll()
+        initial = _identity(directory, node, watcher)
+        pidfd = os.pidfd_open(initial['pid'])
+        stack.callback(os.close, pidfd)
+        watcher.register(pidfd, select.POLLIN)
+
+        def sample():
+            require(_identity(directory, node, watcher) == initial, 'changed node identity')
+            reading = _memory(directory)
+            tick = time.monotonic_ns()
+            require(_identity(directory, node, watcher) == initial, 'changed node identity')
+            require(reading['memory.max'] == limit and reading['memory.swap.max'] == 0
+                    and 0 < reading['memory.current'] <= reading['memory.peak'] <= limit,
+                    'service memory interval')
+            return dict(initial, monotonic_ns=tick, **reading)
+
+        window = _Window(pins, command, sample)
+        stack.callback(window.close)
+        yield window
+
+
+class _Window:
+    def __init__(self, pins, command, sample):
+        self._pins = pins
+        self._command = command
+        self._sample = sample
+        self._rows = []
+
+    def close(self):
+        self._sample = None
+
+    def record(self, boundary, receipt):
+        sample = self._sample
+        self.close()  # A missed or invalid handoff cannot be retried.
+        require(sample and len(self._rows) < 3 and
+                boundary == ('begin', 'write', 'seal')[len(self._rows)], 'unexpected boundary')
+        field = 'ack' if boundary == 'write' else 'status'
+        require(receipt['command_sha256'] == self._pins['command_sha256'], 'wrong command')
+        if field == 'status':
+            require(receipt['state'] == ('receiving' if boundary == 'begin' else 'prepared'),
+                    'wrong import state')
+        row = sample()
+        row.update({k: self._pins[k] for k in ('node_id', 'node_generation_sha256',
+                    'node_executable_sha256', 'resource_policy_sha256', 'command_sha256')})
+        row.update(boundary=boundary, operation_id=self._command['operation_id'])
+        row[field] = deepcopy(receipt)
+        self._rows.append(row)
+        self._sample = sample
+
+    def finish(self, *, release, manifest, journal):
+        ready = self._sample and len(self._rows) == 3
+        self.close()
+        require(ready, 'incomplete observation')
+        return compare_decoder(pins=self._pins, command=self._command, samples=self._rows,
+                               release=release, manifest=manifest, journal=journal)
