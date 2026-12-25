@@ -239,3 +239,30 @@ with Python 3 available. The nodeclient CI job requires an explicit pass.
 The test constructs the helper replies and uses simulated service memory
 samples. It provides no installed measurement or second-host evidence.
 Compressed admission remains disabled.
+
+### Supervised decoder sampling on 26 December 2026
+
+The [Linux observer](../scripts/lab/publication_decoder_observer.py) is a
+read-only library for a separately authorized supervisor outside the node
+service. Before opening `decoder_window(pins=..., command=...)`, validate
+the product records and independently establish the installed generation,
+executable, policy, command and manifest pins. The observer checks the
+binary digest and compares kernel limits with the pinned policy. It cannot
+establish which generation or policy the running process loaded.
+
+Hold the worker after each synchronous reply. Call `record` with
+`begin` and the receiving status, `write` and the selected gzip extent
+acknowledgement, then `seal` and the prepared status. Supply decoded
+replies without grants or request bodies. Call
+`finish(release=..., manifest=..., journal=...)` once to compare all
+three observations with the publication and terminal record. Discard
+the window after any missed handoff or error.
+
+Each reading checks the same live process via a pidfd, boot ID and start
+ticks, executable identity and a single-process service cgroup without
+subgroups or nested mounts. Local memory events must remain stable around
+the counter reads. The observer never resets the peak. The result includes
+all service allocations since the kernel peak baseline, including activity
+before the import. The observer cannot attribute bytes to the decoder.
+Transport from the installed worker, independent witnessing and a real
+measurement remain open. Compressed admission stays disabled.

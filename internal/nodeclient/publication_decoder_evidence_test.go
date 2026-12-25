@@ -30,6 +30,8 @@ func TestPublicationDecoderEvidenceContract(t *testing.T) {
 	cmd := exec.CommandContext(ctx, python, "-IB", "-c", `
 import base64, json, os, sys
 sys.path.insert(0, os.getcwd())
+from copy import deepcopy
+from test_publication_decoder_observer import measured
 from publication_decoder_evidence import compare_decoder
 from test_publication_decoder_evidence import fixture
 
@@ -47,6 +49,8 @@ for sample, field in zip(samples, ('status', 'ack', 'status')):
 case['samples'] = samples
 if compare_decoder(**case) != samples[-1]['memory.peak']:
     raise AssertionError('missing decoder peak')
+if measured(deepcopy(case)) != samples[-1]['memory.peak']:
+    raise AssertionError('missing observed decoder peak')
 samples[1]['ack']['bytes'] -= 1
 try:
     compare_decoder(**case)

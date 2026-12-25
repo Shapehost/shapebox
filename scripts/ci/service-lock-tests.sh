@@ -2,6 +2,7 @@
 # Run both complete packages. A root-only subtest can skip under a passing parent.
 set -euo pipefail
 bash scripts/ci/interruption-tests.sh upgradegrant
+bash scripts/ci/interruption-tests.sh localhelper
 results=$(mktemp)
 trap 'rm -f "$results"' EXIT
 go test -count=1 -timeout 45m -v ./internal/serviceinstall ./internal/nodeteardown 2>&1 | tee "$results"

@@ -10980,3 +10980,15 @@ Five Python tests, Go vet and runner shell syntax passed. The helper
 responses were constructed from fixture records. Installed memory use,
 source-independent recovery and provider qualification remain open.
 Compressed admission stays disabled.
+
+### M4-02 decoder observation on 26 December
+
+The [observer](../../compressed-publications-design.md#supervised-decoder-sampling-on-26-december-2026)
+passed 15 Python tests across the sampler and comparator with simulated
+Linux state. The Go mixed-publication contract passed under the race
+detector through both paths. Helper framing and lookup tests passed,
+as did Go vet, Linux amd64 helper test compilation and shell syntax.
+Both root-only Unix cases skipped locally. Linux CI now requires explicit
+passes for legacy and v2 commands through Begin, both disk writes,
+Lookup and Seal with a fake manager. The test compares complete wire
+acknowledgements including index zero. Installed evidence is outstanding.

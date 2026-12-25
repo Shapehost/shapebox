@@ -21,6 +21,10 @@ case "${1:-}" in
       TestPruneIncompleteEntryWithMultipleFiles
     )
     ;;
+  localhelper)
+    pattern='^TestPublicationImportUnixWriterMatchesFramedServer$'
+    required=(TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
+    ;;
   upgradegrant)
     pattern='^Test(Publication|StartChannel)$'
     required=(TestStartChannel TestStartChannel/{wrong_conn,release_missing,release_duplicate,release_mismatch,release_pid,release_address,release_noncanonical,release_oversize,release_timeout,release_canceled,release_wrong_kind}
