@@ -14,6 +14,10 @@ type runningReportReview struct {
 // Only the authenticated journal and the independently pinned executable
 // select the target. Sample both processes on each side of the node-UID GET.
 func (r runningReportReview) compare(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp) (string, error) {
+	return r.compareDuring(ctx, proof, plan, target, nil)
+}
+
+func (r runningReportReview) compareDuring(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, inspect func(runningUpgradeUnits) error) (string, error) {
 	if r.observe == nil || r.generation == nil || upgradeReviewExpired(ctx) {
 		return "", ErrRecoveryRequired
 	}
@@ -37,6 +41,9 @@ func (r runningReportReview) compare(ctx context.Context, proof upgradeHistorica
 	if err != nil || upgradeReviewExpired(ctx) || !got.Valid() ||
 		got.Generation.CgroupDevice != before.cgroupDevice || got.Generation.CgroupInode != before.cgroupInode ||
 		compareUpgradeReportGeneration(plan, proof, got.Generation) != nil {
+		return "", ErrRecoveryRequired
+	}
+	if inspect != nil && (inspect(before) != nil || upgradeReviewExpired(ctx)) {
 		return "", ErrRecoveryRequired
 	}
 	after, err := r.observe(ctx, installed, digest)
