@@ -134,7 +134,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		return nil
 	}
-	restart := func(step context.Context, restored *restoredSwap, stopped rollbackUnits) error {
+	restartFrom := func(step context.Context, restored *restoredSwap, expected stoppedGroupSample, inode uint64) error {
 		protected := func(current context.Context) error {
 			if swapCheck(current) != nil || !in.stage.intact() {
 				return ErrRecoveryRequired
@@ -149,8 +149,8 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		dispatch := helperDispatch{
 			clock: nodeHealthUsec,
 			observe: func(current context.Context, _ Plan) (rollbackUnits, error) {
-				now, e := observeStoppedGroups(current, freezer.root, proof)
-				if e != nil || now != halted {
+				now, e := observeStoppedGroupsFor(current, freezer.root, proof, inode)
+				if e != nil || now != expected {
 					return rollbackUnits{}, ErrRecoveryRequired
 				}
 				return now.units, nil
@@ -165,7 +165,14 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			start: func(current context.Context) error { return runSystemctl(current, "start", helperUnitName) },
 		}
 		health := helperHealthReview{clock: nodeHealthUsec, observe: observeStoppedUpgrade, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
-		_, _, e := startRestoredHelper(step, proof, plan, original, stopped, dispatch, health, protected)
+		health.cgroup = func() (uint64, uint64, error) {
+			dev, ino, e := runningUpgradeCgroup()
+			if ino == inode {
+				return 0, 0, ErrRecoveryRequired
+			}
+			return dev, ino, e
+		}
+		_, _, e := startRestoredHelper(step, proof, plan, original, expected.units, dispatch, health, protected)
 		return e
 	}
 	forms, authenticated, stopped, err := applyUpgradeSwap(ctx, roots, files, forms, in, proof, plan, installed, authenticated, stillStopped, func(step context.Context) error {
@@ -174,7 +181,12 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return ErrRecoveryRequired
 		}
 		return stillStopped(step)
-	}, restart)
+	}, func(step context.Context, restored *restoredSwap, stopped rollbackUnits) error {
+		if stopped != halted.units {
+			return ErrRecoveryRequired
+		}
+		return restartFrom(step, restored, halted, proof.Generation.CgroupInode)
+	})
 	swappedAt := time.Now().UTC()
 	if err != nil || swappedAt.Before(in.prior[len(in.prior)-1]) {
 		identity.close()
@@ -232,6 +244,9 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return now, nil
 	}
 	health := helperHealthReview{clock: nodeHealthUsec, observe: observe, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
+	var failed stoppedUpgradeUnits
+	var inode uint64
+	health.failedProbe = func(sample stoppedUpgradeUnits, group uint64) { failed, inode = sample, group }
 	var afterHelper *upgradeJournalSnapshot
 	recordHelper := func(step context.Context, stable func(context.Context) error) error {
 		var writeErr error
@@ -240,9 +255,31 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	}
 	verified, verifiedGeneration, err := health.verify(ctx, proof, plan, target, original, from, protected, recordHelper)
 	if err != nil || afterHelper == nil {
-		identity.close()
+		defer identity.close()
+		if err == nil || afterHelper != nil || inode == 0 || upgradeReviewExpired(ctx) || swapCheck(ctx) != nil {
+			return zero, ErrRecoveryRequired
+		}
+		pin, e := pinUpgradeFreezer(freezer.root, proof.Generation.CgroupDevice, inode)
+		if e != nil {
+			return zero, ErrRecoveryRequired
+		}
+		defer pin.close()
+		revalidate := func(step context.Context) error {
+			live, e := scan(step, true)
+			if e != nil || live != pinned {
+				return ErrRecoveryRequired
+			}
+			return swapCheck(step)
+		}
+		stop := candidateStop(pin, proof, installed, failed.process, swapCheck)
+		restored, sample, e := recoverStartedCandidate(ctx, roots, files, forms, in, proof, plan, started, halted, failed, inode, stop, revalidate, installedSwapReload())
+		if e != nil || restartFrom(ctx, restored, sample, inode) != nil {
+			return zero, ErrRecoveryRequired
+		}
+		// Restored helper health alone cannot certify node rollback.
 		return zero, ErrRecoveryRequired
 	}
+
 	in.prior = append(in.prior, time.Now().UTC())
 	if in.prior[len(in.prior)-1].Before(in.prior[len(in.prior)-2]) {
 		identity.close()

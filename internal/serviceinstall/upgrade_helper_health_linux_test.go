@@ -73,7 +73,7 @@ func testHelperHealth(t *testing.T, restored bool) {
 			helper.MainPID = proc.pid
 			sample := stoppedUpgradeUnits{
 				node:    upgradeUnitObservation{ServiceState: node, changed: from - 100},
-				helper:  upgradeUnitObservation{ServiceState: helper, control: helperMemoryCgroup, changed: from + 100},
+				helper:  upgradeUnitObservation{ServiceState: helper, control: helperMemoryCgroup, changed: from + 100, started: from + 10, invocation: "0123456789abcdef0123456789abcdef"},
 				process: proc, bootID: g.BootID,
 				meminfo: fmt.Sprintf("MemTotal: %d kB\n", proof.Host.MemoryTotalBytes/1024),
 			}
@@ -125,7 +125,14 @@ func testHelperHealth(t *testing.T, restored bool) {
 				cancel()
 			}
 			observations, groups, probes, writes := 0, 0, 0, 0
+			captured := false
 			h := helperHealthReview{
+				failedProbe: func(current stoppedUpgradeUnits, inode uint64) {
+					if captured || current != sample || inode != g.CgroupInode || writes != 0 || observations < 2 || groups < 2 {
+						t.Fatal("unconfirmed candidate")
+					}
+					captured = true
+				},
 				clock: func() (uint64, error) {
 					if name == "clock_error" {
 						return 0, ErrRecoveryRequired
@@ -209,6 +216,10 @@ func testHelperHealth(t *testing.T, restored bool) {
 				wantWrites = 0
 			} else {
 				got, digest, err = h.verify(ctx, proof, plan, target, original, from, check, record)
+			}
+			wantCapture := !restored && (name == "generation_error" || name == "generation_digest" || name == "preflight" || name == "stack")
+			if captured != wantCapture {
+				t.Fatal("unexpected candidate capture", captured)
 			}
 			if name == "stable" {
 				if err != nil || got != sample || digest != g.SHA256() || writes != wantWrites || probes != 1 || observations < 2 || groups < 2 {

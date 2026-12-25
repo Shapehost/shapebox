@@ -42,6 +42,17 @@ func restoreStoppedSwap(ctx context.Context, roots *upgradeServiceRoots, files u
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
+	return restoreAfterIntent(ctx, roots, files, mixed, proof, held, stopped, owned, revalidate, review, manager)
+}
+
+func restoreAfterIntent(ctx context.Context, roots *upgradeServiceRoots, files upgradeFormFiles, mixed upgradeFormScan, proof upgradeHistoricalProof, held *upgradeJournalSnapshot, stopped rollbackUnits, owned, revalidate, review func(context.Context) error, manager upgradeSwapReload) (*restoredSwap, error) {
+	if held == nil || len(held.attempts) == 0 {
+		return nil, ErrRecoveryRequired
+	}
+	records := held.records[held.attempts[len(held.attempts)-1]]
+	if records["rollback_intent.json"] == "" || records["plan.json"] == "" {
+		return nil, ErrRecoveryRequired
+	}
 	prefix := func(step context.Context) error {
 		if owned(step) != nil {
 			return ErrRecoveryRequired
@@ -56,7 +67,7 @@ func restoreStoppedSwap(ctx context.Context, roots *upgradeServiceRoots, files u
 		return nil, ErrRecoveryRequired
 	}
 	restored, err := restoreUpgradeFiles(ctx, roots, files, mixed, hash([]byte(records["plan.json"])), prefix, (*os.File).Sync)
-	if err != nil || !maps.Equal(restored.files[1], before.files[0]) {
+	if err != nil || !maps.Equal(restored.files[1], mixed.files[0]) {
 		return nil, ErrRecoveryRequired
 	}
 	confirm := func(step context.Context) error {

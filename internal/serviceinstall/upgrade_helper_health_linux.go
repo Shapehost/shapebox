@@ -10,10 +10,11 @@ import (
 )
 
 type helperHealthReview struct {
-	clock      func() (uint64, error)
-	observe    func(context.Context, string, Plan) (stoppedUpgradeUnits, error)
-	cgroup     func() (uint64, uint64, error)
-	generation func(context.Context, int) (hostruntime.GenerationObservation, error)
+	failedProbe func(stoppedUpgradeUnits, uint64)
+	clock       func() (uint64, error)
+	observe     func(context.Context, string, Plan) (stoppedUpgradeUnits, error)
+	cgroup      func() (uint64, uint64, error)
+	generation  func(context.Context, int) (hostruntime.GenerationObservation, error)
 }
 
 func (h helperHealthReview) verify(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, from uint64, check func(context.Context) error, record func(context.Context, func(context.Context) error) error) (stoppedUpgradeUnits, string, error) {
@@ -85,21 +86,6 @@ func (h helperHealthReview) verifyStart(ctx context.Context, proof upgradeHistor
 		return zero, "", ErrRecoveryRequired
 	}
 	got, err := h.generation(ctx, first.process.pid)
-	if err != nil || !owned() || !got.Valid() || got.Generation.CgroupDevice != dev || got.Generation.CgroupInode != ino {
-		return zero, "", ErrRecoveryRequired
-	}
-	if restored {
-		want := proof.Generation
-		if !got.Generation.ValidQualificationGeneration() || ino == want.CgroupInode {
-			return zero, "", ErrRecoveryRequired
-		}
-		want.CgroupInode = ino
-		if !reflect.DeepEqual(got.Generation, want) {
-			return zero, "", ErrRecoveryRequired
-		}
-	} else if compareUpgradeReportGeneration(plan, proof, got.Generation) != nil {
-		return zero, "", ErrRecoveryRequired
-	}
 	// Bracket the probe and any durable append with the same helper and
 	// delegated cgroup. The memory counters may legitimately fluctuate.
 	stable := func(step context.Context) error {
@@ -115,6 +101,34 @@ func (h helperHealthReview) verifyStart(ctx context.Context, proof upgradeHistor
 			return ErrRecoveryRequired
 		}
 		return nil
+	}
+	// Capture only a failed probe of the same running candidate. An
+	// uncertain append or an expired observation never grants a stop.
+	if !owned() {
+		return zero, "", ErrRecoveryRequired
+	}
+	failed := err != nil || !got.Valid()
+	if !failed && (got.Generation.CgroupDevice != dev || got.Generation.CgroupInode != ino) {
+		return zero, "", ErrRecoveryRequired
+	}
+	if !restored && (failed || compareUpgradeReportGeneration(plan, proof, got.Generation) != nil) {
+		if h.failedProbe != nil && dev == proof.Generation.CgroupDevice && ino != proof.Generation.CgroupInode && first.helper.validInvocation() && first.helper.started >= from && stable(ctx) == nil {
+			h.failedProbe(first, ino)
+		}
+		return zero, "", ErrRecoveryRequired
+	}
+	if failed {
+		return zero, "", ErrRecoveryRequired
+	}
+	if restored {
+		want := proof.Generation
+		if !got.Generation.ValidQualificationGeneration() || ino == want.CgroupInode {
+			return zero, "", ErrRecoveryRequired
+		}
+		want.CgroupInode = ino
+		if !reflect.DeepEqual(got.Generation, want) {
+			return zero, "", ErrRecoveryRequired
+		}
 	}
 	if stable(ctx) != nil || (!restored && record(ctx, stable) != nil) || stable(ctx) != nil {
 		return zero, "", ErrRecoveryRequired

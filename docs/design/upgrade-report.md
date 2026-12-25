@@ -930,3 +930,21 @@ That absence cannot establish which protocol the binary implements.
 The pre-rename REV_S3 installation requires reinstall. Missing startup
 acknowledgement never selects the legacy comparison. A modern rollback
 also needs heartbeat evidence without a pending upgrade marker.
+
+## Candidate generation failure before admission reopens
+
+After a confirmed start and durable `helper_started`, the active writer
+can [stop the candidate](../../internal/serviceinstall/upgrade_candidate_stop_linux.go)
+once if its generation probe fails while the same process, invocation,
+delegated cgroup and service peers remain observable. An expired probe,
+a conflicting cgroup in a valid reply or an uncertain journal append
+leaves recovery to the operator. A restored helper cannot take this path.
+
+The writer checks the target files, original backups, release identities,
+rollback floors and state-write declaration before it syncs rollback
+intent. It checks the same journal before and after the stop. A lost
+reply prevents [file restoration](../../internal/serviceinstall/upgrade_candidate_restore_linux.go).
+After a confirmed stop, the empty helper group may disappear or retain
+the candidate inode. Restoration and reload use this new stopped sample.
+The source helper must start in a group distinct from both previous
+groups. The node stays stopped and the result remains recovery required.

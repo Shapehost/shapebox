@@ -10046,3 +10046,20 @@ nine source policy cases. Linux integration vet, path guard and shell
 syntax passed. The [corrected restoration tests](https://github.com/Shapehost/shapebox/actions/runs/51823764288/job/160216621215)
 and [PostgreSQL integration](https://github.com/Shapehost/shapebox/actions/runs/51823764288/job/160216621165)
 passed on `e0be42a`. No installed drill ran.
+
+### Candidate generation failure on 25 December
+
+S08 now covers a [failed generation probe](../../design/upgrade-report.md#candidate-generation-failure-before-admission-reopens)
+between a recorded helper start and verification. The private writer
+checks rollback eligibility and records intent before a single stop.
+It requires a fresh stopped observation before restoring the source.
+Linux CI requires 29 stop cases and five recovery sequences, including
+a lost reply and a changed journal. The path guard, shell syntax,
+Linux integration vet and 15 selected portable race suites passed locally.
+
+The [Linux restoration job](https://github.com/Shapehost/shapebox/actions/runs/51823900272/job/160217063241)
+passed the stopped swap, source dispatch and helper health tests on
+`bc08e8b`. The [legacy health job](https://github.com/Shapehost/shapebox/actions/runs/51824434941/job/160218630908)
+passed the helper invocation, journal and legacy node checks on `9bae06b`.
+Node restart, independent heartbeat evidence and a terminal outcome
+remain open. No installed drill ran.

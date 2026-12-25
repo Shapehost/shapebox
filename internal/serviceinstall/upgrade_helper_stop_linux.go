@@ -80,6 +80,10 @@ func (h helperStop) run(ctx context.Context, installed Plan, original upgradeHel
 }
 
 func observeStoppedGroups(ctx context.Context, root *os.File, proof upgradeHistoricalProof) (stoppedGroupSample, error) {
+	return observeStoppedGroupsFor(ctx, root, proof, proof.Generation.CgroupInode)
+}
+
+func observeStoppedGroupsFor(ctx context.Context, root *os.File, proof upgradeHistoricalProof, inode uint64) (stoppedGroupSample, error) {
 	var zero stoppedGroupSample
 	if !stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
@@ -89,7 +93,7 @@ func observeStoppedGroups(ctx context.Context, root *os.File, proof upgradeHisto
 		return zero, ErrRecoveryRequired
 	}
 	ids, err := rollbackGroups(root, proof.Generation.CgroupDevice, units, proof.Installed.Forwarding != nil)
-	if err != nil || ids[3] != 0 && ids[3] != proof.Generation.CgroupInode || !stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
+	if err != nil || ids[3] != 0 && ids[3] != inode || !stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
 	return stoppedGroupSample{units, ids}, nil
@@ -108,15 +112,7 @@ func stopBeforeSwap(ctx context.Context, freezer *upgradeFreezerPin, original up
 	h := helperStop{
 		clock: nodeHealthUsec,
 		before: func(step context.Context) (stoppedUpgradeUnits, error) {
-			current, err := observeStoppedUpgrade(step, original.digest, proof.Installed)
-			if err != nil || !current.sameStoppedStart(current, proof.Host.MemoryTotalBytes) {
-				return stoppedUpgradeUnits{}, ErrRecoveryRequired
-			}
-			group, err := boundedMemoryRead("/proc/" + strconv.Itoa(original.pid) + "/cgroup")
-			if err != nil || string(group) != "0::"+helperMemoryCgroup+"/supervisor\n" {
-				return stoppedUpgradeUnits{}, ErrRecoveryRequired
-			}
-			return current, nil
+			return observeHelperBeforeStop(step, original, proof.Installed, proof.Host.MemoryTotalBytes)
 		},
 		stop: func(step context.Context) error {
 			dispatched = true
@@ -165,4 +161,43 @@ func stopBeforeSwap(ctx context.Context, freezer *upgradeFreezerPin, original up
 		return nil, zero, ErrRecoveryRequired
 	}
 	return advanced, sample, nil
+}
+
+func observeHelperBeforeStop(step context.Context, original upgradeHelperProcess, installed Plan, memory uint64) (stoppedUpgradeUnits, error) {
+	current, err := observeStoppedUpgrade(step, original.digest, installed)
+	if err != nil || !current.sameStoppedStart(current, memory) {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	group, err := boundedMemoryRead("/proc/" + strconv.Itoa(original.pid) + "/cgroup")
+	if err != nil || string(group) != "0::"+helperMemoryCgroup+"/supervisor\n" {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	return current, nil
+}
+
+func candidateStop(pin *upgradeFreezerPin, proof upgradeHistoricalProof, installed Plan, process upgradeHelperProcess, check func(context.Context) error) helperStop {
+	thawed := func() bool {
+		requested, frozen, err := pin.state()
+		return err == nil && !requested && !frozen
+	}
+	return helperStop{
+		check: check, clock: nodeHealthUsec,
+		before: func(step context.Context) (stoppedUpgradeUnits, error) {
+			if !thawed() {
+				return stoppedUpgradeUnits{}, ErrRecoveryRequired
+			}
+			current, err := observeHelperBeforeStop(step, process, installed, proof.Host.MemoryTotalBytes)
+			if err != nil || !thawed() {
+				return stoppedUpgradeUnits{}, ErrRecoveryRequired
+			}
+			return current, nil
+		},
+		stop: func(step context.Context) error {
+			_, err := runBoundedServiceCommand(step, "/usr/bin/systemctl", "stop", helperUnitName)
+			return err
+		},
+		after: func(step context.Context) (stoppedGroupSample, error) {
+			return observeStoppedGroupsFor(step, pin.root, proof, pin.inode)
+		},
+	}
 }
