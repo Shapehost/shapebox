@@ -463,14 +463,18 @@ block teardown. Separate reviews cannot be combined into an authorization
 to clear mixed history. This decision permits no archive changes.
 
 The [retained history comparison](../../internal/nodeteardown/retained_review_linux.go)
-requires the original workload decision for each receipt in witness order.
-Under the DATA lock it checks the exact compact decision bytes, host,
-machine identity, enrollment, node and installation digest before asking
-the witness. Missing or exchanged decisions block comparison. A signed
-head with more entries requires a new complete set of evidence. A lab
-decision accepting loss cannot establish workload completion. The
-[single-installation reader](../../internal/nodeteardown/retained_readback_linux.go)
-also checks the saved installation plan and refuses additional journals.
+requires an independently retained installation plan, installation
+record and workload decision for each receipt in witness order. Under
+the DATA lock it checks the canonical installation plan bytes, plan
+digest and original DATA identity. Each receipt must match its own
+plan file, intent, completion and enrolled node. The exact compact
+decision must bind that installation, machine and node and record
+workload completion. A lab decision accepting loss is insufficient.
+
+Missing or exchanged evidence blocks comparison before the first
+witness challenge. A longer signed history requires a new complete
+set of evidence. The [single-installation reader](../../internal/nodeteardown/retained_readback_linux.go)
+uses the same plan checks and refuses additional journals.
 Neither comparison supplies the separate two-admin approvals.
 
 The [export verifier](../../internal/machines/teardown_inventory_approval.go)

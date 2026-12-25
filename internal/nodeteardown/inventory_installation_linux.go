@@ -14,15 +14,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Local portion of a private installation review. The original, independently
-// retained pins are inputs. Reconstructing them from today's directory would
-// allow a reinstall to select its own history.
-type installationObservation struct {
-	NodeID       string
-	Journal      Install
-	DataIdentity [32]byte
-}
-
 // Hash the original tuple, even if a later boot renumbered the mount or
 // device. Live checks below still compare both numbers within a single boot.
 func originalDataDigest(ip serviceinstall.Plan, live Host) ([32]byte, bool) {

@@ -11,14 +11,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// reviewOriginalLocked compares a single original installation after reuse.
-// The caller authenticates the saved installation plan, journal pins, archive
-// identities and witness key independently. No live installation path is read.
-// A match authorizes no apply or change to retained history.
-func (w retainedWitness) reviewOriginalLocked(ctx context.Context, env Environment, root *fsys, host Host, pin retainedPin, anchors []Anchor, targets map[string]Identity, expected installationObservation, rawPlan, rawDecision []byte) bool {
-	if ctx == nil || ctx.Err() != nil || w.fetch == nil || !inventoryKeyPresent(w.key) ||
-		!nodeID.MatchString(expected.NodeID) || expected.Journal.Shape != ShapeComplete ||
-		len(rawDecision) > MaxDecisionBytes || len(rawPlan) > maxConfigFile || FileSHA256(rawPlan) != expected.Journal.InstallPlanFileSHA256 {
+func (expected installationObservation) matchesRetainedPlan(host Host, rawPlan []byte) bool {
+	if !nodeID.MatchString(expected.NodeID) || expected.Journal.Shape != ShapeComplete ||
+		len(rawPlan) > maxConfigFile || FileSHA256(rawPlan) != expected.Journal.InstallPlanFileSHA256 {
 		return false
 	}
 	ip, err := serviceinstall.ParsePlan(rawPlan)
@@ -30,7 +25,16 @@ func (w retainedWitness) reviewOriginalLocked(ctx context.Context, env Environme
 		return false
 	}
 	digest, ok := originalDataDigest(ip, host)
-	if !ok || digest != expected.DataIdentity {
+	return ok && digest == expected.DataIdentity
+}
+
+// reviewOriginalLocked compares a single original installation after reuse.
+// The caller authenticates the saved installation plan, journal pins, archive
+// identities and witness key independently. No live installation path is read.
+// A match authorizes no apply or change to retained history.
+func (w retainedWitness) reviewOriginalLocked(ctx context.Context, env Environment, root *fsys, host Host, pin retainedPin, anchors []Anchor, targets map[string]Identity, expected installationObservation, rawPlan, rawDecision []byte) bool {
+	if ctx == nil || ctx.Err() != nil || w.fetch == nil || !inventoryKeyPresent(w.key) ||
+		len(rawDecision) > MaxDecisionBytes || !expected.matchesRetainedPlan(host, rawPlan) {
 		return false
 	}
 	// Local inventory callbacks must not be able to change the trust key.

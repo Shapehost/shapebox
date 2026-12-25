@@ -16,21 +16,29 @@ import (
 // current host, original verification records and retained witness key.
 // The DATA lock spans both nonce exchanges and all local observations.
 // A match authorizes no installation, journal change or checkpoint update.
-func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, decisions [][]byte) bool {
-	if w.fetch == nil || !inventoryKeyPresent(w.key) || !retainedWitnessPins(prior) || len(decisions) != len(prior) {
+func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, originals []retainedInstallation) bool {
+	if w.fetch == nil || !inventoryKeyPresent(w.key) || !retainedWitnessPins(prior) || len(originals) != len(prior) {
 		return false
 	}
 	prior = slices.Clone(prior)
 	w.key = bytes.Clone(w.key)
-	decisions = slices.Clone(decisions)
-	for i, raw := range decisions {
-		if len(raw) > MaxDecisionBytes {
+	// At most 32 installations. Own each plan and decision before any
+	// filesystem or witness callback can change the caller's buffers.
+	originals = slices.Clone(originals)
+	for i, v := range originals {
+		if len(v.plan) > maxConfigFile || len(v.decision) > MaxDecisionBytes {
 			return false
 		}
-		decisions[i] = bytes.Clone(raw)
+		originals[i].plan = bytes.Clone(v.plan)
+		originals[i].decision = bytes.Clone(v.decision)
 	}
 	return withRetainedLock(ctx, env, root, host, o, func(ctx context.Context, fs *fsys, data int, held func() bool, o retainedObservation) bool {
-		if !retainedDecisionsMatch(host, prior, o.Journals, decisions) || !held() {
+		for _, v := range originals {
+			if !held() || !v.expected.matchesRetainedPlan(host, v.plan) {
+				return false
+			}
+		}
+		if !retainedDecisionsMatch(host, prior, o.Journals, originals) || !held() {
 			return false
 		}
 		fetch := w.fetch

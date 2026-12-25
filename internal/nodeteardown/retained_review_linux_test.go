@@ -13,18 +13,39 @@ import (
 )
 
 func TestRetainedJournalWitness(t *testing.T) {
-	for _, name := range []string{"stable", "blocked", "different decision", "longer history", "first journal replacement", "first owner replacement", "journal replacement", "owner replacement", "foreign marker", "new journal", "lost witness", "mutated inputs", "lock lost", "shared lock", "different mount", "payload remounted", "payload mount unavailable"} {
+	for _, name := range []string{"stable", "blocked", "different decision", "missing original", "different plan", "different DATA", "different completion", "different node", "oversize plan", "oversize decision", "mutated originals", "longer history", "first journal replacement", "first owner replacement", "journal replacement", "owner replacement", "foreign marker", "new journal", "lost witness", "mutated inputs", "lock lost", "shared lock", "different mount", "payload remounted", "payload mount unavailable"} {
 		t.Run(name, func(t *testing.T) {
 			f := newApplyFixture(t, applyOptions{forwarding: true})
-			result, err := f.apply()
-			if err != nil || result.Status != StatusApplied || result.Receipt == nil {
-				t.Fatal(result.Status, err)
-			}
 			must := func(err error) {
 				t.Helper()
 				if err != nil {
 					t.Fatal(err)
 				}
+			}
+			// The standard apply fixture uses a placeholder plan file hash.
+			// Build and apply with the actual original installer bytes instead.
+			plan, err := json.MarshalIndent(f.ip, "", "  ")
+			must(err)
+			plan = append(plan, '\n')
+			in := f.applyInput()
+			in.InstallPlanFileSHA256 = FileSHA256(plan)
+			f.plan, err = Build(t.Context(), f.env, in.Input)
+			must(err)
+			f.planBytes, err = Encode(f.plan)
+			must(err)
+			f.planSHA = FileSHA256(f.planBytes)
+			in.PlanBytes, in.PlanSHA256 = f.planBytes, f.planSHA
+			identity, ok := originalDataDigest(f.ip, f.plan.Host)
+			if !ok {
+				t.Fatal("missing original DATA identity")
+			}
+			originals := []retainedInstallation{{
+				expected: installationObservation{NodeID: fxNodeID, Journal: f.plan.Install, DataIdentity: identity},
+				plan:     plan, decision: dvJSON(t, f.decision),
+			}}
+			result, err := Apply(t.Context(), f.env, in)
+			if err != nil || result.Status != StatusApplied || result.Receipt == nil {
+				t.Fatal(result.Status, err)
 			}
 			r := *result.Receipt
 			raw, err := EncodeReceipt(r)
@@ -53,6 +74,11 @@ func TestRetainedJournalWitness(t *testing.T) {
 			var held int
 			switched := false
 			mountIDAt = func(fd int, entry string) (uint64, error) {
+				if name == "mutated originals" && len(originals[0].plan) > 0 {
+					clear(originals[0].plan)
+					clear(originals[0].decision)
+					clear(originals)
+				}
 				held = fd
 				if switched {
 					return 43, nil
@@ -134,19 +160,37 @@ func TestRetainedJournalWitness(t *testing.T) {
 				must(err)
 				defer owner.Close()
 			}
-			d := f.decision
-			if name == "different decision" {
-				d.Reference += "-other"
-			}
-			got := w.reviewLocked(t.Context(), f.env, root, host, pins, o, [][]byte{dvJSON(t, d)})
-			wantCalls := 2
+			wantCalls := 0
 			switch name {
-			case "different decision", "blocked":
-				wantCalls = 0
+			case "different decision":
+				d := f.decision
+				d.Reference += "-other"
+				originals[0].decision = dvJSON(t, d)
+			case "missing original":
+				originals = nil
+			case "different plan":
+				originals[0].plan = plan[:len(plan)-1]
+			case "different DATA":
+				originals[0].expected.DataIdentity[0] ^= 1
+			case "different completion":
+				originals[0].expected.Journal.CompleteSHA256 = FileSHA256([]byte("other"))
+			case "different node":
+				originals[0].expected.NodeID = "other-node"
+			case "oversize plan":
+				originals[0].plan = make([]byte, maxConfigFile+1)
+			case "oversize decision":
+				originals[0].decision = make([]byte, MaxDecisionBytes+1)
+			case "blocked":
 			case "longer history", "first journal replacement", "first owner replacement":
 				wantCalls = 1
+			default:
+				wantCalls = 2
 			}
-			if got != (name == "stable" || name == "mutated inputs") || calls != wantCalls {
+			got := w.reviewLocked(t.Context(), f.env, root, host, pins, o, originals)
+			if name == "mutated originals" && originals[0].plan != nil {
+				t.Fatal("first lock callback did not run")
+			}
+			if got != (name == "stable" || name == "mutated inputs" || name == "mutated originals") || calls != wantCalls {
 				t.Fatal("match, challenges", got, calls)
 			}
 			if (name == "payload remounted" || name == "payload mount unavailable") && listings != 6 {

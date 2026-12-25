@@ -94,18 +94,52 @@ func TestRetainedDecisionMatches(t *testing.T) {
 
 func TestRetainedDecisionsByInstallation(t *testing.T) {
 	host, pins, observed, decisions := retainedDecisionFixture(t, nil)
-	if !retainedChainMatches(host, pins, observed) || !retainedDecisionsMatch(host, pins, observed.Journals, decisions) {
+	originals := make([]retainedInstallation, len(decisions))
+	for i, j := range observed.Journals {
+		r, err := DecodeReceipt(j.Receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		originals[i] = retainedInstallation{
+			expected: installationObservation{NodeID: r.CP.NodeID, Journal: r.Install},
+			decision: decisions[i],
+		}
+	}
+	if !retainedChainMatches(host, pins, observed) || !retainedDecisionsMatch(host, pins, observed.Journals, originals) {
 		t.Fatal("refused complete independent decisions")
 	}
-	for name, candidate := range map[string][][]byte{
-		"missing":   decisions[:1],
-		"exchanged": {decisions[1], decisions[0]},
-		"reused":    {decisions[0], decisions[0]},
-		"extra":     {decisions[0], decisions[1], decisions[0]},
+	first, second := originals[0], originals[1]
+	exchanged, reused := first, second
+	exchanged.decision, reused.decision = second.decision, first.decision
+	for name, candidate := range map[string][]retainedInstallation{
+		"missing":                 {first},
+		"exchanged":               {exchanged, reused},
+		"reused":                  {first, reused},
+		"extra":                   {first, second, first},
+		"exchanged installations": {second, first},
+		"reused installation":     {first, first},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if retainedDecisionsMatch(host, pins, observed.Journals, candidate) {
 				t.Fatal("accepted incorrect decision coverage")
+			}
+		})
+	}
+	// Keep both decisions correct while exchanging one original pin.
+	for name, change := range map[string]func(*installationObservation){
+		"original node": func(v *installationObservation) { v.NodeID = first.expected.NodeID },
+		"original plan": func(v *installationObservation) { v.Journal.PlanDigest = first.expected.Journal.PlanDigest },
+		"original file": func(v *installationObservation) {
+			v.Journal.InstallPlanFileSHA256 = first.expected.Journal.InstallPlanFileSHA256
+		},
+		"original intent":     func(v *installationObservation) { v.Journal.IntentSHA256 = first.expected.Journal.IntentSHA256 },
+		"original completion": func(v *installationObservation) { v.Journal.CompleteSHA256 = first.expected.Journal.CompleteSHA256 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := second
+			change(&changed.expected)
+			if retainedDecisionsMatch(host, pins, observed.Journals, []retainedInstallation{first, changed}) {
+				t.Fatal("accepted mismatched installation")
 			}
 		})
 	}
