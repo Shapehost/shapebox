@@ -1184,7 +1184,7 @@ nor a new release.
 | The node agent reads both CA files once, when the client opens, with a 16 KiB bound, and never fetches a trust root | `internal/nodeclient/client.go:393-399`; `:529-530` |
 | `identity.json` binds the SHA-256 of the exact `node-ca.pem` bytes. Any other bytes stop the agent with `node state trust mismatch` | `internal/nodeclient/client.go:361` at `52e1c54b`, `:376` at `52e1c54b`, `:391-392` at `52e1c54b` |
 | Enrollment and rotation accept a returned `ca_pem` only if its first PEM block equals the first block of the pin. The leaf then verifies under a pool of **every** certificate in the file | `internal/nodeclient/client.go:714-717` at `52e1c54b`, `:728` at `52e1c54b`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`, `:122-126` at `52e1c54b` |
-| Every start re-checks the installed leaf against the same pin, in `EnsureEnrolled`. Historical recovery does the same at open | `internal/nodeclient/client.go:917-936`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`; `internal/nodeclient/client.go:484` |
+| Every start re-checks the installed leaf against the same pin, in `EnsureEnrolled`. Historical recovery does the same at open | `internal/nodeclient/client.go:980-999`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`; `internal/nodeclient/client.go:484` |
 | Expired-certificate recovery requires the pinned CA to be currently valid, and the replacement's `ca_pem` to equal the whole file | `internal/nodeclient/certificate_recovery.go:80-81` at `52e1c54b`, `:199-200` at `52e1c54b` |
 | The node unit receives `node-ca.pem` as a systemd credential. A changed file reaches the agent only through a node-unit restart | `internal/serviceinstall/units.go:27` |
 | The helper loads runtime trust once, in `Serve`, and copies it by value into the runtime handler. The reboot-recovery policy copies `PublicKey` again | `internal/localhelper/server.go:83-84`, `:130`, `:137`, `:141`; `internal/localhelper/runtime.go:96` |
@@ -1195,7 +1195,7 @@ nor a new release.
 | The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:65`, `:74-75`; `internal/serviceinstall/apply.go:419-420`, `:429-430`, `:522`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
 | No upgrade class exists in code. `service-apply` refuses any existing installation path | `internal/serviceinstall/apply.go:181-185` |
 | The CP strictly checks only `host_generation_sha256` and `host_stack` and stores the rest raw, within 16 KiB. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:330`, `:338-344`, `:347-351`, `:389` |
-| The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:866`, `:876` |
+| The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:868`, `:941` |
 
 ### 7.2 Two new no-drain classes
 
@@ -1260,7 +1260,7 @@ agent state:
 
 - At least one `active` member, and the issuer of the installed leaf is an `active` member
   (`installed_issuer_required`). This keeps the start-time leaf check passing
-  (`EnsureEnrolled`, `internal/nodeclient/client.go:917-936`).
+  (`EnsureEnrolled`, `internal/nodeclient/client.go:980-999`).
 - The tool reads only the `certificate_pem` of the agent state, never logs or journals it,
   and never reads the key. A compromised agent can lie in its own state, but the only
   effect is that its own node fails closed.
@@ -1440,7 +1440,7 @@ in-memory trust is unchanged until a commit succeeds.
 ### 7.5 Trust reports (K3, K4)
 
 Both reports are heartbeat capabilities, next to `host_stack`
-(`internal/nodeclient/client.go:866`). The CP parses them strictly, as it does `host_stack`
+(`internal/nodeclient/client.go:923`). The CP parses them strictly, as it does `host_stack`
 (`internal/enrollment/store.go:347-351`). A malformed report of a known `version` refuses
 the heartbeat with `ErrInvalid`, and a missing report means "not staged". A report whose
 `version` the CP does not know is stored and also counts as "not staged". Otherwise a later
