@@ -10813,3 +10813,16 @@ remain disabled.
 S10 [Linux unit job 160324650467](https://github.com/Shapehost/shapebox/actions/runs/51857538677/job/160324650467)
 at `fe93a39f1` passed both real ownership cancellation cases in
 `TestInitializationCanceledWithRealOwnership` for database and config.
+
+### Assignment custody after deletion on 26 December
+
+S04 [successor handoff](../../design/teardown-freshness.md#separate-linux-witness-accounts)
+passed under the Unix race detector along with reservation and retention
+tests. The new witness process rejected a stale snapshot, accepted the
+same fresh challenge with the current snapshot and rejected challenges
+already signed in either phase. A further fresh challenge passed.
+The Linux AMD64 integration binary compiled, native and Linux integration
+vet passed and the runner passed shell syntax checking. Hosted Linux must
+still confirm access checks for all three accounts in both phases and
+the restarted successor exchange. This synthetic history cannot establish
+independent custody of any retained installation or authorize teardown.

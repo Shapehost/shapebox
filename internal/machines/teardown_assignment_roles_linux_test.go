@@ -36,7 +36,8 @@ func assignmentRoleCommand(t *testing.T, ctx context.Context, uid uint32, dir, t
 }
 
 func TestAssignmentRoleChild(t *testing.T) {
-	if os.Getenv("SHAPEBOX_TEST_ASSIGNMENT_ROLE") != "1" {
+	stage := os.Getenv("SHAPEBOX_TEST_ASSIGNMENT_ROLE")
+	if stage != "predecessor" && stage != "successor" {
 		t.Skip("requires isolated assignment roles")
 	}
 	want, err := strconv.ParseUint(os.Getenv("SHAPEBOX_TEST_ASSIGNMENT_UID"), 10, 32)
@@ -73,12 +74,20 @@ func TestAssignmentRoleChild(t *testing.T) {
 	if entries, err := os.ReadDir(own); err != nil || len(entries) == 0 {
 		t.Fatal("cannot read own private directory", own, err)
 	}
-	for path, owner := range map[string]uint32{
+	files := map[string]uint32{
 		"issuer/request":         assignmentIssuerUID,
 		"witness/seed":           assignmentWitnessUID,
 		"witness/replay/witness": assignmentWitnessUID,
 		"custody/predecessor":    assignmentCustodyUID,
-	} {
+		"witness/phase/snapshot": assignmentWitnessUID,
+		"witness/phase/pins":     assignmentWitnessUID,
+	}
+	if stage == "successor" {
+		files["custody/successor"] = assignmentCustodyUID
+		files["witness/successor/snapshot"] = assignmentWitnessUID
+		files["witness/successor/pins"] = assignmentWitnessUID
+	}
+	for path, owner := range files {
 		if owner == uid {
 			// Confirm that the object exists without reading secret bytes.
 			f, err := os.Open(path)

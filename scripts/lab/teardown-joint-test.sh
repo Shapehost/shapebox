@@ -147,7 +147,7 @@ chmod 700 "$tmp/child"
 # Separate unprivileged roles run before any fixture database exists.
 "$tmp/child" assignment-roles | tee "$tmp/roles"
 if grep -Fq -- '--- SKIP:' "$tmp/roles"; then exit 1; fi
-for role in TestAssignmentIsolation{,/issuer,/custodian,/witness,/initial,/restart}; do
+for role in TestAssignmentIsolation{,/issuer,/custodian,/witness,/initial,/restart,/after_issuer,/after_custodian,/after_witness,/successor,/successor_restart}; do
   grep -Fq -- "--- PASS: $role (" "$tmp/roles"
 done
 # Each parent invokes its comparator once per initial and restarted workspace.

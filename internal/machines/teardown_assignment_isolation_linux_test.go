@@ -36,8 +36,8 @@ func TestAssignmentIsolationChild(t *testing.T) {
 		if err != nil || len(key) != 32 || initAssignmentReplay(ctx, filepath.Join(dir, "replay"), [32]byte(key)) != nil {
 			t.Fatal("replay provisioning")
 		}
-	case "hold":
-		err := withAssignmentPin(ctx, dir, false, func(pin [32]byte) error {
+	case "hold", "hold-successor":
+		err := withAssignmentPin(ctx, dir, os.Getenv("SHAPEBOX_TEST_ASSIGNMENT_TASK") == "hold-successor", func(pin [32]byte) error {
 			pipe := os.NewFile(3, "pin")
 			if pipe == nil {
 				return ErrConflict
@@ -127,31 +127,81 @@ func TestAssignmentIsolation(t *testing.T) {
 	setup := task(assignmentWitnessUID, witness, "setup")
 	setup.Stdin = bytes.NewReader(pub.Bytes())
 	must(setup.Run())
-	tip, rows, _, _ := assignmentAuthorityFixture(t)
-	raw, err := encodeAssignmentSnapshot(ctx, tip, rows)
-	must(err)
-	pins := assignmentJSON(t, assignmentWitnessPins{Retained: tip, Latest: tip, Inventory: [32]byte{1}, Execution: [32]byte{2}, Witness: [32]byte(pub.Bytes()), Digest: sha256.Sum256(raw)})
-	write(filepath.Join(phase, "pins"), pins, assignmentWitnessUID)
-	write(filepath.Join(phase, "snapshot"), raw, assignmentWitnessUID)
-	write(filepath.Join(issuer, "request"), assignmentJSON(t, isolatedAssignmentRequest{tip, [32]byte(pub.Bytes())}), assignmentIssuerUID)
-	pin := sha256.Sum256(pins)
-	retain := assignmentRoleCommand(t, ctx, assignmentCustodyUID, custody, "TestAssignmentRetentionChild")
-	retain.Env = append(retain.Env, "SHAPEBOX_TEST_RETAIN_CHILD=1")
-	retain.Stdin = bytes.NewReader(append(make([]byte, 32), pin[:]...))
-	must(retain.Run())
-	for name, uid := range map[string]uint32{"issuer": assignmentIssuerUID, "custodian": assignmentCustodyUID, "witness": assignmentWitnessUID} {
-		if !t.Run(name, func(t *testing.T) {
-			cmd := assignmentRoleCommand(t, ctx, uid, root, "TestAssignmentRoleChild")
-			cmd.Env = append(cmd.Env, "SHAPEBOX_TEST_ASSIGNMENT_ROLE=1")
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("role check: %v %s", err, out)
+	before, after, rows := assignmentIsolationHistory(t)
+	provision := func(dir string, tip teardownAssignmentAnchor, prior [32]byte) [32]byte {
+		t.Helper()
+		raw, err := encodeAssignmentSnapshot(ctx, tip, rows[:tip.Seq])
+		must(err)
+		pins := assignmentJSON(t, assignmentWitnessPins{Retained: before, Latest: tip, Inventory: [32]byte{1}, Execution: [32]byte{2}, Witness: [32]byte(pub.Bytes()), Digest: sha256.Sum256(raw)})
+		write(filepath.Join(dir, "pins"), pins, assignmentWitnessUID)
+		write(filepath.Join(dir, "snapshot"), raw, assignmentWitnessUID)
+		write(filepath.Join(issuer, "request"), assignmentJSON(t, isolatedAssignmentRequest{tip, [32]byte(pub.Bytes())}), assignmentIssuerUID)
+		pin := sha256.Sum256(pins)
+		retain := assignmentRoleCommand(t, ctx, assignmentCustodyUID, custody, "TestAssignmentRetentionChild")
+		retain.Env = append(retain.Env, "SHAPEBOX_TEST_RETAIN_CHILD=1")
+		retain.Stdin = bytes.NewReader(append(prior[:], pin[:]...))
+		must(retain.Run())
+		return pin
+	}
+	first := provision(phase, before, [32]byte{})
+	checkRoles := func(prefix, stage string) {
+		t.Helper()
+		for name, uid := range map[string]uint32{"issuer": assignmentIssuerUID, "custodian": assignmentCustodyUID, "witness": assignmentWitnessUID} {
+			if !t.Run(prefix+name, func(t *testing.T) {
+				cmd := assignmentRoleCommand(t, ctx, uid, root, "TestAssignmentRoleChild")
+				cmd.Env = append(cmd.Env, "SHAPEBOX_TEST_ASSIGNMENT_ROLE="+stage)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("role check: %v %s", err, out)
+				}
+			}) {
+				t.FailNow()
 			}
-		}) {
-			t.FailNow()
 		}
 	}
+	checkRoles("", "predecessor")
+	holdMode := "hold"
+	exchange := func(t *testing.T, dir, mode string, nonce [32]byte, wantExit int) (teardownAssignmentAnchor, []byte) {
+		t.Helper()
+		must := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		hold := task(assignmentCustodyUID, custody, holdMode)
+		r, w, err := os.Pipe()
+		must(err)
+		defer r.Close()
+		hold.ExtraFiles = []*os.File{w}
+		ack, err := hold.StdinPipe()
+		must(err)
+		must(hold.Start())
+		defer func() {
+			if hold.ProcessState == nil {
+				ack.Close()
+				hold.Wait()
+			}
+		}()
+		must(w.Close())
+		sign := assignmentRoleCommand(t, ctx, assignmentWitnessUID, dir, "TestAssignmentWitnessChild")
+		sign.Env = append(sign.Env, "SHAPEBOX_TEST_WITNESS_CHILD="+mode)
+		sign.ExtraFiles = []*os.File{r}
+		head, sig, err := assignmentChildExchange(t, ctx, sign, before.NodeID, nonce, [32]byte(pub.Bytes()), wantExit != 0)
+		if wantExit != 0 {
+			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != wantExit {
+				t.Fatalf("%s: expected exit %d, got %v", mode, wantExit, err)
+			}
+		} else {
+			must(err)
+		}
+		_, err = ack.Write([]byte{1})
+		must(err)
+		must(ack.Close())
+		must(hold.Wait())
+		return head, sig
+	}
 	var last []byte
-	for _, name := range []string{"initial", "restart"} {
+	run := func(name, dir string, tip teardownAssignmentAnchor) {
 		if !t.Run(name, func(t *testing.T) {
 			must := func(err error) {
 				t.Helper()
@@ -177,31 +227,17 @@ func TestAssignmentIsolation(t *testing.T) {
 			if string(challenge[32:]) != tip.NodeID || bytes.Equal(last, challenge) {
 				t.Fatal("invalid challenge")
 			}
+			if name == "successor" {
+				// The current custodian must withhold the old history. A rejected
+				// snapshot must leave this fresh issuer challenge usable.
+				exchange(t, phase, "stale_phase", [32]byte(challenge), 29)
+				exchange(t, dir, "replay", [32]byte(last), 30)
+			}
 			last = challenge
-			hold := task(assignmentCustodyUID, custody, "hold")
-			r, w, err := os.Pipe()
-			must(err)
-			defer r.Close()
-			hold.ExtraFiles = []*os.File{w}
-			ack, err := hold.StdinPipe()
-			must(err)
-			must(hold.Start())
-			defer func() {
-				if hold.ProcessState == nil {
-					ack.Close()
-					hold.Wait()
-				}
-			}()
-			must(w.Close())
-			sign := assignmentRoleCommand(t, ctx, assignmentWitnessUID, phase, "TestAssignmentWitnessChild")
-			sign.Env = append(sign.Env, "SHAPEBOX_TEST_WITNESS_CHILD=serve")
-			sign.ExtraFiles = []*os.File{r}
-			head, sig, err := assignmentChildExchange(t, ctx, sign, tip.NodeID, [32]byte(challenge), [32]byte(pub.Bytes()), false)
-			must(err)
-			_, err = ack.Write([]byte{1})
-			must(err)
-			must(ack.Close())
-			must(hold.Wait())
+			head, sig := exchange(t, dir, "serve", [32]byte(challenge), 0)
+			if head != tip {
+				t.Fatal("wrong signed phase")
+			}
 			_, err = response.Write(append(sig, assignmentJSON(t, head)...))
 			must(err)
 			must(response.Close())
@@ -210,4 +246,12 @@ func TestAssignmentIsolation(t *testing.T) {
 			t.FailNow()
 		}
 	}
+	run("initial", phase, before)
+	run("restart", phase, before)
+	successor := private(filepath.Join(witness, "successor"), assignmentWitnessUID)
+	provision(successor, after, first)
+	checkRoles("after_", "successor")
+	holdMode = "hold-successor"
+	run("successor", successor, after)
+	run("successor_restart", successor, after)
 }

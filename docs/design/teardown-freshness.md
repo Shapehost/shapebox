@@ -1437,9 +1437,18 @@ seed and reservation directory for each challenge. The coordinator waits
 for the custodian's final check before forwarding the signed reply. A
 second exchange starts all three processes again with the same files.
 
+The [successor fixture](../../internal/machines/teardown_assignment_successor_integration_test.go)
+extends the accepted machine deletion with its completion receipt.
+The custodian retains the second digest against the first. The Linux
+comparison repeats the three account checks with both snapshots and
+both custody records present. The witness must refuse the old snapshot
+without reserving the fresh challenge and refuse a previously signed
+challenge under the new digest. Both refusals require an empty response
+before signing. The current snapshot must answer the fresh challenge
+and another one after all three processes restart.
+
 The privileged test coordinator provisions a synthetic history and can
-access every directory. This comparison covers one predecessor under
-separate accounts. The PostgreSQL handoff still runs under one account.
+access every directory. The PostgreSQL handoff still runs under one account.
 Independent operators, installed keys and live approval checks remain open.
 
 ### Private assignment witness stream
