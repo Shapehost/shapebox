@@ -186,9 +186,16 @@ func sealMemberHeader(name string, size int64) *tar.Header {
 // every member against the manifest. It returns the sealed file's digest and
 // the key identifier. The plaintext files are left for the caller to remove.
 func SealBackup(dir, keyPath string) (FileDigest, string, error) {
+	return sealBackup(dir, keyPath, "")
+}
+
+func sealBackup(dir, keyPath, wantManifest string) (FileDigest, string, error) {
 	v, err := VerifyBackup(dir)
 	if err != nil {
 		return FileDigest{}, "", err
+	}
+	if wantManifest != "" && v.ManifestSHA256 != wantManifest {
+		return FileDigest{}, "", refuse("seal", "manifest changed after scratch restore")
 	}
 	key, keyID, err := readWrappingKey(keyPath)
 	if err != nil {
@@ -206,7 +213,11 @@ func SealBackup(dir, keyPath string) (FileDigest, string, error) {
 	header, _ := json.Marshal(sealHeader{Format: sealedFormat, Cipher: sealedCipher, KeyID: keyID, NoncePrefix: hex.EncodeToString(prefix), CreatedAt: time.Now().UTC()})
 	aad := sha256.Sum256(header)
 	path := filepath.Join(dir, sealedFile)
+	// Bind the digest to this writer, even if a different valid seal of
+	// the same plaintext is substituted before the readback.
+	written := sha256.New()
 	err = writePrivateStream(path, func(w io.Writer) error {
+		w = io.MultiWriter(w, written)
 		if _, err := w.Write(append(header, '\n')); err != nil {
 			return err
 		}
@@ -244,6 +255,9 @@ func SealBackup(dir, keyPath string) (FileDigest, string, error) {
 	sum, n, err := hashProtected(path)
 	if err != nil {
 		return FileDigest{}, "", refuse("seal", err.Error())
+	}
+	if sum != hex.EncodeToString(written.Sum(nil)) {
+		return FileDigest{}, "", refuse("seal", "sealed bytes changed after writing")
 	}
 	return FileDigest{SHA256: sum, Bytes: n}, keyID, nil
 }

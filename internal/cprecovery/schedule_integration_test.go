@@ -126,6 +126,21 @@ func TestScheduledBackupCycle(t *testing.T) {
 		t.Fatal("plaintext entry does not verify", err)
 	}
 
+	t.Run("different manifest", func(t *testing.T) {
+		// The backup is valid but was not the one pinned for this run.
+		other := strings.Repeat("0", 64)
+		opts := RestoreCheckOptions{Backup: v.Dir, DatabaseURLFile: verifyURL, PostgresBin: pgBin}
+		if rc, err := verifyRestore(t.Context(), opts, other); err == nil || !strings.Contains(err.Error(), "manifest changed") || rc.Database != "" {
+			t.Fatal("scratch restore accepted another manifest", err, rc)
+		}
+		if _, _, err := sealBackup(v.Dir, key, other); err == nil || !strings.Contains(err.Error(), "manifest changed") {
+			t.Fatal("seal accepted another manifest", err)
+		}
+		if _, err := os.Lstat(filepath.Join(v.Dir, sealedFile)); !os.IsNotExist(err) {
+			t.Fatal("unexpected output for another manifest", err)
+		}
+	})
+
 	// 2. File digests match each altered inventory. Only restoring the
 	// original dump can reveal the mismatch. Check scratch cleanup for both.
 	checkMismatch := func(t *testing.T, inv Inventory, reason string) {
@@ -205,6 +220,71 @@ func TestScheduledBackupCycle(t *testing.T) {
 	}
 	if rc, err := VerifyRestore(context.Background(), RestoreCheckOptions{Backup: unsealed, DatabaseURLFile: verifyURL, PostgresBin: pgBin}); err != nil || !rc.Dropped {
 		t.Fatal("unsealed backup does not restore", err)
+	}
+
+	// The normal verification passes. Change one byte without changing
+	// length at the clock read just before verification record publication.
+	for _, name := range []string{"changed dump", "changed sealed payload", "canceled publication"} {
+		t.Run(name, func(t *testing.T) {
+			cfg := sc
+			cfg.BackupRoot = privateDir(t)
+			cfg.MetricsTextfile = ""
+			prior, err := run(cfg)
+			if err != nil || !prior.Success {
+				t.Fatal("initial verified backup", err)
+			}
+			payload := dumpFile
+			if name == "changed sealed payload" {
+				payload = sealedFile
+				cfg.EncryptionKeyFile = key
+				cfg.Offsite = &OffsiteHook{Command: filepath.Join(secrets, "unused")}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			clock = clock.Add(24 * time.Hour)
+			entry := filepath.Join(cfg.BackupRoot, "cp-"+clock.Format("20060102T150405Z"))
+			calls := 0
+			job := ScheduleRun{Config: cfg, Now: func() time.Time {
+				calls++
+				if calls == 2 {
+					if name == "canceled publication" {
+						cancel()
+						return clock
+					}
+					f, err := os.OpenFile(filepath.Join(entry, payload), os.O_RDWR, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer f.Close()
+					var b [1]byte
+					if _, err := f.ReadAt(b[:], 0); err != nil {
+						t.Fatal(err)
+					}
+					b[0] ^= 1
+					if _, err := f.WriteAt(b[:], 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return clock
+			}}
+			st, err := job.Run(ctx)
+			if err == nil || st.Success || st.FailedStage != "record" || st.RestoreCheck == nil || !st.RestoreCheck.Dropped ||
+				st.Retention.Verified != 1 || st.Retention.NewestVerified != prior.Backup || len(st.Retention.Deleted) != 0 ||
+				cfg.Offsite != nil && st.Offsite.Result != "skipped" {
+				t.Fatalf("unverified publication: %v %+v", err, st)
+			}
+			if _, err := os.Lstat(filepath.Join(entry, recordFile)); !os.IsNotExist(err) {
+				t.Fatal("failed attempt published verification", err)
+			}
+			raw, err := os.ReadFile(filepath.Join(cfg.BackupRoot, statusFile))
+			var saved ScheduleStatus
+			if err != nil || json.Unmarshal(raw, &saved) != nil || saved.Success || saved.Backup != st.Backup || saved.FailedStage != "record" {
+				t.Fatal("missing failed status", err)
+			}
+			if previous, err := VerifyBackup(filepath.Join(cfg.BackupRoot, prior.Backup)); err != nil || previous.ManifestSHA256 != prior.ManifestSHA256 {
+				t.Fatal("previous backup lost", err)
+			}
+		})
 	}
 
 	// 3b. A sealed file damaged before its re-read fails the run at "seal"

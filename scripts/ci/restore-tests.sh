@@ -81,7 +81,8 @@ for attempt in 1 2 3; do
 done
 run_cases ./internal/nodeteardown RetainedPublisherAcrossClusters RetainedPublisherAcrossClusters
 run_cases ./internal/cprecovery 'ScheduledBackupCycle|ScheduledInterruptedRetention|DropScratchRequiresNameAndOID|ScheduledBackupKeyIdentityCheck|BackupFailsWhenArtifactsDoNotReadBack|BackupRefusesOversizedArtifactsBeforeDump' \
-  ScheduledBackupCycle{,/changed_table_count,/sequence_maximum_off_by_one} \
+  ScheduledBackupCycle{,/changed_table_count,/sequence_maximum_off_by_one,/different_manifest} \
+  ScheduledBackupCycle/{changed_dump,changed_sealed_payload,canceled_publication} \
   ScheduledInterruptedRetention DropScratchRequiresNameAndOID \
   ScheduledBackupKeyIdentityCheck{,/own_bundle,/custody_identity_missing,/not_configured} \
   "ScheduledBackupKeyIdentityCheck/another_installation's_bundle" \

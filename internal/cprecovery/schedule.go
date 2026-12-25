@@ -431,10 +431,16 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 			fail("verify_files", err)
 			return false
 		}
+		// Pin the writer's exact manifest across every subsequent reopen.
+		raw, err := privateJSON(m)
+		if err != nil || sha256Hex(raw) != v.ManifestSHA256 {
+			fail("verify_files", errors.New("manifest changed after backup"))
+			return false
+		}
 		st.ManifestSHA256 = v.ManifestSHA256
 		recorded = v.Manifest.Keys
 		clock.begin("verify_restore")
-		rc, err := VerifyRestore(ctx, RestoreCheckOptions{Backup: entry, DatabaseURLFile: c.VerifyDatabaseURLFile, PostgresBin: c.PostgresBin, Timeout: c.timeout})
+		rc, err := verifyRestore(ctx, RestoreCheckOptions{Backup: entry, DatabaseURLFile: c.VerifyDatabaseURLFile, PostgresBin: c.PostgresBin, Timeout: c.timeout}, v.ManifestSHA256)
 		st.RestoreCheck = &rc
 		if err != nil {
 			fail("verify_restore", err)
@@ -443,7 +449,7 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		record = BackupRecord{Format: recordFormat, Name: st.Backup, CreatedAt: m.CreatedAt, SnapshotAt: m.SnapshotAt, ManifestSHA256: v.ManifestSHA256, Inventory: m.Inventory, RestoreCheck: rc, Files: map[string]FileDigest{}}
 		if c.EncryptionKeyFile != "" {
 			clock.begin("seal")
-			sealed, keyID, err := SealBackup(entry, c.EncryptionKeyFile)
+			sealed, keyID, err := sealBackup(entry, c.EncryptionKeyFile, v.ManifestSHA256)
 			if err != nil {
 				fail("seal", err)
 				return false
@@ -463,15 +469,23 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 			for name, d := range v.Manifest.Files {
 				record.Files[name] = d
 			}
-			sum, n, err := hashProtected(filepath.Join(entry, manifestFile))
-			if err != nil || sum != v.ManifestSHA256 {
-				fail("record", errors.New("manifest changed after verification"))
-				return false
-			}
-			record.Files[manifestFile] = FileDigest{SHA256: sum, Bytes: n}
+			record.Files[manifestFile] = FileDigest{SHA256: v.ManifestSHA256, Bytes: int64(len(raw))}
 		}
 		clock.begin("record")
 		record.VerifiedAt = s.now()
+		// Retention deliberately checks sizes only. A changed payload must
+		// never acquire a verification record and displace a prior backup.
+		for name, want := range record.Files {
+			sum, n, err := hashProtectedContext(ctx, filepath.Join(entry, name))
+			if err != nil || sum != want.SHA256 || n != want.Bytes {
+				fail("record", errors.New("backup payload could not be verified before publication"))
+				return false
+			}
+		}
+		if ctx.Err() != nil || !record.validForRetention(st.Backup) {
+			fail("record", errors.New("verification record invalid or run canceled"))
+			return false
+		}
 		if err = createPrivateJSON(filepath.Join(entry, recordFile), record); err != nil {
 			fail("record", err)
 			return false

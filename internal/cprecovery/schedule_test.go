@@ -1350,3 +1350,32 @@ func TestPruneIncompleteEntryWithMultipleFiles(t *testing.T) {
 		t.Fatal("incomplete directory remained", err)
 	}
 }
+
+func TestSealRejectsAnotherValidSealOfSameBackup(t *testing.T) {
+	dir, _ := bigBackup(t, 100)
+	key := filepath.Join(privateDir(t), "backup.key")
+	if err := GenerateWrappingKey(key); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := SealBackup(dir, key); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, sealedFile)
+	prior, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	saved := sealWritten
+	defer func() { sealWritten = saved }()
+	sealWritten = func(path string) {
+		if err := os.WriteFile(path, prior, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := SealBackup(dir, key); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "sealed bytes changed") {
+		t.Fatal("accepted a different seal", err)
+	}
+}
