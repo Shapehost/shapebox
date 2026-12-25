@@ -16,10 +16,10 @@ import (
 // request, along with the already verified export and approvals in r.
 // A record alone cannot recreate a review or authorize teardown.
 func (r teardownRevalidation) answerHeldPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, path string, pin [32]byte) (teardownproof.Revalidation, []byte, error) {
-	return r.answerWithRecords(ctx, issuer, reader, authority, source, key, sign, nonce, plan, path, pin, nil)
+	return r.answerWithRecords(ctx, issuer, reader, authority, source, key, sign, nonce, plan, path, pin, nil, false)
 }
 
-func (r teardownRevalidation) answerWithRecords(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, path string, pin [32]byte, issuerIntact func() bool) (teardownproof.Revalidation, []byte, error) {
+func (r teardownRevalidation) answerWithRecords(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, path string, pin [32]byte, issuerIntact func() bool, preApply bool) (teardownproof.Revalidation, []byte, error) {
 	var zero teardownproof.Revalidation
 	live := func(step context.Context) bool {
 		return teardownExportLive(step, r.expected.IssuedAt, r.expected.ExpiresAt, time.Now().Unix())
@@ -62,7 +62,11 @@ func (r teardownRevalidation) answerWithRecords(ctx context.Context, issuer, rea
 		}
 		return sign(step, message)
 	}
-	got, sig, err := r.answerPlan(ctx, issuer, reader, authority, source, key, guarded, nonce, plan, custody)
+	answer := r.answerPlan
+	if preApply {
+		answer = r.answerPreApply
+	}
+	got, sig, err := answer(ctx, issuer, reader, authority, source, key, guarded, nonce, plan, custody)
 	if err != nil || got != r.expected {
 		return zero, nil, ErrConflict
 	}
@@ -148,6 +152,10 @@ func (f *assignmentAnchorFile) readAnchor() (assignmentIssuerAnchor, bool) {
 }
 
 func (f *assignmentAnchorFile) answerReopenedPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, issuerPath, planPath string) (teardownproof.Revalidation, []byte, error) {
+	return f.answerReopened(ctx, issuer, reader, authority, source, sign, nonce, plan, issuerPath, planPath, false)
+}
+
+func (f *assignmentAnchorFile) answerReopened(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, issuerPath, planPath string, preApply bool) (teardownproof.Revalidation, []byte, error) {
 	a, ok := f.readAnchor()
 	if !ok || a != f.assignmentIssuerAnchor {
 		return teardownproof.Revalidation{}, nil, ErrConflict
@@ -156,14 +164,14 @@ func (f *assignmentAnchorFile) answerReopenedPlan(ctx context.Context, issuer, r
 		got, ok := f.readAnchor()
 		return ok && got == a
 	}
-	return a.answerWithAnchor(ctx, issuer, reader, authority, source, sign, nonce, plan, issuerPath, planPath, check)
+	return a.answerWithAnchor(ctx, issuer, reader, authority, source, sign, nonce, plan, issuerPath, planPath, check, preApply)
 }
 
 func (a assignmentIssuerAnchor) answerReopenedPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, issuerPath, planPath string) (teardownproof.Revalidation, []byte, error) {
-	return a.answerWithAnchor(ctx, issuer, reader, authority, source, sign, nonce, plan, issuerPath, planPath, nil)
+	return a.answerWithAnchor(ctx, issuer, reader, authority, source, sign, nonce, plan, issuerPath, planPath, nil, false)
 }
 
-func (a assignmentIssuerAnchor) answerWithAnchor(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, issuerPath, planPath string, anchorIntact func() bool) (teardownproof.Revalidation, []byte, error) {
+func (a assignmentIssuerAnchor) answerWithAnchor(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, issuerPath, planPath string, anchorIntact func() bool, preApply bool) (teardownproof.Revalidation, []byte, error) {
 	var zero teardownproof.Revalidation
 	if ctx == nil || sign == nil || nonce == [32]byte{} || a.RecordSHA256 == [32]byte{} ||
 		!teardownRequesterMatches(ctx, a.Pins.Scope.Actor) ||
@@ -199,5 +207,5 @@ func (a assignmentIssuerAnchor) answerWithAnchor(ctx context.Context, issuer, re
 		return zero, nil, ErrConflict
 	}
 	r := teardownRevalidation{pins: a.Pins, candidate: candidate, approvals: approvals, witness: a.Witness, expected: a.Expected}
-	return r.answerWithRecords(ctx, issuer, reader, authority, source, a.ResponseKey, sign, nonce, plan, planPath, a.PlanSHA256, issuerIntact)
+	return r.answerWithRecords(ctx, issuer, reader, authority, source, a.ResponseKey, sign, nonce, plan, planPath, a.PlanSHA256, issuerIntact, preApply)
 }

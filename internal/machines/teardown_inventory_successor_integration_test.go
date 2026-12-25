@@ -146,6 +146,71 @@ func TestTeardownExportSuccessor(t *testing.T) {
 			if !p.matchesRetainedExport(ctx, local, enrollment, got.Anchor, review, approvals, rows) {
 				t.Fatal("original disclosure refused")
 			}
+			// The teardown plan and receipt hashes are synthetic. The two
+			// approvals and disclosure event come from the release above.
+			retained := retainedDisclosurePin{
+				plan: strings.Repeat("a", 64), receipt: strings.Repeat("b", 64),
+				export: p, successor: got.Anchor,
+			}
+			for _, name := range []string{"failed source", "canceled", "duplicate pins", "count", "negative index", "extra index", "plan hash", "receipt hash", "installation", "changed evidence"} {
+				t.Run("reviewer "+name, func(t *testing.T) {
+					c, cancel := context.WithCancel(ctx)
+					defer cancel()
+					reads := 0
+					read := func(step context.Context, index int) (teardownAssignmentReview, [2][]byte, [32]byte, []audit.Row, error) {
+						reads++
+						if step.Err() != nil || index != 0 {
+							t.Fatal("unexpected disclosure read", index, step.Err())
+						}
+						if name == "failed source" {
+							return review, approvals, enrollment, rows, ErrConflict
+						}
+						pair := approvals
+						if reads == 2 {
+							pair[1] = nil
+						}
+						return review, pair, enrollment, rows, nil
+					}
+					if name == "duplicate pins" {
+						if retainedDisclosureReviewer([]retainedDisclosurePin{retained, retained}, read) != nil || reads != 0 {
+							t.Fatal("duplicate disclosure pins accepted or reached source")
+						}
+						return
+					}
+					check := retainedDisclosureReviewer([]retainedDisclosurePin{retained}, read)
+					if check == nil {
+						t.Fatal("valid disclosure pins refused")
+					}
+					req := teardownproof.RetainedRequest{Index: 0, Count: 1, PlanSHA256: retained.plan, ReceiptSHA256: retained.receipt, Installation: local}
+					wantReads := 0
+					switch name {
+					case "failed source":
+						wantReads = 1
+					case "canceled":
+						cancel()
+					case "count":
+						req.Count++
+					case "negative index":
+						req.Index = -1
+					case "extra index":
+						req.Index = req.Count
+					case "plan hash":
+						req.PlanSHA256 = strings.Repeat("c", 64)
+					case "receipt hash":
+						req.ReceiptSHA256 = strings.Repeat("c", 64)
+					case "installation":
+						req.Installation.DataIdentity[0] ^= 1
+					case "changed evidence":
+						if !check(c, req) || reads != 1 {
+							t.Fatal("original evidence refused or read count changed", reads)
+						}
+						wantReads = 2
+					}
+					if check(c, req) || reads != wantReads {
+						t.Fatal("disclosure accepted or unexpected reads", reads, wantReads)
+					}
+				})
+			}
 			for _, name := range []string{"node", "plan", "file", "intent", "completion", "DATA", "enrollment", "first approval", "second approval", "body", "signature", "other pair", "successor", "earlier event", "disclosure", "short", "extra", "canceled"} {
 				t.Run(name, func(t *testing.T) {
 					c, cancel := context.WithCancel(ctx)
