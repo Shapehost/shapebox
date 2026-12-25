@@ -40,6 +40,15 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"rollback files final pending job", "swapped", true, false},
 		{"rollback files final lock lost", "swapped", true, false},
 		{"rollback files final cancel", "swapped", true, false},
+		{"rollback files after confirmation backup replacement", "swapped", true, false},
+		{"rollback files after confirmation live rewrite", "swapped", true, false},
+		{"rollback files after confirmation preflight rewrite", "swapped", true, false},
+		{"rollback files after confirmation transition", "swapped", true, false},
+		{"rollback files after confirmation displaced group", "swapped", true, false},
+		{"rollback files after confirmation unit read error", "swapped", true, false},
+		{"rollback files after confirmation group read error", "swapped", true, false},
+		{"rollback files after confirmation lock lost", "swapped", true, false},
+		{"rollback files after confirmation cancel", "swapped", true, false},
 		{"rollback files bad backup", "swapped", true, false},
 		{"rollback files bad unit", "swapped", true, false},
 		{"rollback files bad preflight", "swapped", true, false},
@@ -195,7 +204,7 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 				services := rollbackServices{
 					units: func(call context.Context, installed Plan) (rollbackUnits, error) {
 						calls++
-						if installed.Digest != p.Digest || calls > 3 || call.Err() != nil || *c.reads != 4 {
+						if installed.Digest != p.Digest || calls > 4 || call.Err() != nil || *c.reads != 4 {
 							t.Fatal("unexpected service observation", calls)
 						}
 						sampled = true
@@ -214,7 +223,7 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 								replace(files.units, live[helper])
 							}
 						}
-						// Disturb the final observation only after the two earlier
+						// Disturb the third observation only after the two earlier
 						// samples and the intervening journal and release checks.
 						if calls == 3 {
 							switch tc.name {
@@ -241,6 +250,12 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 								cancel()
 							}
 						}
+						if calls == 4 && tc.name == "rollback files after confirmation unit read error" {
+							return unit, ErrRecoveryRequired
+						}
+						if calls == 4 && tc.name == "rollback files after confirmation transition" {
+							unit.helperChanged++
+						}
 						return unit, nil
 					},
 					groups: func(device uint64, node, helper string) ([4]uint64, error) {
@@ -256,16 +271,45 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 							tc.name == "rollback files final displaced group" && calls == 3 {
 							ids[1]++
 						}
+						// Disturb the review during the last group read,
+						// after the unit observation has already succeeded.
+						if calls == 4 {
+							switch tc.name {
+							case "rollback files after confirmation backup replacement":
+								replace(files.backups, backups[helper])
+							case "rollback files after confirmation live rewrite":
+								path := filepath.Join(files.units.Name(), helperUnitName)
+								journalOK(t, os.WriteFile(path, []byte(live[helper].body+"\n"), 0644))
+							case "rollback files after confirmation preflight rewrite":
+								path := filepath.Join(files.config.Name(), "preflight.json")
+								journalOK(t, os.WriteFile(path, []byte(live[preflight].body+"\n"), 0600))
+							case "rollback files after confirmation group read error":
+								return ids, ErrRecoveryRequired
+							case "rollback files after confirmation displaced group":
+								ids[1]++
+							case "rollback files after confirmation lock lost":
+								journalOK(t, unix.Flock(int(c.j.data.Fd()), unix.LOCK_UN))
+							case "rollback files after confirmation cancel":
+								cancel()
+							}
+						}
 						return ids, nil
 					},
 				}
 				got, err = services.review(ctx, c.w, c.j.data, opt, c.s, c.prior, c.rows, tail.Reviewed, historical, *files)
 				expected := 2
-				if tc.success || strings.HasPrefix(tc.name, "rollback files final ") {
+				if tc.success || strings.HasPrefix(tc.name, "rollback files after confirmation ") ||
+					tc.name == "rollback files final intent replacement" || tc.name == "rollback files final staged replacement" {
+					expected = 4
+				} else if strings.HasPrefix(tc.name, "rollback files final ") {
 					expected = 3
 				}
-				checkGroups := tc.success || tc.name == "rollback files final displaced group" || tc.name == "rollback files final group read error"
-				if calls != expected || checkGroups && groups != expected {
+				checkGroups := expected == 4 || tc.name == "rollback files final displaced group" || tc.name == "rollback files final group read error"
+				expectedGroups := expected
+				if tc.name == "rollback files after confirmation unit read error" {
+					expectedGroups = 3
+				}
+				if calls != expected || checkGroups && groups != expectedGroups {
 					t.Fatal("incomplete service comparison", calls, groups, err)
 				}
 			} else {

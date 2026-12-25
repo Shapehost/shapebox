@@ -3,7 +3,6 @@ package serviceinstall
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -16,20 +15,14 @@ func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, d
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	stamp, err := lockedUpgradeDataStamp(data)
+	locked, err := lockUpgradeServiceRoots(data, files.units, files.config, TeardownUnitDir, configRoot)
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	// Forwarding recovery uses the configuration directory independently
-	// of DATA. Take its nonblocking lock before the first issuer challenge.
-	config, err := lockRollbackConfig(files.config, configRoot)
-	if err != nil {
-		return nil, ErrRecoveryRequired
-	}
-	defer config.held.Close()
+	defer locked.close()
 	roots := func() bool {
-		return rollbackRootMatches(opt, "/opt") && rollbackRootMatches(files.units, filepath.Dir(unitPath(nodeUnitName))) &&
-			config.intact() && files.backups != nil && rollbackRootMatches(files.backups, files.backups.Name()) && stoppedUpgradeRoot(cgroups)
+		return rollbackRootMatches(opt, "/opt") && files.backups != nil &&
+			rollbackRootMatches(files.backups, files.backups.Name()) && stoppedUpgradeRoot(cgroups) && locked.intact()
 	}
 	if !roots() || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
@@ -42,9 +35,6 @@ func (w upgradeIssuerWitness) reviewStoppedRollbackLocked(ctx context.Context, d
 	}}
 	forms, err := services.review(ctx, w, data, opt, s, prior, rows, reviewed, historical, files)
 	if err != nil || !roots() || upgradeReviewExpired(ctx) {
-		return nil, ErrRecoveryRequired
-	}
-	if final, err := lockedUpgradeDataStamp(data); err != nil || final != stamp || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}
 	return forms, nil
@@ -105,10 +95,16 @@ func (r rollbackServices) review(ctx context.Context, w upgradeIssuerWitness, da
 		if !sample(step, false) {
 			return ErrRecoveryRequired
 		}
-		if _, _, err := files.confirm(step, first); err != nil || !intact(step) {
+		// Reading the pinned files can outlast a service transition.
+		// Compare units and cgroups again before reviewInterruption
+		// rechecks both releases, the journal and the DATA lock.
+		if _, _, err := files.confirm(step, first); err != nil || !sample(step, false) {
 			return ErrRecoveryRequired
 		}
-		return nil
+		// The service reads can block too. Reject file changes during
+		// that interval against the original stamps and contents.
+		_, _, err := files.confirm(step, first)
+		return err
 	}}
 	_, forms, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, observe, releases, true)
 	return forms, err

@@ -259,13 +259,18 @@ It requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
 unit directory tests. It also checks all 31 freezer pin cases, 31 control
 cases and 19 binding cases. A parent test can pass with skipped subtests.
-The runner also requires four rollback suites and 37 individual
+The runner also requires four rollback suites and 46 individual
 passes for service state, cgroup ownership and backup comparisons.
-The forward review compares the node, helper and any forwarding unit
+Replacing a backup with identical content or rewriting a live unit
+or preflight file during the last cgroup read must withhold all file
+results. The forward review compares the node, helper and any forwarding unit
 again after hashing the helper executable. A pending job or changed
 transition timestamp invalidates the observation.
 Both forwarding configurations must pass. A changed cgroup ID or a failed
-read with matching IDs must block rollback.
+read with matching IDs must block rollback both before and after file
+confirmation. The fourth observation also checks service transitions,
+lock loss and cancellation. A unit read error must stop the review before
+another cgroup read even when the returned unit values match.
 These freezer tests use disposable files and simulated state transitions.
 They do not establish exclusive control of a live kernel freezer.
 These fixtures cover [cooperating service writers](design/upgrade-interruption-review.md#shared-service-directories).
@@ -399,8 +404,11 @@ The [rollback runner](../scripts/lab/rollback-entry-test.sh) covers changes
 to `internal/serviceinstall`. It requires an explicit pass for
 `TestRollbackEntryUnavailable` in a separate container. The test checks
 forwarding lock contention at both issuer challenges, refusal without
-systemd and lock release. It also checks that a blocked forwarding
-transaction leaves its separate data directory empty. It cannot verify installed recovery.
+systemd and lock release. It also checks the stopped review and forward
+freeze entry points with busy unit and configuration directories and
+with both available. A blocked forwarding transaction must leave its
+separate data directory empty. The test stops before any freezer
+operation and cannot verify installed recovery.
 
 The joint runner requires four restart tests and their 28 subcases
 under the race detector. The process test starts its own children.

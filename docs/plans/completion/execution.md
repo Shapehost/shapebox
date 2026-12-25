@@ -6095,6 +6095,23 @@ outage under the same DATA lock. Linux ARM64 integration vet, four
 administrator guards and two message tests passed. INS-46 remains open
 for installed comparison and authorization before apply.
 
+## Stopped services after file confirmation on 17 December
+
+At `8900ddd91` the [fourth observation](../../design/upgrade-interruption-review.md#service-checks-after-file-confirmation-on-17-december-2026)
+refused a service transition, a changed cgroup, lock loss and cancellation.
+Thirteen Linux ARM64 tests passed three shuffled runs without skips.
+Both standard and integration vet passed for serviceinstall. S08 remains
+open for exclusive control and installed rollback.
+
+## Shared unit directory on 17 December
+
+At `9bfb8177d` the [service coordination tests](../../design/upgrade-interruption-review.md#cooperating-service-operations-on-17-december-2026)
+passed in disposable Linux ARM64 containers. Thirteen service installer
+and eight teardown tests each passed three shuffled runs without skips.
+Both packages passed ordinary and integration vet. The isolated rollback
+entry test passed with no service manager. S08 remains open for external
+service control and installed verification.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6289,6 +6306,20 @@ The runner rejected seven synthetic logs, each missing one required
 message. A hosted joint run on this revision remains pending. The
 fixture supplies owner evidence. It does not establish installed
 collection, independent custody or authorization to apply.
+
+## Unit directory exclusion and fourth observation on 24 December
+
+The [backup comparison](../../../internal/serviceinstall/upgrade_backup_forms_linux_test.go)
+now covers matching IDs with a cgroup read error on either side of file
+confirmation. The [isolated runner](../../../scripts/lab/rollback-entry-test.sh)
+requires explicit passes for both busy directories and the available
+control. Each of nine synthetic skips failed the corresponding CI check.
+
+The macOS serviceinstall suite, workflow lint, image pin checks, Linux
+AMD64 integration build and both Linux vet configurations passed.
+Execution of these cases on hosted Linux remains pending. The fixture
+stops before freezing and cannot verify control of independent service
+writers or an installed rollback.
 
 ## Qualified identity and joint evidence on 24 December
 
@@ -6661,3 +6692,35 @@ of the seventeen response results or the review window pass from the
 actual log caused the runner checks to fail. Linux AMD64 integration
 compilation and vet passed for node teardown. Hosted retained review
 and installed pre-apply verification remain open.
+
+## Rollback unit read errors on 24 December
+
+The [backup form fixture](../../../internal/serviceinstall/upgrade_backup_forms_linux_test.go)
+now returns matching service values and an error on the fourth read.
+It requires refusal with no backup forms after four unit reads and
+three cgroup reads. The Linux runner requires an explicit pass.
+
+After integration the runner recognized 174 distinct required passes
+in a synthetic log. It rejected each of six skipped observations after
+file confirmation and each of five skipped forward helper cases.
+The isolated entry runner rejected all four simulated
+skips. The macOS service suite passed. The Linux AMD64 integration
+binary included the entry test and both vet configurations passed.
+The new Linux cases still need hosted execution. Installed service
+ownership and recovery remain open.
+
+## Final rollback file comparison on 25 December
+
+The [rollback reviewer](../../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+now repeats file confirmation after the fourth service sample. The
+[fixture](../../../internal/serviceinstall/upgrade_backup_forms_linux_test.go)
+includes a preflight rewrite during the fourth cgroup read alongside
+a backup replacement and helper unit rewrite. Each requires a refusal
+after four unit and four cgroup reads.
+
+The merged service runner recognized 186 distinct required passes in
+synthetic output, including 46 rollback subtests. It rejected each of
+the nine skipped cases after file confirmation. The macOS service suite
+passed. The Linux AMD64 integration binary contained the backup forms
+and isolated entry tests. Both Linux vet configurations passed. Hosted
+Linux execution and installed rollback qualification remain open.

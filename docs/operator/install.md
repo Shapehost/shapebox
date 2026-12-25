@@ -295,6 +295,12 @@ does the following:
 On any error after the intent is written, apply keeps the intent and every owned
 resource. It does not roll back.
 
+Service installation and replay take exclusive locks on `DATA` and then
+`/etc/systemd/system`. A competing installer, teardown writer or stopped
+rollback review can cause an immediate refusal even with another DATA
+directory. Wait for the other operation to finish and recheck the host
+before retrying. Keep direct service changes out of this window.
+
 ### Replay and interruption
 
 Run `service-apply` again with the **same** plan file. A completed journal whose
