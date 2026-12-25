@@ -15,10 +15,10 @@ import (
 // The caller authenticates the saved installation plan, journal pins, archive
 // identities and witness key independently. No live installation path is read.
 // A match authorizes no apply or change to retained history.
-func (w retainedWitness) reviewOriginalLocked(ctx context.Context, env Environment, root *fsys, host Host, pin retainedPin, anchors []Anchor, targets map[string]Identity, expected installationObservation, rawPlan []byte) bool {
+func (w retainedWitness) reviewOriginalLocked(ctx context.Context, env Environment, root *fsys, host Host, pin retainedPin, anchors []Anchor, targets map[string]Identity, expected installationObservation, rawPlan, rawDecision []byte) bool {
 	if ctx == nil || ctx.Err() != nil || w.fetch == nil || !inventoryKeyPresent(w.key) ||
 		!nodeID.MatchString(expected.NodeID) || expected.Journal.Shape != ShapeComplete ||
-		len(rawPlan) > maxConfigFile || FileSHA256(rawPlan) != expected.Journal.InstallPlanFileSHA256 {
+		len(rawDecision) > MaxDecisionBytes || len(rawPlan) > maxConfigFile || FileSHA256(rawPlan) != expected.Journal.InstallPlanFileSHA256 {
 		return false
 	}
 	ip, err := serviceinstall.ParsePlan(rawPlan)
@@ -35,8 +35,10 @@ func (w retainedWitness) reviewOriginalLocked(ctx context.Context, env Environme
 	}
 	// Local inventory callbacks must not be able to change the trust key.
 	w.key = bytes.Clone(w.key)
+	rawDecision = bytes.Clone(rawDecision)
 	return withRetainedOriginal(ctx, env, root, host, pin, anchors, targets, func(ctx context.Context, _ retainedObservation, r Receipt, unchanged func() bool) bool {
-		if r.Install != expected.Journal || r.CP.NodeID != expected.NodeID {
+		if r.Install != expected.Journal || r.CP.NodeID != expected.NodeID ||
+			!retainedDecisionMatches(r.CP, host, expected.Journal.PlanDigest, rawDecision) {
 			return false
 		}
 		// The signed head must cover exactly this installation. A longer

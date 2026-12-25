@@ -38,10 +38,13 @@ go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWo
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedReviewWindow (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
-for name in fresh replayed_response v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error \
+for name in fresh replayed_response wrong_purpose v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error \
   different_{plan,signature,plan_file,intent,complete,data_identity,request,graph,response_key}; do
-  grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/$name [(]" "$tmp/identity"
+  for prefix in '' pre_apply/; do
+    grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/$prefix$name [(]" "$tmp/identity"
+  done
 done
+grep -Eq '^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/pre_apply/unqualified [(]' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryRevalidation (' "$tmp/identity"
 for name in valid changed_admin changed_approval changed_audit_tip demotion final_authority_outage final_signed_error; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryRevalidation/$name [(]" "$tmp/identity"
@@ -99,6 +102,7 @@ case "${1-}" in
   "") fixture=TestTeardownJointOrdinaryFixture;;
   ordinary-review) config_mount=/etc/shapebox-services; fixture=TestTeardownOrdinaryFixture;;
   composed-review) fixture=TestTeardownOrdinaryComposedFixture;;
+  paired-review) fixture=TestTeardownPairedComposedFixture;;
   paired) fixture=TestTeardownJointPairedFixture;;
   warm) fixture=TestTeardownJointWarmFixture;;
   four) fixture=TestTeardownJointFourOwnerFixture;;
@@ -107,7 +111,7 @@ case "${1-}" in
 esac
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
 case "${1-}" in
-  ordinary-review|composed-review) unset SHAPEBOX_TEST_REFRESH_KEY;;
+  ordinary-review|composed-review|paired-review) unset SHAPEBOX_TEST_REFRESH_KEY;;
   *) [[ $SHAPEBOX_TEST_REFRESH_KEY =~ ^[0-9a-f]{64}$ ]];;
 esac
 cid=$(engine run -d --cidfile "$PWD/cid-$$" --rm --pull=never --network none --read-only \
@@ -143,6 +147,15 @@ for mode in ordinary composed; do
   for name in "$child" "$child/stable" "$child/late_terminal" "$child/late_paired_history"; do
     [[ $(grep -Fc -- "--- PASS: $name (" "$tmp/review") == 2 ]]
   done
+done
+# Exercise installed profile changes with both ordinary and mixed history.
+"$tmp/child" paired-review | tee "$tmp/review"
+if grep -Fq -- '--- SKIP:' "$tmp/review"; then exit 1; fi
+for name in TestTeardownPairedComposedFixture{,/ordinary,/ordinary_and_warm}; do
+  grep -Fq -- "--- PASS: $name (" "$tmp/review"
+done
+for name in TestTeardownPairedComposed{,/stable,/installed_profile_drift_during_repeat,/stable_after_restoration}; do
+  [[ $(grep -Fc -- "--- PASS: $name (" "$tmp/review") == 2 ]]
 done
 initdb -U postgres --no-locale -E UTF8 --auth-local=trust --auth-host=reject -D "$tmp/db" > "$tmp/init.log"
 pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k '$tmp'" -w start
@@ -219,6 +232,10 @@ grep -q 'another installation refused before authority$' "$tmp/result"
 grep -q 'same DATA with changed installation intent or completion refused before authority$' "$tmp/result"
 grep -q 'reopened challenge and execution key substitutions refused before authority$' "$tmp/result"
 grep -q 'wrong receipt and changed decision bytes refused before authority$' "$tmp/result"
+grep -q "qualified pre-apply check repeated the retained review under the caller's DATA lock$" "$tmp/result"
+grep -q 'issuer refused unqualified or unknown purpose and a same-nonce review signature$' "$tmp/result"
+grep -q 'fresh pre-apply issuer completed six custody processes and ten witness comparisons$' "$tmp/result"
+grep -q 'pre-apply issuer refused plan signatures, replay and loss of either administrator during signing$' "$tmp/result"
 grep -q 'retained review refused busy DATA before authority and preserved the competing lock$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"
 grep -q 'retained review reacquired DATA independently after record creation and released it after every attempt$' "$tmp/result"

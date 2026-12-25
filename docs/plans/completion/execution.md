@@ -9008,6 +9008,59 @@ locally under race detection. Both servers stopped with no temporary
 databases or test roles left. The artifact backend was in memory.
 Public routing and installed takeover remain unverified.
 
+## Installer profile and upgrade checks on 25 December
+
+At `aedbd02fd` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51745070739/job/159964723714)
+logged 609 passes without skips. Both ordinary and mixed histories
+refused profile drift and passed again after restoration. The separate
+[unit job](https://github.com/Shapehost/shapebox/actions/runs/51745075966/job/159964743979)
+passed all four new upgrade cases. Its broader suite logged 26 skips.
+
+## Fresh comparison under DATA on 25 December
+
+At `3639ba970` the [joint PostgreSQL and Linux fixture](https://github.com/Shapehost/shapebox/actions/runs/51745965685/job/159967587095)
+logged 630 passes without skips. The node kept the caller's DATA lock
+through three new history walks and a fresh qualified challenge. The
+in-process issuer made eight witness comparisons for the final response.
+It refused a plan signature, a replay and loss of either administrator
+during signing. The [binding rules](../../design/teardown-inventory-issuer.md#binding-and-freshness-before-apply)
+still require installed evidence. At that revision the separate process
+responder supported only review. Inventory-backed apply stays disabled.
+
+## Separate pre-apply responder on 25 December
+
+At `9ae54185e` the [joint Linux job](https://github.com/Shapehost/shapebox/actions/runs/51748589026/job/159975970074)
+recorded 630 passes without skips. The supervisor selected the purpose
+independently of the request. The final exchange under the caller's DATA
+lock used six new custody processes and ten witness comparisons.
+The responder refused an unqualified client, missing or unknown purpose
+and a review signature over the same nonce. Installed checks remain open.
+
+## Original installation decisions on 25 December
+
+At `74fbc8a2d`, the [Linux service lock checks](https://github.com/Shapehost/shapebox/actions/runs/51749783820/job/159979779121)
+verified 417 required passes across 30 tests and 387 subtests. The
+locked witness refused a different decision and a longer history.
+The installation checks rejected missing, extra, reused and exchanged
+decisions. Even a whitespace change to the original decision failed.
+This fixture did not exercise installed teardown or change retained archives.
+
+## Retained files and upgrade journal witness on 25 December
+
+At `188e7db5d` the [Linux service lock checks](https://github.com/Shapehost/shapebox/actions/runs/51751697634/job/159985876336)
+verified 445 required passes across 32 tests and 413 subtests. The
+broader unit job logged 26 skips. The locked review detected replacement
+of the journal receipt or archive owner with identical bytes during
+either witness exchange.
+
+The [offline journal responder](../../../internal/serviceinstall/upgrade_current_responder.go)
+checked the externally supplied digest and replayed the ordered history
+against its own scan before signing and again before answering. Tests
+covered changed proofs, stale pins, a failed second scan and conflicting
+key roles, including unused publishers. An installed independent witness,
+authenticated head publication and operational custody remain open.
+Neither fixture authorizes teardown or upgrade.
+
 ## Hosted heartbeat recovery on 25 December
 
 At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)
@@ -9019,3 +9072,25 @@ recorded 134 passes without skips, including the new future heartbeat
 case during takeover. Both runs passed three Android capture replays,
 reported no leftover test databases or roles and stopped both servers.
 The general workflow preceded the preview stream regression test.
+
+## Managed PostgreSQL restore and scheduled copy
+
+The non-root [restore runner](../../../scripts/ci/restore-tests.sh)
+now requires nine additional passes across four tests. A focused local
+PostgreSQL 16 run with the race detector passed all nine without skips.
+Both clusters passed the database and role cleanup checks and stopped.
+Public and named schema restores matched the superuser baseline. The
+tests also exercised missing privileges, a grant and retry, a non-superuser
+restore check and recovery from a local copy after pruning. Other client
+major versions were simulated. Off-site durability and installed recovery
+remain unverified by these fixtures.
+
+At `b8955de61` the [hosted PostgreSQL 16 run](https://github.com/Shapehost/shapebox/actions/runs/51744560179/job/159963057035)
+recorded 143 passes and no skips, including all nine new cases. The
+runner found no leftover restore target, temporary source database or
+test roles. Both servers stopped.
+
+The [hosted disk recovery](../../reports/scheduled-fenced-2026-12-16.md#hosted-disk-recovery-on-25-december)
+at `e5c18ec72` passed after correcting the target fixture locale. The
+restore job recorded 145 passes without skips. M7-01 still needs a
+separate installation, independent key custody and measured objectives.

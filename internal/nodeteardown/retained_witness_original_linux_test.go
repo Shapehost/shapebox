@@ -54,6 +54,7 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 		return Input{InstallPlan: ip, InstallPlanFileSHA256: FileSHA256(raw), Decision: &d, DecisionSHA256: FileSHA256(dvJSON(t, d))}, raw
 	}
 	initial, installBytes := install(fxNodeID)
+	decisionBytes := dvJSON(t, initial.Decision)
 	plan, err := Build(ctx, f.env, initial)
 	must(err)
 	// Retain the original installation pins before any teardown or path reuse.
@@ -200,7 +201,7 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 			},
 		}
 		client := retainedWitness{key: witnessPub, fetch: w.reply}
-		got := client.reviewOriginalLocked(t.Context(), f.env, root, plan.Host, pins[0], anchors, targets, expected, installBytes)
+		got := client.reviewOriginalLocked(t.Context(), f.env, root, plan.Host, pins[0], anchors, targets, expected, installBytes, decisionBytes)
 		wantReads, wantSignatures := 1, 0
 		if want || replaceAt == 2 {
 			wantReads, wantSignatures = 4, 2
@@ -336,9 +337,9 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 		t.Fatal("unable to recover the pinned original journal after reinstall")
 	}
 	// No locally supplied observation enters the signed comparison.
-	for _, field := range []string{"node", "intent", "completion", "DATA", "plan", "file", "other plan bytes"} {
+	for _, field := range []string{"node", "intent", "completion", "DATA", "plan", "file", "other plan bytes", "next decision", "decision reference", "decision whitespace", "missing decision"} {
 		t.Run("original "+field, func(t *testing.T) {
-			wrong, raw := expected, installBytes
+			wrong, raw, decision := expected, installBytes, decisionBytes
 			switch field {
 			case "node":
 				wrong.NodeID = next.Decision.NodeID
@@ -354,12 +355,22 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 				wrong.Journal.InstallPlanFileSHA256 = next.InstallPlanFileSHA256
 			case "other plan bytes":
 				raw = nextBytes
+			case "next decision":
+				decision = dvJSON(t, next.Decision)
+			case "decision reference":
+				changed := *initial.Decision
+				changed.Reference += "-other"
+				decision = dvJSON(t, changed)
+			case "decision whitespace":
+				decision = append(bytes.Clone(decisionBytes), '\n')
+			case "missing decision":
+				decision = nil
 			}
 			client := retainedWitness{key: witnessPub, fetch: func(context.Context, Host, [32]byte) ([]byte, []byte, error) {
 				t.Fatal("mismatched installation reached witness")
 				return nil, nil, nil
 			}}
-			if client.reviewOriginalLocked(t.Context(), f.env, root, plan.Host, pins[0], anchors, targets, wrong, raw) {
+			if client.reviewOriginalLocked(t.Context(), f.env, root, plan.Host, pins[0], anchors, targets, wrong, raw, decision) {
 				t.Fatal("accepted mismatched installation")
 			}
 		})

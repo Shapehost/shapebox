@@ -34,6 +34,7 @@ on:
       - internal/transitiontest/**
       - internal/snapshotexport/**
       - internal/snapshotpublication/**
+      - internal/snapshotstore/**
       - internal/machines/recovery*.go
       - internal/machines/runtime_replay_restore_integration_test.go
       - internal/machines/observations.go
@@ -80,4 +81,4 @@ jobs:
         shell: bash
         run: |
           test "$(go env GOVERSION)" = go1.27.3
-          bash scripts/ci/restore-tests.sh
+          bash scripts/ci/restore-tests.sh --hosted-disks

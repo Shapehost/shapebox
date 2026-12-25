@@ -18,6 +18,7 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 	}
 	for _, name := range []string{
 		"unsafe in revalidate", "symlink in revalidate", "replace during check", "stable", "checkpoint", "runtime", "runtime changed service", "late service", "late runtime", "cancelled", "cancel before drain", "cancel in revalidate",
+		"runtime cleared during check", "runtime became checkpoint", "stable runtime", "stable checkpoint",
 		"grant expired during check", "grant expired in revalidate",
 		"profile before drain", "binding before drain", "workspace before drain",
 		"checkpoint changed service", "late checkpoint", "runtime during final check", "checkpoint during final check",
@@ -118,9 +119,9 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 					change()
 				}
 				switch name {
-				case "runtime", "runtime changed service":
+				case "runtime", "runtime changed service", "runtime cleared during check", "runtime became checkpoint", "stable runtime":
 					write(filepath.Join(runs, "run.json"), []byte("{}"))
-				case "checkpoint", "checkpoint changed service":
+				case "checkpoint", "checkpoint changed service", "stable checkpoint":
 					checkpoint()
 				}
 				if err := window.drained(ctx); err != nil {
@@ -172,6 +173,23 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 						if name == "runtime during final check" {
 							write(filepath.Join(runs, "run.json"), []byte("{}"))
 						} else {
+							checkpoint()
+						}
+					}
+					return nil
+				}
+			case "runtime cleared during check", "runtime became checkpoint", "stable runtime", "stable checkpoint":
+				wantCalls = "drain check"
+				if name == "stable runtime" {
+					want = ErrUpgradeRuntimeNotDrained
+				} else if name == "stable checkpoint" {
+					want = ErrUpgradeCheckpointDependency
+				}
+				w.check = func(context.Context) error {
+					calls = append(calls, "check")
+					if name == "runtime cleared during check" || name == "runtime became checkpoint" {
+						journalOK(t, os.Remove(filepath.Join(runs, "run.json")))
+						if name == "runtime became checkpoint" {
 							checkpoint()
 						}
 					}
