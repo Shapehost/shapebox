@@ -20,6 +20,12 @@ trusted absolute paths. Set `REV` to the reviewed full lowercase commit ID,
 to a separate private directory outside the checkout and `TOOLS`. Anyone who
 can replace the candidate must be unable to change the retained digest.
 
+The two local verifier builds must match byte for byte. The helper checks
+the exact path and Go version in the build report, the Shapebox command
+package, Darwin ARM64 with cgo disabled, and one clean Git revision equal
+to `REV`. Duplicate settings or matching text inside unrelated flags cause
+refusal before Docker starts.
+
 From the checkout root in zsh, review the plan before running the build.
 
 ```sh
@@ -614,3 +620,14 @@ are reserved. Check CPU and disk capacity, memory availability, cgroup
 enforcement and networking on the target. The offline checks only compare supplied data.
 Keep ticket transport, enrollment, installed replay, retirement and
 ticketless reboot under their separate gates.
+
+## Verifier provenance check on 25 December
+
+At `871cd98ab8be7cb6d766f80761c1b3f4f7b4531b`, the Mac helper built
+the Darwin ARM64 command twice from a clean checkout with Go 1.27.3.
+The binaries matched byte for byte with SHA-256
+`48d82fbf1441ee469e607c475be4b099f5e4a7834b451c5a6e40df3108762555`.
+The metadata check accepted the real report at a path containing a space.
+The Python suite passed 25 tests and skipped the opt-in Linux release
+reproduction. This digest identifies only the local verifier. No candidate
+archive was produced or signed in this check.

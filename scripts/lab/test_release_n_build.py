@@ -84,6 +84,10 @@ def out_tar(path, cfg, differ=False, extra=None, upgrade=tool.UPGRADE_CHECK_REFU
             tar.addfile(info, io.BytesIO(data))
 
 
+VERIFIER_BUILD = ('\tpath\tgithub.com/shapehost/shapebox/cmd/shapebox\n'
+                  '\tbuild\tGOOS=darwin\n\tbuild\tGOARCH=arm64\n\tbuild\tCGO_ENABLED=0\n\tbuild\tvcs=git\n')
+
+
 class FakeHost(tool.Runner):
     """Simulates git, go, docker and shapebox; records every command line."""
 
@@ -116,7 +120,7 @@ class FakeHost(tool.Runner):
             Path(argv[argv.index('-o') + 1]).write_bytes(b'mac-shapebox')
         elif argv[0] == str(cfg.mac_go) and argv[1] == 'version':
             out = self.shapebox_info if self.shapebox_info is not None else (
-                '%s: go1.27.3\n\tbuild\tvcs.revision=%s\n\tbuild\tvcs.modified=false\n' % (argv[-1], cfg.rev))
+                '%s: go1.27.3\n%s\tbuild\tvcs.revision=%s\n\tbuild\tvcs.modified=false\n' % (argv[-1], VERIFIER_BUILD, cfg.rev))
         elif argv[:3] == ['docker', 'volume', 'create']:
             out = 'd' * 64
         elif argv[0] == 'docker' and 'none' in argv:
@@ -423,12 +427,46 @@ class BuildTests(unittest.TestCase):
                 self.assertFalse(host.ran('docker'), kwargs)
 
     def test_mac_shapebox_must_name_rev_unmodified_with_go1_27_3(self):
-        for info in ('vcs.revision=%s\nvcs.modified=true\ngo1.27.3' % REV, 'vcs.revision=%s\nvcs.modified=false\ngo1.27.3' % ('f' * 40),
-                     'vcs.revision=%s\nvcs.modified=false\ngo1.27.2' % REV):
-            with setup(shapebox_info=info) as (cfg, host):
-                with self.assertRaises(tool.Refused, msg=info):
+        rev = '\tbuild\tvcs.revision=' + REV
+        clean = '\tbuild\tvcs.modified=false'
+        wrong = '\tbuild\tvcs.revision=' + 'f' * 40
+        dirty = '\tbuild\tvcs.modified=true'
+        for change, reason in (
+                (dict(build=VERIFIER_BUILD.replace('cmd/shapebox', 'cmd/other')), 'unexpected Mac verifier package'),
+                (dict(build=VERIFIER_BUILD.replace('vcs=git', 'vcs=hg')), 'expected exactly one vcs='),
+                (dict(build=VERIFIER_BUILD.replace('darwin', 'linux')), 'expected exactly one GOOS='),
+                (dict(build=VERIFIER_BUILD.replace('arm64', 'amd64')), 'expected exactly one GOARCH='),
+                (dict(build=VERIFIER_BUILD.replace('ENABLED=0', 'ENABLED=1')), 'expected exactly one CGO_ENABLED='),
+                (dict(version='go1.27.2'), 'expected verifier path and toolchain'),
+                (dict(path='other'), 'expected verifier path and toolchain'),
+                (dict(extra='other: go1.27.3\n'), 'unexpected Mac shapebox build info record'),
+                (dict(revision=wrong), 'expected exactly one vcs.revision'),
+                (dict(revision=rev + '-dirty'), 'expected exactly one vcs.revision'),
+                (dict(revision='\tbuild\tflags=vcs.revision=' + REV), 'expected exactly one vcs.revision'),
+                (dict(extra=wrong + '\n'), 'expected exactly one vcs.revision'),
+                (dict(extra=rev + '\n'), 'expected exactly one vcs.revision'),
+                (dict(modified=dirty), 'expected exactly one vcs.modified'),
+                (dict(modified=clean + '-other'), 'expected exactly one vcs.modified'),
+                (dict(modified='\tbuild\tflags=vcs.modified=false'), 'expected exactly one vcs.modified'),
+                (dict(extra=dirty + '\n'), 'expected exactly one vcs.modified'),
+                (dict(extra=clean + '\n'), 'expected exactly one vcs.modified')):
+            with self.subTest(change=change), setup() as (cfg, host):
+                fields = dict(path=cfg.release / 'tools' / 'shapebox-darwin', version='go1.27.3',
+                              build=VERIFIER_BUILD, revision=rev, modified=clean, extra='')
+                fields.update(change)
+                host.shapebox_info = '{path}: {version}\n{build}{revision}\n{modified}\n{extra}'.format(**fields)
+                with self.assertRaisesRegex(tool.Refused, reason):
                     tool.build(cfg, host)
                 self.assertFalse(host.ran('docker'))
+
+    def test_mac_shapebox_build_info_with_spaces_in_path(self):
+        with tempfile.TemporaryDirectory(prefix='release tools ') as d:
+            cfg = tool.Config(d, REV, DAY, d, tool.KEY_MODE, mac_go='/fake/go')
+            verifier = cfg.release / 'tools' / 'shapebox-darwin'
+            verifier.parent.mkdir(parents=True)
+            info = (f'{verifier}: go1.27.3\n{VERIFIER_BUILD}'
+                    f'\tbuild\tvcs.revision={REV}\n\tbuild\tvcs.modified=false\n')
+            self.assertEqual(tool.mac_shapebox(cfg, FakeHost(cfg, shapebox_info=info)), sha(b'mac-shapebox'))
 
     def test_build_requires_both_release_build_results(self):
         for name in ('build-a', 'build-b'):
