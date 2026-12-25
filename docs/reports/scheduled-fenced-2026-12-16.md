@@ -266,3 +266,24 @@ and a two-hour start timeout.
 
 This verifies the files supplied to operators. Installed overrides, actual
 timer firings and independent recovery still need [operational evidence](../runbooks/control-plane-backup-schedule.md#run-once-and-check).
+
+## Recovery point selection on 25 December
+
+The [PostgreSQL 16 restore job](https://github.com/Shapehost/shapebox/actions/runs/51770011387/job/160044849446)
+at `686b51223` recorded 152 passes with no skips. The
+[disk fixture](../../internal/machines/recovery_scheduled_artifacts_integration_test.go)
+rejected a truncated copy. A wrong manifest digest stopped fenced restore
+before artifact verification. Takeover without fencing evidence also
+failed. In both restore refusals the fixture checked that the target
+schema, key files and recovery receipt were untouched.
+
+The scratch check covered 132 tables and 187 rows. Fenced restore
+rehashed both 128 MiB disks in 2.384 seconds from source removal,
+including target setup and refusal. That interval excludes the later
+takeover, which also passed with the matching attestation. The disposable
+object store and both PostgreSQL servers stopped. This single-host
+fixture does not establish an installed recovery time objective.
+
+At `a25eb3f90` the local race tests also passed for all four manifest
+pin CLI paths, exact backup bytes, malformed and mismatched pins and a
+different valid seal of the same backup.
