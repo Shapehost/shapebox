@@ -152,7 +152,7 @@ func TestObserveCustomerProof(t *testing.T) {
 					}
 					return value, nil
 				})
-				if err == nil || got != ([32]byte{}) || (change != "stale" && calls != 1) {
+				if err == nil || got != (customerProofRecord{}) || (change != "stale" && calls != 1) {
 					t.Fatalf("unexpected observation result on attempt %d, calls=%d, error=%v", attempt, calls, err)
 				}
 			}
@@ -191,7 +191,7 @@ func TestObserveCustomerProof(t *testing.T) {
 			got, err := s.observeReviewedCustomerProof(wait, admin, dashboard, shared, review, func(context.Context, string, []netip.Addr) (string, error) {
 				return value, nil
 			})
-			if got != ([32]byte{}) {
+			if got != (customerProofRecord{}) {
 				err = errors.New("receipt escaped withdrawal")
 			}
 			done <- err
@@ -414,8 +414,8 @@ func TestObserveCustomerProof(t *testing.T) {
 				assignment: assignments[binding], origin: origin, servers: []netip.Addr{netip.MustParseAddr("192.0.2.1")},
 			})
 			type result struct {
-				receipt [32]byte
-				err     error
+				record customerProofRecord
+				err    error
 			}
 			done := make(chan result, 1)
 			go func() {
@@ -485,18 +485,18 @@ func TestObserveCustomerProof(t *testing.T) {
 			}
 			var proofs, matching int
 			if err := db.QueryRowContext(wait, `SELECT count(*), count(*) FILTER (WHERE actor_id=$2 AND receipt_digest=$3)
- FROM preview_customer_proofs WHERE binding_id=$1`, binding.BindingID, adminID, got.receipt[:]).Scan(&proofs, &matching); err != nil {
+ FROM preview_customer_proofs WHERE binding_id=$1`, binding.BindingID, adminID, got.record.receipt[:]).Scan(&proofs, &matching); err != nil {
 				t.Fatal(err)
 			}
 			if outcome == "rollback" {
 				var pg *pgconn.PgError
-				if !errors.As(got.err, &pg) || pg.Code != "23514" || pg.ConstraintName != "refuse_verify" || got.receipt != ([32]byte{}) ||
+				if !errors.As(got.err, &pg) || pg.Code != "23514" || pg.ConstraintName != "refuse_verify" || got.record != (customerProofRecord{}) ||
 					proofs != 0 || len(auditEvents(t, wait, db, "preview.customer.verify", binding.BindingID)) != 0 {
 					t.Fatal("expected verification audit rejection without proof or event", got.err)
 				}
 				return
 			}
-			if got.err != nil || got.receipt == ([32]byte{}) || proofs != 1 || matching != 1 {
+			if got.err != nil || got.record.receipt == ([32]byte{}) || got.record.raw == "" || got.record.pin == ([32]byte{}) || proofs != 1 || matching != 1 {
 				t.Fatal("missing committed proof", got.err)
 			}
 			wantAudit(t, wait, db, "preview.customer.verify", adminID, project, binding.BindingID, "")

@@ -783,6 +783,33 @@ attachment. With approval lookup unavailable, the original binding can
 discard an unsent open and release the other attachment. The released
 row remains for accounting.
 
+## Private assignment record handoff
+
+The project owner reserves the customer origin. A separate platform
+administrator issues the TXT challenge and verifies the observation.
+The [verification transaction](../../internal/machines/preview_customer_proof.go)
+must use the locked assignment, its binding ID and the verified proof digest
+to prepare the canonical [assignment record](../../internal/machines/preview_customer_record.go).
+Release the private bytes, their SHA-256 pin and the proof expiry only
+after the proof and its audit event commit together. A failed commit
+must return none of those outputs.
+
+The [two-account fixture](../../internal/machines/preview_customer_http_integration.go)
+must feed the returned record and pin directly to the private loader and
+use the separate proof expiry for operator review. The
+[TLS scenario](../../internal/httpapi/preview_customer_tls_integration_test.go)
+checks that the owner cannot issue the challenge and follows the same
+binding through administrator verification and withdrawal. The DNS
+answer and operator are simulated. The fixture grants no public routing
+authority.
+
+On 25 December 2026, a disposable PostgreSQL 16 run with the Go race
+detector passed `TestCustomerPreviewHandshake`, `TestCustomerPreviewFile`,
+`TestCustomerPreviewRecord`, `TestCustomerPreviewProof` and
+`TestObserveCustomerProof`. Withdrawal during a rejected audit commit
+returned an empty result and left neither proof nor verification event.
+The local run skipped the opt-in Chromium scenario.
+
 ## Private assignment reload on 17 December 2026
 
 The [Unix reader](../../internal/machines/preview_customer_file.go)

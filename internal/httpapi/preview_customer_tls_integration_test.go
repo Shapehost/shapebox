@@ -89,7 +89,12 @@ func TestCustomerPreviewHandshake(t *testing.T) {
 	f, machine, _ := terminalRunningFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	p, err := f.service.Authenticate(ctx, f.token)
+	admin, err := f.service.Authenticate(ctx, f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerToken, _ := gatewayMember(t, f, f.project, "owner")
+	owner, err := f.service.Authenticate(ctx, ownerToken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +108,7 @@ func TestCustomerPreviewHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, withdraw := machines.CustomerHTTPFixture(t, f.handler.machines, p, ctx, f.project, dashboard, "https://apps.example.net:8443", origin)
+	binding, withdraw := machines.CustomerHTTPHandoffFixture(t, f.handler.machines, owner, admin, ctx, f.project, dashboard, "https://apps.example.net:8443", origin)
 	material, leaf := customerHandshakeCertificates(t)
 	defer clear(material.KeyPEM)
 	refuse := func(candidate previeworigin.Policy, certs previeworigin.CustomerCertificates) {

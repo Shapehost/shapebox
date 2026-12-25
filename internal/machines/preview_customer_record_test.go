@@ -30,6 +30,23 @@ func TestCustomerPreviewRecord(t *testing.T) {
 	}
 	raw := encode(record)
 	pin := sha256.Sum256(raw)
+	local := a
+	local.Expires = a.Expires.In(time.FixedZone("offset", 61))
+	expires := a.Expires.Unix()
+	got, err := makeCustomerProofRecord(scope, dashboard, shared, local, scope.Binding, record.Receipt, expires)
+	if err != nil || got != (customerProofRecord{string(raw), pin, record.Receipt, expires}) {
+		t.Fatal("commit changed record or expiry", err)
+	}
+	rejectRecord := func(binding string, receipt [32]byte, deadline int64) {
+		t.Helper()
+		if out, err := makeCustomerProofRecord(scope, dashboard, shared, a, binding, receipt, deadline); err != ErrConflict || out != (customerProofRecord{}) {
+			t.Fatal("released invalid verification record", err)
+		}
+	}
+	rejectRecord(strings.Repeat("c", 32), record.Receipt, expires)
+	rejectRecord(scope.Binding, [32]byte{}, expires)
+	rejectRecord(scope.Binding, record.Receipt, expires+1)
+	rejectRecord(scope.Binding, record.Receipt, 0)
 	proof, err := decodeCustomerPreviewRecord(scope, dashboard, shared, raw, pin)
 	if err != nil || proof.assignment != a || proof.receipt != record.Receipt || proof.reservation != (customerReservation{scope.Binding, 2}) {
 		t.Fatal("record changed during load", err)

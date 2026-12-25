@@ -42,6 +42,14 @@ independently of the customer, gateway and restored project database.
 
 ## Prepare the pinned review
 
+Use the [private assignment handoff](../design/customer-preview-domains.md#private-assignment-record-handoff)
+from the administrator who verified the project owner's reservation.
+The verifier prepares the record from the locked assignment and proof
+digest. Accept the exact bytes only after the verification audit commits.
+Keep the SHA-256 pin and proof expiry separately under independent
+custody. Check each copy against that pin before setting `AssignmentSHA256`.
+Do not rebuild the record or derive a trusted pin from a received copy.
+
 Both JSON files must match compact Go `json.Marshal` output byte for
 byte, including field order, with no trailing newline. Each file is
 limited to 16 KiB. Encode each `[32]byte` value as a JSON array of 32

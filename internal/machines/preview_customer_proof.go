@@ -170,8 +170,8 @@ func (a customerProofAuthority) pending(ctx context.Context, tx *sql.Tx) (pendin
 
 // The observation must come from an independent authoritative resolver
 // before opening the transaction. A receipt does not enable traffic.
-func (s *Store) verifyReviewedCustomerProof(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview, answer previeworigin.TXTObservation) ([32]byte, error) {
-	var zero [32]byte
+func (s *Store) verifyReviewedCustomerProof(ctx context.Context, p auth.Principal, dashboard, shared string, review customerDNSReview, answer previeworigin.TXTObservation) (customerProofRecord, error) {
+	var zero customerProofRecord
 	if !review.current() {
 		return zero, ErrConflict
 	}
@@ -210,6 +210,10 @@ func (s *Store) verifyReviewedCustomerProof(ctx context.Context, p auth.Principa
 	if err != nil {
 		return zero, err
 	}
+	record, err := makeCustomerProofRecord(a.scope, dashboard, shared, set.assignment, b.BindingID, digest, expires)
+	if err != nil {
+		return zero, err
+	}
 	// The review may have changed while waiting for database locks.
 	// Serialize only the final audit and commit with local replacement.
 	if set.origin != a.scope.Origin || !review.acquire() {
@@ -219,5 +223,5 @@ func (s *Store) verifyReviewedCustomerProof(ctx context.Context, p auth.Principa
 	if err = audit.RecordAndCommit(ctx, tx, a.event(p, "preview.customer.verify", expires)); err != nil {
 		return zero, err
 	}
-	return digest, nil
+	return record, nil
 }

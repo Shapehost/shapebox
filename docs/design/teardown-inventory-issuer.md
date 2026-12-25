@@ -1083,6 +1083,14 @@ purpose from plan confirmation. The fixture selects that purpose independently
 of the node request. This path returns only a comparison result. It cannot
 turn a saved plan into permission to apply or modify any archive.
 
+At `93aa14024f387b2a6d1e07182c37a45861b5048b`, the [hosted joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/51776922075/job/160067115886)
+logged 732 PASS lines with no skips or failures. For both `restart=false`
+and `restart=true`, `TestTeardownJointOrdinaryInventory` verified three
+fresh responses while the caller held the exclusive DATA lock. A wrong
+hostname or a different plan with a recomputed digest failed before
+either authority was contacted. The fixture used disposable records.
+Installed custody, apply, receipt verification and reinstall remain open.
+
 The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
 checks the candidate against the blocked plan, request and workspace graph.
 For a [paired pre-apply comparison](../../internal/nodeteardown/inventory_retained_linux.go),
