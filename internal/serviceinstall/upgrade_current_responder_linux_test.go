@@ -178,7 +178,7 @@ func TestUpgradeCurrentResponderJournal(t *testing.T) {
 			}
 			if name == "initial" || name == "after rollback" {
 				journalOK(t, err)
-				if !maps.Equal(used, c.f.e.Consumed) {
+				if used == nil || !maps.Equal(used, c.f.e.Consumed) {
 					t.Fatal("unexpected journal consumption")
 				}
 			} else if err != ErrRecoveryRequired || used != nil {
