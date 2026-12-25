@@ -80,6 +80,7 @@ def check_lifecycle(data, project, machine):
     receipts = set()
     for phase, checks in expected.items():
         row = browser[phase]
+        require(row.keys() == {'project_id', 'machine_id', 'generation', 'phase', 'receipt_id', 'checks'})
         require(ID.fullmatch(row['receipt_id']) and row['receipt_id'] not in receipts)
         receipts.add(row['receipt_id'])
         require(row['project_id'] == project and row['machine_id'] == machine and row['phase'] == phase)

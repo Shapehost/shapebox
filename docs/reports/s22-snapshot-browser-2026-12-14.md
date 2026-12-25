@@ -154,3 +154,9 @@ from this report. Keep the original artifacts for separate review. A pass
 provides no snapshot, host cleanup or installed release credit. The
 [offline tests](../../scripts/lab/test_m3_05_persistence_review.py) use
 simulated commands and browser responses. Installed persistence remains open.
+
+On 25 December, 46 local browser fixture, persistence review and workflow
+tests passed. The live validator rejected boolean and floating-point
+generations. The offline reviewer rejected a receipt with an extra failure
+field in each of the initial, cold restart and deleted phases, even when
+the test recomputed the report digest.
