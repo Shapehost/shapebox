@@ -216,9 +216,11 @@ logged 150 passes without skips, including the changed dump and sealed
 payload refusals. The object store stopped and the database and role
 cleanup checks passed.
 
-The next fixture uses the configured copy hook to retain both the sealed
-payload and verification record. It compares the record with a digest
-taken before source removal and streams the copied payload against that
-record. A copy missing the last byte must fail before publication of a
-usable manifest. Both restores use the complete local copy. This exercises
-the hook on one machine and leaves independent storage custody open.
+At `732de7ca4`, the [Linux recovery job](https://github.com/Shapehost/shapebox/actions/runs/51759831172/job/160012196442)
+logged 151 passes without skips. The configured copy hook retained the
+sealed payload and verification record. After source removal, the test
+checked the record against its original digest and streamed the copied
+payload against that record. A copy missing the last byte failed before
+publication of a usable manifest. Both restores used the complete local
+copy. Database and role cleanup passed. This single-host test leaves
+independent custody, off-site durability and guest startup open.
