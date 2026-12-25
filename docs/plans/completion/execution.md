@@ -9067,6 +9067,20 @@ changes to either administrator signature, the original installation,
 the audit chain and the disclosure event. This tested the private
 comparison separately from the locked reviewer.
 
+At `98b1aaea6`, the [enrolled handoff fixture](https://github.com/Shapehost/shapebox/actions/runs/51756984911/job/160002978116)
+logged 650 passes without skips. The ordinary and paired cases each
+verified historical disclosure before directory drift and rejected it
+during the change and on the next attempt. The [Linux service suite](https://github.com/Shapehost/shapebox/actions/runs/51756990247/job/160002995256)
+verified 484 required passes, including the upgrade responder and five
+disclosure refusal cases. The full unit job logged 26 skips.
+
+The [paired history fixture](../../../internal/nodeteardown/retained_pair_linux_test.go)
+first requires the planner to refuse reuse with existing markers. It
+assembles two disposable outputs in temporary test directories, with
+separate original verification records. The disclosure callbacks are
+simulated. The fixture cannot establish independent custody or grant
+permission to move or remove any installed archive.
+
 ## Hosted heartbeat recovery on 25 December
 
 At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)

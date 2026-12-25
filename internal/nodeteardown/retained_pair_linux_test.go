@@ -1,0 +1,232 @@
+package nodeteardown
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/teardownproof"
+	"golang.org/x/sys/unix"
+)
+
+// Assemble two disposable fixture outputs on one DATA inode. This tests
+// read-only review of a complete pair. The real planner must still refuse
+// the second teardown while the first fixture's records are present.
+func TestRetainedPairLocked(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	f := &applyFixture{fixture: newFixtureAt(t, fixtureOptions{enable: true}, t.TempDir(), fxData)}
+	root, err := openFS(f.root, 0)
+	must(err)
+	defer root.close()
+	id, err := statxMountID(unix.AT_FDCWD, f.host(fxData))
+	must(err)
+	f.ip.Snapshot.MountID = strconv.FormatUint(id, 10)
+	f.live(func(h *liveHost) { h.MountID = f.ip.Snapshot.MountID })
+	f.env.Systemctl = f.systemctl
+	f.env.Lock = func(name string) (io.Closer, error) { return serviceinstall.LockInstallData(f.host(name)) }
+	verifierPub, verifierKey, err := ed25519.GenerateKey(nil)
+	must(err)
+	witnessPub, witnessKey, err := ed25519.GenerateKey(nil)
+	must(err)
+
+	var host Host
+	var originals []retainedInstallation
+	saved := retainedWitnessSnapshot{Committed: true, History: retainedObservation{Targets: map[string]Identity{}}}
+	journals := f.host(fxData + "/" + JournalDirName)
+	stage := t.TempDir()
+	for i, node := range []string{fxNodeID, "node-second"} {
+		f.ip.CreatedAt = f.ip.CreatedAt.Add(time.Minute)
+		f.ip.Snapshot.ObservedAt = f.ip.CreatedAt
+		f.ip = serviceinstall.SealPlan(f.ip)
+		raw, err := json.MarshalIndent(f.ip, "", "  ")
+		must(err)
+		raw = append(raw, '\n')
+		f.complete()
+		f.enroll(node)
+		d := Decision{Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: "td-host", MachineIDHash: fxMachine,
+			InstallPlanDigest: f.ip.Digest, Enrollment: EnrollmentEnrolled, NodeID: node, WorkloadTeardown: WorkloadTeardownCompleted,
+			Reason: "disposable fixture", DecidedBy: "reviewer", Reference: "pair-" + node}
+		decision := dvJSON(t, d)
+		in := Input{InstallPlan: f.ip, InstallPlanFileSHA256: FileSHA256(raw), Decision: &d, DecisionSHA256: FileSHA256(decision)}
+		if i == 1 {
+			blocked, err := Build(ctx, f.env, in)
+			must(err)
+			if blocked.Applicable || !hasUnattributed(blocked, fxData+"/"+JournalDirName, ReasonTeardownJournalPresent) {
+				t.Fatal("prior journal did not block teardown")
+			}
+			for _, a := range saved.History.Anchors {
+				if !hasUnattributed(blocked, a.Path, ReasonForeignAnchor) {
+					t.Fatal("prior anchor did not block teardown")
+				}
+			}
+			// Isolate the first synthetic output only while generating
+			// the second. Both directories belong to this test.
+			for k, a := range saved.History.Anchors {
+				must(os.Rename(f.host(a.Path), filepath.Join(stage, strconv.Itoa(k))))
+			}
+			must(os.Rename(journals, filepath.Join(stage, "journals")))
+		}
+		plan, err := Build(ctx, f.env, in)
+		must(err)
+		if !plan.Applicable || (i == 1 && host != plan.Host) {
+			t.Fatal("unexpected disposable plan", plan.Unattributed)
+		}
+		host = plan.Host
+		identity, ok := originalDataDigest(f.ip, host)
+		if !ok {
+			t.Fatal("missing original DATA identity")
+		}
+		originals = append(originals, retainedInstallation{
+			expected: installationObservation{NodeID: node, Journal: plan.Install, DataIdentity: identity},
+			plan:     raw, decision: decision,
+		})
+		planned, err := Encode(plan)
+		must(err)
+		digest := FileSHA256(planned)
+		result, err := Apply(ctx, f.env, ApplyInput{Input: in, PlanBytes: planned, PlanSHA256: digest, Confirm: host.Hostname})
+		must(err)
+		if result.Status != StatusApplied || result.Receipt == nil {
+			t.Fatal(result.Status)
+		}
+		if i == 1 {
+			for k, a := range saved.History.Anchors {
+				must(os.Rename(filepath.Join(stage, strconv.Itoa(k)), f.host(a.Path)))
+			}
+			first := saved.Pins[0].PlanSHA256
+			must(os.Rename(filepath.Join(stage, "journals", first), filepath.Join(journals, first)))
+		}
+		b, err := os.ReadFile(filepath.Join(journals, digest, "receipt.json"))
+		must(err)
+		r, err := DecodeReceipt(b)
+		must(err)
+		stored, err := os.ReadFile(filepath.Join(journals, digest, "plan.json"))
+		must(err)
+		if !bytes.Equal(stored, planned) || r.Install != plan.Install || r.CP.NodeID != node || r.PlanSHA256 != digest {
+			t.Fatal("unexpected fixture journal")
+		}
+		saved.Pins = append(saved.Pins, retainedPin{digest, FileSHA256(b)})
+		saved.History.Journals = append(saved.History.Journals, retainedJournal{digest, stored, b})
+		saved.History.Anchors = append(saved.History.Anchors, r.Anchors...)
+		for _, x := range r.Archived {
+			saved.History.Targets[x.To] = x.Identity
+		}
+		statement, ok := originalObservation(ctx, f.env, root, host, saved.Pins, saved.History)
+		if !ok || statement.NodeID != node || !slices.Equal(statement.Prefix, saved.Pins) {
+			t.Fatal("original verification failed", node)
+		}
+		saved.Originals = append(saved.Originals, retainedOriginalFixture(t, statement, verifierKey))
+	}
+
+	snapshotFiles := func(t *testing.T) ([]retainedJournalStamp, map[string]retainedArchiveStamp) {
+		t.Helper()
+		var records []retainedJournalStamp
+		var archives map[string]retainedArchiveStamp
+		if !withRetainedLock(t.Context(), f.env, root, host, saved.History, func(ctx context.Context, fs *fsys, data int, held func() bool, o retainedObservation) bool {
+			records = inspectRetainedJournals(ctx, data, host, saved.Pins, o)
+			archives = inspectRetainedArchives(ctx, f.env, fs, host, saved.Pins, o)
+			return held() && records != nil && archives != nil
+		}) {
+			t.Fatal("cannot read both fixture histories")
+		}
+		return records, archives
+	}
+	before, anchors := snapshotFiles(t)
+	for _, tc := range []struct {
+		name                string
+		signatures, reviews int
+	}{
+		{"originals", 2, 2},
+		{"swapped records", 0, 0},
+		{"second refused", 1, 2},
+		{"missing proof", 0, 0},
+		{"first refused", 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inputs := slices.Clone(originals)
+			snapshot := saved
+			switch tc.name {
+			case "swapped records":
+				inputs[0], inputs[1] = inputs[1], inputs[0]
+			case "missing proof":
+				snapshot.Originals = snapshot.Originals[:1]
+			}
+			assertLocked := func() {
+				t.Helper()
+				fd, err := os.Open(f.host(fxData))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer fd.Close()
+				if err := unix.Flock(int(fd.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+					t.Fatal("missing exclusive DATA lock", err)
+				}
+			}
+			signatures, reviews, observations, heads := 0, 0, 0, 0
+			w := retainedWitnessResponder{
+				host: host, prior: saved.Pins, key: [32]byte(witnessPub), verifier: [32]byte(verifierPub),
+				publisher: retainedPublisherFixture(func(_ context.Context, h Host) ([]retainedPin, error) {
+					assertLocked()
+					heads++
+					if h != host {
+						t.Fatal("wrong publisher host")
+					}
+					return saved.Pins, nil
+				}),
+				observe: func(context.Context) (retainedWitnessSnapshot, error) {
+					assertLocked()
+					observations++
+					return snapshot, nil
+				},
+				sign: func(_ context.Context, msg []byte) ([]byte, error) {
+					assertLocked()
+					signatures++
+					return ed25519.Sign(witnessKey, msg), nil
+				},
+			}
+			check := func(step context.Context, pin retainedPin, observed teardownproof.Installation) bool {
+				assertLocked()
+				if step.Err() != nil || signatures != 1 || reviews >= len(originals) ||
+					pin != saved.Pins[reviews] || observed != originals[reviews].expected.localInstallation() {
+					t.Fatal("wrong disclosure order or identity")
+				}
+				reviews++
+				return !(reviews == 1 && tc.name == "first refused" || reviews == 2 && tc.name == "second refused")
+			}
+			client := retainedWitness{key: witnessPub, fetch: w.reply}
+			got := client.reviewLocked(t.Context(), f.env, root, host, saved.Pins, saved.History, inputs, check)
+			wantHeads, wantObservations := 4*tc.signatures, 2*tc.signatures
+			if tc.name == "missing proof" {
+				wantHeads, wantObservations = 1, 1
+			}
+			if got != (tc.name == "originals") || reviews != tc.reviews || signatures != tc.signatures ||
+				heads != wantHeads || observations != wantObservations {
+				t.Fatalf("accepted=%v disclosures=%d signatures=%d head reads=%d observations=%d", got, reviews, signatures, heads, observations)
+			}
+			lock, err := serviceinstall.LockInstallData(f.host(fxData))
+			if err != nil {
+				t.Fatal("leaked DATA lock", err)
+			}
+			lock.Close()
+			after, current := snapshotFiles(t)
+			if !slices.Equal(before, after) || !maps.Equal(anchors, current) {
+				t.Fatal("review changed retained records")
+			}
+		})
+	}
+}
