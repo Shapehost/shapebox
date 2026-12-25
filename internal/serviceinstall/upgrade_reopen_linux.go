@@ -17,10 +17,10 @@ func recordUpgradeReopen(ctx context.Context, s *terminalStage, authenticated *u
 	return advanceStoppedJournal(ctx, s, authenticated, proof, plan, 9, check, syncFile)
 }
 
-// Helper verification and reopening both require an exclusive append to
+// Helper startup, verification and reopening require an exclusive append to
 // the same authenticated attempt. Only reopening may publish a marker.
 func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
-	if (next != 8 && next != 9) || upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
+	if (next < 7 || next > 9) || upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
 		return nil, nil, ErrRecoveryRequired
 	}
 	name, raw, err := nextStartRecord(s.data, authenticated, proof, plan, next)
@@ -31,20 +31,8 @@ func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated 
 	if !canonicalUpgradeRecord(string(raw), &intent) {
 		return nil, nil, ErrRecoveryRequired
 	}
-	// Reserve every remaining stage and the largest eligible receipt before
-	// making the first irreversible change.
-	need := int64(len(raw) + 16<<10)
-	prev := hash(raw)
-	for _, stage := range upgradegrant.CompletedStages()[next+1:] {
-		b, err := json.Marshal(upgradeJournalStage{stage, intent.Binding, prev})
-		if err != nil {
-			return nil, nil, ErrRecoveryRequired
-		}
-		need += int64(len(b))
-		prev = hash(b)
-	}
 	expected, err := scanUpgradeRecords(s.data)
-	if err != nil || !reflect.DeepEqual(expected, authenticated) || expected.remaining < need {
+	if err != nil || !reflect.DeepEqual(expected, authenticated) || !roomForStart(expected.remaining, raw, intent, next) {
 		return nil, nil, ErrRecoveryRequired
 	}
 	pins := upgradeJournalSnapshot{stamps: make(map[string]upgradeJournalStamp)}
@@ -112,7 +100,7 @@ func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated 
 	if appendStartFile(dir, expected, name, intent.Stage+".json", raw, &held, syncFile) != nil || !absent() {
 		return nil, nil, ErrRecoveryRequired
 	}
-	if next == 8 {
+	if next != 9 {
 		err = held.Close()
 		held = nil
 		if err != nil || upgradeReviewExpired(ctx) {
@@ -132,4 +120,20 @@ func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated 
 		return nil, nil, ErrRecoveryRequired
 	}
 	return expected, marker, nil
+}
+
+func roomForStart(remaining int64, raw []byte, intent upgradeJournalStage, next int) bool {
+	// Reserve every remaining stage and the largest eligible receipt before
+	// making the first irreversible change.
+	need := int64(len(raw) + 16<<10)
+	prev := hash(raw)
+	for _, stage := range upgradegrant.CompletedStages()[next+1:] {
+		b, err := json.Marshal(upgradeJournalStage{stage, intent.Binding, prev})
+		if err != nil {
+			return false
+		}
+		need += int64(len(b))
+		prev = hash(b)
+	}
+	return remaining >= need
 }

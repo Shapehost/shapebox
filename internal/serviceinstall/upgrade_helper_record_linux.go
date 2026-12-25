@@ -5,6 +5,13 @@ import (
 	"os"
 )
 
+// Call only after a successful synchronous start, with the original
+// swapped prefix and dispatch deadline. The node stays stopped.
+func recordHelperStarted(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {
+	updated, _, err := advanceStoppedJournal(ctx, s, authenticated, proof, plan, 7, check, syncFile)
+	return updated, err
+}
+
 // Only the active writer can advance helper_started. The caller retains
 // service exclusion and rechecks the verified helper within its deadline.
 // No failure here removes or retries a possibly durable record.

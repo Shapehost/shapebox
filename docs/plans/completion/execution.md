@@ -9838,3 +9838,17 @@ and shell syntax checks passed. Hosted Linux evidence remains pending
 for 31 helper health cases, 15 journal cases and a generation mismatch
 between stages. The stopped resource-envelope path remains blocked
 pending a design decision. No installed apply or rollback ran.
+
+### Replacement helper startup on 25 December
+
+The private [installer](../../design/upgrade-report.md#helper-health-before-reopening)
+now starts the replacement helper once after checking the swapped files,
+releases and stopped services. It records startup before verification and
+uses one 60-second budget across both steps. It refuses resource-envelope
+installations before dispatch.
+
+Linux integration vet, shell syntax and six portable race tests passed.
+Hosted Linux execution is pending for [30 dispatch and six continuity cases](../../../internal/serviceinstall/upgrade_helper_dispatch_linux_test.go)
+and [15 startup journal cases](../../../internal/serviceinstall/upgrade_helper_record_linux_test.go).
+The swap writer, installed command, recovery and installed drill remain
+open. No installed services changed.

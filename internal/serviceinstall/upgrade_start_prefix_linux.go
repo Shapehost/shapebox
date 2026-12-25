@@ -58,7 +58,9 @@ func nextStartRecord(data *os.File, authenticated *upgradeJournalSnapshot, proof
 
 	stages := upgradegrant.CompletedStages()
 
-	if (next < 8 || next > 10) || len(stages) != 13 || stages[7] != "helper_started" || stages[8] != "helper_verified" || stages[9] != "admission_reopen_intent" || stages[10] != "node_started" || len(records) != next+1 {
+	if next < 7 || next > 10 || len(records) != next+1 || len(stages) != 13 ||
+		stages[6] != "swapped" || stages[7] != "helper_started" || stages[8] != "helper_verified" ||
+		stages[9] != "admission_reopen_intent" || stages[10] != "node_started" {
 		return "", nil, ErrRecoveryRequired
 	}
 	binding := upgradeReplayBinding{FromReceiptSHA256: b.FromReceiptSHA256, PlanSHA256: reviewed, AuthorizationSHA256: b.AuthorizationSHA256}

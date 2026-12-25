@@ -34,14 +34,14 @@ type upgradeStartWindow struct {
 	live                                            runningReportReview
 }
 
-// Only the active writer may enter after durable helper_started.
-// Supply the original helper and sampled monotonic start dispatch time.
+// Only the active writer may enter after durable swapped.
+// Supply the original helper and protected release parent.
 // The caller retains the original roots and independently excludes service
 // changes throughout. The authenticated journal must be from this attempt. prepare
 // must register the attempt independently before the startup grant and return
 // a waiter for the committed control-plane observation, independent of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, from uint64, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, in upgradeCompletionInput) (upgradegrant.Terminal, error) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, in upgradeCompletionInput) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
 	if roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return zero, ErrRecoveryRequired
@@ -73,13 +73,25 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
+	if !original.pinned() || original.digest != proof.Generation.HelperSHA256 || original.digest != proof.Installed.Agent.SHA256 ||
+		proof.Generation.ResourceEnvelope != nil || proof.Installed.Config.ResourceEnvelope || !rollbackRootMatches(opt, "/opt") || len(last) < 6 {
+		return zero, ErrRecoveryRequired
+	}
+	releases := interruptedReleases{opt: opt}
+	scan := func(step context.Context, verify bool) (interruptedReleaseStamps, error) {
+		return releases.scanRecords(step, original.digest, last[5:], authenticated.records[last], verify)
+	}
+	var pinned interruptedReleaseStamps
 	identity, err := checkReopenIdentity(ctx, roots.data, pins)
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
 
 	protected := func(step context.Context) error {
-		if !roots.intact() || exclusive(step) != nil || !proof.CertificateExpires.After(time.Now()) {
+		if !roots.intact() || exclusive(step) != nil || !proof.CertificateExpires.After(time.Now()) || !rollbackRootMatches(opt, "/opt") {
+			return ErrRecoveryRequired
+		}
+		if live, err := scan(step, false); err != nil || live != pinned {
 			return ErrRecoveryRequired
 		}
 		if _, _, err := files.confirm(step, forms); err != nil {
@@ -95,11 +107,48 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		return nil
 	}
-	health := helperHealthReview{clock: nodeHealthUsec, observe: observeStoppedUpgrade, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
+	var started *upgradeJournalSnapshot
+	dispatch := helperDispatch{
+		clock: nodeHealthUsec, observe: observeRollbackUnits,
+		prepare: func(step context.Context) error {
+			var e error
+			pinned, e = scan(step, true)
+			if e != nil || !pinned.targetPresent || pinned.installed[1] != original.executable || pinned.target[1] != target {
+				return ErrRecoveryRequired
+			}
+			_, raw, e := nextStartRecord(roots.data, authenticated, proof, plan, 7)
+			var intent upgradeJournalStage
+			if e != nil || !canonicalUpgradeRecord(string(raw), &intent) || !roomForStart(authenticated.remaining, raw, intent, 7) || !in.stage.intact() || !cleanUpgradeStart(identity.state) || !upgradeAgentRecordAbsent(identity.state, upgradeReportMarkerName) {
+				return ErrRecoveryRequired
+			}
+			return protected(step)
+		},
+		start: func(step context.Context) error { return runSystemctl(step, "start", helperUnitName) },
+		record: func(step context.Context) error {
+			var e error
+			started, e = recordHelperStarted(step, in.stage, authenticated, proof, plan, protected, (*os.File).Sync)
+			return e
+		},
+	}
+	before, from, err := dispatch.run(ctx, installed, proof.Generation.BootID)
+	at := time.Now().UTC()
+	if err != nil || started == nil || at.Before(in.prior[len(in.prior)-1]) {
+		identity.close()
+		return zero, ErrRecoveryRequired
+	}
+	in.prior = append(in.prior, at)
+	observe := func(step context.Context, digest string, p Plan) (stoppedUpgradeUnits, error) {
+		now, e := observeStoppedUpgrade(step, digest, p)
+		if e != nil || !before.unchangedPeers(now) {
+			return stoppedUpgradeUnits{}, ErrRecoveryRequired
+		}
+		return now, nil
+	}
+	health := helperHealthReview{clock: nodeHealthUsec, observe: observe, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
 	var afterHelper *upgradeJournalSnapshot
 	recordHelper := func(step context.Context, stable func(context.Context) error) error {
 		var writeErr error
-		afterHelper, writeErr = recordHelperVerified(step, in.stage, authenticated, proof, plan, stable, (*os.File).Sync)
+		afterHelper, writeErr = recordHelperVerified(step, in.stage, started, proof, plan, stable, (*os.File).Sync)
 		return writeErr
 	}
 	verified, verifiedGeneration, err := health.verify(ctx, proof, plan, target, original, from, protected, recordHelper)

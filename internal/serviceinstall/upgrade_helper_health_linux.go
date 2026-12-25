@@ -25,7 +25,7 @@ func (h helperHealthReview) verify(ctx context.Context, proof upgradeHistoricalP
 		!original.pinned() || original.digest != proof.Generation.HelperSHA256 || proof.Generation.ResourceEnvelope != nil || proof.Installed.Config.ResourceEnvelope {
 		return zero, "", ErrRecoveryRequired
 	}
-	const budget = 60_000_000
+	const budget = helperBudgetUsec
 	last := from
 	tick := func() bool {
 		now, err := h.clock()

@@ -464,6 +464,21 @@ through to ordinary startup.
 
 ### Helper health before reopening
 
+The active installer enters the [dispatch step](../../internal/serviceinstall/upgrade_helper_dispatch_linux.go)
+with the authenticated journal through `swapped`. It observes the stopped
+node and helper and the planned forwarding state twice. Between observations
+it hashes both releases, checks the original and replacement file identities,
+checks the protected backups and live files, and reserves journal capacity
+through the receipt. A change in the boot, unit transition times or control
+groups prevents dispatch.
+
+The installer starts only the helper. After synchronous success it appends
+`helper_started` and syncs the file and attempt directory. A timeout can
+leave a queued job or a durable record. The caller must review the retained
+state before recovery and must never retry the start on that evidence.
+The health probe compares the node and forwarding observations with their
+pre-dispatch values.
+
 The [stage one review](../../internal/serviceinstall/upgrade_helper_health_linux.go)
 takes the original helper identity and the monotonic time immediately
 before dispatch of its replacement. The 60-second budget includes time
@@ -489,7 +504,7 @@ verification. A separate stopped-node design awaits an owner decision.
 
 The private Linux [start window](../../internal/serviceinstall/upgrade_start_window_linux.go)
 borrows the original DATA, unit and configuration locks after durable
-`helper_started` and performs stage one. A separate authority must keep unrelated service
+`swapped` and performs stage one. A separate authority must keep unrelated service
 operations excluded throughout. Before reopening, the installer checks
 the stopped agent's existing lock, saved identity, certificate and trust.
 It keeps the identity file open across publication.
@@ -639,9 +654,9 @@ must explicitly acknowledge committed settlement before marker removal.
 Before dispatch the [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
 checks the protected backups and live replacements and reserves journal
 space for the remaining stages and the maximum 16 KiB receipt. The apply
-owner supplies the authenticated history and eight observed UTC stage
-times through helper startup. The installer records the next four times
-after helper verification, pending publication, node startup and node
+owner supplies the authenticated history and seven observed UTC stage
+times through the swap. The installer records the next five times after
+helper startup, helper verification, pending publication, node startup and node
 verification are durable. It samples
 the completion time after installer release. File timestamps cannot
 replace missing stage observations.

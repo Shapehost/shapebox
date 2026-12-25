@@ -11,7 +11,22 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestHelperStartedRecord(t *testing.T) {
+	testHelperRecord(t, 7)
+}
+
 func TestHelperVerifiedRecord(t *testing.T) {
+	testHelperRecord(t, 8)
+}
+
+func testHelperRecord(t *testing.T, next int) {
+	t.Helper()
+	write := recordHelperVerified
+	if next == 7 {
+		write = recordHelperStarted
+	}
+	stages := upgradegrant.CompletedStages()
+	fileName := stages[next] + ".json"
 	for _, name := range []string{
 		"stable", "wrong_prefix", "stale_snapshot", "existing_record", "stage_residue", "existing_marker", "ack_temp",
 		"lost_authority", "late_authority", "record_sync", "attempt_sync", "record_replaced", "late_marker", "late_cancel", "lost_lock",
@@ -31,14 +46,11 @@ func TestHelperVerifiedRecord(t *testing.T) {
 			dir := filepath.Join(data.Name(), "service-upgrade", attempt)
 			journalOK(t, os.MkdirAll(dir, 0700))
 			journalOK(t, exclusive(dir+"/plan.json", []byte(records["plan.json"]), 0600))
-			for _, stage := range upgradegrant.CompletedStages() {
-				if stage == "helper_verified" {
-					break
-				}
+			for _, stage := range stages[:next] {
 				file := stage + ".json"
 				body := records[file]
-				if stage == "helper_started" && name == "wrong_prefix" {
-					body = records["swapped.json"]
+				if stage == stages[next-1] && name == "wrong_prefix" {
+					body = records[stages[next-2]+".json"]
 				}
 				journalOK(t, exclusive(dir+"/"+file, []byte(body), 0600))
 			}
@@ -57,13 +69,13 @@ func TestHelperVerifiedRecord(t *testing.T) {
 				journalOK(t, exclusive(path+".new", []byte(records[file]), 0600))
 				journalOK(t, os.Rename(path+".new", path))
 			}
-			verified := filepath.Join(dir, "helper_verified.json")
+			destination := filepath.Join(dir, fileName)
 			var retain string
 			switch name {
 			case "stale_snapshot":
-				replace("helper_started.json")
+				replace(stages[next-1] + ".json")
 			case "existing_record":
-				retain = verified
+				retain = destination
 			case "stage_residue":
 				retain = filepath.Join(stagePath, "residue")
 			case "existing_marker":
@@ -83,7 +95,7 @@ func TestHelperVerifiedRecord(t *testing.T) {
 			}
 			syncFile := func(file *os.File) error {
 				syncs++
-				if syncs > 2 || file.Name() != []string{verified, dir}[syncs-1] {
+				if syncs > 2 || file.Name() != []string{destination, dir}[syncs-1] {
 					t.Fatal("wrong sync order", syncs)
 				}
 				journalOK(t, file.Sync())
@@ -97,7 +109,7 @@ func TestHelperVerifiedRecord(t *testing.T) {
 					case "late_cancel":
 						cancel()
 					case "record_replaced":
-						replace("helper_verified.json")
+						replace(fileName)
 					case "late_marker":
 						retain = c.j.pending
 						journalOK(t, exclusive(retain, []byte("retain"), 0600))
@@ -107,8 +119,8 @@ func TestHelperVerifiedRecord(t *testing.T) {
 				}
 				return nil
 			}
-			after, err := recordHelperVerified(ctx, s, before, proof, plan, check, syncFile)
-			if _, changed := before.records[attempt]["helper_verified.json"]; changed {
+			after, err := write(ctx, s, before, proof, plan, check, syncFile)
+			if _, changed := before.records[attempt][fileName]; changed {
 				t.Fatal("mutated authenticated prefix")
 			}
 			if name == "stable" {
@@ -118,13 +130,13 @@ func TestHelperVerifiedRecord(t *testing.T) {
 				if !reflect.DeepEqual(current, after) {
 					t.Fatal("incorrect snapshot")
 				}
-				_, reopen, err := nextStartRecord(data, after, proof, plan, 9)
+				_, successor, err := nextStartRecord(data, after, proof, plan, next+1)
 				journalOK(t, err)
-				if string(reopen) != records["admission_reopen_intent.json"] {
+				if string(successor) != records[stages[next+1]+".json"] {
 					t.Fatal("incorrect successor")
 				}
 			} else if err != ErrRecoveryRequired || after != nil {
-				t.Fatal("uncertain helper verification returned usable evidence", err)
+				t.Fatal("uncertain helper record returned usable evidence", err)
 			}
 			want := 0
 			switch name {
@@ -144,20 +156,20 @@ func TestHelperVerifiedRecord(t *testing.T) {
 				}
 			}
 			if want != 0 {
-				body, err := os.ReadFile(verified)
+				body, err := os.ReadFile(destination)
 				journalOK(t, err)
-				if string(body) != records["helper_verified.json"] {
+				if string(body) != records[fileName] {
 					t.Fatal("wrong helper record")
 				}
-			} else if retain != verified {
-				if _, err := os.Lstat(verified); !os.IsNotExist(err) {
+			} else if retain != destination {
+				if _, err := os.Lstat(destination); !os.IsNotExist(err) {
 					t.Fatal("unexpected helper record", err)
 				}
 			}
-			for _, path := range []string{c.j.pending, filepath.Join(dir, "admission_reopen_intent.json")} {
+			for _, path := range []string{c.j.pending, filepath.Join(dir, stages[next+1]+".json")} {
 				if path != retain {
 					if _, err := os.Lstat(path); !os.IsNotExist(err) {
-						t.Fatal("unexpected reopening", err)
+						t.Fatal("unexpected marker or successor", err)
 					}
 				}
 			}
