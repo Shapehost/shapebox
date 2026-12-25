@@ -1,0 +1,72 @@
+name: Linux AMD64 release reproduction
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release-reproduction.yml
+      - scripts/ci/release-roundtrip.sh
+      - scripts/ci/release_reproduction.py
+      - scripts/ci/test_release_reproduction.py
+      - scripts/ci/check_release_extract.py
+      - scripts/ci/testdata/compat.json
+      - cmd/release-build/**
+      - internal/release/**
+      - internal/releasebuild/**
+      - scripts/release/verify-bootstrap-v4.py
+      - go.mod
+      - go.sum
+
+permissions:
+  contents: read
+
+jobs:
+  # Two separate hosted VMs. No cache restore or artifact transfer.
+  first: &build
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+      options: --tmpfs /tmp:exec,size=4g
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+      HOME: /root
+      GOMODCACHE: /root/reproduction-modules
+      GOCACHE: /root/reproduction-build
+    outputs:
+      record: ${{ steps.build.outputs.record }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch and verify a fresh module cache
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e "$GOMODCACHE"
+          test ! -e "$GOCACHE"
+          go mod download
+          go mod verify
+          git diff --exit-code HEAD -- go.mod go.sum
+      - name: Build, verify and extract with a disposable signing key
+        id: build
+        run: bash scripts/ci/release-roundtrip.sh --record
+  second: *build
+
+  compare:
+    needs: [first, second]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare verified payloads from distinct publishers
+        env:
+          FIRST_RECORD: ${{ needs.first.outputs.record }}
+          SECOND_RECORD: ${{ needs.second.outputs.record }}
+        run: python3 -IB scripts/ci/release_reproduction.py compare

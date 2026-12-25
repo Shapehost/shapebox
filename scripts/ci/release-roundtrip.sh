@@ -2,6 +2,7 @@
 # End-to-end test in the pinned Linux AMD64 Go container. No distribution.
 set -euo pipefail
 umask 077
+[[ $# == 0 || ( $# == 1 && $1 == --record && -n ${GITHUB_OUTPUT:-} ) ]]
 [[ $(uname -sm) == 'Linux x86_64' ]]
 work=$(mktemp -d /root/release-test.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
@@ -21,6 +22,10 @@ fi
 export CI_MODULES=$(go env GOMODCACHE)
 export GOPROXY=off
 unset CI_BUILD_CACHE
+if [[ $# == 1 ]]; then
+    CI_BUILD_CACHE=$(go env GOCACHE)
+    export CI_BUILD_CACHE
+fi
 cat > "$work/go-offline" <<'WRAPPER'
 #!/bin/sh
 export GOMODCACHE="$CI_MODULES" GOPROXY=off
@@ -134,3 +139,7 @@ for path in systemd/shapebox-control-plane{,-backup}.service \
 done
 sha256sum "$base.shapebox" "$base.tar.gz" "$base.manifest.json" "$base.manifest.sig" \
     "$work/verify" "$work/extract" "$work/verify-metadata"
+if [[ $# == 1 ]]; then
+    record=$(python3 -IB scripts/ci/release_reproduction.py record "$base" "$commit")
+    printf 'record=%s\n' "$record" >> "$GITHUB_OUTPUT"
+fi
