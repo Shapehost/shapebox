@@ -9390,3 +9390,28 @@ custody and continuous ownership of the original DATA lock remain open.
 Audit tests and Linux vet with integration tags passed locally. Hosted
 Linux verification of restart counts, invocation IDs and main process
 start times remains pending. No installed role or gate changed.
+
+### Recovery and soak evidence on 25 December
+
+At `a326a61f5`, [Linux CI](https://github.com/Shapehost/shapebox/actions/runs/51790437787/job/160110298532)
+passed the completion file comparison and the compact, inode and generation
+refusals. At `d60e66fa7`, [Linux CI](https://github.com/Shapehost/shapebox/actions/runs/51791185680/job/160112690327)
+passed the restart and invocation checks, including changed invocation and
+start time during live review. The [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/51791185679/job/160112690162)
+passed all four cold disclosure handoff cases.
+
+The [LW12a fixtures](../../../scripts/lab/test_lw12_dr_payloads.py) passed
+locally with simulated services. Plain and sealed recovery require the
+independently supplied manifest digest. Startup requires the exact CLI
+receipt bytes, and cleanup retains the same digest. The evaluator checks
+all six startup refusals, including changed whitespace, and withholds
+objective judgments on incomplete evidence. The 17 record tests and three
+payload pin tests passed. Real recovery CLI tests passed for manifest
+forwarding, exact receipt output and a closed output pipe after commit.
+No installed restore, independent custody or restored guest boot was tested.
+
+The [soak replay tests](../../../internal/soak/steady_coverage_test.go)
+passed under race detection. Single and combined synthetic runs accepted
+an explained failure within tolerance and rejected missing errors or
+partial readings. Linux canary scripts were skipped locally. The required
+uninterrupted 72-hour observation remains open.

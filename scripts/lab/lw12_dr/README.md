@@ -23,7 +23,7 @@ LW12a payloads" section (`scripts/lab/test_lw12_dr_pins.py`). Each payload:
 | --- | --- | --- |
 | `lw12-dr-observe.sh` | read-only | O.1, R.3, O.3: release hashes, units, `status.json`, every entry's `verification.json`, the drill's own state |
 | `lw12-dr-scratch-pg.sh` | **mutating** | P.1 (`MODE=provision`: cluster `16/lw12dr` on `127.0.0.1:5433`, role `ac_dr_restore` without superuser), C.3 (`MODE=destroy`) |
-| `lw12-dr-restore.sh` | **mutating** | R.2: one measured fenced restore of one entry into the scratch cluster, the target control plane on `127.0.0.1:18544`, restored-state checks, five startup refusals |
+| `lw12-dr-restore.sh` | **mutating** | R.2: one measured fenced restore of one entry into the scratch cluster, the target control plane on `127.0.0.1:18544`, restored-state checks, six startup refusals |
 | `lw12-dr-cleanup.sh` | **mutating** | C.1: stop the run's target, drop its database and any `ac_backup_verify_*` on the scratch cluster, remove `r<N>`, keep the receipt digest |
 | `lw12_dr_record.py` | Mac-side | `pins` (refuses until release N is pinned) and E.1 `evaluate` (pass criteria, RPO and RTO) |
 
@@ -40,5 +40,5 @@ They run each payload past the host check on a relocated temporary root with
 fakes for `id`, `runuser`, `psql`, `pg_lsclusters`, `pg_createcluster`,
 `pg_dropcluster`, `systemctl`, `openssl`, the release's
 `control-plane-recovery` and `control-plane` (the fake applies the startup
-gate's five refusals and listens on a free loopback port), and a fake
+gate's six refusals and listens on a free loopback port), and a fake
 `/proc`. No PostgreSQL server or host is touched.
