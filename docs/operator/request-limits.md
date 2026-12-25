@@ -20,7 +20,7 @@ once per cache interval). A refusal is
 
 | Request | Charged to (in order) |
 | --- | --- |
-| Browser request with a recognized session cookie (the same token authenticated within the last 10 minutes on this process) | `user` (one user across all sessions and addresses), then `authenticated_client` (its client address), then `authenticated_global` |
+| Browser request with a recognized session cookie (the same token authenticated less than one minute ago on this process) | `user` (one user across all sessions and addresses), then `authenticated_client` (its client address), then `authenticated_global` |
 | Any other browser request (no cookie, forged or unknown cookie, first request after a restart) | `client` (its address), then `anonymous_global`. After the route authenticates the session, `user` is charged once and the session becomes recognized |
 | Login page class without a recognized cookie: `GET` without query of the login page (`/`, `/login`, `/setup`), its static assets (`/app.js`, `/app.css`, `/favicon.ico`, the terminal, desktop, file-stream, Android, preview, account and idle scripts, `/vendor/xterm.*`, `/vendor/addon-fit.js`, everything under `/vendor/novnc/`), `GET /v1/oidc/config`, and `GET /v1/session` **without** a session cookie | `client` (its address), then `login_page_global` instead of `anonymous_global`. When `login_page_global` refuses, a known address (below) is admitted from the login page reserve |
 | `POST /v1/login`, `/v1/bootstrap`, `/v1/oidc/start` and `GET /v1/oidc/callback` without a recognized cookie | `client` only. Their global ceiling is the login throttle's (below) |
@@ -540,6 +540,8 @@ address, so node traffic is unaffected by proxy configuration.
   Bandwidth of the login page class is bounded only by its request rate times
   the largest asset (the xterm and noVNC scripts).
 - A session revoked outside this process (another control-plane process,
-  `UnbindOIDC`, a disabled user, expiry) stays recognized for up to 10 minutes.
-  Until then a holder of that cookie can drain the user's `user` bucket on routes
-  that never authenticate; the first request that does authenticate forgets it.
+  `UnbindOIDC`, a disabled user, expiry) can still spend the user's request
+  allowance on public routes for up to one minute after the last successful
+  authentication here. Public traffic cannot extend the window. Failed
+  authentication clears the hint. After a minute of inactivity, a valid
+  session initially shares anonymous limits until it authenticates again.

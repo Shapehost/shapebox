@@ -28,7 +28,7 @@ SEC-81,low,fixed,G7,,G7,../../security/findings-register.md#sec-81,verify on imp
 SEC-85,low,fixed,G7,,G7,../../security/findings-register.md#sec-85,verify on impact,
 SEC-17,low,fixed,G7,,G7,../../security/findings-register.md#sec-17,verify on impact,
 SEC-20,low,open,S11,L03,G7,../../security/findings-register.md#sec-20,local access review - retain baseline status,../../design/identity-access-matrix.md
-SEC-22,low,open,S11,L03,G7,../../security/findings-register.md#sec-22,local access review - retain baseline status,../../design/identity-access-matrix.md
+SEC-22,low,open,S11,L03,G7,../../security/findings-register.md#sec-22,Fixed in c6d8bc49d with owner-selected one minute limit - two process simulation passed and installed L03 pending,../../operator/request-limits.md
 SEC-60,medium,fixed,G7,,G7,../../security/findings-register.md#sec-60,verify on impact,
 SEC-59,low,fixed,G7,,G7,../../security/findings-register.md#sec-59,verify on impact,
 SEC-58,low,fixed,G7,,G7,../../security/findings-register.md#sec-58,verify on impact,
