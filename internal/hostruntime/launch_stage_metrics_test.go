@@ -111,8 +111,15 @@ func TestPersistentBootEntersEveryLaunchStage(t *testing.T) {
 	if !regexp.MustCompile(`defer func\(\) \{\n\t\tif err != nil \{\n\t\t\tlaunch\.beforeCleanup\(\)\n`).MatchString(src) {
 		t.Fatal("failed launch timing must be captured at cleanup entry")
 	}
-	if !regexp.MustCompile(`stage = launch\.enter\("runtime_artifacts"\)\n\tlaunch\.artifactBudget\(ctx\)\n\tlaunch\.artifact\(artifactCopy\)`).MatchString(src) {
+	beforeCopy, _, found := bytes.Cut(b, []byte("copyPinned("))
+	if !found || !bytes.Contains(beforeCopy, []byte("stage = launch.enter(\"runtime_artifacts\")\n\tlaunch.artifactBudget(ctx)")) {
 		t.Fatal("artifact budget must use the launch context before copying")
+	}
+	if !bytes.HasSuffix(beforeCopy, []byte("launch.artifact(artifactCopy, item.role)\n\t\tif e = ")) {
+		t.Fatal("each executable copy must start its own timed interval")
+	}
+	if !bytes.Contains(b, []byte("launch.artifact(artifactCopy, role)\n\t\t\te = copyPinned(ctx, item.a, dest,")) {
+		t.Fatal("each kernel or initrd copy must start its own timed interval")
 	}
 	enters := regexp.MustCompile(`\n\tstage :?= launch\.enter\("([a-z_]+)"\)`).FindAllStringSubmatch(src, -1)
 	if len(enters) != len(LaunchStages) {
@@ -161,7 +168,7 @@ func TestLaunchStageArtifactFailureTiming(t *testing.T) {
 			ctx, cancel := context.WithDeadline(t.Context(), c.now().Add(budget))
 			defer cancel()
 			launch.artifactBudget(ctx)
-			launch.artifact(artifactCopy)
+			launch.artifact(artifactCopy, itemFirecracker)
 			c.advance(test.elapsed)
 			if test.err != nil {
 				launch.beforeCleanup()
@@ -192,9 +199,15 @@ func TestLaunchStageArtifactFailureTiming(t *testing.T) {
 				wantMetric = LaunchStageMetric{}
 				wantLaunches = [3]uint64{0, 0, 1}
 			}
+			longestStep, longestItem := "copy", "firecracker"
+			if test.elapsed <= 0 {
+				longestStep, longestItem = "setup", "workspace"
+			}
 			if !maps.Equal(event, map[string]any{
 				"entry_budget_ms": float64(max(0, budget.Milliseconds())), "unwind_ms": 15000.0,
 				"msg": msg, "path": test.wantPath, "elapsed_ms": test.wantMS,
+				"active_item": "firecracker", "active_ms": test.wantMS,
+				"longest_step": longestStep, "longest_item": longestItem, "longest_ms": test.wantMS,
 				"step": "copy", "copy_ms": test.wantMS, "clone_ms": float64(0), "setup_ms": float64(0),
 				"root_verify_ms": float64(0), "data_verify_ms": float64(0), "sync_ms": float64(0),
 			}) {
@@ -221,10 +234,11 @@ func TestLaunchStageArtifactBreakdown(t *testing.T) {
 	c.advance(2 * time.Millisecond)
 	for _, step := range []struct {
 		kind artifactStep
+		item artifactItem
 		ms   int
-	}{{artifactCopy, 1}, {artifactCopy, 3}, {artifactClone, 5}, {artifactSync, 7},
-		{artifactRootVerify, 11}, {artifactSetup, 13}, {artifactClone, 17}, {artifactSync, 19}, {artifactDataVerify, 23}} {
-		launch.artifact(step.kind)
+	}{{artifactCopy, itemFirecracker, 1}, {artifactCopy, itemJailer, 3}, {artifactClone, itemRoot, 5}, {artifactSync, itemRoot, 7},
+		{artifactRootVerify, itemRoot, 11}, {artifactSetup, itemRoot, 13}, {artifactClone, itemData, 17}, {artifactSync, itemData, 19}, {artifactDataVerify, itemData, 23}} {
+		launch.artifact(step.kind, step.item)
 		c.advance(time.Duration(step.ms) * time.Millisecond)
 	}
 	launch.beforeCleanup()
@@ -239,8 +253,48 @@ func TestLaunchStageArtifactBreakdown(t *testing.T) {
 	if !maps.Equal(event, map[string]any{
 		"msg": "runtime_artifacts_failed", "path": "start", "step": "data_verify", "elapsed_ms": 101.0,
 		"entry_budget_ms": -1.0, "unwind_ms": 60000.0,
+		"active_item": "data", "active_ms": 23.0,
+		"longest_step": "data_verify", "longest_item": "data", "longest_ms": 23.0,
 		"copy_ms": 4.0, "clone_ms": 22.0, "root_verify_ms": 11.0, "data_verify_ms": 23.0, "setup_ms": 15.0, "sync_ms": 26.0,
 	}) {
 		t.Fatalf("unexpected artifact times or fields: %v", event)
+	}
+}
+
+func TestLaunchStageArtifactLongestInterval(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		second time.Duration
+		want   string
+	}{
+		{"earlier slow copy", 2 * time.Millisecond, "firecracker"},
+		{"exact tie keeps first", 8 * time.Millisecond, "firecracker"},
+		{"compare before rounding", 8*time.Millisecond + time.Nanosecond, "jailer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			c := &fakeClock{t: time.Unix(1000, 0)}
+			launch := (&LaunchStageMetrics{}).begin(false, c.now)
+			launch.logger = slog.New(slog.NewJSONHandler(&buf, nil))
+			launch.enter("runtime_artifacts")
+			launch.artifact(artifactCopy, itemFirecracker)
+			c.advance(8 * time.Millisecond)
+			launch.artifact(artifactCopy, itemJailer)
+			c.advance(tc.second)
+			launch.artifact(artifactSync, itemDirectories)
+			c.advance(1 * time.Millisecond)
+			launch.beforeCleanup()
+			c.advance(time.Second)
+			launch.finish(context.DeadlineExceeded)
+			var event map[string]any
+			if err := json.Unmarshal(buf.Bytes(), &event); err != nil {
+				t.Fatal(err)
+			}
+			if event["step"] != "sync" || event["active_item"] != "directories" || event["active_ms"] != 1.0 ||
+				event["longest_step"] != "copy" || event["longest_item"] != tc.want || event["longest_ms"] != 8.0 ||
+				event["copy_ms"] != float64(8+tc.second.Milliseconds()) || event["sync_ms"] != 1.0 || event["unwind_ms"] != 1000.0 {
+				t.Fatal("wrong interrupted or longest interval", event)
+			}
+		})
 	}
 }

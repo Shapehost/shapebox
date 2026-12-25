@@ -49,7 +49,19 @@ func (f *customerOperatorFiles) close() {
 }
 
 func (f *customerOperatorFiles) intact() bool {
-	return f != nil && f.config.intact() && f.assignment.intact() && f.seed.intact()
+	return f != nil && customerOperatorInputIntact(f.config) &&
+		customerOperatorInputIntact(f.assignment) && customerOperatorInputIntact(f.seed)
+}
+
+func customerOperatorInputIntact(file *pairedPrivateFile) bool {
+	if file == nil || file.file == nil {
+		return false
+	}
+	// The private file helper pins the parent and leaf. Recheck earlier
+	// components too, even when a new symlink leads to the same parent.
+	path := file.file.Name()
+	resolved, err := filepath.EvalSymlinks(path)
+	return err == nil && resolved == path && file.intact()
 }
 
 func openCustomerOperatorInput(ctx context.Context, path string, min, max int64) (*pairedPrivateFile, error) {
@@ -57,9 +69,7 @@ func openCustomerOperatorInput(ctx context.Context, path string, min, max int64)
 	if err != nil {
 		return nil, ErrConflict
 	}
-	// The private file helper pins the parent and leaf. Also reject
-	// symlinks in earlier components of the operator's configured path.
-	if resolved, err := filepath.EvalSymlinks(path); err != nil || resolved != path || !file.intact() {
+	if !customerOperatorInputIntact(file) {
 		file.close()
 		return nil, ErrConflict
 	}

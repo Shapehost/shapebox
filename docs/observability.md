@@ -779,6 +779,18 @@ deadline alone, emit `runtime_artifacts_failed`. Both report `path`
   or measure later reconciliation. Verify ownership and reservation
   release separately.
 
+Use `active_item` and `active_ms` with `step` to identify the interval
+in progress when work stopped. Compare it with the longest individual
+interval, reported as `longest_step`, `longest_item` and `longest_ms`.
+The helper compares durations before rounding and keeps the first exact
+tie. A slow earlier copy can leave little time for a later sync. The
+interrupted step alone cannot distinguish those cases.
+
+Copy items are `firecracker`, `jailer`, `kernel` and `initrd`. Disk work
+identifies `root` or `data`. Setup also covers `workspace`, and the final
+directory sync loop counts as one `directories` interval. These labels
+stay in the helper event. They add no public metric dimensions.
+
 Each step accumulates time across all its calls during this launch.
 The event reports whole milliseconds, so rounding down the individual
 values can leave their sum below `elapsed_ms`.

@@ -909,13 +909,16 @@ Never paste raw records. Supply one newline-terminated JSON line of at most
 This synthetic example illustrates the format.
 
 ```json
-{"node_outcome":"canceled","node_elapsed_ms":200,"artifact":{"msg":"runtime_artifacts_failed","path":"start","step":"copy","elapsed_ms":101,"entry_budget_ms":90,"unwind_ms":12,"setup_ms":10,"copy_ms":91,"clone_ms":0,"root_verify_ms":0,"data_verify_ms":0,"sync_ms":0},"create":{"action":"machine.create","status":"failed","revision":1,"watch_status":"failed","watch_revision":1,"desired":"running","observed":"stopped","started_receipt":false,"cleanup_verified":true,"guest_ready":false,"compute_released":true,"disk_released":false},"delete":{"status":"succeeded","receipt":true,"resources_released":true,"disk_absent":true,"vmm":false,"veth":false,"namespace":false,"cgroup":false}}
+{"node_outcome":"canceled","node_elapsed_ms":200,"artifact":{"msg":"runtime_artifacts_failed","path":"start","step":"copy","active_item":"jailer","active_ms":11,"longest_step":"copy","longest_item":"firecracker","longest_ms":80,"elapsed_ms":101,"entry_budget_ms":90,"unwind_ms":12,"setup_ms":10,"copy_ms":91,"clone_ms":0,"root_verify_ms":0,"data_verify_ms":0,"sync_ms":0},"create":{"action":"machine.create","status":"failed","revision":1,"watch_status":"failed","watch_revision":1,"desired":"running","observed":"stopped","started_receipt":false,"cleanup_verified":true,"guest_ready":false,"compute_released":true,"disk_released":false},"delete":{"status":"succeeded","receipt":true,"resources_released":true,"disk_absent":true,"vmm":false,"veth":false,"namespace":false,"cgroup":false}}
 ```
 
 - Copy the node's `runtime_start` helper call outcome and duration in
   milliseconds. A deadline can produce node outcome `canceled` and helper
   event `runtime_artifacts_failed`. Copy the [six step totals](../observability.md#artifact-failures)
-  and cleanup timing exactly. Use `artifact: null` for a missing event.
+  and cleanup timing exactly. Include all five interval fields from the
+  helper. Only legacy records omit all five. In the example the earlier
+  Firecracker copy took 80 ms and the interrupted jailer copy took 11 ms.
+  This does not establish the cause. Use `artifact: null` for a missing event.
 - Record the direct result, watch, inventory, journal and reservation
   before any cleanup stop. Require verified absence for a negative field.
   Check that compute was released and disk ownership remains.

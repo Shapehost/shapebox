@@ -371,6 +371,13 @@ func (m *PersistentManager) stopLocked() error {
 	if m.session == nil {
 		return nil
 	}
+	return m.publishStopLocked(nil)
+}
+
+// An authorized shutdown owns its session and fence through both journal
+// barriers. Keep the result off the active observation until the terminal
+// is durable. A generic stop may resume its own earlier cleanup.
+func (m *PersistentManager) publishStopLocked(shutdown *ShutdownEvidence) error {
 	// SEC-90 slice 5b: the stop records are written below the workspace the
 	// owner lock holds (persistent_journal.go).
 	dir, journalErr := m.lifecycleJournal()
@@ -385,18 +392,26 @@ func (m *PersistentManager) stopLocked() error {
 			journalErr = writeExclusiveAt(dir, name, intent)
 		} else if e != nil {
 			journalErr = e
+		} else if shutdown != nil {
+			// A fresh authorized stop cannot adopt another attempt's intent.
+			journalErr = errors.Join(ErrRecoveryRequired, os.ErrExist)
 		}
 	}
 	// Even a failed journal write must not abandon the child during shutdown.
 	if e := m.session.Stop(); e != nil {
 		return errors.Join(journalErr, e)
 	}
-	m.session = nil
+	if shutdown == nil {
+		m.session = nil
+	}
 	if journalErr != nil {
 		return journalErr
 	}
 	now := time.Now().UTC()
 	terminal := m.active
+	if shutdown != nil {
+		terminal.Shutdown = shutdown
+	}
 	terminal.State = "stopped"
 	terminal.StoppedAt = &now
 	terminal.Evidence.CleanupVerified = true
@@ -404,6 +419,10 @@ func (m *PersistentManager) stopLocked() error {
 		return e
 	}
 	m.active = terminal
+	if shutdown != nil {
+		m.session = nil
+		m.unfinishedShutdown = false
+	}
 	m.releaseLock()
 	return nil
 }

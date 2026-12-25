@@ -34,6 +34,14 @@ type ObservationReceipt struct {
 	ReservationsHeld bool      `json:"reservations_held"`
 }
 
+// MatchesRuntimeObservation binds the network, runtime profile and any
+// resumed guest to this assignment. Callers also check status validity,
+// operation identity and command digest.
+func (c Command) MatchesRuntimeObservation(s hostruntime.PersistentStatus) bool {
+	return s.NetworkMode == c.Template.EffectiveNetworkMode() &&
+		commandRuntimeProfileMatches(c, s) && c.MatchesCheckpointRuntime(s)
+}
+
 // MatchesCheckpointRuntime checks the extra startup binding for same-RAM
 // resumes. Callers separately validate the command and status structure.
 // ValidObservation checks that the helper's fields agree with each other,
@@ -99,10 +107,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	if e != nil {
 		return empty, false, e
 	}
-	if c.SHA256() != input.CommandSHA256 || !commandRuntimeProfileMatches(c, input.Status) {
-		return empty, false, ErrConflict
-	}
-	if input.Status.NetworkMode != c.Template.EffectiveNetworkMode() || !c.MatchesCheckpointRuntime(input.Status) {
+	if c.SHA256() != input.CommandSHA256 || !c.MatchesRuntimeObservation(input.Status) {
 		return empty, false, ErrConflict
 	}
 	// Dedicated completion inserts the first authoritative observation under
@@ -219,6 +224,23 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	}
 	applied := m.ObservedState != "cold_disposed" && m.ObservedState != "cold_target_recovered" && m.ObservedState != "cold_contained_recovered" && m.ObservedState != "resume_refused" && m.ObservedState != "recovery_required" && m.ObservedState != "suspended" && m.ObservedState != "resuming" && m.ObservedState != "stopped" && m.ObservedState != "deleted" && (input.Status.State == "stopped" || previousObserved == nil || input.ObservedAt.After(*previousObserved))
 	if applied {
+		// A terminal observation cannot be replaced. CompleteStop must be able
+		// to match its embedded shutdown to the pending stop for this runtime.
+		if shutdown := input.Status.Shutdown; shutdown != nil {
+			var digest string
+			e = tx.QueryRowContext(ctx, `SELECT command_sha256 FROM machine_stops
+ WHERE machine_id=$1 AND operation_id=$2 AND create_operation_id=$3 AND node_id=$4
+ AND completed_at IS NULL FOR UPDATE`, m.ID, shutdown.StopOperationID, c.OperationID, node).Scan(&digest)
+			if errors.Is(e, sql.ErrNoRows) {
+				return empty, false, ErrConflict
+			}
+			if e != nil {
+				return empty, false, e
+			}
+			if digest != input.CommandSHA256 {
+				return empty, false, ErrConflict
+			}
+		}
 		if m.ObservedRevision == math.MaxInt64 {
 			return empty, false, ErrConflict
 		}

@@ -26,7 +26,10 @@ Keep the review, assignment record and seed in three distinct regular
 files. The operator owns each file with mode `0600` and each immediate
 parent directory with mode `0700`. Use clean absolute paths with no
 symlink components, one link per file and protected ancestors. Use local
-storage with reliable advisory locks. Keep the socket in a separate
+storage with reliable advisory locks. The operator checks all three paths
+at load, before signing and before sending the reply. A symlink in an
+ancestor at any check blocks approval even if the file and its immediate
+parent are unchanged. Keep the socket in a separate
 directory so socket creation and removal cannot change a pinned parent.
 
 Give the control plane its **own copy** of the exact assignment bytes

@@ -29,34 +29,47 @@ func TestStopCompletionBindsEmbeddedShutdownToRequestedStop(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			stopID := stop.OperationID
 			if !matching {
-				stopID = strings.Repeat("f", 32)
+				stopID := strings.Repeat("f", 32)
 				if stopID == stop.OperationID {
 					stopID = strings.Repeat("e", 32)
 				}
+				wrong := shutdownObservation(t, c, running, stopID)
+				if got, replay, err := s.ObserveRuntime(ctx, cert, wrong); !errors.Is(err, ErrConflict) || replay || got != (ObservationReceipt{}) {
+					t.Fatal("foreign shutdown observation", got, replay, err)
+				}
+				input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: wrong.Status}
+				if _, _, err := s.CompleteStop(ctx, cert, input); !errors.Is(err, ErrInvalid) {
+					t.Fatal("other stop evidence accepted", err)
+				}
+				var retained bool
+				e = db.QueryRowContext(ctx, `SELECT m.observed_state='running' AND m.desired_state='stopped'
+ AND s.completed_at IS NULL AND s.receipt_sha256 IS NULL AND o.status='pending' AND o.revision=0
+ AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL AND r.released_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM machine_runtime_observations WHERE operation_id=s.create_operation_id AND report_key=$2)
+ FROM machine_stops s JOIN machines m ON m.id=s.machine_id
+ JOIN operations o ON o.id=s.operation_id JOIN machine_reservations r ON r.machine_id=m.id
+ WHERE s.operation_id=$1`, stop.OperationID, wrong.ReportKey).Scan(&retained)
+				if e != nil || !retained {
+					t.Fatal("rejected observation changed pending stop or reservations", e)
+				}
 			}
-			stopped := shutdownObservation(t, c, running, stopID)
-			if _, _, e = s.ObserveRuntime(ctx, cert, stopped); e != nil {
-				t.Fatal(e)
+			// A correction can use the same report key as the rejected observation.
+			stopped := shutdownObservation(t, c, running, stop.OperationID)
+			receipt, replay, e := s.ObserveRuntime(ctx, cert, stopped)
+			if e != nil || replay || !receipt.Applied || !receipt.ReservationsHeld {
+				t.Fatal("matching shutdown observation", receipt, replay, e)
 			}
 			input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}
 			result, replay, e := s.CompleteStop(ctx, cert, input)
-			if matching {
-				if e != nil || replay || !result.ComputeReleased {
-					t.Fatal("matching shutdown completion", result, e)
-				}
-				if _, replay, e = s.CompleteStop(ctx, cert, input); e != nil || !replay {
-					t.Fatal("exact replay", e)
-				}
-			} else {
-				if !errors.Is(e, ErrInvalid) {
-					t.Fatal("other stop evidence accepted", e)
-				}
-				var retained bool
-				if e = db.QueryRowContext(ctx, `SELECT s.completed_at IS NULL AND r.compute_released_at IS NULL AND r.released_at IS NULL FROM machine_stops s JOIN machine_reservations r ON r.machine_id=s.machine_id WHERE s.operation_id=$1`, stop.OperationID).Scan(&retained); e != nil || !retained {
-					t.Fatal("rejected evidence released compute", e)
-				}
+			if e != nil || replay || !result.ComputeReleased {
+				t.Fatal("matching shutdown completion", result, e)
+			}
+			if _, replay, e = s.CompleteStop(ctx, cert, input); e != nil || !replay {
+				t.Fatal("exact replay", e)
+			}
+			if got, replay, err := s.ObserveRuntime(ctx, cert, stopped); err != nil || !replay || got != receipt {
+				t.Fatal("observation replay after completion", got, replay, err)
 			}
 		})
 	}

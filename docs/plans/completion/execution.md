@@ -8787,6 +8787,32 @@ servers stopped and no temporary database or test roles remained. This
 covers one loopback process at a time with fixture trust. L17 still needs
 installed restart and withdrawal across deployed gateways.
 
+## Stop correction and launch timing on 25 December
+
+On disposable PostgreSQL 16.16, both cases of
+`TestStopCompletionBindsEmbeddedShutdownToRequestedStop` passed under
+the race detector. A shutdown for another stop left the reservation
+intact. The node could correct the report under the original key, then
+replay the observation and completion. This checks the database contract
+and leaves installed recovery and retry policy unchanged.
+
+Launch timer race tests and ten R8 reviewer tests passed locally. The
+private failure event distinguishes the operation active at failure
+from the longest individual interval, even across repeated copies.
+The reviewer accepts the earlier totals alone or the complete extension.
+These checks do not identify the cause of the earlier host delay or
+qualify LNX-24 or LNX-25.
+
+## Customer operator input paths on 25 December
+
+At `7363f1b52` the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51750484139/job/159982015980)
+logged 38 configuration passes and 11 service passes with no skips
+in those groups. For each of the review, assignment and seed, the test
+introduced a symlink above the private directory after loading the file.
+The operator refused the path even though the directory and file still
+matched their original descriptors. The service test used separate
+Linux accounts. It did not route traffic to a public gateway.
+
 ## Takeover startup and disclosure commit checks on 25 December
 
 The [takeover fixture](../../../internal/cprecovery/schedule_takeover_integration_test.go)
