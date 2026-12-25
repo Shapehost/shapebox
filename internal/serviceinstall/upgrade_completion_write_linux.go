@@ -21,7 +21,11 @@ type upgradeCompletionInput struct {
 }
 
 func (in upgradeCompletionInput) valid(proof upgradeHistoricalProof) bool {
-	if in.backups == nil || len(in.prior) != len(upgradegrant.CompletedStages())-9 || !in.prior[0].Equal(proof.IntentTime) || !in.pins.matches(proof.upgradePlanEvidence) {
+	return len(in.prior) == len(upgradegrant.CompletedStages())-9 && in.validObservations(proof)
+}
+
+func (in upgradeCompletionInput) validObservations(proof upgradeHistoricalProof) bool {
+	if in.backups == nil || len(in.prior) == 0 || !in.prior[0].Equal(proof.IntentTime) || !in.pins.matches(proof.upgradePlanEvidence) {
 		return false
 	}
 	for i, at := range in.prior {

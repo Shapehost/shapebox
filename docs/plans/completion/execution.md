@@ -9883,3 +9883,23 @@ and shell syntax passed. Hosted Linux evidence remains pending for
 and [30 journal cases](../../../internal/serviceinstall/upgrade_helper_record_linux_test.go).
 The freeze adapter and startup path still need a common supported host
 configuration and continuous lock ownership. No installed drill ran.
+
+### Freeze handoff on 25 December
+
+The [startup job](https://github.com/Shapehost/shapebox/actions/runs/51814721295/job/160187660481)
+at `3f11f9a` passed helper dispatch, peer continuity and startup records.
+The [swap job](https://github.com/Shapehost/shapebox/actions/runs/51815418779/job/160189852603)
+at `fce1444` passed service file replacement, manager reload and swapped records.
+
+The [private handoff](../../design/upgrade-report.md#from-thaw-to-helper-shutdown)
+keeps the original service locks across thaw, durable quiescence and entry
+to shutdown. Policy-only installations use separate live control readings
+and a fresh generation after thaw. Independent review caught the need to
+compare the original helper executable when the installer runs separately.
+Envelope installations remain held before publication.
+
+Linux integration vet for both packages, shell syntax and nine portable
+race tests passed. Hosted Linux evidence is pending for 14 handoff cases,
+15 journal cases, four policy-only observation cases and seven control
+input refusals. The earlier publisher, installed command, rollback and
+installed drill remain open. No installed operations ran.

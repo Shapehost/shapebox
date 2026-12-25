@@ -58,8 +58,8 @@ func nextStartRecord(data *os.File, authenticated *upgradeJournalSnapshot, proof
 
 	stages := upgradegrant.CompletedStages()
 
-	if next < 4 || next > 10 || len(records) != next+1 || len(stages) != 13 ||
-		stages[3] != "helper_quiescent" || stages[4] != "helper_stopped" ||
+	if next < 3 || next > 10 || len(records) != next+1 || len(stages) != 13 ||
+		stages[2] != "admission_closed" || stages[3] != "helper_quiescent" || stages[4] != "helper_stopped" ||
 		stages[5] != "swap_intent" || stages[6] != "swapped" || stages[7] != "helper_started" || stages[8] != "helper_verified" ||
 		stages[9] != "admission_reopen_intent" || stages[10] != "node_started" {
 		return "", nil, ErrRecoveryRequired

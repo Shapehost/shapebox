@@ -17,10 +17,10 @@ func recordUpgradeReopen(ctx context.Context, s *terminalStage, authenticated *u
 	return advanceStoppedJournal(ctx, s, authenticated, proof, plan, 9, check, syncFile)
 }
 
-// Each step from helper shutdown through reopening appends exclusively
+// Each step from helper quiescence through reopening appends exclusively
 // to the same authenticated attempt. Only reopening may publish a marker.
 func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
-	if (next < 4 || next > 9) || upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
+	if (next < 3 || next > 9) || upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
 		return nil, nil, ErrRecoveryRequired
 	}
 	name, raw, err := nextStartRecord(s.data, authenticated, proof, plan, next)

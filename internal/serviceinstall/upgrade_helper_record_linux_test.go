@@ -11,6 +11,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestHelperQuiescentRecord(t *testing.T) {
+	testStoppedRecord(t, 3)
+}
+
 func TestHelperStoppedRecord(t *testing.T) {
 	testStoppedRecord(t, 4)
 }
@@ -35,6 +39,8 @@ func testStoppedRecord(t *testing.T, next int) {
 	t.Helper()
 	write := recordHelperVerified
 	switch next {
+	case 3:
+		write = recordHelperQuiescent
 	case 4:
 		write = recordHelperStopped
 	case 5:

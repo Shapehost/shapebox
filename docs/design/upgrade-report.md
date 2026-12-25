@@ -462,6 +462,28 @@ uses that result and its original start time. Enrollment, rotation and a
 duplicate post are skipped for that iteration. A failed exchange never falls
 through to ordinary startup.
 
+### From thaw to helper shutdown
+
+For installations with a resource policy and no generation envelope,
+the [installer](../../internal/serviceinstall/upgrade_forward_workspace_linux.go)
+reads the live node and [memory controls](../../internal/hostruntime/upgrade_controls_linux.go)
+before closing admission. It checks the original helper executable and
+process across the read. These separate observations constrain the
+freezer inventory. They never enter the signed generation. After thaw
+the installer requires a fresh helper generation matching the original
+digest as well as a successful drain and host observation.
+
+The [handoff](../../internal/serviceinstall/upgrade_freeze_handoff_linux.go)
+records `helper_quiescent` while the freeze intent, workspace and agent
+and staging directories remain pinned. It checks the grant deadline and
+the thawed helper across both syncs. After the final workspace check the
+installer passes the original service locks and freezer descriptors
+directly to the stop step. Recovery cannot reconstruct this ownership.
+
+The combined path rejects installations with an envelope before publication.
+The earlier publisher and installed command are still needed to exercise
+the full sequence on a host.
+
 ### Stopping the original helper
 
 The private [stop step](../../internal/serviceinstall/upgrade_helper_stop_linux.go)
@@ -477,11 +499,6 @@ group must have the original inode. The installer repeats the observations
 across the durable `helper_stopped` and `swap_intent` records and checks
 them through the swap and up to replacement dispatch. An interrupted stop
 can leave a job pending. It gives no authority to retry.
-
-The installed freeze adapter still requires a resource envelope and
-releases its locks on return. Connecting it to this step requires continuous
-ownership and a supported generation check for the same installation.
-The private steps cannot yet run as one installed upgrade.
 
 ### Swapping the service files
 
@@ -697,9 +714,9 @@ must explicitly acknowledge committed settlement before marker removal.
 Before dispatch the [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
 checks the protected backups and live replacements and reserves journal
 space for the remaining stages and the maximum 16 KiB receipt. The apply
-owner supplies the authenticated history and four observed UTC stage
-times through helper quiescence. The installer records the next eight times
-after helper stop, swap intent, the swap, helper startup, helper verification, pending publication, node startup and node
+owner supplies the authenticated history and three observed UTC stage
+times through admission closure. The installer records the next nine times
+after helper quiescence, helper stop, swap intent, the swap, helper startup, helper verification, pending publication, node startup and node
 verification are durable. It samples
 the completion time after installer release. File timestamps cannot
 replace missing stage observations.

@@ -31,6 +31,12 @@ type upgradeFreezeIntent struct {
 // an attempt. The caller also holds exclusive freezer control and pins the
 // original process and group in check, owner and revalidate.
 func runForwardFreeze(ctx context.Context, data, dir *os.File, reviewed string, authenticated *upgradeJournalSnapshot, e upgradePlanEvidence, helper upgradeHelperProcess, clock func() time.Time, publish func(context.Context) error, w upgradeFreezeWindow) error {
+	return runForwardFreezeThen(ctx, data, dir, reviewed, authenticated, e, helper, clock, publish, w, nil)
+}
+
+type finishFreeze func(context.Context, *freezePrefix, func(context.Context) error) error
+
+func runForwardFreezeThen(ctx context.Context, data, dir *os.File, reviewed string, authenticated *upgradeJournalSnapshot, e upgradePlanEvidence, helper upgradeHelperProcess, clock func() time.Time, publish func(context.Context) error, w upgradeFreezeWindow, finish finishFreeze) error {
 	var plan upgradeJournalPlan
 	if upgradeReviewExpired(ctx) || data == nil || dir == nil || clock == nil || publish == nil || w.intent != nil ||
 		w.check == nil || w.freeze == nil || w.inventory == nil || w.owner == nil || w.thaw == nil || w.drained == nil || w.revalidate == nil ||
@@ -163,13 +169,41 @@ func runForwardFreeze(ctx context.Context, data, dir *os.File, reviewed string, 
 			return step(ctx)
 		}
 	}
+	checkThawed := w.check
 	w.check = after(w.check, true)
 	w.inventory = beforeScan(w.inventory)
 	w.owner = after(w.owner, false)
 	w.thaw = after(w.thaw, false)
 	w.drained = beforeScan(after(w.drained, true))
 	w.revalidate = after(w.revalidate, true)
-	return w.runLocked(ctx, data, installed)
+	if err := w.runLocked(ctx, data, installed); err != nil || finish == nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	// The append checks the evolving journal itself. Keep every other
+	// observation live without requiring the old prefix after the write.
+	stable := func(step context.Context) error {
+		if upgradeReviewExpired(step) || checkThawed(step) != nil {
+			return ErrRecoveryRequired
+		}
+		if c := w.control; c != nil {
+			if !c.used || c.armed || !c.confirmed {
+				return ErrRecoveryRequired
+			}
+			if frozen, e := c.observe(step, false); e != nil || frozen {
+				return ErrRecoveryRequired
+			}
+		}
+		if pin.verify(step, dir) != nil || timer.sample().IsZero() || initial.check(step, expires, e.CertificateExpires) != nil || timer.check(step, expires, e.CertificateExpires) != nil {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	if verify(ctx, true) != nil || stable(ctx) != nil || finish(ctx, prefix, stable) != nil || stable(ctx) != nil {
+		return ErrRecoveryRequired
+	}
+	return nil
 }
 
 // Observation and workspace callbacks capture copies of the window before

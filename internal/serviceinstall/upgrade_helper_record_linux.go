@@ -5,6 +5,13 @@ import (
 	"os"
 )
 
+// The active writer must verify thaw, drain and continued ownership
+// after the frozen inventory and through both syncs.
+func recordHelperQuiescent(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {
+	updated, _, err := advanceStoppedJournal(ctx, s, authenticated, proof, plan, 3, check, syncFile)
+	return updated, err
+}
+
 // The caller must verify both stopped services and an empty helper
 // cgroup across the append. A stop request alone is insufficient.
 func recordHelperStopped(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {

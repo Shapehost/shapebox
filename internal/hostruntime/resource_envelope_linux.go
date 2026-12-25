@@ -28,7 +28,7 @@ func resourceReadAt(fd int, name string, limit int) ([]byte, error) {
 	}
 	return b, nil
 }
-func resourceNodeIdentity(helperSHA string) (resourceProcessIdentity, error) {
+func resourceNodeIdentity(helperSHA, helperExe string) (resourceProcessIdentity, error) {
 	var out resourceProcessIdentity
 	raw, e := generationRead("/sys/fs/cgroup"+resourceNodeCgroup+"/cgroup.procs", 4096)
 	if e != nil {
@@ -100,7 +100,7 @@ func resourceNodeIdentity(helperSHA string) (resourceProcessIdentity, error) {
 	if e != nil {
 		return out, e
 	}
-	self, e := os.Stat("/proc/self/exe")
+	self, e := os.Stat(helperExe)
 	if e != nil || !os.SameFile(installed, self) {
 		return out, errors.New("helper is not the approved installed release")
 	}
@@ -142,6 +142,10 @@ func resourceMemTotal(raw []byte) (uint64, error) {
 	return total, nil
 }
 func observeResourceEnvelope(ctx context.Context, c resourceEnvelopeConfig, helperSHA string) (*ResourceEnvelope, error) {
+	return observeResourceEnvelopeFor(ctx, c, helperSHA, "/proc/self/exe")
+}
+
+func observeResourceEnvelopeFor(ctx context.Context, c resourceEnvelopeConfig, helperSHA, helperExe string) (*ResourceEnvelope, error) {
 	var fs unix.Statfs_t
 	if e := unix.Statfs("/proc", &fs); e != nil || fs.Type != unix.PROC_SUPER_MAGIC {
 		return nil, ErrInvalid
@@ -176,7 +180,7 @@ func observeResourceEnvelope(ctx context.Context, c resourceEnvelopeConfig, help
 		var r resourceRead
 		r.CgroupIdentities = append([][2]uint64(nil), identities...)
 		var e error
-		r.Node, e = resourceNodeIdentity(helperSHA)
+		r.Node, e = resourceNodeIdentity(helperSHA, helperExe)
 		if e != nil {
 			return r, e
 		}
@@ -206,7 +210,7 @@ func observeResourceEnvelope(ctx context.Context, c resourceEnvelopeConfig, help
 			}
 			r.Cgroups = append(r.Cgroups, ResourceCgroup{path, values[0], values[1]})
 		}
-		finalNode, e := resourceNodeIdentity(helperSHA)
+		finalNode, e := resourceNodeIdentity(helperSHA, helperExe)
 		if e != nil || finalNode != r.Node {
 			return r, errors.New("node changed during resource read")
 		}
