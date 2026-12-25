@@ -117,6 +117,24 @@ review the actual configuration and include these hashes in the run
 inventory. The [installed scope](#before-an-installed-run) and
 [human review](#review-the-private-frame) remain required.
 
+## Offline cold package review
+
+After publication, set `merge` to the full merge ID in the reviewed
+table and `STAGE_DIR` to a new absolute path under a private directory.
+Use a clean checkout with local Git history. Stop on any failure.
+
+```sh
+python3 -IB scripts/lab/m3_executor_review.py --cold --merge "$merge"
+python3 -IB scripts/lab/m3_browser_executor/stage_cold_navigation.py --output "$STAGE_DIR"
+python3 -IB scripts/lab/m3_executor_review.py --cold --merge "$merge" --stage "$STAGE_DIR"
+```
+
+The first check compares eight source files against the table and
+the merge blobs. The last repeats that check and compares all nine
+private files against the staged column, including the rewritten entry
+point, executor and validator. Run it before validation or configuration.
+A match establishes package identity only. Keep the W1 package separate.
+
 ## Reviewed cold package
 
 > **25 December publication hold.** The updated snapshot adapter checks

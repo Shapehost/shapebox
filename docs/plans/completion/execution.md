@@ -8601,3 +8601,13 @@ packages still need publication after the source merge.
 These results cover isolated fixtures. Installed recovery, public
 routing and physical-host qualification remain open. No retained
 archive or installed teardown was involved.
+
+## Offline cold navigation review on 25 December
+
+The [BRW-27 reviewer](../../runbooks/m3-cold-navigation.md#offline-cold-package-review)
+rejected the changed checkout against the PR #1188 table. All eight
+historical source hashes still matched their original Git blobs.
+With an in-memory candidate table for merge `5a597494a`, the reviewer
+matched eight source files and all nine files in a freshly staged
+package. The 32 review and seven staging tests passed. The published
+pins remain unchanged. No executor ran and installed review remains open.
