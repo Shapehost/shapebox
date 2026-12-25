@@ -17,6 +17,9 @@ require_pass() {
   done
 }
 
+require_pass TestUpgradeCurrentResponder TestUpgradePlanCurrentSourceHistoryOrder
+require_pass TestUpgradeCurrentResponder/{issuer_witness,issuer_execution,issuer_length,unused_witness,unused_issuer,unused_execution,oversized_key,excess_entries}
+require_pass TestUpgradeCurrentResponder/{node,nonce,pin,missing,oversized,signature,snapshot,installation,unverified,proof,signer,canceled,drift,second_scan}
 require_pass TestRetainedDecisionMatches TestRetainedDecisionsByInstallation
 require_pass TestRetainedDecisionMatches/{accepted_loss,duplicate,whitespace,never_enrolled,different_digest}
 require_pass TestRetainedDecisionsByInstallation/{missing,exchanged,reused,extra}
