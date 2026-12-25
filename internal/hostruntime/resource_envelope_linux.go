@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shapehost/shapebox/internal/hostpath"
 	"golang.org/x/sys/unix"
 )
 
@@ -92,7 +93,13 @@ func resourceNodeIdentity(helperSHA, helperExe string) (resourceProcessIdentity,
 	if e != nil || start == 0 || strconv.FormatUint(start, 10) != f[19] {
 		return out, ErrInvalid
 	}
-	expected := "/opt/shapebox-services/releases/" + helperSHA + "/node-agent"
+	if !digestPattern.MatchString(helperSHA) {
+		return out, ErrInvalid
+	}
+	expected, e := hostpath.Join("/opt/shapebox-services/releases", helperSHA, "node-agent")
+	if e != nil {
+		return out, e
+	}
 	if e = trusted(expected, false); e != nil {
 		return out, e
 	}
