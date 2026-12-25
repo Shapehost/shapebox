@@ -644,3 +644,29 @@ An uncertain operation requires recovery. Ordinary journal review rejects
 nonempty staging. Neither the receipt alone nor a restart authorizes a
 retry. The terminal marker stays in place pending explicit control-plane
 acknowledgement of committed settlement.
+
+### Retiring an acknowledged terminal marker
+
+The [private installer operation](../../internal/serviceinstall/upgrade_terminal_retire_linux.go)
+borrows the original DATA lock and protected staging directory. Its
+caller supplies independently established installation digests, historical
+evidence and the expected terminal report. Before requesting confirmation
+it checks both original installation records and replays every settled
+attempt to the expected receipt. The final attempt must include the
+extended completion evidence.
+
+Only an authenticated [settlement acknowledgement](../../internal/upgradegrant/settlement.go)
+for the enrolled node and all four terminal fields permits cleanup. The
+shared type compares fields. It cannot authenticate the sender. The
+installer retains the original marker descriptor and checks the journal,
+locks, staging and marker again after confirmation. A revoked agent or
+a leftover startup acknowledgement blocks cleanup.
+
+The installer moves the marker into staging without replacing any entry.
+It verifies the displaced file, syncs both directories and verifies again
+before unlinking only the staged object. It syncs staging and checks the
+journal and marker absence once more. A failure requires recovery. After a
+rename the marker may already be in staging, and after the final unlink
+only the journal may remain. No automatic replay follows either failure.
+The operation has no installed caller pending approved delivery of the
+authenticated result. No agent heartbeat directly deletes the marker.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 func TestUpgradeLiveReport(t *testing.T) {
@@ -95,7 +96,7 @@ func TestUpgradeLiveReport(t *testing.T) {
 				}
 			}
 			if name != "settle_and_retry" {
-				if err == nil || ack != (upgradeReportAck{}) {
+				if err == nil || ack != (upgradegrant.SettlementAck{}) {
 					t.Fatal("unsettled report acknowledged", err)
 				}
 				if name == "canceled" && !errors.Is(err, context.Canceled) {
@@ -107,7 +108,7 @@ func TestUpgradeLiveReport(t *testing.T) {
 				check(latest, false)
 				return
 			}
-			want := upgradeReportAck{Node: f.node, Report: r.Report}
+			want := upgradegrant.SettlementAck{Node: f.node, Report: upgradegrant.Terminal(r.Report)}
 			if err != nil || ack != want {
 				t.Fatal("missing completion acknowledgement", err)
 			}
@@ -121,7 +122,7 @@ func TestUpgradeLiveReport(t *testing.T) {
 			check(seq+1, true)
 			changed := strings.Replace(caps, r.Report.Plan, upgradeHistoryHash([]byte("other plan")), 1)
 			latestNode, conflict, err := acceptUpgradeReport(f.ctx, f.db, f.leaf, seq+2, []byte(changed), r.Head.InstallSHA256, r.Head.PublicKey, nil)
-			if !errors.Is(err, ErrConflict) || conflict != (upgradeReportAck{}) || latestNode.Sequence != seq+2 {
+			if !errors.Is(err, ErrConflict) || conflict != (upgradegrant.SettlementAck{}) || latestNode.Sequence != seq+2 {
 				t.Fatal("conflicting retry", err)
 			}
 			check(seq+2, true)

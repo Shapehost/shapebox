@@ -9783,3 +9783,23 @@ inventory drift, cancellation, audit failure, duplicate names, stale
 sequence, refusal and retry before settlement. Only the matching receipt
 can win competing submissions. The reviewer was a fixture. No approved
 delivery channel, installed acknowledgement or marker removal was tested.
+
+### Settlement acknowledgement and cleanup on 25 December
+
+At `b793d2e` the [PostgreSQL migration job](https://github.com/Shapehost/shapebox/actions/runs/51807163793/job/160163665668)
+passed after the earlier failure. At `85163d5` the
+[Linux installer job](https://github.com/Shapehost/shapebox/actions/runs/51810280756/job/160173452279)
+passed terminal publication and the separate-account peer test. The
+[nodeclient job](https://github.com/Shapehost/shapebox/actions/runs/51810280756/job/160173452211)
+passed terminal heartbeat reporting and refused release without the
+agent's final file check.
+
+Independent review found that checking only the latest receipt would
+miss an earlier damaged record. The [retirement operation](../../design/upgrade-report.md#retiring-an-acknowledged-terminal-marker)
+now verifies the chain from the original installation. Five portable
+tests and four PostgreSQL 16.16 tests passed under the race detector,
+including acknowledgement matching, replay, settlement and retry.
+Linux integration vet and shell syntax checks passed. The
+[20 retirement cases](../../../internal/serviceinstall/upgrade_terminal_retire_linux_test.go)
+await hosted Linux execution. The acknowledgement source remains a
+fixture. No installed marker was removed or recovery drill performed.

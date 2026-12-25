@@ -11,13 +11,6 @@ import (
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
-// This result stays private until a delivery protocol is approved. It
-// identifies the same committed outcome across different heartbeat attempts.
-type upgradeReportAck struct {
-	Node   string
-	Report upgradeReportRetry
-}
-
 type upgradeInventoryPin struct {
 	sequence   int64
 	at         time.Time
@@ -49,8 +42,8 @@ func (p upgradeInventoryPin) check(ctx context.Context, tx *sql.Tx, node string)
 // A nil reviewer permits only a lookup of a previously committed outcome.
 // The independent reviewer must hold its installation observations valid
 // through commit. Never select authority from a heartbeat or an inventory row.
-func acceptUpgradeReport(ctx context.Context, db *sql.DB, leaf *x509.Certificate, seq int64, raw []byte, install, publicKey string, review func(context.Context, enrollment.Node, []byte) (upgradeCompletionReview, error)) (enrollment.Node, upgradeReportAck, error) {
-	var zero upgradeReportAck
+func acceptUpgradeReport(ctx context.Context, db *sql.DB, leaf *x509.Certificate, seq int64, raw []byte, install, publicKey string, review func(context.Context, enrollment.Node, []byte) (upgradeCompletionReview, error)) (enrollment.Node, upgradegrant.SettlementAck, error) {
+	var zero upgradegrant.SettlementAck
 	if ctx == nil || db == nil || leaf == nil || len(leaf.Raw) == 0 || len(leaf.Raw) > 16<<10 || len(raw) > 16<<10 {
 		return enrollment.Node{}, zero, ErrInvalid
 	}
@@ -97,5 +90,5 @@ func acceptUpgradeReport(ctx context.Context, db *sql.DB, leaf *x509.Certificate
 	if ctx.Err() != nil {
 		return n, zero, ctx.Err()
 	}
-	return n, upgradeReportAck{Node: n.ID, Report: report}, nil
+	return n, upgradegrant.SettlementAck{Node: n.ID, Report: terminal}, nil
 }
