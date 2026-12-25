@@ -64,8 +64,24 @@ the step. It then builds twice with separate empty Go build caches.
 Both builds use the same source, toolchain, module cache and disposable key. Before executing the companion, the
 step compares the companion, archive, manifest and signature byte for
 byte. The build reports contain different output paths and are excluded.
-This checks repeatability on one runner. Pull requests and pushes keep
-the single build.
+This checks repeatability on one runner. The lint job keeps a single
+build on pull requests and pushes.
+
+The [release reproduction workflow](../.github/workflows/release-reproduction.yml)
+runs separately on manual dispatch and on same-repository pull requests
+that change the listed build or verification inputs. Two GitHub-hosted
+VMs check out the same workflow SHA. For a pull request this is the test
+merge. Each starts with empty build and module caches, downloads and
+verifies the modules, then disables Go lookups. Each generates its own
+disposable key and runs the full archive and companion checks below.
+
+Only the commit, public key ID and two payload digests pass to the
+[comparison job](../scripts/ci/release_reproduction.py). Both records
+must name the workflow SHA, use different key IDs and match on both
+SHA-256 digests. The signed manifests identify different publishers,
+so their bytes and signatures are excluded from this comparison. Both
+jobs use the same pinned toolchain and CI compatibility declaration.
+This test cannot establish production signing custody.
 
 The [test declaration](../scripts/ci/testdata/compat.json) applies only
 to `v0.0.0-ci`. The builder inserts the checkout commit into the signed
