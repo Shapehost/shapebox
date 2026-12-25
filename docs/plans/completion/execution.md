@@ -8611,3 +8611,19 @@ With an in-memory candidate table for merge `5a597494a`, the reviewer
 matched eight source files and all nine files in a freshly staged
 package. The 32 review and seven staging tests passed. The published
 pins remain unchanged. No executor ran and installed review remains open.
+
+## Stop approval before delivery on 25 December
+
+The [joint fixture](../../design/authorized-stop-retry.md#one-approval-across-processes)
+now holds the Linux helper on its original challenge while the parent
+simulates rollback or a lost commit acknowledgement. The container
+lifetime allows five minutes for setup and both suites. The 30-second
+child deadlines and three-minute approval suite deadline are unchanged.
+
+All eleven PostgreSQL approval interleavings passed under race detection.
+Integration vet passed and both disposable servers stopped. Using the
+[earlier log](https://github.com/Shapehost/shapebox/actions/runs/51712006197)
+plus two synthetic pass lines, the runner refused each of 47 individual
+omissions and an extra skip in each suite. This checks selection only.
+The two new cross-process cases still need Linux execution. Installed
+interruption and terminal recovery remain open.

@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -30,14 +31,19 @@ func TestStopVerificationJointApproval(t *testing.T) {
 	if !filepath.IsAbs(child) {
 		t.Fatal("expected absolute fixture path")
 	}
-	for _, scenario := range []string{"verified", "interrupted_work", "failed_route_sync"} {
+	for _, scenario := range []string{"verified", "interrupted_work", "failed_route_sync", "rollback_before_ack", "lost_commit_ack"} {
 		t.Run(scenario, func(t *testing.T) { runStopVerificationJoint(t, child, scenario) })
 	}
 }
 
 func runStopVerificationJoint(t *testing.T, child, scenario string) {
 	t.Helper()
-	want := strings.ToUpper(scenario)
+	childScenario := scenario
+	missingAck := scenario == "rollback_before_ack" || scenario == "lost_commit_ack"
+	if missingAck {
+		childScenario = "verified"
+	}
+	want := strings.ToUpper(childScenario)
 	store, db, parent, cert, c := observationFixture(t)
 	auditSigner(t, store)
 	running := runtimeReport(c, "running", true)
@@ -84,7 +90,7 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 		Node, Generation, Start, Command, Stop, Boot, Public string
 		Scenario                                             string
 	}{
-		c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256(), stop.OperationID, running.Status.GuestBootID, public, scenario,
+		c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256(), stop.OperationID, running.Status.GuestBootID, public, childScenario,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +126,17 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 			// Wait before opening the transaction so all checks are fresh.
 			if wait := time.Until(created); wait > 0 {
 				time.Sleep(wait)
+			}
+			if missingAck {
+				// Neither rollback nor a lost commit acknowledgement may
+				// disclose an approval. Keep the child on its original
+				// challenge while the control plane checks the stop again.
+				fault := unconfirmedRelease(t, ctx, store, scenario == "lost_commit_ack")
+				got, err := fault.approveStopVerification(ctx, cert, r)
+				if !errors.Is(err, errReleaseCommit) || got != (executiongrant.StopVerificationApproval{}) {
+					t.Fatal("expected no approval after an unconfirmed transaction", err)
+				}
+				requirePendingStopHeld(t, ctx, db, c, stop)
 			}
 			approval, err := store.approveStopVerification(ctx, cert, r)
 			if err != nil || executiongrant.VerifyStopVerification(public, approval, expected, time.Now()) != nil {

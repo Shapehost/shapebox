@@ -590,6 +590,14 @@ syncs the work directory and workspace, checks the fleet route again
 and refuses replay. The guest received one shutdown request. PostgreSQL
 still reported a pending stop and all reservations held.
 
+Two cases interrupt the approval transaction before the helper receives
+a reply. One rolls back and the other commits but loses the acknowledgement.
+Both must return a commit error and an empty approval. The parent checks
+the pending stop and all reservations before requesting approval again
+for the same challenge. Only the confirmed reply crosses the pipe.
+The helper must finish verification once and refuse replay. This retry
+is possible only while the original challenge remains live and unspent.
+
 The additional interruption case uses its own pending stop and child.
 It cancels the verification context after the work directory sync,
 before the workspace sync. Both source reads must have succeeded.
