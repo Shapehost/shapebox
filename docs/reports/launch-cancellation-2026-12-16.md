@@ -252,5 +252,7 @@ as the only runtime history entry.
 
 The [Linux runner](../../scripts/lab/stop-verification-joint-test.sh)
 requires those results alongside the original cancellation cases.
-The new cases still need Linux execution. Successful admission, a real
+At `73789f714` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51735507223/job/159934108786)
+passed `retry`, `changed_command` and `other_successor`. The exact retry
+stopped at profile validation as expected. Successful admission, a real
 VM restart and installed cleanup remain open.

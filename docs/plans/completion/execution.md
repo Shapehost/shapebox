@@ -8159,7 +8159,9 @@ and a signed reply to a new challenge under the unchanged review.
 The [container runner](../../../scripts/ci/preview-operator.sh) requires
 this case explicitly. Linux AMD64 compilation, vet and Bash syntax checks
 passed. The responder unit test passed with race detection, including
-its missing EOF case. The separate Linux process case awaits CI.
+its missing EOF case. The [Linux process test](https://github.com/Shapehost/shapebox/actions/runs/51734547025/job/159931052088)
+at `22550687c` passed all ten operator cases including `missing_eof`
+and `socket_group`. Live socket activation remains open.
 
 ## Assignment custody stream checks on 25 December
 
@@ -8279,7 +8281,9 @@ of an unmanaged installation and requires refusal with no file results.
 
 Linux AMD64 integration test compilation and vet passed. The runner
 accepted all 16 new synthetic results and rejected each individual skip.
-The root-only tests and updated host checks still require Linux execution.
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51734547025/job/159931052088)
+at `22550687c` passed the forwarding group parent, all fourteen subtests
+and the late fifth-group change. Installed host checks remain open.
 No live unit, forwarding rule or cgroup was changed.
 
 ## Previous restore authorities on 25 December
@@ -8368,8 +8372,11 @@ review. Each installation still needs its own two-admin review.
 Linux AMD64 compilation and vet passed with and without integration
 tags. Portable retained history tests reported 159 passes including
 subtests with race detection and shuffling. The CI runner accepted 25
-synthetic passes and rejected each individual skip. Linux execution and
-installed pre-apply checks remain outstanding. INS-46 stays open.
+synthetic passes and rejected each individual skip. The
+[Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51734547025/job/159931052088)
+at `22550687c` passed the original installation and witness review tests,
+including replacement during either signature and refusal of a second
+installation. Installed pre-apply checks remain outstanding for INS-46.
 This comparison grants no permission to change retained archives.
 
 ## Browser operation replay on 25 December
@@ -8382,8 +8389,10 @@ observed revisions 0, 1 and 2 and confirmed the terminal state by GET.
 Fresh customer admission and replay also passed. The disposable server
 stopped. The runner rejected each of five simulated skips.
 
-This local run used the integration binary with CGO disabled. Hosted
-execution, installed failover and public routing remain unverified.
+This local run used the integration binary with CGO disabled. At
+`22550687c` the [hosted Chromium job](https://github.com/Shapehost/shapebox/actions/runs/51734547025/job/159931052117)
+passed both operation replay tests and the customer preview parent,
+fresh and replay cases. Installed failover and public routing remain open.
 
 ## Preview shutdown with a pending tick on 25 December
 
@@ -8411,8 +8420,10 @@ checks each pair separately before combining it with the other.
 The portable owner tests reported 17 passes including subtests with
 race detection and shuffling. Linux AMD64 compilation and vet passed.
 The workflow accepted 20 synthetic passes and rejected each individual
-skip. Linux execution and installed recovery remain unverified. These
-checks grant no authority to alter retained records.
+skip. At `22550687c` the [Linux source guards](https://github.com/Shapehost/shapebox/actions/runs/51734547025/job/159931052136)
+reported all 20 required results. The separate real-boot transition
+test skipped. Installed recovery remains unverified. These checks
+grant no authority to alter retained records.
 
 ## Offline release inputs on 25 December
 
@@ -8898,7 +8909,8 @@ paired history again through the pinned workspace after the final
 checkpoint read. The fixture changes each input separately on read
 four while keeping the checkpoint bytes fixed. Linux AMD64 compilation
 of both test binaries, node teardown vet and shell syntax checks passed.
-The isolated initial and restarted cases still require Linux execution.
+The [hosted inventory results](#hosted-inventory-and-restore-checks-on-25-december)
+cover both initial and restarted workspaces.
 No installed review or archive change was performed.
 
 The restore runner's two upgrade issuer tests produced all 24 required
