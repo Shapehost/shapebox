@@ -96,13 +96,23 @@ func ordinaryEnrolledHandoff(t *testing.T, child string, retain bool) {
 	f, _, pool := assignmentReaderFixture(t)
 	ctx := t.Context()
 	node := newEnrolledTeardownNode(t, ctx, f.Owner, child)
+	scope, key := ordinaryEnrolledReview(t, node, f.Schema)
+	checkEnrolledHandoff(t, node, pool, scope, key, false, retain)
+	if node.directory != nil {
+		node.directory.finish()
+	}
+}
+
+func ordinaryEnrolledReview(t *testing.T, node enrolledTeardownNode, schema string) (teardownReviewScope, ed25519.PrivateKey) {
+	t.Helper()
+	ctx := t.Context()
 	s, cert, pin := node.store, node.cert, node.pin
 	cmd := execStoreMachine(t, s, ctx, cert, node.template, "initial")
 	stop, _, err := s.Stop(ctx, "operator", execProject, cmd.MachineID, "stop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopped := observeTeardownStop(t, ctx, s, f.Owner, cert, cmd)
+	stopped := observeTeardownStop(t, ctx, s, s.db, cert, cmd)
 	if _, _, err := s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: cmd.SHA256(), Status: stopped.Status}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +137,7 @@ func ordinaryEnrolledHandoff(t *testing.T, child string, retain bool) {
 	var nonce [32]byte
 	rand.Read(nonce[:])
 	scope := teardownReviewScope{
-		Installation: node.installation, Schema: f.Schema, Actor: "admin",
+		Installation: node.installation, Schema: schema, Actor: "admin",
 		NodeID: pin.NodeID, GenerationSHA256: pin.GenerationSHA256,
 		QualificationChallengeID: pin.ChallengeID, InstallPlanSHA256: pin.InstallPlanSHA256,
 		Challenge: hex.EncodeToString(nonce[:]), Snapshot: 1, Key: [32]byte(pub),
@@ -140,10 +150,7 @@ func ordinaryEnrolledHandoff(t *testing.T, child string, retain bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkEnrolledHandoff(t, node, pool, scope, key, false, retain)
-	if node.directory != nil {
-		node.directory.finish()
-	}
+	return scope, key
 }
 
 func jointInstallationPins(t *testing.T, first teardownproof.Installation, nodeID string) teardownInstallationPins {

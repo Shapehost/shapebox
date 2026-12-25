@@ -9081,6 +9081,18 @@ separate original verification records. The disclosure callbacks are
 simulated. The fixture cannot establish independent custody or grant
 permission to move or remove any installed archive.
 
+At `72e196161`, the [hosted Linux service tests](https://github.com/Shapehost/shapebox/actions/runs/51758812150/job/160008899412)
+verified 490 mandatory passes. All five two-installation cases passed,
+including refusal on swapped records, either failed disclosure and a
+missing proof. The broader unit job logged 26 skips.
+
+At `22c25d7ea`, the [joint inventory fixture](https://github.com/Shapehost/shapebox/actions/runs/51759624506/job/160011526337)
+logged 710 passes without skips. Both ordinary and paired enrollment
+matched one verified teardown receipt to the historical SQL disclosure
+under the DATA lock. All ten reviewer regressions passed. The child
+supplied the initial journal digests and used synthetic workspace data.
+Independent installed custody and multiple installed histories remain open.
+
 ## Hosted heartbeat recovery on 25 December
 
 At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)

@@ -39,6 +39,11 @@ type enrolledTeardownNode struct {
 // lifecycle rows are all written by the ordinary stores.
 func newEnrolledTeardownNode(t *testing.T, ctx context.Context, db *sql.DB, child string) enrolledTeardownNode {
 	t.Helper()
+	return newEnrolledTeardownNodeWithPins(t, ctx, db, child, fixtureInstallationPins(), strings.Repeat("a", 64))
+}
+
+func newEnrolledTeardownNodeWithPins(t *testing.T, ctx context.Context, db *sql.DB, child string, installation teardownInstallationPins, plan string) enrolledTeardownNode {
+	t.Helper()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -60,8 +65,6 @@ func newEnrolledTeardownNode(t *testing.T, ctx context.Context, db *sql.DB, chil
 	must(err)
 	// Bind the original installation while the ticket is still outstanding.
 	// No later observation can supply or replace these pins.
-	installation := fixtureInstallationPins()
-	plan := strings.Repeat("a", 64)
 	var directory *enrolledDirectory
 	if child != "" {
 		directory, installation, plan = openEnrolledDirectory(t, child, ticket.ReservedNodeID)
