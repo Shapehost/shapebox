@@ -19,9 +19,7 @@ func (c *SteadyCoverage) gap(from, to time.Time) {
 	}
 }
 
-// The sampler waits for a batch to complete before starting the next.
-// Within a batch different targets can finish in either order. Check
-// each target's recorded order before any cross-run timestamp sorting.
+// Check each run in recorded order before any cross-run timestamp sorting.
 func (info RunInfo) steadyCoverage(samples []Sample) ([]SteadyCoverage, string) {
 	return info.coverageBetween(samples, info.SteadyStart, info.DrainStart, false)
 }
@@ -29,7 +27,6 @@ func (info RunInfo) steadyCoverage(samples []Sample) ([]SteadyCoverage, string) 
 func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, distinct bool) ([]SteadyCoverage, string) {
 	type cursor struct {
 		last, observed time.Time
-		phase          int
 		coverage       *SteadyCoverage
 	}
 	rows := make([]SteadyCoverage, len(info.Targets))
@@ -42,15 +39,27 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 		byName[name] = &cursor{last: info.Started, observed: start, coverage: &rows[i]}
 	}
 	ranks := map[string]int{PhaseBaseline: 1, PhaseSteady: 2, PhaseDrain: 3, PhaseFinal: 4}
+	// scrapeAll chooses one phase for the whole batch and waits for every
+	// write. Targets can finish in either order within a phase, but each
+	// new phase starts at or after the latest scrape of every earlier phase.
+	phase := 0
+	previousEnd, latest := info.Started, info.Started
 	for _, s := range samples {
 		c := byName[s.Target]
-		if c == nil || ranks[s.Phase] == 0 || (s.OK && s.Error != "") {
+		rank := ranks[s.Phase]
+		if c == nil || rank == 0 || (s.OK && s.Error != "") {
 			return nil, "invalid scrape target, phase or outcome"
 		}
-		if s.Time.Before(c.last) || s.Time.After(info.Finished) || ranks[s.Phase] < c.phase {
+		if rank > phase {
+			phase, previousEnd = rank, latest
+		}
+		if rank < phase || s.Time.Before(previousEnd) || s.Time.Before(c.last) || s.Time.After(info.Finished) {
 			return nil, "out-of-order or out-of-run scrape"
 		}
-		c.last, c.phase = s.Time, ranks[s.Phase]
+		if s.Time.After(latest) {
+			latest = s.Time
+		}
+		c.last = s.Time
 		if s.Phase == PhaseBaseline && s.Time.After(info.SteadyStart) ||
 			s.Phase != PhaseBaseline && s.Time.Before(info.SteadyStart) {
 			return nil, "scrape on wrong side of steady start"
