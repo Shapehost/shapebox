@@ -8997,3 +8997,15 @@ on the next sequence using the original certificate. The tests passed
 locally under race detection. Both servers stopped with no temporary
 databases or test roles left. The artifact backend was in memory.
 Public routing and installed takeover remain unverified.
+
+## Hosted heartbeat recovery on 25 December
+
+At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)
+passed all fourteen active jobs on hosted Linux. The infrastructure
+pilot was skipped. The [schema 109 restore job](https://github.com/Shapehost/shapebox/actions/runs/51739357973/job/159946406705)
+recorded 133 passes without skips. At `57f1205fe`, the
+[expanded restore job](https://github.com/Shapehost/shapebox/actions/runs/51740036083/job/159948565898)
+recorded 134 passes without skips, including the new future heartbeat
+case during takeover. Both runs passed three Android capture replays,
+reported no leftover test databases or roles and stopped both servers.
+The general workflow preceded the preview stream regression test.
