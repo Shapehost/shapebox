@@ -184,7 +184,7 @@ if [[ ${1-} == --hosted-disks ]]; then
     [[ $ready == true ]] || { echo "Bucket readiness failed ($listener, GET $anonymous, HEAD $signed)" >&2; exit 1; }
     SHAPEBOX_TEST_RECOVERY_DISKS=1 SHAPEBOX_TEST_S3_ENDPOINT="$endpoint" SHAPEBOX_TEST_S3_BUCKET="$bucket" \
       SHAPEBOX_TEST_S3_ACCESS_KEY="$access" SHAPEBOX_TEST_S3_SECRET_KEY="$secret" \
-      run_cases ./internal/machines ScheduledFencedDiskRecovery ScheduledFencedDiskRecovery{,/schedule,/takeover}
+      run_cases ./internal/machines ScheduledFencedDiskRecovery ScheduledFencedDiskRecovery{,/schedule,/truncated_copy,/takeover}
   )
 fi
 remaining=$(sql "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" "SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'")

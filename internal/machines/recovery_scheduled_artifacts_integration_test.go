@@ -74,7 +74,23 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 	var schema, sourceDir, sourceSocket, sourceSystem, root, origin, node string
 	var dest recoveryDestination
 	var status cprecovery.ScheduleStatus
-	sealed := filepath.Join(retained, "backup.sealed")
+	// Exercise the real hook contract with a private local destination.
+	// This fixture does not establish independent off-site durability.
+	hook := filepath.Join(retained, "copy")
+	const script = `#!/bin/sh
+set -eu
+umask 077
+test "$#" = 1 && test "$1" = "$SHAPEBOX_BACKUP_ENTRY" || exit 13
+cd "${0%/*}"
+mkdir "$SHAPEBOX_BACKUP_NAME"
+cd "$SHAPEBOX_BACKUP_NAME"
+cp "$SHAPEBOX_BACKUP_SEALED" backup.sealed
+cp "$SHAPEBOX_BACKUP_RECORD" verification.json
+`
+	if err := os.WriteFile(hook, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var recordPin [32]byte
 	var skipped bool
 	if !t.Run("schedule", func(t *testing.T) {
 		defer func() { skipped = t.Skipped() }()
@@ -106,17 +122,21 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 		cfg := cprecovery.ScheduleConfig{
 			Version: 1, ServerConfig: writeServerConfig(t, sourceDir, src.cfg), BackupRoot: root,
 			PostgresBin: pg, VerifyDatabaseURLFile: verify, EncryptionKeyFile: key, CustodyIdentityFile: identity, Timeout: "5m",
+			Offsite:   &cprecovery.OffsiteHook{Command: hook, Timeout: "1m"},
 			Retention: cprecovery.RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30},
 		}
 		status, err = (cprecovery.ScheduleRun{Config: cfg}).Run(t.Context())
 		if err != nil || !status.Success || !status.Encrypted || status.SnapshotAt == nil ||
+			status.Offsite.Result != "succeeded" || status.Offsite.LastSuccessAt == nil ||
 			status.KeyIdentity == nil || status.KeyIdentity.Result != cprecovery.KeyIdentityExported ||
 			status.RestoreCheck == nil || !status.RestoreCheck.Dropped {
 			t.Fatal("scheduled backup", status.FailedStage, err)
 		}
-		if err = os.Rename(filepath.Join(root, status.Backup, "backup.sealed"), sealed); err != nil {
+		record, err := os.ReadFile(filepath.Join(root, status.Backup, "verification.json"))
+		if err != nil {
 			t.Fatal(err)
 		}
+		recordPin = sha256.Sum256(record)
 	}) {
 		return
 	}
@@ -133,6 +153,51 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 	bundlePin := sha256.Sum256(bundleBytes)
 	if err != nil || status.KeyIdentity.BundleSHA256 != hex.EncodeToString(bundlePin[:]) {
 		t.Fatal("scheduled custody bundle mismatch", err)
+	}
+	entry := filepath.Join(retained, status.Backup)
+	sealed := filepath.Join(entry, "backup.sealed")
+	recordBytes, err := os.ReadFile(filepath.Join(entry, "verification.json"))
+	var record cprecovery.BackupRecord
+	if err != nil || sha256.Sum256(recordBytes) != recordPin || json.Unmarshal(recordBytes, &record) != nil ||
+		!record.Encrypted || record.Name != status.Backup || record.ManifestSHA256 != status.ManifestSHA256 ||
+		!record.SnapshotAt.Equal(*status.SnapshotAt) || record.RestoreCheck != *status.RestoreCheck || len(record.Files) != 1 {
+		t.Fatal("copied verification record mismatch", err)
+	}
+	payload := record.Files["backup.sealed"]
+	f, err := os.Open(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.New()
+	n, err := io.Copy(digest, f)
+	if closeErr := f.Close(); err != nil || closeErr != nil || n < 2 || n != payload.Bytes || hex.EncodeToString(digest.Sum(nil)) != payload.SHA256 {
+		t.Fatal("copied sealed payload mismatch", err, closeErr)
+	}
+	// Lose only the final byte. A complete tar payload without a complete
+	// sealed envelope must not publish a usable manifest.
+	if !t.Run("truncated_copy", func(t *testing.T) {
+		src, err := os.Open(sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer src.Close()
+		partial, err := os.CreateTemp(recoveryDir(t), "partial")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.CopyN(partial, src, n-1)
+		if closeErr := partial.Close(); err != nil || closeErr != nil {
+			t.Fatal("truncate fixture", err, closeErr)
+		}
+		out := filepath.Join(recoveryDir(t), "backup")
+		if _, err := cprecovery.OpenSealed(partial.Name(), key, status.ManifestSHA256, out); !errors.Is(err, cprecovery.ErrRefused) || !strings.Contains(err.Error(), "truncated") {
+			t.Fatal("expected truncated copy refusal", err)
+		}
+		if _, err := os.Lstat(filepath.Join(out, "manifest.json")); !os.IsNotExist(err) {
+			t.Fatal("truncated copy published a manifest", err)
+		}
+	}) {
+		return
 	}
 	opened := filepath.Join(recoveryDir(t), "backup")
 	if got, err := cprecovery.OpenSealed(sealed, key, status.ManifestSHA256, opened); err != nil || got != status.ManifestSHA256 {

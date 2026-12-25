@@ -208,3 +208,17 @@ flagged the optional sealing entry point and filenames drawn from a map.
 The follow-up requires the restored manifest digest on every seal and
 rechecks only the fixed backup filenames. The local path inventory test
 passed with the same guard rules.
+
+At `18e3b17b2`, the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51756757109/job/160002247535)
+passed the path inventory package and all six newest-backup retention
+cases. The broader job logged 26 skips. The [recovery job](https://github.com/Shapehost/shapebox/actions/runs/51756752199/job/160002231249)
+logged 150 passes without skips, including the changed dump and sealed
+payload refusals. The object store stopped and the database and role
+cleanup checks passed.
+
+The next fixture uses the configured copy hook to retain both the sealed
+payload and verification record. It compares the record with a digest
+taken before source removal and streams the copied payload against that
+record. A copy missing the last byte must fail before publication of a
+usable manifest. Both restores use the complete local copy. This exercises
+the hook on one machine and leaves independent storage custody open.
