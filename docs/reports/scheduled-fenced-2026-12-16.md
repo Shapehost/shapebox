@@ -179,3 +179,22 @@ The object store stopped, database and role cleanup checks passed and
 both outer PostgreSQL servers stopped. This single hosted run used one
 machine and a fixture key. Independent storage, installed custody, guest
 boot and recovery objectives remain open.
+
+## Scheduled takeover with disk artifacts on 25 December
+
+At `80b133e93` the [PostgreSQL 16 recovery job](https://github.com/Shapehost/shapebox/actions/runs/51750636693/job/159982496544)
+logged 146 passes without skips. The fixture removed the source cluster,
+then restored the same encrypted backup into two databases on one target
+cluster. The fenced restore rotated authority. Takeover refused missing
+fencing evidence before writing the schema, keys or receipt. With the
+fixture attestation and separate wrapped keys, takeover preserved the
+source authority and node while revoking sessions and expiring bootstrap
+access.
+
+For each restore the test derived a receipt digest from the returned
+result. It rejected a copy missing only the final newline, checked the
+installed keys and database, then read the publication from that database
+and rehashed both 128 MiB scratch disks. The object store and both
+PostgreSQL servers stopped. Cleanup found no temporary databases or roles.
+Both restores ran on one disposable host. This does not establish
+independent custody, off-site durability, guest startup or recovery time.
