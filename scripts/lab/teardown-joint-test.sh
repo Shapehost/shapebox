@@ -191,6 +191,9 @@ grep -Fq 'restarted issuers withheld signed replies after either administrator d
 # The parent requires the child to pass after both locked SQL comparisons
 # and the two position-specific refusals. A skipped parent cannot qualify.
 grep -Eq '^--- PASS: TestTeardownEnrolledRetainedPair [(]' "$tmp/result"
+for name in TestTeardownRetainedDisclosurePair/custody{,/stable,/replay,/reordered,/changed_successor,/final_refusal,/final_cancel,/malformed_successor,/role_alias}; do
+  grep -Fq -- "--- PASS: $name (" "$tmp/result"
+done
 for name in TestTeardownRetainedDisclosurePair{,/originals,/swapped_records,/swapped_approvals,/swapped_enrollment,/swapped_history,/swapped_requests}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done

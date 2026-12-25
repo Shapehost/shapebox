@@ -1442,3 +1442,19 @@ at `ddaaa99db` passed the ordinary single and restart cases with three
 fresh responses under DATA. The paired inventory, qualified comparison
 and stale journal checks also passed. These fixtures do not establish
 custody of the retained installations or authorize teardown.
+
+### Mixed owner evidence within one installation
+
+The [mixed comparison](../../internal/nodeteardown/inventory_mixed_assignment_linux.go)
+binds the canonical candidate after a paired walk has checked the snapshot
+and fork journals and matched all remaining ordinary owners against the
+assignment checkpoint. The caller must independently verify the original
+DATA identity under lock. The comparison checks the original installer
+plan, intent, completion and qualification against the reviewed result.
+It keeps the same ten assignment pins as an ordinary review and rejects
+journal-only authority. The output is a commitment for custody.
+
+A simulated walk exercises this binding in isolation. A complete locked
+mixed pre-apply review still requires fresh control-plane replies.
+Unassigned owners and histories from different installations remain
+blocked. Version 1 apply remains unchanged.

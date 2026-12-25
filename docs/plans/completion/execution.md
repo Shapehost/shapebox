@@ -9286,3 +9286,22 @@ All 27 local `TestUpgradeReportGeneration` cases passed. They compared
 signed targets with synthetic observations, including changed host,
 workspace, policy and artifact fields. The [running replacement review](../../design/upgrade-report.md#comparing-a-running-replacement)
 still needs Linux execution and separate installed evidence.
+
+### Retained disclosures and running upgrade fixtures on 25 December
+
+The local PostgreSQL 16 race run passed `TestTeardownExportSuccessor`
+and `TestTeardownRetainedDisclosurePair`. The latter used four fresh
+custody challenges for two successful reads. It refused replay, reordered
+pins, an altered successor, cancellation and a missing final response.
+The [custody fixture](../../design/teardown-freshness.md#custody-of-the-complete-disclosure-list)
+cannot supply missing evidence for the 32 retained markers.
+
+At `0fabe1c7d`, the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51784670532/job/160091943252)
+passed both node-account probes with the actual CLI and all seven
+`TestUpgradeFirstReportFiles/live_*` cases. The latter used simulated
+process observations. Installed systemd transitions remain unverified.
+
+At `cd2d521b7`, the [restore job](https://github.com/Shapehost/shapebox/actions/runs/51783765539/job/160089025991)
+passed `TestCustomerDNSReviewHandoff` with a pinned file and simulated DNS.
+The [build comparison](../../reports/merged-build-2026-12-14.md#reviewed-verifier-inputs-on-25-december)
+covers the CI test merge only.

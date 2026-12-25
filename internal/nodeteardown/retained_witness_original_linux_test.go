@@ -159,9 +159,21 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 	}}
 
 	anchors, targets := slices.Clone(local.Anchors), maps.Clone(local.Targets)
-	check := func(t *testing.T, s retainedWitnessSnapshot, want bool, replaceAt int) {
+	check := func(t *testing.T, s retainedWitnessSnapshot, want bool, fault string) {
 		t.Helper()
-		reads, signatures := 0, 0
+		reads, signatures, disclosures := 0, 0, 0
+		step, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		replaceReceipt := func() {
+			t.Helper()
+			path := f.host(journal + "/receipt.json")
+			if err := os.WriteFile(path+".new", rawReceipt, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(path+".new", path); err != nil {
+				t.Fatal(err)
+			}
+		}
 		assertLocked := func() {
 			fd, err := os.Open(f.host(fxData))
 			if err != nil {
@@ -189,28 +201,49 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 			sign: func(_ context.Context, msg []byte) ([]byte, error) {
 				assertLocked()
 				signatures++
-				if signatures == replaceAt {
-					path := f.host(journal + "/receipt.json")
-					if err := os.WriteFile(path+".new", rawReceipt, 0600); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.Rename(path+".new", path); err != nil {
-						t.Fatal(err)
-					}
+				if (signatures == 1 && fault == "replacement at first signature") ||
+					(signatures == 2 && fault == "replacement at second signature") {
+					replaceReceipt()
 				}
 				return ed25519.Sign(witnessKey, msg), nil
 			},
 		}
 		client := retainedWitness{key: witnessPub, fetch: w.reply}
-		got := client.reviewOriginalLocked(t.Context(), f.env, root, plan.Host, pins[0], anchors, targets, expected, installBytes, decisionBytes)
-		wantReads, wantSignatures := 1, 0
-		if want || replaceAt == 2 {
-			wantReads, wantSignatures = 4, 2
-		} else if replaceAt == 1 {
-			wantReads, wantSignatures = 2, 1
+		var disclose teardownproof.RetainedDisclosureCheck = func(ctx context.Context, request teardownproof.RetainedRequest) bool {
+			assertLocked()
+			disclosures++
+			if ctx.Err() != nil || signatures != 1 || reads != 2 || request.Index != 0 || request.Count != 1 ||
+				request.PlanSHA256 != pins[0].PlanSHA256 || request.ReceiptSHA256 != pins[0].ReceiptSHA256 ||
+				request.Installation != expected.localInstallation() {
+				t.Fatal("wrong original disclosure request or phase")
+			}
+			switch fault {
+			case "refused disclosure":
+				return false
+			case "replacement during disclosure":
+				replaceReceipt()
+			case "cancelled during disclosure":
+				cancel()
+			}
+			return true
 		}
-		if got != want || reads != wantReads || signatures != wantSignatures {
-			t.Fatalf("accepted=%v reads=%d signatures=%d", got, reads, signatures)
+		if fault == "missing disclosure" {
+			disclose = nil
+		}
+		got := client.reviewOriginalLocked(step, f.env, root, plan.Host, pins[0], anchors, targets, expected, installBytes, decisionBytes, disclose)
+		wantReads, wantSignatures, wantDisclosures := 1, 0, 0
+		switch fault {
+		case "missing disclosure":
+			wantReads = 0
+		case "replacement at first signature":
+			wantReads, wantSignatures = 2, 1
+		case "refused disclosure", "replacement during disclosure", "cancelled during disclosure":
+			wantReads, wantSignatures, wantDisclosures = 2, 1, 1
+		case "replacement at second signature", "":
+			wantReads, wantSignatures, wantDisclosures = 4, 2, 1
+		}
+		if got != want || reads != wantReads || signatures != wantSignatures || disclosures != wantDisclosures {
+			t.Fatalf("accepted=%v reads=%d signatures=%d disclosures=%d", got, reads, signatures, disclosures)
 		}
 		lock, err := serviceinstall.LockInstallData(f.host(fxData))
 		if err != nil {
@@ -223,9 +256,9 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 		bad.Report = failed
 		candidate := saved
 		candidate.Originals = []retainedOriginalProof{retainedOriginalFixture(t, bad, verifierKey)}
-		check(t, candidate, false, 0)
+		check(t, candidate, false, "invalid proof")
 	})
-	t.Run("before reuse", func(t *testing.T) { check(t, saved, true, 0) })
+	t.Run("before reuse", func(t *testing.T) { check(t, saved, true, "") })
 
 	// A second fixture installation uses the same service paths but has
 	// a different plan and enrollment. Verify correctly sees live paths.
@@ -439,14 +472,20 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 				t.Fatal("mismatched installation reached witness")
 				return nil, nil, nil
 			}}
-			if client.reviewOriginalLocked(t.Context(), f.env, root, plan.Host, pins[0], anchors, targets, wrong, raw, decision) {
+			disclose := func(context.Context, teardownproof.RetainedRequest) bool {
+				t.Fatal("mismatched installation reached disclosure")
+				return false
+			}
+			if client.reviewOriginalLocked(t.Context(), f.env, root, plan.Host, pins[0], anchors, targets, wrong, raw, decision, disclose) {
 				t.Fatal("accepted mismatched installation")
 			}
 		})
 	}
-	t.Run("replacement at first signature", func(t *testing.T) { check(t, saved, false, 1) })
-	t.Run("replacement at second signature", func(t *testing.T) { check(t, saved, false, 2) })
-	t.Run("after reuse", func(t *testing.T) { check(t, saved, true, 0) })
+	for _, fault := range []string{"replacement at first signature", "replacement at second signature",
+		"missing disclosure", "refused disclosure", "replacement during disclosure", "cancelled during disclosure"} {
+		t.Run(fault, func(t *testing.T) { check(t, saved, false, fault) })
+	}
+	t.Run("after reuse", func(t *testing.T) { check(t, saved, true, "") })
 	for _, name := range []string{"missing proof", "unsigned original", "failed recheck", "second installation"} {
 		t.Run(name, func(t *testing.T) {
 			candidate := saved
@@ -464,7 +503,7 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 				bad.NodeID, bad.InstallPlanSHA256 = next.Decision.NodeID, next.InstallPlan.Digest
 				candidate.Originals[0] = retainedOriginalFixture(t, bad, verifierKey)
 			}
-			check(t, candidate, false, 0)
+			check(t, candidate, false, "invalid proof")
 		})
 	}
 	if n, err := unix.Read(fd, make([]byte, 8192)); err != unix.EAGAIN || n > 0 {

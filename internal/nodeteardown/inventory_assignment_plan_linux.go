@@ -170,9 +170,18 @@ func (r ordinaryAssignmentReview) matchesOriginal(b teardownproof.AssignmentPlan
 // The ordinary workspace is already attributed by the drain verifier.
 // Bind the separate inventory walk without changing the planner's evidence.
 func (r pairedInventoryReview) assignmentEvidence(plan [32]byte, original teardownproof.Installation) (ordinaryAssignmentEvidence, error) {
+	if r.paired {
+		return ordinaryAssignmentEvidence{}, errInventoryPreview
+	}
+	return r.bindAssignmentPlan(plan, original)
+}
+
+// Both assignment-backed paths retain all ten pins. The caller first
+// checks the plan against the appropriate locked planner observation.
+func (r pairedInventoryReview) bindAssignmentPlan(plan [32]byte, original teardownproof.Installation) (ordinaryAssignmentEvidence, error) {
 	var zero ordinaryAssignmentEvidence
 	e := r.assignmentAuthority
-	if r.paired || r.preview.Version != 2 || original.NodeID != e.NodeID || original.PlanDigest != e.InstallPlanSHA256 ||
+	if r.preview.Version != 2 || original.NodeID != e.NodeID || original.PlanDigest != e.InstallPlanSHA256 ||
 		r.preview.NodeID != e.NodeID || r.preview.InstallPlanSHA256 != e.InstallPlanSHA256 ||
 		r.preview.ExportSHA256 != e.ExportSHA256 || len(r.signed.Body) > 4<<20 || FileSHA256(r.signed.Body) != e.ExportSHA256 ||
 		!ed25519.Verify(e.InventoryKey[:], r.signed.Body, r.signed.Signature) {

@@ -172,12 +172,12 @@ func TestTeardownExportSuccessor(t *testing.T) {
 						return review, pair, enrollment, rows, nil
 					}
 					if name == "duplicate pins" {
-						if retainedDisclosureReviewer([]retainedDisclosurePin{retained, retained}, read) != nil || reads != 0 {
+						if fixtureDisclosureReviewer(t, []retainedDisclosurePin{retained, retained}, read) != nil || reads != 0 {
 							t.Fatal("duplicate disclosure pins accepted or reached source")
 						}
 						return
 					}
-					check := retainedDisclosureReviewer([]retainedDisclosurePin{retained}, read)
+					check := fixtureDisclosureReviewer(t, []retainedDisclosurePin{retained}, read)
 					if check == nil {
 						t.Fatal("valid disclosure pins refused")
 					}

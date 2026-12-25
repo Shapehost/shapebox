@@ -296,3 +296,21 @@ The [comparison job](https://github.com/Shapehost/shapebox/actions/runs/51775667
 confirmed matching payloads with distinct disposable publisher IDs.
 These values identify the test merge only. A release from a different
 commit requires its own build and review.
+
+### Reviewed verifier inputs on 25 December
+
+The [first build](https://github.com/Shapehost/shapebox/actions/runs/51783765515/job/160089025757)
+and [second build](https://github.com/Shapehost/shapebox/actions/runs/51783765515/job/160089025521)
+used the Linux AMD64 test merge `7ef2d3710661b7ee012fa368bf3a4fef669d33b9`
+for #1284. Both exercised the reviewed commit and archive arguments
+during verification, metadata review and extraction. The
+[comparison](https://github.com/Shapehost/shapebox/actions/runs/51783765515/job/160089940641)
+confirmed these SHA-256 values for `v0.0.0-ci`.
+
+| Payload | SHA-256 |
+| --- | --- |
+| Archive | `857444fbe2b4d66b3d10feea45cbf5411e5a6780c6ab95e7dfa87245d644d696` |
+| Companion | `c613e68705afe47924ed7877a3745f8632fe39758a7f99414ef715c9e70c5fc4` |
+
+Each build used its own test inputs and disposable publisher. Independent
+approval and production signing custody remain open.

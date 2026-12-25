@@ -1136,3 +1136,30 @@ must return a conflict with no observation or signature while the
 export is still live. The supervisor checks a new response after
 restoring the disposable database. This exercises the response boundary
 with a simulated witness and signer. It grants no installed authority.
+
+### Custody of the complete disclosure list
+
+The [retained disclosure reviewer](../../internal/machines/teardown_retained_disclosure.go)
+requires a separate disclosure for every original installation, including
+a single installation whose service paths have since been reused. The
+[original installation check](../../internal/nodeteardown/retained_readback_linux.go)
+compares that disclosure between two witnessed heads under the original
+DATA lock. It rechecks archive and journal identities after the disclosure
+and after the final response.
+
+An independent custodian must retain the complete ordered list before
+review. Each entry binds the teardown plan and receipt, installation and
+enrollment pins, the two administrators and their keys, inventory scope,
+audit predecessor and exact disclosure successor. The
+[private challenge](../../internal/machines/teardown_retained_custody.go)
+sends only a fresh nonce. The custodian signs the domain, nonce, custodian
+public key and SHA-256 of the entire ordered list. The reviewer checks a
+new signature before and after each successful disclosure read. Both
+checks and the read share a ten-second limit or the remaining caller
+deadline, whichever is shorter. A reordered list or a change at a later
+position invalidates even the first comparison.
+
+The fixture supervisor provides the baseline and disposable key.
+Installed custody, key distribution and independent verification of the
+original records remain open. No historical comparison substitutes for
+live administrator and history checks or authorizes moving an archive.

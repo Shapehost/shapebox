@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 	"golang.org/x/sys/unix"
 )
 
@@ -32,8 +33,8 @@ func (expected installationObservation) matchesRetainedPlan(host Host, rawPlan [
 // The caller authenticates the saved installation plan, journal pins, archive
 // identities and witness key independently. No live installation path is read.
 // A match authorizes no apply or change to retained history.
-func (w retainedWitness) reviewOriginalLocked(ctx context.Context, env Environment, root *fsys, host Host, pin retainedPin, anchors []Anchor, targets map[string]Identity, expected installationObservation, rawPlan, rawDecision []byte) bool {
-	if ctx == nil || ctx.Err() != nil || w.fetch == nil || !inventoryKeyPresent(w.key) ||
+func (w retainedWitness) reviewOriginalLocked(ctx context.Context, env Environment, root *fsys, host Host, pin retainedPin, anchors []Anchor, targets map[string]Identity, expected installationObservation, rawPlan, rawDecision []byte, check teardownproof.RetainedDisclosureCheck) bool {
+	if check == nil || ctx == nil || ctx.Err() != nil || w.fetch == nil || !inventoryKeyPresent(w.key) ||
 		len(rawDecision) > MaxDecisionBytes || !expected.matchesRetainedPlan(host, rawPlan) {
 		return false
 	}
@@ -48,8 +49,14 @@ func (w retainedWitness) reviewOriginalLocked(ctx context.Context, env Environme
 		// The signed head must cover exactly this installation. A longer
 		// history requires its own independent review of every installation.
 		pins := []retainedPin{pin}
-		return w.verify(ctx, host, pins, func(_ context.Context, _ Host, current []retainedPin) bool {
-			return slices.Equal(current, pins) && unchanged()
+		// Even a singleton needs independent evidence of its original
+		// two-admin disclosure between the two witnessed heads.
+		request := teardownproof.RetainedRequest{
+			Index: 0, Count: 1, PlanSHA256: pin.PlanSHA256, ReceiptSHA256: pin.ReceiptSHA256,
+			Installation: expected.localInstallation(),
+		}
+		return w.verify(ctx, host, pins, func(step context.Context, _ Host, current []retainedPin) bool {
+			return slices.Equal(current, pins) && unchanged() && check(step, request) && unchanged()
 		}) && unchanged()
 	})
 }

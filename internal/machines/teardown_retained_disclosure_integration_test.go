@@ -106,6 +106,122 @@ func TestTeardownRetainedDisclosurePair(t *testing.T) {
 		}
 	}
 	originals := [2]retainedDisclosureFixture{a, b}
+	t.Run("custody", func(t *testing.T) {
+		public, private, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := [32]byte(public)
+		pins := []retainedDisclosurePin{a.pin, b.pin}
+		for _, tc := range []struct {
+			name           string
+			reads, fetches int
+		}{
+			{"stable", 2, 4},
+			{"replay", 1, 2},
+			{"reordered", 0, 1},
+			{"changed_successor", 0, 1},
+			{"final_refusal", 1, 2},
+			{"final_cancel", 1, 2},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				// The custodian uses its own original ordered record, never
+				// a list obtained from the disclosure reader or the caller.
+				retained := []retainedDisclosurePin{a.pin, b.pin}
+				switch tc.name {
+				case "reordered":
+					retained[0], retained[1] = retained[1], retained[0]
+				case "changed_successor":
+					// Even the other installation is bound on the first read.
+					retained[1].successor.Hash[0] ^= 1
+				}
+				seen := make(map[[32]byte]bool)
+				reads := 0
+				var previous []byte
+				fetch := func(step context.Context, nonce [32]byte) ([]byte, error) {
+					if step.Err() != nil || nonce == [32]byte{} || seen[nonce] || reads != (len(seen)+1)/2 {
+						t.Fatal("invalid custody challenge or ordering", reads, len(seen))
+					}
+					seen[nonce] = true
+					message, err := retainedDisclosureMessage(retained, key, nonce)
+					if err != nil {
+						t.Fatal("invalid custodian fixture", err)
+					}
+					signature := ed25519.Sign(private, message)
+					if len(seen) == 2 {
+						switch tc.name {
+						case "replay":
+							return previous, nil
+						case "final_refusal":
+							return nil, ErrConflict
+						case "final_cancel":
+							cancel()
+						}
+					}
+					previous = bytes.Clone(signature)
+					return signature, nil
+				}
+				read := func(step context.Context, index int) (teardownAssignmentReview, [2][]byte, [32]byte, []audit.Row, error) {
+					if step.Err() != nil || index != reads || len(seen) != 2*reads+1 {
+						t.Fatal("unexpected custody read", index, reads, len(seen))
+					}
+					reads++
+					record := originals[index]
+					return record.review, record.approvals, record.enrollment, record.rows, nil
+				}
+				check := retainedDisclosureReviewer(pins, read, retainedDisclosureCustody{key: key, fetch: fetch})
+				if check == nil {
+					t.Fatal("refused independent custody")
+				}
+				for i, entry := range originals {
+					req := teardownproof.RetainedRequest{Index: i, Count: len(originals),
+						PlanSHA256: entry.pin.plan, ReceiptSHA256: entry.pin.receipt, Installation: entry.local}
+					if got := check(ctx, req); got != (tc.name == "stable") {
+						t.Fatal("unexpected custody comparison", i, got)
+					} else if !got {
+						break
+					}
+				}
+				if reads != tc.reads || len(seen) != tc.fetches || (ctx.Err() != nil) != (tc.name == "final_cancel") {
+					t.Fatal("unexpected disclosure or challenge count", reads, len(seen), ctx.Err())
+				}
+			})
+		}
+		refuse := func(t *testing.T, input []retainedDisclosurePin, signer [32]byte) {
+			t.Helper()
+			read := func(context.Context, int) (teardownAssignmentReview, [2][]byte, [32]byte, []audit.Row, error) {
+				t.Fatal("invalid pins reached disclosure source")
+				return teardownAssignmentReview{}, [2][]byte{}, [32]byte{}, nil, ErrConflict
+			}
+			fetch := func(context.Context, [32]byte) ([]byte, error) {
+				t.Fatal("invalid pins reached custodian")
+				return nil, ErrConflict
+			}
+			if retainedDisclosureReviewer(input, read, retainedDisclosureCustody{key: signer, fetch: fetch}) != nil {
+				t.Fatal("accepted invalid disclosure pins or custodian")
+			}
+		}
+		t.Run("malformed_successor", func(t *testing.T) {
+			for _, change := range []func(*teardownAssignmentAnchor){
+				func(s *teardownAssignmentAnchor) { s.Hash = [32]byte{} },
+				func(s *teardownAssignmentAnchor) { s.Seq++ },
+				func(s *teardownAssignmentAnchor) { s.NodeID = a.pin.successor.NodeID },
+			} {
+				bad := []retainedDisclosurePin{a.pin, b.pin}
+				change(&bad[1].successor)
+				refuse(t, bad, key)
+			}
+		})
+		t.Run("role_alias", func(t *testing.T) {
+			for _, pin := range pins {
+				for _, alias := range [][32]byte{pin.export.Scope.Key, pin.export.Keys[0], pin.export.Keys[1]} {
+					refuse(t, pins, alias)
+				}
+			}
+		})
+	})
 	for _, name := range []string{"originals", "swapped records", "swapped approvals", "swapped enrollment", "swapped history", "swapped requests"} {
 		t.Run(name, func(t *testing.T) {
 			var reads [2]int
@@ -127,7 +243,7 @@ func TestTeardownRetainedDisclosurePair(t *testing.T) {
 				}
 				return record.review, record.approvals, record.enrollment, record.rows, nil
 			}
-			check := retainedDisclosureReviewer([]retainedDisclosurePin{a.pin, b.pin}, read)
+			check := fixtureDisclosureReviewer(t, []retainedDisclosurePin{a.pin, b.pin}, read)
 			if check == nil {
 				t.Fatal("refused independent disclosure pins")
 			}
@@ -195,7 +311,7 @@ func TestTeardownEnrolledRetainedPair(t *testing.T) {
 	// only the SQL history so the remaining evidence still matches.
 	for _, refuseAt := range []int{-1, 1, 0} {
 		reads := 0
-		check := retainedDisclosureReviewer(pins, func(ctx context.Context, index int) (teardownAssignmentReview, [2][]byte, [32]byte, []audit.Row, error) {
+		check := fixtureDisclosureReviewer(t, pins, func(ctx context.Context, index int) (teardownAssignmentReview, [2][]byte, [32]byte, []audit.Row, error) {
 			if ctx.Err() != nil || index != reads || index >= len(records) {
 				t.Fatal("unexpected disclosure read", index, reads)
 			}
