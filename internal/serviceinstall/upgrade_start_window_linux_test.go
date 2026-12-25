@@ -2,6 +2,7 @@ package serviceinstall
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -19,6 +20,8 @@ func TestUpgradeStartWindow(t *testing.T) {
 		"late_authority", "deadline", "stopped_drift", "helper_drift", "start_error",
 		"record_error", "missing_ack", "marker_exchange", "identity_exchange",
 		"late_exchange", "canceled", "late_deadline",
+		"stage_one_missing", "stage_one_restart", "stage_one_forwarding",
+		"stopped_memory", "host_memory", "before_dispatch", "after_dispatch",
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newLockedCatalogFixture(t, "initial")
@@ -66,9 +69,21 @@ func TestUpgradeStartWindow(t *testing.T) {
 				node:    upgradeUnitObservation{ServiceState: node, changed: 100},
 				helper:  upgradeUnitObservation{ServiceState: helper, control: helperMemoryCgroup, changed: 110},
 				process: proc, bootID: g.BootID,
+				meminfo: fmt.Sprintf("MemTotal: %d kB\n", proof.Host.MemoryTotalBytes/1024),
 			}
 			if proof.Installed.Forwarding != nil {
 				before.forwarding = upgradeUnitObservation{ServiceState: forwarding, changed: 90}
+			}
+			verified := before
+			verified.meminfo += "MemFree: 42 kB"
+			switch name {
+			case "stage_one_missing":
+				verified = stoppedUpgradeUnits{}
+			case "stage_one_restart":
+				// Every later sample agrees on the replacement process.
+				verified.process.start--
+			case "stage_one_forwarding":
+				verified.forwarding.changed++
 			}
 			node.ActiveState, node.SubState, node.MainPID = "active", "running", window.pid
 			after := runningUpgradeUnits{
@@ -115,7 +130,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 				},
 			}
 			w := upgradeStartWindow{
-				reader: reader,
+				verified: verified, reader: reader,
 				exclusive: func(context.Context) error {
 					if name == "authority" || name == "late_authority" && observations == 2 {
 						return ErrRecoveryRequired
@@ -127,8 +142,17 @@ func TestUpgradeStartWindow(t *testing.T) {
 					if digest != proc.digest || installed.Agent.SHA256 != digest || starts != 0 {
 						t.Fatal("wrong stopped observation")
 					}
-					if stops == 2 && name == "stopped_drift" {
-						before.node.changed++
+					if stops == 2 {
+						switch name {
+						case "stopped_drift":
+							before.node.changed++
+						case "host_memory":
+							before.meminfo = "MemTotal: 1 kB\n"
+						case "stopped_memory":
+							before.nodeMemory = "MemoryMax=0"
+						case "before_dispatch":
+							now = window.started + 1
+						}
 					}
 					return before, nil
 				},
@@ -161,6 +185,10 @@ func TestUpgradeStartWindow(t *testing.T) {
 					}
 					now = window.started
 					switch name {
+					case "before_dispatch":
+						now++
+					case "after_dispatch":
+						now--
 					case "start_error":
 						return context.DeadlineExceeded
 					case "lost_config":
@@ -230,6 +258,14 @@ func TestUpgradeStartWindow(t *testing.T) {
 			case "record_error":
 				if records != 1 || waits != 0 {
 					t.Fatal("continued after failed record")
+				}
+			case "stage_one_missing", "stage_one_restart", "stage_one_forwarding":
+				if captures != 0 || starts != 0 {
+					t.Fatal("continued after loss of stage-one continuity")
+				}
+			case "before_dispatch", "after_dispatch":
+				if observations != 1 {
+					t.Fatal("did not reject out-of-window invocation at first sample", observations)
 				}
 			case "missing_ack", "late_exchange", "late_deadline", "helper_drift", "late_authority", "lost_data":
 				if waits != 1 {

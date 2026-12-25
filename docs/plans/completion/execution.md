@@ -9533,3 +9533,27 @@ changed descriptor, duplicate call or blocking mode. Local guard tests and
 Linux integration vet passed. The root-only startup fixtures need hosted
 verification. Installed startup, independent authority and control-plane
 corroboration remain open.
+
+### Custodian process exit and deletion admission on 25 December
+
+S04 passed 12 Unix stream cases and 14 PostgreSQL 16.16 cold handoff cases
+under the race detector. Three [process cases](../../internal/machines/teardown_cold_process_integration_test.go)
+covered fresh signers, exit after signing before reply and digest change
+before recovery. Recovery after the lost reply preserved the original
+approvals and one audit export. The process cases passed again after
+restricting socket inheritance. The isolated Linux installation comparison
+still needs hosted evidence. Independent operator custody remains open.
+
+For S08 the [hosted Linux job](https://github.com/Shapehost/shapebox/actions/runs/51799162019/job/160138195666)
+at `39e95f9` passed the agent lock, stopped capture and stable acknowledgement
+cases. Linux integration vet passed for the subsequent stage-one continuity
+and start timing checks. Their Linux fixtures and installed verification
+remain open.
+
+For S13 and S14 the [deletion completion test](../../internal/machines/deletion_integration_test.go)
+changed the project, action, status, revision, observation, desired state
+and request digest separately. PostgreSQL rejected each change without
+publishing transitions, completing deletion or releasing resources. The
+restored admission completed and replayed. Running deletion with a new
+or existing stop, concurrent stop, disposed suspend, outbox rollback
+and lost acknowledgement cases also passed under the race detector.

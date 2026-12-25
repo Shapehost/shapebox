@@ -12,6 +12,7 @@ import (
 )
 
 type upgradeStartWindow struct {
+	verified                        stoppedUpgradeUnits
 	exclusive, start, recordStarted func(context.Context) error
 	stopped                         func(context.Context, string, Plan) (stoppedUpgradeUnits, error)
 	capture                         func(context.Context) (nodeHealthAttempt, error)
@@ -21,16 +22,17 @@ type upgradeStartWindow struct {
 }
 
 // Only after stage one, durable admission_reopen_intent and pending publication.
+// verified must be the final stopped observation from helper verification.
 // The caller retains the original roots and independently excludes service
 // changes throughout. recordStarted must durably append node_started. await
 // must corroborate the first accepted heartbeat independently of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, nodeConfig, nodeCA []byte, certificate [32]byte, exclusive, recordStarted func(context.Context) error, await func(context.Context, upgradegrant.Pending, int64) (upgradegrant.HeartbeatAck, error)) (string, error) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, exclusive, recordStarted func(context.Context) error, await func(context.Context, upgradegrant.Pending, int64) (upgradegrant.HeartbeatAck, error)) (string, error) {
 	if roots == nil || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return "", ErrRecoveryRequired
 	}
 	w := upgradeStartWindow{
-		exclusive: exclusive, recordStarted: recordStarted, await: await,
+		verified: verified, exclusive: exclusive, recordStarted: recordStarted, await: await,
 		stopped: observeStoppedUpgrade,
 		capture: func(step context.Context) (nodeHealthAttempt, error) {
 			return captureNodeHealth(step, roots.data, proof, plan, nodeConfig, nodeCA, certificate)
@@ -51,6 +53,21 @@ func startIdentityStamp(m *upgradeReportMarker) (upgradeJournalStamp, error) {
 		return upgradeJournalStamp{}, ErrRecoveryRequired
 	}
 	return interruptedStamp(st), nil
+}
+
+// Only the volatile host memory counters may differ between stopped
+// observations. Keep the systemd memory properties and all unit transitions.
+func (s stoppedUpgradeUnits) sameStoppedStart(other stoppedUpgradeUnits, expectedTotal uint64) bool {
+	for _, raw := range []string{s.meminfo, other.meminfo} {
+		if len(raw) > 65536 {
+			return false
+		}
+		if total, err := memoryTotal([]byte(raw)); err != nil || total != expectedTotal {
+			return false
+		}
+	}
+	s.meminfo, other.meminfo = "", ""
+	return s == other
 }
 
 func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp) (string, error) {
@@ -87,7 +104,7 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 		return "", ErrRecoveryRequired
 	}
 	first, err := w.stopped(ctx, digest, installed)
-	if err != nil || !first.validServices(installed, first.process.pid) || !first.process.pinned() || first.process.digest != digest || first.process.executable != target || first.bootID != proof.Generation.BootID || !owned(ctx) {
+	if err != nil || !first.sameStoppedStart(w.verified, proof.Host.MemoryTotalBytes) || !first.validServices(installed, first.process.pid) || !first.process.pinned() || first.process.digest != digest || first.process.executable != target || first.bootID != proof.Generation.BootID || !owned(ctx) {
 		return "", ErrRecoveryRequired
 	}
 	a, err := w.capture(ctx)
@@ -125,7 +142,7 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 		return "", ErrRecoveryRequired
 	}
 	second, err := w.stopped(ctx, digest, installed)
-	if err != nil || second.node != first.node || second.helper != first.helper || second.forwarding != first.forwarding || second.process != first.process || second.bootID != first.bootID || !valid() {
+	if err != nil || !second.sameStoppedStart(first, proof.Host.MemoryTotalBytes) || !valid() {
 		return "", ErrRecoveryRequired
 	}
 	lock, err := pinUpgradeAgentLock(marker.state)
@@ -137,10 +154,14 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	if lock.close() != nil || !ready || !roots.intact() {
 		return "", ErrRecoveryRequired
 	}
-	if _, err = w.reader.clock(); err != nil || upgradeReviewExpired(ctx) {
+	// A synchronous start must bracket the invocation. The earlier journal
+	// baseline includes time spent inspecting the stopped services.
+	dispatch, err := w.reader.clock()
+	if err != nil || upgradeReviewExpired(ctx) || w.start(ctx) != nil {
 		return "", ErrRecoveryRequired
 	}
-	if w.start(ctx) != nil || !valid() || w.recordStarted(ctx) != nil || !valid() {
+	returned, err := w.reader.clock()
+	if err != nil || !valid() || w.recordStarted(ctx) != nil || !valid() {
 		return "", ErrRecoveryRequired
 	}
 	ack, err := w.await(ctx, pair, a.beforeSequence+1)
@@ -153,7 +174,7 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
 		r, err := observe(step, p, id)
-		if err != nil || !first.sameStartHelper(r) || !owned(step) {
+		if err != nil || r.node.started < dispatch || r.node.started > returned || !first.sameStartHelper(r) || !owned(step) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
 		return r, nil

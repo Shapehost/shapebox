@@ -375,12 +375,16 @@ The private Linux [start window](../../internal/serviceinstall/upgrade_start_win
 borrows the original DATA, unit and configuration locks after stage one,
 durable `admission_reopen_intent` and pending publication. A separate
 authority must keep unrelated service operations excluded throughout.
-The installer samples the stopped node and running helper on either side
-of sequence capture. It rechecks the agent lock and identity before
+The installer compares both stopped samples around sequence capture with
+the final stage-one observation. The helper process and executable, boot,
+unit transitions, forwarding state, node memory properties and host memory
+total must agree. Other host memory counters may change. It rechecks the agent lock and identity before
 issuing a single start. The original pending file stays open.
 
 The same 180-second budget covers the second stopped sample, start,
 durable `node_started` callback, acknowledgement wait and running review.
+The invocation must start between dispatch of the synchronous start
+command and its return, measured on the same monotonic clock.
 Both running samples must preserve the helper process, executable, boot
 and forwarding observation. The acknowledgement stays pinned through the
 last ownership check. An uncertain result requires recovery. The window
