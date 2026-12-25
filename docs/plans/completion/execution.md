@@ -10106,3 +10106,16 @@ The expanded tests require 13 stopped swap cases and nine candidate
 recovery cases in hosted CI. Local checks passed for Linux integration
 vet, the path guard, shell syntax and 19 portable race suites. No installed
 action ran.
+
+### Retained failure review on 25 December
+
+The private S08 [read-only review](../../design/upgrade-report.md#reviewing-a-retained-failure-receipt)
+compares both failure outcomes with independently supplied digests,
+the authenticated prefix, release executables, backups and live forms.
+Neither outcome authorizes a service operation. Obtaining the external
+receipt evidence, operator reconciliation and installed drills remain open.
+
+The path guard, shell syntax, Linux integration vet and 20 selected race
+suites passed locally. Hosted CI requires 13 unverified node cases and
+16 rollback failure cases, including changes during the final issuer
+challenge. No installed drill ran.

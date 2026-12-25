@@ -130,6 +130,16 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 	}
 	// Sample identities before the witness calls. Hash executable bytes only
 	// after authenticating the interrupted plan and historical installation.
+	var failure *failureReview
+	if releases != nil && releases.failure != nil {
+		failure = releases.failure
+		if rollingBack || observe != nil || releases.stopped != nil || releases.confirmRollback != nil {
+			return refuse()
+		}
+		if failure.capture(ctx, tail) != nil {
+			return refuse()
+		}
+	}
 	var initial interruptedReleaseStamps
 	if releases != nil {
 		initial, err = releases.scan(ctx, tail, false)
@@ -148,7 +158,9 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		if err != nil {
 			return nil, ErrRecoveryRequired
 		}
-		if rollingBack {
+		if failure != nil {
+			result, err = failure.classify(h, tail, s.Initial, before)
+		} else if rollingBack {
 			if observe == nil || checkUpgradeRollbackIntent(h, tail) != nil {
 				return nil, ErrRecoveryRequired
 			}
@@ -176,6 +188,9 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		if err != nil || verified != initial {
 			return refuse()
 		}
+	}
+	if failure != nil && (!initial.targetPresent || failure.compare(ctx, tail, s.Initial, initial.target[1]) != nil) {
+		return refuse()
 	}
 	if releases != nil && releases.stopped != nil {
 		// Only the two authenticated prefixes with a stopped node and a
@@ -236,6 +251,11 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 	unchanged := func() bool {
 		if releases != nil {
 			if final, err := releases.scan(ctx, tail, false); err != nil || final != initial {
+				return false
+			}
+		}
+		if failure != nil {
+			if _, _, err := failure.files.confirm(ctx, failure.forms); err != nil {
 				return false
 			}
 		}

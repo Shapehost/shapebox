@@ -43,7 +43,7 @@ type upgradeInterruptedTail struct {
 
 // classifyUpgradeInterruption follows §§3.4 and 3.6. A record describes a
 // completed journal write, not proof that the next action never started.
-// Terminal receipts remain exclusively the settled replay reader's job.
+// Terminal receipts require separate review. Never accept one here.
 func classifyUpgradeInterruption(prior upgradeReplayHistory, tail upgradeInterruptedTail) (upgradeDisposition, error) {
 	refuse := func() (upgradeDisposition, error) { return upgradeRetainUnknown, ErrRecoveryRequired }
 	stages := [...]string{

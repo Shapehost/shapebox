@@ -999,3 +999,24 @@ observations around the receipt write. A changed service transition,
 pending marker or loss of authority prevents a confirmed receipt.
 The receipt describes files on disk and makes no claim about which
 configuration the manager loaded.
+
+## Reviewing a retained failure receipt
+
+The private [failure reader](../../internal/serviceinstall/upgrade_failure_review_linux.go)
+requires a receipt digest and source manifest digest supplied independently
+of DATA. The caller holds the installer lock and protects the release,
+backup, unit and configuration directories throughout the review. The
+reader checks the prior inventory and issuance history, the linked stages
+through the last record and the actual files against the receipt. It
+hashes both release executables and compares the recorded target identity.
+It checks the journal, marker, directory and file identities again after
+the witness calls.
+
+A `node_unverified` result requires the matching pending marker and all
+replacement forms. A `rollback_failed` result requires original forms,
+the rollback intent and absence of reopening and startup acknowledgement.
+The result identifies the retained outcome only. The reported stage times
+and helper generation remain historical claims bound by the external
+digest. This review cannot establish service health, authorize a retry
+or advance the settled history. The ordinary interruption and settled
+replay readers continue to refuse both failure receipts.
