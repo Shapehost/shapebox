@@ -1007,3 +1007,24 @@ the state and configuration paths with its original descriptors. This
 prevents a paused command from writing through a directory that teardown
 already moved. Independent writers and namespace changes still require
 external control. The inventory authorization requirement is unchanged.
+
+## Process death during a journal append
+
+The [supervisor](../../internal/serviceinstall/upgrade_journal_exit_linux_test.go)
+prepares a single attempt and releases the installer lock. A separate
+[writer](../../internal/serviceinstall/upgrade_exit_writer_linux_test.go)
+takes that lock and calls the production append function. It pauses before
+creation, after the write, after file sync or after directory sync. The
+supervisor checks that a second installer cannot take the lock, kills the
+writer with SIGKILL and reacquires the lock after exit.
+
+The 68 Linux cases cover the plan, thirteen forward records, a compact
+receipt and rollback intent after swap intent or helper startup. Each case
+checks the visible bytes and pending marker, the interruption diagnosis,
+ordinary replay refusal and an unchanged journal after review. The compact
+receipt has no new witnessed inventory head. Rollback intent requires its
+own chain check. Neither record permits forward recovery.
+
+The kernel remains running and can retain unsynced writes. These fixtures
+cannot prove persistence after power loss, recovery of live services or
+safe execution of the complete upgrade command.
