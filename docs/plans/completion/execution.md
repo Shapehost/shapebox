@@ -10119,3 +10119,18 @@ The path guard, shell syntax, Linux integration vet and 20 selected race
 suites passed locally. Hosted CI requires 13 unverified node cases and
 16 rollback failure cases, including changes during the final issuer
 challenge. No installed drill ran.
+
+### Retained custodian inputs on 25 December
+
+S04 now checks the [retained digest and witness](../../design/teardown-freshness.md#retained-inputs-across-signing-on-25-december)
+through the challenge. Four local race suites passed, including 22
+digest and witness cases. The process handoff passed with the race
+detector on disposable PostgreSQL 16.16 in 4.74 seconds. It covered
+restart, loss of a signed reply, digest drift before recovery and seed
+drift during signing. Linux integration vet and fixture runner syntax
+passed. The database stopped and the disposable files were removed.
+No installed teardown or lab operation ran. Independent custody and
+the two administrator checks on each installation remain open.
+
+For S08 the [Linux job on cfebc25eb](https://github.com/Shapehost/shapebox/actions/runs/51827455158/job/160228271277)
+passed the rollback failure, unverified startup and completion writers.

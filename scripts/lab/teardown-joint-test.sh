@@ -166,7 +166,7 @@ createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
-go test -tags integration -race -count=1 -v -run '^Test(PublishColdSuccessor|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^Test(PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
 for name in AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
@@ -199,7 +199,8 @@ for name in TestPublishColdSuccessor{,/exact,/occupied,/unsafe_parent,/shared_ke
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
 for name in TestColdSuccessorStream{,/verified,/zero,/short,/long,/missing_request_eof,/missing_reply_eof,/cancel,/oversize,/duplicate,/trailing,/short_signature,/invalid_signature} \
-  TestTeardownColdProcessHandoff{,/process_restart,/lost_reply,/pin_drift} TestTeardownJointColdProcessHandoff; do
+  TestColdSuccessorInputs/{digest,witness}/{stable,alias,missing,short,long,closed,cancel,exchange,rewrite,mode,parent_exchange} \
+  TestTeardownColdProcessHandoff{,/process_restart,/lost_reply,/pin_drift,/seed_drift} TestTeardownJointColdProcessHandoff; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
 for name in TestTeardownJointColdPairedHandoff{,/exact,/drift_after_commit}; do

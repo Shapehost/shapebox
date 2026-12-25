@@ -59,7 +59,7 @@ func (s retainedColdSuccessor) serve(ctx context.Context, conn net.Conn) error {
 		return ErrConflict
 	}
 	raw, err := json.Marshal(coldStreamReply{head, sig})
-	if err != nil || len(raw) > coldReplyLimit || !pairedCustodyLive(ctx) {
+	if err != nil || len(raw) > coldReplyLimit || !s.intact(ctx) {
 		return ErrConflict
 	}
 	if n, err := stream.Write(raw); err != nil || n != len(raw) || !pairedCustodyLive(ctx) {

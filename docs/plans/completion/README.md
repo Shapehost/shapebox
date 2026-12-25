@@ -132,6 +132,13 @@ Two [fresh issuer processes](execution.md#assignment-anchor-recovery-on-25-decem
 reopened the same approved export using a separately pinned anchor.
 S04 still needs independent provisioning and installed verification.
 
+S08 Linux fixtures passed [candidate stop and restoration](https://github.com/Shapehost/shapebox/actions/runs/51826256147/job/160224424789)
+on `9a5333ef7` and [unverified node startup receipts](https://github.com/Shapehost/shapebox/actions/runs/51826880914/job/160226434684)
+on `c0495d331`. The [rollback failure writer](https://github.com/Shapehost/shapebox/actions/runs/51827455158/job/160228271277)
+passed on `cfebc25eb`. The expanded manager failure tests and
+[retained receipt review](execution.md#retained-failure-review-on-25-december)
+in #1332 and #1333 await hosted verification.
+
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery
 and publication retention. Installed recovery and public preview traffic
@@ -201,7 +208,9 @@ action or installed evidence.
    also rejected late file and service changes. [Linux host checks](../../design/upgrade-interruption-review.md#linux-host-observations-on-17-december-2026)
    covered real system units, absent Shapebox cgroups and a separate
    refusal without systemd. Full generation measurement requires the
-   running node after startup.
+   running node after startup. The [candidate recovery tests](execution.md#candidate-generation-failure-on-25-december)
+   leave the node stopped. Verify source node restart and an independent
+   heartbeat before claiming successful rollback.
 3. **M0-10** needs an available approved qualification host and verified
    inputs before enrollment. Qualification alone cannot close the separate
    Android cycle campaign.

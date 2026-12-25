@@ -42,11 +42,16 @@ type retainedColdSuccessor struct {
 	pin          [32]byte
 	key, witness [32]byte
 	sign         teardownReviewSigner
+	inputs       func(context.Context) bool
+}
+
+func (s retainedColdSuccessor) intact(ctx context.Context) bool {
+	return pairedCustodyLive(ctx) && (s.inputs == nil || s.inputs(ctx))
 }
 
 func (s retainedColdSuccessor) read(ctx context.Context, file *pairedPrivateFile) (coldSuccessorRecord, error) {
 	var zero, record coldSuccessorRecord
-	if !pairedCustodyLive(ctx) || !file.intact() {
+	if !s.intact(ctx) || !file.intact() {
 		return zero, ErrConflict
 	}
 	raw := make([]byte, file.record.size)
@@ -56,7 +61,7 @@ func (s retainedColdSuccessor) read(ctx context.Context, file *pairedPrivateFile
 		return zero, ErrConflict
 	}
 	canonical, err := encodeColdSuccessorRecord(record.Pins, record.Observation, s.key, s.witness)
-	if err != nil || !bytes.Equal(raw, canonical) || !file.intact() || !pairedCustodyLive(ctx) {
+	if err != nil || !bytes.Equal(raw, canonical) || !file.intact() || !s.intact(ctx) {
 		return zero, ErrConflict
 	}
 	return record, nil
