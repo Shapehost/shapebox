@@ -462,6 +462,14 @@ older records. If any record is unassigned or ambiguous, preserve it and
 block teardown. Separate reviews cannot be combined into an authorization
 to clear mixed history. This decision permits no archive changes.
 
+The [export verifier](../../internal/machines/teardown_inventory_approval.go)
+requires deletion and reservation release for every machine. It checks
+project, machine and operation identifiers and both stop and delete
+digests. A machine may have the same owner and head operation, but
+neither operation may appear in any other row, in either role. A
+machine may appear only once. The node still compares each row with
+its local evidence.
+
 The private issuer currently receives the installation digest from its
 trusted scope. It cannot infer an installation from machine rows alone.
 Require independent installation and enrollment evidence before enabling

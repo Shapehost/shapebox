@@ -18,41 +18,54 @@ import (
 	"time"
 )
 
-// Exit from inside recovery so neither session cleanup nor deferred file
+// Exit inside commit or recovery so neither session cleanup nor deferred file
 // closes run. The parent checks the specific exit code and on-disk boundary.
 const recoveryInterrupted = 77
+
+type interruptionRequest struct {
+	Command Command
+	Commit  *Descriptor // nil selects journal recovery through Lookup
+}
 
 func TestRecoveryProcessChild(t *testing.T) {
 	point := os.Getenv("GUESTFILESTREAM_TEST_STOP")
 	if point == "" {
 		t.Skip("subprocess only")
 	}
-	var c Command
-	if err := json.NewDecoder(os.Stdin).Decode(&c); err != nil {
+	var req interruptionRequest
+	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
 		t.Fatal(err)
 	}
 	root, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := reopen(t, root, epochB)
+	epoch := epochB
+	if req.Commit != nil {
+		epoch = req.Command.AgentEpoch
+	}
+	e := reopen(t, root, epoch)
 	setFault(t, func(step string, _ int) (int, error) {
 		if step == point {
 			os.Exit(recoveryInterrupted)
 		}
 		return -1, nil
 	})
-	_, err = e.Lookup(t.Context(), c)
-	t.Fatalf("did not reach %q, lookup returned %v", point, err)
+	if req.Commit != nil {
+		_, err = e.Commit(t.Context(), req.Command, *req.Commit)
+	} else {
+		_, err = e.Lookup(t.Context(), req.Command)
+	}
+	t.Fatalf("did not reach %q, operation returned %v", point, err)
 }
 
-func interruptRecovery(t *testing.T, root string, c Command, point string) {
+func interruptRecovery(t *testing.T, root string, req interruptionRequest, point string) {
 	t.Helper()
 	bin, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(c)
+	b, err := json.Marshal(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +79,94 @@ func interruptRecovery(t *testing.T, root string, c Command, point string) {
 	var exit *exec.ExitError
 	if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != recoveryInterrupted {
 		t.Fatalf("child failed to stop at %q (%v, %v)\n%s", point, err, ctx.Err(), out)
+	}
+}
+
+// A process exit preserves the running kernel's view of a renamed receipt.
+// This does not simulate power loss before its directory sync.
+func TestRecoveryProcessInterruptedPut(t *testing.T) {
+	for _, tc := range []struct {
+		name, point          string
+		published, committed bool
+	}{
+		{"before_publish", "commit:publish", false, false},
+		{"before_receipt", "committed.json:create", true, false},
+		{"receipt_renamed", "committed.json:dirsync", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, root := engineFixture(t)
+			data := []byte("interrupted upload")
+			c := engineCommand("1", data)
+			d := preparedPut(t, e, c, data)
+			if err := e.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			dir := journalDir(root, c.TransferID)
+			payload := filepath.Join(dir, "payload")
+			target := filepath.Join(root, "workspace", c.Name)
+			staged, err := os.Lstat(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			interruptRecovery(t, root, interruptionRequest{Command: c, Commit: &d}, tc.point)
+			checkPayload := func() {
+				t.Helper()
+				present, absent := payload, target
+				if tc.published {
+					present, absent = target, payload
+				}
+				if got, err := os.Lstat(present); err != nil || !os.SameFile(staged, got) {
+					t.Fatal("original payload inode missing", err)
+				}
+				if got, err := os.ReadFile(present); err != nil || !bytes.Equal(got, data) {
+					t.Fatal("payload bytes changed", err)
+				}
+				if _, err := os.Lstat(absent); !os.IsNotExist(err) {
+					t.Fatal("unexpected second payload", err)
+				}
+			}
+			checkPayload()
+			before := tree(t, dir)
+			_, hasReceipt := before["committed.json"]
+			if before["commit.json"] == "" || hasReceipt != tc.committed {
+				t.Fatal("unexpected commit boundary", names(t, dir))
+			}
+			after := reopen(t, root, epochB)
+			status, err := after.Lookup(t.Context(), c)
+			if err != nil || !status.ValidFor(c) || status.Descriptor == nil || *status.Descriptor != d {
+				t.Fatal("invalid recovered descriptor", err)
+			}
+			if tc.committed {
+				var record diskRecord
+				if err := json.Unmarshal([]byte(before["committed.json"]), &record); err != nil ||
+					record.Receipt == nil || status.Receipt == nil || *record.Receipt != *status.Receipt {
+					t.Fatal("lookup did not return the recorded receipt", err)
+				}
+			}
+			for range 2 {
+				got, err := after.Commit(t.Context(), c, d)
+				if tc.committed {
+					if err != nil || status.State != "committed" || status.Receipt == nil || got != *status.Receipt {
+						t.Fatal("missing exact receipt replay", err)
+					}
+				} else if !errors.Is(err, ErrUncertain) || got != (Receipt{}) || status.State != "uncertain" {
+					t.Fatal("ambiguous commit was resolved", err)
+				}
+			}
+			next := commandAt("2", "next.bin", epochB, []byte("next"))
+			if tc.published {
+				nd := preparedPut(t, after, next, []byte("next"))
+				if _, err := after.Commit(t.Context(), next, nd); err != nil {
+					t.Fatal("unrelated upload blocked", err)
+				}
+			} else if _, err := after.Prepare(t.Context(), next); !errors.Is(err, ErrCapacity) {
+				t.Fatal("staged upload lost its allowance", err)
+			}
+			checkPayload()
+			if !reflect.DeepEqual(before, tree(t, dir)) {
+				t.Fatal("replay changed the original transfer journal")
+			}
+		})
 	}
 }
 
@@ -108,7 +209,7 @@ func checkInterruptedCommit(t *testing.T, published bool, point, base, torn stri
 	}
 	q := filepath.Join(root, QuarantineDirectory, c.TransferID)
 	before := tree(t, dir)
-	interruptRecovery(t, root, c, point)
+	interruptRecovery(t, root, interruptionRequest{Command: c}, point)
 	if !reflect.DeepEqual(before, tree(t, dir)) {
 		t.Fatal("journal changed before quarantine move")
 	}

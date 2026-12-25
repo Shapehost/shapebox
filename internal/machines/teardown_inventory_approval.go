@@ -109,11 +109,24 @@ func (p teardownExportPins) verify(review teardownAssignmentReview, approvals [2
 	if len(c.Machines) == 0 || len(c.Machines) > 1024 {
 		return nil, ErrConflict
 	}
+	// Match the node's terminal owner checks. A machine that never
+	// restarted can have the same owner and head. Neither operation
+	// may belong to another row, even in the opposite role.
+	machines := make(map[string]bool, len(c.Machines))
+	operations := make(map[string]bool, len(c.Machines)*2)
 	for _, machine := range c.Machines {
+		e := machine.Evidence
+		o := e.Owner
 		if machine.NodeID != scope.NodeID || machine.InstallPlanSHA256 != scope.InstallPlanSHA256 ||
-			machine.Evidence.GenerationSHA256 != scope.GenerationSHA256 {
+			!machine.Deleted || !machine.ReservationReleased || e.GenerationSHA256 != scope.GenerationSHA256 ||
+			!commandID.MatchString(o.OwnerOperationID) || !commandID.MatchString(o.ProjectID) || !commandID.MatchString(o.MachineID) ||
+			!commandID.MatchString(e.HeadOperationID) || !commandHash.MatchString(e.StopSHA256) || !commandHash.MatchString(e.DeleteSHA256) ||
+			machines[o.MachineID] || operations[o.OwnerOperationID] || operations[e.HeadOperationID] {
 			return nil, ErrConflict
 		}
+		machines[o.MachineID] = true
+		operations[o.OwnerOperationID] = true
+		operations[e.HeadOperationID] = true
 	}
 	digest, approval := sha256.Sum256(inv.Body), sha256.Sum256(statement)
 	return &approvedTeardownExport{pins: p, inventory: hex.EncodeToString(digest[:]), approval: hex.EncodeToString(approval[:]), qualification: c.QualificationReceiptSHA256, issued: c.IssuedAt, expires: c.ExpiresAt}, nil

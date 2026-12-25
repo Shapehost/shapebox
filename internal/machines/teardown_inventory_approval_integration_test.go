@@ -98,6 +98,78 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 				}
 			}
 		})
+		t.Run("enrollment-only rollback", func(t *testing.T) {
+			// The ten local pins cannot distinguish these two reviews. Only
+			// the two-admin statement binds the independent enrollment digest.
+			renewed := pins
+			renewed.Scope.Installation.Enrollment = sha256.Sum256([]byte("new enrollment"))
+			approvals := [2][2][]byte{signed, sign(renewed, review)}
+			// Use a common synthetic successor to isolate the approval binding.
+			// This comparison neither publishes nor witnesses an audit event.
+			successor := head
+			successor.Anchor.Seq++
+			successor.Anchor.Hash = sha256.Sum256([]byte("fixture successor"))
+			raw, err := json.Marshal(successor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			public, private, err := ed25519.GenerateKey(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(private)
+			install := scope.Installation
+			plan := teardownproof.AssignmentPlan{
+				Plan: sha256.Sum256([]byte("plan")), Signature: sha256.Sum256(candidate.Signature),
+				PlanFile: install.PlanFile, Intent: install.Intent, Complete: install.Complete, DataIdentity: install.DataIdentity,
+				Request: sha256.Sum256([]byte("request")), Graph: sha256.Sum256([]byte("graph")),
+				ResponseKey: [32]byte(public), Checkpoint: sha256.Sum256(raw),
+			}
+			var observations [2]teardownproof.Revalidation
+			var commitments [2][32]byte
+			var records, messages [2][]byte
+			// Hold the nonce fixed so freshness cannot mask a transferred signature.
+			nonce := sha256.Sum256([]byte("same challenge"))
+			for i, owner := range []teardownExportPins{pins, renewed} {
+				approved, err := owner.verify(review, approvals[i])
+				if err != nil || approved == nil {
+					t.Fatal("own approvals refused", i, err)
+				}
+				obs := approved.observation(successor)
+				observations[i] = obs
+				commitments[i], err = obs.PlanCommitment(plan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				records[i], err = obs.EncodeAssignmentRecord(plan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				messages[i], err = obs.PlanMessage(plan, nonce)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			comparison := observations[0]
+			comparison.ApprovalSHA256 = observations[1].ApprovalSHA256
+			if comparison != observations[1] || observations[0] == observations[1] || commitments[0] == commitments[1] {
+				t.Fatal("expected only the approval digest to distinguish the two commitments")
+			}
+			for i, record := range records {
+				// Supply the authentic digest even for a rolled-back file.
+				pin := sha256.Sum256(record)
+				if got, err := observations[i].DecodeAssignmentRecord(record, pin); err != nil || got != plan {
+					t.Fatal("own record refused", i, err)
+				}
+				if got, err := observations[1-i].DecodeAssignmentRecord(record, pin); err == nil || got != (teardownproof.AssignmentPlan{}) {
+					t.Fatal("accepted another enrollment's record", i)
+				}
+				sig := ed25519.Sign(private, messages[i])
+				if !ed25519.Verify(public, messages[i], sig) || ed25519.Verify(public, messages[1-i], sig) {
+					t.Fatal("response did not distinguish enrollments", i)
+				}
+			}
+		})
 		for name, field := range map[string]func(*teardownInstallationPins) *[32]byte{
 			"plan file":  func(p *teardownInstallationPins) *[32]byte { return &p.PlanFile },
 			"intent":     func(p *teardownInstallationPins) *[32]byte { return &p.Intent },
@@ -128,7 +200,11 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 		}
 		// Both administrators can agree on bytes that still combine histories.
 		// Reject before treating the signed statement as a scoped approval.
-		for _, name := range []string{"prior plan", "unassigned plan", "other node", "unassigned node", "other generation", "no owners"} {
+		for _, name := range []string{
+			"prior plan", "unassigned plan", "other node", "unassigned node", "other generation", "no owners",
+			"not deleted", "reservation held", "duplicate row", "duplicate machine", "reused owner", "reused head",
+			"missing project", "missing machine", "missing owner", "missing head", "missing stop digest", "missing delete digest",
+		} {
 			t.Run(name, func(t *testing.T) {
 				var c teardownproof.Claims
 				if err := json.Unmarshal(review.inventory.Body, &c); err != nil || len(c.Machines) < 2 {
@@ -148,6 +224,36 @@ func TestTeardownExportTwoAdministrators(t *testing.T) {
 					last.Evidence.GenerationSHA256 = strings.Repeat("8", 64)
 				case "no owners":
 					c.Machines = nil
+				case "not deleted":
+					last.Deleted = false
+				case "reservation held":
+					last.ReservationReleased = false
+				case "duplicate row":
+					*last = c.Machines[0]
+				case "duplicate machine":
+					last.Evidence.Owner.MachineID = c.Machines[0].Evidence.Owner.MachineID
+				case "reused owner", "reused head":
+					// Give the first row a distinct resumed head so only
+					// a cross-role operation collision can explain refusal.
+					first := &c.Machines[0].Evidence
+					first.HeadOperationID = strings.Repeat("f", 32)
+					if name == "reused owner" {
+						last.Evidence.Owner.OwnerOperationID = first.HeadOperationID
+					} else {
+						last.Evidence.HeadOperationID = first.Owner.OwnerOperationID
+					}
+				case "missing project":
+					last.Evidence.Owner.ProjectID = ""
+				case "missing machine":
+					last.Evidence.Owner.MachineID = ""
+				case "missing owner":
+					last.Evidence.Owner.OwnerOperationID = ""
+				case "missing head":
+					last.Evidence.HeadOperationID = ""
+				case "missing stop digest":
+					last.Evidence.StopSHA256 = ""
+				case "missing delete digest":
+					last.Evidence.DeleteSHA256 = ""
 				}
 				changed := review
 				body, err := json.Marshal(c)

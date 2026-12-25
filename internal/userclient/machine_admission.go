@@ -108,6 +108,9 @@ func validMachineAdmission(project, action, target string, data []byte, extra ma
 			previous := a.text("tombstone_operation_id")
 			return identifier.MatchString(previous) && previous != op && a.text("to_node_id") == extra["to_node_id"] && a.text("disposition") == extra["disposition"]
 		}
+		if expected, bound := extra["tombstone_operation_id"]; bound && op != expected {
+			return false
+		}
 		revoke := a.text("revoke_operation_id")
 		return action == "publication-delete" || identifier.MatchString(revoke) && revoke != op
 	case "abort":

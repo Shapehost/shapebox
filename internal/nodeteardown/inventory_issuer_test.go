@@ -172,7 +172,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 			})
 
 			for _, name := range []string{
-				"stable", "replayed final challenge", "late final challenge", "changed final scope", "journal hold during second walk",
+				"plan stable", "plan plain reply", "stable", "replayed final challenge", "late final challenge", "changed final scope", "journal hold during second walk",
 				"missing checkpoint", "wrong checkpoint pin", "different assignment digest", "different audit tip",
 				"replace checkpoint during refresh", "replace checkpoint after walks", "late checkpoint", "changed decision during checkpoint",
 				"journal only", "shared key journal", "shared key witnessed", "no witness", "stale refresh", "deadline after export", "oversized review window", "late local recheck",
@@ -277,6 +277,10 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						case "replace initial decision":
 							f.l.Decision[0] = '!'
 						}
+						var checkPlan func(verifiedInventory)
+						if strings.HasPrefix(name, "plan ") {
+							review.revalidation, checkPlan = testAssignmentRefresh(t, name, f.a, f.c, signed, &reads)
+						}
 						ctx := witnessPendingCancellation{t.Context(), time.Now().Add(window)}
 						got, err := review.verify(ctx, signed, f.l, func(v inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, keys inventoryWalkKeys, pin string) (inventoryPairedIndex, bool) {
 							expectedWitness := ""
@@ -303,9 +307,14 @@ func TestInventoryIssuerPreview(t *testing.T) {
 							}
 							return true
 						})
+						if checkPlan != nil {
+							checkPlan(got)
+						}
 						wantReads, wantChallenges, wantObservations := 2, 2, 2
 						switch name {
-						case "stable", "replace checkpoint on last walk", "change receipt on final checkpoint":
+						case "plan plain reply":
+							wantObservations = 3
+						case "plan stable", "stable", "replace checkpoint on last walk", "change receipt on final checkpoint":
 							wantReads, wantChallenges, wantObservations = 3, 3, 3
 						case "replayed final challenge", "late final challenge", "changed final scope", "late local recheck":
 							wantChallenges, wantObservations = 3, 3
@@ -334,7 +343,7 @@ func TestInventoryIssuerPreview(t *testing.T) {
 						if reads != wantReads || challenges != wantChallenges || observationsMade != wantObservations {
 							t.Fatalf("walks %d, challenges %d, observations %d, err %v", reads, challenges, observationsMade, err)
 						}
-						if name == "stable" || name == "journal only" {
+						if name == "stable" || name == "journal only" || name == "plan stable" {
 							expectedCheckpoint := ""
 							if review.witness != nil {
 								expectedCheckpoint = FileSHA256(checkpoint)

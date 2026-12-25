@@ -26,21 +26,30 @@ def creation(commit):
                         'Licenses are not legal conclusions.')}
 
 
-def inventory(name):
+def purl(locator):
+    return dict(referenceCategory='PACKAGE-MANAGER', referenceType='purl', referenceLocator=locator)
+
+
+def inventory(name, *, with_dep=False):
     digest = 'c' * 64
     packages = [dict(name='bin/' + name, SPDXID='root', versionInfo='v1.0.0',
+                     downloadLocation='NOASSERTION', copyrightText='NOASSERTION', filesAnalyzed=False,
                      checksums=[dict(algorithm='SHA256', checksumValue=digest)],
                      sourceInfo=f'Go main module github.com/shapehost/shapebox built from source commit {REV} with go1.27.3 (CGO disabled, trimpath).'),
-                dict(name='go', versionInfo='go1.27.3', SPDXID='stdlib')]
-    if name in ('node-agent', 'shapebox'):
+                dict(name='go', versionInfo='go1.27.3', SPDXID='stdlib', downloadLocation='https://go.dev/dl/',
+                     externalRefs=[purl('pkg:golang/stdlib@go1.27.3')])]
+    if with_dep or name in ('node-agent', 'shapebox'):
         packages.append(dict(name='example.org/dep', versionInfo='v1.2.3', SPDXID='dep',
+                             downloadLocation='NOASSERTION',
+                             externalRefs=[purl('pkg:golang/example.org/dep@v1.2.3')],
                              sourceInfo=f'Go module hash {H1} (go.sum h1, verified against the module cache).'))
     for package in packages[1:]:
         package.update(licenseDeclared='NOASSERTION', licenseConcluded='NOASSERTION',
                        comment='License file(s) recognized by heuristic text match, not legal review: BSD-3-Clause.')
-    edges = [dict(relationshipType='STATIC_LINK', spdxElementId='root', relatedSpdxElement=p['SPDXID'])
-             for p in packages[1:]]
-    return dict(creationInfo=creation(REV), SPDXID='document', spdxVersion='SPDX-2.3',
+    edges = [dict(relationshipType='DESCRIBES', spdxElementId='SPDXRef-DOCUMENT', relatedSpdxElement='root')]
+    edges.extend(dict(relationshipType='STATIC_LINK', spdxElementId='root', relatedSpdxElement=p['SPDXID'])
+                 for p in packages[1:])
+    return dict(creationInfo=creation(REV), SPDXID='SPDXRef-DOCUMENT', spdxVersion='SPDX-2.3',
                 name=f'shapebox-v1.0.0-linux-amd64-{name}',
                 documentNamespace=f'https://spdx.invalid/shapebox/v1.0.0/{name}/{digest}',
                 packages=packages, relationships=edges)
@@ -74,6 +83,58 @@ class GoNotices(unittest.TestCase):
     def test_shared_licence_and_unused_sum(self):
         sums = SUMS + f'example.org/testonly v1.0.0 {H1}\n'.encode()
         self.assertEqual(self.check(sums=sums), {'binaries': 5, 'go_modules': 1})
+
+    def test_go_download_location(self):
+        for binary in BINS:
+            doc = inventory(binary)
+            for package in doc['packages'][1:]:
+                original = package.pop('downloadLocation')
+                with self.subTest(binary=binary, package=package['name'], case='absent'):
+                    with self.assertRaisesRegex(ValueError, 'download location'):
+                        self.check(**{binary: doc})
+                package['downloadLocation'] = ('NOASSERTION' if package['name'] == 'go' else 'https://go.dev/dl/')
+                with self.subTest(binary=binary, package=package['name'], case='swapped'):
+                    with self.assertRaisesRegex(ValueError, 'download location'):
+                        self.check(**{binary: doc})
+                package['downloadLocation'] = original
+
+    def test_exact_go_package_references(self):
+        for binary in BINS:
+            doc = inventory(binary)
+            for package in doc['packages'][1:]:
+                ref, = package.pop('externalRefs')
+                with self.subTest(binary=binary, package=package['name'], case='missing'):
+                    with self.assertRaisesRegex(ValueError, 'purl'):
+                        self.check(**{binary: doc})
+                other = ('pkg:golang/example.org/dep@v1.2.3' if package['name'] == 'go'
+                         else 'pkg:golang/stdlib@go1.27.3')
+                for bad in (None, [], [None], ref, [ref, ref], [ref, purl(other)], [purl(other)],
+                            [dict(ref, referenceCategory='OTHER')], [dict(ref, referenceType='cpe23Type')],
+                            [dict(ref, referenceComment='unexpected')], [purl(ref['referenceLocator'] + '0')]):
+                    package['externalRefs'] = bad
+                    with self.subTest(binary=binary, package=package['name'], refs=bad):
+                        with self.assertRaisesRegex(ValueError, 'purl'):
+                            self.check(**{binary: doc})
+                package['externalRefs'] = [ref]
+
+    def test_module_purl_lowercases_path_and_escapes_version(self):
+        docs = {binary: inventory(binary, with_dep=True) for binary in BINS}
+        locator = 'pkg:golang/example.org/mixed/dep@v2.0.0%2Bincompatible'
+        for doc in docs.values():
+            doc['packages'][2].update(name='example.org/Mixed/Dep', versionInfo='v2.0.0+incompatible',
+                                      externalRefs=[purl(locator)])
+        source = b'example.org/Mixed/Dep v2.0.0+incompatible'
+        sums = SUMS.replace(b'example.org/dep v1.2.3', source)
+        notices = NOTICE.replace(b'example.org/dep v1.2.3', source).replace(
+            b'used by: node-agent, shapebox', b'used by: ' + ', '.join(BINS).encode())
+        self.assertEqual(self.check(sums, notices, **docs), {'binaries': 5, 'go_modules': 1})
+        for binary, doc in docs.items():
+            for bad in (locator.replace('mixed/dep', 'Mixed/Dep'), locator.replace('%2B', '+'),
+                        locator.replace('%2B', '%2b'), locator.replace('v2.0.0', 'v2.0.1')):
+                doc['packages'][2]['externalRefs'] = [purl(bad)]
+                with self.subTest(binary=binary, locator=bad), self.assertRaisesRegex(ValueError, 'purl'):
+                    self.check(sums, notices, **docs)
+            doc['packages'][2]['externalRefs'] = [purl(locator)]
 
     def test_source_sum_must_be_unambiguous_and_cover_module_bytes(self):
         for bad in (SUMS.splitlines()[1], SUMS + SUMS, SUMS.replace(b'h1:A', b'h1:B'),
@@ -129,13 +190,50 @@ class GoNotices(unittest.TestCase):
                 with self.subTest(binary=binary, bad=bad), self.assertRaises(ValueError):
                     self.check(**{binary: doc})
 
+    def test_document_must_describe_only_its_binary(self):
+        for binary in BINS:
+            doc = inventory(binary)
+            forward, *links = doc['relationships']
+            inverse = dict(relationshipType='DESCRIBED_BY', spdxElementId='root',
+                           relatedSpdxElement=doc['SPDXID'])
+            with self.subTest(binary=binary, case='matching descriptions'):
+                matching = dict(doc, documentDescribes=['root'], relationships=[*links, inverse, forward],
+                                files=[dict(SPDXID='file')], snippets=[dict(SPDXID='snippet')])
+                self.assertEqual(self.check(**{binary: matching}), {'binaries': 5, 'go_modules': 1})
+            for case, edges in (
+                    ('missing', []), ('inverse only', [inverse]), ('duplicate', [forward, forward]),
+                    ('wrong source', [dict(forward, spdxElementId='stdlib')]),
+                    ('empty target', [dict(forward, relatedSpdxElement='')]),
+                    ('malformed target', [dict(forward, relatedSpdxElement=['root'])]),
+                    ('wrong target', [dict(forward, relatedSpdxElement='stdlib')]),
+                    ('second subject', [forward, dict(forward, relatedSpdxElement='stdlib')]),
+                    ('wrong inverse', [forward, dict(inverse, spdxElementId='stdlib')]),
+                    ('malformed inverse', [forward, dict(inverse, spdxElementId=None)])):
+                with self.subTest(binary=binary, case=case), self.assertRaises(ValueError):
+                    self.check(**{binary: dict(doc, relationships=[*edges, *links])})
+            with self.subTest(binary=binary, case='wrong document ID'), self.assertRaises(ValueError):
+                other = dict(forward, spdxElementId='other')
+                self.check(**{binary: dict(doc, SPDXID='other', relationships=[other, *links])})
+            for subjects in (None, [], 'root', [None], ['stdlib'], ['root', 'root'], ['root', 'stdlib']):
+                with self.subTest(binary=binary, subjects=subjects), self.assertRaises(ValueError):
+                    self.check(**{binary: dict(doc, documentDescribes=subjects)})
+
+    def test_files_and_snippets_cannot_reuse_document_or_package_ids(self):
+        for binary in BINS:
+            doc = inventory(binary)
+            for field in ('files', 'snippets'):
+                for element in [doc, *doc['packages']]:
+                    identity = element['SPDXID']
+                    with self.subTest(binary=binary, field=field, identity=identity), self.assertRaises(ValueError):
+                        self.check(**{binary: dict(doc, **{field: [dict(SPDXID=identity)]})})
+
     def test_missing_duplicate_or_wrong_static_link(self):
         doc = inventory('shapebox')
-        std, dep = doc['relationships']
+        forward, std, dep = doc['relationships']
         for links in ([std], [std, dep, dep], [std, dict(dep, spdxElementId='stdlib')],
                       [std, dict(dep, relatedSpdxElement='other')], [std, None]):
             with self.subTest(links=links), self.assertRaises(ValueError):
-                self.check(shapebox=dict(doc, relationships=links))
+                self.check(shapebox=dict(doc, relationships=[forward, *links]))
 
     def test_notice_mapping_and_recognized_groups(self):
         row = NOTICE.splitlines(keepends=True)[3]

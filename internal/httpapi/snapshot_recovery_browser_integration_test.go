@@ -299,6 +299,7 @@ func TestSnapshotRecoveryBrowserFixture(t *testing.T) {
 				API            bool `json:"api"`
 				CLI            bool `json:"cli"`
 				StaleActions   bool `json:"stale_actions"`
+				RestoreBlocked bool `json:"restore_blocked"`
 				ManifestDamage bool `json:"manifest_damage"`
 			}
 			present, err := recoveryBrowserRead(filepath.Join(work, "completion.json"), &completion)
@@ -306,8 +307,19 @@ func TestSnapshotRecoveryBrowserFixture(t *testing.T) {
 				t.Fatal("invalid completion")
 			}
 			if present {
-				if !completion.Completed || !completion.Desktop || !completion.Mobile || !completion.API || !completion.CLI || !completion.StaleActions || !completion.ManifestDamage {
+				if !completion.Completed || !completion.Desktop || !completion.Mobile || !completion.API || !completion.CLI || !completion.StaleActions || !completion.RestoreBlocked || !completion.ManifestDamage {
 					t.Fatal("browser acceptance incomplete")
+				}
+				var intact bool
+				err := db.QueryRowContext(ctx, `SELECT
+ NOT EXISTS(SELECT FROM snapshot_restore_references WHERE snapshot_id=$1)
+ AND NOT EXISTS(SELECT FROM publication_restore_references WHERE publication_id=$2)
+ AND NOT EXISTS(SELECT FROM operations WHERE project_id=$3 AND action IN ('machine.restore','machine.restore.publication'))
+ AND EXISTS(SELECT FROM snapshot_reservations WHERE snapshot_id=$1 AND disk_mib=256 AND released_at IS NULL)
+ AND EXISTS(SELECT FROM snapshot_publication_reservations WHERE publication_id=$2 AND remote_mib=256 AND remote_released_at IS NULL)`,
+					ids["ready_snapshot"], ids["released_publication"], project).Scan(&intact)
+				if err != nil || !intact {
+					t.Fatal("browser fixture admitted a restore or changed a retained reservation")
 				}
 				completed = true
 				return

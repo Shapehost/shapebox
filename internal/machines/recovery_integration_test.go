@@ -40,6 +40,7 @@ import (
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/operations"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
 	"github.com/shapehost/shapebox/internal/snapshotstore"
 	"github.com/shapehost/shapebox/migrations"
@@ -231,6 +232,8 @@ func schemaExists(t *testing.T, db *sql.DB, schema string) bool {
 }
 
 type recoverySource struct {
+	cert       *x509.Certificate
+	operation  string
 	dir        string
 	db         *sql.DB
 	ctx        context.Context
@@ -308,7 +311,7 @@ func seedRecoverySource(t *testing.T, dir string) recoverySource {
 		t.Fatal(err)
 	}
 	cfg, caCert := recoverySourceConfig(t, dir, schema)
-	return recoverySource{dir: dir, db: db, ctx: ctx, schema: schema, cfg: cfg, caCert: caCert, backend: backend, mem: mem, pubBackend: pubBackend}
+	return recoverySource{cert: cert, operation: c.OperationID, dir: dir, db: db, ctx: ctx, schema: schema, cfg: cfg, caCert: caCert, backend: backend, mem: mem, pubBackend: pubBackend}
 }
 
 func recoverySourceConfig(t *testing.T, dir, schema string) (config.Config, []byte) {
@@ -394,6 +397,77 @@ func (a compactedRecoveryAnchor) check(t *testing.T, ctx context.Context, db *sq
 	}
 }
 
+// The real snapshot source submitted a running report and a stopped report.
+// Losing the first notification must not lose the receipt or bypass fencing.
+func pruneRecoveryReports(t *testing.T, src recoverySource) func(*testing.T, *sql.DB, bool) {
+	t.Helper()
+	ctx := src.ctx
+	if _, err := src.db.ExecContext(ctx, `UPDATE outbox_events SET created_at=now()-interval '2 days'
+ WHERE operation_id=$1 AND event_type='machine.runtime_observed'`, src.operation); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := (operations.Store{DB: src.db}).PruneRuntimeEvents(ctx, time.Hour, 2); err != nil || n != 1 {
+		t.Fatal("pruning source runtime events", n, err)
+	}
+	history := func(t *testing.T, db *sql.DB) string {
+		t.Helper()
+		var rows string
+		if err := db.QueryRowContext(ctx, `SELECT jsonb_build_array(
+ (SELECT jsonb_agg(jsonb_build_array(report,receipt) ORDER BY applied_revision)
+  FROM machine_runtime_observations WHERE operation_id=$1),
+ (SELECT jsonb_agg(jsonb_build_array(id,event_type,operation_revision,payload) ORDER BY id)
+  FROM outbox_events WHERE operation_id=$1))::text
+ FROM machines WHERE operation_id=$1 AND observed_revision=2 AND observed_state='stopped'
+ AND (SELECT array_agg(operation_revision) FROM outbox_events
+      WHERE operation_id=$1 AND event_type='machine.runtime_observed')=ARRAY[2]::bigint[]`, src.operation).Scan(&rows); err != nil {
+			t.Fatal("expected stopped machine and only the latest runtime event", err)
+		}
+		return rows
+	}
+	want := history(t, src.db)
+	var reports [2]RuntimeObservation
+	var receipts [2]ObservationReceipt
+	for i, state := range []string{"running", "stopped"} {
+		var report, receipt []byte
+		if err := src.db.QueryRowContext(ctx, `SELECT report,receipt FROM machine_runtime_observations
+ WHERE operation_id=$1 AND applied_revision=$2`, src.operation, i+1).Scan(&report, &receipt); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(report, &reports[i]); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(receipt, &receipts[i]); err != nil || !receipts[i].Applied || receipts[i].ObservedState != state {
+			t.Fatal("source receipt", state, err)
+		}
+	}
+	return func(t *testing.T, db *sql.DB, fenced bool) {
+		t.Helper()
+		if history(t, db) != want {
+			t.Fatal("restore changed runtime history")
+		}
+		store := NewStore(db)
+		for i, report := range reports {
+			got, replay, err := store.ObserveRuntime(ctx, src.cert, report)
+			if fenced {
+				if !errors.Is(err, ErrUnauthorized) || replay || got != (ObservationReceipt{}) {
+					t.Fatal("fenced report", i, replay, err)
+				}
+				continue
+			}
+			if err != nil || !replay || got != receipts[i] {
+				t.Fatal("takeover receipt", i, replay, err)
+			}
+			report.ObservedAt = report.ObservedAt.Add(time.Millisecond)
+			if got, replay, err := store.ObserveRuntime(ctx, src.cert, report); !errors.Is(err, ErrConflict) || replay || got != (ObservationReceipt{}) {
+				t.Fatal("altered report", i, replay, err)
+			}
+		}
+		if history(t, db) != want {
+			t.Fatal("replay changed runtime history")
+		}
+	}
+}
+
 // TestControlPlaneDisasterRecovery takes a consistent backup with a wrapped
 // key export, then exercises refusals and fenced and takeover restores into
 // separate fresh databases.
@@ -406,6 +480,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	db, ctx, schema, srcCfg, caCert, backend, mem, pubBackend := src.db, src.ctx, src.schema, src.cfg, src.caCert, src.backend, src.mem, src.pubBackend
 	var err error
 	anchor := seedCompactedRecoveryAnchor(t, ctx, db)
+	checkReports := pruneRecoveryReports(t, src)
 
 	out := recoveryDir(t)
 	// OPS-15: a key-less installation's backup could never be restored, so it
@@ -640,6 +715,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		}
 		tdb := openTarget(t, target.dsn)
 		anchor.check(t, ctx, tdb)
+		t.Run("pruned runtime replay", func(t *testing.T) { checkReports(t, tdb, true) })
 		checkRecoveryPublication(t, ctx, tdb, ref)
 		var active, sessions, bootstrap int
 		if err = tdb.QueryRow(`SELECT (SELECT count(*) FROM nodes WHERE state<>'Revoked')+(SELECT count(*) FROM node_certificates WHERE status<>'retired'),(SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL),(SELECT count(*) FROM auth_bootstrap WHERE consumed_at IS NULL AND expires_at>clock_timestamp())`).Scan(&active, &sessions, &bootstrap); err != nil || active != 0 || sessions != 0 || bootstrap != 0 {
@@ -875,6 +951,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 			t.Fatal("takeover revoked node identities", err)
 		}
 		anchor.check(t, ctx, tdb)
+		t.Run("pruned runtime replay", func(t *testing.T) { checkReports(t, tdb, false) })
 		checkRecoveryPublication(t, ctx, tdb, ref)
 	})
 }

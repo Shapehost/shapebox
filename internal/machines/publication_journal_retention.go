@@ -229,7 +229,7 @@ func publicationCancellationRefusal(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, id string) (*PublicationCancellationRefusal, error) {
 	var v PublicationCancellationRefusal
-	e := q.QueryRowContext(ctx, `SELECT r.publication_id,r.node_id,r.cancel_operation_id,r.reason,r.journal_records,r.refusals,r.first_refused_at,r.last_refused_at FROM snapshot_publication_cancellation_refusals r JOIN snapshot_publications p ON p.id=r.publication_id AND p.state='canceling' AND p.cancel_operation_id=r.cancel_operation_id JOIN snapshot_publication_cancellations c ON c.publication_id=r.publication_id AND c.drained_completion IS NULL WHERE r.publication_id=$1`, id).Scan(&v.PublicationID, &v.NodeID, &v.CancelOperationID, &v.Reason, &v.JournalRecords, &v.Refusals, &v.FirstRefusedAt, &v.LastRefusedAt)
+	e := q.QueryRowContext(ctx, `SELECT r.publication_id,r.node_id,r.cancel_operation_id,r.reason,r.journal_records,r.refusals,r.first_refused_at,r.last_refused_at FROM snapshot_publication_cancellation_refusals r JOIN snapshot_publications p ON p.id=r.publication_id AND p.node_id=r.node_id AND p.state='canceling' AND p.cancel_operation_id=r.cancel_operation_id JOIN snapshot_publication_cancellations c ON c.publication_id=r.publication_id AND c.cancel_operation_id=r.cancel_operation_id AND c.drained_completion IS NULL WHERE r.publication_id=$1`, id).Scan(&v.PublicationID, &v.NodeID, &v.CancelOperationID, &v.Reason, &v.JournalRecords, &v.Refusals, &v.FirstRefusedAt, &v.LastRefusedAt)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, nil
 	}

@@ -56,7 +56,7 @@ type SnapshotPublication struct {
 	CreatedAt             time.Time                      `json:"created_at"`
 	CanceledAt            *time.Time                     `json:"canceled_at,omitempty"`
 	CancelOperationID     string                         `json:"cancel_operation_id,omitempty"`
-	// CancellationRefusal is set by GetPublication while the node refuses to
+	// GetPublication and SnapshotRecovery set CancellationRefusal when the node refuses to
 	// journal this publication's cancellation (for example node_journal_full).
 	CancellationRefusal *PublicationCancellationRefusal `json:"cancellation_refusal,omitempty"`
 }

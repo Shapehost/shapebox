@@ -34,15 +34,13 @@ func ProductionEnvironment() Environment {
 		Lock: func(data string) (io.Closer, error) {
 			return serviceinstall.LockInstallData(data)
 		},
-		Mounts:     mountPoints,
-		Drain:      serviceinstall.VerifyRuntimeWorkspaceDrained,
-		Inventory:  hostruntime.InspectRecoveryInventory,
-		CgroupRoot: hostruntime.DelegatedCgroupRoot,
-		NetnsDir:   "/run/netns",
-		Systemctl:  serviceinstall.TeardownSystemctl,
-		RecoverForwarding: func(ctx context.Context) error {
-			return serviceinstall.RecoverIPv4Forwarding(ctx, serviceinstall.TeardownNetworkConfigPath)
-		},
+		Mounts:            mountPoints,
+		Drain:             serviceinstall.VerifyRuntimeWorkspaceDrained,
+		Inventory:         hostruntime.InspectRecoveryInventory,
+		CgroupRoot:        hostruntime.DelegatedCgroupRoot,
+		NetnsDir:          "/run/netns",
+		Systemctl:         serviceinstall.TeardownSystemctl,
+		RecoverForwarding: serviceinstall.RecoverTeardownForwarding,
 	}
 }
 

@@ -303,7 +303,7 @@ func (s *Store) TombstonePublication(ctx context.Context, actor, project, public
 	// canceled_dispatched is reached only after the node drained its worker and
 	// the helper released the export, so no writer remains for that upload.
 	var eligible bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_reservations WHERE publication_id=$1 AND remote_released_at IS NULL) AND (($2 AND EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1 AND release_receipt IS NOT NULL)) OR (NOT $2 AND NOT EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1))) AND NOT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL)`, p.ID, p.State == "canceled_dispatched").Scan(&eligible); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_reservations WHERE publication_id=$1 AND remote_released_at IS NULL) AND (($2 AND EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1 AND cancel_operation_id=$3 AND release_receipt IS NOT NULL)) OR (NOT $2 AND NOT EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1))) AND NOT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL)`, p.ID, p.State == "canceled_dispatched", p.CancelOperationID).Scan(&eligible); e != nil {
 		return empty, false, e
 	}
 	if !eligible {
@@ -350,7 +350,20 @@ func (s *Store) TombstonePublication(ctx context.Context, actor, project, public
 // RevokePublicationTombstone cancels a deletion request during its grace
 // period. Once collection has started, objects may already be gone and the
 // tombstone is irrevocable.
-func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, publication, key string) (_ PublicationTombstone, _ bool, err error) {
+func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, publication, key string) (PublicationTombstone, bool, error) {
+	return s.revokePublicationTombstone(ctx, actor, project, publication, key, "")
+}
+
+// RevokeReviewedPublicationTombstone targets the exact deletion observed by
+// the caller. A newer deletion of the same publication must remain intact.
+func (s *Store) RevokeReviewedPublicationTombstone(ctx context.Context, actor, project, publication, key, operation string) (PublicationTombstone, bool, error) {
+	if !commandID.MatchString(operation) {
+		return PublicationTombstone{}, false, ErrInvalid
+	}
+	return s.revokePublicationTombstone(ctx, actor, project, publication, key, operation)
+}
+
+func (s *Store) revokePublicationTombstone(ctx context.Context, actor, project, publication, key, operation string) (_ PublicationTombstone, _ bool, err error) {
 	defer unknownIsUnauthorized(&err)
 	var empty PublicationTombstone
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) {
@@ -372,7 +385,11 @@ func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, 
 	if e = publicationInProject(ctx, tx, project, publication); e != nil {
 		return empty, false, e
 	}
-	old, raw, h, e := publicationRequest(ctx, tx, project, "snapshot.publication.delete.revoke", key, map[string]string{"publication_id": publication})
+	request := map[string]string{"publication_id": publication}
+	if operation != "" {
+		request["tombstone_operation_id"] = operation
+	}
+	old, raw, h, e := publicationRequest(ctx, tx, project, "snapshot.publication.delete.revoke", key, request)
 	if e != nil {
 		return empty, false, e
 	}
@@ -393,7 +410,7 @@ func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, 
 	if e != nil {
 		return empty, false, e
 	}
-	if t.CollectionStartedAt != nil {
+	if t.CollectionStartedAt != nil || (operation != "" && t.OperationID != operation) {
 		return empty, false, ErrConflict
 	}
 	if fenced, e := publicationRebootFenced(ctx, tx, publication); e != nil {

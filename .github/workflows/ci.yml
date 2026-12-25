@@ -159,6 +159,14 @@ jobs:
           go test -count=1 -timeout 45m \
             -skip '^TestInventoryRefuses$/^nested_mount$' \
             "${pkgs[@]}"
+      - name: Require retention size and interrupted deletion cases
+        run: bash scripts/ci/interruption-tests.sh cprecovery
+      - name: Require Linux descriptor lock checks
+        run: bash scripts/ci/interruption-tests.sh fsidentity
+      - name: Require preview operator checks with separate Linux accounts
+        run: bash scripts/ci/preview-operator.sh
+      - name: Verify abrupt exit during guest file publication
+        run: bash scripts/ci/interruption-tests.sh guestfilestream
       - name: Require Linux service lock fixture passes
         run: bash scripts/ci/service-lock-tests.sh
 
@@ -240,6 +248,8 @@ jobs:
             /root/.cache/go-build
           key: go-nodeclient-${{ hashFiles('go.sum') }}
           restore-keys: go-nodeclient-
+      - name: Verify snapshot progress and restart cases
+        run: bash scripts/ci/interruption-tests.sh nodeclient
       - name: go test ./internal/nodeclient
         run: go test -count=1 -timeout 110m ./internal/nodeclient
 
@@ -456,6 +466,10 @@ jobs:
         env:
           TMPDIR: /tmp/w
         run: go test -count=1 -timeout 40m -v -run "$GUARD_PATTERN" ./internal/hostruntime
+      - name: Verify cancellation during partial launch artifact copies
+        env:
+          TMPDIR: /tmp/w
+        run: bash scripts/ci/interruption-tests.sh hostruntime
       - name: Verify the signed qualification records in a disposable workspace
         env:
           TMPDIR: /tmp/w

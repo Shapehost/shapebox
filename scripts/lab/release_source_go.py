@@ -2,7 +2,7 @@
 import re
 
 from release_source_manifest import BINARIES, _version
-from release_source_notices import LICENCES, TOOLCHAIN, _document, _index, check_binary_source
+from release_source_notices import LICENCES, TOOLCHAIN, _document, _index, check_binary_source, check_purl
 
 _BROWSER = {component for component, _ in LICENCES.values()}
 _RULE = b'=' * 78 + b'\n'
@@ -25,9 +25,14 @@ def _sums(data):
     return sums
 
 
+def _check_go_purl(package, name, version):
+    module = 'stdlib' if name == 'go' else name.lower()
+    escaped = version.replace('+', '%2B').replace('!', '%21')
+    check_purl(package, f'pkg:golang/{module}@{escaped}')
+
+
 def _linked(doc, binary, commit, sums):
     packages = _index(doc.get('packages'), 'name')
-    _index([doc, *packages.values()], 'SPDXID')
     root = packages.pop('bin/' + binary, {})
     check_binary_source(doc, root, commit)
     # The current producer uses the program's SHA-256 in the namespace.
@@ -60,6 +65,10 @@ def _linked(doc, binary, commit, sums):
         elif key not in sums or row.get('sourceInfo') != (
                 'Go module hash ' + sums[key] + ' (go.sum h1, verified against the module cache).'):
             raise ValueError('Go package differs from the release source')
+        location = 'https://go.dev/dl/' if name == 'go' else 'NOASSERTION'
+        if row.get('downloadLocation') != location:
+            raise ValueError('unexpected Go download location')
+        _check_go_purl(row, name, version)
         if row.get('licenseDeclared') != 'NOASSERTION' or row.get('licenseConcluded') != 'NOASSERTION':
             raise ValueError('unexpected Go licence assertion')
         linked[row['SPDXID']] = (key, row.get('comment'))

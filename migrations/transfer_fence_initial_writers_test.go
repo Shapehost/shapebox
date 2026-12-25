@@ -137,7 +137,7 @@ var transferInitialWriters = map[string]string{
  U:CompletePublicationCollection U:CompletePublicationRelease`,
 	"snapshot_publication_tombstones": `
  I:TombstonePublication U:CompletePublicationCollection U:ReassignPublicationCollection
- U:RevokePublicationTombstone U:handOutPublicationCollection U:handOutPublicationCollection`,
+ U:handOutPublicationCollection U:handOutPublicationCollection U:revokePublicationTombstone`,
 	"snapshot_publications": `
  I:CreatePublicationWithFormat U:CancelPublication U:CompletePublication
  U:CompletePublicationCancellationRelease U:CompletePublicationRelease U:dispatchPublication

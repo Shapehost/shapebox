@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -58,6 +59,7 @@ func TestTeardownMixedInventoryNodeReview(t *testing.T) {
 		f := inventoryFixture(p)
 		f.Paired = *proof.Paired
 		checkInventoryChallenges(t, f, func(f nodeteardown.InventoryFixture) { nodeteardown.CheckMixedInventoryFixture(t, signed, f, true) })
+		checkAssignmentPlanBridge(t, signed, p, f, nodeteardown.CheckMixedInventoryFixture)
 		for _, name := range []string{"changed signature", "changed body", "changed assignment", "changed command", "changed terminal", "changed fork head", "changed capture", "changed qualification", "changed scope", "changed tip", "zero witness", "zero inventory"} {
 			t.Run(name, func(t *testing.T) {
 				candidate, local := signed, f
@@ -114,6 +116,7 @@ func TestTeardownOrdinaryInventoryNodeReview(t *testing.T) {
 		consumed = true
 		f := inventoryFixture(p)
 		checkInventoryChallenges(t, f, func(f nodeteardown.InventoryFixture) { nodeteardown.CheckOrdinaryInventoryFixture(t, signed, f, true) })
+		checkAssignmentPlanBridge(t, signed, p, f, nodeteardown.CheckOrdinaryInventoryFixture)
 		for _, name := range []string{"changed scope", "changed command", "changed assignment", "changed qualification", "changed witness"} {
 			t.Run(name, func(t *testing.T) {
 				local := f
@@ -152,5 +155,79 @@ func TestTeardownOrdinaryInventoryNodeReview(t *testing.T) {
 	})
 	if !consumed {
 		t.Fatal("no ordinary PostgreSQL export reached node review")
+	}
+}
+
+// The planner and workspace digests are synthetic. The issuer, signed
+// export, assignment history and replies come from the PostgreSQL fixture.
+func checkAssignmentPlanBridge(t *testing.T, signed teardownproof.SignedReview, p machines.InventoryTestProjection, f nodeteardown.InventoryFixture, compare func(*testing.T, teardownproof.SignedReview, nodeteardown.InventoryFixture, bool)) {
+	t.Helper()
+	checkpoint, err := json.Marshal(p.Head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	install := p.Scope.Installation
+	plan := teardownproof.AssignmentPlan{
+		Plan: sha256.Sum256([]byte("planner")), Request: sha256.Sum256([]byte("request")), Graph: sha256.Sum256([]byte("workspace")),
+		Signature: sha256.Sum256(signed.Signature), Checkpoint: sha256.Sum256(checkpoint), ResponseKey: [32]byte(p.RevalidationKey),
+		PlanFile: install.PlanFile, Intent: install.Intent, Complete: install.Complete, DataIdentity: install.DataIdentity,
+	}
+	pin, err := p.Revalidation.PlanCommitment(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[[32]byte]bool{}
+	for _, tc := range []struct {
+		name             string
+		reads, witnesses int
+		accept           bool
+	}{
+		{"bound", 12, 3, true}, {"last_custody_changed", 12, 2, false}, {"last_reply_plain", 8, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			local := f
+			local.Revalidate = nil
+			reads, calls, witnesses := 0, 0, 0
+			local.Fetch = func(ctx context.Context, node string, nonce [32]byte) (teardownproof.AssignmentAnchor, []byte, error) {
+				witnesses++
+				return f.Fetch(ctx, node, nonce)
+			}
+			custody := func(context.Context) ([32]byte, error) {
+				reads++
+				got := pin
+				if tc.name == "last_custody_changed" && reads == 12 {
+					got[0] ^= 1
+				}
+				return got, nil
+			}
+			local.Bound = &nodeteardown.AssignmentPlanFixture{Plan: plan, Commitment: pin, Fetch: func(ctx context.Context, nonce [32]byte, candidate teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
+				calls++
+				if nonce == [32]byte{} || seen[nonce] || candidate != plan {
+					t.Fatal("unexpected assignment challenge")
+				}
+				seen[nonce] = true
+				if tc.name == "last_reply_plain" && calls == 3 {
+					observation, sig, err := p.Revalidate(ctx, nonce)
+					msg, encodeErr := p.Revalidation.Message(nonce)
+					if err != nil || encodeErr != nil || observation != p.Revalidation || !ed25519.Verify(p.RevalidationKey, msg, sig) {
+						t.Fatal("invalid plain control response", err, encodeErr)
+					}
+					return observation, sig, nil
+				}
+				observation, sig, err := p.RevalidatePlan(ctx, nonce, candidate, custody)
+				if tc.name == "last_custody_changed" && calls == 3 {
+					if err == nil || observation != (teardownproof.Revalidation{}) || sig != nil || ctx.Err() != nil {
+						t.Fatal("custody change did not stop disclosure", err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				return observation, sig, err
+			}}
+			compare(t, signed, local, tc.accept)
+			if calls != 3 || witnesses != tc.witnesses || reads != tc.reads {
+				t.Fatal("unexpected issuer, witness or custody count", calls, witnesses, reads)
+			}
+		})
 	}
 }

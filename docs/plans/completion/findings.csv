@@ -263,7 +263,7 @@ SNP-04,high,open,S22,L18,G4,../../security/findings-register.md#snp-04,Fresh res
 SNP-05,medium,fixed,G4,,G4,../../security/findings-register.md#snp-05,verify on impact,
 SNP-06,medium,open,S24,L09,G4,../../security/findings-register.md#snp-06,Holder inventory and optional key ID digest tested locally - installed provider evidence pending,execution.md#publication-credential-reports
 SNP-07,medium,open,S23,L09,G4,../../security/findings-register.md#snp-07,Worker refused damaged gzip and recovered the original pin in a fixture. Managed rollout remains disabled.,../../reports/s23-compressed-worker-recovery-2026-12-14.md
-SNP-08,medium,open,S22,L09,G4,../../security/findings-register.md#snp-08,384 admission races passed. Installed fairness remains open.,../../reports/s22-publication-slot-2026-12-14.md#repeated-competition
+SNP-08,medium,open,S22,L09,G4,../../security/findings-register.md#snp-08,576 admission races with cancellation and nine release replay handoffs passed. Installed fairness remains open.,../../reports/s22-publication-slot-2026-12-14.md#release-replay-after-another-project-acquires-the-slot
 SNP-09,medium,fixed,G4,,G4,../../security/findings-register.md#snp-09,verify on impact,
 SNP-10,medium,open,S22,L09 L18,G4,../../security/findings-register.md#snp-10,pending,
 SNP-11,medium,open,S22,L09,G4,../../security/findings-register.md#snp-11,Replay syncs completed disk copies before sealing. Partial copies retain their charge. Installed recovery pending.,../../reports/s22-snapshot-backing-2026-12-14.md#file-sync-after-interrupted-local-capture

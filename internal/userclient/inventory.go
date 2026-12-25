@@ -34,9 +34,12 @@ func (c *Client) MachineInventory(ctx context.Context, project, view, after stri
 		}
 		var page struct {
 			Machines  []json.RawMessage `json:"machines"`
-			NextAfter string            `json:"next_after"`
+			NextAfter *string           `json:"next_after"`
 		}
-		if !uniqueKeys(raw) || json.Unmarshal(raw, &page) != nil || page.Machines == nil || len(page.Machines) > limit {
+		// Omission and an empty string both end pagination. Explicit null
+		// must not silently truncate the inventory.
+		page.NextAfter = new(string)
+		if !uniqueKeys(raw) || json.Unmarshal(raw, &page) != nil || page.NextAfter == nil || page.Machines == nil || len(page.Machines) > limit {
 			return nil, errors.New("invalid machine inventory page")
 		}
 		// Check every row before returning a single page or appending it to
@@ -48,14 +51,14 @@ func (c *Client) MachineInventory(ctx context.Context, project, view, after stri
 				Project  string `json:"project_id"`
 				Observed string `json:"observed_state"`
 			}
-			if json.Unmarshal(rawMachine, &m) != nil || m.Project != project || m.Observed == "" || !identifier.MatchString(m.ID) || m.ID <= last ||
+			if json.Unmarshal(rawMachine, &m) != nil || m.Project != project || m.Observed == "" || !validInventoryID(m.ID) || m.ID <= last ||
 				(view != "all" && (m.Observed == "deleted") != (view == "history")) {
 				return nil, errors.New("invalid machine inventory row")
 			}
 			last = m.ID
 		}
-		if page.NextAfter != "" {
-			q.After = page.NextAfter
+		if *page.NextAfter != "" {
+			q.After = *page.NextAfter
 			if len(page.Machines) == 0 || q.After != last || !q.Valid() {
 				return nil, errors.New("invalid machine inventory cursor")
 			}
@@ -64,9 +67,14 @@ func (c *Client) MachineInventory(ctx context.Context, project, view, after stri
 			return raw, nil
 		}
 		all = append(all, page.Machines...)
-		if page.NextAfter == "" {
+		if *page.NextAfter == "" {
 			return json.Marshal(map[string]any{"machines": all})
 		}
 	}
 	return nil, errors.New("machine inventory exceeds the client page bound; use --limit and --after")
+}
+
+func validInventoryID(id string) bool {
+	q := machines.InventoryQuery{View: "all", ID: id, Limit: 1}
+	return id != "" && q.Valid()
 }

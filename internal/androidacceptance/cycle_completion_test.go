@@ -524,3 +524,86 @@ func TestPilotCycleDuration(t *testing.T) {
 	}
 	t.Fatal("missing pilot measurement")
 }
+
+func TestCheckpointProbeStateLiveAndArchived(t *testing.T) {
+	check := func(r *Report, want bool) {
+		t.Helper()
+		raw, err := json.MarshalIndent(r, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.checkCycleEvidence(); (err == nil) != want {
+			t.Errorf("live evidence: want accepted=%t, got %v", want, err)
+		}
+		if ReviewClock(append(raw, '\n'), r.RunID, r.Identity["machine_id"], r.Identity["source_create_operation_id"], r.RequestedCycle, 0, 0) != want {
+			t.Errorf("archived evidence: want accepted=%t", want)
+		}
+	}
+	index := func(r *Report, id string, cycle int) int {
+		t.Helper()
+		for i, a := range r.Assertions {
+			if a.ID == id && a.Cycle == cycle {
+				return i
+			}
+		}
+		t.Fatalf("missing %s at cycle %d", id, cycle)
+		return -1
+	}
+	control := run(t, nil, 100)
+	control.RunID = "android-accept-abcdef123456"
+	check(control, true)
+	cold := index(control, "M0-10.cold.button_retained", 0)
+	state := index(control, "M0-10.app_state", 100)
+	input := index(control, "M0-10.input_after_resume", 100)
+	t.Run("duplicate baseline", func(t *testing.T) {
+		r := *control
+		r.Assertions = slices.Insert(slices.Clone(control.Assertions), cold, control.Assertions[cold])
+		check(&r, false)
+	})
+	for name, damage := range map[string]func([]Assertion){
+		"missing baseline":           func(a []Assertion) { a[cold].ID = "other" },
+		"changed cold button":        func(a []Assertion) { a[cold].Observed = hexN(1, 64) },
+		"changed resumed button":     func(a []Assertion) { a[state].Observed = "swipe left button " + hexN(1, 64) },
+		"changed button after input": func(a []Assertion) { a[input].Observed = "swipe right button " + hexN(1, 64) },
+		"lost prior direction":       func(a []Assertion) { a[state].Observed = a[input].Observed },
+		"ignored final swipe":        func(a []Assertion) { a[input].Observed = a[state].Observed },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := *control
+			r.Assertions = slices.Clone(control.Assertions)
+			damage(r.Assertions)
+			check(&r, false)
+		})
+	}
+
+	// Even and odd scripts leave different directions for the viewers.
+	for name, swipes := range map[string]int{"even graphics": 2, "odd graphics": 3} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			d := driver(w, 2)
+			d.Config.M604 = m604Config(w)
+			d.Config.M604.GraphicsSwipes = swipes
+			r := d.Run(context.Background())
+			r.RunID = control.RunID
+			check(r, true)
+			for _, key := range []string{"graphics_swipes", "concurrent_viewers"} {
+				value := r.Identity[key]
+				r.Identity[key] = "0" + value
+				check(r, false)
+				r.Identity[key] = value
+			}
+			before := index(r, "M6-04.concurrent_same_state", 0)
+			after := index(r, "M6-04.concurrent_input_visible", 0)
+			for i, other := range map[int]int{before: after, after: before} {
+				saved := r.Assertions[i]
+				r.Assertions[i].Observed = r.Assertions[other].Observed
+				check(r, false)
+				r.Assertions[i] = saved
+				r.Assertions[i].Scenario = r.Assertions[i+1].Scenario
+				check(r, false)
+				r.Assertions[i] = saved
+			}
+			check(r, true)
+		})
+	}
+}

@@ -12,13 +12,14 @@ import (
 )
 
 // While the source is offline, a fresh target grant must wait for an
-// in-flight staging release. A rollback preserves the same import.
+// in-flight staging release. After rollback the same import still needs a ready target.
 func TestPublicationRestoreWaitsForTargetHold(t *testing.T) {
-	t.Run("rollback", func(t *testing.T) { checkRestoreHoldAndAbort(t, false) })
-	t.Run("commit", func(t *testing.T) { checkRestoreHoldAndAbort(t, true) })
+	for _, scenario := range []string{"rollback", "commit", "heartbeat_expired"} {
+		t.Run(scenario, func(t *testing.T) { checkRestoreHold(t, scenario) })
+	}
 }
 
-func checkRestoreHoldAndAbort(t *testing.T, commit bool) {
+func checkRestoreHold(t *testing.T, scenario string) {
 	s, db, ctx, _, snap, p, backend := publicationRestoreFixture(t)
 	cert := addRestoreTarget(t, s, db, ctx, snap, "node-b", "bb")
 	if _, err := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '1 hour' WHERE id=$1`, p.NodeID); err != nil {
@@ -47,16 +48,22 @@ func checkRestoreHoldAndAbort(t *testing.T, commit bool) {
  WHERE operation_id=$1 AND released_at IS NULL RETURNING pg_backend_pid()`, c.OperationID).Scan(&owner); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() {
+	authorize := func() error {
 		g, err := s.AuthorizePublicationRestore(wait, cert, c.OperationID, c.SHA256(), executiongrant.PublicationRestoreWriteScope, backend)
 		if err == nil {
 			err = executiongrant.VerifyPublicationRestoreFor(s.signer.PublicKey(), g, executiongrant.PublicationRestoreWriteScope, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, time.Now())
 		} else if g.Signature != "" {
 			err = errors.New("refusal returned signature")
 		}
-		done <- err
-	}()
+		return err
+	}
+	if scenario == "heartbeat_expired" {
+		if _, err := db.ExecContext(wait, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '117 seconds' WHERE id=$1`, c.NodeID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- authorize() }()
 	waitFor := func(blocker int, result <-chan error) int {
 		t.Helper()
 		for {
@@ -75,9 +82,40 @@ func checkRestoreHoldAndAbort(t *testing.T, commit bool) {
 			}
 		}
 	}
+	grantPID := waitFor(owner, done)
+	if scenario == "heartbeat_expired" {
+		// The grant passed initial admission and is blocked on the staging
+		// reference. Observe expiry on the database clock before releasing it.
+		for {
+			var expired bool
+			if err := db.QueryRowContext(wait, `SELECT state <> 'Ready' FROM node_inventory WHERE id=$1`, c.NodeID).Scan(&expired); err != nil {
+				t.Fatal(err)
+			}
+			if expired {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if err := gate.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, ErrNoCapacity) {
+			t.Fatal("grant after target heartbeat expired", err)
+		}
+		if !restoreHoldsHeld(t, db, m.ID) || !remoteHeld(t, db, ctx, p.ID) {
+			t.Fatal("expired target lost restore or publication charges")
+		}
+		if _, err := db.ExecContext(wait, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, c.NodeID); err != nil {
+			t.Fatal(err)
+		}
+		if err := authorize(); err != nil {
+			t.Fatal("grant after target heartbeat refreshed", err)
+		}
+		return
+	}
 	// Abort needs the quota row already held by the grant. Observe
 	// that wait before letting the grant see the settled reference.
-	grantPID := waitFor(owner, done)
+	commit := scenario == "commit"
 	abortDone := make(chan error, 1)
 	go func() {
 		_, _, err := s.AbortPublicationRestore(wait, "operator", "project", m.ID, "queued-abort")

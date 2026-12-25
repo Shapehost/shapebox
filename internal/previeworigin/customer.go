@@ -40,11 +40,8 @@ func reviewCustomerSites(dashboard string, bases []customerBase, reviews map[str
 		if err != nil {
 			return customerSites{}, err
 		}
-		site, err := previewSite(p.hostname)
-		if err != nil || site != review.site {
-			return customerSites{}, ErrInvalid
-		}
-		registration, err := p.customerRegistration("")
+		site := review.site
+		registration, err := p.reviewedRegistration("", site)
 		if err != nil || registrations[registration] {
 			return customerSites{}, ErrInvalid
 		}

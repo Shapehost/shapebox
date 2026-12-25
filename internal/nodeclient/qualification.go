@@ -554,6 +554,18 @@ func (c *Client) qualificationViewLocked(p *qualificationProgress) qualification
 	return qualificationView{progress: *p, epoch: c.qualificationEpoch, node: c.state.NodeID, socket: c.cfg.HelperSocket, smoke: c.qualificationSmoke, lookup: c.qualificationLookup, fence: c.qualificationFence, provenanceLookup: c.qualificationProvenanceLookup, provenanceBind: c.qualificationProvenanceBind}
 }
 
+// All commits after unlocked work must refuse an uncertain identity
+// before modifying progress or archiving a recovery record.
+func (c *Client) checkQualificationViewLocked(p *qualificationProgress, v *qualificationView) error {
+	if c.unconfirmed != nil {
+		return errIdentityUnconfirmed
+	}
+	if c.state.Qualification != p || c.qualificationEpoch != v.epoch || c.state.NodeID != v.node {
+		return errStateChanged
+	}
+	return nil
+}
+
 // commitQualification applies the result of unlocked work to p under mu, then
 // validates and saves, exactly as the former locked sequence did. It applies
 // nothing and returns errStateChanged if p is no longer the installed progress,
@@ -568,8 +580,8 @@ func (c *Client) qualificationViewLocked(p *qualificationProgress) qualification
 func (c *Client) commitQualification(p *qualificationProgress, v *qualificationView, apply func()) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.state.Qualification != p || c.qualificationEpoch != v.epoch || c.state.NodeID != v.node {
-		return errStateChanged
+	if err := c.checkQualificationViewLocked(p, v); err != nil {
+		return err
 	}
 	// apply only replaces fields of p, so the shallow copy restores it.
 	before := *p
@@ -702,6 +714,9 @@ func qualificationRenewalLead(p *qualificationProgress) time.Duration {
 // returns the progress to advance, and bindOnly when current accepted progress
 // needs only its provenance binding.
 func (c *Client) prepareQualificationLocked(generation string, current bool) (*qualificationProgress, bool, error) {
+	if c.unconfirmed != nil {
+		return nil, false, errIdentityUnconfirmed
+	}
 	if e := c.validateQualification(); e != nil {
 		return nil, false, e
 	}
@@ -793,8 +808,8 @@ func (c *Client) resolvePreviousGeneration(ctx context.Context, p *qualification
 func (c *Client) abandonQualification(p *qualificationProgress, v *qualificationView, otherGeneration *hostruntime.Receipt) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.state.Qualification != p || c.qualificationEpoch != v.epoch || c.state.NodeID != v.node {
-		return errStateChanged
+	if err := c.checkQualificationViewLocked(p, v); err != nil {
+		return err
 	}
 	if e := c.archiveQualificationWith(p, "generation_changed", otherGeneration); e != nil {
 		return e

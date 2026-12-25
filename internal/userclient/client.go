@@ -63,8 +63,14 @@ func (e *APIError) Error() string {
 	return "API request rejected: " + e.Code
 }
 
+var tombstoneOperationID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var codePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
+// ValidTombstoneOperationID reports whether id can identify a reviewed deletion.
+func ValidTombstoneOperationID(id string) bool {
+	return tombstoneOperationID.MatchString(id)
+}
 
 func Open(cfg Config) (*Client, error) {
 	u, e := url.Parse(cfg.Origin)
@@ -403,6 +409,12 @@ func (c *Client) RecoverContainedColdCheckpoint(ctx context.Context, name, proje
 	return c.mutate(ctx, name, project, "checkpoint-cold-recover-contained", machine, true)
 }
 
+// RevokePublicationDeletion binds a revocation to one deletion operation.
+// The request name retains that binding across retries.
+func (c *Client) RevokePublicationDeletion(ctx context.Context, name, project, publication, operation string) (json.RawMessage, error) {
+	return c.mutateWith(ctx, name, project, "publication-delete-revoke", publication, false, map[string]string{"tombstone_operation_id": operation})
+}
+
 // ReassignPublicationCollection asks a platform administrator's control plane to
 // move a deletion tombstone's remote collection to another node after the
 // current collector was revoked or declared lost.
@@ -432,7 +444,16 @@ func (c *Client) namedMutation(ctx context.Context, name, project, action, targe
 	if !identifier.MatchString(name) || !identifier.MatchString(project) || !identifier.MatchString(target) {
 		return nil, errors.New("request name, project and target identifiers required")
 	}
-	if (action == "publication-collection-reassign") != (len(extra) == 2 && extra["to_node_id"] != "" && extra["disposition"] != "") {
+	switch {
+	case action == "publication-collection-reassign":
+		if len(extra) != 2 || extra["to_node_id"] == "" || extra["disposition"] == "" {
+			return nil, errors.New("unsupported mutation")
+		}
+	case action == "publication-delete-revoke" && len(extra) != 0:
+		if len(extra) != 1 || !ValidTombstoneOperationID(extra["tombstone_operation_id"]) {
+			return nil, errors.New("tombstone operation ID must be 32 lowercase hex digits")
+		}
+	case len(extra) != 0:
 		return nil, errors.New("unsupported mutation")
 	}
 	if !((action == "checkpoint-cold-recover" || action == "checkpoint-cold-recover-uncertain" || action == "checkpoint-cold-recover-contained") && acknowledge) && action != "checkpoint-cold-dispose" && action != "checkpoint-collect" && action != "checkpoint-cancel" && action != "checkpoint-abort" && action != "checkpoint-suspend-abort" && action != "checkpoint-delete" && action != "suspend" && action != "resume" && action != "create" && action != "start" && action != "stop" && action != "delete" && action != "snapshot-create" && action != "snapshot-delete" && action != "snapshot-restore" && action != "snapshot-publish" && action != "publication-cancel" && action != "publication-restore" && action != "publication-restore-abort" && action != "publication-delete" && action != "publication-delete-revoke" && action != "publication-collection-reassign" {
@@ -486,6 +507,9 @@ func (c *Client) namedMutation(ctx context.Context, name, project, action, targe
 	}
 	key, ok := body["key"].(string)
 	validBody := action == "checkpoint-cold-recover-contained" && acknowledge && len(body) == 3 && body["acknowledge_target_data_loss"] == true && body["acknowledge_termination"] == true || action == "create" && len(body) == 2 && body["template_id"] == target || action == "checkpoint-cold-recover" && acknowledge && len(body) == 2 && body["acknowledge_process_loss"] == true || action == "checkpoint-cold-recover-uncertain" && acknowledge && len(body) == 2 && body["acknowledge_target_data_loss"] == true || action == "publication-collection-reassign" && len(body) == 3 && body["to_node_id"] == extra["to_node_id"] && body["disposition"] == extra["disposition"] || action != "create" && action != "checkpoint-cold-recover" && action != "checkpoint-cold-recover-uncertain" && action != "checkpoint-cold-recover-contained" && action != "publication-collection-reassign" && len(body) == 1
+	if action == "publication-delete-revoke" && len(extra) != 0 {
+		validBody = len(body) == 2 && body["tombstone_operation_id"] == extra["tombstone_operation_id"]
+	}
 	if !ok || len(key) != 64 || !validBody {
 		return nil, errors.New("invalid retained request")
 	}

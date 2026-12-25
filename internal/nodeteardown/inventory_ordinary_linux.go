@@ -20,7 +20,8 @@ func previewOrdinaryInventory(ctx context.Context, in Input, signed inventoryExp
 
 func previewOrdinaryInventoryIn(ctx context.Context, env Environment, in Input, signed inventoryExport, review inventoryReview, local inventoryObservation, generation hostruntime.HostGeneration, receipt string) (pairedInventoryReview, error) {
 	var result pairedInventoryReview
-	if os.Geteuid() != 0 || review.observe == nil || review.witness == nil || !checkpointLive(ctx) {
+	if os.Geteuid() != 0 || review.observe == nil || review.witness == nil || !checkpointLive(ctx) ||
+		review.revalidation != nil && review.revalidation.bound != nil {
 		return result, errInventoryPreview
 	}
 	_, err := buildForReview(ctx, env, in, nil, func(p *planner, host Host, revalidate func() bool) error {
@@ -68,7 +69,7 @@ func (p *planner) reviewOrdinaryInventoryLocked(signed inventoryExport, review i
 	}()
 	var original []hostruntime.TeardownTerminal
 	var request pairedRequestPin
-	var graphDigest string
+	var graphDigest, workspacePath string
 	verified, err := review.verifyOrdinary(p.ctx, signed, local, func(ctx context.Context, keys inventoryWalkKeys) (ordinaryObservation, error) {
 		var empty ordinaryObservation
 		if p.env.Root != "/" || p.env.RootUID != 0 || p.env.heldData == nil || p.env.Drain == nil || p.env.InventoryRequest != nil ||
@@ -88,6 +89,7 @@ func (p *planner) reviewOrdinaryInventoryLocked(signed inventoryExport, review i
 		}
 		if pin == nil {
 			pin = current
+			workspacePath = profile.Workspace
 		} else {
 			defer current.close()
 			if current.mount != pin.mount || current.descriptor.SHA256() != pin.descriptor.SHA256() {
@@ -156,6 +158,18 @@ func (p *planner) reviewOrdinaryInventoryLocked(signed inventoryExport, review i
 	}, revalidate)
 	if err != nil || !checkpointLive(p.ctx) || request.walks != 3 || !hexDigest.MatchString(request.digest) || !hexDigest.MatchString(graphDigest) {
 		return zero, errInventoryPreview
+	}
+	// A final checkpoint read can block. Hold the original workspace
+	// chain through the last comparison with the named DATA directory.
+	if verified.assignmentAuthority.NodeID != "" {
+		final, err := p.pinInventoryRoot(host, workspacePath, ordinaryWorkspacePath)
+		if err != nil {
+			return zero, errInventoryPreview
+		}
+		defer final.close()
+		if pin == nil || final.mount != pin.mount || final.descriptor.SHA256() != pin.descriptor.SHA256() || !checkpointLive(p.ctx) {
+			return zero, errInventoryPreview
+		}
 	}
 	return pairedInventoryReview{verifiedInventory: verified, inventoryPlanBinding: inventoryPlanBinding{requestSHA256: request.digest, graphSHA256: graphDigest}}, nil
 }

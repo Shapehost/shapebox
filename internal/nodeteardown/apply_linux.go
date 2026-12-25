@@ -61,6 +61,7 @@ type applier struct {
 	ctx     context.Context
 	env     Environment
 	fs      *fsys
+	config  *os.File // held through receipt publication, even after rename
 	plan    Plan
 	ip      serviceinstall.Plan
 	sha     string
@@ -87,6 +88,43 @@ func lockTeardownUnitDirectory(fs *fsys) (int, error) {
 		return -1, refused(RefusalInstallerLockBusy, serviceinstall.TeardownUnitDir)
 	}
 	return units, nil
+}
+
+// A partial installation may have stopped before creating configuration.
+// On resume a completed rename also leaves no live directory. Verify that
+// post-state by identity only, without opening any retained files.
+func (a *applier) lockConfiguration(resume bool) error {
+	const path = serviceinstall.TeardownConfigRoot
+	fd, err := a.fs.openDir(path)
+	if errors.Is(err, errAbsent) {
+		if a.objects[path].State == "not_created" {
+			return nil
+		}
+		if resume {
+			for _, act := range a.plan.Actions {
+				if act.Kind == ActionArchive && act.Object == path && a.observeArchive(act) == observedPost {
+					return nil
+				}
+			}
+			return refused(RefusalRecoveryRequired, path)
+		}
+		return refused(RefusalPlanChanged, path)
+	}
+	if err != nil {
+		return refused(RefusalObservationFailed, path)
+	}
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		unix.Close(fd)
+		return refused(RefusalInstallerLockBusy, path)
+	}
+	var held unix.Stat_t
+	named, err := a.fs.stat(path)
+	if err != nil || unix.Fstat(fd, &held) != nil || held.Dev != named.Dev || held.Ino != named.Ino {
+		unix.Close(fd)
+		return refused(RefusalRecoveryRequired, path)
+	}
+	a.config = os.NewFile(uintptr(fd), path)
+	return nil
 }
 
 // Apply runs one teardown-apply. It returns a typed *Refusal on every
@@ -184,6 +222,12 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 			return res, err
 		}
 		defer unix.Close(units)
+		if err := a.lockConfiguration(state == journalCommitted); err != nil {
+			return res, err
+		}
+		if a.config != nil {
+			defer a.config.Close()
+		}
 	}
 	if state != journalCommitted {
 		// Fresh run (or a crash before the journal was committed): the
@@ -1055,7 +1099,10 @@ func (a *applier) act(act Action) error {
 	case ActionVerifyStopped:
 		return nil
 	case ActionForwardingRollback:
-		return a.env.RecoverForwarding(a.ctx)
+		if a.config == nil {
+			return refused(RefusalRecoveryRequired, serviceinstall.TeardownConfigRoot)
+		}
+		return a.env.RecoverForwarding(a.ctx, a.config)
 	case ActionDaemonReload:
 		return a.env.Systemctl(a.ctx, "daemon-reload")
 	case ActionArchive:

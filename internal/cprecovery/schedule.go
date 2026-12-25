@@ -345,14 +345,14 @@ func (s ScheduleRun) log(event string, fields map[string]any) {
 	s.Log.Write(append(raw, '\n'))
 }
 
-// guardBackupRoot requires an existing private directory owned by the
+// guardBackupRoot requires an existing 0700 directory owned by the
 // effective user, outside any Git work tree.
 func guardBackupRoot(root string) error {
 	if !cleanAbs(root) {
 		return errors.New("backup root must be clean and absolute")
 	}
 	st, err := os.Lstat(root)
-	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0o077 != 0 {
+	if err != nil || st.Mode() != os.ModeDir|0o700 {
 		return errors.New("backup root must be an existing private (0700) directory")
 	}
 	if sys, ok := st.Sys().(*syscall.Stat_t); !ok || sys.Uid != uint32(os.Geteuid()) {
@@ -596,6 +596,9 @@ type backupEntry struct {
 // unexpected owner, mode, file type or file name is foreign: it is counted
 // but never deleted.
 func scanEntries(root string) ([]backupEntry, error) {
+	if err := guardBackupRoot(root); err != nil {
+		return nil, err
+	}
 	dirents, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
@@ -627,19 +630,20 @@ func inspectEntry(path string) backupEntry {
 	return e
 }
 
+func sameEntryObject(a, b os.FileInfo) bool {
+	return a != nil && b != nil && os.SameFile(a, b) && a.Mode() == b.Mode() &&
+		a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
 // Recheck the directory, every listed file and the verification decision.
 // A private replacement can have the same size and even identical bytes.
 func (e backupEntry) unchanged(current backupEntry) bool {
-	same := func(a, b os.FileInfo) bool {
-		return a != nil && b != nil && os.SameFile(a, b) && a.Mode() == b.Mode() &&
-			a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
-	}
-	if e.Name != current.Name || e.Foreign || current.Foreign || !same(e.dir, current.dir) || len(e.files) != len(current.files) ||
+	if e.Name != current.Name || e.Foreign || current.Foreign || !sameEntryObject(e.dir, current.dir) || len(e.files) != len(current.files) ||
 		e.Verified != current.Verified || !reflect.DeepEqual(e.Record, current.Record) {
 		return false
 	}
 	for i, f := range current.files {
-		if e.files[i].name != f.name || !same(e.files[i].info, f.info) {
+		if e.files[i].name != f.name || !sameEntryObject(e.files[i].info, f.info) {
 			return false
 		}
 	}
@@ -653,11 +657,11 @@ type entryFile struct {
 }
 
 // entryListing returns the entry's files; it fails for anything but a
-// private directory of the job's user holding only known protected files.
+// 0700 directory of the job's user holding only known protected files.
 // Run the same protection check during ranking and before deletion.
 func entryListing(path string) ([]entryFile, error) {
 	st, err := os.Lstat(path)
-	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0o077 != 0 {
+	if err != nil || st.Mode() != os.ModeDir|0o700 {
 		return nil, errors.New("entry is not a private directory")
 	}
 	if sys, ok := st.Sys().(*syscall.Stat_t); !ok || sys.Uid != uint32(os.Geteuid()) {
@@ -994,8 +998,8 @@ func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionS
 	return st
 }
 
-// removeEntryFile is os.Remove; tests replace it to interrupt a deletion.
-var removeEntryFile = os.Remove
+// Only unlink files. Tests replace this call to interrupt a deletion.
+var removeEntryFile = syscall.Unlink
 
 // deleteEntry removes one entry: the record first, so a partly deleted entry
 // is never taken for verified, then only the known files, then the directory.
@@ -1004,9 +1008,40 @@ func deleteEntry(e backupEntry) error {
 	if !e.unchanged(current) {
 		return errors.New("backup entry changed after retention scan")
 	}
+	if err := guardBackupRoot(filepath.Dir(e.Path)); err != nil {
+		return err
+	}
+	// Keep the directory and its bounded set of files open through
+	// deletion so their inode numbers cannot be reused between checks.
+	dir, err := os.Open(e.Path)
+	if err != nil {
+		return errors.New("backup directory unavailable before removal")
+	}
+	defer dir.Close()
+	if info, err := dir.Stat(); err != nil || !sameEntryObject(e.dir, info) {
+		return errors.New("backup directory changed before removal")
+	}
 	files := current.files
-	sort.Slice(files, func(i, j int) bool { return files[i].name == recordFile && files[j].name != recordFile })
+	for _, f := range files {
+		pin, info, err := openProtected(filepath.Join(e.Path, f.name))
+		if err != nil {
+			return err
+		}
+		defer pin.Close()
+		if !sameEntryObject(f.info, info) {
+			return errors.New("backup file changed before removal")
+		}
+	}
+	if !e.remainingFilesMatch(files) {
+		return errors.New("backup entry changed while opening files")
+	}
+	// The listing is sorted by name. Move the record first while
+	// preserving the order of the remaining files for each comparison.
+	sort.SliceStable(files, func(i, j int) bool { return files[i].name == recordFile && files[j].name != recordFile })
 	for i, f := range files {
+		if i > 0 && !e.remainingFilesMatch(files[i:]) {
+			return errors.New("backup entry changed during removal")
+		}
 		if err := removeEntryFile(filepath.Join(e.Path, f.name)); err != nil {
 			return errors.New("entry file could not be removed")
 		}
@@ -1016,7 +1051,10 @@ func deleteEntry(e backupEntry) error {
 			}
 		}
 	}
-	if err := os.Remove(e.Path); err != nil {
+	if !e.remainingFilesMatch(nil) {
+		return errors.New("backup directory changed during removal")
+	}
+	if err := syscall.Rmdir(e.Path); err != nil {
 		return errors.New("entry directory could not be removed")
 	}
 	if err := syncDir(filepath.Dir(e.Path)); err != nil {
@@ -1025,8 +1063,30 @@ func deleteEntry(e backupEntry) error {
 	return nil
 }
 
+// Removing a child changes directory size and modification time. Check
+// identity and protection again, and require every remaining file unchanged.
+func (e backupEntry) remainingFilesMatch(want []entryFile) bool {
+	if guardBackupRoot(filepath.Dir(e.Path)) != nil {
+		return false
+	}
+	got, err := entryListing(e.Path)
+	if err != nil || len(got) != len(want) {
+		return false
+	}
+	for i, f := range got {
+		if f.name != want[i].name || !sameEntryObject(f.info, want[i].info) {
+			return false
+		}
+	}
+	dir, err := os.Lstat(e.Path)
+	return err == nil && os.SameFile(e.dir, dir) && dir.Mode() == e.dir.Mode()
+}
+
 // writeStatus replaces status.json atomically.
 func writeStatus(root string, st ScheduleStatus) error {
+	if err := guardBackupRoot(root); err != nil {
+		return err
+	}
 	tmp := filepath.Join(root, "."+statusFile+".tmp")
 	if fi, err := os.Lstat(tmp); err == nil {
 		if !fi.Mode().IsRegular() {

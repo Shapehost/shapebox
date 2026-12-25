@@ -59,10 +59,11 @@ type Environment struct {
 
 	// Apply seams (T3). Systemctl is the only systemd mutation (stop,
 	// reset-failed, daemon-reload); RecoverForwarding is the product's
-	// same-boot forwarding rollback. Fault is a test-only crash injector:
+	// same-boot forwarding rollback using the caller's locked configuration
+	// directory. The callback must leave it open and locked. Fault is a test-only crash injector:
 	// a non-nil error at a named point aborts Apply as a crash would.
 	Systemctl         func(ctx context.Context, action string, units ...string) error
-	RecoverForwarding func(ctx context.Context) error
+	RecoverForwarding func(ctx context.Context, config *os.File) error
 	Fault             func(point string) error
 
 	// renumber is a test-only stat seam: it maps the DATA directory's live

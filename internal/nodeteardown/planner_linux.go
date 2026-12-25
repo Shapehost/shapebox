@@ -58,6 +58,8 @@ type planner struct {
 	// Set only for private review of the still-blocked paired plan.
 	blockedDigest string
 	pairedOutput  *pairedOutputReview
+	// Only the private ordinary review may compare the canonical file hash.
+	ordinaryPlan [32]byte
 }
 
 // Build observes one installation and returns its teardown plan, or a typed
@@ -192,6 +194,11 @@ func buildForReview(ctx context.Context, env Environment, in Input, review, ordi
 			p.workload != WorkloadTeardownCompleted || !checkpointLive(ctx) {
 			return empty, errInventoryPreview
 		}
+		raw, err := Encode(plan)
+		if err != nil {
+			return empty, errInventoryPreview
+		}
+		p.ordinaryPlan = sha256.Sum256(raw)
 		locked := p.env
 		locked.Lock = nil
 		checked, valid := false, false

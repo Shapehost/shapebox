@@ -76,6 +76,62 @@ func completedReport(c PublicationCollection) PublicationCollectionResult {
 	return PublicationCollectionResult{PublicationID: c.PublicationID, TombstoneOperationID: c.TombstoneOperationID, PlanSHA256: c.PlanSHA256, Report: report}
 }
 
+func TestPublicationRetentionReviewedUndoPreservesReplacement(t *testing.T) {
+	s, _, ctx, _, _, p, backend := publicationRestoreFixture(t)
+	checkTarget := func(want string) {
+		t.Helper()
+		view, err := s.SnapshotRecovery(ctx, "operator", "project", backend)
+		if err != nil || len(view.Publications) != 1 {
+			t.Fatal("publication recovery", err)
+		}
+		item := view.Publications[0]
+		undo, ok := item.Actions["delete-revoke"]
+		if item.Publication.ID != p.ID || item.TombstoneOperationID != want || !ok || undo.Eligible != (want != "") ||
+			item.RemoteReservedMiB != p.RemoteMiB || item.RemoteReleasedAt != nil {
+			t.Fatalf("undo target %q, want %q, action %+v, remote %d MiB", item.TombstoneOperationID, want, undo, item.RemoteReservedMiB)
+		}
+	}
+	remove := func(key string) string {
+		t.Helper()
+		tomb, replay, err := s.TombstonePublication(ctx, "operator", "project", p.ID, key, time.Hour)
+		if err != nil || replay || tomb.OperationID == "" {
+			t.Fatal("delete", key, replay, err)
+		}
+		checkTarget(tomb.OperationID)
+		return tomb.OperationID
+	}
+	undo := func(key, target string) (PublicationTombstone, bool, error) {
+		return s.RevokeReviewedPublicationTombstone(ctx, "operator", "project", p.ID, key, target)
+	}
+	first := remove("delete-first")
+	result, replay, err := undo("undo-first", first)
+	if err != nil || replay || result.OperationID != first || result.RevokedAt == nil || result.RevokeOperationID == "" {
+		t.Fatal("reviewed undo", result, replay, err)
+	}
+	checkTarget("")
+	second := remove("delete-second")
+	if second == first {
+		t.Fatal("replacement reused the original tombstone")
+	}
+	// A lost response can be replayed after another deletion. The prior
+	// receipt must describe the reviewed tombstone and leave its successor live.
+	again, replay, err := undo("undo-first", first)
+	if err != nil || !replay || again.OperationID != first || again.RevokeOperationID != result.RevokeOperationID {
+		t.Fatal("reviewed undo replay", again, replay, err)
+	}
+	checkTarget(second)
+	for _, request := range []struct{ key, target string }{{"undo-first", second}, {"undo-stale", first}} {
+		if got, replay, err := undo(request.key, request.target); !errors.Is(err, ErrConflict) || replay || got.RevokeOperationID != "" {
+			t.Fatal("accepted changed or stale target", request, got, replay, err)
+		}
+		checkTarget(second)
+	}
+	if got, replay, err := undo("undo-second", second); err != nil || replay || got.OperationID != second || got.RevokedAt == nil {
+		t.Fatal("replacement undo", got, replay, err)
+	}
+	checkTarget("")
+}
+
 func TestPublicationRetentionTombstoneGraceCollectionAndUploadFence(t *testing.T) {
 	s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
 	if _, _, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Minute); !errors.Is(e, ErrInvalid) {
@@ -650,5 +706,37 @@ func TestPublicationCollectionWaitsForLastRestoreReceipt(t *testing.T) {
 				t.Fatal("incorrect machine reservations after collection", err)
 			}
 		})
+	}
+}
+
+func TestPublicationRetentionMismatchedCancellationOperation(t *testing.T) {
+	s, db, ctx, cert, _, _, backend := publicationRestoreFixture(t)
+	p := cancelDispatched(t, s, ctx, cert, backend, "mismatched-release")
+	// Keep the real release receipt, but associate it with a different operation.
+	if _, err := db.ExecContext(ctx, `UPDATE snapshot_publication_cancellations
+ SET cancel_operation_id=$2 WHERE publication_id=$1`, p.ID, p.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.SnapshotRecovery(ctx, "operator", "project", backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range view.Publications {
+		if item.Publication.ID == p.ID {
+			found = true
+			if item.Actions["delete"].Eligible || item.RemoteReservedMiB != p.RemoteMiB || item.Retention != "" {
+				t.Fatal("mismatched cancellation exposed deletion or changed retention", item)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing canceled publication")
+	}
+	if v, replay, err := s.TombstonePublication(ctx, "operator", "project", p.ID, "blocked-delete", time.Hour); !errors.Is(err, ErrConflict) || replay || v.OperationID != "" {
+		t.Fatal("accepted a release from another operation", v, replay, err)
+	}
+	if tombstone, err := s.GetPublicationTombstone(ctx, "operator", "project", p.ID); err != nil || tombstone != nil || !remoteHeld(t, db, ctx, p.ID) {
+		t.Fatal("refusal changed retention", tombstone, err)
 	}
 }

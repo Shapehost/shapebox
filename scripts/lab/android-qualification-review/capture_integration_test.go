@@ -47,7 +47,10 @@ func TestCaptureThroughPostgres(t *testing.T) {
 	}
 	run("CREATE ROLE capture_reader LOGIN")
 	run("GRANT SELECT ON nodes,node_inventory,node_qualifications TO capture_reader")
-	in := fixture(t)
+	// Build a coherent qualification for a different staged initrd.
+	// The independent approval must still reject this current generation.
+	approved := fixture(t).Expected
+	in := initrdFixture(t, false, strings.Repeat("c", 64))
 	c := in.Capture
 	run(`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,last_heartbeat_at,reported_generation,qualification_epoch)
  VALUES($1,'lab-android','1',decode(repeat('ab',32),'hex'),now()-interval '1 hour',now()+interval '1 day',now(),$2,1)`, c.Node, c.Generation)
@@ -59,6 +62,7 @@ func TestCaptureThroughPostgres(t *testing.T) {
 	issued = issued.UTC()
 	in.Expected.From = issued.UnixMicro()
 	in.Expected.Until = issued.Add(5 * time.Minute).UnixMicro()
+	approved.From, approved.Until = in.Expected.From, in.Expected.Until
 	c.Receipt.StartedAt = issued.Add(time.Microsecond)
 	c.Receipt.CompletedAt = issued.Add(2 * time.Microsecond)
 	receipt, err := json.Marshal(c.Receipt)
@@ -111,22 +115,38 @@ func TestCaptureThroughPostgres(t *testing.T) {
 		}
 		// Match Python's sorted JSON without dropping extra fields or
 		// rounding 64-bit values through a floating-point representation.
-		wire, err := json.Marshal(map[string]any{"expected": in.Expected, "capture": json.RawMessage(raw)})
-		if err != nil {
-			t.Fatal(err)
+		review := func(pins expected) (bool, string) {
+			t.Helper()
+			wire, err := json.Marshal(map[string]any{"expected": pins, "capture": json.RawMessage(raw)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoder := json.NewDecoder(bytes.NewReader(wire))
+			decoder.UseNumber()
+			var fields any
+			if err := decoder.Decode(&fields); err != nil {
+				t.Fatal(err)
+			}
+			sorted, err := json.Marshal(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			ok := verify(bytes.NewReader(sorted), &out)
+			return ok, out.String()
 		}
-		decoder := json.NewDecoder(bytes.NewReader(wire))
-		decoder.UseNumber()
-		var fields any
-		if err := decoder.Decode(&fields); err != nil {
-			t.Fatal(err)
+		// Check both bindings independently on the very same captured bytes.
+		profileOnly, artifactsOnly := in.Expected, in.Expected
+		profileOnly.Profile = approved.Profile
+		artifactsOnly.Artifacts = approved.Artifacts
+		for mismatch, pins := range map[string]expected{
+			"both": approved, "profile": profileOnly, "artifacts": artifactsOnly,
+		} {
+			if ok, output := review(pins); ok || output != "" {
+				t.Fatalf("review accepted or emitted evidence for mismatched %s", mismatch)
+			}
 		}
-		sorted, err := json.Marshal(fields)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out bytes.Buffer
-		if !verify(bytes.NewReader(sorted), &out) || out.String() != digest+"\n" {
+		if ok, output := review(in.Expected); !ok || output != digest+"\n" {
 			t.Fatal("verifier rejected captured qualification")
 		}
 	}

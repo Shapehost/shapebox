@@ -20,7 +20,7 @@ const maxNodePages = 2000
 
 type nodePage struct {
 	Nodes     []json.RawMessage `json:"nodes"`
-	NextAfter string            `json:"next_after,omitempty"`
+	NextAfter *string           `json:"next_after,omitempty"`
 }
 
 // NodesPage reads one administrator inventory page of up to limit (1..1000) nodes
@@ -44,11 +44,26 @@ func (c *Client) nodesPage(ctx context.Context, after string, limit int) (nodePa
 	if e != nil {
 		return page, nil, e
 	}
-	if json.Unmarshal(raw, &page) != nil || page.Nodes == nil || len(page.Nodes) > limit {
-		return page, nil, errors.New("invalid node page response")
+	// Omission and an empty cursor end pagination. Explicit null cannot
+	// establish that the inventory is complete.
+	page.NextAfter = new(string)
+	if !uniqueObjectKeys(raw, false) || json.Unmarshal(raw, &page) != nil || page.NextAfter == nil || page.Nodes == nil || len(page.Nodes) > limit {
+		return nodePage{}, nil, errors.New("invalid node page response")
 	}
-	if page.NextAfter != "" && (!maintenanceNodeID.MatchString(page.NextAfter) || page.NextAfter <= after || len(page.Nodes) == 0) {
-		return page, nil, errors.New("invalid node page cursor")
+	last := after
+	for _, row := range page.Nodes {
+		var node struct {
+			ID string `json:"id"`
+		}
+		// Fold struct field names while preserving case-sensitive keys
+		// inside the opaque capabilities document.
+		if !uniqueObjectKeys(row, false) || json.Unmarshal(row, &node) != nil || !maintenanceNodeID.MatchString(node.ID) || node.ID <= last {
+			return nodePage{}, nil, errors.New("invalid node page row")
+		}
+		last = node.ID
+	}
+	if *page.NextAfter != "" && (len(page.Nodes) == 0 || *page.NextAfter != last) {
+		return nodePage{}, nil, errors.New("invalid node page cursor")
 	}
 	return page, raw, nil
 }
@@ -65,10 +80,10 @@ func (c *Client) allNodes(ctx context.Context) (json.RawMessage, error) {
 			return nil, e
 		}
 		all = append(all, page.Nodes...)
-		if page.NextAfter == "" {
+		if *page.NextAfter == "" {
 			return json.Marshal(map[string]any{"nodes": all})
 		}
-		after = page.NextAfter
+		after = *page.NextAfter
 	}
 	return nil, errors.New("node inventory exceeds the client page bound; use --limit and --after")
 }

@@ -1,0 +1,12 @@
+--- a/scripts/lab/checkpoint_transition_handoff.py
++++ b/scripts/lab/checkpoint_transition_handoff.py
+@@ -425,5 +425,8 @@
+                             obj=os.stat(entry.path)
+                             require(not(stat.S_ISCHR(obj.st_mode) and obj.st_rdev==reference.st_rdev),'Active KVM device prevents handoff')
+-                            require('kvm-vm' not in target and 'kvm-vcpu' not in target,'Active KVM workload prevents handoff')
++                            # KVM_CREATE_DEVICE uses the driver's anonymous inode name.
++                            require('kvm-vm' not in target and 'kvm-vcpu' not in target
++                                    and not target.startswith(('anon_inode:kvm-', 'anon_inode:[kvm-')),
++                                    'Active KVM workload prevents handoff')
+             # No disappearing-process/permission exception is accepted as
+             # absence. An uncertain frozen inventory requires explicit recovery.

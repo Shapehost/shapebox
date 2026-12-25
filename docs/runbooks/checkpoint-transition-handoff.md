@@ -8,6 +8,11 @@ requires fresh target qualification. It does not authorize deleting retained
 checkpoints, changing resource policy, rewriting the installer journal or
 retrying an older failed resume.
 
+**The [M5 hold](m5-lab02-installed-transition.md) suspends both handoff
+and recovery for sealed tool `407fc408beb5`.** Its frozen inventory
+can miss active KVM descriptors. The commands below document the
+protocol. Do not run them with this pin.
+
 ## Inputs and execution
 
 Stage the reviewed script with its existing `persistent_user_workflow.py` import
@@ -67,8 +72,10 @@ operators; concurrent external unit/cgroup changes are outside its contract.
 ## Interrupted runs
 
 Keep the entire protected work directory, backups, pending files and staged
-release. Do not rerun a fresh handoff against the same target release. Explicit
-same-boot recovery uses:
+release. Do not rerun a fresh handoff against the same target release. For
+`407fc408beb5`, preserve the current state and escalate without running
+`--recover`. Recovery of a running target uses the same inventory check
+as the forward path. The historical same-boot command was
 
 ```sh
 python3 /reviewed/source/checkpoint_transition_handoff.py \

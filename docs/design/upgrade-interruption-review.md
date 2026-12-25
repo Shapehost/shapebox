@@ -936,3 +936,58 @@ and success, and read-only checks during contention.
 These locks coordinate callers sharing the same directory inode.
 Direct systemd commands, other writers and mount changes still require
 external control. Installed rollback remains unverified.
+
+## Transient freezer read failure on 22 December 2026
+
+At `12e4dbdf5` the [controller test](../../internal/serviceinstall/upgrade_freezer_control_linux_test.go)
+returned a read error on the second sample after the freeze write.
+Both bits indicated a completed freeze. The controller required recovery,
+skipped inventory and refused both cleanup and a later attempt to claim
+ownership and thaw. The only write was the freeze request.
+
+Fourteen Linux ARM64 tests passed three shuffled runs. A temporary Go
+overlay that returned the error without recording lost ownership allowed
+cleanup to thaw. The new test detected the extra write. This fixture uses
+simulated state. Exclusive control of installed services remains open.
+
+## Coordinating node trust changes on 25 December
+
+[Trust staging](../../internal/nodeclient/trust_stage.go) now takes
+the same exclusive directory lock as an upgrade review when the node
+CA is in the installed configuration directory. Apply refuses contention
+before reading the installed CA, identity or rebind record. It retains
+the lock through publication and synchronization of both files.
+A repeat of an already applied step must also acquire the lock.
+Read-only planning remains available.
+
+Only operations using the same directory inode participate. The lock
+does not exclude a direct service manager command, a different CA
+directory or an independent writer. Continue to require exclusive
+operator control and a fresh installed review.
+
+## Configuration ownership during teardown
+
+A writing [teardown](../../internal/nodeteardown/apply_linux.go)
+takes DATA, the unit directory and the live configuration directory in
+that order. It retains the descriptors through receipt publication,
+including when the configuration directory changes name. An installation
+that never created configuration can lack the directory. Resume can
+also recognize the planned directory at its archive destination by
+identity. Read-only checks and completed receipt verification need no
+new writer locks.
+
+[Forwarding recovery](../../internal/serviceinstall/forwarding_teardown_lock_linux.go)
+borrows the original exclusive lock. It checks the named directory and
+mount, the descriptor's exclusive lock and the original directory stamp
+before rollback writes. Standalone preparation and recovery take their own
+lock and verify it against the current directory before reading the
+configuration. A lock on a directory that teardown already archived
+cannot authorize work against its replacement. Preparation rechecks
+ownership before creating journal directories, recording intent, each
+sysctl write and completion. Loss after a write leaves the intent for
+recovery.
+After taking the configuration lock, the trust staging command compares
+the state and configuration paths with its original descriptors. This
+prevents a paused command from writing through a directory that teardown
+already moved. Independent writers and namespace changes still require
+external control. The inventory authorization requirement is unchanged.

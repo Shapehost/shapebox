@@ -138,3 +138,7 @@ func classifyUpgradeInterruption(prior upgradeReplayHistory, tail upgradeInterru
 		return refuse()
 	}
 }
+
+// ErrUpgradedInstallation signals the presence of the upgrade directory.
+// It makes no claim that an upgrade finished or its records are valid.
+var ErrUpgradedInstallation = fmt.Errorf("%w: DATA/service-upgrade exists. Preserve all installation records. Upgrade verification (upgrade-verify) is unavailable", ErrRecoveryRequired)

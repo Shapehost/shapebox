@@ -21,7 +21,8 @@ class CIExtraction(unittest.TestCase):
         self.root = Path(work.name)
         self.tree = self.root / 'tree'
         self.args = ['--version', 'v0.0.0-ci', '--commit', 'a' * 40]
-        for name in ('manifest', 'verify', 'extract', 'tree', 'go', 'module-cache', 'archive'):
+        for name in ('manifest', 'signature', 'verify', 'extract', 'metadata-receipt', 'tree',
+                     'go', 'module-cache', 'archive'):
             self.args.extend(['--' + name, str(self.root / name)])
         self.report = {'source_commit': 'a' * 40, 'go_checks': {'embedded_dependencies': 24}}
         patch = mock.patch.object(tool.release_source_buildinfo, 'compare', return_value=self.report)
@@ -45,7 +46,8 @@ class CIExtraction(unittest.TestCase):
         for directory in [self.tree, *(p for p in self.tree.rglob('*') if p.is_dir())]:
             directory.chmod(0o755)
         self.manifest = dict(format=4, product='shapebox', version='v0.0.0-ci', source_commit='a' * 40,
-                             os='linux', arch='amd64', files=files)
+                             os='linux', arch='amd64', key_id='b' * 64, files=files)
+        (self.root / 'signature').write_bytes(bytes(range(64)))
         self.write_inputs()
 
     def write_inputs(self):
@@ -53,14 +55,24 @@ class CIExtraction(unittest.TestCase):
             obj = self.manifest if name == 'manifest' else dict(operation=name, manifest=self.manifest, compat=self.compat)
             (self.root / name).write_text(json.dumps(obj, separators=(',', ':')) + '\n')
 
+        files = [entry for entry in self.manifest['files'] if entry['path'] == self.compat_path
+                 or not entry['path'].startswith(('share/', 'bin/'))]
+        receipt = dict(operation='verify-metadata', archive_verified=False, format=4, product='shapebox',
+                       version='v0.0.0-ci', os='linux', arch='amd64', source_commit='a' * 40, key_id='b' * 64,
+                       manifest_sha256=hashlib.sha256((self.root / 'manifest').read_bytes()).hexdigest(),
+                       signature_sha256=hashlib.sha256((self.root / 'signature').read_bytes()).hexdigest(),
+                       security_epoch=0, files=files)
+        (self.root / 'metadata-receipt').write_text(json.dumps(receipt, separators=(',', ':')) + '\n')
+
     def invoke(self, success=False, comparison_error=False):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = tool.main(self.args)
         if success:
             self.assertEqual((status, err.getvalue()), (0, ''))
-            self.assertEqual(json.loads(out.getvalue()), dict(verified_files=18, verified_receipts=['verify', 'extract'],
-                                                              source_comparison=self.report))
+            self.assertEqual(json.loads(out.getvalue()), dict(
+                verified_files=18, verified_receipts=['verify', 'extract', 'verify-metadata'],
+                source_comparison=self.report))
         else:
             self.assertEqual((status, out.getvalue()), (2, ''))
             self.assertIn('failed', err.getvalue())
@@ -73,6 +85,37 @@ class CIExtraction(unittest.TestCase):
 
     def test_roundtrip(self):
         self.invoke(success=True)
+
+    def test_metadata_scope_and_identity(self):
+        path = self.root / 'metadata-receipt'
+        receipt = json.loads(path.read_bytes())
+        for field, value in [('operation', 'verify'), ('archive_verified', True), ('archive_verified', 0),
+                             ('manifest', self.manifest), ('source_commit', 'e' * 40), ('key_id', 'e' * 64),
+                             ('manifest_sha256', 'e' * 64), ('signature_sha256', 'e' * 64),
+                             ('security_epoch', 1), ('security_epoch', False)]:
+            with self.subTest(field=field, value=value):
+                path.write_text(json.dumps({**receipt, field: value}, separators=(',', ':')) + '\n')
+                self.invoke()
+
+    def test_exact_metadata_files(self):
+        path = self.root / 'metadata-receipt'
+        receipt = json.loads(path.read_bytes())
+        files = receipt['files']
+        self.assertEqual(len(files), 9)
+        binary = next(row for row in self.manifest['files'] if row['path'] == 'bin/shapebox')
+        for altered in ([row for row in files if row['path'] != self.compat_path],
+                        files[::-1], files + [binary], files[:-1] + [files[0]],
+                        [dict(files[0], mode=0o600)] + files[1:]):
+            path.write_text(json.dumps(dict(receipt, files=altered), separators=(',', ':')) + '\n')
+            self.invoke()
+
+    def test_metadata_requires_exact_signature(self):
+        signature = self.root / 'signature'
+        signature.write_bytes(bytes(64))
+        self.invoke()
+        signature.write_bytes(bytes(63))
+        self.write_inputs()
+        self.invoke()
 
     def test_lab_inventory_still_excludes_compat(self):
         with self.assertRaises(tool.Refused):
@@ -106,7 +149,7 @@ class CIExtraction(unittest.TestCase):
         self.invoke()
 
     def test_comparison_inputs_required(self):
-        for flag in ('--go', '--module-cache', '--archive'):
+        for flag in ('--go', '--module-cache', '--archive', '--signature', '--metadata-receipt'):
             index = self.args.index(flag)
             with self.subTest(flag=flag), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as exc:

@@ -186,7 +186,13 @@ to changing these seeded rows (`hold_snapshot`, `verify_publication`,
 `damage_manifests` and `revoke_operator`). No fixture HTTP endpoint is installed.
 The driver must confirm API, CLI, desktop, mobile, stale-action and
 [damaged manifest](reports/m4-recovery-display-2026-12-14.md) checks before
-writing completion. The server removes credential handoff/control files,
+writing completion. On desktop and mobile the ready snapshot and released
+publication must both show a disabled Restore button and explain the
+missing immutable initramfs. The driver reports `restore_blocked` after
+checking both layouts. The server verifies that no restore reference
+or operation was created and both reservations remain charged.
+
+The server removes credential handoff/control files,
 closes its listener and drops only its generated schema. `fixture-result.json` contains sanitized completion and schema
 cleanup results. Source compilation or an opt-in test skip is not fixture execution.
 

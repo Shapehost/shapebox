@@ -139,8 +139,6 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 		}
 		if runtime != nil && c.RebootRecovery != nil {
 			runtime.rebootRecovery = &hostruntime.RebootRecoveryPolicy{StateDirectory: c.RebootRecovery.StateDirectory, StateDirectoryIdentity: c.RebootRecovery.StateDirectoryIdentity, AllowedParents: append([]string(nil), c.RebootRecovery.AllowedParents...), NodeID: runtime.trust.NodeID, PublicKey: runtime.trust.PublicKey}
-			runtime.rebootPreparations = hostruntime.NewRebootPreparationManager(ctx, *runtime.rebootRecovery, runtime.generation)
-			defer runtime.rebootPreparations.Close()
 		}
 		if smoke == nil {
 			smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
@@ -170,6 +168,12 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 	for _, runtime := range runtimes {
 		if runtime != nil {
 			runtime.generation = measuredGeneration(metrics, runtime.generation)
+			// Preparation must capture the measured callback, including
+			// when its worker starts a run shared with other requests.
+			if runtime.rebootRecovery != nil && runtime.rebootPreparations == nil {
+				runtime.rebootPreparations = hostruntime.NewRebootPreparationManager(ctx, *runtime.rebootRecovery, runtime.generation)
+				defer runtime.rebootPreparations.Close()
+			}
 		}
 	}
 

@@ -2105,7 +2105,7 @@
           "legendFormat": "{{instance}}"
         }
       ],
-      "description": "ShapeboxPreviewCertificateExpiring (21 days) and ShapeboxPreviewCertificateExpiryCritical (7 days). The gateway re-reads its certificate every minute, so a renewal shows as a step up; no series value (NaN) means the preview gateway is disabled.",
+      "description": "ShapeboxPreviewCertificateExpiring (21 days) and ShapeboxPreviewCertificateExpiryCritical (7 days). Only the shared gateway reloads files. Customer service may end before leaf expiry. NaN means no certificate is being served.",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -2121,7 +2121,7 @@
     {
       "id": 51,
       "type": "table",
-      "title": "Preview certificate reload",
+      "title": "Preview certificate and customer publication",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2172,6 +2172,18 @@
                 "value": "dateTimeAsIso"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
           }
         ]
       },
@@ -2211,9 +2223,27 @@
           },
           "expr": "shapebox_preview_certificate_last_reload_failure_timestamp_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"} * 1000",
           "legendFormat": "last refusal {{instance}}"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "shapebox_customer_preview_end_timestamp_seconds{job=\"shapebox-control-plane\", instance=~\"$instance\"} * 1000",
+          "legendFormat": "customer cutoff {{instance}}"
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "shapebox_customer_preview_listener_failed{job=\"shapebox-control-plane\", instance=~\"$instance\"}",
+          "legendFormat": "customer listener failed {{instance}}"
         }
       ],
-      "description": "reload failing: ShapeboxPreviewCertificateReloadFailing at 1 (changed files refused, the old pair is still served). not after: the served certificate's expiry. last load: startup or the last accepted reload. last refusal: 1970 when nothing was refused since startup.",
+      "description": "Shared previews report reload failures and file load times. Customer previews report the reviewed cutoff and a failure flag. A value of 1 means the listener stopped unexpectedly. Expiry and retirement after repeated approval failures both leave the flag at 0. If served certificate expiry is NaN before cutoff, check the control-plane log for early retirement.",
       "options": {
         "showHeader": true
       }

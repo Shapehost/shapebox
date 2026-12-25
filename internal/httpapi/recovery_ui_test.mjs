@@ -97,7 +97,7 @@ test('recovery verifies admitted operation before displaying a reply and retains
  const fork={machine:{id:'m',project_id:'project',operation_id:'op',current_operation_id:'op'}};
  const publication={publication:{id:'p',project_id:'project',snapshot_id:'s',operation_id:'op'}};
  const cancel={publication:{id:'p',project_id:'project',operation_id:'original',cancel_operation_id:'cancel'}};
- const tombstone={tombstone:{publication_id:'p',project_id:'project',operation_id:'delete'}};
+ const tombstone={tombstone:{publication_id:'p',project_id:'project',operation_id:'a'.repeat(32)}};
  const undo={tombstone:{...tombstone.tombstone,revoke_operation_id:'undo'}};
  const abort={abort:{command:{machine_id:'m',restore_project_id:'project',operation_id:'restore'},abort:{abort_operation_id:'abort',spec:{restore:{operation_id:'restore',project_id:'project',identity:{machine_id:'m'}}}}}};
  const deletion={operation:{action:'delete',snapshot_id:'s',operation_id:'op',command:{project_id:'project',action:'delete',snapshot_id:'s',operation_id:'op'}}};
@@ -114,7 +114,7 @@ test('recovery verifies admitted operation before displaying a reply and retains
   const a=app();await settle();a.run("projectID='project';canManage=true");
   const reply=body=>({status:202,ok:true,json:async()=>body});
   a.responses.push(reply(bad));
-  await a.run("beginRecovery('"+action+"','/v1/projects/project/"+path+"',{eligible:true})");
+  await a.run("beginRecovery('"+action+"','/v1/projects/project/"+path+"',{eligible:true},'a'.repeat(32))");
   const first=a.calls.at(-1);
   assert.equal(a.get('retry-recovery').hidden,false);
   assert.doesNotMatch(a.get('recovery-message').textContent,/accepted|foreign/);
@@ -223,19 +223,200 @@ test('cold recovery tracks the requested operation and preserves the key on inco
  }
 });
 
+test('recovery shows only the current cancellation refusal and clears it after drain',async()=>{
+ const a=app();await settle();
+ const pub={id:'1'.repeat(32),node_id:'node',cancel_operation_id:'2'.repeat(32),state:'canceling'};
+ const refusal={publication_id:pub.id,node_id:pub.node_id,cancel_operation_id:pub.cancel_operation_id,reason:'node_journal_full',journal_records:1024,refusals:3,first_refused_at:'2026-12-01T10:00:00Z',last_refused_at:'2026-12-01T10:04:00Z',details:'private debug text'};
+ function render(refusal){
+  const view={publications:[{publication:{...pub,cancellation_refusal:refusal},remote_reserved_mib:42}]};
+  a.run("projectID='project';canManage=true;recoveryData="+JSON.stringify(view)+";renderRecovery()");
+  return a.get('recovery-list').children[0];
+ }
+ const blocked=render(refusal);
+ assert.equal(field(blocked,'Cancellation refusal'),'node_journal_full');
+ assert.equal(field(blocked,'Journal records'),'1024');
+ assert.equal(field(blocked,'Refusals'),'3');
+ assert.equal(field(blocked,'First refusal'),new Date(refusal.first_refused_at).toLocaleString());
+ assert.equal(field(blocked,'Last refusal'),new Date(refusal.last_refused_at).toLocaleString());
+ assert.match(field(blocked,'Cancellation status'),/journal is full/);
+ assert.ok(blocked.children[1].children.every(c=>!c.textContent.includes('private debug text')));
+ const hostile=render({...refusal,reason:'<img>'});
+ assert.equal(field(hostile,'Cancellation refusal'),'<img>');
+ assert.doesNotMatch(field(hostile,'Cancellation status'),/journal is full/);
+ for(const key of ['publication_id','node_id','cancel_operation_id']){
+  assert.equal(field(render({...refusal,[key]:'other'}),'Cancellation refusal'),undefined);
+ }
+ const drained=render();
+ assert.equal(field(drained,'Cancellation refusal'),undefined);
+ assert.equal(field(drained,'Last refusal'),undefined);
+ assert.match(field(drained,'Cancellation status'),/Waiting for the node/);
+ assert.equal(field(drained,'Current remote reservation'),'42 MiB');
+ pub.state='canceled_dispatched';
+ const released=render(refusal);
+ assert.equal(field(released,'Cancellation refusal'),undefined);
+ assert.equal(field(released,'Cancellation status'),undefined);
+ assert.equal(field(released,'Current remote reservation'),'42 MiB');
+});
+
+test('cancel uses refreshed publication holds for cleanup guidance',async()=>{
+ const a=app();await settle();
+ const project='1'.repeat(32),id='2'.repeat(32);
+ const pub={id,project_id:project,snapshot_id:'3'.repeat(32),operation_id:'4'.repeat(32),state:'pending'};
+ const view=item=>({project_id:project,snapshots:[],restores:[],publications:[item]});
+ const pending=view({publication:pub,actions:{cancel:{eligible:true}},remote_reserved_mib:42,staging_reserved_mib:40,source_reference_held:true});
+ a.run("projectID='"+project+"';canManage=true;recoveryData="+JSON.stringify(pending)+";renderRecovery()");
+ const row=()=>a.get('recovery-list').children[0];
+ const accepted={...pub,state:'canceling',cancel_operation_id:'5'.repeat(32)};
+ const stopped={...accepted,state:'canceled_dispatched'};
+ const observed=(retention,remote,action)=>({status:200,ok:true,json:async()=>view({
+  publication:stopped,retention,remote_reserved_mib:remote,staging_reserved_mib:0,source_reference_held:false,actions:{delete:action}
+ })});
+ a.responses.push({status:202,ok:true,json:async()=>({publication:accepted})},observed('',42,{eligible:true}));
+ await row().children.find(c=>c.textContent==='Cancel').listeners.click();
+ assert.equal(a.calls.at(-2).options.method,'POST');
+ assert.equal(a.calls.at(-2).path,'/v1/projects/'+project+'/publications/'+id+'/cancel');
+ assert.equal(a.calls.at(-1).path,'/v1/projects/'+project+'/snapshot-recovery');
+ assert.match(a.get('recovery-message').textContent,/Request accepted/);
+ assert.doesNotMatch(a.get('recovery-message').textContent,/canceling/);
+ assert.equal(field(row(),'State'),'canceled_dispatched');
+ assert.equal(field(row(),'Current remote reservation'),'42 MiB');
+ assert.match(field(row(),'Next step'),/choose Delete on this publication/);
+ for(const [retention,remote,action,expected] of [
+  ['',42,{eligible:false,reason:'Reboot recovery fence'},/Reboot recovery fence/],
+  ['tombstoned',42,{eligible:false},/after collection/],
+  ['collecting',42,{eligible:false},/after collection/],
+  ['collected',0,{eligible:false},null],
+  ['',0,{eligible:false},null]
+ ]){
+  a.responses.push(observed(retention,remote,action));
+  await a.run('refreshRecovery()');
+  const step=field(row(),'Next step');
+  if(expected)assert.match(step,expected);
+  else assert.equal(step,undefined);
+ }
+});
+
+test('publication delete and undo follow refreshed retention and keep the reviewed deletion on retry',async()=>{
+ const project='1'.repeat(32),id='2'.repeat(32),original='3'.repeat(32),replacement='4'.repeat(32);
+ const pub={id,project_id:project,state:'released'};
+ const deletion={project_id:project,publication_id:id,operation_id:original};
+ const revoked={...deletion,revoke_operation_id:'5'.repeat(32)};
+ const reply=(value,status=200)=>({status,ok:status<400,json:async()=>value});
+ const observed=(retention,operation,undo={eligible:retention==='tombstoned'})=>reply({
+  project_id:project,snapshots:[],restores:[],publications:[{
+   publication:pub,remote_reserved_mib:42,retention,tombstone_operation_id:operation,
+   actions:{delete:{eligible:!retention},'delete-revoke':undo}
+  }]
+ });
+ for(const outcome of ['retained','conflict','replacement']){
+  const a=app();await settle();
+  const row=()=>a.get('recovery-list').children[0];
+  const button=label=>row().children.find(c=>c.textContent===label);
+  a.run("projectID='"+project+"';canManage=true");
+  a.responses.push(observed(''),reply({tombstone:deletion},202),observed('tombstoned',original));
+  await a.run('refreshRecovery()');
+  await button('Delete').listeners.click();
+  const post=a.calls.at(-2);
+  assert.equal(post.path,'/v1/projects/'+project+'/publications/'+id+'/delete');
+  assert.deepEqual(JSON.parse(post.options.body),{key:'stable-key'});
+  assert.match(field(row(),'Next step'),/Undo delete before collection/);
+  assert.equal(button('Undo delete').disabled,false);
+  assert.doesNotMatch(a.get('recovery-message').textContent,/operation_id/);
+  if(outcome==='conflict'){
+   a.responses.push(reply({error:'conflict'},409),observed('collecting',original));
+  }else if(outcome==='replacement'){
+   a.responses.push(reply({tombstone:{...revoked,operation_id:replacement}},202));
+  }else{
+   a.responses.push(reply({tombstone:revoked},202),observed(''));
+  }
+  const index=a.calls.length;
+  await button('Undo delete').listeners.click();
+  const undo=a.calls[index];
+  assert.equal(undo.path,post.path+'-revoke');
+  assert.deepEqual(JSON.parse(undo.options.body),{key:'stable-key',tombstone_operation_id:original});
+  if(outcome==='replacement'){
+   assert.equal(a.get('retry-recovery').hidden,false);
+   assert.doesNotMatch(a.get('recovery-message').textContent,/accepted/);
+   a.responses.push(observed('tombstoned',replacement),reply({tombstone:revoked,replayed:true},202),observed('tombstoned',replacement));
+   await a.run('refreshRecovery()');
+   await a.get('retry-recovery').listeners.click();
+   assert.equal(a.calls.at(-2).options.body,undo.options.body);
+   assert.equal(field(row(),'Retention'),'tombstoned');
+   assert.match(field(row(),'Next step'),/Undo delete before collection/);
+   assert.equal(button('Undo delete').disabled,false);
+   assert.doesNotMatch(a.get('recovery-message').textContent,/revoke_operation_id/);
+  }else if(outcome==='conflict'){
+   assert.match(a.get('recovery-message').textContent,/Request rejected/);
+   assert.match(field(row(),'Next step'),/no longer be undone/);
+   assert.equal(button('Undo delete').disabled,true);
+  }else{
+   assert.equal(field(row(),'Retention'),'Retained');
+   assert.equal(field(row(),'Next step'),undefined);
+   assert.equal(button('Undo delete').disabled,true);
+   assert.equal(button('Delete').disabled,false);
+  }
+  assert.equal(a.get('retry-recovery').hidden,true);
+  assert.equal(field(row(),'Current remote reservation'),'42 MiB');
+ }
+});
+
+test('undo requires an identified live deletion and respects the recovery fence',async()=>{
+ const a=app();await settle();
+ a.run("projectID='project';canManage=true");
+ for(const [retention,operation,eligible] of [
+  ['tombstoned',undefined,true],['tombstoned','A'.repeat(32),true],['tombstoned','1'.repeat(31),true],
+  ['tombstoned','2'.repeat(32),false],['collecting','3'.repeat(32),true]
+ ]){
+  const item={publication:{id:'1'.repeat(32),state:'released'},retention,tombstone_operation_id:operation,
+   actions:{'delete-revoke':{eligible,reason:'Reboot recovery fence'}}};
+  a.run('recoveryData='+JSON.stringify({publications:[item]})+';renderRecovery()');
+  const row=a.get('recovery-list').children[0];
+  const undo=row.children.find(c=>c.textContent==='Undo delete');
+  assert.equal(undo.disabled,true);
+  if(!eligible)assert.match(field(row,'Next step'),/Reboot recovery fence/);
+  const calls=a.calls.length;
+  await undo.listeners.click();
+  assert.equal(a.calls.length,calls);
+ }
+});
+
+test('a successful manual refresh clears a read error but keeps the unconfirmed cancellation key',async()=>{
+ const a=app();await settle();
+ const project='1'.repeat(32),id='2'.repeat(32),path='/v1/projects/'+project+'/publications/'+id+'/cancel';
+ const unavailable={status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})};
+ const view={project_id:project,snapshots:[],restores:[],publications:[{publication:{id,project_id:project,state:'canceling'}}]};
+ a.responses.push(unavailable,unavailable,{status:200,ok:true,json:async()=>view},unavailable);
+ a.run("projectID='"+project+"';canManage=true");
+ await a.run("beginRecovery('cancel','"+path+"',{eligible:true})");
+ const first=a.calls.at(-1);
+ await a.run('refreshRecovery()');
+ assert.match(a.get('recovery-message').textContent,/Recovery state unavailable/);
+ await a.run('refreshRecovery()');
+ const notice=a.get('recovery-message').textContent;
+ assert.doesNotMatch(notice,/unavailable/);
+ assert.match(notice,/Retry preserves/);
+ assert.equal(a.get('recovery-list').children.length,1);
+ assert.equal(a.get('retry-recovery').hidden,false);
+ await a.get('retry-recovery').listeners.click();
+ assert.equal(a.calls.at(-1).path,path);
+ assert.equal(a.calls.at(-1).options.body,first.options.body);
+});
+
 test('recovery distinguishes counted failures, terminal import cleanup and publication retention',async()=>{
  const a=app();await settle();
- const view={snapshots:[],publications:[
-  {publication:{id:'a',state:'released'}},
-  {publication:{id:'b',state:'released'},retention:'collecting',remote_reserved_mib:17},
-  {publication:{id:'c',state:'released'},retention:'collected',remote_reserved_mib:0},
+ const view={project_id:'project',snapshots:[],publications:[
+  {publication:{id:'a'.repeat(32),project_id:'project',state:'released'}},
+  {publication:{id:'b'.repeat(32),project_id:'project',state:'released'},retention:'collecting',remote_reserved_mib:17},
+  {publication:{id:'c'.repeat(32),project_id:'project',state:'released'},retention:'collected',remote_reserved_mib:0},
  ],restores:[
-  {machine_id:'new',state:'pending'},
-  {machine_id:'retry',state:'pending',failure:{last_class:'timeout',terminal_failures:2,terminal:false,details:'private debug text'}},
-  {machine_id:'draining',state:'failed_releasing',staging_reserved_mib:32,reference_held:true,failure:{last_class:'store_missing',terminal_failures:5,terminal_class:'store_missing',terminal:true}},
-  {machine_id:'done',state:'failed',staging_reserved_mib:0,reference_held:false,failure:{last_class:'integrity_mismatch',terminal_failures:5,terminal_class:'integrity_mismatch',terminal:true}}
+  {machine_id:'1'.repeat(32),operation_id:'5'.repeat(32),publication_id:'a'.repeat(32),state:'pending'},
+  {machine_id:'2'.repeat(32),operation_id:'6'.repeat(32),publication_id:'a'.repeat(32),state:'pending',failure:{last_class:'timeout',terminal_failures:2,terminal:false,details:'private debug text'}},
+  {machine_id:'3'.repeat(32),operation_id:'7'.repeat(32),publication_id:'a'.repeat(32),state:'failed_releasing',staging_reserved_mib:40,reference_held:true,failure:{last_class:'store_missing',terminal_failures:5,terminal_class:'store_missing',terminal:true}},
+  {machine_id:'4'.repeat(32),operation_id:'8'.repeat(32),publication_id:'a'.repeat(32),state:'failed',staging_reserved_mib:0,reference_held:false,failure:{last_class:'integrity_mismatch',terminal_failures:5,terminal_class:'integrity_mismatch',terminal:true}}
  ]};
- a.run("projectID='project';canManage=true;recoveryData="+JSON.stringify(view)+";renderRecovery()");
+ a.run("projectID='project';canManage=true");
+ a.responses.push({status:200,ok:true,json:async()=>view});
+ await a.run('refreshRecovery()');
  const [retained,collecting,collected,fresh,retry,draining,done]=a.get('recovery-list').children;
  assert.deepEqual([retained,collecting,collected].map(r=>field(r,'Retention')),['Retained','collecting','collected']);
  assert.equal(field(collecting,'Current remote reservation'),'17 MiB');
@@ -245,7 +426,7 @@ test('recovery distinguishes counted failures, terminal import cleanup and publi
  assert.equal(field(retry,'Terminal failure'),undefined);
  assert.ok(retry.children[1].children.every(c=>!c.textContent.includes('private debug text')));
  assert.deepEqual([draining,done].map(r=>[field(r,'State'),field(r,'Terminal failure'),field(r,'Current staging reservation'),field(r,'Reference held')]),[
-  ['failed_releasing','store_missing','32 MiB','Yes'],['failed','integrity_mismatch','0 MiB','No']
+  ['failed_releasing','store_missing','40 MiB','Yes'],['failed','integrity_mismatch','0 MiB','No']
  ]);
 });
 

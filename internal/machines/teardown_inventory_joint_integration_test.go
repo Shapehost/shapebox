@@ -1001,6 +1001,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			t.Log("heartbeat change withheld the signed response until a fresh sequence review")
 		}
 	} else {
+		var baseline jointtest.OrdinaryBaseline
+		receive(&baseline)
 		set, _ := fixtureAssignment(scope, first)
 		set.Owners[0].HeadOperationID = head.OperationID
 		set.Owners[0].CommandSHA256 = head.SHA256()
@@ -1017,12 +1019,84 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("wrong refresh signer")
 			}
 			seen := map[[32]byte]bool{}
-			// R requests a signed refresh and W requests the witness.
-			const sequence = "RWRWRW" + "R" + "RW" + "RWR"
+			// Fix custody before receiving any plan challenges. The child
+			// supplied only the local baseline before this export was signed.
+			checkpoint, err := json.Marshal(p.Head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			retained := teardownproof.AssignmentPlan{
+				Plan: baseline.Plan, Request: baseline.Request, Graph: baseline.Graph,
+				PlanFile: installation.PlanFile, Intent: installation.Intent, Complete: installation.Complete, DataIdentity: installation.DataIdentity,
+				Signature: sha256.Sum256(signed.Signature), ResponseKey: [32]byte(refreshKey), Checkpoint: sha256.Sum256(checkpoint),
+			}
+			pin, err := p.Revalidation.PlanCommitment(retained)
+			if err != nil || pin == [32]byte{} {
+				t.Fatal("missing ordinary plan pin", err)
+			}
+			record, err := p.Revalidation.EncodeAssignmentRecord(retained)
+			if err != nil {
+				t.Fatal(err)
+			}
+			issuer, anchor, err := p.retainIssuer(retained)
+			p.retainIssuer = nil
+			if err != nil || len(issuer) == 0 || anchor.Expected != p.Revalidation ||
+				anchor.RecordSHA256 != sha256.Sum256(issuer) || anchor.PlanSHA256 != sha256.Sum256(record) {
+				t.Fatal("unexpected ordinary issuer evidence", err)
+			}
+			recordPin := sha256.Sum256(record)
+			encoded, anchorPin, err := anchor.encode()
+			if err != nil || anchorPin != sha256.Sum256(encoded) {
+				t.Fatal("invalid assignment anchor", err)
+			}
+			clear(encoded)
+			clear(issuer)
+			clear(record)
+			paths := freshAssignmentPaths(t)
+			published, err := p.publishIssuer(ctx, retained, paths)
+			p.publishIssuer = nil
+			if err != nil || published != anchorPin {
+				t.Fatal("assignment publication failed", err)
+			}
+			anchorPath, issuerPath, planPath := paths.Anchor, paths.Issuer, paths.Plan
+			// R refreshes, W asks for the witness, P binds a refresh
+			// to the retained plan, and C checks the completed comparison.
+			const comparisons = "RWRWRWC" + "PWPWPWC"
+			// One more signed response races a byte-identical record replacement.
+			const sequence = comparisons + "P" + "RWRWRW" + "R" + "RW" + "RWR"
 			for i, kind := range sequence {
+				switch kind {
+				case 'C':
+					var got [32]byte
+					receive(&got)
+					if got != pin {
+						t.Fatal("wrong ordinary commitment", i)
+					}
+					if i == len("RWRWRWC")-1 {
+						send(recordPin)
+					}
+					if i == len(comparisons)-1 {
+						t.Logf("ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=%t", starts[0].Restart)
+					}
+					continue
+				case 'P':
+					var request jointtest.OrdinaryChallenge
+					receive(&request)
+					if request.Nonce == [32]byte{} || seen[request.Nonce] || request.Plan != retained {
+						t.Fatal("unexpected ordinary plan challenge", i)
+					}
+					seen[request.Nonce] = true
+					observation, sig, err := p.revalidateReopenedPlan(ctx, request.Nonce, request.Plan, anchorPin, anchorPath, issuerPath, planPath)
+					msg, messageErr := p.Revalidation.PlanMessage(retained, request.Nonce)
+					if err != nil || messageErr != nil || observation != p.Revalidation || !ed25519.Verify(refreshKey, msg, sig) {
+						t.Fatal("held plan refresh failed", i, err, messageErr)
+					}
+					send(jointtest.RefreshResponse{Observation: observation, Signature: sig})
+					continue
+				}
 				var challenge jointtest.Challenge
 				receive(&challenge)
-				if challenge.Qualified != nil || challenge.Refresh != (kind == 'R') || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
+				if challenge.Qualified != nil || challenge.Plan != nil || challenge.Refresh != (kind == 'R') || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
 					t.Fatal("unexpected challenge", i)
 				}
 				seen[challenge.Nonce] = true
@@ -1291,4 +1365,20 @@ func waitForLinuxTime(t *testing.T, ctx context.Context, state string, at time.T
 			t.Fatal(ctx.Err())
 		}
 	}
+}
+
+func freshAssignmentPaths(t *testing.T) assignmentIssuerPaths {
+	t.Helper()
+	path := func(name string) string {
+		t.Helper()
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(dir, name)
+	}
+	return assignmentIssuerPaths{Issuer: path("issuer"), Plan: path("plan"), Anchor: path("anchor")}
 }

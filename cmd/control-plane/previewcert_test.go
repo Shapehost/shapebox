@@ -714,3 +714,37 @@ func TestSEC74OverlappingReloads(t *testing.T) {
 		t.Fatalf("after overlapping reloads: status %+v", c.Status())
 	}
 }
+
+func TestCustomerPublicationMetrics(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	m := clockedMetrics(t, &now)
+	m.previewCert.now = func() time.Time { return now }
+	const deadline = "shapebox_customer_preview_end_timestamp_seconds"
+	const failed = "shapebox_customer_preview_listener_failed"
+	const remaining = "shapebox_preview_certificate_remaining_seconds"
+	const reload = "shapebox_preview_certificate_reload_failing"
+	before := exposition(t, m)
+	for _, name := range []string{deadline, failed, remaining, reload} {
+		if !math.IsNaN(gaugeValue(t, before, name)) {
+			t.Fatal("unexpected disabled series", name)
+		}
+	}
+	s := &customerPublicationStatus{end: now.Add(time.Hour), notAfter: now.Add(24 * time.Hour)}
+	m.previewCert.customer.Store(s)
+	active := exposition(t, m)
+	if gaugeValue(t, active, deadline) != float64(s.end.Unix()) || gaugeValue(t, active, failed) != 0 ||
+		gaugeValue(t, active, remaining) != 86400 || !math.IsNaN(gaugeValue(t, active, reload)) {
+		t.Fatal("wrong publication or certificate lifetime")
+	}
+	s.retired.Store(true)
+	retired := exposition(t, m)
+	if gaugeValue(t, retired, failed) != 0 || !math.IsNaN(gaugeValue(t, retired, remaining)) {
+		t.Fatal("withdrawn listener reported failure or a served certificate")
+	}
+	s.retired.Store(false)
+	s.failed.Store(true)
+	stopped := exposition(t, m)
+	if gaugeValue(t, stopped, failed) != 1 || !math.IsNaN(gaugeValue(t, stopped, remaining)) {
+		t.Fatal("failed listener reported a served certificate")
+	}
+}

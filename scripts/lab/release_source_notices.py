@@ -15,6 +15,8 @@ NOVNC = VENDOR + 'novnc/'
 RFB = NOVNC + 'core/rfb.js'
 PROVENANCE = NOVNC + 'provenance.json'
 # Review the patch set again when changing the upstream noVNC release.
+NOVNC_VERSION = '1.7.0'
+NOVNC_SOURCE = f'https://github.com/novnc/noVNC/releases/tag/v{NOVNC_VERSION}'
 UPSTREAM = 'c46dfefbf869eda0c6d06c5dd86c42e96fc8a77c125e91599a2cdf3841261564'
 LICENCES = {
     NOVNC + 'LICENSE.txt': ('noVNC', 'MPL-2.0'),
@@ -74,11 +76,19 @@ def _index(rows, key):
 def _check_patch(public, hashes):
     provenance = _document(public[PROVENANCE])
     patches = provenance.get('local_patches')
-    if (provenance.get('project') != 'noVNC' or provenance.get('version') != '1.7.0'
+    if (provenance.get('project') != 'noVNC' or provenance.get('version') != NOVNC_VERSION
             or not isinstance(patches, list) or len(patches) != 1
             or not isinstance(patches[0], dict) or patches[0].get('file') != 'core/rfb.js'):
         raise ValueError('review changed noVNC patch scope')
     patch = patches[0]
+    archive = provenance.get('archive_sha256')
+    description = patch.get('description')
+    if not isinstance(archive, str) or not re.fullmatch('[0-9a-f]{64}', archive):
+        raise ValueError('invalid noVNC archive digest')
+    if not isinstance(description, str) or not description.strip():
+        raise ValueError('missing noVNC patch description')
+    if provenance.get('source') != NOVNC_SOURCE:
+        raise ValueError('unexpected noVNC release source')
     if (patch.get('upstream_sha256') != UPSTREAM or hashes[RFB] == UPSTREAM
             or patch.get('patched_sha256') != hashes[RFB]):
         raise ValueError('noVNC patch digest mismatch')
@@ -92,6 +102,10 @@ def _check_patch(public, hashes):
                 or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)):
             raise ValueError('invalid noVNC provenance file')
         hashes[NOVNC + name] = digest
+    # Compare the producer's archive and patch claims against reviewed Git
+    # metadata. This comparison never downloads the upstream archive.
+    return ('License file(s) recognized by heuristic text match, not legal review: MPL-2.0. '
+            f'Upstream release archive SHA-256 {archive}. Local patch to core/rfb.js: {description}')
 
 
 def _source_versions(public, hashes):
@@ -104,7 +118,7 @@ def _source_versions(public, hashes):
                       + VERSION + r')\.$', readme, re.MULTILINE)
     if not match or readme.count('based on pako version') != 1:
         raise ValueError('missing or ambiguous pako version')
-    versions = {'pako': match[1], 'noVNC': '1.7.0'}
+    versions = {'pako': match[1], 'noVNC': NOVNC_VERSION}
     manifest = _document(public[XTERM_MANIFEST])
     if manifest.keys() != XTERM_FILES.keys():
         raise ValueError('review changed xterm manifest scope')
@@ -145,16 +159,36 @@ def _check_browser_inventory(notices, versions):
         raise ValueError('missing browser component attribution')
 
 
+def check_purl(package, locator):
+    expected = {'referenceCategory': 'PACKAGE-MANAGER', 'referenceType': 'purl',
+                'referenceLocator': locator}
+    if package.get('externalRefs') != [expected]:
+        raise ValueError('unexpected SPDX package purl')
+
+
+def _check_browser_source(package, name, version):
+    source = 'github/novnc/novnc' if name == 'noVNC' else 'npm/' + name.replace('@', '%40')
+    check_purl(package, f'pkg:{source}@{version}')
+    if name == 'noVNC':
+        location = NOVNC_SOURCE
+    elif name == 'pako':
+        location = 'https://github.com/nodeca/pako'
+    else:
+        location = f'https://www.npmjs.com/package/{name}/v/{version}'
+    if package.get('downloadLocation') != location:
+        raise ValueError('unexpected browser SPDX download location')
+
+
 def _check_browser_ownership(doc, packages, files, hashes, versions):
     # The format 4 builder emits one CONTAINS edge per browser package
     # and per file. A correct digest alone cannot identify the owner.
-    _index([doc, *packages.values(), *files.values()], 'SPDXID')
     if set(files) != {'./' + path for path in hashes}:
         raise ValueError('unexpected control-plane SPDX file inventory')
     root = packages['bin/control-plane']['SPDXID']
     expected = set()
     for name in versions:
         package = packages[name]
+        _check_browser_source(package, name, versions[name])
         declared = 'MPL-2.0' if name == 'noVNC' else 'NOASSERTION'
         if package.get('licenseDeclared') != declared or package.get('licenseConcluded') != 'NOASSERTION':
             raise ValueError('unexpected browser SPDX licence')
@@ -181,6 +215,39 @@ def _check_browser_ownership(doc, packages, files, hashes, versions):
         raise ValueError('missing browser SPDX ownership')
 
 
+def _check_subject(doc, binary):
+    # Package, file and snippet identifiers share the document namespace.
+    elements = [doc]
+    for field in ('packages', 'files', 'snippets'):
+        rows = doc.get(field, [])
+        if not isinstance(rows, list):
+            raise ValueError('invalid SPDX element list')
+        elements.extend(rows)
+    _index(elements, 'SPDXID')
+    if [p['name'] for p in doc['packages'] if p['name'].startswith('bin/')] != [binary['name']]:
+        raise ValueError('conflicting SPDX binary package')
+    document = doc['SPDXID']
+    subject = binary['SPDXID']
+    edges = doc.get('relationships')
+    if document != 'SPDXRef-DOCUMENT' or not isinstance(edges, list):
+        raise ValueError('invalid SPDX document or relationships')
+    described = []
+    for edge in edges:
+        if not isinstance(edge, dict):
+            raise ValueError('invalid SPDX relationship')
+        relation = edge.get('relationshipType')
+        source = edge.get('spdxElementId')
+        target = edge.get('relatedSpdxElement')
+        if not all(isinstance(value, str) and value for value in (relation, source, target)):
+            raise ValueError('invalid SPDX relationship fields')
+        if relation == 'DESCRIBES' and source == document:
+            described.append(target)
+        if relation == 'DESCRIBED_BY' and target == document and source != subject:
+            raise ValueError('conflicting inverse SPDX subject')
+    if described != [subject] or doc.get('documentDescribes', described) != described:
+        raise ValueError('missing or conflicting SPDX binary subject')
+
+
 def check_binary_source(doc, binary, commit):
     # The current producer records its revision twice. A substring match
     # would allow a second, conflicting revision in the same statement.
@@ -194,6 +261,7 @@ def check_binary_source(doc, binary, commit):
     if (doc.get('spdxVersion') != 'SPDX-2.3' or binary.get('sourceInfo') != expected
             or not isinstance(creation, dict) or creation.get('comment') != comment):
         raise ValueError('SPDX source mismatch')
+    _check_subject(doc, binary)
 
 
 def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: bytes) -> dict:
@@ -215,7 +283,7 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
         raise ValueError('expected one exact source commit link in THIRD_PARTY_NOTICES')
 
     hashes = {path: hashlib.sha256(public[path]).hexdigest() for path in (RFB, *LICENCES, PAKO_README)}
-    _check_patch(public, hashes)
+    novnc_comment = _check_patch(public, hashes)
     doc = _document(spdx)
     packages = _index(doc.get('packages'), 'name')
     binary = packages.get('bin/control-plane', {})
@@ -224,6 +292,8 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     for component, version in versions.items():
         if packages.get(component, {}).get('versionInfo') != version:
             raise ValueError('control-plane SPDX release mismatch for ' + component)
+    if packages['noVNC'].get('comment') != novnc_comment:
+        raise ValueError('unexpected noVNC SPDX comment')
     _check_browser_inventory(notices, versions)
     files = _index(doc.get('files'), 'fileName')
     _check_browser_ownership(doc, packages, files, hashes, versions)

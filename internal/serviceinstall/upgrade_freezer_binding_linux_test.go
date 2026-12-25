@@ -12,7 +12,7 @@ import (
 
 // An ownership observation can block. Change the reviewed inputs in the
 // last verify callback after the state read, before publication, a control
-// write or the final return. The event can change without a local request.
+// write, inventory or the final return. The event can change without a local request.
 func TestUpgradeFreezerBinding(t *testing.T) {
 	for _, tc := range []struct {
 		phase, change, writes string
@@ -31,6 +31,7 @@ func TestUpgradeFreezerBinding(t *testing.T) {
 		{"freeze", "intent replaced", ""},
 		{"freeze", "journal replaced", ""},
 		{"freeze", "DATA unlocked", ""},
+		{"wait", "grant expired", "10"},
 		{"thaw", "request changed", "1"},
 		{"thaw", "grant expired", "10"},
 		{"thaw", "intent replaced", "1"},
@@ -67,7 +68,7 @@ func TestUpgradeFreezerBinding(t *testing.T) {
 			}
 
 			var writes string
-			var requested, frozen, read, changed, inventory, revalidated bool
+			var requested, frozen, read, changed, inventory, drained, revalidated bool
 			phase := "publish"
 			control := upgradeFreezerControl{
 				state: func() (bool, bool, error) {
@@ -98,6 +99,7 @@ func TestUpgradeFreezerBinding(t *testing.T) {
 				write: func(freeze bool) error {
 					if freeze {
 						writes += "1"
+						phase, read = "wait", false
 					} else {
 						writes += "0"
 					}
@@ -127,17 +129,21 @@ func TestUpgradeFreezerBinding(t *testing.T) {
 				return nil
 			}
 			w.drained = func(context.Context) error {
-				if requested || frozen {
-					t.Fatal("drain before thaw")
+				if requested || frozen || drained {
+					t.Fatal("unexpected drain")
 				}
+				drained = true
 				return nil
 			}
 			w.revalidate = func(context.Context) error { phase, read = "final", false; revalidated = true; return nil }
 			err = runForwardFreeze(t.Context(), data, dir, tail.Records["plan.json"], authenticated, c.f.e, helper, clock, publish, w)
 			success := tc.change == "unchanged"
-			if changed == success || writes != tc.writes || published != (tc.phase != "publish") || inventory != (tc.phase != "freeze" && tc.phase != "publish") || revalidated != (success || tc.phase == "final") ||
+			wantDrain := success || tc.phase == "final"
+			wantInventory := wantDrain || tc.phase == "thaw"
+			if changed == success || writes != tc.writes || published != (tc.phase != "publish") ||
+				inventory != wantInventory || drained != wantDrain || revalidated != wantDrain ||
 				success && err != nil || !success && err != ErrRecoveryRequired {
-				t.Fatalf("changed=%t published=%t writes=%q inventory=%t revalidated=%t err=%v", changed, published, writes, inventory, revalidated, err)
+				t.Fatalf("changed=%t published=%t writes=%q inventory=%t drained=%t revalidated=%t err=%v", changed, published, writes, inventory, drained, revalidated, err)
 			}
 		})
 	}

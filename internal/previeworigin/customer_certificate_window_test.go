@@ -91,11 +91,11 @@ func TestCustomerCertificateWindow(t *testing.T) {
 	valid := projects(one, two)
 	roots := pool(root)
 	for _, chain := range [][][]byte{one, {one[0], ca.Raw, root.Raw}} {
-		if err := sites.checkCertificateWindow(dash, projects(chain, two), roots, start, end); err != nil {
+		if err := sites.checkCertificateWindow(dash, projects(chain, two), roots, roots, start, end); err != nil {
 			t.Fatal("rejected exact validity interval", err)
 		}
 	}
-	if err := sites.checkCertificateWindow(dash, projects(withUsage(first, 0), two), roots, start, end); err != nil {
+	if err := sites.checkCertificateWindow(dash, projects(withUsage(first, 0), two), roots, roots, start, end); err != nil {
 		t.Fatal("rejected leaf with omitted key usage", err)
 	}
 	// Reissue with the same subjects and keys so the signatures still match.
@@ -105,6 +105,21 @@ func TestCustomerCertificateWindow(t *testing.T) {
 	shortCA := issue("Issuer", intermediateKey, root, rootKey, start, mid, x509.ExtKeyUsageAny)
 	foreignKey := key()
 	foreign := issue("Root", foreignKey, nil, foreignKey, start, end, x509.ExtKeyUsageAny)
+	separate := [][]byte{issue("example.com", key(), foreign, foreignKey, start, end, server).Raw}
+	dashboardRoots := pool(foreign)
+	if err := sites.checkCertificateWindow(separate, projects(one, two), dashboardRoots, roots, start, end); err != nil {
+		t.Fatal("independent dashboard chain refused", err)
+	}
+	reused := [][]byte{issue("example.com", firstKey, foreign, foreignKey, start, end, server).Raw}
+	shortRoot := issue("Root", foreignKey, nil, foreignKey, start, mid, x509.ExtKeyUsageAny)
+	if sites.checkCertificateWindow(reused, projects(one, two), dashboardRoots, roots, start, end) != ErrInvalid ||
+		sites.checkCertificateWindow(separate, projects(one, two), pool(shortRoot), roots, start, end) != ErrInvalid ||
+		sites.checkCertificateWindow(separate, projects(one, two), roots, dashboardRoots, start, end) != ErrInvalid ||
+		sites.checkCertificateWindow(dash, projects(one, two), dashboardRoots, roots, start, end) != ErrInvalid ||
+		sites.checkCertificateWindow(separate, projects(one, two), dashboardRoots, dashboardRoots, start, end) != ErrInvalid ||
+		sites.checkCertificateWindow(separate, projects(one, two), nil, roots, start, end) != ErrInvalid {
+		t.Fatal("accepted a chain without its own reviewed anchor")
+	}
 	for name, tc := range map[string]struct {
 		dashboard [][]byte
 		projects  map[string][][]byte
@@ -138,7 +153,7 @@ func TestCustomerCertificateWindow(t *testing.T) {
 		"missing chain":        {dash, projects(nil, two), roots, start, end},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := sites.checkCertificateWindow(tc.dashboard, tc.projects, tc.roots, tc.from, tc.to); err != ErrInvalid {
+			if err := sites.checkCertificateWindow(tc.dashboard, tc.projects, tc.roots, tc.roots, tc.from, tc.to); err != ErrInvalid {
 				t.Fatal("expected invalid window", err)
 			}
 		})

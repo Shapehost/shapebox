@@ -22,7 +22,15 @@ on:
       - internal/auth/**
       - internal/previeworigin/**
       - internal/machines/preview*.go
+      - internal/machines/publication*.go
+      - internal/machines/snapshot*.go
+      - internal/hostruntime/persistent_snapshot*.go
+      - internal/snapshotexport/**
+      - internal/snapshotpublication/**
       - internal/machines/recovery*.go
+      - internal/machines/runtime_replay_restore_integration_test.go
+      - internal/machines/observations.go
+      - internal/operations/outbox_retention.go
       - internal/machines/upgrade*.go
 
 permissions:

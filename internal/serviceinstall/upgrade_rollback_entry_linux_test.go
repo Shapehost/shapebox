@@ -4,6 +4,7 @@ package serviceinstall
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,6 +13,9 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/shapehost/shapebox/internal/nodeclient"
+	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
 // Only scripts/lab/rollback-entry-test.sh should opt in. All installed
@@ -143,7 +147,22 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 			t.Fatal("expected missing forwarding configuration", err)
 		}
 		blocked(t.Context())
+		// Teardown already owns the configuration lock. Only its descriptor
+		// may reach the missing input, without reopening or releasing the lock.
+		var missing *os.PathError
+		err = RecoverTeardownForwarding(t.Context(), lock)
+		if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &missing) || missing.Path != networkConfigPath {
+			t.Fatalf("expected missing network configuration under caller lock, got %v", err)
+		}
+		requireRollbackExclusive(t, configRoot)
+		if err := RecoverTeardownForwarding(t.Context(), files.config); !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatalf("accepted unlocked descriptor while another owns the lock: %v", err)
+		}
+		requireRollbackExclusive(t, configRoot)
 	}()
+	t.Run("forwarding_directory", checkForwardingDirectoryReplacement)
+	t.Run("forwarding_completion", checkForwardingCompletionLock)
+	checkTeardownForwardingRefusals(t, files.config, files.backups.Name())
 	journalOK(t, exclusive(networkConfigPath, upgradeJSON(t, network), 0600))
 	_, networkHash, err := loadNetworkConfig(networkConfigPath)
 	journalOK(t, err)
@@ -204,6 +223,39 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 		})
 	}
 
+	// With the CA absent, reading inputs before locking would return
+	// ENOENT instead of contention. Keep the agent state separate from DATA.
+	trust := nodeclient.TrustStageRequest{
+		NodeCAFile: configRoot + "/node-ca.pem", StateDirectory: rootFixture(t),
+		Step: nodepki.NodeTrustStepUnstage,
+	}
+	var state unix.Stat_t
+	journalOK(t, unix.Lstat(trust.StateDirectory, &state))
+	checkTrust := func(busy bool) {
+		t.Helper()
+		_, err := nodeclient.TrustStageApply(trust, hash([]byte("unavailable trust set")))
+		if busy {
+			if !errors.Is(err, nodeclient.ErrTrustStageBusy) {
+				t.Fatalf("expected trust staging contention, got %v", err)
+			}
+			requireRollbackExclusive(t, configRoot)
+		} else {
+			var missing *os.PathError
+			if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &missing) || missing.Path != trust.NodeCAFile {
+				t.Fatalf("expected missing CA after lock release, got %v", err)
+			}
+		}
+		var current unix.Stat_t
+		journalOK(t, unix.Lstat(trust.StateDirectory, &current))
+		entries, err := os.ReadDir(trust.StateDirectory)
+		journalOK(t, err)
+		if interruptedStamp(current) != interruptedStamp(state) || len(entries) != 0 {
+			t.Fatal("trust staging changed agent state")
+		}
+		if _, err := os.Lstat(trust.NodeCAFile); !os.IsNotExist(err) {
+			t.Fatal("expected CA to remain absent", err)
+		}
+	}
 	fetch := c.w.Fetch
 	checks := 0
 	c.w.Fetch = func(ctx context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
@@ -218,6 +270,7 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 		journalOK(t, err)
 		journalOK(t, other.Close())
 		blocked(ctx)
+		checkTrust(true)
 		checks++
 		return fetch(ctx, node, install, nonce)
 	}
@@ -225,6 +278,7 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 	if checks != 2 {
 		t.Fatalf("checked unit and configuration locks at %d issuer challenges, want 2", checks)
 	}
+	checkTrust(false)
 	// The missing systemd observer must leave both directories unlocked.
 	for _, path := range []string{units, configRoot} {
 		again, err := lockData(path)
@@ -246,6 +300,91 @@ func TestRollbackEntryUnavailable(t *testing.T) {
 	if stamp != last || before != after || !reflect.DeepEqual(journal, final) {
 		t.Fatal("rollback diagnostic changed DATA, journal or releases")
 	}
+}
+
+// The final observation can match even after the configuration lock is
+// lost. Leave the intent for recovery without publishing completion.
+func checkForwardingCompletionLock(t *testing.T) {
+	data := t.TempDir()
+	before := forwardingFixture()
+	io := &fakeForwarding{s: before}
+	intact := func() bool { return len(io.writes) < 2 }
+	err := forwardingJournalTransaction(t.Context(), networkConfig{DataDir: data}, strings.Repeat("a", 64), io, before, false, intact)
+	if !errors.Is(err, ErrRecoveryRequired) || !reflect.DeepEqual(io.s, forwardingTarget(before)) || len(io.writes) != 2 {
+		t.Fatal("expected loss of ownership after both simulated writes", err, io.writes)
+	}
+	entries, err := os.ReadDir(filepath.Join(data, "service-network", before.BootID))
+	journalOK(t, err)
+	if len(entries) != 1 || entries[0].Name() != "intent.json" {
+		t.Fatal("expected only the original forwarding intent")
+	}
+}
+
+// Simulate a standalone caller paused after opening the configuration
+// directory. Its flock succeeds after replacement, but covers the old inode.
+func checkForwardingDirectoryReplacement(t *testing.T) {
+	t.Helper()
+	stale, err := os.Open(configRoot)
+	journalOK(t, err)
+	defer func() { journalOK(t, stale.Close()) }()
+	const moved = configRoot + ".old"
+	journalOK(t, os.Rename(configRoot, moved))
+	defer func() { journalOK(t, os.Rename(moved, configRoot)) }()
+	journalOK(t, mkdirOwned(configRoot, 0700))
+	defer func() { journalOK(t, os.Remove(configRoot)) }()
+	journalOK(t, unix.Flock(int(stale.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+
+	for _, recover := range []bool{false, true} {
+		if err := networkTransactionWithLock(t.Context(), networkConfigPath, recover, stale); !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatalf("recover=%t: stale lock reached configuration lookup: %v", recover, err)
+		}
+		requireRollbackExclusive(t, moved)
+	}
+
+	// Neither directory contains network.json. Only the current lock
+	// should allow either transaction to reach the missing file.
+	current, err := lockData(configRoot)
+	journalOK(t, err)
+	defer func() { journalOK(t, current.Close()) }()
+	for _, recover := range []bool{false, true} {
+		var missing *os.PathError
+		err := networkTransactionWithLock(t.Context(), networkConfigPath, recover, current)
+		if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &missing) || missing.Path != networkConfigPath {
+			t.Fatalf("recover=%t: expected missing configuration under current lock, got %v", recover, err)
+		}
+		requireRollbackExclusive(t, configRoot)
+	}
+}
+
+func checkTeardownForwardingRefusals(t *testing.T, config *os.File, other string) {
+	t.Helper()
+	refuse := func(reason string, dir *os.File) {
+		t.Helper()
+		if err := RecoverTeardownForwarding(t.Context(), dir); !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatalf("%s: expected refusal before reading network configuration, got %v", reason, err)
+		}
+	}
+	wrong, err := lockData(other)
+	journalOK(t, err)
+	defer func() { journalOK(t, wrong.Close()) }()
+	refuse("wrong locked directory", wrong)
+	requireRollbackExclusive(t, other)
+	probe, err := os.Open(configRoot)
+	journalOK(t, err)
+	defer func() { journalOK(t, probe.Close()) }()
+	refuse("unlocked configuration", config)
+	journalOK(t, unix.Flock(int(probe.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+	journalOK(t, unix.Flock(int(probe.Fd()), unix.LOCK_UN))
+
+	// A refused shared lock must stay shared. An independent descriptor
+	// can take a read lock but cannot take a write lock.
+	journalOK(t, unix.Flock(int(config.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+	defer func() { journalOK(t, unix.Flock(int(config.Fd()), unix.LOCK_UN)) }()
+	refuse("shared configuration", config)
+	if err := unix.Flock(int(probe.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+		t.Fatal("lost caller's shared configuration lock", err)
+	}
+	journalOK(t, unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB))
 }
 
 // A duplicate of the lock holder's descriptor would not test exclusion.

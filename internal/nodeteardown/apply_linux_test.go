@@ -168,7 +168,29 @@ func (f *applyFixture) systemctl(_ context.Context, action string, units ...stri
 // recoverForwarding mirrors RecoverIPv4Forwarding's preconditions: both
 // managed units inactive (a failed unit blocks it), same-boot complete
 // transaction; it then writes the rollback records.
-func (f *applyFixture) recoverForwarding(context.Context) error {
+func (f *applyFixture) recoverForwarding(ctx context.Context, config *os.File) error {
+	f.t.Helper()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// The rollback borrows the writer's locked directory. Taking a second
+	// lock on an independent open would conflict with the teardown itself.
+	probe, err := os.Open(f.host(serviceinstall.TeardownConfigRoot))
+	if err != nil {
+		return err
+	}
+	defer probe.Close()
+	want, err := probe.Stat()
+	if err != nil {
+		return err
+	}
+	got, err := config.Stat()
+	if err != nil || !got.IsDir() || !os.SameFile(want, got) {
+		f.t.Fatal("wrong configuration descriptor for forwarding recovery", err)
+	}
+	if err := unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+		f.t.Fatal("forwarding recovery lacks exclusive configuration lock", err)
+	}
 	for _, u := range []string{serviceinstall.NodeUnitName, serviceinstall.HelperUnitName} {
 		if s := f.units[u]; s.ActiveState != "inactive" && s.LoadState != "not-found" {
 			return errors.New("stop managed services before forwarding recovery")
@@ -644,6 +666,117 @@ func TestApplyUnitDirectoryLock(t *testing.T) {
 	flock(unix.LOCK_EX)
 	if r, err := f.apply(); err != nil || r.Status != StatusAlreadyApplied {
 		t.Fatal(r.Status, err)
+	}
+}
+
+func TestApplyConfigurationDirectoryLock(t *testing.T) {
+	f := newApplyFixture(t, applyOptions{forwarding: true})
+	open := func(path string) *os.File {
+		t.Helper()
+		probe, err := os.Open(f.host(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { probe.Close() })
+		return probe
+	}
+	config := open(serviceinstall.TeardownConfigRoot)
+	units := open(serviceinstall.TeardownUnitDir)
+	lock := func(probe *os.File, mode int) {
+		t.Helper()
+		if err := unix.Flock(int(probe.Fd()), mode|unix.LOCK_NB); err != nil {
+			t.Fatal(probe.Name(), err)
+		}
+	}
+	held := func() {
+		t.Helper()
+		for _, probe := range []*os.File{units, config} {
+			if err := unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != unix.EWOULDBLOCK {
+				t.Fatal("expected exclusive lock", probe.Name(), err)
+			}
+		}
+	}
+	busy := func(path string) {
+		t.Helper()
+		before, calls, locks := treeSnapshot(t, f.root), len(f.calls), f.locks
+		_, err := f.apply()
+		var r *Refusal
+		if !errors.As(err, &r) || r.Reason != RefusalInstallerLockBusy || r.Path != path || f.locks != locks+1 {
+			t.Fatal("expected lock refusal after DATA", path, err)
+		}
+		if treeSnapshot(t, f.root) != before || len(f.calls) != calls || f.rollbacks != 0 {
+			t.Fatal("busy apply changed the installation")
+		}
+	}
+	check := func() {
+		t.Helper()
+		before, calls := treeSnapshot(t, f.root), len(f.calls)
+		in := f.applyInput()
+		in.Check = true
+		if r, err := Apply(context.Background(), f.env, in); err != nil || r.Status != StatusChecked {
+			t.Fatal("read-only check", r.Status, err)
+		}
+		if treeSnapshot(t, f.root) != before || len(f.calls) != calls {
+			t.Fatal("check changed the installation")
+		}
+	}
+
+	// Competing writers must encounter DATA, units, then configuration.
+	lock(config, unix.LOCK_EX)
+	lock(units, unix.LOCK_EX)
+	busy(serviceinstall.TeardownUnitDir)
+	lock(units, unix.LOCK_UN)
+	busy(serviceinstall.TeardownConfigRoot)
+	check()
+	lock(config, unix.LOCK_UN)
+	// Interrupt after committing the journal while configuration is live.
+	f.env.Fault = func(point string) error {
+		if strings.HasSuffix(point, ":after-intent") {
+			held()
+			return errCrash
+		}
+		return nil
+	}
+	if _, err := f.apply(); !errors.Is(err, errCrash) {
+		t.Fatal("expected interrupted teardown", err)
+	}
+	f.env.Fault = nil
+	lock(config, unix.LOCK_SH)
+	busy(serviceinstall.TeardownConfigRoot)
+	check()
+	lock(config, unix.LOCK_UN)
+
+	// The original directory moves into the archive. Keep probing that
+	// same inode through the receipt's durability barrier on resume.
+	var receiptDir string
+	synced := false
+	previous := fsync
+	defer func() { fsync = previous }()
+	fsync = func(fd int) error {
+		path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+		if err != nil {
+			return err
+		}
+		if filepath.Base(path) == "receipt.json" {
+			held()
+			receiptDir = filepath.Dir(path)
+		} else if path == receiptDir {
+			held()
+			synced = true
+		}
+		return previous(fd)
+	}
+	r, err := f.apply()
+	if err != nil || r.Status != StatusApplied || !synced || f.rollbacks != 1 {
+		t.Fatal("resume", r.Status, synced, f.rollbacks, err)
+	}
+	lock(config, unix.LOCK_EX)
+	before, calls := treeSnapshot(t, f.root), len(f.calls)
+	if again, err := f.apply(); err != nil || again.Status != StatusAlreadyApplied || again.Receipt.Digest != r.Receipt.Digest {
+		t.Fatal("completed replay", again.Status, err)
+	}
+	if treeSnapshot(t, f.root) != before || len(f.calls) != calls {
+		t.Fatal("completed replay changed the installation")
 	}
 }
 

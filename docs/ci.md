@@ -55,7 +55,14 @@ The [test declaration](../scripts/ci/testdata/compat.json) applies only
 to `v0.0.0-ci`. The builder inserts the checkout commit into the signed
 version 2 record. The [extraction check](../scripts/ci/check_release_extract.py)
 requires all 18 files, reconstructs the expected record independently
-and checks its exact bytes and digest against both CLI receipts.
+and checks its exact bytes and digest against the verify and extract
+receipts. The companion also verifies the nine metadata files in a
+separate directory. That receipt must identify the same manifest,
+signature and key, retain manifest order and say `archive_verified=false`.
+All three commands must reject epoch zero when the minimum is one.
+A changed NOTICE of the same size must fail metadata authentication
+with or without the minimum. Refusals must leave stdout empty and
+produce the exact diagnostic. Failed extraction must leave no tree.
 The conservative write flag allows helper startup changes. This test
 does not measure them. The separate lab rehearsal still requires the
 original 17 files.
@@ -265,13 +272,27 @@ The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
 It requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
-unit directory tests. It also checks all 31 freezer pin cases, 31 control
-cases and 19 binding cases. A parent test can pass with skipped subtests.
-The runner also requires four rollback suites and 46 individual
-passes for service state, cgroup ownership and backup comparisons.
+unit directory tests. The teardown configuration test must also pass.
+It checks contention before fresh writes and on resume, forwarding with
+the original lock and synchronization of the receipt after the directory
+moves. Seven installation cases check absence, empty
+and populated upgrade directories, files, links and lookup failure.
+The runner also checks all 31 freezer pin cases, 31 control
+cases and 20 binding cases. Grant expiry during the freeze wait must
+prevent inventory. Expiry during either transition must allow cleanup
+with verified ownership and block the subsequent workspace scan.
+Five additional cases require fresh authority before inventory, the helper
+probe, the host observation and repeated workspace scans. A parent test
+can pass with skipped subtests.
+The runner also requires four rollback suites and 91 individual passes.
+These include 11 service state cases, eight cgroup cases and all 72
+backup comparisons. A skipped case cannot satisfy a required pass.
+Six cases check local and target rollback floors at swap intent and
+after swap, including equal versions with different build metadata.
 Replacing a backup with identical content or rewriting a live unit
 or preflight file during the last cgroup read must withhold all file
-results. The forward review compares the node, helper and any forwarding unit
+results.
+The forward review compares the node, helper and any forwarding unit
 again after hashing the helper executable. A pending job or changed
 transition timestamp invalidates the observation.
 Both forwarding configurations must pass. A changed cgroup ID or a failed
@@ -298,6 +319,18 @@ status, category, anchor, ID width, duplicate ID and group. `register_counts.py 
 with `SHAPEBOX_REGISTER_COUNTS_STRICT=1`, also fails on stale counters
 ([scripts/ci/README.md](../scripts/ci/README.md#register_countspy)).
 
+### Customer preview operator
+
+The Linux unit job runs [preview operator checks](../scripts/ci/preview-operator.sh)
+in its disposable container. It requires 35 configuration passes under
+an unprivileged UID and the service test with all eight cases. The
+fixture passes a connected Unix stream to the compiled CLI and checks
+the signature, stale floor, peer identity, changed assignment and key,
+and exclusive custody. It rejects a shared UID. The withdrawal case
+advances the independent floor, replaces the binding and restores
+the original files and pin. The old review must stay silent. The
+fixture uses synthetic files and requires no live preview domain.
+
 ### The hostruntime guard selection
 
 `GUARD_PATTERN` in the workflow selects tests whose names contain `Guard`, the
@@ -318,6 +351,31 @@ The job prepares the environment from
 `TMPDIR=/tmp/w` with mode `0700`), so `TestMain` prints no precondition
 warning. A new source guard is picked up when its name matches the pattern;
 otherwise add its name to `GUARD_PATTERN`.
+
+The [interruption checks](../scripts/ci/interruption-tests.sh) run in
+the existing Linux jobs. The unit job requires the six newest-backup
+retention cases, including sparse files up to 5 GiB, and checks both
+replacement refusals and successful cleanup of an incomplete entry.
+The host runtime job requires a parent pass
+and eight cases that cancel a partial artifact copy before the second
+read or write. Two additional passes check the running helper digest and
+partial read failures. The installer lock fixture requires an existing
+exclusive lock for both teardown inventory paths. The unit job requires the descriptor lock
+parent and all eight cases to pass, including a lock on a different open
+file description and a released lock. The node client job
+requires 53 individual passes. One checks that a gap in collection pages
+stops further requests before deletion.
+Ten cover rotation and certificate recovery across file and directory
+sync failures, both on retry and after reopening. The other 42 cover
+capture progress, deletion progress, restart with two failed captures
+and restart after a lost helper or completion reply. The full node
+client package still runs. These fixtures use synthetic inputs.
+
+The unit job requires the guest file process test and all three exit
+points to pass. The child exits before publication, after publication
+before writing a receipt, or after receipt rename before directory sync.
+The parent reopens the transfer and checks payload identity, journal
+contents, replay and capacity on the same running kernel.
 
 After the source guards, the [workflow](../.github/workflows/ci.yml)
 requires an explicit pass for [the signed qualification reader](../internal/hostruntime/accepted_generation_linux_test.go).
@@ -347,6 +405,11 @@ records the isolated setup, compiler memory limits and privileged test skip.
 
 The [restore workflow](../.github/workflows/restore.yml) runs on demand
 and on same-repository pull requests to main that touch its paths.
+Changes to snapshot creation, publication, persistent snapshot types,
+export or artifact verification also trigger the workflow. The disaster
+recovery test creates a snapshot, publishes it to an in-memory backend
+and checks the restored artifact list. Live object storage requires
+separate evidence.
 The [runner](../scripts/ci/restore-tests.sh) starts two disposable
 PostgreSQL 16 clusters on private Unix sockets. It clears inherited
 test settings, verifies distinct cluster identifiers and runs with
@@ -356,11 +419,19 @@ the job. The source keeps its original empty test database until shutdown.
 
 The split-role round trip uses the source cluster. It requires refusal
 for the runtime role and a successful restore check with a non-superuser
-that can create databases. Scheduled takeover and fenced startup use
+that can create databases. It also checks operation replay and retained
+outbox rows after pruning one of two synthetic runtime observations.
+Scheduled takeover and fenced startup use
 the second cluster after removing the source database. The startup test
 builds the control plane and opens TLS and metrics listeners on loopback.
 It restores the newer point, the older point and the newer point again,
 checking enrollment, heartbeat and the release floor at each startup.
+Before each startup the binary must refuse a missing receipt. On both
+later attempts it must also refuse the previous valid receipt under
+the new digest. Each refusal requires the specific receipt error.
+Separate sealed restores compare 20,000 project memberships after
+source removal and exercise recovery after a partial key installation.
+The larger operation history fixture stays opt-in.
 
 The tests cover audit timestamps before and after actor removal,
 customer approval after a [fenced logical restore](design/customer-preview-domains.md#fenced-logical-restore-on-24-december),
@@ -373,8 +444,21 @@ The runner also requires `TestCustomerRouteFencedRestore` to pass.
 It checks that a pending route survives both snapshots unchanged
 and that neither an old nor a fresh session can replay a withdrawn
 assignment after restore. A separate required pass for
-`TestCustomerAccessFencedRestore` checks ticket issuance, redemption
-and browser attachment while an unused ticket is still live.
+`TestCustomerAccessFencedRestore` checks management reads, revocation,
+ticket issuance, redemption and browser attachment while an unused
+ticket is still live.
+Before backup the disaster recovery test prunes the earlier of two
+runtime notifications. The runner requires a replay check in both
+restores. Takeover must return both original receipts and reject altered
+reports. Fencing must reject the old certificate. Neither may change the
+stopped revision, report history or surviving events.
+
+The separate [runtime replay test](../internal/machines/runtime_replay_restore_integration_test.go)
+uses a database-only backup. It verifies that the source schema is gone
+before either restore on a second cluster. CI requires the source,
+fenced and takeover cases to pass. The fixture invokes the store directly
+and does not test a client reconnecting over mutual TLS.
+
 The customer authority and artifact backend are fixtures. Installed
 recovery still needs separate evidence.
 
@@ -418,8 +502,23 @@ forwarding lock contention at both issuer challenges, refusal without
 systemd and lock release. It also checks the stopped review and forward
 freeze entry points with busy unit and configuration directories and
 with both available. A blocked forwarding transaction must leave its
-separate data directory empty. The test stops before any freezer
+separate data directory empty. Two additional required cases check
+a directory replaced between open and lock acquisition and a lost lock
+after the last simulated forwarding write. The latter must preserve the
+intent without publishing completion. The test stops before any freezer
 operation and cannot verify installed recovery.
+
+The joint runner requires explicit PostgreSQL passes for inventory
+revalidation, its `assignment_plan` case and the handoff issuer snapshot.
+The issuer fixtures check changes to custody and administrator status.
+The portable PostgreSQL tests require both ordinary and mixed histories
+to accept a bound response on every walk. Both must refuse a changed
+custody digest on the twelfth read and a valid plain response to the
+third challenge. These tests use simulated workspace and plan digests.
+
+For both a single assignment and a restart, the Linux fixture must
+confirm the retained plan under a second DATA lock with three fresh
+signed challenges. This leaves installed lock verification open.
 
 The joint runner requires four restart tests and their 28 subcases
 under the race detector. The process test starts its own children.
@@ -427,6 +526,11 @@ The final lookup cases check the last nanosecond of the export window
 and expiry while the caller still has time left. Separate directories
 let the test replace either custody file without changing the other
 file's parent.
+
+The PostgreSQL parent must also pass four account disablement cases.
+For each reviewer, disabling the account before signing or before the
+reply must prevent release and prevent recovery of the issuer state.
+Re-enabling the account requires a fresh challenge for a signed reply.
 
 Before starting the isolated worker, the joint runner checks all six
 frame boundaries and fourteen completion cases. An initial completion
@@ -459,13 +563,48 @@ Before launching the fixture the runner also requires
 the valid control and refusals for a changed administrator, approval,
 audit tip or role. A timeout on the third observation must fail, as
 must a timeout returned with a valid signature on the final challenge.
-The runner checks the signed review window and seventeen qualified
-plan response cases separately. Nine keep the signer and fresh nonce
-fixed and change one field at a time in the signed plan. A signed
-reply accompanied by a timeout must return no authority even when the
-caller's context remains live.
 The regular PostgreSQL job skips the six joint tests without the
 isolated child.
+
+Before starting PostgreSQL, the runner checks the signed review window
+and seventeen qualified plan responses. Nine cases keep the signer and
+fresh nonce fixed and change one plan field at a time. The others cover a fresh response, replay, the old wire
+version, a different certificate, sequence or challenge, a refresh
+without a plan and a signed reply returned with a timeout. The last
+case must return no authority even when the caller's context is live.
+
+The race-enabled run also requires explicit passes for
+one-shot selector publication, file custody, selector decoding and
+anchor matching. The runner requires 20 named administrator review
+cases covering installation separation, owner scope, terminal state,
+unique ownership and evidence fields. Changing only enrollment must
+invalidate both the retained record and the signed plan response.
+Five issuer record cases check a stale digest, a different request,
+replacement at the fourth and eighth witness calls and a valid response.
+Eleven restart cases cover approval order, enrollment, witness identity,
+successor and plan changes, a stale anchor digest, replacement of either
+the export or anchor at two witness calls and a valid response.
+The runner requires the anchor codec test and the file recovery marker.
+It checks exclusive publication and requires the restart fixture to
+refuse collisions and reuse. Cancellation after creating the plan must
+preserve the export and empty plan without publishing an anchor.
+The runner also requires both issuer record tests and seven fresh issuer
+processes. Each receives a different challenge against the same export.
+Two baseline replies and one reply after restoration must verify. Three
+other issuers must withhold their responses after signing when either
+administrator loses access or a released reservation becomes active.
+The supervisor checks replay refusal and counts one committed export.
+A separate custodian must answer 35 distinct challenges across seven
+issuers. On the sixth issuer's final lookup the same custodian signs
+a different anchor digest. The issuer must refuse before requesting
+scope again. The seventh issuer must accept the original record.
+The runner requires the single-record bootstrap check and all
+13 custody authority cases, including stale replies, mismatched selectors,
+key separation, unavailable custody and deadline expiry.
+The final custody lookup tests demotion of either administrator and
+a restored reservation. The runner checks that approvals cannot transfer
+between installations and that the SQL comparison refuses overlapping
+anchors and an older selection after a newer acceptance.
 
 The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
 the race-enabled parent before the Linux child's 180-second timer starts.

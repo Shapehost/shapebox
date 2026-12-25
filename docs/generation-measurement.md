@@ -18,8 +18,9 @@ profile validation and current installer policy/host checks. Artifact nanosecond
 measure bounded open/stat/read/hash validation (including digest comparison for
 profile artifacts), not isolated CPU hashing time. Bytes count logical bytes read
 by that validation, not disk-device throughput or unique physical reads. The helper
-executable uses its existing bounded read and digest. A failed executable read may
-report zero bytes because the existing reader discards partial results.
+executable is opened afresh and hashed in 64 KiB chunks. Failed reads count
+bytes already returned, including the extra byte that detects an executable
+larger than 128 MiB. A failed validation returns no digest.
 
 Duration buckets are exclusive with upper bounds 1 ms, 10 ms, 100 ms, 1 s, 10 s,
 60 s, 600 s, and infinity. Active/max-active count concurrent generation callbacks,
@@ -211,10 +212,9 @@ Effect on the counters (field names and schema unchanged, `version` 1):
   heartbeat observation is counted under `other`, and that run's artifacts
   under `observation`. The sum of a role's artifact counts across operations
   (for example `helper`) counts the runs whose first request was measured.
-  Reboot preparation is not measured (its manager holds the generation
-  callback from before the metrics wrapper, as before coalescing), so a run it
-  registers first counts no artifacts, while measured requests that share that
-  run still count their operations. Root and data durations can overlap.
+  Reboot preparation uses the measured callback. When its worker registers
+  first, the run's artifacts count under `other`. Requests sharing that run
+  retain their own operation labels. Root and data durations can overlap.
   Use operation duration for elapsed time. A root failure may now also
   record data bytes and a data outcome.
 - **Active/max-active** count requests in the generation callback, including

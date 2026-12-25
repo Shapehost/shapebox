@@ -97,17 +97,17 @@ recovery server accepts the same call.
 
 ### Inventory
 
-`shapebox user nodes …` prints the whole inventory as `{"nodes":[…]}`. It reads
-pages of 100 nodes and follows the cursor, so it works above 1,000 nodes. For
-one page, pass `--limit N` (1–1000) and, after the first page, `--after` with the
-previous page's `next_after`. The API is `GET /v1/nodes?limit=N[&after=ID]`: nodes
-in ID order, strictly after `after`, with `next_after` present only when more
-exist. `GET /v1/nodes` without a query keeps its earlier contract: the whole list
-up to 1,000 nodes, `409 unavailable` above that. Only this route accepts a query
-string. Unknown, repeated or non-canonical parameters are `400 invalid_request`.
-Pages are separate reads, not one snapshot: a node enrolled or revoked between
-pages appears according to its ID and its state when its page was read. The
-dashboard pages the same way.
+`shapebox user nodes …` follows 100-node pages and prints `{"nodes":[…]}`.
+For one page use `--limit N` (1–1000) and pass the previous `next_after` as
+`--after` to continue. `GET /v1/nodes?limit=N[&after=ID]` returns IDs in
+strict byte order after the cursor. When more nodes exist, `next_after`
+equals the last returned ID. The CLI and dashboard reject invalid IDs,
+out-of-order rows, null cursors and mismatched nonempty cursors.
+
+Without a query, `GET /v1/nodes` lists up to 1,000 nodes and returns
+`409 unavailable` above that. Only this route accepts a query string.
+Unknown, repeated or non-canonical parameters return `400 invalid_request`.
+Each page reflects enrollment and revocation at the time of its read.
 
 ## Revocation
 
@@ -1291,6 +1291,17 @@ only that plan: first the record `node-ca-rebind.json` in the agent state
 each atomically, keeping the file's owner and mode. It never writes
 `identity.json` and never reads the node's key.
 
+During apply, trust staging locks the directory containing
+`node-ca.pem` before it reads the installed files. If you see
+`configuration_busy`, let the other operation finish and check its
+outcome. Run the read-only plan again and compare the proposed change
+before applying. A plan obtained during contention can become stale.
+Use the actual state and configuration paths without symlinks. After
+locking, the CLI checks both paths against the open directories,
+including their mount identities. If either moved, inspect the
+installation and any interrupted teardown before planning again.
+Keep the installed configuration directory in place throughout review.
+
 At start the agent accepts a `node-ca.pem` whose hash differs from the one
 bound in `identity.json` only when that record names exactly the bound hash
 and the file's hash, carries the old set, and the new set is the record's
@@ -1415,3 +1426,13 @@ operations. Track [heartbeat timing and generation outcomes](../generation-measu
 separately. A missing generation or expired heartbeat can still remove
 readiness. Earlier scheduling gives no extra validity to existing
 receipts and does not retry failed operations.
+
+## Local write failure during certificate rotation
+
+If the agent receives a valid rotated certificate but cannot persist it,
+it logs `Cannot persist rotated identity locally, retrying with bounded backoff`.
+Check free space and state directory access. The running agent retains the
+reply and retries the local write before the next heartbeat. Restarting it
+before the rename discards that reply and may require the previous certificate
+to still be valid for rotation. Explicit certificate recovery requires repeating
+the same redemption after a failed installation.

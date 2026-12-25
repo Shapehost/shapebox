@@ -36,7 +36,7 @@ For a selected version, the fixed output basenames are `shapebox-<vSemVer>-linux
 
 Each archive also contains the project's `LICENSE` (Apache-2.0) and `NOTICE` at the archive root (mode 0644, copied verbatim from the clean source tree under the same rules as the packaging files; the build refuses if either is missing, empty, oversized or linked, or if `LICENSE` is not a recognized licence text), `THIRD_PARTY_NOTICES`, one `sbom/<binary>.spdx.json` per shipped binary (see [SBOMs and third-party notices](#sboms-and-third-party-notices)), and the four reviewed packaging files `share/systemd/shapebox-control-plane.service`, `share/systemd/shapebox-control-plane-backup.service`, `share/systemd/shapebox-control-plane-backup.timer` and `share/sysusers.d/shapebox-control-plane.conf` (`internal/releasebuild/build.go`, `packaged`; their names change with the on-host rename, R8) (mode 0644, copied verbatim from the clean source tree; the build refuses a missing, empty, oversized or linked source). They are ordinary archive entries, so their sizes and SHA-256 digests are listed in the signed manifest `files` array and the signature covers them. A build given a compatibility declaration (`release-build --compat`) also ships `share/shapebox/compat.json`. No manifest field was added for them, so manifests signed before this change (four `bin/*` entries only) still parse and verify exactly as before with the verifier of their own release (formats 1 to 3; see [Format 4](#format-4-the-shapebox-release)).
 
-Mandatory SBOMs (REL-11, verifier part). Manifest `format` 2 makes the SBOMs mandatory, and the signature covers the format number. The verifier accepts a format-2 manifest only if every `bin/<name>` entry has exactly one `sbom/<name>.spdx.json` entry (mode 0644, 1 byte to 4 MiB), there is no other `sbom/` entry, and no binary is nested. It then checks each SBOM's bytes against their signed digest. The current verifier requires valid UTF-8, unique JSON member names and exact spelling of the fields it reads. It allows unrelated SPDX metadata. Each SBOM must be an SPDX 2.3 document with exactly one `DESCRIBES` relationship from `SPDXRef-DOCUMENT`. The relationship must name a nonempty identifier distinct from the document ID. No package may reuse the document ID. Files and snippets may reuse neither the document ID nor the described package ID. A supplied `documentDescribes` list or inverse `DESCRIBED_BY` relationship for the document must agree with that binary. The described package must be named `bin/<name>`, carry the manifest version, and have exactly one `SHA256` checksum equal to the signed digest of that binary. No other package may claim a `bin/` name. A format-2 release that fails any of these checks does not verify, and extraction publishes nothing. Format 1 is unchanged, in the same way that #684 left releases without `compat.json` unchanged: its SBOM entries are ordinary files that nothing requires or interprets, and its receipt is byte-identical. Formats 3 and 4 keep every format-2 rule. `THIRD_PARTY_NOTICES` is not required by format 1 or format 2.
+Mandatory SBOMs (REL-11, verifier part). Manifest `format` 2 makes the SBOMs mandatory, and the signature covers the format number. The verifier accepts a format-2 manifest only if every `bin/<name>` entry has exactly one `sbom/<name>.spdx.json` entry (mode 0644, 1 byte to 4 MiB), there is no other `sbom/` entry, and no binary is nested. It then checks each SBOM's bytes against their signed digest. The current verifier requires valid UTF-8, unique JSON member names and exact spelling of the fields it reads. It allows unrelated SPDX metadata. Each SBOM must be an SPDX 2.3 document with exactly one `DESCRIBES` relationship from `SPDXRef-DOCUMENT`. The relationship must name a nonempty identifier distinct from the document ID. No package may reuse the document ID. Files and snippets may reuse neither the document ID nor the described package ID. The optional `documentDescribes` field must contain a list with exactly the described package ID. Both readers reject `null` and an empty list. Any inverse `DESCRIBED_BY` relationship for the document must agree with that binary. The described package must be named `bin/<name>`, carry the manifest version, and have exactly one `SHA256` checksum equal to the signed digest of that binary. No other package may claim a `bin/` name. A format-2 release that fails any of these checks does not verify, and extraction publishes nothing. Format 1 is unchanged, in the same way that #684 left releases without `compat.json` unchanged: its SBOM entries are ordinary files that nothing requires or interprets, and its receipt is byte-identical. Formats 3 and 4 keep every format-2 rule. `THIRD_PARTY_NOTICES` is not required by format 1 or format 2.
 
 Mandatory licence files (REL-04). Manifest `format` 3 keeps every format-2 rule and also requires `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` at the archive root, each mode 0644 and at least 1 byte (`LICENSE` and `NOTICE` at most 64 KiB). A format-3 manifest without them, or with them nested, renamed, empty, executable or oversized, can be neither signed nor verified, and extraction publishes nothing; their bytes are bound by the ordinary signed per-file digests. The verifier does not interpret their text. Format 1 and format 2 are unchanged: releases signed before this change, including the M5 lab releases (format 1, no `LICENSE` or `NOTICE`), verify exactly as before, and a licence file there is an ordinary entry. A format-3 manifest lowered to 2 or 1 breaks its signature. Format 3 was the producer default from 2026-12-06 (owner decision, applied after the M5 track closed) until format 4 (R5), which keeps every format-3 rule. Pre-rename format 1 to 3 releases follow the pre-rename helpers (see [Format 4](#format-4-the-shapebox-release)); release N, which `scripts/lab/release_n_build.py` builds at its own pinned revision with `--manifest-format 1` for the M5 payload, still follows the pinned `verify-bootstrap.py` path.
 
@@ -248,14 +248,33 @@ release commit. It checks the source link, patch list, control-plane
 SPDX entries and attributed licence text in the notices.
 
 The [Go comparison](../scripts/lab/release_source_go.py) checks all five
-programs against `go.sum` from local Git at the release commit. Each
-document must match the current producer's source statements in both
+programs against `go.sum` from local Git at the release commit. The
+Go and browser checks require exactly one `DESCRIBES` relationship from
+`SPDXRef-DOCUMENT` to the shipped binary. Any `documentDescribes` list
+or inverse `DESCRIBED_BY` relationship for the document must agree.
+Packages, files, snippets and the document must have distinct IDs.
+Each document must match the current producer's source statements in both
 `creationInfo.comment` and the binary package's `sourceInfo`. A second
 revision in either statement fails comparison. The checker also compares
 the document name and namespace with the described program, version,
 target and SHA-256. It treats the namespace as an identifier and never
-requests its URL. Each Go module
-must have its full module hash, a matching static link in each consuming
+requests its URL.
+
+Each Go and browser dependency must have exactly one package manager
+reference of type `purl`. The checker reconstructs the package URL from
+the dependency name and version. Go module paths use lowercase and
+`+incompatible` becomes `%2Bincompatible`. The Go toolchain uses
+`pkg:golang/stdlib`. The browser comparison checks noVNC against its
+GitHub package and pako and the two xterm packages against npm.
+
+The checker also compares each dependency's download location. The
+shipped programs have no external references. Their SPDX records must
+set `filesAnalyzed` to false and use `NOASSERTION` for the download
+location and copyright text. The noVNC comment must reproduce the
+archive digest and local patch description from the reviewed provenance.
+This checks the recorded claim without downloading the upstream archive.
+
+Each Go module must have its full module hash, a matching static link in each consuming
 program's SPDX document and a matching combined notice row. The standard
 library must appear for every program. The checker compares recognized
 licence labels across the SPDX comments, notice inventory and attribution
@@ -381,3 +400,12 @@ including full archive verification. The builder still emits the complete
 archive. A publisher can copy the entries above from a separately verified
 extraction. The [disposable rehearsal](reports/release-metadata-2026-12-16.md)
 checks this workflow without a production key.
+
+## Format 4 publisher key file
+
+Give the bootstrap helper a single Ed25519 public key in a headerless
+`PUBLIC KEY` PEM block. Use LF or CRLF line endings. Omit surrounding
+prose and extra blocks, even a second copy of the same key. The helper
+checks that the decoded bytes match the public key OpenSSL reads. Obtain
+the key independently of the release. A matching encoding alone cannot
+establish who published it.

@@ -336,9 +336,36 @@ component's build info (`shapebox_build_info`) and a scrape of its
 `ShapeboxPreviewCertificateExpiryCritical` (critical, under 7 days) watch
 `shapebox_preview_certificate_remaining_seconds`: the time left on the
 wildcard certificate the preview gateway serves
-([SEC-74](../security/findings-register.md#sec-74)). The control plane also
+([SEC-74](../security/findings-register.md#sec-74)). In shared preview mode the control plane also
 logs `Warning: preview TLS certificate expires in N days` at startup under
 21 days. The gauges are NaN when the preview gateway is disabled.
+
+For a customer publication, compare the current time with
+`shapebox_customer_preview_end_timestamp_seconds`. Check
+`shapebox_customer_preview_listener_failed` for unexpected termination.
+The cutoff and failure flag remain available after the listener stops.
+Compare the same instance across all three signals.
+
+| Observed state | What to check |
+| --- | --- |
+| Failure flag 1 | The listener stopped unexpectedly. Check the control-plane log and socket ownership. |
+| Failure flag 0 and cutoff reached | The reviewed window ended. Leave the publication closed. |
+| Failure flag 0, future cutoff and NaN served certificate expiry | Look for `customer preview retired after repeated approval check failures` in the control-plane log. |
+
+Certificate expiry comparisons do not fire on NaN. A zero failure flag
+alone gives no assurance of domain control or operator availability.
+After early retirement, check database connectivity, the operator socket
+and the exact assignment, generation, withdrawal history and proof window.
+Keep a withdrawn assignment closed. Re-enrollment needs a fresh proof and
+generation. If the cause was an outage, restore the dependency, confirm
+fresh approval and review the remaining window before restarting. Verify
+the served certificate and dashboard policy after restart. Restoring the
+socket alone cannot reopen a retired publication.
+
+Customer mode has no file reload. Review the [assignment and certificate
+window](../design/customer-preview-domains.md#single-assignment-startup-on-22-december-2026)
+before a planned restart. Never extend a window solely to clear an alert.
+The reload procedure below applies to shared previews.
 
 Why it matters: the gateway has one certificate for every route host. When it
 expires, browsers refuse every preview at once. An ACME certificate lasts

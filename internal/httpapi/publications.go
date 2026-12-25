@@ -103,7 +103,8 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 	}
 	if catalog && len(p) == 4 && (p[3] == "delete" || p[3] == "delete-revoke") && r.Method == http.MethodPost {
 		var in struct {
-			Key string `json:"key"`
+			Key                  string          `json:"key"`
+			TombstoneOperationID json.RawMessage `json:"tombstone_operation_id"`
 		}
 		if !decodeFile(w, r, &in) {
 			return true
@@ -111,7 +112,15 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 		var v machines.PublicationTombstone
 		var replay bool
 		var e error
-		if p[3] == "delete" {
+		if in.TombstoneOperationID != nil {
+			// Only omission selects the legacy current-deletion operation.
+			var operation string
+			if p[3] != "delete-revoke" || json.Unmarshal(in.TombstoneOperationID, &operation) != nil || operation == "" {
+				failure(w, 400, "invalid_request")
+				return true
+			}
+			v, replay, e = h.machines.RevokeReviewedPublicationTombstone(r.Context(), actor, p[0], p[2], in.Key, operation)
+		} else if p[3] == "delete" {
 			grace := h.publicationRetentionGrace
 			if grace == 0 {
 				grace = machines.DefaultPublicationRetentionGrace

@@ -3,6 +3,7 @@ package release
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strings"
 )
@@ -61,11 +62,11 @@ type spdxElement struct {
 // package the document describes, the package name, version and checksums,
 // and any other element claiming either endpoint of the DESCRIBES edge.
 type spdxDescribed struct {
-	DocumentDescribes []string      `json:"documentDescribes"`
-	SPDXVersion       string        `json:"spdxVersion"`
-	SPDXID            string        `json:"SPDXID"`
-	Files             []spdxElement `json:"files"`
-	Snippets          []spdxElement `json:"snippets"`
+	DocumentDescribes jsontext.Value `json:"documentDescribes"`
+	SPDXVersion       string         `json:"spdxVersion"`
+	SPDXID            string         `json:"SPDXID"`
+	Files             []spdxElement  `json:"files"`
+	Snippets          []spdxElement  `json:"snippets"`
 	Packages          []struct {
 		Name        string `json:"name"`
 		SPDXID      string `json:"SPDXID"`
@@ -106,8 +107,15 @@ func checkSBOM(m Manifest, entry, bin Entry, b []byte) bool {
 	}
 	// SPDX also allows a document-level list and the inverse relationship.
 	// Neither may name a different subject from the required forward edge.
-	if described == "" || d.DocumentDescribes != nil && (len(d.DocumentDescribes) != 1 || d.DocumentDescribes[0] != described) {
+	if described == "" {
 		return false
+	}
+	// Keep the raw value to distinguish an omitted list from explicit null.
+	if d.DocumentDescribes != nil {
+		var subjects []string
+		if json.Unmarshal(d.DocumentDescribes, &subjects) != nil || len(subjects) != 1 || subjects[0] != described {
+			return false
+		}
 	}
 	for _, r := range d.Relationships {
 		if r.Related == d.SPDXID && r.Type == "DESCRIBED_BY" && r.Element != described {

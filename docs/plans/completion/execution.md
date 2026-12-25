@@ -5467,6 +5467,22 @@ one missing the locked review even with a matching file digest.
 The fixture supervisor still supplied the initial trust and current
 scope. Installed authorization under the DATA lock remains unverified.
 
+At `91c4f3c07` twenty focused issuer, custody and assignment tests
+and all six joint handoff scenarios passed under the race detector
+with PostgreSQL 16.16. Fourteen upgrade tests passed three shuffled
+Linux ARM64 runs, including cancellation during ownership verification,
+a writable profile parent and changes during the final service check.
+These exercises used disposable fixtures and simulated freezer writes.
+
+At `266756335` the [dashboard](../../../internal/httpapi/preview.go)
+stopped admitting new customer preview management and relay requests
+when the relay context ended. The dashboard still served its page
+without the extra form destination or cross-origin referrer policy.
+Ten migration, gateway and HTTP tests passed under the race detector,
+including both active stream withdrawal paths. At this revision the command had yet to bind
+this context to the [customer publication lifetime](../../design/customer-preview-domains.md#customer-publication-lifetime-on-22-december-2026). Installed
+operator approval, public TLS and guest traffic remain unverified.
+
 ## Custody and receipt review on 23 December
 
 At `b31bd020e`, ten tests passed in shuffled order with PostgreSQL 16.16
@@ -6290,6 +6306,215 @@ passed, including Chromium, handshake, management and terminal reconnect.
 Integration vet passed for HTTP and machines. The disposable PostgreSQL
 16.16 server stopped. L17 still requires installed and public evidence.
 
+## Customer preview integration on 22 December 2026
+
+At `bd2e713ce` all 20 selected integration tests passed without skips
+under the Go race detector with PostgreSQL 16.16. Chromium 151.0.7922.34
+verified the [customer form and cookie boundary](../../design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026)
+and both operation replay paths. The two open-response tests separately
+withdrew SQL and operator approval. Each closed the stream. The same run
+covered customer and shared management, [commit deadlines](../../design/customer-preview-domains.md#customer-route-commit-deadlines-on-22-december-2026),
+the operator exchange, TLS checks, listener cutoff, command startup
+and [customer renewal](../../design/customer-preview-domains.md#customer-renewal-rehearsal-on-22-december-2026).
+
+The browser and command tests used separate loopback fixtures. The
+database stopped after the run. L17 remains held for an approved gateway,
+independent approval and assignment services, public DNS and TLS,
+installed guest traffic and public browser evidence.
+
+## Local verification on 23 December 2026
+
+The following database fixtures used PostgreSQL 16.16 and the Go race
+detector. They do not establish installed acceptance.
+
+- INS-46 at `74cd83865` passed ten checks covering the original selector,
+  export lifetime through signing and transport, issuer restart and
+  two-administrator review. At `989b2f095` the assignment digest and object
+  tests passed. Two nodes cannot claim one qualification receipt under
+  different challenges. Each installation still needs separate review
+  and a fresh check under its original DATA lock. Unassigned history
+  blocks teardown. The retained archives remain unchanged.
+- At `06ee3d034` seven checks passed after keepalive renewal began locking
+  the lease before checking its deadline. The regression previously
+  renewed an expired lease while the session was still valid.
+- At `5907f0060` all six idle row-wait cases passed after failing
+  before the fix. Expired sessions left policy, reporter and activity
+  state unchanged. Expired terminal input advanced neither the sequence
+  nor the activity timestamp. Five related tests passed, including
+  activity replay and commit confirmation.
+- X13 at `2a1aecf77` exercised operation event replay and cursor handling
+  with an independent Python client across four combinations of preview
+  and terminal settings. At `b6037bc19` both inventory compatibility and the
+  client matrix passed. The client followed three history pages, checked
+  the active view separately and required the final cursor to be absent.
+  Standalone installation, upgrade and recovery remain open.
+
+The L17 [offline checks](../../runbooks/preview-domain.md) at `aa6627b1e`
+and `9de1025ba` covered customer registration and DNS comparison scope.
+At `2a8646b6d` customer tests in the control plane and preview origin
+packages passed. Startup refused a mismatched browser site and a generation
+at or below the withdrawal floor. These tests made no public DNS changes.
+
+For S08 at `55019763f`, the Linux AMD64 integration tests cross-compiled
+and integration vet passed. The forward upgrade review checks pending
+systemd jobs and transition observations. Linux execution and exclusive
+ownership of the installed service remain unverified.
+
+## Snapshot recovery on 23 December 2026
+
+At `7d22bdc5c` the [recovery view](../../../internal/machines/snapshot_recovery.go)
+reported the same [journal refusal](../../operator/publications.md#a-cancellation-the-node-cannot-journal)
+as the individual publication. The PostgreSQL fixture observed two refusals
+in one project and none in the other. Drain cleared the refusal while
+staging remained held. Export release freed staging and the source
+reference, leaving the remote reservation charged.
+
+Thirteen recovery and cancellation tests passed with PostgreSQL 16.16,
+and six CLI recovery tests passed. Both runs used the Go race detector.
+The dashboard asset and recovery suites passed 101 Node tests without
+skips. These checks cover separate fixtures. Installed queue progress
+and recovery after an interrupted node reply still require L02 and L09.
+
+## Android fork observation and restore prerequisites on 23 December
+
+At `dd75181da`, all 27 Python observer tests and the Go Android acceptance
+package passed. Synthetic fixtures distinguished a missing optional file
+or parent directory from a failed read. They also checked platform identity
+reset, copied identifiers and optional files absent on both sides. The
+[observer procedure](../../runbooks/android-managed-acceptance.md) still
+requires verification on an installed guest. These fixtures provide no
+cycle or sample app credit.
+
+At `5c8cf61c9`, `TestSnapshotRecoveryHTTPProjectIsolation` passed with
+PostgreSQL 16.16 and the Go race detector. Both local and publication
+restore reported the missing initramfs prerequisite to an authorized
+caller. The viewer received no placement detail. Repeated refusals left
+the reservations and restore references unchanged.
+
+## Restore eligibility and cancellation charges on 23 December
+
+The [disk mismatch fixture](../../../internal/machines/snapshot_recovery_receipt_integration_test.go)
+changed the exported root digest and kept the publication, command and
+verification receipt consistent with each other. Recovery previously
+offered restore. At `3c400d380` both recovery and admission compared the
+exported pair with the original capture. Admission refused the mismatch,
+the existing holds survived and restoring the fixture data made the
+action available again. Fourteen machines tests and the HTTP recovery
+test passed with PostgreSQL 16.16 and the Go race detector.
+
+At `f20317235` all eight CLI recovery tests passed under the race
+detector and 103 dashboard asset and recovery tests passed. The clients
+show when cancellation leaves a remote reservation and when collection
+is pending. The dashboard used the refreshed state after cancellation
+and retained the original request key across a lost reply and a failed
+refresh. These local fixtures do not establish installed collection or
+independent-host restore.
+
+The forward service review at `84b69ea6b` also has cancellation cases
+for the last service read with and without managed forwarding. The
+Linux AMD64 integration test binary cross-compiled and vet passed on
+the rollback branch at `cc6d37b0b`. Linux execution remains open.
+
+## Publication retention and checkpoint retry on 23 December
+
+At `2c4d24dac` the [collector wait fixture](../../../internal/machines/publication_collection_pick_integration_test.go)
+passed four cases that previously failed. A deferred, rescheduled,
+replaced or revoked deletion produced no work from the stale selection.
+At `d79173076` recovery withheld deletion when a cancellation release
+receipt was absent. Restoring the fixture evidence made the same request
+eligible again. An [Undo request](../../operator/publications.md#delete-a-publication)
+bound to an earlier deletion could not undo its replacement.
+
+Eleven machines tests and three HTTP tests passed with PostgreSQL 16.16
+and the Go race detector. The selected CLI and user client race tests
+and all 105 dashboard asset and recovery tests passed. These checks cover
+local scheduling and accounting. Independent provider collection and
+installed interruption evidence remain open.
+
+At `b27b389b0` the checkpoint retry fixture accepted a source at generation
+1022, retired attempt 1023 and retry 1024. Changing only the source
+generation invalidated the history. The [reboot procedure](../../runbooks/release-n-reboot-replay.md)
+separates the initial inventory from the final pre-fault capture. L13
+remains held and no power action was taken.
+
+## Recovery guidance and acceptance boundaries on 23 December
+
+At `d66c5906c`, the [recovery CLI](../../../cmd/shapebox/user_recovery_test.go)
+withheld Undo for a missing or malformed deletion ID and after collection
+started, even when the response advertised eligibility. The new regression
+failed before the fix. The focused CLI tests and full user client package
+passed with the race detector. Older callers can still omit the optional
+deletion ID when submitting a request.
+
+At `985e3fc1d`, three Android report tests passed. A probe-only run of
+100 simulated cycles included no sample app credit. A two-cycle sample
+run claimed no 100-cycle credit. Installed qualification remains open.
+
+At `72009868a`, the Linux AMD64 service installation integration test
+binary cross-compiled and vet passed. The new final service read cases
+cover command failure with valid output, with and without managed
+forwarding. Execution on Linux remains open.
+
+## Initial paired journal review on 23 December
+
+At `b748c21df` the [initial service identity comparison](../../../internal/nodeteardown/joint_fresh_linux_test.go)
+and [reopened review](../../../internal/nodeteardown/inventory_retained_linux.go)
+use the same owner reconstruction under the original DATA lock. Both
+derive deleted snapshot source and fork owners from the workspace. The
+initial fixture requires a different DATA identity or qualification
+receipt to fail before any authority request or plan rebuild. Checkpoint
+ownership still requires its separate evidence.
+
+The Linux AMD64 integration test binary cross-compiled and vet passed.
+The new joint cases still need execution with the isolated Linux fixture
+and PostgreSQL. Installed custody, the final check of both administrators
+and unchanged history under DATA before apply, and archive disposition
+remain open. The comparison cannot authorize teardown.
+
+At `1e33259b9` all 28 Android observer tests passed. A shell fixture with
+an empty search path reproduced the failed optional file read before the
+fix. The observer now selects the absolute executable for each guest.
+The Go Android acceptance package passed on `35045ea58` with the same
+observer and tests. Installed guest verification remains open.
+
+## Hosted joint inventory and upgrade service locks on 23 December
+
+The [hosted joint inventory run](https://github.com/Shapehost/shapebox/actions/runs/51332215128/job/158582066099)
+on PR #1241 at `377f5a3c9` passed all six top-level tests on PostgreSQL
+16.16. Both ordinary subcases, paired, warm and four-owner inventory,
+and both enrolled handoffs passed. The race-enabled parent finished in
+66.779 seconds and the temporary database stopped. This run used the
+fixtures from `93e56922c`. It predates the new locked journal comparison
+in `b748c21df` and supplies no installed teardown approval.
+
+At `3b700aeaf` the [service locks](../../../internal/serviceinstall/upgrade_service_roots_linux.go)
+cover forward freeze, stopped interruption review and stopped rollback
+review. Each path requires an existing exclusive DATA lock, then takes
+the system unit and configuration locks in order. Only initial journal
+creation can refresh the DATA stamp during publication. Observed lock
+loss invalidates the attempt even after reacquisition.
+
+The Linux AMD64 integration test binary cross-compiled and vet passed
+here and on the earlier branch at `4259a2927`. The twelve new root
+fixture cases still require Linux execution. These private adapters
+require independent service and freezer control. Installed interruption
+and recovery remain unverified.
+
+On the updated #1241 branch at `aeb856b00`, the [hosted joint inventory run](https://github.com/Shapehost/shapebox/actions/runs/51337911936/job/158601480546)
+again passed the six top-level tests and the ordinary single and restart
+cases. The race-enabled PostgreSQL 16.16 parent finished in 46.605 seconds
+and the server stopped. This run still predates the locked journal change.
+
+At `f339fc01f` the [isolated rollback fixture](../../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
+also calls the stopped interruption and forward freeze entry points.
+The Linux AMD64 integration binary compiled with both entry points and
+passed integration vet. The runner accepted simulated complete output
+and rejected a missing parent or a skip in any of the three subcases.
+Linux execution of those subcases is pending. The stopped control
+checks issuer calls under both locks. The fixed grant can expire before
+service observation. The forward control refuses before freezer access.
+Neither control establishes an installed service transition.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6560,6 +6785,21 @@ A separate HTTP client exercised active interruption. The node and guest
 were simulated. Installed enrollment, public trust, real guest traffic
 and public browser isolation remain open.
 
+## Integrated recovery checks on 24 December
+
+At `42093dfc5`, twelve customer tests passed with the race detector,
+including command startup, publication recovery, three active stream
+interruptions, certificate selection and offline DNS evidence comparison.
+Fourteen more tests covered publication retention, the delete and restore
+race, sweep reassignment, recovery receipts, project isolation, reviewed
+undo and customer origin diagnostics. Neither group skipped tests.
+Both disposable PostgreSQL 16.16 instances stopped.
+
+These results cover local integration of the recovery branches.
+The [Chromium relay run](#active-preview-relay-on-24-december) was on
+the earlier relay branch. Public trust, installed recovery and exclusive
+service ownership still need separate evidence. No milestone gate closed.
+
 ## Qualified identity and joint evidence on 24 December
 
 Twelve focused tests passed under the race detector with PostgreSQL
@@ -6710,8 +6950,9 @@ synthetic log produced 177 distinct passes across 12 top-level tests
 and 165 subtests. Replacing each final comparison with a skip in turn
 failed the runner and identified the missing case. The macOS service
 suite passed. The Linux AMD64 integration package compiled and vet
-passed with and without integration tags. Hosted root execution of
-the combined cases and installed rollback remain open.
+passed with and without integration tags. The later hosted run on
+`b9943abea` confirmed these 177 required passes. Installed rollback
+remains open.
 
 ## Scheduled recovery and split roles on 24 December
 
@@ -7102,6 +7343,745 @@ passed for HTTP, machines and gateway. PostgreSQL 16.16 stopped.
 The node and guest were simulated. Public DNS, trusted deployment TLS
 and installed withdrawal during guest traffic remain open.
 
+## Recovery integration and cancellation consistency on 24 December
+
+At `2641c840a`, the [recovery catalog](../../../internal/machines/snapshot_recovery.go)
+withheld restore on an unexpected cancellation. A release receipt from
+another cancellation operation could neither enable deletion nor create
+a tombstone. The remote reservation remained charged. Seventeen machine
+tests and six HTTP tests passed with race detection on PostgreSQL 16.16.
+A separate two-cluster run passed sixteen tests including ten reload
+subcases across seeded and restored approval histories. No restore target
+database remained. Both clusters stopped.
+
+The command refused duplicate and empty customer inputs. The offline
+DNS comparison refused an extra ownership TXT record even with a
+matching inventory digest. Command startup, CLI diagnostics, certificate
+windows and TLS handshakes passed. Before the cancellation and flag
+changes, the merged browser fixture passed fresh and replay admission
+in Chromium 151.0.7922.34 on loopback. Separate clients exercised all
+three stream interruptions. Public exposure remains untested.
+
+The snapshot restart test failed on macOS because journal access needs
+Linux `openat2`. The Linux AMD64 test binary contains
+`TestSnapshotRestartRotatesTwoFailedCaptures`. Execution on Linux is
+still required. The offline handoff regression, five handoff tests and
+ten Android capture tests passed. The sealed M5 handoff and automated
+recovery remain suspended.
+
+The [Linux inventory job for the publisher](https://github.com/Shapehost/shapebox/actions/runs/51641034958/job/159623513503)
+at `b88c88354` passed six joint fixtures, both ordinary subcases and both
+stop tests. Both servers stopped. This separate run does not establish
+independent installed custody or authorize teardown.
+
+## Publisher and response coverage on 24 December
+
+In the earlier run, four identity and worker tests and six machine tests
+passed without skips using the [joint runner](../../../scripts/lab/teardown-joint-test.sh)
+with its six isolated Linux fixtures excluded. PostgreSQL 16.16 stopped.
+The runner accepted a complete synthetic result and failed each of
+fifteen individual skips across seven qualified responses, five
+publisher and review tests, installation separation and two qualification
+history checks. Hosted execution of the expanded runner remains open.
+
+After integration the runner passed five reviewer and worker tests,
+four custody tests and six publisher and review tests with race
+detection. These included the eighth qualified response case, a
+signed reply with a timeout. The installation separation check and
+both qualification history checks passed. The six isolated Linux
+fixtures still require hosted execution.
+
+The combined branch also passed the customer command and publication
+tests, fresh and replayed Chromium admission, project isolation, three
+publication cancellation tests, four gateway and TLS tests and twelve
+CLI checks. Integration vet passed for both commands, HTTP and the
+gateway. The disposable PostgreSQL servers stopped. These loopback
+checks leave public deployment and installed recovery open.
+
+## Restored access, cancellation and ownership on 24 December
+
+The [hosted separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51653058300/job/159663614892)
+at `5d79d5f12` recorded 45 passes. These included interrupted restore,
+takeover with unchanged node identities and both approval restore
+paths. No target database remained and both servers stopped. This
+revision predates the route, access and approval reload checks.
+
+The later [access restore fixture](../../../internal/machines/preview_customer_route_restore_integration_test.go)
+read the ready route before backup. After restore, the copied session
+and a fresh login for the same operator received no route from read or
+revoke. Neither reached the operator. The route row remained unchanged
+and the unused ticket stayed live. Both restore tests, the management
+recheck and the two-administrator test passed on PostgreSQL 16.16.
+Both clusters stopped and no restored target database remained.
+
+The export verifier rejected twelve additional inventories signed
+again by both reviewers. These covered incomplete deletion or release,
+duplicate machines or operations and missing identity or receipt
+fields. All 19 required approval subcases passed. Five issuer and
+handoff tests passed. No retained archive was used.
+
+A dispatched pending publication with an unexpected cancellation row
+now withholds Cancel. A direct request returns a conflict and leaves
+the operation, transfer reference and reservations intact. The foreign
+key in migration 0023 requires an existing dispatch for that row. Nine
+cancellation tests passed, including normal undispatched cancellation.
+The writer inventory now names the private revocation function used by
+both reviewed and legacy undo. Both transfer inventories and five
+retention and audit tests passed. The local Go tests ran with race
+detection and integration vet passed for machines and migrations.
+
+## Snapshot progress and interrupted staging on 24 December
+
+The [independent source test](../../../internal/machines/snapshot_integration_test.go)
+completed the second capture while the first remained pending. Repeating
+the exact result after a simulated lost reply returned the same receipt.
+Polling without exclusions returned the first command with its original
+digest and authorization remained available. Each snapshot retained its
+own 256 MiB reservation. Five machine tests passed with race detection.
+
+The [recovery browser fixture](../../../scripts/lab/snapshot_recovery_browser.mjs)
+verified the disabled Restore controls and exact initramfs prerequisite
+on desktop and mobile for a ready snapshot and released publication.
+Delete stayed available on the snapshot. No restore operations or
+references appeared and both reservations remained charged. The
+separate API refusal, seed and private handoff checks passed, as did
+ten Node tests. The browser runner confirmed schema and credential
+cleanup. PostgreSQL 16.16 stopped after each run.
+
+The [Linux runner](../../../scripts/ci/interruption-tests.sh) rejected
+each of 51 simulated skips. Linux AMD64 cross-compilation and vet passed
+for the node client and host runtime. Workflow lint passed with ShellCheck
+disabled. The partial copy test covers cancellation after the first
+MiB of the kernel, initrd, VMM and jailer. Execution of those Linux
+tests is pending. Installed L04 cancellation and cleanup, L02 restore
+admission and the L02 and L09 queue drills remain open.
+
+## Identity installation and generation accounting on 24 December
+
+At `9cde24c21` the node client waits for file and directory sync before
+publishing a replacement identity. An interrupted rotation keeps the
+validated reply for local retry in the running process. Recovery requires
+an exact redemption replay. The [Linux fixture](../../../internal/nodeclient/identity_install_linux_test.go)
+covers each barrier on retry and reopen, including checks for premature
+acknowledgement and changes to qualification state. Linux AMD64 compilation
+and vet passed for the client and agent. The updated CI runner rejected
+each of 52 simulated node client skips and 11 host runtime skips.
+Linux execution and installed interruption evidence remain pending for CKP-17.
+
+At `b9094435e` the running helper digest counts partial reads and reboot
+preparation uses the measured callback. At `5e88f94e6` the publication
+fixture checks credential replacement and reopening the same destination.
+Five host runtime, fifteen local helper and three publication configuration
+tests passed with race detection. Linux AMD64 compilation and vet passed.
+SNP-16 still needs workload measurements. SNP-18 still needs installed
+rotation and provider evidence.
+
+## Customer replay and forward upgrade expiry on 24 December
+
+At `3137a985a` Chromium 151.0.7922.34 passed both
+[customer browser scenarios](../../../internal/httpapi/preview_customer_browser_integration_test.go)
+with Go race detection and PostgreSQL 16.16. The submitted key matched
+the only stored route for that machine and project. Replay kept the
+original route ID. Each case recorded one discovery, one consumed ticket
+and one released attachment. The loopback database stopped after the run.
+L17 still requires public DNS, trusted TLS and installed gateway evidence.
+
+At `0f1df7da1` the [forward binding](../../../internal/serviceinstall/upgrade_freeze_binding_linux.go)
+checks authority again after the freeze wait and before the post-thaw
+workspace scan. The shared controller checks it again before inventory,
+helper and host probes and each nested drain. Expiry leaves the separate
+ownership and thaw checks in effect. Linux AMD64 compilation and vet
+passed. Synthetic pass lines exercised 180 distinct requirements in the
+[service runner](../../../scripts/ci/service-lock-tests.sh). It rejected
+each of seven simulated skips covering expiry and refusal. Execution of
+the new Linux fixtures and installed S08 interruption tests remains open.
+
+## Paired service review and administrator status on 24 December
+
+The [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51658315985/job/159681050515)
+passed on `20fa88d5e`. Its [runner](../../../scripts/lab/teardown-joint-test.sh)
+required six worker frame checks and fourteen completion cases. The log
+confirmed a fresh service identity plan after the previous selector was
+refused. Ordinary, paired, warm and four-owner inventory passed, as did
+both enrolled handoffs, the qualified client and the separate stop checks.
+The log tail was truncated. The frame and completion counts come from
+the required pass checks in that revision.
+
+All four account disablement cases passed on PostgreSQL 16.16 with
+race detection before and after the per-case cleanup added in `f5e0a0881`. Disabling either administrator before signing or
+before sending the reply withheld the response. Issuer recovery also
+failed while the account was disabled. After reactivation, a fresh
+challenge produced a verified signature. The fixture kept the same plan,
+export and roles. Both disposable database runs stopped. Installed
+revalidation under the original DATA lock and teardown remain open.
+
+## Terminal expiry, upload interruption and outbox recovery on 24 December
+
+At `379b10c2d` both [terminal gateway tests](../../../internal/httpapi/terminal_revocation_integration_test.go)
+passed with race detection on PostgreSQL 16.16. Aging only the terminal
+during a dispatched read, input or resize closed the socket with
+`session_ended` before any output or acknowledgement. Login still worked,
+a new ticket returned 409 and there was no second dispatch. This accelerated
+case leaves the one-hour browser drill open for S18.
+
+At `104c8fee7` the [split-role round trip](../../../internal/cprecovery/role_split_restore_integration_test.go)
+passed twice with race detection. A synthetic older revision had the later
+timestamp. Pruning removed only that revision. The restored runtime role
+read the same command, both transitions and the latest runtime event.
+Admission and first-transition replay created no new events. A further
+prune removed zero rows. The focused runner confirmed database and role
+cleanup. This covers outbox retention for S36 with synthetic observations.
+
+At `2bdd81fc6` the [upload test](../../../internal/guestfilestream/recovery_process_linux_test.go)
+compiled for Linux AMD64 and passed vet. The runner rejected each of four
+simulated skips. Execution on Linux, installed transfer recovery and
+power loss remain unverified. A process exit preserves kernel state.
+
+## Inventory pagination, collection pages and DATA lock review on 24 December
+
+At `6a50d3c18` the dashboard and CLI check every machine identifier
+against the API grammar. A null cursor fails the page. Omission and the
+empty string still end pagination. All 82 dashboard asset tests and
+three CLI inventory tests passed. The CLI ran under the race detector.
+
+At `6c1ca5379` the collector checks each page before requesting another.
+The [assembly tests](../../../internal/machines/publication_collection_scale_test.go)
+passed under the race detector, including an empty first page with later
+protectors, a cross-page duplicate and the valid empty plan. The node
+client fixture requires Linux openat2 and could not run on macOS.
+
+At `4f4a8ccaf` the [lock check](../../../internal/fsidentity/flock_linux.go)
+reads the exclusive flock from the borrowed descriptor. The installer
+and retained review still acquire their initial locks. Inventory checks
+cannot acquire a missing lock or upgrade a shared one. Host runtime
+checks before the walk and before returning a successful graph. These
+observations cannot establish continuous custody between checks.
+
+Linux AMD64 compilation and vet passed for fsidentity, hostruntime,
+nodeteardown and nodeclient. The runner rejected each of 53 simulated
+node client skips and 12 host runtime skips. Linux execution and
+installed review remain pending. INS-46 stays open.
+
+## Reusing a machine or installation on 24 December
+
+At `beac378ce` the [route restore test](../../../internal/machines/preview_customer_route_restore_integration_test.go)
+checked the original request key and a new key against backups taken
+before and after withdrawal. The copied session failed authorization.
+The fresh session encountered a conflict with the independent generation
+floor or the restored withdrawal. All eight refusals left the original
+route as the only row for the machine and made no operator request.
+The race test passed on separate PostgreSQL 16 clusters. Both stopped
+after the target database and temporary roles were removed.
+
+At `6de69385d` the [paired review fixture](../../../internal/nodeteardown/joint_fresh_linux_test.go)
+keeps the same DATA identity and installation plan while changing only
+the expected intent or completion digest. Initial and reopened review
+must refuse each change before contacting the authority. Each reopened
+case adds one baseline build and drain check under the held lock. The
+fixture now expects 14 builds and 22 drain checks. Linux AMD64 integration
+compilation and vet passed. Hosted execution and independent review of
+each retained installation remain outstanding.
+
+## Rollback, retention and operator inventory on 24 December
+
+At `00295c337` the [rollback review](../../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+compares the pinned file stamps and contents again after the fourth
+service observation. Replacing a backup or rewriting a live unit during
+that read must withhold the result. Linux AMD64 compilation and vet
+passed. The runner rejected each of eight simulated skips during this
+last observation. Hosted execution and installed service control remain
+open. Sampling cannot exclude changes between observations.
+
+At `2b6681f21` the [backup scheduler](../../../internal/cprecovery/schedule.go)
+checks exact directory modes. It checks the root before ranking, removal
+and status publication. Eleven focused tests passed under the race
+detector, including read-only and sticky directories. The wider run
+could not create the one to five GiB sparse files in four subtests of
+`TestRetentionNeverDeletesNewestVerified`. Those cases still require CI.
+
+At `0f13f53d8` and `f98697509` the [operator inventory](../../operator/nodes.md#inventory)
+uses bytewise ID order. The CLI package passed under the race detector
+and all 84 dashboard tests passed. PostgreSQL 16.16 with the
+`en_US.UTF-8` locale passed both the four-page mixed-case test and the
+2,503-node test under the race detector. The disposable cluster stopped.
+These tests cover pagination correctness. Query cost on installations
+whose indexes use a different collation remains unmeasured.
+
+## Replacement during retention and expiry during restore on 24 December
+
+At `74efa854c` both [release readers](../../signed-release-archives.md)
+reject an explicit null or empty SPDX subject list. Omission and one
+matching package remain valid. The shuffled release package passed.
+Independent signing custody and release review remain open.
+
+At `8631a4f50` the [restore authority](../../../internal/machines/publication_restore_authority.go)
+rechecks target authentication and readiness after waiting for locks.
+On PostgreSQL 16.16 the staging hold test observed a blocked grant,
+waited for the database to report heartbeat expiry and rolled back the
+release. No signed grant escaped. Both charges remained held and a fresh
+heartbeat allowed retry with the source offline. Commit and rollback
+controls passed. Five further tests covered revocation and drift, grant
+commit, abort charges, placement and reboot fencing. All six tests ran
+under the race detector. Both disposable clusters stopped. Installed
+cross-host recovery still needs separate evidence.
+
+Before `a72a2798e` two [retention tests](../../../internal/cprecovery/schedule_test.go)
+reproduced removal of a replacement file and a replacement directory.
+After the change both replacements survived and the next deletion was
+deferred. Fourteen focused tests passed under the race detector, including
+cleanup of an incomplete entry with four files. The checks still depend
+on exclusive access between observations.
+
+At `ed86144c8` the [Linux runner](../../../scripts/ci/interruption-tests.sh)
+requires 11 individual passes. Each simulated skip failed the runner.
+The four large sparse-file cases still await hosted execution on this
+revision.
+
+## Campaign retries, Android inputs and assignment plans on 24 December
+
+At `c9dc0323b` all 19 LW18 campaign tests passed. A repeat on the same
+host and configuration in a campaign with an undiagnosed failure remains
+blocked even if the retry omits its reference or names a diagnosed row.
+
+At `bbbb922bf` four focused Android tests passed without skips after the
+final viewer ordinal and count checks. The shuffled package race run
+passed before that tightening. Live and archived report checks used
+simulated inputs. Installed M0-10 and M6-04 evidence remains outstanding.
+
+At `9f8f0c008` the assignment plan, inventory revalidation and handoff
+issuer snapshot cases passed with PostgreSQL 16.16 under race detection
+and shuffle. Tests rejected substituted installation pins, workspace
+changes, missing or lost custody and administrator demotion at the last
+read. Proof race tests and vet passed. The disposable cluster stopped.
+The [issuer design](../../design/teardown-freshness.md) still requires a
+production custodian and locked node verification. No apply was attempted.
+
+At `5ea3b0188` the [hosted unit job](https://github.com/Shapehost/shapebox/actions/runs/51664633372/job/159701970066)
+recorded 177 distinct required passes across 12 top-level tests and 165
+subtests, including 31 freezer pin, 31 control and 19 binding checks.
+The [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51664633369/job/159701969398)
+showed TestTeardownJointPairedInventory passing. Its earlier rollback
+output was truncated. The workflow required the TestRollbackEntryUnavailable
+pass marker before running joint inventory, so that evidence is indirect.
+Installed S08 remains open.
+
+## Locked ordinary history confirmation on 24 December
+
+At `841cb0900` the portable node suite passed 24 top-level tests under
+race detection and shuffle. Ordinary and mixed reviews challenged the
+plan on all three walks. A plain response, a replay and inconsistent
+custody failed. At `b9b5cc057` the private Linux reviewer compares the
+original installation and encoded plan before the first challenge, then
+the full [assignment commitment](../../design/teardown-freshness.md)
+after the final checkpoint. It returns no applicable plan.
+
+At `2aeb6dfd6` the two Linux integration binaries cross-compiled for
+AMD64. Integration vet passed for machines, hostruntime and nodeteardown.
+PostgreSQL 16.16 passed the ordinary and mixed node bridge tests, issuer
+snapshot and revalidation under race detection and shuffle, including
+the assignment plan subtest. The disposable cluster stopped.
+
+The [joint runner](../../../scripts/lab/teardown-joint-test.sh) refused
+each simulated issuer skip and either missing confirmation marker.
+Its ordinary fixture now places DATA under the private /var/lib mount
+and the installation file under /root. The fixture retains the baseline
+in memory. The complete Linux exchange still awaits hosted execution.
+Production custody, installed confirmation and INS-46 remain open.
+No retained history was modified.
+
+## Assignment replies and runtime replay on 24 December
+
+At `d0c6cd107` both [node bridge tests](../../../internal/machines/teardown_inventory_bridge_integration_test.go)
+passed with PostgreSQL 16.16 under race detection and shuffle alongside
+the issuer snapshot and revalidation tests. Each history passed three
+plan challenges with twelve custody reads. Changing the final read or
+returning a valid plain signature for the final challenge stopped review
+after two witness calls and two walks, before the rebuild. The joint
+runner rejected each of eight simulated skips. Integration vet passed.
+The issuer used real database state. Custody and workspace digests were
+fixtures. The Linux exchange and installed confirmation remain open.
+
+At `bc2b56df4` a temporary source-only Go test used the stopped snapshot
+fixture on PostgreSQL 16.16 under race detection. It pruned one runtime
+notification, replayed both original reports and rejected both modified
+reports without changing the saved history. The disposable databases
+stopped. The [restore runner](../../../scripts/ci/restore-tests.sh)
+passed shell syntax checking. Fenced and takeover replay on restored
+databases still need hosted evidence.
+
+## Runtime replay after source removal and release metadata on 24 December
+
+At `26e5bb925` the [runtime replay test](../../../internal/machines/runtime_replay_restore_integration_test.go)
+passed under the race detector on two independent PostgreSQL 16.16
+clusters, including a run through the restore runner’s case selector.
+The first attempt failed preflight because the target URL supplied a port
+parameter. Separate socket directories at the default port passed.
+
+After pruning the running notification and dropping the source schema,
+takeover returned the original running and stopped receipts. It rejected
+both altered reports. Fenced restore refused both original reports from
+the retired identity. Both targets retained the stopped revision and
+unchanged report and event history. No test schemas or target databases
+remained and both servers stopped. This covers the store and a database
+backup. It leaves the publication drill, mutual TLS and installed
+recovery open.
+
+At `73dadf611` all 16 extraction checker tests and four focused CLI tests
+passed. They cover receipt bytes, metadata without an archive and minimum
+epoch handling. The [Linux rehearsal](../../../scripts/ci/release-roundtrip.sh)
+now requires a separate nine-document receipt, floor refusals and rejection
+of a changed notice. Execution against the built Linux companion still
+requires hosted CI. These tests confer no release authority.
+
+## Hosted routes and recovery on 24 December
+
+For PR #1253 at `b9943abea` the [restore job](https://github.com/Shapehost/shapebox/actions/runs/51670146096/job/159720256932)
+recorded 53 distinct passes across ten tests and 43 subtests. The log
+included independent cluster verification, the customer route fence,
+split roles, scheduled takeover and startup after source removal.
+Restored floors 1, 0, 1 produced 1, 0, 1 warnings at compiled epoch zero.
+The source ticket and certificate were refused and fresh enrollment
+and heartbeat succeeded. Cleanup found no remaining restore targets,
+temporary source databases or test roles. Both servers stopped.
+
+The [Linux archive job](https://github.com/Shapehost/shapebox/actions/runs/51670146053/job/159720257358)
+reported the PR merge revision `ac0859a64`, 18 files, five programs,
+24 modules and the verify and extract receipts. This revision predates
+the separate metadata receipt check. Neither job qualifies a deployment.
+
+## Publisher keys, operator approvals and retained records on 24 December
+
+At `edc912902` 22 mocked and real OpenSSL bootstrap tests passed, including
+CRLF and refusal of multiple publisher keys. Nineteen release helper tests
+passed. The active helper digest changed. Historical receipts remain
+unchanged. Independent publisher custody still requires owner evidence.
+
+At `e8ad100fa` all 21 [responder cases](../../../internal/machines/preview_customer_operator_reply_test.go)
+passed under the race detector. The client and publication tests passed
+as well. The command, review, flag and handshake tests passed with
+PostgreSQL 16.16 and the race detector. The server stopped. The listener
+used local fixtures. Live DNS and deployed gateway checks remain open.
+
+At `454ec1b80` the proof package passed under race detection, including
+the assignment record round trip and substitution checks. The Linux
+reviewer and joint fixture cross-compiled for AMD64 and integration vet
+passed. The two-lock file comparison, incorrect digest and identical
+file replacement cases still need hosted Linux execution. No installed
+review or teardown was performed.
+
+## Customer preview operator and request identity on 24 December
+
+At `8876793e7` all 18 dashboard preview tests passed, including a
+mismatched request key, retry and stale callback handling. The CLI
+flag test passed under the race detector. On PostgreSQL 16.16 the
+focused operator, publication, command, review, flag conflict and HTTP
+handshake tests passed under race detection, including 21 responder
+cases. The temporary server stopped. Linux AMD64 test binaries for
+the CLI and machines compiled and vet passed. The [Linux job](../../../scripts/ci/preview-operator.sh)
+still needs to run the real command with separate accounts. Installed
+custody, browser, DNS and gateway evidence remain open.
+
+For `b9943abea` the [hosted unit job](https://github.com/Shapehost/shapebox/actions/runs/51670146053/job/159720257729)
+reported 177 distinct service passes, including 12 top-level tests
+and 165 subtests. The freezer counts were 31 pin, 31 control and
+19 binding. This evidence predates the preview operator command.
+
+## Customer preview withdrawal and replacement on 24 December
+
+At `365e03d5a` the [scope test](../../../internal/machines/preview_customer_authority_test.go)
+and approval encoding test passed under the race detector. Each of six
+individual scope changes invalidated an otherwise signed approval.
+The focused machines run passed all nine selected tests, including
+withdrawal and rechecks for ticket, attachment, discovery, route issue
+and wake. The HTTP handshake passed. These runs used the race detector
+and a disposable PostgreSQL 16.16 instance, which stopped afterwards.
+
+The Linux AMD64 machines test binary compiled and vet passed. The
+[operator runner](../../../scripts/ci/preview-operator.sh) accepted a
+synthetic pass log and refused both missing and skipped withdrawal
+results. Hosted execution must still verify that the replacement
+approval fails against the old binding and restoring the old review
+and pin cannot bypass the retained floor. Live deployment remains open.
+
+## Enrollment, rollback floors and recovery receipts on 24 December
+
+At `5530d7c8f` three focused teardown tests passed with PostgreSQL
+16.16 and the race detector. Changing only enrollment invalidated
+the other review's [assignment record and response](../../../internal/machines/teardown_inventory_approval_integration_test.go)
+in both directions. The plan fields, successor and nonce stayed fixed.
+The successor and workspace inputs were synthetic. During the fourth
+custody read, demoting either administrator or restoring a reservation
+prevented release after signing. The same plan passed again after
+restoring the fixture state. The server stopped. This work grants
+no installed teardown authority.
+
+The local service suite and two race-enabled receipt substitution tests
+passed. The Linux AMD64 integration binaries included the scheduled
+startup and rollback comparison tests. Integration vet and shell
+syntax passed. With synthetic logs the service runner required 188
+distinct passes on this branch and rejected each of six skipped
+rollback floor cases. The scheduled and sealed restore selectors
+expanded to 14 required names. Execution of those Linux cases,
+including five [real startup refusals](../../../internal/cprecovery/scheduled_startup_integration_test.go),
+remains pending. Installed rollback and disaster recovery remain open.
+
+## Complete backup comparison table and startup refusal on 24 December
+
+Integrating `b9943abea` with `6e957cb92` brought the service runner to
+197 required passes. At `d23eabb58` the [runner](../../../scripts/ci/service-lock-tests.sh)
+also requires the other 39 backup comparison cases. All 71 names
+matched the Go table. A synthetic log produced 236 distinct passes
+across 12 top-level tests and 224 subtests. Replacing each backup
+comparison with a skip in turn failed with the correct missing name.
+The larger set still needs hosted Linux execution.
+
+Two race-enabled receipt tests passed. The [startup dial check](../../../cmd/control-plane/restore_pin_startup_test.go)
+observed zero attempts with a missing receipt, one with the original,
+zero after substitution and one after updating the pin. A temporary
+Go test overlay ran the built control plane with the missing and
+substituted synthetic receipts. Both invocations exited with status 1
+and the exact receipt diagnostic. This did not exercise a restored
+database or the two-cluster schedule.
+
+## Issuer record and installer refusal on 25 December
+
+At `ce04bb207` the [issuer comparison](../../../internal/machines/teardown_inventory_revalidation_integration_test.go)
+passed all five held-record cases with PostgreSQL 16.16 and the race
+detector. Neither a stale record nor a mismatched request reached a
+witness. Identical replacement at witness four stopped signing. At
+witness eight one signature existed but the caller received no result.
+The unchanged control returned a verified signature. The two-admin
+and issuer snapshot tests passed and the temporary database stopped.
+The joint Linux fixture still needs to exercise its separate issuer
+copy. Durable issuer recovery and installed custody remain open.
+
+At `bb5fcc36e` the macOS service suite passed. The Linux AMD64 build
+included the [upgrade journal refusal cases](../../../internal/serviceinstall/install_lock_linux_test.go).
+The machines integration binary compiled. Linux vet passed for both
+integration packages and the ordinary service package. Both runner
+scripts passed syntax checks. The service runner recognized 244
+distinct synthetic passes across 13 tests and 231 subtests. It
+refused each of seven simulated journal skips. Linux execution and
+installed replay verification remain open. No retained archive was
+opened or changed.
+
+## Assignment issuer restart on 25 December
+
+Six shuffled race-enabled tests passed without skips on macOS with
+PostgreSQL 16.16. The [supervisor](../../../internal/machines/teardown_inventory_assignment_process_integration_test.go)
+started two fresh processes against one committed export. Each used
+separate owner and reader logins, eight witness challenges, four scope
+reads and one signature. The first response failed verification for
+the second nonce. All eight restart cases passed, including replacement
+before signing and before disclosure. The temporary server stopped.
+Linux AMD64 integration compilation, vet and joint runner syntax
+checks passed. The supervisor simulated witness and scope services.
+Joint Linux execution of this change, durable trust provisioning and
+installed review remain open. No archive or teardown authority changed.
+
+For the earlier revision `c7623e553`, the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51675308825/job/159737303012)
+passed with the rollback entry test required by its runner. The
+[unit job](https://github.com/Shapehost/shapebox/actions/runs/51675308691/job/159737302855)
+reported 177 distinct service passes across 12 tests and 165 subtests.
+These results cover that revision only. The separate PostgreSQL
+integration job for other packages failed on its first attempt.
+Its available log tail did not identify a failing test.
+
+## Assignment anchor recovery on 25 December
+
+Seven shuffled race-enabled tests passed without skips on PostgreSQL
+16.16. Both fresh issuers read the [anchor](../../design/teardown-freshness.md#assignment-anchor-recovery)
+from a private file. Only its path and digest crossed the provisioning
+pipe for that record. The original signed export and plan each had
+a separate directory. A stale digest failed before witness contact.
+Replacing the anchor with identical bytes at witness four prevented
+signing. Replacement at witness eight withheld the signed response.
+
+The joint runner accepted the recorded restart results and refused
+each individual omission of the eleven cases and the recovery marker.
+The database stopped. Linux AMD64 integration compilation, vet and
+runner syntax checks passed. The full isolated Linux run and installed
+custody remain open. No retained archive was accessed.
+
+## Exclusive assignment publication on 25 December
+
+Eight shuffled race-enabled tests passed without skips on macOS with
+PostgreSQL 16.16. Eleven destination cases covered collisions, changed
+permissions, links, cancellation, parent substitution and altered files.
+The [process fixture](../../../internal/machines/teardown_inventory_assignment_process_integration_test.go)
+refused a shared parent and an occupied anchor path before writing.
+Cancellation after the second create preserved the original export
+and empty plan. The issuer returned no digest and created no anchor.
+On fresh paths all three files matched the expected bytes. Reuse
+failed and two fresh processes verified one committed export.
+
+Linux AMD64 integration compilation, vet and joint runner syntax
+checks passed. The PostgreSQL fixture stopped. Installed execution,
+power loss testing and independent retention of the digest remain
+open. No retained archive was accessed.
+
+## Trust staging during service review on 25 December
+
+The [directory test](../../../internal/nodeclient/trust_stage_lock_test.go)
+and journal hook guard passed under the race detector on macOS.
+Shared and exclusive holders blocked the writer. Closing the writer
+released its exclusive lock. The non-Linux journal implementation
+refuses the state descriptor check before reaching trust staging.
+
+Linux AMD64 test compilation and vet passed for nodeclient and
+integration-tagged serviceinstall. The [Linux staging test](../../../internal/nodeclient/trust_stage_lock_linux_test.go)
+requires unchanged files during contention and a successful retry.
+The [rollback fixture](../../../internal/serviceinstall/upgrade_rollback_entry_linux_test.go)
+requires contention at both issuer challenges and a missing CA error
+after release. Linux execution and installed ownership remain open.
+
+## Independent release inventory checks on 25 December
+
+The [independent reader](../../../scripts/lab/release_source_notices.py)
+now checks the SPDX subject before comparing Go dependencies and browser
+ownership. The first regression run exposed 124 accepted mutations
+across five binaries. All 71 release source tests passed after the
+change, including conflicting descriptions, identifier reuse and a
+second package claiming a binary name.
+
+Seven focused Go release and builder tests passed. A temporary test
+overlay saved the five SPDX documents from the builder's disposable
+signed fixture after verified extraction. The independent subject
+check accepted each one. The fixture used test inputs. Production
+signing custody, public source review and downgrade protection
+remain open.
+
+## Teardown and trust staging coordination on 25 December
+
+Three local checks passed for the trust command flags, configuration
+lock and journal hook guard. Eight forwarding tests passed with the
+race detector using simulated observations. Linux AMD64 integration
+compilation and vet passed for nodeclient, nodeteardown and
+serviceinstall. The service runner recognized 245 distinct synthetic
+passes across 14 top-level tests and 231 subtests. It rejected a skip
+in place of the required teardown configuration lock test.
+
+The [Linux fixtures](../../../internal/nodeteardown/apply_linux_test.go)
+still need hosted execution. Forwarding recovery on an installed
+system, exclusive service control and authenticated teardown remain
+open. No service, network configuration or retained archive changed
+during these checks.
+
+## Independent package URL checks on 25 December
+
+S09 REL-11 remains open. The [Go comparison](../../../scripts/lab/release_source_go.py)
+and [browser comparison](../../../scripts/lab/release_source_notices.py)
+now reject missing or substituted package URLs even when the dependency
+name, version and licence still match. The Go cases also cover duplicate
+references, wrong categories and types, mixed-case paths and escaped
+versions across all five programs.
+
+All 74 Python release source tests and seven targeted Go release tests
+passed. A temporary test overlay passed the five extracted signed fixture
+documents from the Go builder to the independent subject and package URL
+checks. All 14 dependency entries matched, including the four browser
+entries in the control plane. Production release verification and
+approval remain outstanding.
+
+## Release source locations on 25 December
+
+S09 REL-11 remains open. The [release comparison](../../signed-release-archives.md)
+now checks program metadata, dependency download locations and the
+noVNC archive and patch claims. All 77 Python release source tests
+passed. The program and Go location checks accepted five signed fixture
+documents extracted by the Go release test.
+
+A separate temporary test used the Go producer with the vendored
+browser files at `10a720640` and synthetic control-plane binary metadata.
+The Python comparison accepted the generated notices, all four browser
+licences and the SPDX document. The noVNC archive digest came from Git.
+No upstream archive was fetched or production release verified.
+
+## Assignment authority after issuer restart on 25 December
+
+S04 INS-46 remains open. Six fresh issuer processes reopened the same
+export and plan with distinct challenges on PostgreSQL 16.16. Two
+baseline responses verified. After signing, separate changes to each
+administrator and to the reservation each withheld the response.
+A fresh response verified after restoration. The database contained
+one export event.
+
+Eight race-enabled integration tests passed without skips. The joint
+runner accepted both new result lines and rejected each individual
+omission. Linux AMD64 integration compilation and vet passed for
+machines. The supervisor still supplied the signing key, scope,
+witness and anchor digest. Installed custody and confirmation under
+the original DATA lock remain open.
+
+## Standalone forwarding lock identity on 25 December
+
+S08 remains open. Standalone preparation and recovery now share the
+[configuration descriptor checks](../../../internal/serviceinstall/forwarding_teardown_lock_linux.go)
+used during teardown. The simulated writer refused loss before either
+write. Eight portable forwarding tests passed with race detection.
+Linux AMD64 integration compilation and vet passed for serviceinstall.
+The rollback runner accepted a synthetic log with all five subtests
+and refused each individual skip.
+
+Hosted execution of the new directory replacement and incomplete
+journal cases remains pending. Installed ownership, interruption and
+recovery still require separate evidence. No host configuration or
+network settings changed.
+
+## Customer preview browser coverage on 25 December
+
+The hosted Node job now requires the [Chromium fixture](../../../scripts/ci/customer-preview-browser.sh)
+to pass fresh admission and replay. Both passed locally with Node
+22.22.3, Playwright 1.62.1 and disposable PostgreSQL 16.16, including a
+second run with CGO disabled. The server stopped after each run. The
+runner rejected three individual skips and a failing process that
+printed passing results. The Linux AMD64 test binary compiled with
+static linkage. Hosted execution remains pending.
+
+L17 remains open. The fixture used loopback TLS and simulated operator
+approval. It exercised the shipped form and cookie isolation without
+publishing DNS or exposing a service.
+
+## Assignment digest custody across restarts on 25 December
+
+S04 INS-46 remains open. A separate [custodian](../../../internal/machines/teardown_inventory_assignment_custodian_integration_test.go)
+retained one published anchor digest in memory and answered 30 distinct
+challenges. Each of six issuer processes checked a signed reply before
+opening the anchor and at four scope lookups. The original authority
+change cases still withheld all three responses after signing. The
+database contained one export event.
+
+Ten race-enabled tests passed without skips on PostgreSQL 16.16. The
+joint runner accepted the custody authority log and rejected all 13
+individual omissions. The portable authority and anchor tests also
+passed with race detection. Linux AMD64 integration compilation and vet
+passed for machines. The supervisor still supplied the trusted public
+key and selectors. Durable custody and installed review remain open.
+
+## Signed custody change after issuer signing on 25 December
+
+S04 INS-46 remains open. The [custodian fixture](../../../internal/machines/teardown_inventory_assignment_custodian_integration_test.go)
+changed only the anchor digest on challenge 30 of 35. Each issuer
+independently verified five signed transport replies. The sixth issuer
+observed eight witness responses and three scope responses, signed
+once and refused before the fourth scope request. The seventh verified
+the original record. The database still contained one export event.
+
+Ten PostgreSQL 16.16 tests passed under race detection without skips.
+Linux AMD64 integration compilation and vet passed for machines. The
+processes used disposable records and a simulated supervisor. Durable
+custody and installed verification remain open.
+
+### Customer preview origin port on 25 December 2026
+
+Both fresh admission and replay passed in loopback Chromium with
+PostgreSQL 16.16. During replay the same dashboard hostname on port
+9443 received 403 with no Location or Set-Cookie. The approved origin
+then redeemed the identical form body. The recorder checked both body
+digests in memory. Four gateway tests passed under race detection.
+JavaScript syntax, Linux AMD64 HTTP integration compilation and vet
+passed. DNS approval and the guest were simulated. Public L17 remains open.
+
 ## Browser withdrawal and hosted restore evidence on 25 December
 
 In the [fresh browser case](../../../internal/httpapi/preview_customer_browser_integration_test.go)
@@ -7119,3 +8099,33 @@ runner. This included split roles, scheduled startup and takeover,
 customer route and access fencing and the full disaster recovery case.
 No temporary databases or roles remained and both servers stopped.
 This run predates the additional customer record reload assertions.
+
+## Combined publication shutdown checks on 25 December
+
+The [listener integration test](../../../internal/httpapi/preview_publication_integration_test.go)
+passed under race detection against PostgreSQL 16.16. Database and operator
+withdrawal reported approval loss. Scheduled expiry did not. The monitor
+had exited when serving returned in all three cases. The
+[cancellation test](../../../internal/httpapi/preview_publication_test.go)
+passed three times with race detection. Close waited for an in-flight
+check to return after parent cancellation without reporting approval loss.
+
+Holding that check through another timer tick exposed a retry after
+cancellation at `0256f73b4`. After the monitor checked the context on
+receipt of the tick, recovery and cancellation passed 100 shuffled runs
+with the race detector. Each cancellation run exercised 20 schedules.
+
+The [restore workflow](../../../.github/workflows/restore.yml) now includes
+snapshot and publication changes. A local path check matched tracked
+files for each of the five added patterns. The disaster recovery test
+passed with race detection on two independent PostgreSQL 16 clusters,
+including reconciliation of restored publications with the artifact list.
+The backend was in memory. Cleanup confirmed no temporary databases or
+roles remained and stopped both servers. Hosted path selection and live
+object storage still need separate verification.
+
+The combined branch also passed the six HTTP tests above, including both
+Chromium cases on loopback. Expanding the service runner produced 91
+distinct rollback subtest names across service units (11), groups (8)
+and backup forms (72). Linux execution remains a CI check. These fixtures
+do not establish public routing or installed recovery.

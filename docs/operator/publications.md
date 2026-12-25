@@ -15,12 +15,34 @@ publication. Deletion records a **tombstone**; it does not remove objects at onc
 ```sh
 shapebox user publication-delete --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID" --request "$DELETE_REQUEST"
 shapebox user publication-retention --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID"
-shapebox user publication-delete-revoke --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID" --request "$UNDO_REQUEST"
+```
+
+To undo a specific deletion, review the publication ID and set
+`TOMBSTONE_OPERATION_ID` to the deletion's `tombstone.operation_id` from
+the retention response. The recovery view also lists it as
+`tombstone_operation_id`. Check that the selected publication still
+offers **Undo delete**.
+
+```sh
+shapebox user publication-delete-revoke --origin "$ORIGIN" --project "$PROJECT_ID" --publication "$PUBLICATION_ID" --request "$UNDO_REQUEST" --tombstone-operation "$TOMBSTONE_OPERATION_ID"
 ```
 
 `--request` names a locally persisted request. Reuse the same name to retry
 after a lost reply; the control plane replays the recorded result. A name
 already bound to other inputs is refused.
+
+The dashboard sends the reviewed deletion ID automatically. If that
+deletion has been undone and a new one created, a stale request fails
+with a conflict. An exact retry can return the original success without
+affecting the new deletion. Refresh recovery before deciding what to do
+next. Older clients that omit the ID target whichever deletion is active
+when the server acquires its lock. Do not remove the ID to retry a conflict.
+
+For an export canceled after dispatch, recovery withholds **Delete** if
+the cancellation release receipt is missing. Preserve the remote charge
+and have the operator reconcile the release evidence. Before starting
+collection, the collector rechecks the deletion operation, grace period
+and retry schedule after taking the project and publication locks.
 
 In the desktop dashboard, the project's snapshot-recovery list shows **Delete**
 and **Undo delete** on each publication when they are eligible. Delete asks for
@@ -498,6 +520,15 @@ typed refusal (`POST /v1/nodes/publications/cancellation-refused`, reason
   (`shapebox user publication`) shows `cancellation_refusal` with the reason,
   the node's record count, the number of refusals and the first and last
   refusal times, until the node drains the cancellation.
+  The dashboard and `shapebox user snapshot-recovery` show the same
+  details. In the recovery JSON, look for
+  `publications[].publication.cancellation_refusal`.
+  Ask the operator to check the node's publication journal, then refresh
+  recovery. The refusal disappears when the node drains the cancellation.
+  Staging and the source reference can remain held until the export is
+  released. Check the current reservations separately. A
+  `canceled_dispatched` publication can still carry a remote charge until
+  collection finishes.
 - `shapebox_publication_cancellations_refused{reason="node_journal_full"}`
   counts such publications.
 - The control plane hands out cancellations the node has not refused first,
@@ -580,6 +611,23 @@ Match **Source snapshot** on a publication to the snapshot ID. A local
 reservation can fall to zero while the publication retains its remote
 reservation. Check both rows before deleting anything. After deleting a
 publication, follow its collection status until release is verified.
+
+A canceled export can still have a remote reservation. For
+`canceled_dispatched`, check the publication's **Next step** and available
+actions. If you intend to remove the remaining objects and deletion is
+available, choose **Delete** on the publication or use
+`shapebox user publication-delete`. If deletion is blocked, review the
+reason before proceeding. For `tombstoned` or `collecting`, wait for
+collection and refresh recovery to confirm the reservation reaches
+0 MiB. A successful refresh after a lost reply does not confirm the
+original request. In the dashboard, choose **Retry same recovery request** to resend the
+same request and key.
+
+Recovery checks the export's root and data disk sizes and digests against
+the captured manifest before offering restore. A verification mismatch
+keeps restore unavailable even when the publication and its receipt agree.
+Preserve existing reservations and ask the operator to compare the
+original capture and export records before retrying.
 
 ## Beta retention policy
 

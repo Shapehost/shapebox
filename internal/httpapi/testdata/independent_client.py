@@ -1,9 +1,37 @@
 """Independent v1 loopback consumer. Receive only synthetic fixture data on stdin."""
+import base64
 import http.client
 import ipaddress
 import json
 import sys
 import urllib.parse
+
+
+def operation_events(response):
+    assert response.getheader("Content-Type") == "text/event-stream"
+    # Each fixture sends an initial comment and at most three event frames.
+    for frame_index in range(4):
+        frame = bytearray()
+        while True:
+            line = response.readline(2049 - len(frame))
+            if not line:
+                assert frame_index > 0 and not frame
+                return
+            frame.extend(line)
+            assert len(frame) <= 2048
+            if line == b"\n":
+                break
+        lines = [line for line in frame.decode().split("\n") if line and not line.startswith(":")]
+        if not lines:
+            continue
+        fields = dict(line.split(": ", 1) for line in lines)
+        assert len(lines) == 3 and fields["event"] == "operation"
+        yield fields["id"], json.loads(fields["data"])
+    assert response.read(1) == b""
+
+
+def read_events(response):
+    return list(operation_events(response))
 
 
 def main():
@@ -13,14 +41,14 @@ def main():
     cookie = {"Cookie": f["cookie"]}
     bearer = {"Authorization": "Bearer " + f["cookie"].split("=", 1)[1]}
 
-    def get(path, status=200, headers=cookie):
+    def get(path, status=200, headers=cookie, decode=json.load):
         client = http.client.HTTPConnection(url.hostname, url.port, timeout=4)
         try:
             client.request("GET", path, headers=headers)
             response = client.getresponse()
             assert response.status == status, (response.status, status)
             assert response.getheader("Cache-Control") == "no-store"
-            return json.load(response)
+            return decode(response)
         finally:
             client.close()
 
@@ -34,15 +62,54 @@ def main():
     assert get("/v1/version", 404)["error"] == "not_found"
     assert get(base + "/machines?limit=1&limit=2", 400)["error"] == "query_not_supported"
     machines = get(base + "/machines")["machines"]
-    assert len(machines) == 1
-    assert machines[0]["id"] == f["machine"] and machines[0]["project_id"] == f["project"]
+    assert sorted(m["id"] for m in machines) == sorted([f["machine"], *f["history"]])
+    assert all(m["project_id"] == f["project"] for m in machines)
     assert get(other + "/machines")["machines"] == []
+
+    def check_pages(view, expected):
+        query = {"view": view, "limit": 1}
+        for index, machine_id in enumerate(expected):
+            page = get(base + "/machines?" + urllib.parse.urlencode(query))
+            assert len(page["machines"]) == 1
+            machine = page["machines"][0]
+            assert machine["id"] == machine_id and machine["project_id"] == f["project"]
+            if index + 1 == len(expected):
+                assert "next_after" not in page
+            else:
+                assert page["next_after"] == machine_id
+                query["after"] = page["next_after"]
+
+    check_pages("active", [f["machine"]])
+    check_pages("history", f["history"])
     operation = "/operations/" + f["operation"]
     record = get(base + operation)
     assert record["ID"] == f["operation"] and record["ProjectID"] == f["project"]
     assert {"Revision", "Status", "DesiredState", "ObservedState"} <= record.keys()
     assert get(other + operation, 404)["error"] == "not_found"
     assert get("/v1/projects/foreign" + operation, 404)["error"] == "not_found"
+
+    path = base + operation + "/events"
+    history = get(path, decode=read_events)
+    assert len(history) == 3
+    scope = ":".join(base64.urlsafe_b64encode(f[key].encode()).decode().rstrip("=")
+                     for key in ("project", "operation"))
+    for revision, (cursor, event) in enumerate(history):
+        assert cursor == f"v1:{scope}:{revision}"
+        assert set(event) == {"operation_id", "type", "revision", "created_at"}
+        assert event["operation_id"] == f["operation"] and event["revision"] == revision
+        assert event["type"] == ("operation.requested" if revision == 0 else "operation.transitioned")
+        assert isinstance(event["created_at"], str) and event["created_at"]
+
+    def resume(cursor):
+        return {**cookie, "Last-Event-ID": cursor}
+
+    for index in (0, 0, 1, 2):
+        assert get(path, headers=resume(history[index][0]), decode=read_events) == history[index + 1:]
+    assert get(path, 400, resume(f"v1:{scope}:01"))["error"] == "invalid_event_cursor"
+    assert get(other + operation + "/events", 400, resume(history[0][0]))["error"] == "invalid_event_cursor"
+    assert get(path, 409, resume(f"v1:{scope}:3"))["error"] == "event_cursor_ahead"
+    snapshot = get(base + operation)
+    assert snapshot["Revision"] == history[-1][1]["revision"] and snapshot["Status"] == "succeeded"
 
     route = "/machines/" + f["machine"] + "/previews/" + f["route"]
     assert get(base + route, 401, bearer)["error"] == "unauthorized"
@@ -56,6 +123,25 @@ def main():
     else:
         assert get(base + route, 404)["error"] == "not_found"
         assert get(other + route, 404)["error"] == "not_found"
+
+    def sign_out_with_open_feed(response):
+        events = operation_events(response)
+        _, initial = next(events)
+        assert initial["operation_id"] == f["pending"] and initial["revision"] == 0
+        assert initial["type"] == "operation.requested"
+        client = http.client.HTTPConnection(url.hostname, url.port, timeout=4)
+        try:
+            headers = {**cookie, "Origin": f["address"], "Content-Type": "application/json",
+                       "X-CSRF-Token": session["csrf"]}
+            client.request("POST", "/v1/logout", body=b"{}", headers=headers)
+            with client.getresponse() as result:
+                assert result.status == 204 and result.read() == b""
+        finally:
+            client.close()
+        # The pending operation cannot end the stream. Wait for server-side EOF.
+        assert list(events) == []
+
+    get(base + "/operations/" + f["pending"] + "/events", decode=sign_out_with_open_feed)
 
 
 if __name__ == "__main__":

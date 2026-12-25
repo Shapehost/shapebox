@@ -98,18 +98,19 @@ async function refreshNodes(){
  el('nodes').replaceChildren();el('nodes-message').textContent='Refreshing host inventory…';
  revokeID=null;el('revoke-confirmation').hidden=true;el('revoke-description').textContent='';
  try{
- const data={nodes:[]},seen=new Set();let after='';
+ const data={nodes:[]};let after='';
  for(let page=0;page<200;page++){
   const part=await api('/v1/nodes?limit=500'+(after?'&after='+encodeURIComponent(after):''));
   if(!admin||current!==epoch||refresh!==nodeRefresh)return;
   if(!Array.isArray(part.nodes)||part.nodes.length>500)throw new Error('invalid_inventory');
+  let last=after;
   for(const node of part.nodes){
-   if(typeof node?.id!=='string'||!node.id||seen.has(node.id))throw new Error('invalid_inventory');
-   seen.add(node.id);data.nodes.push(node);
+   if(typeof node?.id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(node.id)||node.id<=last)throw new Error('invalid_inventory');
+   last=node.id;data.nodes.push(node);
   }
   const next=part.next_after;
   if(next===undefined||next==='')break;
-  if(typeof next!=='string'||next<=after||next!==part.nodes.at(-1)?.id||page===199)throw new Error('incomplete_inventory');
+  if(!part.nodes.length||next!==last||page===199)throw new Error('incomplete_inventory');
   after=next;
  }
  for(const node of data.nodes||[]){const item=document.createElement('li');item.append(textNode('strong',node.id));const fields=document.createElement('dl');
@@ -143,16 +144,48 @@ window.addEventListener('pagehide',clearAdmin);
 let recoveryData=null,recoveryRequest=null,recoveryBusy=false,recoverySerial=0,recoveryEpoch=0;
 function clearRecovery(){recoveryEpoch++;recoverySerial++;recoveryData=null;recoveryRequest=null;recoveryBusy=false;el('recovery-area').hidden=true;el('recovery-list').replaceChildren();el('recovery-message').textContent='';el('retry-recovery').hidden=true;el('refresh-recovery').disabled=false;}
 function recoveryState(value){return value==='released'?'Verified; source export released':value;}
+function validTombstoneID(value){return typeof value==='string'&&/^[0-9a-f]{32}$/.test(value);}
 function renderRecovery(){el('recovery-list').replaceChildren();el('retry-recovery').hidden=!recoveryRequest;el('retry-recovery').disabled=recoveryBusy;el('refresh-recovery').disabled=recoveryBusy;machineControls();if(!recoveryData)return;
  const base='/v1/projects/'+encodeURIComponent(projectID);
- function row(title,fields,actions,paths){const item=textNode('li','');item.append(textNode('strong',title));const dl=document.createElement('dl');for(const [key,value] of fields)dl.append(textNode('dt',key),textNode('dd',String(value)));item.append(dl);for(const [action,path] of Object.entries(paths)){const eligibility=actions?.[action];const button=textNode('button',action==='abort'?'Abort import':action==='delete-revoke'?'Undo delete':action[0].toUpperCase()+action.slice(1));button.type='button';button.className='secondary';button.disabled=!canManage||!eligibility?.eligible||!!recoveryRequest||recoveryBusy;button.addEventListener('click',()=>beginRecovery(action,path,eligibility));item.append(button,textNode('p',eligibility?.reason||'Action unavailable.'));}el('recovery-list').append(item);}
+ function row(title,fields,actions,paths,tombstoneID){const item=textNode('li','');item.append(textNode('strong',title));const dl=document.createElement('dl');for(const [key,value] of fields)dl.append(textNode('dt',key),textNode('dd',String(value)));item.append(dl);for(const [action,path] of Object.entries(paths)){const eligibility=actions?.[action];const button=textNode('button',action==='abort'?'Abort import':action==='delete-revoke'?'Undo delete':action[0].toUpperCase()+action.slice(1));button.type='button';button.className='secondary';button.disabled=!canManage||!eligibility?.eligible||!!recoveryRequest||recoveryBusy;button.addEventListener('click',()=>beginRecovery(action,path,eligibility,tombstoneID));item.append(button,textNode('p',eligibility?.reason||'Action unavailable.'));}el('recovery-list').append(item);}
  for(const s of recoveryData.snapshots||[]){
   const path=base+'/snapshots/'+encodeURIComponent(s.snapshot.id);
   const root=s.snapshot.manifest?.root?.bytes,data=s.snapshot.manifest?.data?.bytes;
   const sizes=!s.manifest_invalid&&Number.isSafeInteger(root)&&root>0&&Number.isSafeInteger(data)&&data>0
    ?'Root '+root+' bytes, data '+data+' bytes':'Unavailable';
   row('Snapshot '+s.snapshot.id,[['State',s.snapshot.state],['Source machine',s.snapshot.source_machine_id||'Unavailable'],['Captured disk sizes',sizes],['Consistency',s.consistency],['Historical durability',s.durability],['Local available',s.local_available?'Yes':'No'],['Current local reservation',s.local_reserved_mib+' MiB'],['Restore references',s.restore_references],['Transfer references',s.transfer_references],['Fork disclosure',templateFork(s.snapshot.template_id)]],s.actions,{restore:path+'/restore',delete:path+'/delete',publish:path+'/publications'});}
- for(const p of recoveryData.publications||[]){const path=base+'/publications/'+encodeURIComponent(p.publication.id);const source=(recoveryData.snapshots||[]).find(v=>v?.snapshot?.id===p.publication.snapshot_id);row('Publication '+p.publication.id,[['State',recoveryState(p.publication.state)],['Source snapshot',p.publication.snapshot_id||'Unavailable'],['Storage',p.storage_label],['Off-host durability','Not qualified'],['Current remote reservation',p.remote_reserved_mib+' MiB'],['Current staging reservation',p.staging_reserved_mib+' MiB'],['Source reference held',p.source_reference_held?'Yes':'No'],['Restore references',p.restore_references],['Retention',p.retention||'Retained'],['Fork disclosure',templateFork(source?.snapshot?.template_id)]],p.actions,{restore:path+'/restore',cancel:path+'/cancel',delete:path+'/delete','delete-revoke':path+'/delete-revoke'});}
+ for(const p of recoveryData.publications||[]){const path=base+'/publications/'+encodeURIComponent(p.publication.id);const source=(recoveryData.snapshots||[]).find(v=>v?.snapshot?.id===p.publication.snapshot_id);
+  const fields=[['State',recoveryState(p.publication.state)],['Source snapshot',p.publication.snapshot_id||'Unavailable'],['Storage',p.storage_label],['Off-host durability','Not qualified'],['Current remote reservation',p.remote_reserved_mib+' MiB'],['Current staging reservation',p.staging_reserved_mib+' MiB'],['Source reference held',p.source_reference_held?'Yes':'No'],['Restore references',p.restore_references],['Retention',p.retention||'Retained'],['Fork disclosure',templateFork(source?.snapshot?.template_id)]];
+  const pub=p.publication;
+  const tombstoneID=p.retention==='tombstoned'?p.tombstone_operation_id:undefined;
+  const undo=p.actions?.['delete-revoke'];
+  const actions=undo?.eligible&&!validTombstoneID(tombstoneID)
+   ?{...p.actions,'delete-revoke':{eligible:false,reason:'Refresh recovery to identify the current deletion before undoing it.'}}
+   :p.actions;
+  if(pub.state==='canceling'){
+   const refusal=pub.cancellation_refusal;
+   if(refusal&&pub.id&&pub.node_id&&pub.cancel_operation_id&&refusal.publication_id===pub.id&&
+      refusal.node_id===pub.node_id&&refusal.cancel_operation_id===pub.cancel_operation_id){
+    fields.push(['Cancellation refusal',refusal.reason],['Journal records',refusal.journal_records],['Refusals',refusal.refusals],
+     ['First refusal',dateText(refusal.first_refused_at)],['Last refusal',dateText(refusal.last_refused_at)],
+     ['Cancellation status',refusal.reason==='node_journal_full'?'The node journal is full. Holds remain. Ask an operator to check the publication journal, then refresh recovery.':'The node refused cancellation. Holds remain. Ask an operator to check the publication.']);
+   }else{
+    fields.push(['Cancellation status','Waiting for the node to release the export. Refresh recovery to check the remaining holds.']);
+   }
+  }
+  if(p.retention==='tombstoned'){
+   const revoke=actions?.['delete-revoke'];
+   fields.push(['Next step',revoke?.eligible
+    ?'Choose Undo delete before collection starts to keep this publication and its remote reservation. Otherwise refresh recovery after collection to verify 0 MiB.'
+    :revoke?.reason||'Deletion is pending. Refresh recovery after collection to check the remote reservation.']);
+  }else if(p.retention==='collecting'){
+   fields.push(['Next step','Collection has started. Deletion can no longer be undone. Refresh recovery after collection to verify the remote reservation reaches 0 MiB.']);
+  }else if(!p.retention&&pub.state==='canceled_dispatched'&&p.remote_reserved_mib>0){
+   fields.push(['Next step',p.actions?.delete?.eligible===true
+    ?'The export stopped. To release the remaining remote reservation, choose Delete on this publication. Refresh recovery after collection to verify 0 MiB.'
+    :p.actions?.delete?.reason||'The remote reservation remains. Ask an operator to check this publication.']);
+  }
+  row('Publication '+pub.id,fields,actions,{restore:path+'/restore',cancel:path+'/cancel',delete:path+'/delete','delete-revoke':path+'/delete-revoke'},tombstoneID);}
  for(const r of recoveryData.restores||[]){
   const fields=[['State',r.state],['Publication',r.publication_id],['Operation',r.operation_id],['Current staging reservation',r.staging_reserved_mib+' MiB'],['Reference held',r.reference_held?'Yes':'No']];
   if(r.failure){
@@ -171,8 +204,9 @@ function validRecoveryView(data,project){
 }
 async function refreshRecovery(){const id=projectID,g=projectEpoch,serial=++recoverySerial;if(!id)return;if(!canManage){clearRecovery();return;}el('recovery-area').hidden=false;try{const data=await api('/v1/projects/'+encodeURIComponent(id)+'/snapshot-recovery');if(!machineCurrent(g,id)||serial!==recoverySerial)return;
  if(!validRecoveryView(data,id))throw Error('The server returned an invalid project recovery view.');
- recoveryData=data;renderRecovery();if(!recoveryRequest)el('recovery-message').textContent='Observed '+dateText(data.observed_at)+'. Availability is advisory; admission rechecks authority, readiness and capacity.';}catch(error){if(!machineCurrent(g,id)||serial!==recoverySerial)return;recoveryData=null;renderRecovery();el('recovery-message').textContent='Recovery state unavailable: '+error.message;}}
-function beginRecovery(action,path,eligibility){
+ recoveryData=data;renderRecovery();
+ el('recovery-message').textContent='Observed '+dateText(data.observed_at)+'. '+(recoveryRequest?'The previous request is still unconfirmed. Retry preserves this exact request and key.':'Availability is advisory; admission rechecks authority, readiness and capacity.');}catch(error){if(!machineCurrent(g,id)||serial!==recoverySerial)return;recoveryData=null;renderRecovery();el('recovery-message').textContent='Recovery state unavailable: '+error.message;}}
+function beginRecovery(action,path,eligibility,tombstoneID){
  if(!canManage||recoveryBusy||recoveryRequest||!eligibility?.eligible)return;
  if(action==='delete'){
   const prompt=path.split('/').at(-3)==='publications'
@@ -181,7 +215,12 @@ function beginRecovery(action,path,eligibility){
   if(!window.confirm(prompt))return;
  }
  if(['cancel','abort'].includes(action)&&!window.confirm('Request '+action+'? Active holds remain until durable cleanup completes.'))return;
- recoveryRequest={action,path,body:{key:crypto.randomUUID()}};
+ const body={key:crypto.randomUUID()};
+ if(action==='delete-revoke'){
+  if(path.split('/').at(-3)!=='publications'||!path.endsWith('/delete-revoke')||!validTombstoneID(tombstoneID))return;
+  body.tombstone_operation_id=tombstoneID;
+ }
+ recoveryRequest={action,path,body};
  return sendRecovery();
 }
 async function sendRecovery(){
@@ -199,7 +238,14 @@ async function sendRecovery(){
   }
   recoveryRequest=null;
   const disclosure=/\/(snapshots|publications)\/[^/]+\/restore$/.test(request.path)?'Fork disclosure: '+forkDisclosureText(result?.fork_disclosure)+' ':'';
-  el('recovery-message').textContent=disclosure+'Request accepted; completion requires observed runtime or cleanup evidence. '+JSON.stringify(result);
+  if(request.action==='cancel'){
+   el('recovery-message').textContent='Request accepted. Check publication '+result.publication.id+' for cancellation status and remaining reservations.';
+  }else if(request.action==='delete-revoke'||(request.action==='delete'&&request.path.split('/').at(-3)==='publications')){
+   const action=request.action==='delete'?'Delete':'Undo delete';
+   el('recovery-message').textContent='Request accepted for '+action+' on publication '+result.tombstone.publication_id+'. Check the current retention and remote reservation below.';
+  }else{
+   el('recovery-message').textContent=disclosure+'Request accepted; completion requires observed runtime or cleanup evidence. '+JSON.stringify(result);
+  }
  }catch(error){
   if(!current())return;
   if(error.status&&error.status<500&&error.status!==408&&error.status!==429){
@@ -229,10 +275,10 @@ function validMachinePage(list,project,view,after){
  if(!Array.isArray(list?.machines)||list.machines.length>100)return false;
  let last=after;
  for(const m of list.machines){
-  if(m?.project_id!==project||typeof m.id!=='string'||m.id<=last||typeof m.observed_state!=='string'||!m.observed_state||(m.observed_state==='deleted')!==(view==='history'))return false;
+  if(m?.project_id!==project||typeof m.id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(m.id)||m.id<=last||typeof m.observed_state!=='string'||!m.observed_state||(m.observed_state==='deleted')!==(view==='history'))return false;
   last=m.id;
  }
- return list.next_after===undefined||list.next_after===''||(list.machines.length>0&&list.next_after===last&&/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(last));
+ return list.next_after===undefined||list.next_after===''||(list.machines.length>0&&list.next_after===last);
 }
 function changeMachinePage(direction){
  if(machineBusy||machineRequest||recoveryBusy||recoveryRequest)return;
@@ -370,7 +416,7 @@ function validRecoveryAdmission(request,result){
  if(kind==='publications'&&['delete','delete-revoke'].includes(request.action)){
   const t=result?.tombstone;
   return validAdmissionEnvelope(result,'tombstone')&&t.project_id===projectID&&t.publication_id===target&&validAdmissionID(t.operation_id)&&
-   (request.action==='delete'||(validAdmissionID(t.revoke_operation_id)&&t.revoke_operation_id!==t.operation_id));
+   (request.action==='delete'||(t.operation_id===request.body.tombstone_operation_id&&validAdmissionID(t.revoke_operation_id)&&t.revoke_operation_id!==t.operation_id));
  }
  if(kind!=='snapshots')return false;
  if(request.action==='publish'){

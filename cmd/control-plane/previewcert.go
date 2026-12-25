@@ -24,21 +24,41 @@ const (
 // previewCertMetrics reads the served certificate at scrape time, so the
 // remaining validity follows the clock and a reload is visible at once.
 type previewCertMetrics struct {
-	certs atomic.Pointer[previewgateway.Certificates]
-	now   func() time.Time
+	certs    atomic.Pointer[previewgateway.Certificates]
+	customer atomic.Pointer[customerPublicationStatus]
+	now      func() time.Time
+}
+
+// A customer publication is immutable. Keep its reviewed deadline after
+// expiry so operators can distinguish expiry from a disabled listener.
+type customerPublicationStatus struct {
+	end, notAfter   time.Time
+	failed, retired atomic.Bool
+}
+
+func (s *customerPublicationStatus) active(now time.Time) bool {
+	return !s.failed.Load() && !s.retired.Load() && now.Before(s.end)
 }
 
 func registerPreviewCertMetrics(r *metrics.Registry, now func() time.Time) (*previewCertMetrics, error) {
 	m := &previewCertMetrics{now: now}
 	// NaN while the preview gateway is disabled: it never compares below a
 	// threshold, so no preview alert fires on an installation without one.
-	status := func(f func(previewgateway.CertificateStatus, time.Time) float64) func() float64 {
+	status := func(name string, f func(previewgateway.CertificateStatus, time.Time) float64) func() float64 {
 		return func() float64 {
 			c := m.certs.Load()
-			if c == nil {
-				return math.NaN()
+			now := m.now()
+			if c != nil {
+				return f(c.Status(), now)
 			}
-			return f(c.Status(), m.now())
+			// Customer certificates have no file reload loop.
+			switch name {
+			case "shapebox_preview_certificate_remaining_seconds", "shapebox_preview_certificate_not_after_timestamp_seconds":
+				if s := m.customer.Load(); s != nil && s.active(now) {
+					return f(previewgateway.CertificateStatus{NotAfter: s.notAfter}, now)
+				}
+			}
+			return math.NaN()
 		}
 	}
 	unix := func(t time.Time) float64 {
@@ -63,7 +83,28 @@ func registerPreviewCertMetrics(r *metrics.Registry, now func() time.Time) (*pre
 		}},
 	}
 	for _, f := range families {
-		if err := r.NewGaugeFunc(f.name, f.help, status(f.f)); err != nil {
+		if err := r.NewGaugeFunc(f.name, f.help, status(f.name, f.f)); err != nil {
+			return nil, err
+		}
+	}
+	for _, g := range []struct {
+		name, help string
+		value      func(*customerPublicationStatus) float64
+	}{
+		{"shapebox_customer_preview_end_timestamp_seconds", "Reviewed customer preview cutoff in Unix seconds. NaN without a customer publication.", func(s *customerPublicationStatus) float64 { return unix(s.end) }},
+		{"shapebox_customer_preview_listener_failed", "1 after an unexpected customer listener failure, 0 otherwise. NaN without a customer publication.", func(s *customerPublicationStatus) float64 {
+			if s.failed.Load() {
+				return 1
+			}
+			return 0
+		}},
+	} {
+		if err := r.NewGaugeFunc(g.name, g.help, func() float64 {
+			if s := m.customer.Load(); s != nil {
+				return g.value(s)
+			}
+			return math.NaN()
+		}); err != nil {
 			return nil, err
 		}
 	}

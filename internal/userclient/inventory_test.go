@@ -55,7 +55,9 @@ func TestMachineInventoryRejectsMixedScopeAndInvalidFinalPage(t *testing.T) {
 		"foreign project":       `{"machines":[{"id":"b","project_id":"other","observed_state":"running"}]}`,
 		"missing project":       `{"machines":[{"id":"b","observed_state":"running"}]}`,
 		"history in active":     `{"machines":[{"id":"b","project_id":"project","observed_state":"deleted"}]}`,
-		"duplicate cursor":      `{"machines":[{"id":"a","project_id":"project","observed_state":"running"}]}`,
+		"duplicate cursor":      `{"machines":[{"id":"1","project_id":"project","observed_state":"running"}]}`,
+		"invalid initial":       `{"machines":[{"id":"_invalid","project_id":"project","observed_state":"running"}]}`,
+		"null continuation":     `{"machines":[` + validRow + `],"next_after":null}`,
 		"repeated page":         `{"machines":[],"machines":[` + validRow + `]}`,
 		"repeated continuation": `{"machines":[` + validRow + `],"next_after":"wrong","NEXT_AFTER":""}`,
 		"repeated project":      `{"machines":[{"id":"b","project_id":"other","project_\u0069d":"project","observed_state":"running"}]}`,
@@ -69,7 +71,7 @@ func TestMachineInventoryRejectsMixedScopeAndInvalidFinalPage(t *testing.T) {
 					return
 				}
 				if r.URL.Query().Get("after") == "" {
-					fmt.Fprint(w, `{"machines":[{"id":"a","project_id":"project","desired_state":"deleted","observed_state":"running","checkpoint_held":true}],"next_after":"a"}`)
+					fmt.Fprint(w, `{"machines":[{"id":"1","project_id":"project","desired_state":"deleted","observed_state":"running","checkpoint_held":true}],"next_after":"1"}`)
 					return
 				}
 				fmt.Fprint(w, last)
@@ -87,7 +89,7 @@ func TestMachineInventoryRejectsMixedScopeAndInvalidFinalPage(t *testing.T) {
 			if got, err := c.MachineInventory(ctx, "project", "active", "", 1, false); err == nil || got != nil {
 				t.Fatal("partial or invalid inventory returned")
 			}
-			if got, err := c.MachineInventory(ctx, "project", "active", "a", 1, true); err == nil || got != nil {
+			if got, err := c.MachineInventory(ctx, "project", "active", "1", 1, true); err == nil || got != nil {
 				t.Fatal("invalid final page returned")
 			}
 		})

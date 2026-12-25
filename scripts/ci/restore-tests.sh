@@ -66,19 +66,26 @@ run_cases() {
   done
 }
 run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
-  RoleSplitBackupRestoreRoundTrip{,/runtime_role_cannot_restore,/restore_check_as_a_CREATEDB_non-superuser}
+  RoleSplitBackupRestoreRoundTrip{,/pruned_outbox_replay,/runtime_role_cannot_restore,/restore_check_as_a_CREATEDB_non-superuser}
 # Build the control plane only for the loopback startup drill. Both
 # schedules remove the source before restoring to the second cluster.
 SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeoverAcrossClusters|ScheduledFencedStartup' \
-  Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule}
+  Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule} \
+  ScheduledFencedStartup/missing_receipt_{0,1,2} ScheduledFencedStartup/stale_receipt_{1,2}
+run_cases ./internal/cprecovery 'SealedMetadataAcrossClusters|SealedRecoveryAfterKeyCollision' \
+  Sealed{MetadataAcrossClusters,RecoveryAfterKeyCollision}{,/source} \
+  SealedRecoveryAfterKeyCollision/partial_key_installation
 run_cases ./internal/cprecovery 'RestoreAuditEventAges|RestoreBeforeActorRemoval' \
   Restore{AuditEventAges,BeforeActorRemoval}{,/source}
 run_cases ./internal/machines 'CustomerApproval(Archive)?Restore|Customer(Route|Access)FencedRestore|UpgradeReconcileFencedBackups' \
   CustomerApproval{,Archive}Restore{,/signature,/nonce_replay,/unknown_signer,/denied,/unavailable,/signed_error,/installation,/project,/binding,/generation,/assignment,/receipt,/cancelled} \
   CustomerApproval{,Archive}Restore/reload_{stale_floor,replay,unavailable,cancelled,signed_error} \
   CustomerRouteFencedRestore CustomerAccessFencedRestore UpgradeReconcileFencedBackups{,/before-report,/after-report}
+run_cases ./internal/machines RuntimeReplayAfterSourceRemoval \
+  RuntimeReplayAfterSourceRemoval{,/source,/fenced,/takeover}
 run_cases ./internal/machines ControlPlaneDisasterRecovery \
   ControlPlaneDisasterRecovery{,/fenced_restore,/takeover_keeps_node_identities} \
+  ControlPlaneDisasterRecovery/{fenced_restore,takeover_keeps_node_identities}/pruned_runtime_replay \
   ControlPlaneDisasterRecovery/{refusals_leave_the_target_untouched,interrupted_restore_requires_a_fresh_target} \
   ControlPlaneDisasterRecovery/restore_reconciles_artifact_list_with_restored_publications \
   ControlPlaneDisasterRecovery/{post-restore_mismatch_fences_and_blocks_startup,fenced_restore_after_a_key_compromise} \

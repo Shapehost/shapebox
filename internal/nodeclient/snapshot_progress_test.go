@@ -237,3 +237,127 @@ func snapshotIndependentProgress(t *testing.T, scenario string, firstDelete, sec
 		t.Fatal("unexpected retained state", err)
 	}
 }
+
+// The retry cursor and independent poll hint are lost on restart. Both
+// outstanding sources must still be excluded while a third makes progress.
+func TestSnapshotRestartRotatesTwoFailedCaptures(t *testing.T) {
+	a, _ := nodeSnapshotFixture()
+	b, _ := nodeSnapshotFixture()
+	b.OperationID, b.SnapshotID, b.SourceMachineID = strings.Repeat("d", 32), strings.Repeat("e", 32), strings.Repeat("f", 32)
+	capture, result := nodeSnapshotFixture()
+	capture.OperationID, capture.SnapshotID, capture.SourceMachineID = strings.Repeat("7", 32), strings.Repeat("8", 32), strings.Repeat("9", 32)
+	result.Manifest.Command = capture
+	result.CommandSHA256, result.ManifestSHA256 = capture.SHA256(), result.Manifest.SHA256()
+	result.OperationID, result.SnapshotID = capture.OperationID, capture.SnapshotID
+	if !a.Valid() || !b.Valid() || result.ValidateFor(capture) != nil {
+		t.Fatal("bad capture fixture")
+	}
+	key, err := executiongrant.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := executiongrant.NewSigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := []hostruntime.SnapshotCommand{a, b, capture}
+	var polls atomic.Int32
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/snapshots/next":
+			var in struct {
+				Busy []string `json:"busy_source_machine_ids"`
+			}
+			i := int(polls.Add(1)) - 1
+			if i >= len(queue) || json.NewDecoder(r.Body).Decode(&in) != nil {
+				t.Error("unexpected poll")
+				http.Error(w, "unexpected poll", 400)
+				return
+			}
+			slices.Sort(in.Busy)
+			if !slices.Equal(in.Busy, []string{a.SourceMachineID, b.SourceMachineID}[:i]) {
+				t.Errorf("poll %d excluded the wrong sources: %v", i, in.Busy)
+			}
+			cmd := queue[i]
+			json.NewEncoder(w).Encode(map[string]any{"operation": machines.SnapshotOperation{
+				OperationID: cmd.OperationID, SnapshotID: cmd.SnapshotID, NodeID: cmd.SourceNodeID,
+				Action: cmd.Action, Command: cmd, CommandSHA256: cmd.SHA256(), RequestedAt: cmd.IssuedAt,
+			}})
+		case "/v1/nodes/snapshots/authorize":
+			var in struct {
+				ID   string `json:"operation_id"`
+				Hash string `json:"command_sha256"`
+			}
+			if json.NewDecoder(r.Body).Decode(&in) != nil {
+				t.Error("malformed authorization request")
+				return
+			}
+			grant, err := signer.SignSnapshot(executiongrant.SnapshotCreateScope, in.Hash, a.SourceNodeID, a.SourceNodeGenerationSHA256, in.ID, time.Now().UTC())
+			if err != nil {
+				t.Error(err)
+			}
+			json.NewEncoder(w).Encode(machines.SnapshotAuthorization{Grant: grant})
+		case "/v1/nodes/snapshots/complete":
+			var got hostruntime.SnapshotResult
+			if json.NewDecoder(r.Body).Decode(&got) != nil || got.ValidateFor(capture) != nil {
+				t.Error("unexpected completion")
+			}
+			json.NewEncoder(w).Encode(map[string]any{"completion": machines.SnapshotCompletion{
+				OperationID: capture.OperationID, SnapshotID: capture.SnapshotID, CommandSHA256: capture.SHA256(),
+				ManifestSHA256: result.ManifestSHA256, State: result.State, DiskReservationHeld: true, CompletedAt: time.Now().UTC(),
+			}})
+		default:
+			t.Error(r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	var attempts []string
+	start := func() *Client {
+		client := open()
+		client.cfg.HelperSocket = "/unused-test-helper"
+		client.SetRuntimeSnapshotLookup(func(context.Context, string, hostruntime.SnapshotCommand) (hostruntime.SnapshotResult, bool, error) {
+			return hostruntime.SnapshotResult{}, false, nil
+		})
+		client.SetRuntimeSnapshot(func(_ context.Context, _ string, cmd hostruntime.SnapshotCommand, grant executiongrant.Grant) (hostruntime.SnapshotResult, error) {
+			if err := executiongrant.VerifySnapshotFor(signer.PublicKey(), grant, executiongrant.SnapshotCreateScope, cmd.SHA256(), cmd.SourceNodeID, cmd.SourceNodeGenerationSHA256, cmd.OperationID, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			attempts = append(attempts, cmd.SHA256())
+			if cmd.SHA256() == capture.SHA256() {
+				return result, nil
+			}
+			return hostruntime.SnapshotResult{}, hostruntime.ErrSnapshotUnavailable
+		})
+		return client
+	}
+	ctx := t.Context()
+	client := start()
+	defer func() { client.Close() }()
+	for i, cmd := range []hostruntime.SnapshotCommand{a, b, a, capture, b} {
+		if i == 2 {
+			client.Close()
+			client = start()
+		}
+		err := client.ReconcileSnapshots(ctx)
+		if cmd.OperationID == capture.OperationID {
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if err != hostruntime.ErrSnapshotUnavailable {
+			t.Fatalf("step %d expected deferred capture, got %v", i, err)
+		}
+		if len(attempts) != i+1 || attempts[i] != cmd.SHA256() {
+			t.Fatalf("step %d lost retry order or changed an intent: %v", i, attempts)
+		}
+	}
+	inbox, err := client.readSnapshots(ctx)
+	if err != nil || len(inbox) != 3 || inbox[capture.OperationID].Completion == nil {
+		t.Fatal("independent capture did not complete", err)
+	}
+	for _, cmd := range queue[:2] {
+		s := inbox[cmd.OperationID]
+		if !s.Intent || s.CommandSHA256 != cmd.SHA256() || s.Result != nil || s.Completion != nil {
+			t.Fatal("failed capture intent changed", cmd.OperationID)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"golang.org/x/sys/unix"
 )
@@ -83,11 +84,7 @@ func (p *planner) pinInventoryRoot(host Host, workspace string, scope func(strin
 	if !ok || !found || held != live || held.Mode != 0700 || held.Identity.Device != host.DataDevice || held.Identity.Inode != host.DataInode {
 		return nil, errInventoryPreview
 	}
-	// LOCK_EX on the borrowed descriptor alone would silently acquire a
-	// missing lock or upgrade a shared one. An independent open description
-	// must be denied a shared lock, and the original must own the exclusion.
-	if unix.Flock(named, unix.LOCK_SH|unix.LOCK_NB) != unix.EWOULDBLOCK ||
-		unix.Flock(parent, unix.LOCK_EX|unix.LOCK_NB) != nil {
+	if !fsidentity.ExclusiveFlockHeld(parent, held.Identity.Inode) {
 		return nil, errInventoryPreview
 	}
 	mount, err := statxMountID(parent, "")

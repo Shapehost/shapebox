@@ -119,6 +119,15 @@ inventory. The [installed scope](#before-an-installed-run) and
 
 ## Reviewed cold package
 
+> **25 December publication hold.** The updated snapshot adapter checks
+> disabled restore controls on both viewports. Its shared browser loader
+> is unchanged. Two fresh offline packages matched byte for byte with
+> manifest SHA-256
+> `3fb76d79a9af3a10fc261797a359f35324dc4848fd84b743a97aabcbc238e658`.
+> Keep the published table below with its original revision. Do not mix
+> it with this checkout or use the new package for a drill until its
+> source merge and generated files have been verified and published.
+
 Use PR #1188 merge `b955ba9fb7aad05b7f89e3e72fa9395034b72480`.
 The [stager](../../scripts/lab/m3_browser_executor/stage_cold_navigation.py)
 generates a separate entry point, executor and validator for BRW-27.

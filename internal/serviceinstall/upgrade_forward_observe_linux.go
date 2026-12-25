@@ -62,7 +62,7 @@ func bindForwardObservations(root *os.File, e upgradePlanEvidence, helper upgrad
 	}
 	w.check = func(ctx context.Context) error { return sample(ctx, false) }
 	w.inventory = func(ctx context.Context) error {
-		if sample(ctx, true) != nil || frozen(ctx, control) != nil {
+		if sample(ctx, true) != nil || !w.forwardAllowed(ctx) || frozen(ctx, control) != nil {
 			return ErrRecoveryRequired
 		}
 		return sample(ctx, true)
@@ -79,7 +79,7 @@ func bindForwardObservations(root *os.File, e upgradePlanEvidence, helper upgrad
 			return ErrRecoveryRequired
 		}
 		before := clock().Round(0)
-		if before.IsZero() || upgradeReviewExpired(ctx) {
+		if before.IsZero() || !w.forwardAllowed(ctx) {
 			return ErrRecoveryRequired
 		}
 		reply, err := probe(ctx, helper.pid)
@@ -90,7 +90,7 @@ func bindForwardObservations(root *os.File, e upgradePlanEvidence, helper upgrad
 		// The node-account child deliberately returns only liveness fields.
 		// Re-observe the pinned installer inputs independently as the operator.
 		start := clock().Round(0)
-		if start.Before(after) || upgradeReviewExpired(ctx) {
+		if start.Before(after) || !w.forwardAllowed(ctx) {
 			return ErrRecoveryRequired
 		}
 		current, err := host(ctx, e.Installed.Config.Installer)

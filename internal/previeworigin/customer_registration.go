@@ -45,6 +45,25 @@ func CustomerRegistration(dashboard, shared, origin string) (string, error) {
 	return p.customerRegistration(shared)
 }
 
+// CheckCustomerReview checks registration separation and the reviewed browser
+// site against the compiled suffix list. It does not verify control or approval.
+func CheckCustomerReview(dashboard, shared, origin, reviewedSite string) error {
+	p, err := New(dashboard, origin)
+	if err != nil {
+		return err
+	}
+	_, err = p.reviewedRegistration(shared, reviewedSite)
+	return err
+}
+
+func (p Policy) reviewedRegistration(shared, reviewedSite string) (string, error) {
+	site, err := previewSite(p.hostname)
+	if err != nil || site != reviewedSite {
+		return "", ErrInvalid
+	}
+	return p.customerRegistration(shared)
+}
+
 func (p Policy) customerRegistration(shared string) (string, error) {
 	d, err := canonical(p.dashboard)
 	if err != nil {

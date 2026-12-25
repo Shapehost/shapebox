@@ -238,6 +238,9 @@ func (c *Client) PrepareCertificateRecovery(ctx context.Context) (CertificateRec
 	if e := ctx.Err(); e != nil {
 		return z, e
 	}
+	if c.unconfirmed != nil && c.unconfirmed.rotation != nil {
+		return z, errIdentityUnconfirmed
+	}
 	if c.lock == nil || len(c.state.NodeID) != 32 {
 		return z, errors.New("existing unambiguous node identity required")
 	}
@@ -290,6 +293,10 @@ func (c *Client) RedeemCertificateRecovery(ctx context.Context, token string) (C
 		return z, e
 	}
 	c.mu.Lock()
+	if c.unconfirmed != nil && c.unconfirmed.rotation != nil {
+		c.mu.Unlock()
+		return z, errIdentityUnconfirmed
+	}
 	if c.lock == nil || len(token) < 16 || len(token) > 4096 {
 		c.mu.Unlock()
 		return z, errors.New("invalid certificate recovery request")
@@ -327,11 +334,12 @@ func (c *Client) RedeemCertificateRecovery(ctx context.Context, token string) (C
 	if e = c.saveCertificateRecovery(p); e != nil {
 		return z, e
 	}
-	c.state.Pending = nil
-	c.state.KeyPEM = p.KeyPEM
-	c.state.CSRPEM = p.CSRPEM
-	c.state.CertificatePEM = []byte(result.CertificatePEM)
-	if e = c.save(); e != nil {
+	next := c.state
+	next.Pending = nil
+	next.KeyPEM = p.KeyPEM
+	next.CSRPEM = p.CSRPEM
+	next.CertificatePEM = []byte(result.CertificatePEM)
+	if e = c.installIdentity(next, identityInstall{reply: result}); e != nil {
 		return z, e
 	}
 	return p.Preparation, nil

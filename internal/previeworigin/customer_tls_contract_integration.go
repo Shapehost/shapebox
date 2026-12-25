@@ -110,7 +110,7 @@ func customerRouteTLSFixture(t *testing.T, route customerRoute, origin string, c
 		keyPEM:     pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}),
 	}}
 	listener := &customerTLS{now: func() time.Time { return now }, current: current}
-	if err := listener.publish(t.Context(), 1, sites, [][]byte{dashboard}, pairs, roots, now, now.Add(5*time.Minute)); err != nil {
+	if err := listener.publish(t.Context(), 1, sites, [][]byte{dashboard}, pairs, roots, roots, now, now.Add(5*time.Minute)); err != nil {
 		t.Fatal("publish fixture", err)
 	}
 	host, err := sites.byProject[project].RouteHost(project, route.machine, route.key)

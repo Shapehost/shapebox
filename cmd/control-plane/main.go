@@ -53,6 +53,21 @@ func run() error {
 	path := flag.String("config", "", "path to control-plane JSON configuration")
 	historicalRecovery := flag.Bool("historical-recovery", false, "restrict API to historical checkpoint recovery and disable scheduled maintenance")
 	fileStreamEnabled := flag.Bool("file-stream-relay", false, "enable bounded authenticated file streaming")
+	var customerFile, customerDigest string
+	var invalidCustomerFlag bool
+	// Report only the fixed startup error, without echoing the supplied path or pin.
+	once := func(dst *string) func(string) error {
+		return func(value string) error {
+			if *dst != "" || value == "" {
+				invalidCustomerFlag = true
+			} else {
+				*dst = value
+			}
+			return nil
+		}
+	}
+	flag.Func("customer-preview-review", "protected review file for one customer preview publication", once(&customerFile))
+	flag.Func("customer-preview-sha256", "independently retained SHA-256 of the customer preview review", once(&customerDigest))
 	previewEnabled := flag.Bool("preview", false, "enable private previews on a separate registered domain using the preview configuration block")
 	desktopEnabled := flag.Bool("desktop-relay", false, "enable bounded authenticated desktop relay")
 	terminalEnabled := flag.Bool("terminal-relay", false, "enable bounded authenticated terminal relay")
@@ -60,7 +75,11 @@ func run() error {
 	if *path == "" || flag.NArg() != 0 {
 		return errors.New("use --config with a configuration file")
 	}
-	if err := validateHistoricalRecoveryFlags(*historicalRecovery, *fileStreamEnabled, *previewEnabled, *desktopEnabled, *terminalEnabled); err != nil {
+	customerRequested := customerFile != "" || customerDigest != ""
+	if invalidCustomerFlag || customerRequested && (*previewEnabled || customerFile == "" || customerDigest == "") {
+		return errCustomerStartup
+	}
+	if err := validateHistoricalRecoveryFlags(*historicalRecovery, *fileStreamEnabled, *previewEnabled || customerRequested, *desktopEnabled, *terminalEnabled); err != nil {
 		return err
 	}
 	if err := telemetry.ConfigureLogging("control-plane", os.Stderr); err != nil {
@@ -69,6 +88,10 @@ func run() error {
 	cfg, err := config.Load(*path)
 	if err != nil {
 		return config.RedactLoadError(err, "invalid configuration")
+	}
+	review, err := loadCustomerReview(cfg, customerFile, customerDigest)
+	if err != nil {
+		return err
 	}
 	secret, err := config.ReadSecret(cfg.DatabaseURLFile)
 	if err != nil {
@@ -238,6 +261,7 @@ func run() error {
 	if err != nil {
 		return errors.New("invalid HTTP configuration")
 	}
+	rawDashboard := handler
 	var previewServer *http.Server
 	var previewPolicy previeworigin.Policy
 	if *previewEnabled {
@@ -305,6 +329,17 @@ func run() error {
 		server.TLSConfig.Certificates = []tls.Certificate{cert}
 		dashboardCert = &cert
 	}
+	var customer *httpapi.CustomerPublication
+	if review != nil {
+		if executionSigner == nil || nodeStore == nil || nodeRoots == nil || cfg.DevLoopback {
+			return errCustomerStartup
+		}
+		customer, err = review.prepare(relayCtx, rawDashboard, machineStore, dashboardCert, cfg.RequestLimits().Preview, observability, net.Listen)
+		if err != nil {
+			return err
+		}
+		defer customer.Close()
+	}
 	var previewCerts *previewgateway.Certificates
 	if previewServer != nil {
 		if previewCerts, err = newPreviewCertificates(*cfg.Preview, previewPolicy, dashboardCert, time.Now, os.Stderr); err != nil {
@@ -361,6 +396,18 @@ func run() error {
 		// Read-only aggregate refresh also runs in historical recovery mode.
 		stopRefresh := startControlPlaneMaintenance(stopCtx, false, func(ctx context.Context) { observability.refresh(ctx, machineStore) })
 		defer stopRefresh()
+	}
+	// A customer window ending must not stop dashboard or metrics traffic.
+	if customer != nil {
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			serveCustomer(customer, observability, os.Stderr)
+		}()
+		defer func() {
+			customer.Close()
+			<-stopped
+		}()
 	}
 	done := make(chan error, 3)
 	serving := 1

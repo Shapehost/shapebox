@@ -40,14 +40,21 @@ args=("${auth[@]}" --archive "$base.tar.gz" --os linux --arch amd64)
 mkdir "$work/scratch"
 tree=$work/scratch/tree
 shopt -s dotglob nullglob
+floor_error='release_below_security_floor: release security epoch 0 is below the required minimum 1'
+expect_refusal() {
+    local operation=$1 reason=$2 status=0
+    shift 2
+    "$base.shapebox" release "$operation" "$@" > "$work/refused" 2> "$work/error" || status=$?
+    [[ $status == 1 && ! -s $work/refused ]]
+    printf 'release %s failed: %s\n' "$operation" "$reason" | cmp - "$work/error"
+}
 for op in verify extract; do
     extra=()
     if [[ $op == extract ]]; then extra=(--destination "$tree"); fi
-    status=0
-    "$base.shapebox" release "$op" "${args[@]}" --version v0.0.0-wrong "${extra[@]}" \
-        > "$work/refused" 2> "$work/error" || status=$?
-    [[ $status == 1 && ! -s $work/refused ]]
-    grep -Fxq "release $op failed: invalid release artifact" "$work/error"
+    expect_refusal "$op" 'invalid release artifact' "${args[@]}" --version v0.0.0-wrong "${extra[@]}"
+    entries=("$work/scratch"/*)
+    [[ ${#entries[@]} == 0 ]]
+    expect_refusal "$op" "$floor_error" "${args[@]}" --version "$version" --min-security-epoch 1 "${extra[@]}"
     entries=("$work/scratch"/*)
     [[ ${#entries[@]} == 0 ]]
 done
@@ -56,7 +63,27 @@ done
     --destination "$tree" > "$work/extract"
 entries=("$work/scratch"/*)
 [[ ${#entries[@]} == 1 && ${entries[0]} == "$tree" ]]
+# Stage only the signed documents. Keep the receipt and trust inputs outside.
+metadata=$work/metadata
+mkdir -p "$metadata/sbom" "$metadata/share/shapebox"
+cp "$tree"/{LICENSE,NOTICE,THIRD_PARTY_NOTICES} "$metadata/"
+cp "$tree"/sbom/*.spdx.json "$metadata/sbom/"
+cp "$tree/share/shapebox/compat.json" "$metadata/share/shapebox/"
+documents=("${auth[@]}" --metadata-dir "$metadata" --version "$version" --os linux --arch amd64)
+"$base.shapebox" release verify-metadata "${documents[@]}" > "$work/verify-metadata"
+expect_refusal verify-metadata "$floor_error" "${documents[@]}" --min-security-epoch 1
+# A same-size document substitution must fail before the floor comparison.
+python3 -IB - "$metadata/NOTICE" <<'PYTHON'
+import sys
+with open(sys.argv[1], 'r+b') as notice:
+    byte = notice.read(1)[0]
+    notice.seek(0)
+    notice.write(bytes([byte ^ 1]))
+PYTHON
+expect_refusal verify-metadata 'invalid release artifact' "${documents[@]}"
+expect_refusal verify-metadata 'invalid release artifact' "${documents[@]}" --min-security-epoch 1
 python3 -IB scripts/ci/check_release_extract.py --manifest "$base.manifest.json" \
+    --signature "$base.manifest.sig" --metadata-receipt "$work/verify-metadata" \
     --verify "$work/verify" --extract "$work/extract" --tree "$tree" \
     --go "$(command -v go)" --module-cache "$CI_MODULES" --archive "$base.tar.gz" \
     --version "$version" --commit "$commit"
@@ -68,4 +95,4 @@ for path in systemd/shapebox-control-plane{,-backup}.service \
     cmp "packaging/$path" "$tree/share/$path"
 done
 sha256sum "$base.shapebox" "$base.tar.gz" "$base.manifest.json" "$base.manifest.sig" \
-    "$work/verify" "$work/extract"
+    "$work/verify" "$work/extract" "$work/verify-metadata"

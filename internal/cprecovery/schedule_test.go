@@ -316,6 +316,69 @@ func TestPruneNeverTouchesForeignEntries(t *testing.T) {
 	}
 }
 
+func TestScheduledBackupDirectoryModes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+	}{
+		{"read_only", 0o500},
+		{"sticky", os.ModeSticky | 0o700},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			change := func(dir string) {
+				t.Helper()
+				if err := os.Chmod(dir, tc.mode); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := os.Chmod(dir, 0o700); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			badRoot := privateDir(t)
+			change(badRoot)
+			if err := guardBackupRoot(badRoot); err == nil || !strings.Contains(err.Error(), "private (0700)") {
+				t.Fatal("expected backup root mode refusal", err)
+			}
+
+			// A hook or a long scan can outlive the initial root check.
+			changed := privateDir(t)
+			pin := fakeEntry(t, changed, day0, day0, true, 1024)
+			entry := inspectEntry(filepath.Join(changed, pin.Name))
+			if !entry.Verified {
+				t.Fatal("expected a verified entry before the mode change")
+			}
+			change(changed)
+			if _, err := scanEntries(changed); err == nil {
+				t.Fatal("ranked entries under a changed root")
+			}
+			if err := deleteEntry(entry); err == nil || !entry.unchanged(inspectEntry(entry.Path)) {
+				t.Fatal("retention did not preserve the original entry")
+			}
+			if err := writeStatus(changed, ScheduleStatus{}); err == nil {
+				t.Fatal("published status under a changed root")
+			}
+
+			// A foreign entry must neither be pruned as an older copy nor
+			// displace the valid recovery point as a newer copy.
+			root := privateDir(t)
+			good := fakeEntry(t, root, day0, day0, true, 1024)
+			for _, at := range []time.Time{day0.Add(-time.Hour), day0.Add(time.Hour)} {
+				entry := fakeEntry(t, root, at, at, true, 1024)
+				change(filepath.Join(root, entry.Name))
+			}
+			run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{
+				BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 16},
+			}}
+			st := run.prune(true, backupEntry{})
+			if st.Foreign != 2 || st.Verified != 1 || st.NewestVerified != good.Name || st.Refused != 0 || len(st.Deleted) != 0 {
+				t.Fatalf("unexpected retention result: %+v", st)
+			}
+		})
+	}
+}
+
 func TestDamagedRecordIsNotVerified(t *testing.T) {
 	root := privateDir(t)
 	e := fakeEntry(t, root, day0, day0, true, 1<<20)
@@ -842,13 +905,14 @@ func TestInterruptedDeletionLeavesNoVerifiedEntry(t *testing.T) {
 	if len(entries) != 1 || !entries[0].Verified {
 		t.Fatal("fixture not verified")
 	}
+	remove := removeEntryFile
 	removeEntryFile = func(p string) error {
 		if filepath.Base(p) != recordFile {
 			return errors.New("interrupted")
 		}
-		return os.Remove(p)
+		return remove(p)
 	}
-	defer func() { removeEntryFile = os.Remove }()
+	defer func() { removeEntryFile = remove }()
 	if err := deleteEntry(entries[0]); err == nil {
 		t.Fatal("interrupted deletion reported success")
 	}
@@ -1159,13 +1223,14 @@ func TestPruneInterruptedRemovalRefreshesInventory(t *testing.T) {
 	}
 	// Remove the first backup, then lose the second verification record
 	// before the payload removal fails. The third must survive this run.
+	remove := removeEntryFile
 	removeEntryFile = func(p string) error {
 		if filepath.Base(filepath.Dir(p)) == names[1] && filepath.Base(p) != recordFile {
 			return errors.New("interrupted")
 		}
-		return os.Remove(p)
+		return remove(p)
 	}
-	defer func() { removeEntryFile = os.Remove }()
+	defer func() { removeEntryFile = remove }()
 	run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 4}}}
 	pin := inspectEntry(filepath.Join(root, names[3]))
 	st := run.prune(true, pin)
@@ -1180,9 +1245,108 @@ func TestPruneInterruptedRemovalRefreshesInventory(t *testing.T) {
 	if st.Refused != 1 || st.Deferred != 1 || len(st.Deleted) != 1 || st.Deleted[0].Name != names[0] || st.Verified != 2 || st.Incomplete != 1 || st.NewestVerified != names[3] || st.StoredBytes != size || len(entries) != 3 || entries[0].Verified || !entries[1].Verified {
 		t.Fatalf("stale inventory or continued deletion after interruption: %+v", st)
 	}
-	removeEntryFile = os.Remove
+	removeEntryFile = remove
 	retry := run.prune(true, pin)
 	if retry.Refused != 0 || retry.Deferred != 0 || len(retry.Deleted) != 2 || retry.Incomplete != 0 || retry.Verified != 1 || retry.NewestVerified != names[3] {
 		t.Fatalf("retry: %+v", retry)
+	}
+}
+
+func TestPruneRefusesReplacementDuringDeletion(t *testing.T) {
+	for _, tc := range []struct {
+		name, after string
+	}{
+		{"payload_after_record", recordFile},
+		{"directory_before_rmdir", sealedFile},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := privateDir(t)
+			entry := func(offset time.Duration) backupEntry {
+				t.Helper()
+				at := day0.Add(offset)
+				e := fakeEntry(t, root, at, at, true, 1024)
+				return inspectEntry(filepath.Join(root, e.Name))
+			}
+			old, later, current := entry(0), entry(time.Hour), entry(2*time.Hour)
+			path := old.Path
+			if tc.after == recordFile {
+				path = filepath.Join(old.Path, sealedFile)
+			}
+			var replacement os.FileInfo
+			remove := removeEntryFile
+			defer func() { removeEntryFile = remove }()
+			removeEntryFile = func(p string) error {
+				if err := remove(p); err != nil {
+					return err
+				}
+				if p != filepath.Join(old.Path, tc.after) {
+					return nil
+				}
+				// Keep the old inode alive and preserve the original mode and
+				// modification time. The replacement directory is empty so an
+				// unchecked rmdir would succeed.
+				prior, err := os.Lstat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(path, filepath.Join(root, "original")); err != nil {
+					t.Fatal(err)
+				}
+				if prior.IsDir() {
+					err = os.Mkdir(path, prior.Mode().Perm())
+				} else {
+					err = os.WriteFile(path, make([]byte, prior.Size()), prior.Mode().Perm())
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, prior.ModTime(), prior.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+				replacement, err = os.Lstat(path)
+				if err != nil || os.SameFile(prior, replacement) {
+					t.Fatal("expected a replacement inode", err)
+				}
+				return nil
+			}
+			run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{
+				BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 4},
+			}}
+			st := run.prune(true, current)
+			if got, err := os.Lstat(path); err != nil || replacement == nil || !os.SameFile(got, replacement) {
+				t.Fatal("replacement missing or changed", err)
+			}
+			if st.Refused != 1 || st.Deferred != 1 || len(st.Deleted) != 0 || st.Incomplete != 1 || st.Verified != 2 || st.NewestVerified != current.Name {
+				t.Fatalf("unexpected retention after replacement: %+v", st)
+			}
+			for _, pin := range []backupEntry{later, current} {
+				if !pin.unchanged(inspectEntry(pin.Path)) {
+					t.Fatal("changed another backup after refusal", pin.Name)
+				}
+			}
+		})
+	}
+}
+
+func TestPruneIncompleteEntryWithMultipleFiles(t *testing.T) {
+	root := privateDir(t)
+	dir := filepath.Join(root, entryNameAt(day0))
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{dumpFile, inventoryFile, artifactsFile, manifestFile} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("partial"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := inspectEntry(dir)
+	if e.Foreign || e.Verified || len(e.files) != 4 {
+		t.Fatal("expected an incomplete entry with four known files")
+	}
+	if err := deleteEntry(e); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatal("incomplete directory remained", err)
 	}
 }

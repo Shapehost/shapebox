@@ -148,9 +148,21 @@ func networkTransaction(ctx context.Context, path string, recover bool) error {
 		return e
 	}
 	defer lock.Close()
+	return networkTransactionWithLock(ctx, path, recover, lock)
+}
+
+// Standalone callers own the lock for this entire call. Teardown borrows
+// one from its caller. Both paths recheck it before journal and sysctl writes.
+func networkTransactionLocked(ctx context.Context, path string, recover bool, intact func() bool) error {
+	if intact == nil || !intact() {
+		return ErrRecoveryRequired
+	}
 	c, configSHA, e := loadNetworkConfig(path)
 	if e != nil {
 		return e
+	}
+	if !intact() {
+		return ErrRecoveryRequired
 	}
 	io, e := newForwardingIO()
 	if e != nil {
@@ -171,16 +183,25 @@ func networkTransaction(ctx context.Context, path string, recover bool) error {
 			}
 		}
 	}
-	return forwardingJournalTransaction(ctx, c, configSHA, io, current, recover)
+	if !intact() {
+		return ErrRecoveryRequired
+	}
+	return forwardingJournalTransaction(ctx, c, configSHA, io, current, recover, intact)
 }
 
 // The caller holds the installation lock and has checked service inactivity
 // for rollback. Only the observed boot can supply the transaction journal.
-func forwardingJournalTransaction(ctx context.Context, c networkConfig, configSHA string, io forwardingIO, current ForwardingSnapshot, recover bool) error {
+func forwardingJournalTransaction(ctx context.Context, c networkConfig, configSHA string, io forwardingIO, current ForwardingSnapshot, recover bool, intact func() bool) error {
+	if intact == nil || !intact() {
+		return ErrRecoveryRequired
+	}
 	var e error
 	root := filepath.Join(c.DataDir, "service-network")
 	if _, e = os.Lstat(root); os.IsNotExist(e) {
 		if recover {
+			return ErrRecoveryRequired
+		}
+		if !intact() {
 			return ErrRecoveryRequired
 		}
 		if e = os.Mkdir(root, 0700); e != nil {
@@ -219,6 +240,9 @@ func forwardingJournalTransaction(ctx context.Context, c networkConfig, configSH
 		if recover || len(entries) >= 64 {
 			return ErrRecoveryRequired
 		}
+		if !intact() {
+			return ErrRecoveryRequired
+		}
 		if e = os.Mkdir(dir, 0700); e != nil {
 			return e
 		}
@@ -227,14 +251,20 @@ func forwardingJournalTransaction(ctx context.Context, c networkConfig, configSH
 		}
 		intent := networkIntent{1, configSHA, current}
 		b, _ := json.Marshal(intent)
+		if !intact() {
+			return ErrRecoveryRequired
+		}
 		if e = exclusive(filepath.Join(dir, "intent.json"), b, 0600); e != nil {
 			return e
 		}
-		if e = enableForwarding(ctx, io, current); e != nil {
+		if e = enableForwarding(ctx, lockedForwardingIO{io, intact}, current); e != nil {
 			return e
 		}
 		done := networkCompletion{1, configSHA, forwardingTarget(current)}
 		b, _ = json.Marshal(done)
+		if !intact() {
+			return ErrRecoveryRequired
+		}
 		return exclusive(filepath.Join(dir, "complete.json"), b, 0600)
 	} else if e != nil {
 		return e
@@ -301,11 +331,17 @@ func forwardingJournalTransaction(ctx context.Context, c networkConfig, configSH
 		Version      int    `json:"version"`
 		ConfigSHA256 string `json:"config_sha256"`
 	}{1, configSHA})
+	if !intact() {
+		return ErrRecoveryRequired
+	}
 	if e = exclusive(filepath.Join(dir, "rollback.json"), b, 0600); e != nil {
 		return e
 	}
-	if e = restoreForwarding(ctx, drainCheckedIO{io, ctx}, intent.Before); e != nil {
+	if e = restoreForwarding(ctx, drainCheckedIO{lockedForwardingIO{io, intact}, ctx}, intent.Before); e != nil {
 		return e
+	}
+	if !intact() {
+		return ErrRecoveryRequired
 	}
 	return exclusive(filepath.Join(dir, "rolled-back.json"), []byte("{\"version\":1}\n"), 0600)
 }
@@ -624,8 +660,20 @@ func validateLROFeatures(names, features []byte, count uint32) error {
 	return nil
 }
 
-type drainCheckedIO struct {
+type lockedForwardingIO struct {
 	forwardingIO
+	intact func() bool
+}
+
+func (d lockedForwardingIO) Write(key string, value int) error {
+	if d.intact == nil || !d.intact() {
+		return ErrRecoveryRequired
+	}
+	return d.forwardingIO.Write(key, value)
+}
+
+type drainCheckedIO struct {
+	lockedForwardingIO
 	ctx context.Context
 }
 
@@ -633,7 +681,7 @@ func (d drainCheckedIO) Write(key string, value int) error {
 	if e := forwardingRuntimeDrained(d.ctx); e != nil {
 		return e
 	}
-	return d.forwardingIO.Write(key, value)
+	return d.lockedForwardingIO.Write(key, value)
 }
 
 // Read through one verified descriptor and cap allocation even if a file grows.

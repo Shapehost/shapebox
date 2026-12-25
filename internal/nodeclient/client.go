@@ -234,6 +234,9 @@ type Client struct {
 	cfg             Config
 	state           state
 	rootPEM, nodeCA []byte
+	// A replacement may have been renamed without a successful directory
+	// sync. Guarded by mu. Only the matching installation can retry it.
+	unconfirmed *identityInstall
 	// trust is nodeCA parsed (OPS-05 K3), read once at open.
 	trust *nodepki.NodeTrust
 	lock  *os.File
@@ -545,7 +548,14 @@ func (c *Client) save() error {
 // slice 3): the same temporary file, fsync, rename and directory fsync as
 // before, each relative to the descriptor.
 func (c *Client) saveAt(root *os.File) error {
-	data, err := json.Marshal(c.state)
+	if c.unconfirmed != nil {
+		return errIdentityUnconfirmed
+	}
+	return writeIdentityAt(root, c.state)
+}
+
+func writeIdentityAt(root *os.File, next state) error {
+	data, err := json.Marshal(next)
 	if err != nil {
 		return err
 	}
@@ -815,6 +825,10 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	if len(c.state.CertificatePEM) == 0 {
 		c.mu.Unlock()
 		return errors.New("node is not enrolled")
+	}
+	if c.unconfirmed != nil {
+		c.mu.Unlock()
+		return errIdentityUnconfirmed
 	}
 	if c.state.Sequence == math.MaxInt64 {
 		c.mu.Unlock()

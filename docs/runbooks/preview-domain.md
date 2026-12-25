@@ -12,8 +12,24 @@ Use a dedicated registrable domain for tenant content. A wildcard certificate al
 
 The preview gateway serves tenant-controlled web content. Its origin is the
 cookie boundary between that content and the dashboard, and between the
-previews of different tenants. The gateway is opt-in (`--preview` with a
-`preview` configuration block).
+previews of different tenants. For shared previews, use `--preview` with a
+`preview` configuration block. For [one reviewed customer assignment](../design/customer-preview-domains.md#single-assignment-startup-on-22-december-2026)
+on Unix, omit both shared inputs and supply `--customer-preview-review`
+and `--customer-preview-sha256` together, each exactly once with a nonempty
+value. For dashboard-only operation, omit all three flags and the block.
+
+Before reading the database secret, the control plane checks the pinned
+customer review. `ReviewedSite` must match the browser site computed for
+the preview base using the compiled Public Suffix List. `Generation` must
+exceed the retained withdrawal floor (`MinimumInvalidThrough`). A mismatch
+or a withdrawn generation stops startup.
+
+Customer admission requires live approval even when the previous check
+succeeded. A brief outage can refuse a handshake. The independent
+background check resets its failure count on success. Three consecutive
+misses close the publication and its connections while the dashboard
+continues serving. Follow the [early retirement checks](alerts.md#shapeboxpreviewcertificateexpiring)
+before restarting. Never fall back to shared mode to bypass a refusal.
 
 ## Check two proposed origins offline
 
@@ -36,6 +52,23 @@ other. Follow the [deployment checklist](#operator-and-human-decisions)
 for ownership, browser support, DNS and TLS. Skip this check when previews
 are disabled.
 
+For a customer assignment, keep the existing product origin and add
+`--customer` to check the same registration rules as control-plane startup.
+Supply `--shared` with the operator's shared preview origin if one exists.
+Omit it only when there is no shared preview base. The command reads
+neither value from configuration.
+
+```sh
+shapebox diagnostics preview-origins --customer --dashboard https://example.com --base https://preview.example.net --shared https://shared.example.org
+```
+
+The customer base must be a subdomain. Its registration, the dashboard
+registration and any shared preview registration must be distinct.
+Two browser sites under a private suffix can still share one registration.
+The diagnostic checks only the supplied origins. It cannot validate the
+pinned review or confirm live approval. Domain control, exclusive use,
+DNS and TLS still require independent review.
+
 ## What the source enforces
 
 The dashboard uses the HTTPS origin returned when the route is admitted.
@@ -49,7 +82,7 @@ form and leaves it disabled.
 | Concern | Rule in source | Where | Tests |
 |---|---|---|---|
 | Hostname format and entropy | A route host is one label under the preview base: the first 128 bits of SHA-256 over `["agents-cloud-preview-origin-v1", project, machine, request key]`, as 32 lowercase hex characters. It is derived and stable, not secret: authorization comes from the bootstrap ticket and the preview cookie, never from knowing the name. The project and machine IDs are random 128-bit IDs, so another project cannot derive a colliding host | `internal/previeworigin/policy.go` (`RouteHost`, `IsRouteHost`) | `TestSeparateRegistrableOriginsAndCanonicalHosts`, `TestSEC08IsRouteHost` |
-| Separate site | The dashboard and preview base must have different registrable domains, and neither host may be equal to or under the other. A preview base listed in the **private** section of the Public Suffix List is accepted; an ICANN suffix is refused | `internal/previeworigin/policy.go` (`New`, `previewSite`); `internal/config/preview.go` | `TestSEC08PublicSuffixBaseAndNesting`, `TestPreviewConfigurationExplicitIsolatedAndLegacyOmitted` |
+| Separate site | The dashboard and preview base must have different registrable domains, and neither host may be equal to or under the other. Shared mode accepts a private suffix as the base. Both modes refuse ICANN suffixes. Customer mode also requires a subdomain under a registration separate from the dashboard and any shared preview base | `internal/previeworigin/policy.go` (`New`, `previewSite`), `internal/previeworigin/customer_registration.go`, `internal/config/preview.go` | `TestSEC08PublicSuffixBaseAndNesting`, `TestCustomerRegistration`, `TestPreviewConfigurationExplicitIsolatedAndLegacyOmitted` |
 | Lifecycle: create, rebind, release, reuse | A route row binds the host to one project, machine, incarnation and request key. `preview_routes.expected_host` is `UNIQUE` and no source deletes, truncates or rewrites a route's host, project or machine. A revoked or expired route keeps its row until session record retention prunes it ([BRW-05](../session-record-retention.md)); the database removes a route row only with a tombstone that holds its host in `session_record_tombstones.preview_host` (`UNIQUE`) and refuses any later insert of that host. So a host can never be issued again, to the same or another tenant. Replaying a request key with another host or port is a conflict | `migrations/0031_preview_authority.sql`, `migrations/0088_session_record_retention.sql`; `internal/machines/preview.go` (`CreatePreview`, `RevokePreview`) | `TestSEC08PreviewHostnamesAreNeverReleased` (source guard), `TestSEC08RevokedPreviewHostIsNeverReissued` and `TestPrunedPreviewHostIsNeverReissued` (PostgreSQL), `TestPreviewAuthorityBootstrapAttachmentsAndRevocation` |
 | Unknown hosts | The listener has exactly one handler, the gateway. A host that is not exactly one route host (bare base, dashboard, nested or uppercase label, trailing dot, wrong port, IP literal, absolute-form request, plaintext) gets a fixed `421 invalid preview host` before any request limit, database lookup, slot or node contact. A well-formed host with no route reaches only the host-bound ticket or cookie lookup and is refused | `internal/previewgateway/gateway.go` (`ServeHTTP`) | `TestSEC08UnknownHostsGetFixedRefusalWithoutBackend`, `TestIngressRejectsBeforeAttachment` |
 | SNI and Host | The TLS handshake offers the certificate only when the server name is exactly one route host. A missing server name (also an IP connection), the bare base, the dashboard and any other name fail the handshake, including a resumed TLS 1.3 handshake (`VerifyConnection`). Each request's `Host` must then equal the server name, otherwise `421` | `internal/previewgateway/gateway.go` (`TLSConfig`, `ServeHTTP`); `cmd/control-plane/main.go` | `TestSEC08TLSConfigRefusesNonRouteServerNames`, `TestSEC08ResumedHandshakeStillNeedsRouteServerName`, `TestSEC08ServerNameMustNameTheRouteHost`, `FuzzSEC08RouteHostNormalization` |
@@ -134,7 +167,8 @@ SEC-08 row.
    ACME, DNS-01). Decide which system holds the DNS API credential and how
    narrowly it is scoped. The preview key must stay on the control-plane host
    in a protected file. Do not reuse the dashboard's key or certificate.
-6. **Rotation.** The gateway re-reads its certificate and key files every
+6. **Rotation.** Customer renewal requires a fresh review and restart.
+   In shared mode the gateway re-reads its certificate and key files every
    minute and serves a changed pair once it passes every startup check; no
    restart is needed ([SEC-74](../security/findings-register.md#sec-74),
    [reload](alerts.md#shapeboxpreviewcertificatereloadfailing)). Replace
@@ -176,11 +210,17 @@ No system trust settings, public DNS records or operator keys are involved.
   certificate issued by the chosen CA. Check that a browser bootstrap works,
   and that a non-route name, an IP address and the bare base all fail the TLS
   handshake.
-- Two tenants' previews open in one browser. Check that cookies stay separate
+- Open two tenants' previews in one browser. For customer mode use
+  separate assignments on separate installations. Check that cookies stay separate
   before and after PSL registration, and that cookie tossing and eviction
   behave as described above.
 - A DNS zone audit showing no dangling records under the base.
-- A renewal drill under the chosen rotation procedure.
+- A renewal drill under the chosen rotation procedure. Record the served
+  leaf serial and expiry before and after renewal. Compare the expiry with
+  `shapebox_preview_certificate_not_after_timestamp_seconds`. For customer
+  mode verify the fresh review digest and dashboard availability after
+  restart. The [loopback rehearsal](../design/customer-preview-domains.md#customer-renewal-rehearsal-on-22-december-2026)
+  also exercises a change of private issuer.
 
 ## Check an installation's configuration offline
 
@@ -196,7 +236,8 @@ Choose distinct local TCP ports for `listen`, `preview.listen` and optional
 treats `08443` and `8443` as the same port. Both public HTTPS origins may still
 use port 443 on separate sites.
 
-The dashboard uses `external_origin`. The optional preview gateway uses
+This offline JSON check covers shared mode. The dashboard uses
+`external_origin`. The shared gateway uses
 `preview.base_origin`. Both this command and control-plane startup explain
 a shared browser site, nested hosts, an unsupported suffix or an invalid
 origin format without printing either address in the error. A sibling
@@ -205,7 +246,7 @@ the dashboard's browser site. Keep your dashboard address and use a
 separate registered domain you control for previews.
 
 If the installation only needs the dashboard, omit the entire `preview`
-configuration block and the `--preview` startup flag. The loader validates
+configuration block and all preview startup flags. The loader validates
 a supplied block even when the flag is absent. Removing a block from a
 deployment with active previews requires planning for service interruption.
 The offline check does not establish DNS ownership, wildcard certificate
@@ -239,8 +280,19 @@ addresses. Obtain the expected origins and addresses independently from
 the approved deployment and verify every address against current allocation
 records. Keep the dashboard and preview certificate keys separate.
 
+For shared mode, use this format for `expected.json`.
+
 ```json
 {"dashboard":"https://console.example.com","base":"https://preview.example.net","addresses":["192.0.2.1"]}
+```
+
+For customer mode, include the independently reviewed shared origin in
+`expected.json` as the final field. Use `"shared":""` only if no shared
+preview base exists. The comparison applies the [customer registration
+rules](#check-two-proposed-origins-offline) to these pinned origins.
+
+```json
+{"dashboard":"https://example.com","base":"https://preview.example.net","addresses":["192.0.2.1"],"shared":"https://shared.example.org"}
 ```
 
 Export all pages of the provider zone. Include every record below the
@@ -250,11 +302,17 @@ canonical address text. If any record cannot be represented, stop.
 Review the apex, parent delegation, CAA and DNSSEC separately. Preserve
 the original export privately for that review.
 
-A temporary DNS-01 challenge TXT record below the preview base also
-causes this wildcard-only comparison to fail. Wait for the authorized
-renewal process to finish its cleanup, then export every page again and
-review the new inventory and digest. Never filter challenge records out
-of an export to make the comparison pass.
+The wildcard-only comparison rejects both customer ownership and ACME
+DNS-01 challenge TXT records. For customer verification, keep
+`_shapebox-preview.<base>` in place until the authoritative check succeeds
+and the proof receipt is committed. Wait for the authorized owner to
+remove that challenge once it is no longer needed. Handle ACME cleanup
+separately through the certificate issuance or renewal process.
+
+After cleanup, export every page again and review the new inventory and
+digest. Never filter challenge records out of an export to make the
+comparison pass. If the customer proof expires, obtain a new generation
+and fresh proof before activation.
 
 ```json
 {"records":[{"name":"*.preview.example.net","type":"A","value":"192.0.2.1"}]}
@@ -262,6 +320,16 @@ of an export to make the comparison pass.
 
 Verify the SHA-256 of each file against the corresponding independent
 review, including its LF. The combined size limit is 1 MiB.
+
+For a customer assignment, require a receipt with scope
+`offline_customer_preview_dns_comparison`. A missing `shared` field or
+a mismatch between the mode and the pinned format causes refusal.
+
+```sh
+cat expected.json inventory.json | go run ./scripts/lab/preview-dns-review --customer "$EXPECTED_SHA256" "$INVENTORY_SHA256"
+```
+
+For shared mode, the scope is `offline_preview_dns_comparison`.
 
 ```sh
 cat expected.json inventory.json | go run ./scripts/lab/preview-dns-review "$EXPECTED_SHA256" "$INVENTORY_SHA256"
@@ -283,7 +351,7 @@ The [server integration](../plans/completion/integrations.md) needs its
 own authorization and compatibility tests. An origin check does not
 qualify an iframe, a path prefix or delegated access.
 
-For a single test customer with a dedicated site, set the candidate
+For a single test customer with a dedicated site, [check the customer origins offline](#check-two-proposed-origins-offline) and set the candidate
 base to `https://preview.example.net`. The current gateway has one
 base per installation. Restrict this test deployment to that customer.
 The [route API](../../internal/httpapi/preview.go) takes a key and port.

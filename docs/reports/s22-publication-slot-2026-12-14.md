@@ -100,3 +100,32 @@ races split 33/31, 33/31 and 31/33 between the project and the foreign
 project. Consecutive refusals peaked at five, seven and seven respectively.
 The private PostgreSQL server stopped after the run. Both Go vet modes
 passed for the machines package.
+
+## Release replay after another project acquires the slot
+
+On 23 December 2026 at `c329d13c7`, the [lost reply fixture](../../internal/machines/publication_bounds_integration_test.go)
+ran three rounds in each of three runs. In all nine handoffs, verification
+alone left the winning project in control of the slot. The waiting
+project received a capacity refusal until the winner released staging.
+
+The fixture discarded the successful release response and created a new
+store against the same database. The waiting project retried its original
+key and snapshot and acquired the slot. Replaying the previous winner's
+release then returned the recorded completion. The new staging hold and
+source reference remained intact. The waiting project dispatched, verified
+and released its publication. Each run ended with six remote charges of
+256 MiB each, no active staging hold and no active source reference.
+
+The same run repeated the 64-round cancellation case three times, adding
+192 admission races to the previous 384. All nine top-level tests
+passed on disposable PostgreSQL 16.16 in 13.643
+seconds. The database stopped after the run.
+
+```sh
+go test -race -tags integration -shuffle=on -count=3 -timeout 4m -v \
+  -run '^TestPublication(ContentionAfterLostReleaseReply|RepeatedContention|NodeBoundsAcrossProjects)$' \
+  ./internal/machines
+```
+
+This models a lost reply after commit. It leaves network interruption,
+database restart, installed transfers and a bound on starvation open.

@@ -36,6 +36,15 @@ func (v PublicationCancellationCompletion) ValidFor(c hostruntime.ExportCommand)
 	return v.Cancellation.ValidFor(c) && v.Decision.ValidFor(c) && v.Decision.Outcome == "canceled" && !v.DrainedAt.IsZero() && !v.DrainedAt.Before(v.Cancellation.RequestedAt) && ((v.State == "drained" && v.ReleasedAt == nil) || (v.State == "released" && v.ReleasedAt != nil && !v.ReleasedAt.Before(v.DrainedAt)))
 }
 func requestPublicationCancellation(ctx context.Context, tx *sql.Tx, p SnapshotPublication, op, key string, request, requestHash []byte, now time.Time) (SnapshotPublication, error) {
+	// The caller locked the pending publication and handled replays.
+	// An existing cancellation here contradicts the publication state.
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1)`, p.ID).Scan(&exists); err != nil {
+		return p, err
+	}
+	if exists {
+		return p, ErrConflict
+	}
 	c, e := loadPublicationCommand(ctx, tx, p)
 	if e != nil {
 		return p, e

@@ -94,6 +94,34 @@ test('host inventory follows the page cursor and stops on a non-advancing cursor
  assert.match(b.get('nodes-message').textContent,/unavailable/i);
 });
 
+test('host inventory follows bytewise node order within and across pages',async()=>{
+ const a=app();await settle();a.run('admin=true');
+ const ids=['1','A1','B2','a-1','a_1','b'.repeat(128)];
+ const rows=ids.map(id=>({id,pool:'lab',state:'Validating'}));
+ a.responses.push(ok({nodes:rows.slice(0,3),next_after:'B2'}),ok({nodes:rows.slice(3),next_after:''}));
+ await a.run('refreshNodes()');
+ assert.equal(a.calls.at(-1).path,'/v1/nodes?limit=500&after=B2');
+ assert.deepEqual(a.get('nodes').children.map(item=>item.children[0].textContent),ids);
+});
+
+test('host inventory rejects invalid IDs and out-of-order rows without exposing a partial list',async()=>{
+ for(const ids of [['_bad'],['-bad'],['node/1'],['x'.repeat(129)],['b','a'],['b','b'],['a','A']]){
+  const a=app();await settle();a.run('admin=true');
+  a.responses.push(ok({nodes:ids.map(id=>({id}))}));
+  await a.run('refreshNodes()');
+  assert.match(a.get('nodes-message').textContent,/unavailable/i);
+  assert.equal(a.get('nodes').children.length,0);
+ }
+ for(const id of ['A1','B2']){
+  const a=app();await settle();a.run('admin=true');
+  a.responses.push(ok({nodes:[{id:'B2'}],next_after:'B2'}),ok({nodes:[{id},{id:'a1'}]}));
+  await a.run('refreshNodes()');
+  assert.equal(a.calls.at(-1).path,'/v1/nodes?limit=500&after=B2');
+  assert.match(a.get('nodes-message').textContent,/unavailable/i);
+  assert.equal(a.get('nodes').children.length,0);
+ }
+});
+
 test('host refresh retires old data and pending confirmation even if the second page fails',async()=>{
  const a=app();await settle();a.run('admin=true');
  a.responses.push(ok({nodes:[{id:'a',state:'Ready',pool:'lab'}]}));
@@ -211,7 +239,7 @@ test('logout fences late machine POST and clears rendered state',async()=>{
  const a=await machineApp();let release;a.responses.push({status:200,ok:true,json:()=>new Promise(r=>release=r)});const pending=a.run("beginMachine('create')");await settle();a.responses.push(ok({}));await a.get('logout').listeners.click();release({stop:{operation_id:'late'}});await pending;assert.equal(a.get('machine-area').hidden,true);assert.equal(a.get('machine-operation').textContent,'');assert.equal(a.run('machineRequest'),null);
 });
 test('hostile machine fields remain text and failed operation is visible',async()=>{
- const a=await machineApp();const hostile='<img src=x onerror=alert(1)>';a.run("operationID='op1'");a.responses.push(ok({templates:[{...template,spec:{...template.spec,name:hostile}}],can_manage:true}),ok({machines:[{...machine,id:hostile}]}),ok({ProjectID:'p1',ID:'op1',Status:'failed',ObservedState:{error:hostile}}));await a.run('refreshMachines()');assert.equal(a.get('machine-list').children[0].children[0].textContent,hostile);assert.match(a.get('machine-operation').textContent,/failed/);assert.match(a.get('machine-operation').textContent,/<img/);assert.equal(a.run('operationDone'),true);
+ const a=await machineApp();const hostile='<img src=x onerror=alert(1)>';a.run("operationID='op1'");a.responses.push(ok({templates:[{...template,spec:{...template.spec,name:hostile}}],can_manage:true}),ok({machines:[{...machine,node_id:hostile}]}),ok({ProjectID:'p1',ID:'op1',Status:'failed',ObservedState:{error:hostile}}));await a.run('refreshMachines()');assert.ok(a.get('machine-list').children[0].children[1].children.some(field=>field.textContent===hostile));assert.match(a.get('machine-operation').textContent,/failed/);assert.match(a.get('machine-operation').textContent,/<img/);assert.equal(a.run('operationDone'),true);
 });
 test('definitive rejection is shown without issuing a new mutation',async()=>{
  const a=await machineApp();a.responses.push({status:409,ok:false,json:async()=>({error:'no_capacity'})});await a.run("beginMachine('create')");assert.match(a.get('machine-message').textContent,/no_capacity/);assert.equal(a.run('machineRequest'),null);assert.equal(a.get('project-select').disabled,false);
@@ -458,7 +486,7 @@ test('publication delete requires its own confirmation and undo uses the revoke 
  await a.run("beginRecovery('delete','/v1/projects/p1/publications/pub1/delete',{eligible:true})");const first=a.calls.at(-1);assert.equal(first.path,'/v1/projects/p1/publications/pub1/delete');
  a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run('sendRecovery()');assert.equal(a.calls.at(-1).options.body,first.options.body);
  a.run("recoveryRequest=null;window.confirm=()=>{throw new Error('undo must not ask')}");a.responses.push(ok({tombstone:{},replayed:false}));
- await a.run("beginRecovery('delete-revoke','/v1/projects/p1/publications/pub1/delete-revoke',{eligible:true})");assert.equal(a.calls.at(-1).path,'/v1/projects/p1/publications/pub1/delete-revoke');
+ await a.run("beginRecovery('delete-revoke','/v1/projects/p1/publications/pub1/delete-revoke',{eligible:true},'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')");assert.equal(a.calls.at(-1).path,'/v1/projects/p1/publications/pub1/delete-revoke');
 });
 test('the product name in the page and the setup title is Shapebox',async()=>{
  assert.match(page,/<title>Shapebox<\/title>/);assert.match(page,/class="brand">Shapebox<\/a>/);
@@ -491,6 +519,12 @@ test('machine inventory refuses a mixed project, wrong view or repeated page wit
   {machines:[machine,{...machine,id:'m2',project_id:'other',node_id:'unrelated-host'}]},
   {machines:[{...machine,observed_state:'deleted'}]},
   {machines:[machine,machine]},
+  {machines:[{...machine,id:'<img src=x onerror=alert(1)>'}]},
+  {machines:[{...machine,id:'_invalid'}]},
+  {machines:[{...machine,id:'-invalid'}]},
+  {machines:[{...machine,id:'m/other'}]},
+  {machines:[{...machine,id:'m/other'},{...machine,id:'z'}],next_after:'z'},
+  {machines:[machine],next_after:null},
   {machines:[machine],next_after:'other'}
  ]){
   const a=await machineApp();

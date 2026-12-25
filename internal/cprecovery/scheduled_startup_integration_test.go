@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,10 +28,33 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
+// Only the receipt path changes. Keep the current independent pin, database,
+// keys and TLS settings. Run waits for the child even if the deadline kills it.
+func refuseScheduledReceipt(t *testing.T, binary string, cfg config.Config) {
+	t.Helper()
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(privateDir(t), "server.json")
+	writeSecret(t, path, raw)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "--config", path)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	const refusal = "control plane failed: restored installation receipt is missing, incomplete or does not match configuration\n"
+	exit, ok := err.(*exec.ExitError)
+	if ctx.Err() != nil || !ok || exit.ExitCode() != 1 || stderr.String() != refusal {
+		t.Fatal("expected the restored control plane to refuse the receipt at startup")
+	}
+}
+
 // Start the actual restored control plane. Keep the receipt-bound origin,
 // but route the probe only to this fixture's loopback listener. A fresh
 // certificate per launch prevents a different listener from proving readiness.
-func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor int) {
+func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config) {
 	t.Helper()
 	cfg := fresh.cfg
 	origin, err := url.Parse(cfg.ExternalOrigin)
@@ -86,6 +110,25 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		t.Fatal(err)
 	}
 	writeSecret(t, fresh.configPath, raw)
+
+	// Each point has a positive startup below. A previous receipt is valid
+	// for this origin and schema but belongs to a different recovery point.
+	t.Run("missing_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
+		missing := cfg
+		missing.RecoveryReceiptFile = filepath.Join(privateDir(t), "absent.json")
+		refuseScheduledReceipt(t, binary, missing)
+	})
+	if attempt > 0 {
+		t.Run("stale_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
+			stale := cfg
+			stale.RecoveryReceiptFile = priorReceipt.RecoveryReceiptFile
+			old, err := LoadConfiguredReceipt(priorReceipt)
+			if err != nil || old.CheckConfig(stale) != nil || priorReceipt.RecoveryReceiptSHA256 == cfg.RecoveryReceiptSHA256 {
+				t.Fatal("expected a valid previous receipt with a distinct pin")
+			}
+			refuseScheduledReceipt(t, binary, stale)
+		})
+	}
 
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {

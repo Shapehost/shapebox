@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/userclient"
 )
 
 func printSnapshotRecovery(out io.Writer, raw json.RawMessage) error {
@@ -52,11 +54,36 @@ func printSnapshotRecovery(out io.Writer, raw json.RawMessage) error {
 			state = "verified; source export released"
 		}
 		fmt.Fprintf(out, "Publication %s: %s; %s; off-host durability NOT qualified\n  Source snapshot: %s\n  Current remote reservation: %d MiB; staging %d MiB; source reference held %t; restore references %d\n", p.Publication.ID, state, p.StorageLabel, sourceID(p.Publication.SnapshotID), p.RemoteReservedMiB, p.StagingReservedMiB, p.SourceReferenceHeld, p.RestoreReferences)
+		pub := p.Publication
+		if refusal := pub.CancellationRefusal; state == "canceling" && refusal != nil &&
+			pub.ID != "" && pub.NodeID != "" && pub.CancelOperationID != "" &&
+			refusal.PublicationID == pub.ID && refusal.NodeID == pub.NodeID && refusal.CancelOperationID == pub.CancelOperationID {
+			fmt.Fprintf(out, "  Cancellation refused by node: %q\n  Journal records: %d\n  Refusals: %d\n  First refusal: %s\n  Last refusal: %s\n",
+				refusal.Reason, refusal.JournalRecords, refusal.Refusals, refusal.FirstRefusedAt.Format(time.RFC3339Nano), refusal.LastRefusedAt.Format(time.RFC3339Nano))
+			fmt.Fprintln(out, "  Cancellation is still pending. Run shapebox user snapshot-recovery again to refresh the status.")
+		}
 		retention := p.Retention
 		if retention == "" {
 			retention = "Retained"
 		}
 		fmt.Fprintf(out, "  Retention: %s\n", retention)
+		if p.Actions["delete-revoke"].Eligible {
+			if p.Retention == "tombstoned" && userclient.ValidTombstoneOperationID(p.TombstoneOperationID) {
+				fmt.Fprintf(out, "  Undo delete targets this deletion. Use --tombstone-operation %q with publication-delete-revoke.\n", p.TombstoneOperationID)
+			} else {
+				p.Actions["delete-revoke"] = machines.RecoveryAction{Reason: "Cannot confirm the pending deletion. Refresh recovery."}
+			}
+		}
+		if state == "canceled_dispatched" && p.RemoteReservedMiB > 0 && p.Retention != "collected" {
+			switch deletion := p.Actions["delete"]; {
+			case p.Retention == "tombstoned" || p.Retention == "collecting":
+				fmt.Fprintln(out, "  Next step: Deletion is pending. Refresh recovery after collection to verify the remote reservation reaches 0 MiB.")
+			case p.Retention == "" && deletion.Eligible:
+				fmt.Fprintln(out, "  Next step: The export stopped. To release the remaining remote reservation, request deletion separately with shapebox user publication-delete. Refresh recovery after collection to verify 0 MiB.")
+			case deletion.Reason == "":
+				fmt.Fprintln(out, "  Next step: The remote reservation remains. Ask an operator to check this publication.")
+			}
+		}
 		actions(p.Actions)
 	}
 	for _, r := range v.Restores {

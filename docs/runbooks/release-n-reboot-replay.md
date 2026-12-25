@@ -1,6 +1,8 @@
 # LW13: real host reboot and power loss of lab02, with replay and reboot inventory
 
-**NOT DRILLED.** Offline components have fixture evidence. The installed procedure credits no
+**NOT DRILLED.** [L13 remains held](../plans/completion/delegation.md#l13).
+This procedure grants no authority to power cycle, retire or collect.
+Offline components have fixture evidence. The installed procedure credits no
 register row. It is the LW13 procedure of the
 [lab evidence plan](../lab-evidence-plan.md#group-a-release-n-on-lab02): one hard
 power loss of lab02 under install A, then the observations of what survived, what
@@ -101,7 +103,7 @@ QGA runner. A domain name is always re-resolved to the UUID first.
 
 ```bash
 go run ./cmd/lab-resilience-drill template m7-host-power-loss > "$E/drill-record.json"
-"$V" user node-maintenance-plan "${C[@]}" "${A[@]}" --node "$NODE" > "$E/maintenance-before.json"
+"$V" user node-maintenance-plan "${C[@]}" "${A[@]}" --node "$NODE" > "$E/maintenance-baseline.json"
 "$V" user nodes "${C[@]}" "${A[@]}" > "$E/nodes-before.json"
 ```
 
@@ -111,7 +113,8 @@ CP co-located, `BOOT_A`); every binary hash goes in the evidence index, not in
 `revision`. Then `observe-state.sh`, `parent-before.json`,
 `node-agent reboot-observe --config <installed node config>` through a
 read-only payload (the old generation, saved as `$E/generation-before.json`),
-and G-R2's initial inventory (`$E/journals-before.json`). Preserve it separately. The R.4 comparison needs a second pre-fault inventory after fixture creation or independent evidence covering all intervening writes through R.3.
+and G-R2's initial inventory (`$E/journals-baseline.json`). Preserve both
+baseline files separately from the final pre-fault captures in R.1.
 
 ## R.1 Fixtures (on install A, minimal template)
 
@@ -121,17 +124,29 @@ and G-R2's initial inventory (`$E/journals-before.json`). Preserve it separately
 | F-CKP | one suspended local-only checkpoint | stranded checkpoint |
 | F-STOP | stopped, with disks | retained disks and refusal of ordinary start across the boot change |
 | F-EXEC | on F-RUN: one completed `exec` with an `exec-v2-…` request name, result read | idempotent replay |
-| F-FILE | on F-STOP before its stop, or on F-RUN: one file upload in flight at R.3 | BRW-18 |
+| F-FILE | on F-RUN: one file upload in flight at R.3 | BRW-18 |
 | F-GRANT | G-R3's recorded request(s): one start, one exec, one file command | SEC-15 |
 
-If install A's capacity (LW1 C.1) cannot hold all four machines' charges at once,
-stop and report; do not change capacity inside the window. Fixture creation
+Before admission, verify that install A's capacity (LW1 C.1) covers all
+three machines (F-RUN, F-CKP and F-STOP), their concurrent operations,
+checkpoint storage and existing reservations. F-EXEC, F-FILE and F-GRANT
+do not add machines. If capacity is insufficient, stop and report.
+Do not change capacity inside the window. Fixture creation
 follows the [Linux user workflow](linux-user-workflow.md) commands and its
 pass rules.
 
-Before R.3: `maintenance-before.json` lists F-RUN as running, F-CKP's checkpoint
-as local-only, F-STOP as stopped; G-R2 has run; the F-FILE transfer is in
-progress (its client has sent at least one chunk and has not closed).
+Once the fixtures are in place, capture the final plan.
+
+```bash
+"$V" user node-maintenance-plan "${C[@]}" "${A[@]}" --node "$NODE" > "$E/maintenance-before.json"
+```
+
+Verify that F-RUN is running, F-CKP's checkpoint is local-only and F-STOP
+is stopped. Record the writer's durable acknowledgment and F-EXEC's result.
+Confirm that the F-FILE client has sent at least one chunk and remains open.
+Capture G-R2 again as `$E/journals-before.json` and independently record its
+SHA-256. Account for intervening writes through R.3. Stop before the fault
+if the capture is incomplete or a fixture leaves its required state.
 
 ## R.2 Last checks before the fault
 
@@ -181,7 +196,10 @@ Wait for the QGA agent (no SSH). Then, read-only:
 4. `node-maintenance-plan` (`plan_after`): F-RUN ambiguous or reboot-fenced,
    never stopped or deleted; F-CKP's checkpoint stranded, never durable; all
    reservations held.
-5. G-R2 again (`$E/journals-after.json`). Pass: every regular file present
+5. Capture G-R2 again (`$E/journals-after.json`). Bind `before_sha256` to
+   the exact R.1 inventory, preserve the after-file digest independently
+   and [compare the two captures](../reports/s26-journal-compare-2026-12-14.md).
+   Review changes and any in-flight writes independently. Every regular file present
    before R.3 is present with the same SHA-256, except records whose writer was
    mid-write at R.3; each of those must be absent or truncated so it never
    decodes, never a different decodable record.
@@ -264,14 +282,24 @@ any unexpected acceptance. Keep the old disks intact.
    `vmctl user reboot-retire --request lw13-$DAY-retire-<m> --project … --machine F-RUN --registration … --acknowledge-process-loss`,
    `node-agent reboot-retire-prepared --config … --operation …` (the plain
    `reboot-retire` is unsuitable when the inventory takes long; the 442922 plan
-   measured 34.7 s), `node-agent reboot-receipt --operation …`; then for
-   storage: `vmctl user reboot-collect … --acknowledge-storage-loss` and
-   `node-agent reboot-collect --operation …`.
+   measured 34.7 s), `node-agent reboot-receipt --operation …`.
    An uncertain outcome is read back with `reboot-receipt` or
    `reboot-collect-receipt` and never resent under a new request name.
 4. Include F-CKP in inventory and exclude it from retirement and collection.
    Keep the stranded checkpoint fenced and charged for LW14. Preserve any
    typed refusal of the complete inventory. Never omit an owner to obtain a graph.
+5. Retire every owner on a root before collecting any of them. The root
+   containing F-CKP cannot meet this condition. Keep storage held there.
+   A successful collection rehearsal needs a separately reviewed eligible
+   root and explicit H-R13 approval for each affected machine.
+6. On that eligible root, check the [collection prerequisites](../checkpoint-reboot-retirement.md#authority)
+   before each admission. Require the current completed retirement receipt,
+   a fresh registration confirmed within 30 seconds for the same node, root
+   and old generation, and a byte-identical selected-owner subgraph.
+   Stop on outstanding operations, unsupported network records or cross-owner
+   references. Only then use `vmctl user reboot-collect … --acknowledge-storage-loss`
+   and `node-agent reboot-collect --operation …`. Verify the collection receipt
+   and storage accounting before proceeding.
 
 Pass: each typed step returns its receipt; the CP releases only the covered
 compute at retirement and only the collected storage at collection
@@ -311,7 +339,8 @@ One report `docs/reports/release-n-lw13-<date>.md`, the drill record (after
   (`BOOT_A`, `BOOT_B`), `plan_during` (part P only, else `not_run`),
   `plan_after`, `checkpoint_resolution` (F-CKP stays refused and held),
   `publication_restore` (part P with H-OBJ only);
-- the two generations, G-R2's before/after inventories and their differences;
+- the two generations, R.0 baselines, final pre-fault plan, G-R2's final
+  before/after inventories, their digests and reviewed differences;
 - each R.5 row's request, status and body length (never the grant bytes);
 - the R.6 refusal or the graph SHA-256, registration and receipts;
 - the H-PWR and H-R13 answers verbatim, and every parent command with its time.

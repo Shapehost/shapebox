@@ -131,6 +131,14 @@ func (s *Store) AuthorizePublicationRestore(ctx context.Context, leaf *x509.Cert
 	if e := rebootUnfenced(ctx, tx, c.MachineID); e != nil {
 		return z, e
 	}
+	// The target row lock cannot stop certificate overlap, heartbeat or
+	// qualification expiry while waiting for staging and machine locks.
+	if e = authenticate(ctx, tx, leaf, c.NodeID); e != nil {
+		return z, e
+	}
+	if e = snapshotNodeReady(ctx, tx, c); e != nil {
+		return z, e
+	}
 	grant, e := s.signer.SignPublicationRestore(scope, hash, node, c.NodeGeneration, operation, time.Now().UTC())
 	if e != nil {
 		return z, e

@@ -41,6 +41,15 @@ type Review struct {
 	Head                           teardownproof.AssignmentHead
 	Witness                        []byte
 }
+
+// OrdinaryBaseline precedes receipt of the signed export.
+type OrdinaryBaseline struct {
+	Plan, Request, Graph [32]byte
+}
+type OrdinaryChallenge struct {
+	Nonce [32]byte
+	Plan  teardownproof.AssignmentPlan
+}
 type Challenge struct {
 	Qualified *teardownproof.QualifiedClient `json:",omitempty"`
 	Plan      *teardownproof.PairedPlan      `json:",omitempty"`

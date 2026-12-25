@@ -10,8 +10,8 @@ import (
 // Supply a dedicated pool built with x509.NewCertPool and reviewed anchors.
 // The comparison cannot prove key possession, revocation status, continued
 // trust or what an installed gateway will serve during the window.
-func (s customerSites) checkCertificateWindow(dashboard [][]byte, byProject map[string][][]byte, roots *x509.CertPool, start, end time.Time) error {
-	if roots == nil || start.IsZero() || end.IsZero() || !start.Before(end) ||
+func (s customerSites) checkCertificateWindow(dashboard [][]byte, byProject map[string][][]byte, dashboardRoots, roots *x509.CertPool, start, end time.Time) error {
+	if dashboardRoots == nil || roots == nil || start.IsZero() || end.IsZero() || !start.Before(end) ||
 		len(s.byProject) == 0 || len(s.byProject) > 256 || len(byProject) != len(s.byProject) || len(dashboard) == 0 {
 		return ErrInvalid
 	}
@@ -29,7 +29,7 @@ func (s customerSites) checkCertificateWindow(dashboard [][]byte, byProject map[
 	if err := s.checkCertificateSet(dashboard[0], leaves, start); err != nil {
 		return err
 	}
-	if !coversCertificateWindow(dashboard, dashboardHost, roots, start, end) {
+	if !coversCertificateWindow(dashboard, dashboardHost, dashboardRoots, start, end) {
 		return ErrInvalid
 	}
 	for project, policy := range s.byProject {

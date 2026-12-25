@@ -8,6 +8,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 func TestSnapshotRecoveryNeedsVerifiedExportReceipt(t *testing.T) {
@@ -45,6 +47,55 @@ func TestSnapshotRecoveryNeedsVerifiedExportReceipt(t *testing.T) {
 		}
 	}
 	check(t, true)
+	t.Run("source disk mismatch", func(t *testing.T) {
+		// The catalog, export command and verification receipt agree with
+		// each other, but describe different bytes from the captured pair.
+		var export hostruntime.ExportCommand
+		var receipt PublicationCompletion
+		if err := json.Unmarshal(command, &export); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(completion, &receipt); err != nil {
+			t.Fatal(err)
+		}
+		write := func() {
+			t.Helper()
+			receipt.CommandSHA256 = export.SHA256()
+			receipt.Decision.CommandSHA256 = receipt.CommandSHA256
+			if !receipt.ValidFor(export) {
+				t.Fatal("invalid fixture receipt")
+			}
+			encode := func(value any) string {
+				t.Helper()
+				raw, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(raw)
+			}
+			if _, err := db.ExecContext(ctx, `WITH changed AS (
+				UPDATE snapshot_publications SET source_spec=$2 WHERE id=$1 RETURNING id
+			) UPDATE snapshot_publication_dispatch SET command=$3,command_sha256=$4,completion=$5
+			WHERE publication_id IN (SELECT id FROM changed)`, p.ID, encode(export.Source), encode(export), export.SHA256(), encode(receipt)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		export.Source.Root.SHA256 = strings.Repeat("c", 64)
+		if export.Source.Root.SHA256 == snap.Manifest.Root.SHA256 {
+			t.Fatal("fixture needs a different root digest")
+		}
+		write()
+		defer func() {
+			export.Source = p.Source
+			write()
+			check(t, true)
+		}()
+		check(t, false)
+		if m, replay, err := s.RestorePublication(ctx, "operator", "project", p.ID, "next-import", backend); !errors.Is(err, ErrConflict) || replay || m.ID != "" {
+			t.Fatal("admitted a mismatched disk pair", err)
+		}
+		check(t, false) // Refusal must preserve the existing import and all holds.
+	})
 	for name, change := range map[string]string{
 		"command":             `command='{"error":"PRIVATE_PAYLOAD"}'`,
 		"command digest":      `command_sha256=repeat('0',64)`,

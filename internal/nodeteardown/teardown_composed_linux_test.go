@@ -27,6 +27,11 @@ func guardedComposedPaths(t *testing.T, data string) []string {
 	case "bootstrap", "command", "first", "second":
 		parentDir = "/var/lib"
 	case "":
+		// The ordinary joint child has no restart phase. Its DATA mount
+		// is separate from the installation file in private /root.
+		if os.Getenv("SHAPEBOX_TEST_JOINT_LOCAL") != "" {
+			parentDir = "/var/lib"
+		}
 	default:
 		t.Fatal("unexpected joint reviewer phase")
 	}

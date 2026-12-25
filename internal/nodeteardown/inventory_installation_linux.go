@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"runtime"
 	"strconv"
 
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"github.com/shapehost/shapebox/internal/teardownproof"
@@ -51,6 +53,7 @@ func (p *planner) installationLockMatches(host Host) bool {
 		return false
 	}
 	defer unix.Close(named)
+	defer runtime.KeepAlive(p.env.heldData)
 	fd := int(p.env.heldData.Fd())
 	mount, e := statxMountID(fd, "")
 	other, e2 := statxMountID(named, "")
@@ -59,7 +62,7 @@ func (p *planner) installationLockMatches(host Host) bool {
 	return e == nil && e2 == nil && mount == other && strconv.FormatUint(mount, 10) == host.MountID &&
 		ok && found && held == live && held.Mode == 0700 && held.UID == 0 && held.GID == 0 &&
 		held.Identity.Device == host.DataDevice && held.Identity.Inode == host.DataInode &&
-		unix.Flock(named, unix.LOCK_SH|unix.LOCK_NB) == unix.EWOULDBLOCK && unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) == nil
+		fsidentity.ExclusiveFlockHeld(fd, held.Identity.Inode)
 }
 
 // Only for the ordinary planner callback. Never issue an applicable plan,

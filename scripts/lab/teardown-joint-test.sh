@@ -124,11 +124,49 @@ pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k '$tmp'" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
-go test -tags integration -race -count=1 -v -run '^TestTeardown(QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff))$' ./internal/machines |
+# TestRestartSelectorPublisher runs only as a child with private inputs.
+go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
   tee "$tmp/result"
+for name in AssignmentCustodyBootstrap AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
+  grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
+done
+for scenario in fresh repeated stale_nonce installation challenge plan anchor wrong_key unavailable substituted_anchor shared_role_key unbounded late; do
+  grep -Eq "^[[:space:]]+--- PASS: TestAssignmentCustodyAuthority/$scenario [(]" "$tmp/result"
+done
+grep -Fq 'interrupted assignment publication preserved both files without an anchor' "$tmp/result"
+grep -Fq 'assignment publication refused collisions and reuse' "$tmp/result"
+grep -Fq 'changed signed custody digest withheld the response before the final scope request' "$tmp/result"
+grep -Fq 'seven fresh assignment issuers checked one retained export' "$tmp/result"
+grep -Fq 'restarted issuers withheld signed replies after either administrator demotion and reservation drift' "$tmp/result"
+for scenario in separate_installation_approvals enrollment-only_rollback prior_plan unassigned_plan other_node unassigned_node other_generation no_owners \
+  not_deleted reservation_held duplicate_row duplicate_machine reused_owner reused_head \
+  missing_project missing_machine missing_owner missing_head missing_stop_digest missing_delete_digest; do
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownExportTwoAdministrators/$scenario [(]" "$tmp/result"
+done
+grep -Eq '^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_plan [(]' "$tmp/result"
+for scenario in stale_record different_request replace_at_witness_4 replace_at_witness_8 stable; do
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_plan/held_record/$scenario [(]" "$tmp/result"
+done
+grep -Fq 'issuer anchor recovered from independently pinned file' "$tmp/result"
+for scenario in stale_anchor_pin replace_anchor_at_witness_4 replace_anchor_at_witness_8 swapped_approvals wrong_enrollment wrong_witness changed_successor stale_plan_pin replace_at_witness_4 replace_at_witness_8 stable; do
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_plan/issuer_restart/$scenario [(]" "$tmp/result"
+done
+for history in Mixed Ordinary; do
+  grep -Eq "^--- PASS: TestTeardown${history}InventoryNodeReview [(]" "$tmp/result"
+  for scenario in bound last_custody_changed last_reply_plain; do
+    grep -Eq "^[[:space:]]+--- PASS: TestTeardown${history}InventoryNodeReview/$scenario [(]" "$tmp/result"
+  done
+done
+grep -q '^--- PASS: TestTeardownPairedRevalidation (' "$tmp/result"
+for scenario in {requester,second}_disabled_before_{sign,reply}; do
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownPairedRevalidation/$scenario [(]" "$tmp/result"
+done
 grep -q '^--- PASS: TestTeardownJointOrdinaryInventory (' "$tmp/result"
 for scenario in single restart; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointOrdinaryInventory/$scenario [(]" "$tmp/result"
+done
+for restart in false true; do
+  grep -q "ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=$restart$" "$tmp/result"
 done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
 grep -q 'fresh service identity plan verified after prior selector refusal$' "$tmp/result"
@@ -144,6 +182,9 @@ grep -q 'reopened challenge and execution key substitutions refused before autho
 grep -q 'wrong receipt and changed decision bytes refused before authority$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownQualifiedClient (' "$tmp/result"
+for name in overlapping_anchor older_selection_with_newer_acceptance; do
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownQualifiedClient/$name [(]" "$tmp/result"
+done
 grep -q 'resumed client bound the original qualification provenance$' "$tmp/result"
 grep -q 'heartbeat change withheld the signed response until a fresh sequence review$' "$tmp/result"
 grep -q 'enrolled client reopened with the matching receipt and no redelivery$' "$tmp/result"

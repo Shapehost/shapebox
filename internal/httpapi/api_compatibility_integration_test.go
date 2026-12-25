@@ -78,6 +78,30 @@ func TestAPICompatibilityReads(t *testing.T) {
 	}
 }
 
+func insertInventoryHistory(t *testing.T, f *eventFixture, machine string, ids ...string) *sql.Tx {
+	t.Helper()
+	tx, err := f.db.BeginTx(f.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tx.Rollback() })
+	for _, id := range ids {
+		for _, stmt := range []string{
+			`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state)
+ SELECT 'op-'||$1,project_id,'machine.create',$1,decode(repeat('00',32),'hex'),'{}' FROM machines WHERE id=$2`,
+			`INSERT INTO machines(id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,current_operation_id)
+ SELECT $1,project_id,template_id,'op-'||$1,'as-'||$1,node_id,node_generation_sha256,1,1,'deleted','deleted','op-'||$1 FROM machines WHERE id=$2`,
+			`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256)
+ SELECT operation_id,id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256 FROM machines WHERE id=$1 AND id<>$2`,
+		} {
+			if _, err := tx.ExecContext(f.ctx, stmt, id, machine); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return tx
+}
+
 func TestAPICompatibilityInventory(t *testing.T) {
 	f, machine, _ := terminalRunningFixture(t)
 	get := compatibilityGet(t, f)
@@ -106,34 +130,11 @@ func TestAPICompatibilityInventory(t *testing.T) {
 	}
 	page("?id="+machine, "", machine)
 	page("?id=missing", "")
-	// Leave a second writer open across the first HTTP read.
-	insert := func(ids ...string) *sql.Tx {
-		t.Helper()
-		tx, err := f.db.BeginTx(f.ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { tx.Rollback() })
-		for _, id := range ids {
-			for _, stmt := range []string{
-				`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state)
- SELECT 'op-'||$1,project_id,'machine.create',$1,decode(repeat('00',32),'hex'),'{}' FROM machines WHERE id=$2`,
-				`INSERT INTO machines(id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,current_operation_id)
- SELECT $1,project_id,template_id,'op-'||$1,'as-'||$1,node_id,node_generation_sha256,1,1,'deleted','deleted','op-'||$1 FROM machines WHERE id=$2`,
-				`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256)
- SELECT operation_id,id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256 FROM machines WHERE id=$1 AND id<>$2`,
-			} {
-				if _, err := tx.ExecContext(f.ctx, stmt, id, machine); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		return tx
-	}
-	if err := insert("hist-2", "hist-4", "hist-6").Commit(); err != nil {
+	if err := insertInventoryHistory(t, f, machine, "hist-2", "hist-4", "hist-6").Commit(); err != nil {
 		t.Fatal(err)
 	}
-	writer := insert("hist-1", "hist-5")
+	// Leave a second writer open across the first HTTP read.
+	writer := insertInventoryHistory(t, f, machine, "hist-1", "hist-5")
 	page("?view=history&limit=1", "hist-2", "hist-2")
 	if err := writer.Commit(); err != nil {
 		t.Fatal(err)

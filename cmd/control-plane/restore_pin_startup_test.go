@@ -80,9 +80,11 @@ func TestRunRejectsSubstitutedRestoreReceiptBeforeDatabaseDial(t *testing.T) {
 		}
 	}
 	original := marshal(receipt)
-	write(cfg.RecoveryReceiptFile, original)
 	cfg.RecoveryReceiptSHA256 = digest(original)
 	write(cfgPath, marshal(cfg))
+	const receiptError = "restored installation receipt is missing, incomplete or does not match configuration"
+	check("missing", receiptError, 0)
+	write(cfg.RecoveryReceiptFile, original)
 	check("original", "database initialization failed", 1)
 
 	receipt.BackupManifestSHA256 = digest([]byte("substitute"))
@@ -92,7 +94,7 @@ func TestRunRejectsSubstitutedRestoreReceiptBeforeDatabaseDial(t *testing.T) {
 	if err := os.Rename(replacement, cfg.RecoveryReceiptFile); err != nil {
 		t.Fatal(err)
 	}
-	check("substitution", "restored installation receipt is missing, incomplete or does not match configuration", 0)
+	check("substitution", receiptError, 0)
 
 	// Changing only the pin proves that the replacement itself is valid.
 	cfg.RecoveryReceiptSHA256 = digest(substitute)

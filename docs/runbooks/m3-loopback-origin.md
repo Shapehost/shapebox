@@ -840,6 +840,15 @@ PR #1174 merge `667b6e2347c19117119a3347dd42d25f7c3d1917`.
 
 ### Current executor pins
 
+> **25 December publication hold.** The updated snapshot adapter checks
+> disabled restore controls on both viewports. Its shared browser loader
+> is unchanged. Two fresh offline packages matched byte for byte with
+> manifest SHA-256
+> `62d19cfc5f39f0d5617fea4ca965d94b99b85b45b0fbdf7283001f38a6bba853`.
+> Keep the published table below with its original revision. Do not mix
+> it with this checkout or use the new package for a drill until its
+> source merge and generated files have been verified and published.
+
 For the next drill, use these files from PR #1188 merge
 `b955ba9fb7aad05b7f89e3e72fa9395034b72480`. Check all source hashes before staging.
 Compare the seven staged files with the manifest, then repeat validation

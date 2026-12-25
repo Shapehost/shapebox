@@ -55,10 +55,10 @@ var nonOwnerLockSites = map[string]string{
 
 	"internal/nodeteardown/apply_linux.go:lockTeardownUnitDirectory": "serializes teardown with installer writes to the fixed shared systemd unit directory",
 
-	"internal/nodeteardown/inventory_installation_linux.go:planner.installationLockMatches": "read-only original installation comparison verifies the held installer DATA lock against a fresh directory descriptor",
+	"internal/nodeteardown/apply_linux.go:applier.lockConfiguration":                   "fixed installer configuration directory pinned for teardown and configuration archival",
+	"internal/machines/preview_customer_operator_config_linux.go:loadCustomerOperator": "shared read lock on the regular operator review file during one approval",
+	"internal/nodeclient/trust_stage.go:lockTrustStageDirectory":                       "pinned CA configuration directory during trust staging, restricted to trustStageApply below",
 
-	"internal/nodeteardown/inventory_output_linux.go:inventoryOutputParent.dataLocked": "read-only output exclusion check verifies the borrowed installer DATA lock against a fresh directory descriptor",
-	"internal/nodeteardown/inventory_root_linux.go:planner.pinInventoryRoot":           "read-only paired and ordinary inventory verifies the installer's exclusive DATA lock against a separate descriptor",
 	// Engine.open holds the journal lock for every engine session (enter,
 	// Sweep, pruneQuarantine). The engine runs only in the guest (guest-agent's
 	// file stream bridge and the Android action backend, both on the VM's
@@ -72,6 +72,14 @@ var nonOwnerLockSites = map[string]string{
 	"internal/userclient/storage.go:openStorage":            "CLI user storage lock file",
 
 	"internal/nodeteardown/retained_review_linux.go:withRetainedLock": "original and retained teardown checks hold installation DATA exclusively for read-only observation",
+}
+
+// These sites are classified for exactly one acquisition on the reviewed
+// descriptor. Additional acquisitions or different modes need fresh review.
+var singleLockCalls = map[string]string{
+	"internal/nodeteardown/apply_linux.go:applier.lockConfiguration":                   "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
+	"internal/machines/preview_customer_operator_config_linux.go:loadCustomerOperator": "unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB)",
+	"internal/nodeclient/trust_stage.go:lockTrustStageDirectory":                       "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
 }
 
 // persistentLockArgs are the only arguments a direct persistentLock caller may
@@ -170,6 +178,9 @@ func scanOwnerLocks(t *testing.T, sources []lockSource) (violations []string, si
 					return true
 				}
 				if lockAcquisition(call, text) {
+					if want, ok := singleLockCalls[key]; ok && (firstLock != token.NoPos || text(call) != want) {
+						violations = append(violations, fset.Position(call.Pos()).String()+": "+key+" changed its classified lock acquisition")
+					}
 					if firstLock == token.NoPos || call.Pos() < firstLock {
 						firstLock = call.Pos()
 					}
@@ -191,6 +202,10 @@ func scanOwnerLocks(t *testing.T, sources []lockSource) (violations []string, si
 					violations = append(violations, fset.Position(call.Pos()).String()+": "+funcName(fn)+" calls the classified lock "+text(call)+" with an unclassified path")
 				}
 				switch id.Name {
+				case "lockTrustStageDirectory":
+					if key != "internal/nodeclient/trust_stage.go:trustStageApply" || len(call.Args) != 1 || text(call.Args[0]) != "d.ca" {
+						violations = append(violations, fset.Position(call.Pos()).String()+": "+key+" uses the trust staging lock outside the pinned CA directory")
+					}
 				case "recoveryAdmissionFence":
 					if call.Pos() > lastFence {
 						lastFence = call.Pos()
@@ -211,7 +226,7 @@ func scanOwnerLocks(t *testing.T, sources []lockSource) (violations []string, si
 			// persistentLock or a lock primitive used as a value (alias, callback,
 			// field) escapes the call-site checks above.
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok && (id.Name == "persistentLock" || id.Name == "persistentLockAt" || lockPrimitiveNames[id.Name]) && !called[id] {
+				if id, ok := n.(*ast.Ident); ok && (id.Name == "persistentLock" || id.Name == "persistentLockAt" || id.Name == "lockTrustStageDirectory" || lockPrimitiveNames[id.Name]) && !called[id] {
 					violations = append(violations, fset.Position(id.Pos()).String()+": "+funcName(fn)+" uses "+id.Name+" as a value")
 				}
 				return true
@@ -235,9 +250,9 @@ func scanOwnerLocks(t *testing.T, sources []lockSource) (violations []string, si
 				if call, ok := n.(*ast.CallExpr); ok && lockAcquisition(call, text) {
 					violations = append(violations, fset.Position(call.Pos()).String()+": package-level lock acquisition")
 				}
-				if id, ok := n.(*ast.Ident); ok && id.Name == "persistentLock" {
+				if id, ok := n.(*ast.Ident); ok && (id.Name == "persistentLock" || id.Name == "lockTrustStageDirectory") {
 					if _, isFunc := decl.(*ast.FuncDecl); !isFunc {
-						violations = append(violations, fset.Position(id.Pos()).String()+": package-level reference to persistentLock")
+						violations = append(violations, fset.Position(id.Pos()).String()+": package-level reference to "+id.Name)
 					}
 				}
 				return true
@@ -278,7 +293,7 @@ func moduleLockSources(t *testing.T) []lockSource {
 			return err
 		}
 		s := string(raw)
-		if !strings.Contains(s, "Flock") && !strings.Contains(s, "SYS_F") && !strings.Contains(s, "FcntlInt") && !strings.Contains(s, "persistentLock") {
+		if !strings.Contains(s, "Flock") && !strings.Contains(s, "SYS_F") && !strings.Contains(s, "FcntlInt") && !strings.Contains(s, "persistentLock") && !strings.Contains(s, "lockTrustStageDirectory") {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
@@ -320,6 +335,56 @@ func Apply(workspace int) error { return unix.Flock(workspace, unix.LOCK_EX) }
 	violations, _ := scanOwnerLocks(t, []lockSource{src})
 	if len(violations) != 1 || !strings.Contains(violations[0], path+":Apply acquires a lock") {
 		t.Fatalf("expected unfenced Apply lock violation, got %v", violations)
+	}
+}
+
+// Inventory readers inspect a borrowed DATA lock. A new acquisition in
+// any of the former exceptions must trigger owner review again.
+func TestOwnerLockGuardRejectsInventoryAcquisition(t *testing.T) {
+	for _, site := range []struct{ file, receiver, method string }{
+		{"inventory_installation_linux.go", "planner", "installationLockMatches"},
+		{"inventory_output_linux.go", "inventoryOutputParent", "dataLocked"},
+		{"inventory_root_linux.go", "planner", "pinInventoryRoot"},
+	} {
+		path := "internal/nodeteardown/" + site.file
+		raw := "package nodeteardown\nfunc (*" + site.receiver + ") " + site.method + "(fd int) error { return unix.Flock(fd, unix.LOCK_EX) }"
+		violations, _ := scanOwnerLocks(t, []lockSource{{path: path, raw: []byte(raw)}})
+		if len(violations) != 1 || !strings.Contains(violations[0], path+":"+site.receiver+"."+site.method+" acquires a lock") {
+			t.Errorf("expected unclassified lock at %s, got %v", path, violations)
+		}
+	}
+}
+
+func TestOwnerLockGuardPinsClassifiedCalls(t *testing.T) {
+	for _, site := range []struct{ path, fn, call string }{
+		{"internal/nodeteardown/apply_linux.go", "(*applier) lockConfiguration", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
+		{"internal/machines/preview_customer_operator_config_linux.go", "loadCustomerOperator", "unix.Flock(int(config.file.Fd()), unix.LOCK_SH|unix.LOCK_NB)"},
+		{"internal/nodeclient/trust_stage.go", "lockTrustStageDirectory", "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},
+	} {
+		for _, body := range []string{
+			site.call + "; " + site.call,
+			strings.Replace(site.call, "|unix.LOCK_NB", "", 1),
+			"unix.Flock(workspace, unix.LOCK_EX|unix.LOCK_NB)",
+		} {
+			src := lockSource{path: site.path, raw: []byte("package fixture\nfunc " + site.fn + "() { " + body + " }")}
+			if violations, _ := scanOwnerLocks(t, []lockSource{src}); len(violations) == 0 {
+				t.Errorf("unreviewed call in %s: %s", site.fn, body)
+			}
+		}
+	}
+}
+
+func TestOwnerLockGuardRestrictsTrustStageLock(t *testing.T) {
+	for _, body := range []string{
+		"func trustStageApply() { lockTrustStageDirectory(d.state) }",
+		"func other() { lockTrustStageDirectory(d.ca) }",
+		"func other() { f := lockTrustStageDirectory; f(workspace) }",
+		"var alias = lockTrustStageDirectory",
+	} {
+		src := lockSource{path: "internal/nodeclient/trust_stage.go", raw: []byte("package nodeclient\n" + body)}
+		if violations, _ := scanOwnerLocks(t, []lockSource{src}); len(violations) == 0 {
+			t.Errorf("trust staging lock escaped: %s", body)
+		}
 	}
 }
 

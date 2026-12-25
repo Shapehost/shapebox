@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the CI tree and both receipts after the companion verifies and extracts."""
+"""Check the CI tree and the archive, extraction and metadata receipts."""
 import argparse
 import hashlib
 import json
@@ -13,7 +13,7 @@ from release_n_extract import Refused, build, check_tree, require  # noqa: E402
 
 
 def compare_source(raw, tree, go, module_cache, archive):
-    # Both authenticated receipts already matched these exact bytes.
+    # The companion receipts already matched this manifest.
     return release_source_buildinfo.compare(
         raw, hashlib.sha256(raw).hexdigest(), tree, go,
         module_cache=module_cache, archive=archive)
@@ -54,14 +54,31 @@ def check(args):
     check_tree(args.tree, manifest, require_compat=True)
     require((args.tree / 'share/shapebox/compat.json').read_bytes() == data,
             'unexpected CI compatibility record')
+    signature = args.signature.read_bytes()
+    require(len(signature) == 64 and build.SHA_RE.fullmatch(manifest['key_id']),
+            'unexpected signature size or key ID')
+    # The metadata receipt follows manifest order but must omit executables,
+    # service files and all claims about verification of the full archive.
+    names = {'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES', 'share/shapebox/compat.json'}
+    metadata = [item for item in files if item['path'] in names or item['path'].startswith('sbom/')]
+    require(len(metadata) == 9, 'unexpected metadata inventory')
+    receipt = dict(operation='verify-metadata', archive_verified=False, format=manifest['format'],
+                   product=manifest['product'], version=args.version, os='linux', arch='amd64',
+                   source_commit=args.commit, key_id=manifest['key_id'],
+                   manifest_sha256=hashlib.sha256(raw).hexdigest(),
+                   signature_sha256=hashlib.sha256(signature).hexdigest(),
+                   security_epoch=record['security_epoch'], files=metadata)
+    expected = (json.dumps(receipt, separators=(',', ':')) + '\n').encode()
+    require(args.metadata_receipt.read_bytes() == expected, 'metadata receipt mismatch')
     comparison = compare_source(raw, args.tree, args.go, args.module_cache, args.archive)
-    return {'verified_files': len(files), 'verified_receipts': ['verify', 'extract'],
+    return {'verified_files': len(files), 'verified_receipts': ['verify', 'extract', 'verify-metadata'],
             'source_comparison': comparison}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('manifest', 'verify', 'extract', 'tree', 'go', 'module-cache', 'archive'):
+    for name in ('manifest', 'signature', 'verify', 'extract', 'metadata-receipt', 'tree',
+                 'go', 'module-cache', 'archive'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--version', required=True)
     parser.add_argument('--commit', required=True)

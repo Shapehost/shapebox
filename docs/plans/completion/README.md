@@ -1,6 +1,6 @@
 # Shapebox completion plan
 
-**17 December 2026 · Execution continues.** The installed disk test
+**25 December 2026 · Execution continues.** The installed disk test
 passed [100 cycles and cleanup](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification),
 closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
 remain held. No release gate has closed. The next installation on lab02 cannot
@@ -98,6 +98,30 @@ The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026
 matched two builds and both network inventories. The full inventory
 had 117,053 bytes to spare. Native Linux verification of this candidate
 remains outstanding.
+
+## Local verification through 25 December
+
+Two [fresh issuer processes](execution.md#assignment-anchor-recovery-on-25-december)
+reopened the same approved export using a separately pinned anchor.
+S04 still needs independent provisioning and installed verification.
+
+The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
+covered customer publication, active relay shutdown, snapshot recovery
+and publication retention. Installed recovery and public preview traffic
+remain open.
+
+The [23 December checks](execution.md#local-verification-on-23-december-2026)
+covered installation-specific review, idle deadlines and customer preview
+startup. S08 still needs installed service ownership and recovery evidence.
+The [independent client](../../design/independent-client-review.md#inventory-replay-and-sign-out-on-23-december-2026)
+verified replay, pagination and sign-out on loopback. X13 still requires a
+standalone installation, upgrade and recovery. The [preview checks](execution.md#customer-preview-integration-on-22-december-2026)
+leave L17 public DNS, TLS and installed traffic unverified.
+
+[Snapshot recovery](execution.md#snapshot-recovery-on-23-december-2026) now
+shows why a cancellation may be waiting. [Nine publication handoffs](../../reports/s22-publication-slot-2026-12-14.md#release-replay-after-another-project-acquires-the-slot)
+preserved the waiting project's reservation during release replay.
+S22 still requires installed queue progress and interruption evidence.
 
 ## Coordination review on 17 December
 
@@ -200,7 +224,7 @@ last column. No single installed build has passed this combined scope.
 | Area | Verified scope | Outstanding acceptance |
 | --- | --- | --- |
 | Installation | [AMD64 Compose](../../reports/s10-amd64-compose-2026-12-14.md) and [ARM64 Compose](../../reports/s10-browser-compose-2026-12-14.md) passed browser setup, dashboard-only renewal, recreation and session persistence. [Both disk pairs](../../reports/desktop-rebuild-2026-12-16.md) reproduced byte for byte for `099cfea86`. Six desktop metadata files differed. | Verify the selected release and both templates together in an installed workflow. Check interrupted shutdown recovery. |
-| Sign-in and previews | [Local sign-in and mobile recovery](../../reports/s39-dashboard-suite-2026-12-14.md) passed with synthetic accounts. [OIDC process restart](../../reports/oidc-process-restart-2026-12-15.md) passed with a test provider. [Local preview TLS](../../reports/s21-preview-root-rotation-2026-12-14.md) covered overlapping roots. | Each deployment chooses its own login, dashboard and preview settings. Public previews need a separate browser site and trusted TLS. Provider MFA is unverified. |
+| Sign-in and previews | [Local sign-in and mobile recovery](../../reports/s39-dashboard-suite-2026-12-14.md) passed with synthetic accounts. [OIDC process restart](../../reports/oidc-process-restart-2026-12-15.md) passed with a test provider. [Local preview TLS](../../reports/s21-preview-root-rotation-2026-12-14.md) covered overlapping roots. The [customer command rehearsal](../../design/customer-preview-domains.md#command-rehearsal-on-22-december-2026) verified route isolation and shutdown on loopback. | Each deployment chooses its own login, dashboard and preview settings. Public previews need a separate browser site and trusted TLS. Provider MFA is unverified. |
 | Machine lifecycle | [Installed create, renewal, stop, deletion and reboot](../../reports/r8-fresh-install-drill-2026-12-15-sixth.md) passed for one Linux guest. [Competing placement retries](../../reports/placement-2026-12-16.md) preserved one admission in disposable PostgreSQL. [CLI watch survived a control-plane restart](../../reports/s42-machine-replay-2026-12-14.md#local-control-plane-restart-and-cli-precision) with a synthetic operation. [Reboot checks](../../reports/reboot-readiness-2026-12-13.md) include cross-boot restart refusal. | [Installed launch cancellation and serial evidence](../../reports/m2-lifecycle-review-2026-12-14.md), physical cleanup and a qualified second host. |
 | Desktop, terminal and files | [Desktop retry timing](../../reports/s20-desktop-busy-2026-12-14.md), [browser lifecycle](../../reports/s20-browser-lifecycle-2026-12-14.md), [PR 1188 packages](../../reports/memory-probe-parity-2026-12-16.md#pr-1188-package-replay) and [Linux file transfers](../../design/scoped-file-access.md#local-recheck-on-14-december-2026) passed in fixtures. | Installed real-guest workflows, active revocation and cleanup. Delegated file access stays disabled. |
 | Snapshots and recovery | [Firecracker snapshot interruption and resume](../../reports/firecracker-cut-2026-12-14.md) passed on lab02. [Local restore of 340,609 rows](../../reports/s32-sealed-history-2026-12-14.md), [schema 102 rehearsal](execution.md#source-collection-and-placement) and [schema 103 local checks](execution.md#publication-credential-reports), [three pinned recovery drills](../../reports/s32-pinned-recovery-2026-12-15.md) and [snapshot replay checks](execution.md#independent-recovery-checks) passed. | Grant expiry, installed abort recovery, independent storage, source fencing, approved recovery targets and installed recovery. Remote suspend stays off until key management is ready. [Encrypt real guest memory before any upload](execution.md#remote-suspend-decision). |
@@ -369,7 +393,7 @@ replacement has been authorized for dispatch.
 
 **Group A dependencies.** The empty-host L08D run and cleanup finished. Preserve its evidence. After the L01 teardown hold is resolved, recheck the LW1 build and all host prerequisites. The dependency order is L01 → L02 → L03 → L04 → L05 → L06 → L07 → L08N → L09 → L10 → L11 → L12 → L13 → L14. L08N needs a separate reviewed empty-host slot after L07 and S29. The launcher cannot share installation A. Preserve the independent witness, separate diagnostic and campaign identities, and fresh capacity checks. Schedule L01H after L01 in isolation and requalify any changed installation. L14 ends the installation. Preserve the existing LW4 exclusions. Split work across windows only at runbook-supported safe boundaries with an inventory and restart check.
 
-**Independent groups.** L15 needs capacity for managed Android. L16 remains held under the owner's keep-off instruction for lab01. For L17 the owner selected a separate customer test domain. Keep the existing product UI. [Chromium exercised the customer form on loopback](../../design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026). The public gateway and exposure window still need approval. Live assignment and approval services, DNS, TLS and public browser evidence remain open. L18 and L18R require two independent hosts. These groups can overlap group A only on independent resources. Reusing the same host, witness, database, network or storage requires a fresh conflict check. Move hardware and DNS requests ahead of code completion so their lead times overlap.
+**Independent groups.** L15 needs capacity for managed Android. L16 remains held under the owner's keep-off instruction for lab01. For L17 the owner selected a separate customer test domain. Keep the existing product UI. The [command rehearsal](../../design/customer-preview-domains.md#command-rehearsal-on-22-december-2026) used a local operator fixture. [Chromium exercised the customer form on loopback](../../design/customer-preview-domains.md#chromium-form-submission-on-17-december-2026). The public gateway and exposure window still need approval. Live assignment and approval services, DNS, TLS and public browser evidence remain open. L18 and L18R require two independent hosts. These groups can overlap group A only on independent resources. Reusing the same host, witness, database, network or storage requires a fresh conflict check. Move hardware and DNS requests ahead of code completion so their lead times overlap.
 
 | Input for installed qualification | Impact and proposed handling |
 |---|---|

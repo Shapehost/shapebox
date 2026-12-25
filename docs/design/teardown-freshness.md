@@ -934,3 +934,179 @@ and five when the selector or anchor changed after signing. The
 successful exchange made six. The supervisor still provides the
 independent pins and custody transport. This reader cannot authorize
 apply or assign history to a different installation.
+
+## Conflicting qualification history on 22 December 2026
+
+At `220ab583c` the [PostgreSQL test](../../internal/machines/teardown_qualified_client_integration_test.go)
+used two rollback-only transactions. The first copied the selected
+acceptance into the anchor ledger while its live row remained. The
+second restored the earlier selection and deadline after another
+acceptance in the same epoch. Both comparisons returned a conflict.
+After rollback the original and renewed selections respectively passed
+with their own enrollment digests.
+
+The race test passed on PostgreSQL 16.16. A temporary Go overlay
+disabled the newer-acceptance and anchor exclusions. Exactly those two
+cases then accepted conflicting history and failed the test. This covers
+synthetic history only. Installed review under the original DATA lock
+and authorization through apply remain open.
+
+## Installation approval isolation on 22 December 2026
+
+At `b28c2afa3` the [two-administrator test](../../internal/machines/teardown_inventory_approval_integration_test.go)
+held the signed inventory, plan, assignment history and two administrator
+keys constant. A second synthetic installation used different DATA,
+intent, completion and enrollment digests. The same administrators signed
+each statement separately. Each pair verified only for its own installation.
+Both directions rejected a transferred pair and either mixed pair.
+The prior-plan, unassigned-owner and empty-inventory refusals also passed
+in a seven-test race run with PostgreSQL 16.16.
+
+This isolates approval verification. It does not assign the same history
+to two installations or demonstrate two installed releases. Each history
+still needs independent attribution under its original DATA lock and a
+fresh control-plane check of both administrators and unchanged history
+before apply. Unassigned history blocks teardown. No archive was changed.
+
+## Ordinary and mixed history plan responses
+
+The private issuer checks the exact signed export, original installation
+plan file, intent, completion, DATA identity and independent response key.
+The request and workspace graph must match the independently retained
+commitment. The tenth field binds the canonical successor checkpoint,
+including the assignment projection. A nonce belongs to the plan response
+only. A custody commitment cannot stand in for a fresh response, and the
+existing plain response uses a different signing domain.
+
+Four custody reads bracket the witnessed database checks and signing.
+A missing commitment, changed history or loss of administrator status
+blocks the response. Each installation still needs its own two-admin
+review. The issuer alone cannot establish that the node holds the original
+DATA lock. Unassigned history blocks teardown.
+
+The private Linux comparison runs only when the ordinary planner already
+accounts for the workspace. It hashes the complete encoded plan, keeps the
+plan inside the locked callback and returns only evidence for independent
+custody. The paired exception remains separate.
+
+On confirmation, the reviewer acquires the original DATA lock again.
+Before contacting either authority it compares the plan file hash, install
+file, intent, completion and DATA identity with the retained values.
+Each of three workspace walks needs a new signed plan response and an
+independent assignment witness. A plain response cannot satisfy this
+request. The reviewer repeats the installation checks around the single
+rebuild and after the final checkpoint read, then compares all ten fields
+and the commitment. A changed request or workspace graph fails review.
+
+These private comparisons cannot authorize apply. Production custody and
+installed verification remain open. Any future apply still requires fresh
+confirmation under the original lock without an intervening unlock.
+
+## Reopening ordinary assignment evidence
+
+The [assignment record](../../internal/teardownproof/assignment_record.go)
+contains a version header, the commitment and ten fixed-width fields.
+The 391 bytes contain no applicable plan, signed history or administrator
+names. Keep the whole-file digest independently. Decoding also requires
+the original observation and an exact match to the canonical encoding.
+
+The private Linux reviewer opens the record outside DATA under the
+original installation lock. It retains the descriptor and checks the
+named file and digest on both sides of each request for a signed response,
+around the rebuild and after the last checkpoint. Replacing the file
+with an identical copy must stop review. The joint test uses an independent
+calculation by its database parent from the earlier fixture baseline.
+This tests the record protocol only. A durable independent custodian
+and installed demonstration are still required.
+
+## Issuer custody for ordinary and mixed plan challenges
+
+The [issuer](../../internal/machines/teardown_inventory_assignment_file.go)
+opens its own 391-byte record with an independently supplied digest.
+It checks the private directory and file throughout each challenge.
+Each custody lookup derives the commitment from the decoded record
+and requires the full requested plan to match. A witness can block
+after the last lookup before or after signing. The issuer rereads
+the held record before calling the signer and before returning the
+signature. A byte-identical replacement must fail both checks.
+
+The joint fixture keeps the issuer copy separate from the node copy.
+For [restart](../../internal/machines/teardown_inventory_assignment_restart.go),
+retain a second private file with the exact export body, its detached
+signature and both administrator signatures in approval order. At
+handoff, independently retain the SHA-256 digest of each complete
+file, installation and review scope, administrator and inventory keys,
+prior audit tip, witnessed successor, witness key and response key.
+Neither file nor an incoming challenge can supply that trust.
+
+Reopening checks the original signatures and the installation binding.
+The export event must immediately follow the approved tip and leave
+the assignment projection unchanged. Each challenge still requires
+fresh witness, scope and database checks. The issuer rechecks both
+files before signing and before returning the result. Descriptor
+checks cannot exclude concurrent writers. Durable independent custody,
+installed verification and fresh confirmation under the original
+DATA lock remain required for each installation.
+
+### Assignment anchor recovery
+
+An issuer can recover those inputs from a third private file. The
+[anchor format](../../internal/machines/teardown_inventory_assignment_anchor.go)
+uses a versioned prefix and canonical JSON, together at most 16 KiB.
+Retain its whole-file digest independently at handoff. The issuer
+rejects a stale digest before contacting the witness. It checks the
+original descriptor, canonical path and decoded anchor alongside
+the plan and export through signing and disclosure. The digest
+authenticates content. It cannot distinguish an identical copy
+installed before the first open.
+
+The [custodian fixture](../../internal/machines/teardown_inventory_assignment_custodian_integration_test.go)
+receives the original anchor digest, installation, review challenge and
+plan record digest once at publication. It generates a separate signing
+key and retains that record in memory across seven serial issuer processes.
+The supervisor supplies its public key and the expected selectors to
+each issuer. The issuer sends fresh nonces over dedicated inherited
+pipes. It verifies a [signed response](../../internal/machines/teardown_inventory_assignment_custody.go)
+before opening the anchor and again at each of four live scope lookups.
+The first check also compares the canonical anchor and excludes reuse of
+the inventory, administrator, witness and response keys.
+
+A valid signature alone is insufficient. On the sixth issuer's fifth
+challenge, the fixture signs a different anchor digest with the original
+key. The issuer must withhold its answer before the last scope request.
+The seventh issuer must verify the original record without republishing.
+
+This fixture exercises process separation under trusted provisioning.
+It loses its state when the custodian exits. Independent durable storage,
+trusted key distribution, live scope and witness services and installed
+DATA verification remain necessary. A failed lookup grants no authority
+to reconstruct the digest from the local files.
+
+### Publishing the assignment evidence
+
+At handoff the [issuer](../../internal/machines/teardown_inventory_assignment_publish.go)
+checks three distinct, existing private directories before creating
+any files. It writes the approved export first, the bound plan second
+and the anchor last. Each exclusive create uses the open directory.
+The issuer synchronizes each file and its directory, reads back the
+contents and rechecks all three identities before releasing the digest.
+The operator must provision the directories durably and exclude
+concurrent writers. These checks cannot make three writes atomic.
+
+Only a successful handoff can supply the digest for independent
+retention. A collision, expired review, cancellation, failed readback
+or close error withholds it. Preserve any partial files for review.
+Never use a digest reconstructed from those files or overwrite them
+on retry. Publication grants no permission to apply a plan.
+
+### Changes after signing across issuer restarts
+
+The [restart fixture](../../internal/machines/teardown_inventory_assignment_process_integration_test.go)
+opens new database connections and the three private files in each
+child. The supervisor signs once per challenge. On the fourth scope
+lookup, after signing, it can revoke either administrator or restore a
+reservation before the final assignment read. In each case the child
+must return a conflict with no observation or signature while the
+export is still live. The supervisor checks a new response after
+restoring the disposable database. This exercises the response boundary
+with a simulated witness and signer. It grants no installed authority.

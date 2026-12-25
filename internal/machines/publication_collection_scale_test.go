@@ -115,6 +115,12 @@ func TestAssemblePublicationCollectionRefusesAnyDiscontinuity(t *testing.T) {
 			p[1].Protectors[0].ManifestSHA256 = strings.Repeat("9", 64)
 			return p
 		},
+		"empty first page with intact plan": func(p []PublicationCollectionPage) []PublicationCollectionPage {
+			p[1].Protectors = append(p[0].Protectors, p[1].Protectors...)
+			p[1].Offset = 0
+			p[0].Protectors = nil
+			return p
+		},
 		"empty later page": func(p []PublicationCollectionPage) []PublicationCollectionPage {
 			p[len(p)-1].Protectors = nil
 			return p
@@ -133,6 +139,58 @@ func TestAssemblePublicationCollectionRefusesAnyDiscontinuity(t *testing.T) {
 	}
 	if _, e := AssemblePublicationCollection(clone()); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestReadPublicationCollectionStopsAtInvalidPage(t *testing.T) {
+	c := maximalCollection(t, false)
+	pages := PublicationCollectionPages(c, 3, nil)
+	if len(pages) < 3 {
+		t.Fatal("fixture too small")
+	}
+	for name, mutate := range map[string]func(*PublicationCollectionPage){
+		"empty first":          func(p *PublicationCollectionPage) { p.Protectors = nil },
+		"impossible remainder": func(p *PublicationCollectionPage) { p.ProtectorCount = len(p.Protectors) + 1 },
+		"wrong target":         func(p *PublicationCollectionPage) { p.Target.ID = p.TombstoneOperationID },
+		"bad progress":         func(p *PublicationCollectionPage) { p.Progress = &snapshotpublication.CollectionProgress{Sweep: true} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			first := pages[0]
+			mutate(&first)
+			_, err := ReadPublicationCollection(first, func(i int) (PublicationCollectionPage, error) {
+				t.Fatalf("requested page %d after invalid first page", i)
+				return PublicationCollectionPage{}, nil
+			})
+			if err != ErrInvalid {
+				t.Fatal("invalid first page accepted", err)
+			}
+		})
+	}
+	t.Run("duplicate across pages", func(t *testing.T) {
+		three := c
+		three.Plan.Protectors = three.Plan.Protectors[:3]
+		three.PlanSHA256 = planDigest(three.Plan)
+		starts := []int{0, 1, 2}
+		first := collectionPage(three, 3, starts, 0, nil)
+		requests := 0
+		_, err := ReadPublicationCollection(first, func(i int) (PublicationCollectionPage, error) {
+			requests++
+			if i != 1 {
+				t.Fatalf("requested page %d after duplicate protector", i)
+			}
+			second := collectionPage(three, 3, starts, i, nil)
+			second.Protectors[0].ID = first.Protectors[0].ID
+			return second, nil
+		})
+		if err != ErrInvalid || requests != 1 {
+			t.Fatal("expected refusal on the second page", requests, err)
+		}
+	})
+	c.Plan.Protectors = []snapshotpublication.ManifestRef{}
+	c.PlanSHA256 = planDigest(c.Plan)
+	first := PublicationCollectionPages(c, 1, nil)[0]
+	if run, err := ReadPublicationCollection(first, nil); err != nil || run.Collection.PlanSHA256 != c.PlanSHA256 {
+		t.Fatal("unprotected single page rejected", err)
 	}
 }
 

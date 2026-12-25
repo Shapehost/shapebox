@@ -21,16 +21,25 @@ import (
 // Only the integration test can send the review to the node comparator.
 // Independent scope and observations stay outside the signed bytes.
 type InventoryTestProjection struct {
-	Scope           teardownReviewScope
-	ExportSHA256    string
-	Evidence        *teardownInventoryEvidence
-	Head            teardownproof.AssignmentHead
-	Assignments     teardownproof.Assignments
-	Authority       teardownAssignmentAuthority
-	Revalidation    teardownproof.Revalidation
-	RevalidationKey ed25519.PublicKey
-	Revalidate      func(context.Context, [32]byte) (teardownproof.Revalidation, []byte, error)
+	Scope                  teardownReviewScope
+	ExportSHA256           string
+	Evidence               *teardownInventoryEvidence
+	Head                   teardownproof.AssignmentHead
+	Assignments            teardownproof.Assignments
+	Authority              teardownAssignmentAuthority
+	Revalidation           teardownproof.Revalidation
+	RevalidationKey        ed25519.PublicKey
+	Revalidate             func(context.Context, [32]byte) (teardownproof.Revalidation, []byte, error)
+	revalidatePlan         func(context.Context, [32]byte, teardownproof.AssignmentPlan, assignmentPlanCustody) (teardownproof.Revalidation, []byte, error)
+	publishIssuer          func(context.Context, teardownproof.AssignmentPlan, assignmentIssuerPaths) ([32]byte, error)
+	retainIssuer           func(teardownproof.AssignmentPlan) ([]byte, assignmentIssuerAnchor, error)
+	revalidateReopenedPlan func(context.Context, [32]byte, teardownproof.AssignmentPlan, [32]byte, string, string, string) (teardownproof.Revalidation, []byte, error)
 }
+
+func (p InventoryTestProjection) RevalidatePlan(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan, custody func(context.Context) ([32]byte, error)) (teardownproof.Revalidation, []byte, error) {
+	return p.revalidatePlan(ctx, nonce, plan, custody)
+}
+
 type inventoryConsumer = func(teardownproof.SignedReview, InventoryTestProjection)
 
 func CheckMixedSnapshotExport(t *testing.T, consume inventoryConsumer) {
@@ -97,7 +106,7 @@ func testAssignmentAuthority(t *testing.T, owner, pool *sql.DB, ctx context.Cont
 	nonces := map[[32]byte]bool{}
 	authority := teardownAssignmentAuthority{
 		Retained: retained, Witness: public,
-		Fetch: func(_ context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+		Fetch: func(ctx context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 			if node != scope.NodeID || nonce == [32]byte{} || nonces[nonce] || pool.Stats().InUse != 0 {
 				t.Error("unexpected assignment challenge")
 				return teardownAssignmentAnchor{}, nil, ErrConflict
@@ -155,13 +164,38 @@ func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx co
 		t.Fatal("expected at most one revalidation key")
 	}
 	pub := private.Public().(ed25519.PublicKey)
+	source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+	sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(private, b), nil }
 	revalidate := func(ctx context.Context, nonce [32]byte) (teardownproof.Revalidation, []byte, error) {
-		return result.revalidation.answer(ctx, s, NewStore(pool), authority, func(context.Context) (teardownReviewScope, error) { return scope, nil }, [32]byte(pub), func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(private, b), nil }, nonce)
+		return result.revalidation.answer(ctx, s, NewStore(pool), authority, source, [32]byte(pub), sign, nonce)
+	}
+	revalidatePlan := func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan, custody assignmentPlanCustody) (teardownproof.Revalidation, []byte, error) {
+		return result.revalidation.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(pub), sign, nonce, plan, custody)
+	}
+	// Only the retention step may consult the in-memory export. Answer each
+	// plan challenge from independently pinned files and fresh SQL reads.
+	revalidateReopenedPlan := func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan, anchorPin [32]byte, anchorPath, issuerPath, planPath string) (teardownproof.Revalidation, []byte, error) {
+		anchor, err := openAssignmentAnchor(ctx, anchorPath, anchorPin)
+		if err != nil {
+			return teardownproof.Revalidation{}, nil, err
+		}
+		defer anchor.close()
+		if anchor.Pins != pins || anchor.Witness != [32]byte(authority.Witness) || anchor.ResponseKey != [32]byte(pub) {
+			t.Fatal("unexpected assignment issuer pins")
+		}
+		before := len(nonces)
+		observation, signature, err := anchor.answerReopenedPlan(ctx, s, NewStore(pool), authority, source, sign, nonce, plan, issuerPath, planPath)
+		if err == nil && len(nonces) != before+8 {
+			t.Fatal("expected eight fresh witness challenges for held plan", len(nonces)-before)
+		}
+		return observation, signature, err
 	}
 	consume(result.inventory, InventoryTestProjection{
 		Scope: scope, ExportSHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Evidence: independent,
 		Head: result.successor, Assignments: set, Authority: authority,
-		Revalidation: result.revalidation.expected, RevalidationKey: pub, Revalidate: revalidate,
+		Revalidation: result.revalidation.expected, RevalidationKey: pub, Revalidate: revalidate, revalidatePlan: revalidatePlan,
+		publishIssuer: result.revalidation.publishAssignmentIssuer,
+		retainIssuer:  result.revalidation.retainAssignmentIssuer, revalidateReopenedPlan: revalidateReopenedPlan,
 	})
 }
 

@@ -18,6 +18,7 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 	}
 	for _, name := range []string{
 		"unsafe in revalidate", "symlink in revalidate", "replace during check", "stable", "checkpoint", "runtime", "runtime changed service", "late service", "late runtime", "cancelled", "cancel before drain", "cancel in revalidate",
+		"grant expired during check", "grant expired in revalidate",
 		"profile before drain", "binding before drain", "workspace before drain",
 		"checkpoint changed service", "late checkpoint", "runtime during final check", "checkpoint during final check",
 		"profile in revalidate", "binding in revalidate", "workspace in revalidate",
@@ -65,6 +66,7 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			expired := false
 			change := func() {
 				t.Helper()
 				switch strings.Fields(name)[0] {
@@ -84,6 +86,8 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 					journalOK(t, os.Rename(ws, ws+".old"))
 					write(binding, bound)
 					journalOK(t, os.Mkdir(runs, 0700))
+				case "grant":
+					expired = true
 				case "cancel":
 					cancel()
 				}
@@ -127,6 +131,28 @@ func TestUpgradeForwardWorkspace(t *testing.T) {
 			want := ErrRecoveryRequired
 			wantCalls := ""
 			switch name {
+			case "grant expired during check", "grant expired in revalidate":
+				wantCalls = "drain grant check grant"
+				if name == "grant expired in revalidate" {
+					wantCalls += " revalidate grant"
+				}
+				w.control = &upgradeFreezerControl{barrier: func(step context.Context, forward bool) error {
+					if !forward || step.Err() != nil {
+						t.Fatal("expected a live forward grant check")
+					}
+					calls = append(calls, "grant")
+					if expired {
+						return ErrRecoveryRequired
+					}
+					return nil
+				}}
+				w.check = func(context.Context) error {
+					calls = append(calls, "check")
+					if name == "grant expired during check" {
+						expired = true
+					}
+					return nil
+				}
 			case "stable":
 				want = nil
 				wantCalls = "drain revalidate"

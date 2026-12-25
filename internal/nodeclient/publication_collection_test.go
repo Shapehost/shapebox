@@ -246,6 +246,32 @@ func TestPublicationCollectionWorkerReplaysLostAcknowledgement(t *testing.T) {
 	}
 }
 
+func TestPublicationCollectionStopsFetchingAtFirstGap(t *testing.T) {
+	inner := &collectingTestBackend{publicationTestBackend: &publicationTestBackend{objects: map[string][]byte{}}, deleteHook: func(string) error {
+		t.Error("deleted from a discontinuous plan")
+		return nil
+	}}
+	var fetched atomic.Int32
+	cp := &fakeCollectionCP{t: t, tamper: func(i int, p *machines.PublicationCollectionPage) {
+		fetched.Add(1)
+		if i == 1 {
+			p.Offset++
+		}
+	}}
+	c, a, b := collectionScaleFixture(t, cp, inner, inner, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("unexpected path", r.URL.Path)
+		http.Error(w, "missing", 404)
+	})
+	collection := scaleCollection(a, append([]snapshotpublication.ManifestRef{b}, absentProtectors(300)...), false)
+	if len(machines.PublicationCollectionPages(collection, 1, nil)) < 3 {
+		t.Fatal("fixture too small")
+	}
+	cp.collection = &collection
+	if err := c.ReconcilePublications(t.Context()); err == nil || !strings.Contains(err.Error(), "binding mismatch") || fetched.Load() != 1 {
+		t.Fatal("expected refusal after a single continuation request", fetched.Load(), err)
+	}
+}
+
 func TestPublicationCollectionWorkerRejectsForeignBinding(t *testing.T) {
 	backend := &collectingTestBackend{publicationTestBackend: &publicationTestBackend{objects: map[string][]byte{}}, deleteHook: func(string) error { t.Error("deleted under foreign binding"); return nil }}
 	source := collectionSource(strings.Repeat("1", 32), []byte("r"), []byte("d"))

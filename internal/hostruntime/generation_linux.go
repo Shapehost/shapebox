@@ -118,14 +118,10 @@ func observeHostGenerationWithCgroups(ctx context.Context, p Profile, verify fun
 		return g, e
 	}
 	// /proc/self/exe deliberately pins the running executable, even after a path replacement.
-	helperMetric := beginGenerationArtifact(generationArtifactContext(ctx, 6))
-	executable, e := generationRead("/proc/self/exe", 128<<20)
+	helperSHA, e := generationHelperDigest(ctx, "/proc/self/exe", 128<<20)
 	if e != nil {
-		helperMetric(int64(len(executable)), e)
 		return g, e
 	}
-	helperSHA := generationDigest(executable)
-	helperMetric(int64(len(executable)), nil)
 	var st unix.Stat_t
 	if e = unix.Lstat(p.Workspace, &st); e != nil {
 		return g, e

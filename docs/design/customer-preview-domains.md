@@ -1,6 +1,6 @@
 # Customer-owned preview domains
 
-**Proposed, disabled by default.** A self-hosted operator can keep the
+**One reviewed assignment is opt-in on Unix.** A self-hosted operator can keep the
 existing product UI at its current origin. A customer supplies a subdomain
 of a dedicated site for that project's previews. The operator runs the
 gateway. The guest application still runs on the customer's machine.
@@ -9,7 +9,7 @@ origin, so site isolation matters even for a short test.
 
 ## Current limits
 
-The [configuration](../../internal/config/preview.go) supports one preview
+The shared [configuration](../../internal/config/preview.go) supports one preview
 base for the installation. For a single-customer trial, restrict that
 installation to the test customer. An existing product origin such as
 `https://example.com` and a base such as `https://preview.example.net`
@@ -472,7 +472,9 @@ and browser sessions. The unused ticket remained unspent and within
 its 30-second lifetime. The binding proof still matched.
 
 Neither the original login nor a new login for the same operator could
-issue a ticket on the copied route. Neither ticket could open a session.
+read, revoke or issue a ticket on the copied route. The full route row
+remained unchanged after each management refusal. Neither ticket could
+open a session.
 The copied browser token could not attach. All attempts returned empty
 results before operator lookup or capacity admission. These are store
 calls with synthetic discovery data. Browser and gateway recovery still
@@ -745,8 +747,8 @@ the receipt and assignment expiry. A fresh signed operator decision sits
 between two database reads. A restored database alone cannot reinstate
 a withdrawn generation. Later requests still require their own checks.
 
-Only the integration fixture supplies these inputs. The installed
-configuration still selects the shared path. An operator needs a live
+On 17 December only the integration fixture supplied these inputs.
+The 22 December command rehearsal used a signed operator fixture. An operator needs a live
 assignment source and independent approval service before enabling
 customer routing. Multiple customer sites also need coordinated TLS
 selection, dashboard form destinations and shared capacity limits.
@@ -822,7 +824,7 @@ The Unix HTTP fixture uses a temporary socket and a simulated signer.
 It exercises the file loader, dashboard and gateway together. Deployment
 still requires an independently maintained operator, protected installation
 inputs, certificate selection and fresh authorization during TLS handling.
-The control-plane command continues to use its existing shared listener.
+At this stage the control-plane command supported only the shared listener.
 
 A supervisor can sample [PublicationCurrent](../../internal/machines/preview_customer_current.go)
 on a loaded assignment without opening a browser session. It checks the
@@ -910,8 +912,18 @@ matching machine row. It enters port 8080. The fresh case leaves the
 dashboard to generate a request key. It requires a new admission and
 checks the host against the stored key, project and machine. The replay
 case supplies the existing key and requires a replay response. In both
-cases the dashboard handles CSRF and form submission.
-Chromium posts one ticket in a new tab. The gateway
+cases the dashboard handles CSRF and form submission. The test compares
+the submitted key with the only stored route for the project and machine.
+Replay must keep the original route ID. Both cases require one discovery,
+one consumed ticket and one released attachment before further requests.
+
+In the replay case Chromium first submits the ticket from an intercepted
+fixture page on the dashboard hostname at port 9443. The gateway must
+return 403 without a redirect or cookie. The recorder compares SHA-256
+digests of both raw POST bodies to verify that the approved origin can
+still redeem the identical ticket. The fresh case skips this extra POST.
+
+In both cases the dashboard opens the ticket in a new tab. The gateway
 sees a cross-site POST with the dashboard Origin and no cookies. Its
 response sets one secure, HTTP-only, host-only Strict cookie. The next
 request carries that exact cookie and no Referer. The new tab has no
@@ -976,6 +988,184 @@ This uses a loopback HTTP/1.1 client, a simulated node and guest, and
 the real control and data WebSockets. The four seconds bound the test.
 They do not define a production latency guarantee.
 
+## Customer publication lifetime on 22 December 2026
+
+[PrepareCustomerPreview](../../internal/httpapi/preview_publication.go)
+takes a loaded assignment, a dedicated socket and certificate material
+before the dashboard starts serving. It clears the supplied private key
+bytes on return. A failed TLS review closes the socket and leaves the
+dashboard unconfigured. The customer gateway and relay share one broker,
+store, policy and deadline. The caller runs Serve separately from the
+dashboard and closes the publication if startup stops before Serve.
+
+While idle, the publication checks the same assignment, generation,
+receipt and fresh operator approval on a one-second ticker. Checks run
+serially with a two-second timeout per attempt. Three consecutive misses
+retire the listener, idle connections and relay until a reviewed restart.
+A successful check resets the count. This tolerates brief project lock
+contention but also retires a publication after sustained database or
+operator outages. Admission still requires its own live checks. Retirement
+removes the served certificate metric and keeps the reviewed cutoff visible.
+
+The [loopback test](../../internal/httpapi/preview_publication_integration_test.go)
+used a temporary CA, PostgreSQL and a simulated operator. Each case first
+completed an HTTP exchange over a reusable TLS connection. At expiry,
+SQL withdrawal or loss of operator approval, the idle connection closed and the dashboard still served its page without
+the customer form destination. Relay cancellation prevents new management
+and node requests. A stopped binding cannot switch to shared previews.
+
+## Single-assignment startup on 22 December 2026
+
+The [control plane](../../cmd/control-plane/main.go) now accepts
+`--customer-preview-review` and `--customer-preview-sha256` together.
+Omit both for the existing behavior. Explicit empty values fail startup. Customer mode requires Unix, enrolled
+node TLS and execution signing. Omit the shared preview configuration
+block and `--preview`. Historical recovery and development loopback
+cannot use this mode. Delegated access remains disabled.
+
+The installer must independently supply the exact SHA-256 digest in
+lowercase hex. Keep the review file private, owned by the service user,
+at an absolute path in a protected directory. The maximum is 16 KiB.
+Use the exact compact Go JSON encoding of
+[customerReview](../../cmd/control-plane/customer_preview.go), in field
+order with no trailing newline. Only `DashboardRootDER` is optional. The
+[loader test](../../cmd/control-plane/customer_preview_test.go) shows
+the encoding with synthetic data.
+
+- Set `Version` to 1 and `Dashboard` to the configured external origin.
+  `Shared` is the independently known shared origin for exclusion checks.
+  Use an empty string only if there is none.
+- `Preview` holds `listen`, `base_origin`, `tls_cert_file` and
+  `tls_key_file`. Use a separate port, wildcard chain and protected key.
+  The command supplies the actual dashboard chain for comparison.
+- `Installation` is a 32-byte identifier in lowercase hex. `Project` and
+  `Binding` are 32 lowercase hex characters each. Use the approved
+  positive `Generation`. Keep `Assignment` in an owned 0700 directory
+  with file mode 0600. Pin its bytes in `AssignmentSHA256`.
+- Supply an absolute protected Unix `OperatorSocket`, the Ed25519
+  public `OperatorKey` in lowercase hex and the retained
+  `MinimumInvalidThrough` withdrawal floor. Startup requires
+  `0 <= MinimumInvalidThrough < Generation <= 9007199254740991`.
+  Never lower the retained floor to allow startup. Keep the signing key
+  with the independent operator. Never reconstruct these inputs from SQL.
+- `ReviewedSite` must exactly match the browser site computed from the
+  preview base using the compiled Public Suffix List. For example, for
+  `https://apps.tenant.github.io` the site is `tenant.github.io` and the
+  registration is `github.io`. Set `Dedicated` to true only after reviewing
+  exclusive use of the registration.
+- `RootDER` is the base64 encoding of the customer CA certificate in DER
+  form. If both chains use that anchor, omit `DashboardRootDER` to preserve
+  the original review bytes. For a separate dashboard CA, put its base64
+  DER certificate in `DashboardRootDER` immediately after `RootDER` and
+  review the new digest. Each chain must verify against its own anchor
+  for the entire window. The verifier never combines the two trust pools. Use
+  RFC 3339 UTC timestamps for `Start` and `End`. The current time must
+  be inside the window and the assignment must cover its end.
+
+A startup refusal stops startup. After serving starts, publication expiry
+or listener failure ends the customer relay while the dashboard keeps
+running. Listener failure is reported on standard error. A new review
+requires a restart. No shared certificate reload runs for this listener.
+
+At `82b396732` the command tests and thirteen focused tests passed with
+the race detector. The loopback test delayed a management POST until
+after expiry and verified a 404. The command parser, Unix operator and
+TLS publication were exercised separately. The next rehearsal combined those components.
+
+## Command rehearsal on 22 December 2026
+
+At `d93197cb1` the [command test](../../cmd/control-plane/customer_command_integration_test.go)
+started the control-plane entry point in a child test process twice.
+It used a disposable PostgreSQL 16 database, temporary CA, separate
+dashboard and wildcard keys, a signed Unix operator fixture and loopback
+sockets. Each run verified the dashboard form destination and metrics
+endpoint, then completed an HTTP exchange over TLS 1.3. The reserved
+path returned 405 and left the connection open.
+
+SIGTERM closed the first connection before expiry. The second publication
+expired while the process continued serving metrics and the dashboard.
+The dashboard dropped the customer form destination. Both children exited
+cleanly. The command, flag and review tests and thirteen related tests
+passed under the race detector. No public DNS, public certificate,
+independent operator deployment or installed guest was exercised.
+
+At `5dd1ce5f3` the command rehearsal used a common root for SIGTERM
+and independent issuers for expiry. A bounded idle read confirmed the
+connection was still open before SIGTERM. A fresh TCP connection failed
+after expiry. The [certificate tests](../../internal/previeworigin/customer_certificate_window_test.go)
+rejected swapped roots, a dashboard anchor expiring within the review
+window and a leaf key reused across issuers. All certificates and
+operator responses were local fixtures.
+
+At `b14aa27c6` the command test scraped the control-plane metrics before
+and after expiry. It verified that the served leaf expiry disappeared,
+the approved cutoff remained and normal expiry left the failure flag at
+zero. The unexpected failure case used a simulated status in the unit
+test. The [operator procedure](../runbooks/alerts.md#shapeboxpreviewcertificateexpiring)
+distinguishes publication expiry from certificate renewal.
+
+At `ab598f677` the [command fixture](../../cmd/control-plane/customer_command_integration_test.go)
+closed the underlying loopback socket after a verified TLS handshake.
+The publication still had time remaining and its parent context was live.
+The serving function reported failure, closed the accepted connection
+and removed the preview form destination. The dashboard returned HTTP
+200. The metrics registry retained the reviewed cutoff, reported listener
+failure and stopped reporting a served certificate. This failure case
+ran in the test process. Separate child processes exercised normal expiry
+and SIGTERM. All three paths passed with PostgreSQL 16.16 and the race
+detector.
+
+At `01cc33ec6` both child processes sent a different valid route label
+in the HTTP/1.1 Host header over an existing TLS connection. The gateway
+returned 421 without setting a cookie. The matching host then received
+405 on the same connection at the reserved path. The three command,
+review and flag tests passed under the race detector with PostgreSQL
+16.16. This exercise covers loopback HTTP/1.1 only.
+
+## Customer renewal rehearsal on 22 December 2026
+
+At `2414388b5` the [command test](../../cmd/control-plane/customer_command_integration_test.go)
+restarted the same assignment on the same loopback address with a new
+wildcard key, issuer and later leaf expiry. The loader rejected the
+replacement review under the earlier digest. A client trusting only the
+previous preview root received an unknown-authority error. The dashboard
+still used that root. With the new preview root the client verified the
+replacement serial and expiry. On both runs the expiry gauge matched the
+served leaf. The command, flag and review tests passed with PostgreSQL
+16.16 and the race detector.
+
+Both issuers were private fixtures. Public trust, deployed DNS, installed
+renewal and independent approval remain open.
+
+## Customer route commit deadlines on 22 December 2026
+
+At `633697eb9` the [route writer](../../internal/machines/preview.go)
+checks the remaining session, route and proof lifetime against the database
+clock before committing an insert or replay. Pending routes also require
+time left for discovery. The writer accounts for commit latency and
+withholds the route and replay flag on expiry. A conflict can therefore
+leave a committed row. Retrying the same key cannot revive expired
+discovery. A ready route can still replay after discovery ends while its
+other checks pass.
+
+A [deferred PostgreSQL trigger](../../internal/machines/preview_customer_issue_integration_test.go)
+delayed commit until after discovery expired. Before the fix both insert
+and replay returned the route. Both now return a conflict with an empty
+result. The [ready route control](../../internal/machines/preview_customer_discovery_integration_test.go)
+passed. Twenty distinct tests passed under the race detector on
+PostgreSQL 16.16, including shared previews, customer tickets and
+attachments. The delayed commit case passed twice.
+
+At `8b7606428` both [management reads](../../internal/machines/preview_customer_management.go)
+use the same deadline check before and after operator approval. Previously
+a caller who knew the route ID could retrieve the expired pending route
+after insert and replay had returned conflicts. The regression test now
+requires a conflict and an empty result for that read. The owner can
+still revoke the route. A ready route remains readable after the discovery
+deadline. Fourteen focused race tests passed on the combined revision,
+including the customer and shared HTTP management paths. These checks
+used PostgreSQL 16.16 and local fixtures.
+
 ## Listener cancellation during an active response on 24 December
 
 The [stream test](../../internal/httpapi/preview_customer_connection_integration_test.go)
@@ -987,3 +1177,36 @@ release of the original attachment. A dashboard read must still succeed
 through both approval checks. In the separate SQL withdrawal case a fresh
 signed challenge confirms that the operator still approves the same
 assignment and receipt.
+
+## Operator response on a protected Unix socket
+
+The [responder](../../internal/machines/preview_customer_operator_reply.go)
+handles one accepted connection for a single reviewed assignment. The
+request supplies a nonce and ends with a write half-close. The operator
+supplies the assignment, proof receipt, expiry, withdrawal floor and
+verification key. The responder checks the signed decision against them
+before it writes any bytes. Withdrawal or replacement during signing
+prevents the reply. The publication read lock covers only the final
+bounded response. The earlier of the proof expiry, caller deadline and
+two-second limit bounds the exchange.
+
+The integration fixture supplies the listener and signer. A deployment
+still needs independent operator custody, socket permissions, current
+DNS evidence and a qualified gateway. The responder exposes no public
+listener.
+
+## Linux operator and dashboard request binding
+
+The [one-shot operator](../operator/customer-preview-operator.md) can
+answer a service manager's accepted Unix stream. The operator and
+control plane must use different non-root Linux accounts. The signer
+holds the shared file lock through the response. A withdrawal needs
+exclusive custody and an independently retained generation floor.
+Installation, current proof and recovery of that floor remain operator
+responsibilities.
+
+Before requesting a ticket, the dashboard recomputes the first DNS
+label from the project, machine and pending request key. It checks
+that the request is still current after computing the digest. The
+admission service remains responsible for the authorized base domain.
+A delayed form cleanup cannot erase a refreshed ticket.

@@ -122,18 +122,63 @@ func sameCollectionPageIdentity(a, b PublicationCollectionPage) bool {
 // contiguous pages of one hand-out and that they reassemble into exactly the
 // plan whose digest every page names. Nothing may be deleted on any doubt.
 func AssemblePublicationCollection(pages []PublicationCollectionPage) (PublicationCollectionRun, error) {
+	if len(pages) == 0 || pages[0].Pages != len(pages) {
+		return PublicationCollectionRun{}, ErrInvalid
+	}
+	return ReadPublicationCollection(pages[0], func(i int) (PublicationCollectionPage, error) {
+		return pages[i], nil
+	})
+}
+
+// ReadPublicationCollection validates each page before requesting another.
+// Retain at most the advertised protector count and hash the full plan once.
+// The caller supplies page zero and next supplies pages one through Pages-1.
+func ReadPublicationCollection(first PublicationCollectionPage, next func(int) (PublicationCollectionPage, error)) (PublicationCollectionRun, error) {
 	var run PublicationCollectionRun
-	if len(pages) == 0 {
+	if first.Pages < 1 || first.Pages > MaxPublicationCollectionPages || first.Pages > 1 && next == nil ||
+		first.Attempt < 1 || first.Attempt > 1000000 || first.ProtectorCount < 0 || first.ProtectorCount > snapshotpublication.MaxCollectionProtectors ||
+		!commandHash.MatchString(first.PlanSHA256) || !commandID.MatchString(first.PublicationID) || !commandID.MatchString(first.TombstoneOperationID) ||
+		!text(first.ProjectID, 128) || !text(first.NodeID, 128) || !first.Backend.valid() ||
+		first.Target.ID != first.PublicationID || first.Target.Source.ProjectID != first.ProjectID {
 		return run, ErrInvalid
 	}
-	first := pages[0]
-	if first.Index != 0 || first.Pages != len(pages) || first.Pages < 1 || first.Pages > MaxPublicationCollectionPages || first.Attempt < 1 || first.Attempt > 1000000 || first.ProtectorCount < 0 || first.ProtectorCount > snapshotpublication.MaxCollectionProtectors || !commandHash.MatchString(first.PlanSHA256) {
+	progress := snapshotpublication.CollectionProgress{Sweep: first.Sweep}
+	if first.Progress != nil {
+		progress = *first.Progress
+	}
+	if !progress.ValidFor(first.Sweep, first.ProjectID) {
 		return run, ErrInvalid
 	}
 	protectors := make([]snapshotpublication.ManifestRef, 0, first.ProtectorCount)
-	for i, page := range pages {
-		if !sameCollectionPageIdentity(first, page) || page.Index != i || page.Offset != len(protectors) || len(page.Protectors) > first.ProtectorCount-len(protectors) || (i > 0 && (len(page.Protectors) == 0 || page.Progress != nil)) {
+	seen := make(map[string]bool, first.ProtectorCount)
+	page := first
+	for i := 0; i < first.Pages; i++ {
+		if i > 0 {
+			var err error
+			page, err = next(i)
+			if err != nil {
+				return run, err
+			}
+		}
+		if !sameCollectionPageIdentity(first, page) || page.Index != i || page.Offset != len(protectors) || i > 0 && page.Progress != nil {
 			return run, ErrInvalid
+		}
+		// Every remaining page must carry at least one protector. Only
+		// an entire plan with no protectors can have an empty first page.
+		left := first.ProtectorCount - len(protectors)
+		if len(page.Protectors) > left-(first.Pages-i-1) || len(page.Protectors) == 0 && first.ProtectorCount != 0 {
+			return run, ErrInvalid
+		}
+		part := snapshotpublication.CollectionPlan{Target: first.Target, Protectors: page.Protectors, Sweep: first.Sweep}
+		if !part.Valid() {
+			return run, ErrInvalid
+		}
+		// A page can be valid by itself yet repeat an earlier protector.
+		for _, ref := range page.Protectors {
+			if seen[ref.ID] {
+				return run, ErrInvalid
+			}
+			seen[ref.ID] = true
 		}
 		protectors = append(protectors, page.Protectors...)
 	}
@@ -142,13 +187,6 @@ func AssemblePublicationCollection(pages []PublicationCollectionPage) (Publicati
 	}
 	c := PublicationCollection{PublicationID: first.PublicationID, TombstoneOperationID: first.TombstoneOperationID, ProjectID: first.ProjectID, NodeID: first.NodeID, Backend: first.Backend, Plan: snapshotpublication.CollectionPlan{Target: first.Target, Protectors: protectors, Sweep: first.Sweep}, PlanSHA256: first.PlanSHA256}
 	if !c.Valid() {
-		return run, ErrInvalid
-	}
-	progress := snapshotpublication.CollectionProgress{Sweep: c.Plan.Sweep}
-	if first.Progress != nil {
-		progress = *first.Progress
-	}
-	if !progress.ValidFor(c.Plan.Sweep, c.ProjectID) {
 		return run, ErrInvalid
 	}
 	return PublicationCollectionRun{Collection: c, Attempt: first.Attempt, Progress: progress}, nil
@@ -280,7 +318,7 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 	if enforce {
 		holder = collectorHolderSQL("$1", "t.project_id")
 	}
-	var publication string
+	var publication, pickedOperation string
 	if reported != nil && !reported.valid() {
 		// The publication columns' CHECK constraints are exactly valid(), so no
 		// tombstone matches. The node-supplied values never reach SQL: a NUL
@@ -291,9 +329,9 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 		// node reports no role).
 		e = sql.ErrNoRows
 	} else {
-		e = tx.QueryRowContext(ctx, `SELECT t.publication_id FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id WHERE t.collector_node_id=$1 AND t.revoked_at IS NULL AND t.collected_at IS NULL AND t.grace_until<=clock_timestamp() AND (t.collection_started_at IS NOT NULL OR t.next_check_at<=clock_timestamp())
+		e = tx.QueryRowContext(ctx, `SELECT t.publication_id,t.operation_id FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id WHERE t.collector_node_id=$1 AND t.revoked_at IS NULL AND t.collected_at IS NULL AND t.grace_until<=clock_timestamp() AND (t.collection_started_at IS NOT NULL OR t.next_check_at<=clock_timestamp())
  AND CASE WHEN $2::text IS NULL THEN t.collector_node_id=t.node_id ELSE p.backend_id=$2::text AND p.backend_config_sha256=$3::text AND p.backend_scope=$4::text END AND `+holder+`
- ORDER BY t.collection_started_at NULLS LAST,t.next_check_at,t.publication_id LIMIT 1`, node, reportedID, reportedConfig, reportedScope).Scan(&publication)
+ ORDER BY t.collection_started_at NULLS LAST,t.next_check_at,t.publication_id LIMIT 1`, node, reportedID, reportedConfig, reportedScope).Scan(&publication, &pickedOperation)
 	}
 	if errors.Is(e, sql.ErrNoRows) || !backend.Enabled || !backend.valid() {
 		if e = authenticate(ctx, tx, leaf, node); e != nil {
@@ -317,10 +355,33 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 		// Reassigned, or its holder row withdrawn, since the unlocked lookup.
 		return nil, nil, nil
 	}
+	if errors.Is(e, ErrConflict) && p.ID == publication {
+		// An undo can commit while lockCollection waits for the project.
+		// Do not hide a conflict decoding a still-live collection.
+		var revoked bool
+		if err := tx.QueryRowContext(ctx, `SELECT revoked_at IS NOT NULL FROM snapshot_publication_tombstones WHERE operation_id=$1`, pickedOperation).Scan(&revoked); err != nil {
+			return nil, nil, err
+		}
+		if revoked {
+			return nil, nil, tx.Commit()
+		}
+	}
 	if e != nil {
 		return nil, nil, e
 	}
-	if t.CollectedAt != nil {
+	if t.CollectedAt != nil || t.OperationID != pickedOperation {
+		return nil, nil, tx.Commit()
+	}
+	// The first query only selected a candidate. Another poll may have
+	// deferred it before we took the locks. Recheck the schedule against
+	// database time before changing a deferral or starting any work.
+	var due bool
+	if e = tx.QueryRowContext(ctx, `SELECT grace_until<=clock_timestamp()
+		AND (collection_started_at IS NOT NULL OR next_check_at<=clock_timestamp())
+		FROM snapshot_publication_tombstones WHERE operation_id=$1`, pickedOperation).Scan(&due); e != nil {
+		return nil, nil, e
+	}
+	if !due {
 		return nil, nil, tx.Commit()
 	}
 	if (reported == nil && t.CollectorNodeID != t.NodeID) || (reported != nil && (reported.ID != p.Backend.ID || reported.ConfigSHA256 != p.Backend.ConfigSHA256 || reported.Scope != p.Backend.Scope)) {

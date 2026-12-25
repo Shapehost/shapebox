@@ -117,6 +117,11 @@ func runForwardFreeze(ctx context.Context, data, dir *os.File, reviewed string, 
 		if prefix.verify(data) != nil || pin != nil && pin.verify(ctx, dir) != nil || upgradeReviewExpired(ctx) {
 			return ErrRecoveryRequired
 		}
+		// Reading the lock state can block. Sample the grant clocks last.
+		current, err := lockedUpgradeDataStamp(data)
+		if err != nil || current != prefix.root {
+			return ErrRecoveryRequired
+		}
 		if forward {
 			if initial.check(ctx, expires, e.CertificateExpires) != nil {
 				return ErrRecoveryRequired
@@ -144,17 +149,33 @@ func runForwardFreeze(ctx context.Context, data, dir *os.File, reviewed string, 
 			if pin == nil || verify(ctx, forward) != nil {
 				return ErrRecoveryRequired
 			}
-			current, err := lockedUpgradeDataStamp(data)
-			if err != nil || current != prefix.root {
-				return ErrRecoveryRequired
-			}
 			return nil
 		}
 	}
+	// Waiting for either kernel transition can outlast the grant. Check
+	// authority again before entering inventory or scanning the workspace.
+	// An inventory refusal still runs the independent owner and thaw steps.
+	beforeScan := func(step func(context.Context) error) func(context.Context) error {
+		return func(ctx context.Context) error {
+			if verify(ctx, true) != nil {
+				return ErrRecoveryRequired
+			}
+			return step(ctx)
+		}
+	}
 	w.check = after(w.check, true)
+	w.inventory = beforeScan(w.inventory)
 	w.owner = after(w.owner, false)
 	w.thaw = after(w.thaw, false)
-	w.drained = after(w.drained, true)
+	w.drained = beforeScan(after(w.drained, true))
 	w.revalidate = after(w.revalidate, true)
 	return w.runLocked(ctx, data, installed)
+}
+
+// Observation and workspace callbacks capture copies of the window before
+// runForwardFreeze installs the shared controller barrier. Read it at the
+// point of use after blocking calls. Pure callback fixtures have no controller.
+func (w upgradeFreezeWindow) forwardAllowed(ctx context.Context) bool {
+	c := w.control
+	return !upgradeReviewExpired(ctx) && (c == nil || c.barrier != nil && c.barrier(ctx, true) == nil)
 }

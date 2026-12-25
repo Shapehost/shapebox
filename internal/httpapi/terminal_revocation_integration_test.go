@@ -31,9 +31,9 @@ func TestTerminalGatewayPermissionChangeDuringMutation(t *testing.T) {
 
 func checkTerminalPermissionChange(t *testing.T, frame terminalFrame) {
 	t.Helper()
-	for _, change := range []string{"unchanged", "remove", "demote"} {
+	for _, change := range []string{"unchanged", "remove", "demote", "absolute_lifetime"} {
 		t.Run(change, func(t *testing.T) {
-			waitExpiry := frame.Op == "read" && os.Getenv("SHAPEBOX_TERMINAL_LEASE_EXPIRY") == "1" && change != "unchanged"
+			waitExpiry := frame.Op == "read" && os.Getenv("SHAPEBOX_TERMINAL_LEASE_EXPIRY") == "1" && (change == "remove" || change == "demote")
 			if waitExpiry {
 				t.Parallel()
 			}
@@ -83,7 +83,23 @@ func checkTerminalPermissionChange(t *testing.T, frame terminalFrame) {
 			case <-ctx.Done():
 				t.Fatal(frame.Op, "was not dispatched")
 			}
-			if change != "unchanged" {
+			wantReason := closeUnauthorized
+			switch change {
+			case "absolute_lifetime":
+				// Age only the terminal while the node holds the response.
+				// Its attachment and login must still be valid independently.
+				var expired bool
+				err := f.db.QueryRowContext(ctx, `UPDATE terminal_sessions
+ SET created_at=created_at-interval '2 hours', expires_at=expires_at-interval '2 hours'
+ WHERE id=$1 AND attachment_id=$2 AND expires_at>clock_timestamp()
+ RETURNING expires_at<=clock_timestamp() AND attachment_expires_at>clock_timestamp()`,
+					created.Terminal.ID, lease).Scan(&expired)
+				if err != nil || !expired {
+					close(release)
+					t.Fatal("expected expired terminal with a live attachment", err)
+				}
+				wantReason = closeSessionEnded
+			case "remove", "demote":
 				revoke()
 			}
 			close(release)
@@ -109,7 +125,7 @@ func checkTerminalPermissionChange(t *testing.T, frame terminalFrame) {
 				if !errors.As(err, &closed) {
 					t.Fatal("expected immediate close without output", err)
 				}
-				wantClose(t, closed, closeUnauthorized)
+				wantClose(t, closed, wantReason)
 				if elapsed := time.Since(beforeAttach); elapsed >= 5*time.Second {
 					t.Fatal("idle poll could have closed the connection", elapsed)
 				} else {
@@ -118,7 +134,15 @@ func checkTerminalPermissionChange(t *testing.T, frame terminalFrame) {
 				if _, err = f.service.Authenticate(ctx, token); err != nil {
 					t.Fatal("login should still work", err)
 				}
-				checkTicketDenied(t, f, path, token, body)
+				if change == "absolute_lifetime" {
+					var refusal map[string]string
+					terminalPOST(t, f, path+"/tickets", token, body, 409, &refusal)
+					if len(refusal) != 1 || refusal["error"] != "conflict" {
+						t.Fatal("expected new ticket refusal after terminal expiry")
+					}
+				} else {
+					checkTicketDenied(t, f, path, token, body)
+				}
 				// Detach itself checks membership. If the lease remains, it must
 				// never extend after loss of access. Allow immediate cleanup too.
 				checkLease := func(t *testing.T, ctx context.Context) bool {
@@ -128,7 +152,7 @@ func checkTerminalPermissionChange(t *testing.T, frame terminalFrame) {
  OR (attachment_id=$2 AND attachment_expires_at<=$3), clock_timestamp()>=$3
  FROM terminal_sessions WHERE id=$1`, created.Terminal.ID, lease, expiry).Scan(&ok, &elapsed)
 					if err != nil || !ok {
-						t.Fatal("unexpected attachment after revocation", err)
+						t.Fatal("unexpected attachment after refusal", err)
 					}
 					return elapsed
 				}

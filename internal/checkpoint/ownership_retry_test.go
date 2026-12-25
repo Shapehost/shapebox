@@ -98,6 +98,23 @@ func TestOwnershipRetryGenerationBoundAndHistory(t *testing.T) {
 	if resumeValidAfterRetirements(next, m, []UnlaunchedResumeRetirement{receipt}) {
 		t.Fatal("generation limit bypassed")
 	}
+	// The last legal retry follows a retired generation 1023 attempt.
+	m.Source.Generation = 1022
+	receipt.Resume = resumeIdentity(m)
+	receipt.ManifestSHA256 = m.SHA256()
+	next.MachineGeneration = 1024
+	next.PreviousRetirementSHA256 = receipt.SHA256()
+	history := []UnlaunchedResumeRetirement{receipt}
+	exit := sourceProof(m)
+	if !ResumeIdentityValidFor(next, m, history, exit) {
+		t.Fatal("valid generation 1024 retry rejected")
+	}
+	changed := m
+	changed.Source.Generation++
+	if ResumeIdentityValidFor(next, changed, history, exit) {
+		t.Fatal("generation 1024 retry accepted with a different source generation")
+	}
+
 	m.Source.Generation = 5
 	first = resumeIdentity(m)
 	receipt.Resume = first

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/teardownproof"
@@ -31,6 +32,18 @@ func (checked *approvedTeardownExport) observation(head verifiedAssignmentHead) 
 }
 
 func (r teardownRevalidation) answer(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte) (teardownproof.Revalidation, []byte, error) {
+	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, nil, nil)
+}
+
+// The commitment must come from the independent custodian of the first
+// locked review. A node-supplied digest is not a trusted custody source.
+type assignmentPlanCustody func(context.Context) ([32]byte, error)
+
+func (r teardownRevalidation) answerPlan(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, custody assignmentPlanCustody) (teardownproof.Revalidation, []byte, error) {
+	return r.answerObservation(ctx, issuer, reader, authority, source, key, sign, nonce, &plan, custody)
+}
+
+func (r teardownRevalidation) answerObservation(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, key [32]byte, sign teardownReviewSigner, nonce [32]byte, plan *teardownproof.AssignmentPlan, custody assignmentPlanCustody) (teardownproof.Revalidation, []byte, error) {
 	var zero teardownproof.Revalidation
 	p, expected := r.pins, r.expected
 	if ctx == nil || assignmentReviewExpired(ctx) || issuer == nil || issuer.db == nil || reader == nil || reader.db == nil || issuer.db == reader.db ||
@@ -42,7 +55,22 @@ func (r teardownRevalidation) answer(ctx context.Context, issuer, reader *Store,
 	if err != nil || checked.observation(expected.Successor) != expected {
 		return zero, nil, ErrConflict
 	}
-	message, err := expected.Message(nonce)
+	var message []byte
+	var commitment [32]byte
+	if plan == nil {
+		message, err = expected.Message(nonce)
+	} else {
+		install := p.Scope.Installation
+		if custody == nil || plan.ResponseKey != key || plan.Signature != sha256.Sum256(r.candidate.inventory.Signature) ||
+			plan.PlanFile != install.PlanFile || plan.Intent != install.Intent || plan.Complete != install.Complete || plan.DataIdentity != install.DataIdentity {
+			return zero, nil, ErrConflict
+		}
+		commitment, err = expected.PlanCommitment(*plan)
+		if err != nil || commitment == [32]byte{} {
+			return zero, nil, ErrConflict
+		}
+		message, err = expected.PlanMessage(*plan, nonce)
+	}
 	if err != nil || !teardownExportLive(ctx, checked.issued, checked.expires, time.Now().Unix()) {
 		return zero, nil, ErrConflict
 	}
@@ -51,13 +79,23 @@ func (r teardownRevalidation) answer(ctx context.Context, issuer, reader *Store,
 	authority.Witness = bytes.Clone(authority.Witness)
 	// The candidate and signatures were cloned at signing and release. Their
 	// private copies never leave this reviewer, including during callbacks.
-	check := func() bool {
+	current := func() bool {
 		head, err := reader.reviewTeardownExportSuccessor(ctx, authority, p, r.candidate, r.approvals, source)
 		if err != nil || head != expected.Successor || assignmentReviewExpired(ctx) {
 			return false
 		}
 		body, err := issuer.teardownInventoryBody(ctx, p.Scope, head, expected.IssuedAt, expected.ExpiresAt, checked)
 		return err == nil && bytes.Equal(body, r.candidate.inventory.Body) && !assignmentReviewExpired(ctx)
+	}
+	check := current
+	if plan != nil {
+		matches := func() bool {
+			retained, err := custody(ctx)
+			return err == nil && retained == commitment && !assignmentReviewExpired(ctx)
+		}
+		// Custody and signing can block. Repeat the witnessed comparison
+		// after each custody read on both sides of the external signer.
+		check = func() bool { return matches() && current() && matches() && current() }
 	}
 	sig, err := checked.signRevalidation(ctx, key, message, sign, check, time.Now)
 	if err != nil {

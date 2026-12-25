@@ -124,6 +124,39 @@ func TestCancelTicketRacesRedemptionExactlyOnce(t *testing.T) {
 	}
 }
 
+func TestListPageBytewiseNodeIDs(t *testing.T) {
+	s, db, ctx := fixture(t)
+	// The CLI and dashboard compare ASCII IDs bytewise. A locale-aware
+	// comparison can interleave lower and upper case across pages.
+	if _, err := db.ExecContext(ctx, `INSERT INTO nodes(id,pool,state,cert_serial,cert_fingerprint,cert_not_before,cert_not_after)
+ SELECT id,'pool','Validating',id,sha256(convert_to(id,'UTF8')),clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour'
+ FROM (VALUES ('a1'),('B1'),('1'),('b1'),('A2'),('a2'),('A1')) AS fixture(id)`); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"1", "A1", "A2", "B1", "a1", "a2", "b1"}
+	after := ""
+	for len(want) > 0 {
+		page, next, err := s.ListPage(ctx, "admin", after, 2)
+		n := min(2, len(want))
+		if err != nil || len(page) != n {
+			t.Fatalf("after %q got %d nodes, want %d, err=%v", after, len(page), n, err)
+		}
+		for i, node := range page {
+			if node.ID != want[i] {
+				t.Fatalf("after %q row %d got %q, want %q", after, i, node.ID, want[i])
+			}
+		}
+		wantNext := ""
+		if len(want) > n {
+			wantNext = want[n-1]
+		}
+		if next != wantNext {
+			t.Fatalf("after %q got cursor %q, want %q", after, next, wantNext)
+		}
+		after, want = next, want[n:]
+	}
+}
+
 func TestListPagesBeyondLegacyLimit(t *testing.T) {
 	s, db, ctx := fixture(t)
 	const total = 2503

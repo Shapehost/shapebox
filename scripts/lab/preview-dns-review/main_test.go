@@ -145,3 +145,65 @@ func TestExactBytesAndPins(t *testing.T) {
 		refuse(t, []string{pin(first), pin(bad)}, first+bad)
 	}
 }
+
+func TestCustomerComparison(t *testing.T) {
+	_, got := sample()
+	second := line(t, got)
+	for _, shared := range []string{"", "https://shared.example.org"} {
+		first := `{"dashboard":"https://example.com","base":"https://preview.example.net","addresses":["192.0.2.1","2001:db8::1"],"shared":"` + shared + `"}` + "\n"
+		args := []string{"--customer", pin(first), pin(second)}
+		var out, stderr bytes.Buffer
+		if run(args, strings.NewReader(first+second), &out, &stderr) != 0 || stderr.Len() != 0 {
+			t.Fatal("refused customer comparison")
+		}
+		want := fmt.Sprintf(`{"scope":"offline_customer_preview_dns_comparison","expected_sha256":"%s","inventory_sha256":"%s","a":1,"aaaa":1,"base_is_public_suffix":false,"admission":false}`+"\n", args[1], args[2])
+		if out.String() != want {
+			t.Fatalf("unexpected customer report %q", out.String())
+		}
+		// Dropping the mode or changing either file without repinning must fail.
+		refuse(t, args[1:], first+second)
+		refuse(t, args, strings.Replace(first, `"shared":"`+shared+`"`, `"shared":"https://elsewhere.example.edu"`, 1)+second)
+		refuse(t, args, first+line(t, inventory{[]record{got.Records[1], got.Records[0]}}))
+		wrong := strings.Replace(second, owner, "*.elsewhere.example.net", 1)
+		refuse(t, []string{"--customer", pin(first), pin(wrong)}, first+wrong)
+	}
+}
+
+func TestCustomerComparisonRejectsProofTXT(t *testing.T) {
+	e, i := sample()
+	first := line(t, customerExpected{expected: e})
+	second := line(t, i)
+	if _, ok := review([]string{"--customer", pin(first), pin(second)}, strings.NewReader(first+second)); !ok {
+		t.Fatal("expected the wildcard records alone to pass")
+	}
+	i.Records = append(i.Records, record{"_shapebox-preview.preview.example.net", "TXT", "shapebox-preview-v1=" + strings.Repeat("a", 64)})
+	second = line(t, i)
+	refuse(t, []string{"--customer", pin(first), pin(second)}, first+second)
+}
+
+func TestCustomerComparisonRefusals(t *testing.T) {
+	for _, tc := range []struct{ name, dashboard, base, shared string }{
+		{"apex", "example.com", "example.net", ""},
+		{"private suffix apex", "example.com", "github.io", ""},
+		{"same registration", "a.github.io", "b.github.io", ""},
+		{"shared customer registration", "example.com", "preview.example.net", "https://shared.example.net:9443"},
+		{"shared dashboard registration", "example.com", "preview.example.net", "https://shared.example.com"},
+		{"invalid shared", "example.com", "preview.example.net", "https://private@shared.example.org"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := customerExpected{expected{"https://" + tc.dashboard, "https://" + tc.base, []string{v4}}, tc.shared}
+			got := inventory{[]record{{"*." + tc.base, "A", v4}}}
+			first, second := line(t, want), line(t, got)
+			refuse(t, []string{"--customer", pin(first), pin(second)}, first+second)
+		})
+	}
+	e, i := sample()
+	legacy, second := line(t, e), line(t, i)
+	for _, first := range []string{
+		legacy,
+		strings.Replace(legacy, "}", `,"shared":null}`, 1),
+		strings.Replace(legacy, "}", `,"shared":"https://shared.example.net","shared":""}`, 1),
+	} {
+		refuse(t, []string{"--customer", pin(first), pin(second)}, first+second)
+	}
+}

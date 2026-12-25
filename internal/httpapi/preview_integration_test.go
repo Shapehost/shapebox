@@ -575,6 +575,22 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		}
 	}
 	base := "/v1/projects/" + f.project + "/machines/" + machine + "/previews"
+	// Check the browser request against the only stored route and live
+	// session before any other ticket is issued.
+	verifyBrowserRoute := func(submitted, originalID string) {
+		t.Helper()
+		guest.verify(t)
+		var ok bool
+		err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(r.expected_host=$3 AND r.request_key=$4 AND ($5::text='' OR r.id=$5) AND r.customer_binding_id IS NOT NULL
+      AND r.phase='ready' AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp()
+      AND (SELECT count(*)=1 AND bool_and(revoked_at IS NULL AND expires_at>clock_timestamp()) FROM preview_browser_sessions WHERE preview_id=r.id)
+      AND (SELECT count(*)=1 AND bool_and(consumed_at IS NOT NULL) FROM preview_tickets WHERE preview_id=r.id)
+      AND (SELECT count(*)=1 AND bool_and(revoked_at IS NOT NULL) FROM preview_attachments WHERE preview_id=r.id))
+      FROM preview_routes r WHERE project_id=$1 AND machine_id=$2`, f.project, machine, routeHost(), submitted, originalID).Scan(&ok)
+		if err != nil || !ok || discoveries.Load() != 1 {
+			t.Fatal("expected one bound browser route, discovery, consumed ticket and released attachment", discoveries.Load(), err)
+		}
+	}
 	if fresh {
 		gateway, err := previewgateway.NewCustomer(ctx, policy, binding, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview)
 		if err != nil {
@@ -598,17 +614,7 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		if live, _ := broker.Live("node-a"); !live {
 			t.Fatal("node disconnected during withdrawal")
 		}
-		guest.verify(t)
-		var ok bool
-		err = f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(r.expected_host=$3 AND r.request_key=$4 AND r.customer_binding_id IS NOT NULL
-      AND r.phase='ready' AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp()
-      AND (SELECT count(*)=1 AND bool_and(revoked_at IS NULL AND expires_at>clock_timestamp()) FROM preview_browser_sessions WHERE preview_id=r.id)
-      AND (SELECT count(*)=1 AND bool_and(consumed_at IS NOT NULL) FROM preview_tickets WHERE preview_id=r.id)
-      AND (SELECT count(*)=1 AND bool_and(revoked_at IS NOT NULL) FROM preview_attachments WHERE preview_id=r.id))
-      FROM preview_routes r WHERE project_id=$1 AND machine_id=$2`, f.project, machine, routeHost(), submitted).Scan(&ok)
-		if err != nil || !ok || discoveries.Load() != 1 {
-			t.Fatal("expected one bound browser route, discovery, consumed ticket and released attachment", discoveries.Load(), err)
-		}
+		verifyBrowserRoute(submitted, "")
 		return
 	}
 	var created struct {
@@ -714,13 +720,9 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		if customerHandler == nil {
 			t.Fatal("customer dashboard required")
 		}
-		browserCookie, _ = runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, host, routeHost, nil)
-		guest.verify(t)
-		// Inspect the browser attachment before withdrawal or revoke can release it.
-		var total, released int
-		if err := f.db.QueryRowContext(ctx, `SELECT count(*), count(revoked_at) FROM preview_attachments WHERE preview_id=$1`, route.ID).Scan(&total, &released); err != nil || total != 1 || released != 1 {
-			t.Fatal("browser attachment was not released after close", total, released, err)
-		}
+		var submitted string
+		browserCookie, submitted = runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, host, routeHost, nil)
+		verifyBrowserRoute(submitted, route.ID)
 		wantAttachments++
 		wantSessions++
 	}

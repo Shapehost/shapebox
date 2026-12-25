@@ -29,12 +29,26 @@ type RequestError struct {
 
 func (e *RequestError) Error() string { return "control-plane request failed" }
 
-// Retryable reports a retryable control-plane failure, or a result discarded
+// Keep the validated reply available during bounded backoff in node-agent run.
+// Retrying the local write does not require the predecessor certificate.
+type rotationInstallError struct{ cause error }
+
+func (e *rotationInstallError) Error() string { return "cannot persist rotated identity" }
+func (e *rotationInstallError) Unwrap() error { return e.cause }
+
+// RotationInstallFailed distinguishes local persistence trouble after issuance
+// from a control-plane outage.
+func RotationInstallFailed(err error) bool {
+	var install *rotationInstallError
+	return errors.As(err, &install)
+}
+
+// Retryable reports a retryable control-plane or rotation install failure, or a result discarded
 // because the state it started from changed (errStateChanged).
 func Retryable(err error) bool {
 	var e *RequestError
 	var o *oversizedReply
-	return (errors.As(err, &e) && e.Retryable) || errors.Is(err, errStateChanged) || errors.As(err, &o)
+	return RotationInstallFailed(err) || (errors.As(err, &e) && e.Retryable) || errors.Is(err, errStateChanged) || errors.As(err, &o)
 }
 
 type pendingRotation struct {
@@ -48,6 +62,34 @@ type issuedIdentity struct {
 	NodeID         string `json:"node_id"`
 	CertificatePEM string `json:"certificate_pem"`
 	CAPEM          string `json:"ca_pem"`
+}
+
+var errIdentityUnconfirmed = errors.New("identity installation requires retry or reopen")
+
+type identityInstall struct {
+	reply    issuedIdentity
+	rotation *pendingRotation // nil for explicit certificate recovery
+}
+
+// Called with mu and identityMu held after validating the reply. A failed
+// directory sync can leave the new file visible. Never overwrite it with
+// the predecessor or publish the new credentials to callers on failure.
+func (c *Client) installIdentity(next state, install identityInstall) error {
+	if c.unconfirmed != nil && *c.unconfirmed != install {
+		return errIdentityUnconfirmed
+	}
+	c.unconfirmed = &install
+	root, err := pinStateRoot(c.cfg.StateDirectory)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := writeIdentityAt(root, next); err != nil {
+		return err
+	}
+	c.state = next
+	c.unconfirmed = nil
+	return nil
 }
 
 func fingerprint(certPEM []byte) (string, error) {
@@ -172,6 +214,18 @@ func (c *Client) installRotation(ctx context.Context) ([]byte, error) {
 		c.mu.Unlock()
 		return nil, errors.New("node not enrolled")
 	}
+	if retry := c.unconfirmed; retry != nil {
+		defer c.mu.Unlock()
+		if retry.rotation == nil || retry.rotation != c.state.Pending {
+			return nil, errIdentityUnconfirmed
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		// The predecessor's overlap may have ended since issuance. Retry
+		// the local install without a new request under that identity.
+		return c.finishRotation(retry.rotation, retry.reply)
+	}
 	if c.state.Pending == nil {
 		old, err := fingerprint(c.state.CertificatePEM)
 		if err != nil {
@@ -200,7 +254,7 @@ func (c *Client) installRotation(ctx context.Context) ([]byte, error) {
 		defer c.mu.Unlock()
 		return append([]byte(nil), c.state.CertificatePEM...), nil
 	}
-	rotationKey, keyPEM, csrPEM := p.Key, p.KeyPEM, p.CSRPEM
+	rotationKey, csrPEM := p.Key, p.CSRPEM
 	c.mu.Unlock()
 	var result issuedIdentity
 	// The persisted rotation key and CSR make the issuance idempotent: the
@@ -213,15 +267,24 @@ func (c *Client) installRotation(ctx context.Context) ([]byte, error) {
 	if c.lock == nil || c.state.Pending != p || p.Installed || p.Key != rotationKey {
 		return nil, errStateChanged
 	}
-	if err := c.validateIssued(result, keyPEM); err != nil {
+	return c.finishRotation(p, result)
+}
+
+func (c *Client) finishRotation(p *pendingRotation, result issuedIdentity) ([]byte, error) {
+	if err := c.validateIssued(result, p.KeyPEM); err != nil {
 		return nil, err
 	}
-	c.state.KeyPEM = p.KeyPEM
-	c.state.CSRPEM = p.CSRPEM
-	c.state.CertificatePEM = []byte(result.CertificatePEM)
-	p.Installed = true
-	if err := c.save(); err != nil {
-		return nil, err
+	next, installed := c.state, *p
+	installed.Installed = true
+	next.Pending = &installed
+	next.KeyPEM = p.KeyPEM
+	next.CSRPEM = p.CSRPEM
+	next.CertificatePEM = []byte(result.CertificatePEM)
+	if err := c.installIdentity(next, identityInstall{reply: result, rotation: p}); err != nil {
+		if errors.Is(err, errIdentityUnconfirmed) {
+			return nil, err
+		}
+		return nil, &rotationInstallError{cause: err}
 	}
 	return append([]byte(nil), c.state.CertificatePEM...), nil
 }
@@ -236,6 +299,10 @@ func (c *Client) acknowledgeRotation(ctx context.Context) error {
 	if c.lock == nil {
 		c.mu.Unlock()
 		return errors.New("client closed")
+	}
+	if c.unconfirmed != nil {
+		c.mu.Unlock()
+		return errIdentityUnconfirmed
 	}
 	p := c.state.Pending
 	if p == nil {
@@ -259,6 +326,9 @@ func (c *Client) acknowledgeRotation(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.unconfirmed != nil {
+		return errIdentityUnconfirmed
+	}
 	if c.state.Pending != p {
 		return errStateChanged
 	}

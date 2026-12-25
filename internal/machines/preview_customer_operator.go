@@ -16,6 +16,8 @@ import (
 	"github.com/shapehost/shapebox/internal/previeworigin"
 )
 
+const customerQueryDomain = "shapebox/customer-preview-query/v1\x00"
+
 // CustomerPreviewOperator is pinned outside the project database. Each
 // socket serves a single assignment and accepts only fresh challenges.
 type CustomerPreviewOperator struct {
@@ -51,7 +53,7 @@ func (op CustomerPreviewOperator) fetch(ctx context.Context, nonce [32]byte) (cu
 	if !ok || conn.SetDeadline(deadline) != nil {
 		return zero, nil, ErrConflict
 	}
-	query := append([]byte("shapebox/customer-preview-query/v1\x00"), nonce[:]...)
+	query := append([]byte(customerQueryDomain), nonce[:]...)
 	if n, err := conn.Write(query); err != nil || n != len(query) || stream.CloseWrite() != nil {
 		return zero, nil, ErrConflict
 	}

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -117,9 +118,14 @@ func jointComparator(t *testing.T, history jointHistory) {
 		terminal := terminals[0]
 		local.Owners = []inventoryOwnerEvidence{{Owner: q.Owners[0], HeadOperationID: terminal.HeadOperationID, GenerationSHA256: generation, StopSHA256: terminal.StopSHA256, DeleteSHA256: terminal.DeleteSHA256}}
 	}
-	in := Input{InstallPlan: ip, InstallPlanFileSHA256: sum(dvJSON(t, ip)), Decision: &decision, DecisionSHA256: sum(local.Decision)}
-	if paired {
-		in.InstallPlanFileSHA256 = sum(jointInstallBytes(t, ip))
+	installBytes := jointInstallBytes(t, ip)
+	in := Input{InstallPlan: ip, InstallPlanFileSHA256: sum(installBytes), Decision: &decision, DecisionSHA256: sum(local.Decision)}
+	var ordinaryInstallPath string
+	if !paired {
+		reviewDir := t.TempDir()
+		must(os.Chmod(reviewDir, 0700))
+		ordinaryInstallPath = jointInstallPath(t, reviewDir)
+		must(WritePlanFile(ordinaryInstallPath, installBytes, ForbiddenOutputRoots(q.Root.AllowedParent.Path)))
 	}
 	before, err := Build(ctx, f.env, in)
 	must(err)
@@ -138,18 +144,24 @@ func jointComparator(t *testing.T, history jointHistory) {
 		}
 		must(json.Unmarshal(scanner.Bytes(), v))
 	}
-	// Ordinary history uses the legacy scratch identity. Paired reviews
-	// must match the original installer tuple on both process starts.
-	originalInstall := teardownproof.Installation{NodeID: q.NodeID, PlanDigest: ip.Digest, PlanFile: before.Install.InstallPlanFileSHA256,
-		Intent: before.Install.IntentSHA256, Complete: before.Install.CompleteSHA256, DataIdentity: sha256.Sum256(dvJSON(t, before.Host))}
-	if paired {
-		digest, ok := originalDataDigest(ip, before.Host)
-		if !ok {
-			t.Fatal("invalid original installation identity")
-		}
-		originalInstall.DataIdentity = digest
+	digest, ok := originalDataDigest(ip, before.Host)
+	if !ok {
+		t.Fatal("invalid original installation identity")
 	}
+	originalInstall := teardownproof.Installation{NodeID: q.NodeID, PlanDigest: ip.Digest, PlanFile: before.Install.InstallPlanFileSHA256,
+		Intent: before.Install.IntentSHA256, Complete: before.Install.CompleteSHA256, DataIdentity: digest}
 	send(originalInstall)
+	var baseline jointtest.OrdinaryBaseline
+	if !paired {
+		raw, err := Encode(before)
+		must(err)
+		baseline.Plan = sha256.Sum256(raw)
+		baseline.Request = sha256.Sum256(dvJSON(t, q))
+		graphBytes, err := hex.DecodeString(graph.SHA256())
+		must(err)
+		baseline.Graph = [32]byte(graphBytes)
+		send(baseline)
+	}
 	var client initialClientPin
 	if paired && !warm {
 		client = initialClientPin(jointClientPin(t, ctx, f, q.NodeID))
@@ -821,6 +833,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 	}
 	refreshKey, err := hex.DecodeString(os.Getenv("SHAPEBOX_TEST_REFRESH_KEY"))
 	must(err)
+	witnessLimit := 6
 	refreshes := 0
 	challenges := map[[32]byte]bool{}
 	var last jointtest.Response
@@ -850,7 +863,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 			},
 			fetch: func(_ context.Context, node string, nonce [32]byte) (teardownproof.AssignmentAnchor, []byte, error) {
 				locked()
-				if node != q.NodeID || nonce == [32]byte{} || challenges[nonce] || len(challenges) >= 5 {
+				if node != q.NodeID || nonce == [32]byte{} || challenges[nonce] || len(challenges) >= witnessLimit {
 					t.Fatal("unexpected challenge")
 				}
 				challenges[nonce] = true
@@ -862,6 +875,91 @@ func jointComparator(t *testing.T, history jointHistory) {
 			},
 		},
 	}
+	req := ordinaryAssignmentReview{installPath: ordinaryInstallPath, original: originalInstall, signed: signed, review: review, local: local, generation: q.OldGeneration, receipt: input.Receipt}
+	released := func() {
+		t.Helper()
+		must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+		must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
+	}
+	first, err := req.preview(ctx, env, in)
+	must(err)
+	released()
+	pin, err := supplied.Revalidation.PlanCommitment(first.plan)
+	must(err)
+	if pin != first.commitment || first.plan.Plan != baseline.Plan || first.plan.Request != baseline.Request || first.plan.Graph != baseline.Graph ||
+		first.plan.Signature != sha256.Sum256(originalSignature) || locks != 1 || builds != 2 || drains != 5 || reads != 3 || checkpoints != 4 || refreshes != 3 || len(challenges) != 3 {
+		t.Fatal("incomplete ordinary plan preview", locks, builds, drains, reads, checkpoints, refreshes, len(challenges))
+	}
+	recordPath := ordinaryInstallPath + ".review"
+	encoded, err := supplied.Revalidation.EncodeAssignmentRecord(first.plan)
+	must(err)
+	save := func(path string, data []byte) {
+		t.Helper()
+		must(WritePlanFile(path, data, ForbiddenOutputRoots(q.Root.AllowedParent.Path)))
+	}
+	save(recordPath, encoded)
+	send(first.commitment)
+	var ordinaryRecordPin [32]byte
+	receive(&ordinaryRecordPin)
+	if ordinaryRecordPin != sha256.Sum256(encoded) {
+		t.Fatal("independent assignment record mismatch")
+	}
+	bound := 0
+	fetch := func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
+		locked()
+		bound++
+		if ctx.Err() != nil || nonce == [32]byte{} || plan != first.plan || bound > 4 {
+			t.Fatal("unexpected ordinary plan challenge")
+		}
+		send(jointtest.OrdinaryChallenge{Nonce: nonce, Plan: plan})
+		var response jointtest.RefreshResponse
+		receive(&response)
+		return response.Observation, response.Signature, nil
+	}
+	record := ordinaryAssignmentRecord{path: recordPath, pin: ordinaryRecordPin, fetch: fetch}
+	must(req.confirm(ctx, env, in, record))
+	released()
+	if locks != 2 || builds != 4 || drains != 10 || reads != 6 || checkpoints != 8 || refreshes != 3 || bound != 3 || len(challenges) != 6 {
+		t.Fatal("incomplete ordinary plan confirmation", locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
+	}
+	send(first.commitment)
+
+	// Even a consistent commitment cannot move approval to another installation.
+	changed := first.plan
+	changed.Complete[0] ^= 1
+	otherBytes, err := supplied.Revalidation.EncodeAssignmentRecord(changed)
+	must(err)
+	otherRecord := ordinaryAssignmentRecord{path: recordPath + ".other", pin: sha256.Sum256(otherBytes), fetch: fetch}
+	save(otherRecord.path, otherBytes)
+	refuse := func(input ordinaryAssignmentRecord, attempt, observations, replies int) {
+		t.Helper()
+		if err := req.confirm(ctx, env, in, input); err != errInventoryPreview || ctx.Err() != nil ||
+			locks != 2+attempt || builds != 4+attempt || drains != 10+attempt || reads != 6+observations || checkpoints != 8+observations || refreshes != 3 || bound != 3+replies || len(challenges) != 6 {
+			t.Fatal("wrong record refusal boundary", attempt, err, locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
+		}
+		released()
+	}
+	refuse(otherRecord, 1, 0, 0)
+	wrongPin := record
+	wrongPin.pin = otherRecord.pin
+	refuse(wrongPin, 2, 0, 0)
+	// Replacing a retained file during signed confirmation invalidates
+	// its descriptor even if both the bytes and digest remain unchanged.
+	replacement := recordPath + ".replacement"
+	save(replacement, encoded)
+	record.fetch = func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
+		observation, sig, err := fetch(ctx, nonce, plan)
+		message, encodeErr := supplied.Revalidation.PlanMessage(plan, nonce)
+		if err != nil || observation != supplied.Revalidation || encodeErr != nil || !ed25519.Verify(refreshKey, message, sig) {
+			t.Fatal("missing replacement challenge response", err)
+		}
+		must(os.Rename(replacement, recordPath))
+		return observation, sig, nil
+	}
+	refuse(record, 3, 1, 1)
+	locks, builds, drains, reads, checkpoints, refreshes = 0, 0, 0, 0, 0, 0
+	witnessLimit = 5
+	challenges = map[[32]byte]bool{}
 	got, err := previewOrdinaryInventoryIn(ctx, env, in, signed, review, local, q.OldGeneration, input.Receipt)
 	if err != nil || locks != 1 || builds != 2 || drains != 5 || reads != 3 || checkpoints != 4 || len(challenges) != 3 {
 		t.Fatal("incomplete joint review", err, locks, builds, drains, reads, checkpoints, len(challenges))

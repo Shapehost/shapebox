@@ -64,7 +64,7 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 
 	// Match the browser's request to the exact secure cookie issued by
 	// bootstrap before letting the gateway relay the navigation.
-	var issued atomic.Pointer[[32]byte]
+	var refusedForm, issued atomic.Pointer[[32]byte]
 	var visited atomic.Pointer[http.Cookie]
 	var unsafeRequest atomic.Bool
 	// Hold the next navigation after the signed-in tab sends its cookie,
@@ -92,14 +92,43 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 		}
 		switch {
 		case r.Method == http.MethodPost && r.RequestURI == previewgateway.BootstrapPath:
-			if r.Header.Get("Sec-Fetch-Site") != "cross-site" || len(r.Header.Values("Cookie")) != 0 || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "https://console.example.com" {
+			origin := r.Header.Get("Origin")
+			alternate := replayHost != "" && origin == "https://console.example.com:9443"
+			if r.Header.Get("Sec-Fetch-Site") != "cross-site" || len(r.Header.Values("Cookie")) != 0 ||
+				len(r.Header.Values("Origin")) != 1 || (!alternate && origin != "https://console.example.com") ||
+				r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
 				reject()
 				return
+			}
+			// Compare the raw form bytes across both requests without logging the
+			// ticket. Only the gateway may decide the alternate origin's result.
+			var form [32]byte
+			if replayHost != "" {
+				body, err := io.ReadAll(io.LimitReader(r.Body, 1025))
+				if err != nil || len(body) == 0 || len(body) > 1024 {
+					reject()
+					return
+				}
+				form = sha256.Sum256(body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				if previous := refusedForm.Load(); !alternate && (previous == nil || *previous != form) {
+					reject()
+					return
+				}
 			}
 			recorder := httptest.NewRecorder()
 			gateway.ServeHTTP(recorder, r)
 			resp := recorder.Result()
 			defer resp.Body.Close()
+			if alternate {
+				if resp.StatusCode != http.StatusForbidden || len(resp.Header.Values("Set-Cookie")) != 0 ||
+					len(resp.Header.Values("Location")) != 0 || issued.Load() != nil || !refusedForm.CompareAndSwap(nil, &form) {
+					reject()
+					return
+				}
+				w.WriteHeader(resp.StatusCode)
+				return
+			}
 			cookies := resp.Cookies()
 			if resp.StatusCode != http.StatusOK || len(resp.Header.Values("Set-Cookie")) != 1 || len(cookies) != 1 {
 				reject()
@@ -227,7 +256,7 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 	}
 	if json.Unmarshal(out, &report) != nil || err != nil || !report.Passed || cookie == nil || unsafeRequest.Load() || !regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,4}$`).MatchString(report.Version) {
 		switch report.Stage {
-		case "startup", "dashboard", "project", "machine", "prepare", "submit", "headers", "form", "response", "preview", "cookies", "ticket cleanup", "dismiss", "withdrawal":
+		case "startup", "dashboard", "project", "machine", "prepare", "alternate port", "submit", "headers", "form", "response", "preview", "cookies", "ticket cleanup", "dismiss", "withdrawal":
 		default:
 			report.Stage = "unknown"
 		}

@@ -23,6 +23,8 @@ func testOrdinaryReview(t *testing.T, claims inventoryClaims, authority inventor
 	set, fullHead := assignmenttest.Mixed()
 	witness := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
 	for name, wantWalks := range map[string]int{
+		"plan stable": 3, "plan wrong signature": 0, "plan wrong key": 0, "plan wrong commitment": 0, "plan wrong checkpoint": 0,
+		"plan missing fetch": 0, "plan ambiguous": 0, "plan plain reply": 2, "plan replay": 2, "plan different graph": 1,
 		"CP stable": 3, "CP replay second": 1, "CP replay final": 2, "CP changed approval": 2,
 		"CP revoked": 2, "CP cancel": 1, "CP invalid signature": 0, "CP key alias": 0, "CP no witness": 0,
 		"CP missing key": 0, "CP missing fetch": 0, "CP receipt": 0, "CP extended expiry": 0, "CP successor": 0,
@@ -87,6 +89,15 @@ func testOrdinaryReview(t *testing.T, claims inventoryClaims, authority inventor
 			}
 			var refreshKey string
 			var refreshes int
+			var initialAuthority teardownproof.Revalidation
+			var checkPlan func(verifiedInventory)
+			if strings.HasPrefix(name, "plan ") {
+				review.revalidation, checkPlan = testAssignmentRefresh(t, name, a, c, signed, &walks)
+				refreshKey = base64.RawURLEncoding.EncodeToString(review.revalidation.key)
+				if name == "plan wrong checkpoint" {
+					review.witness.checkpointSHA256 = FileSHA256([]byte("other"))
+				}
+			}
 			if strings.HasPrefix(name, "CP ") {
 				cp := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{27}, ed25519.SeedSize))
 				refreshKey = base64.RawURLEncoding.EncodeToString(cp.Public().(ed25519.PublicKey))
@@ -96,6 +107,7 @@ func testOrdinaryReview(t *testing.T, claims inventoryClaims, authority inventor
 					QualificationChallengeID: a.Qualification.QualificationChallengeID, QualificationReceiptSHA256: c.QualificationReceiptSHA256,
 					Snapshot: a.Snapshot, IssuedAt: c.IssuedAt, ExpiresAt: c.ExpiresAt, InventoryKey: [32]byte(a.PublicKey), Successor: head,
 				}
+				initialAuthority = e
 				var first []byte
 				seen := map[[32]byte]bool{}
 				v := &inventoryRevalidation{expected: e, key: cp.Public().(ed25519.PublicKey)}
@@ -217,10 +229,16 @@ func testOrdinaryReview(t *testing.T, claims inventoryClaims, authority inventor
 			if refreshKey != "" && len(challenges) != walks {
 				t.Fatal("CP refusal reached the witness")
 			}
-			if name == "CP stable" && refreshes != 3 {
-				t.Fatal("missing CP challenge")
+			if name == "CP stable" && (refreshes != 3 || got.assignmentAuthority != initialAuthority || base64.RawURLEncoding.EncodeToString(got.responseKey[:]) != refreshKey) {
+				t.Fatal("incomplete initial authority review")
 			}
-			if name == "stable" || name == "CP stable" {
+			if checkPlan != nil {
+				if wantWalks == 0 && reads != 0 {
+					t.Fatal("invalid binding reached checkpoint reader")
+				}
+				checkPlan(got)
+			}
+			if name == "stable" || name == "CP stable" || name == "plan stable" {
 				if err != nil || !reflect.DeepEqual(got.signed, signed) || len(got.preview.Owners) != 2 ||
 					got.preview.Owners[0] != l.Owners[1].Owner || got.checkpointSHA256 != FileSHA256(checkpoint) ||
 					reads != 4 || observes != 3 || len(challenges) != 3 || rechecks != 1 {

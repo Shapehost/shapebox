@@ -27,7 +27,10 @@ export class PreviewUI {
         this.clearTicket();
         return;
       }
-      setTimeout(() => this.clearTicket(), 0);
+      const serial = this.serial;
+      setTimeout(() => {
+        if (this.current(serial)) this.clearTicket();
+      }, 0);
     };
     this.el("preview-open-form").addEventListener("submit", submit);
     this.handlers.push(["preview-open-form", "submit", submit]);
@@ -88,6 +91,15 @@ export class PreviewUI {
       }
       if(r.status&&!r.preview)throw Error(r.status);
       if (!this.current(s)) return;
+      // Match previeworigin.Policy.RouteHost for this exact admission,
+      // including retries after a lost response or a checkpoint wake.
+      const input = JSON.stringify([
+        "agents-cloud-preview-origin-v1", this.project, this.machine, this.pending.key,
+      ]);
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+      if (!this.current(s)) return;
+      const label = Array.from(new Uint8Array(digest, 0, 16),
+        b => b.toString(16).padStart(2, "0")).join("");
       const route = r.preview, origin = new URL(r.origin);
       const d = route?.discovery;
       if (
@@ -96,6 +108,7 @@ export class PreviewUI {
         typeof route.user_id !== "string" || !route.user_id ||
         origin.protocol !== "https:" || origin.origin !== r.origin ||
         origin.hostname !== route.expected_host || origin.port === "0" ||
+        !origin.hostname.startsWith(label + ".") || origin.hostname === label + "." ||
         d?.route_id !== route.id || d.project_id !== this.project ||
         d.machine_id !== this.machine || d.port !== this.pending.port ||
         d.protocol !== "http-v1"

@@ -52,6 +52,10 @@ def check_program(binary, raw, version, size, digest):
                "(LICENSE and NOTICE at the archive root); the components below keep their own licences.")
     if (root.get('checksums') != [{'algorithm': 'SHA256', 'checksumValue': digest}]
             or root.get('versionInfo') != version
+            or root.get('downloadLocation') != 'NOASSERTION'
+            or root.get('copyrightText') != 'NOASSERTION'
+            or root.get('filesAnalyzed') is not False
+            or 'externalRefs' in root
             or root.get('licenseDeclared') != 'Apache-2.0'
             or root.get('licenseConcluded') != 'NOASSERTION'
             or root.get('comment') != comment):

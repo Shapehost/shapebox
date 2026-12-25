@@ -86,14 +86,14 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 	if reply.Page == nil {
 		return c.sweepPublicationMultipart(ctx, settings)
 	}
+	if reply.Page.NodeID != node || !samePublicationBackend(reply.Page.Backend, settings.Identity) {
+		return errors.New("assigned publication collection binding mismatch")
+	}
 	run, e := c.fetchPublicationCollection(work, *reply.Page)
 	if e != nil {
 		return e
 	}
 	collection := run.Collection
-	if collection.NodeID != node || !samePublicationBackend(collection.Backend, settings.Identity) {
-		return errors.New("assigned publication collection binding mismatch")
-	}
 	release, e := c.acquirePublicationTransfer(work)
 	if e != nil {
 		return e
@@ -169,29 +169,23 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 // order and assembles them. Any discontinuity, or a plan that does not match
 // the digest every page names, is refused before anything is deleted.
 func (c *Client) fetchPublicationCollection(ctx context.Context, first machines.PublicationCollectionPage) (machines.PublicationCollectionRun, error) {
-	var empty machines.PublicationCollectionRun
-	if first.Index != 0 || first.Pages < 1 || first.Pages > machines.MaxPublicationCollectionPages {
-		return empty, errors.New("assigned publication collection binding mismatch")
-	}
-	pages := []machines.PublicationCollectionPage{first}
-	for i := 1; i < first.Pages; i++ {
+	run, err := machines.ReadPublicationCollection(first, func(i int) (machines.PublicationCollectionPage, error) {
 		var reply struct {
 			Page *machines.PublicationCollectionPage `json:"collection_page"`
 		}
 		request := machines.PublicationCollectionPageRequest{PublicationID: first.PublicationID, TombstoneOperationID: first.TombstoneOperationID, PlanSHA256: first.PlanSHA256, Attempt: first.Attempt, Index: i}
 		if e := c.publicationPost(ctx, "collection-page", request, &reply); e != nil {
-			return empty, e
+			return machines.PublicationCollectionPage{}, e
 		}
 		if reply.Page == nil {
-			return empty, errors.New("assigned publication collection binding mismatch")
+			return machines.PublicationCollectionPage{}, machines.ErrInvalid
 		}
-		pages = append(pages, *reply.Page)
+		return *reply.Page, nil
+	})
+	if errors.Is(err, machines.ErrInvalid) {
+		return machines.PublicationCollectionRun{}, errors.New("assigned publication collection binding mismatch")
 	}
-	run, e := machines.AssemblePublicationCollection(pages)
-	if e != nil {
-		return empty, errors.New("assigned publication collection binding mismatch")
-	}
-	return run, nil
+	return run, err
 }
 
 // collectionWallClock is replaced by tests to simulate a suspended host.
