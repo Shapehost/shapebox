@@ -1266,4 +1266,28 @@ signing. It checks the original names, canonical bytes and digest before
 and after signing. The [database fixture](../../internal/machines/teardown_cold_retained_integration_test.go)
 seeds a file from the committed observation and constructs a fresh reader
 for each challenge. This tests reader reconstruction within one process.
-It leaves independent retention and process restart to be demonstrated.
+The process test below exercises the same record after exit.
+
+### Cold successor custody across process exit
+
+The private [Unix transport](../../internal/machines/teardown_installation_stream.go)
+uses a connected stream for one challenge. The issuer sends 32 random
+bytes and closes its write side. The custodian requires a nonzero nonce
+and EOF before signing. It returns compact Go JSON containing the successor
+and signature and closes the stream. The issuer limits the reply to 1,024
+bytes, checks its canonical encoding and verifies the signature against the
+approved export and fresh nonce. Each side caps the exchange at two seconds
+and honors earlier caller deadlines.
+
+The [PostgreSQL process test](../../internal/machines/teardown_cold_process_integration_test.go)
+creates an ephemeral key in a child before disclosure. Each new reader
+inherits one socket and opens the retained files without database settings.
+The issuer waits for the reader to exit before accepting the response.
+If the second reader exits after signing but before replying, disclosure
+fails. Fresh readers can recover the single committed successor using
+the original approvals. Changing the digest before recovery stops review
+before any installation check.
+
+The processes share a test account. The supervisor still seeds retention
+from the committed database observation. Independent storage, key custody,
+transport provisioning and administrator approval remain operator inputs.

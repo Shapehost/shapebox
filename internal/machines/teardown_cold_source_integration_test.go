@@ -37,10 +37,13 @@ func TestTeardownJointColdPairedHandoff(t *testing.T) {
 
 // Retain the approved observation once at commit. Only challenges may
 // cross to the reader thereafter, including on issuer recovery.
-type coldRetentionFixture func(teardownExportPins, teardownproof.PairedRevalidation, [32]byte, [32]byte, teardownReviewSigner) coldRetentionReply
+type coldRetentionFixture struct {
+	public [32]byte
+	retain func(teardownExportPins, teardownproof.PairedRevalidation, [32]byte, [32]byte, teardownReviewSigner) coldRetentionReply
+}
 type coldRetentionReply func(context.Context, [32]byte) (teardownAssignmentAnchor, []byte, error)
 
-func checkColdInstallation(t *testing.T, handoff, child string, retain coldRetentionFixture) {
+func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRetentionFixture) {
 	t.Helper()
 	f, _, pool := assignmentReaderFixture(t)
 	var node enrolledTeardownNode
@@ -69,7 +72,7 @@ func checkColdInstallation(t *testing.T, handoff, child string, retain coldReten
 			PlanFile: hex.EncodeToString(pins.PlanFile[:]), Intent: hex.EncodeToString(pins.Intent[:]), Complete: hex.EncodeToString(pins.Complete[:]),
 		}
 		if handoff != "" {
-			checkColdPairedHandoff(t, handoff, ctx, s, NewStore(pool), node, scope, key, local, retain)
+			checkColdPairedHandoff(t, handoff, ctx, s, NewStore(pool), node, scope, key, local, fixture)
 			return
 		}
 		issuer, tip, _ := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
@@ -207,7 +210,7 @@ func checkColdInstallation(t *testing.T, handoff, child string, retain coldReten
 	}
 }
 
-func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation, retain coldRetentionFixture) {
+func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation, fixture *coldRetentionFixture) {
 	t.Helper()
 	issuer, tip, nonces := testAssignmentAuthority(t, s.db, reader.db, ctx, scope)
 	issuer.Retained = tip
@@ -277,9 +280,17 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	defer cancel()
 	// Simulate custody by retaining the independently observed committed
 	// row and original approvals. No proposed head crosses the challenge.
-	public, secret, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
+	var public [32]byte
+	var secret ed25519.PrivateKey
+	if fixture != nil && fixture.public != [32]byte{} {
+		public = fixture.public
+	} else {
+		pub, priv, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		public, secret = [32]byte(pub), priv
+		defer clear(secret)
 	}
 	var saved teardownproof.PairedRevalidation
 	var firstSig []byte
@@ -317,8 +328,8 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 				t.Fatal(err)
 			}
 			saved = checked.pairedObservation(committed())
-			if retain != nil {
-				reply = retain(export, saved, custodian.key, custodian.witness, custodian.sign)
+			if fixture != nil {
+				reply = fixture.retain(export, saved, custodian.key, custodian.witness, custodian.sign)
 				saved = teardownproof.PairedRevalidation{}
 			}
 			switch name {
@@ -354,9 +365,9 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	}
 	out, state, err := release(request)
 	wantCalls := 1
-	releaseOK := name == "exact" || name == "recovery_custody_change" || name == "restart" ||
+	releaseOK := name == "exact" || name == "recovery_custody_change" || name == "restart" || name == "process_restart" || name == "pin_drift" ||
 		name == "missing_at_recovery" || name == "changed_at_recovery"
-	if releaseOK || name == "replayed_custody" || name == "late_custody_change" || name == "replaced_during_sign" {
+	if releaseOK || name == "replayed_custody" || name == "late_custody_change" || name == "replaced_during_sign" || name == "lost_reply" {
 		wantCalls = 2
 	}
 	if calls != wantCalls {
@@ -387,7 +398,7 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	recovering = true
 	beforeRecovery := reads
 	recovered, err := s.recoverColdTeardownPairs(ctx, reader, issuer, export, handoff, *signed, retained)
-	earlyRefusal := name == "missing_at_recovery" || name == "changed_at_recovery"
+	earlyRefusal := name == "pin_drift" || name == "missing_at_recovery" || name == "changed_at_recovery"
 	if earlyRefusal {
 		if err != ErrConflict || recovered != nil || reads != beforeRecovery {
 			t.Fatal("invalid retention reached installation review or released state", err, reads)

@@ -73,7 +73,7 @@ func TestTeardownColdRetainedHandoff(t *testing.T) {
 					return source.reply(ctx, nonce)
 				}
 			}
-			checkColdInstallation(t, name, "", retain)
+			checkColdInstallation(t, name, "", &coldRetentionFixture{retain: retain})
 			want := 4
 			if name == "missing_at_recovery" || name == "changed_at_recovery" {
 				want = 2
