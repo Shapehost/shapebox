@@ -1,0 +1,19 @@
+[Unit]
+Description=Customer preview approval socket
+After=systemd-tmpfiles-setup.service
+
+[Socket]
+# Precreate the directory as root:shapebox-cp 0710 at boot.
+# Leave it inaccessible to clients if that setup was missed.
+DirectoryMode=0700
+ListenStream=/run/shapebox-preview-operator/answer.sock
+SocketUser=root
+SocketGroup=shapebox-cp
+SocketMode=0660
+Accept=yes
+Backlog=8
+MaxConnections=16
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

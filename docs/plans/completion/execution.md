@@ -8473,3 +8473,12 @@ the receipt helper accepted the source key in the last slot. All three
 refusals and the subsequent loopback startups passed. Cleanup removed the
 test databases and roles and stopped both servers. Installed disaster
 recovery remains unverified.
+
+## Customer preview socket activation examples on 25 December
+
+The [operator guide](../../operator/customer-preview-operator.md#example-systemd-units-for-one-assignment)
+now pairs a root-owned listener with a non-root responder and uses the
+packaged control-plane group. Both offline contract tests passed and
+the Python runner selected the file. The hosted systemd verification
+step still needs a Linux run. Live socket activation, independent custody,
+public DNS, TLS and browser isolation remain unverified for L17.

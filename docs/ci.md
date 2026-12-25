@@ -360,6 +360,12 @@ with `SHAPEBOX_REGISTER_COUNTS_STRICT=1`, also fails on stale counters
 
 ### Customer preview operator
 
+The hosted Python job checks the [unit examples](operator/customer-preview-operator.md#example-systemd-units-for-one-assignment)
+with `systemd-analyze verify` on Ubuntu. It substitutes `/usr/bin/true`
+for the uninstalled executable in a temporary copy. The [contract tests](../scripts/ci/test_preview_operator_units.py)
+check the original command, accounts, socket mode and stream handling.
+Neither check activates units or validates the installed accounts.
+
 The Linux unit job runs [preview operator checks](../scripts/ci/preview-operator.sh)
 in its disposable container. It requires 35 configuration passes under
 an unprivileged UID and the service test with all nine cases. The

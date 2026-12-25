@@ -1,0 +1,19 @@
+[Unit]
+Description=Customer preview approval for one accepted connection
+
+[Service]
+Type=exec
+User=shapebox-operator
+Group=shapebox-operator
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+# Replace both placeholders with independently retained values before activation.
+ExecStart=/opt/shapebox/bin/shapebox preview-operator answer --review /var/lib/shapebox-operator/review.json --review-sha256 REVIEW_SHA256 --minimum-invalid-through FLOOR
+RuntimeMaxSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+LimitCORE=0
