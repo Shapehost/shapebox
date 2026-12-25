@@ -16,9 +16,18 @@ import (
 
 	"github.com/shapehost/shapebox/internal/fsidentity"
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/resourcepolicy"
 )
 
+type expectedResources struct {
+	Policy               resourcepolicy.Policy            `json:"policy"`
+	Fleet                hostruntime.FleetLimits          `json:"fleet"`
+	QualificationReserve hostruntime.QualificationReserve `json:"qualification_reserve"`
+	HostTotalBytes       uint64                           `json:"host_total_bytes"`
+}
+
 type expected struct {
+	Resources         *expectedResources           `json:"resources,omitempty"`
 	HostKernelRelease string                       `json:"host_kernel_release"`
 	Profile           hostruntime.Profile          `json:"profile"`
 	Node              string                       `json:"node"`
@@ -102,6 +111,16 @@ func valid(p expected, c capture) bool {
 		return false
 	}
 	g := r.HostGeneration
+	// ValidQualificationEvidence checks the measured cgroups and executable.
+	// Match the envelope to the independently pinned service and preflight.
+	want, got := p.Resources, g.ResourceEnvelope
+	if (want == nil) != (got == nil) {
+		return false
+	}
+	if want != nil && (got.Policy != want.Policy || got.HostTotalBytes != want.HostTotalBytes ||
+		got.Fleet != want.Fleet || got.QualificationReserve == nil || *got.QualificationReserve != want.QualificationReserve) {
+		return false
+	}
 	// Installer preflight records /proc/sys/kernel/osrelease. The runtime
 	// appends uname.Version after uname.Release with a single separator.
 	// The guest kernel digest is a different field in Artifacts.

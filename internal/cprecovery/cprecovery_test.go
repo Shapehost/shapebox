@@ -393,7 +393,7 @@ func sealedBackup(t *testing.T, origin string, keys KeyIdentity, refs []Artifact
 		t.Fatal(err)
 	}
 	m := BackupManifest{Format: backupFormat, CreatedAt: time.Now().UTC(), SnapshotAt: time.Now().UTC(), Source: SourceIdentity{Schema: "cp", Database: "agents", ExternalOrigin: origin},
-		Migrations: migrationState(migrations.Embedded()), Keys: keys, Files: map[string]FileDigest{}, Artifacts: ArtifactSummary{References: len(refs)}}
+		Migrations: migrationState(migrations.Embedded()), Keys: keys, Files: map[string]FileDigest{}, Inventory: InventorySummary{Tables: 1, Rows: 1}, Artifacts: ArtifactSummary{References: len(refs)}}
 	for _, name := range []string{dumpFile, inventoryFile, artifactsFile} {
 		sum, n, err := hashProtected(filepath.Join(dir, name))
 		if err != nil {
@@ -691,6 +691,51 @@ func TestReceiptGatesStartup(t *testing.T) {
 			if _, err := LoadConfiguredReceipt(c); !errors.Is(err, errStartup) {
 				t.Fatal("pin bypassed receipt validation", err)
 			}
+		}
+	})
+	t.Run("artifact evidence", func(t *testing.T) {
+		c := cfg
+		c.RecoveryReceiptFile = filepath.Join(privateDir(t), "receipt.json")
+		for _, fixture := range []Receipt{good, v2Receipt(keys, KeyIdentity{NodeCACertSHA256: strings.Repeat("a", 64), ExecutionSigningPublicKey: "source"}, SourceExecutionKeyRetained)} {
+			fixture.Artifacts = &ArtifactVerification{}
+			raw, err := json.Marshal(fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			zero, err := json.Marshal(fixture.Artifacts)
+			if err != nil || bytes.Count(raw, zero) != 1 {
+				t.Fatal("invalid artifact fixture", err)
+			}
+			check := func(counts map[string]any, valid bool) {
+				t.Helper()
+				edited, err := json.Marshal(counts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data := bytes.Replace(raw, zero, edited, 1)
+				writeSecret(t, c.RecoveryReceiptFile, data)
+				c.RecoveryReceiptSHA256 = sha256Hex(data)
+				_, err = LoadConfiguredReceipt(c)
+				if (valid && err != nil) || (!valid && !errors.Is(err, errStartup)) {
+					t.Errorf("%s artifacts %s, want valid=%t, got %v", fixture.Format, edited, valid, err)
+				}
+			}
+			check(map[string]any{}, false)
+			counts := map[string]any{"references": 0, "verified": 0, "logical_mib": 0, "duration_ms": 0}
+			check(counts, true)
+			for _, name := range []string{"references", "verified", "logical_mib", "duration_ms"} {
+				delete(counts, name)
+				check(counts, false)
+				counts[name] = nil
+				check(counts, false)
+				counts[name] = -1
+				check(counts, false)
+				counts[name] = 0
+			}
+			counts["logical_mib"] = 1
+			check(counts, false)
+			counts["references"], counts["verified"], counts["duration_ms"] = 1, 1, 2
+			check(counts, true)
 		}
 	})
 	t.Run("fencing evidence", func(t *testing.T) {

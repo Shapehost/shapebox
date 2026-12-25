@@ -194,7 +194,10 @@ the runtime role gets `SELECT, INSERT` on `audit_checkpoints` and nothing more. 
    without the split, so neither a later `search_path` nor a temporary table in a pooled
    session can redirect its writes. It then requires the schema to be at
    this release (`database schema is not current for this release; run shapebox db migrate`).
-   `shapebox bootstrap` with the split checks the schema the same way and never migrates.
+   With the split, `shapebox bootstrap` checks the migration ledger first,
+   then verifies the runtime login and grants before preparing a token file.
+   The same checks apply to `--renew-expired`. Correct the configured login or
+   reconcile its privileges before retrying. Bootstrap never migrates in this mode.
 
 Without the split, nothing changes: the control plane and `shapebox bootstrap` migrate at start
 as before, and every control-plane start logs one line beginning `audit_role_split: off:`.
