@@ -9062,3 +9062,25 @@ recorded 134 passes without skips, including the new future heartbeat
 case during takeover. Both runs passed three Android capture replays,
 reported no leftover test databases or roles and stopped both servers.
 The general workflow preceded the preview stream regression test.
+
+## Managed PostgreSQL restore and scheduled copy
+
+The non-root [restore runner](../../../scripts/ci/restore-tests.sh)
+now requires nine additional passes across four tests. A focused local
+PostgreSQL 16 run with the race detector passed all nine without skips.
+Both clusters passed the database and role cleanup checks and stopped.
+Public and named schema restores matched the superuser baseline. The
+tests also exercised missing privileges, a grant and retry, a non-superuser
+restore check and recovery from a local copy after pruning. Other client
+major versions were simulated. Off-site durability and installed recovery
+remain unverified by these fixtures.
+
+At `b8955de61` the [hosted PostgreSQL 16 run](https://github.com/Shapehost/shapebox/actions/runs/51744560179/job/159963057035)
+recorded 143 passes and no skips, including all nine new cases. The
+runner found no leftover restore target, temporary source database or
+test roles. Both servers stopped.
+
+The [hosted disk recovery](../../reports/scheduled-fenced-2026-12-16.md#hosted-disk-recovery-on-25-december)
+at `e5c18ec72` passed after correcting the target fixture locale. The
+restore job recorded 145 passes without skips. M7-01 still needs a
+separate installation, independent key custody and measured objectives.

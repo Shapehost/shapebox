@@ -139,7 +139,9 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 	if sourceSystem == system {
 		t.Fatal("expected independent target")
 	}
-	fresh := newTarget(t, openTarget(t, dsn), dsn, schema, "https://recovered.dr.test")
+	// Both private clusters use initdb --no-locale. Inherit the same C
+	// locale even on runners that also provide en_US.utf8.
+	fresh := newTargetWithLocale(t, openTarget(t, dsn), dsn, schema, "https://recovered.dr.test", false)
 	backendKey := cprecovery.BackendKey{ID: dest.ID, ConfigSHA256: ref.BackendConfigSHA256}
 	opts := cprecovery.RestoreOptions{
 		Backup: opened, TargetConfigPath: fresh.configPath, PostgresBin: pg,
