@@ -36,9 +36,7 @@ func (pin teardownEnrollmentPin) installationSource(nodes *enrollment.Store, wan
 			return zero, ErrConflict
 		}
 		local, evidence, err := observe(ctx, expected)
-		if err != nil || assignmentReviewExpired(ctx) || local.NodeID != expected.NodeID || local.PlanDigest != expected.InstallPlanSHA256 ||
-			local.PlanFile != hex.EncodeToString(p.PlanFile[:]) || local.Intent != hex.EncodeToString(p.Intent[:]) ||
-			local.Complete != hex.EncodeToString(p.Complete[:]) || local.DataIdentity != p.DataIdentity {
+		if err != nil || assignmentReviewExpired(ctx) || !expected.matchesInstallation(local) {
 			return zero, ErrConflict
 		}
 		digest, err := pin.enrollmentDigest(ctx, nodes, want, expected, evidence)
@@ -47,4 +45,11 @@ func (pin teardownEnrollmentPin) installationSource(nodes *enrollment.Store, wan
 		}
 		return expected, nil
 	}
+}
+
+func (s teardownReviewScope) matchesInstallation(local teardownproof.Installation) bool {
+	p := s.Installation
+	return local.NodeID == s.NodeID && local.PlanDigest == s.InstallPlanSHA256 &&
+		local.PlanFile == hex.EncodeToString(p.PlanFile[:]) && local.Intent == hex.EncodeToString(p.Intent[:]) &&
+		local.Complete == hex.EncodeToString(p.Complete[:]) && local.DataIdentity == p.DataIdentity
 }

@@ -477,6 +477,17 @@ set of evidence. The [single-installation reader](../../internal/nodeteardown/re
 uses the same plan checks and refuses additional journals.
 Neither comparison supplies the separate two-admin approvals.
 
+The [historical disclosure check](../../internal/machines/teardown_inventory_successor.go)
+compares one independently pinned installation and enrollment with
+the exact signed inventory and both administrator signatures. Supply
+the complete audit history retained at disclosure and the independently
+authenticated successor for that installation. The verifier checks the
+chain from its first row through the pinned successor and requires the
+last row to be the matching disclosure event. Do not select a convenient
+prefix of a later history. This private comparison checks the event
+against the original approval window. It cannot confirm present access,
+replace a fresh control-plane check or authorize changes to archives.
+
 The [export verifier](../../internal/machines/teardown_inventory_approval.go)
 requires deletion and reservation release for every machine. It checks
 project, machine and operation identifiers and both stop and delete

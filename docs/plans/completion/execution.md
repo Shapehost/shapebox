@@ -9051,6 +9051,16 @@ key roles, including unused publishers. An installed independent witness,
 authenticated head publication and operational custody remain open.
 Neither fixture authorizes teardown or upgrade.
 
+## Original installation attribution on 25 December
+
+At `7fb95945b`, the [Linux service lock suite](https://github.com/Shapehost/shapebox/actions/runs/51754240514/job/159994026784)
+verified 460 required passes. The broader unit job logged 26 skips.
+The locked fixture rejected a missing original installation and changes
+to its plan, DATA identity, completion or node. The two-installation
+comparison used synthetic receipts. The locked test at this revision
+used one completed teardown. Installed review of retained archives and
+fresh administrator approval remain open.
+
 ## Hosted heartbeat recovery on 25 December
 
 At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)
