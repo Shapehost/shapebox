@@ -9458,3 +9458,20 @@ cases, response decoding and timing checks. Hosted Linux still needs to
 exercise the real DATA lock, installer plan replacement, changed workspace,
 directory sync, clock regression and rotation or revocation during sync.
 No installed teardown, admission change or release gate is authorized.
+
+### Cold disclosure across PostgreSQL and Linux on 25 December
+
+The [hosted handoff job](https://github.com/Shapehost/shapebox/actions/runs/51791185679/job/160112690162)
+at `d60e66f` passed the exact, missing and invalid successor cases and
+cancellation after commit. Those cases simulated the local observation.
+The [new joint test](../../design/teardown-freshness.md#local-installation-during-cold-disclosure)
+uses an isolated Linux process for every local read. Linux vet with
+integration tags passed for both packages. The runner selected the new
+parent in local test discovery. Hosted execution of both cases and their
+children remains pending.
+
+At `6816ce5` the [service tests](https://github.com/Shapehost/shapebox/actions/runs/51794913454/job/160124578188)
+passed TestUpgradeNodeHealthAck and TestUpgradeHealthStage/ack_stable.
+The [agent package](https://github.com/Shapehost/shapebox/actions/runs/51794913454/job/160124578206)
+passed without individual upgrade case results. The interruption runner
+now requires named passes for the echo, publication and identity checks.

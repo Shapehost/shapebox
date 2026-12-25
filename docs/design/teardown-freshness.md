@@ -1213,6 +1213,17 @@ invalidates the review. The callback cannot reuse the observer later.
 
 The caller must maintain exclusive ownership between samples and withhold
 any disclosure result until the final check succeeds. These local checks
-cannot authenticate a remote custodian. The PostgreSQL handoff fixture
-still supplies a simulated observation. Connecting both sides on an
-installed host and verifying independent custody remain open.
+cannot authenticate a remote custodian. The standalone PostgreSQL cases
+use a simulated observation. In the [joint handoff](../../internal/machines/teardown_cold_source_integration_test.go),
+an [isolated Linux child](../../internal/nodeteardown/teardown_enrolled_joint_linux_test.go)
+captures the installer plan and completion journal before ticket redemption.
+After enrollment it holds the blocked planner's DATA lock through the
+predecessor checks, disclosure commit, successor checks and recovery read.
+The child receives no database credentials.
+
+One case replaces the plan with identical bytes after the parent verifies
+the single committed export. Both the issuer response and recovery must be
+withheld. The original audit event must remain the only export. The stable
+case requires recovery from the retained approvals and the same successor.
+Both cases use disposable evidence and a simulated witness. Installed
+review and independent custody remain open.
