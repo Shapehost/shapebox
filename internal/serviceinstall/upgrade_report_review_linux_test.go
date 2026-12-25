@@ -143,7 +143,7 @@ func checkReportData(t *testing.T, name string) {
 }
 
 func TestUpgradeFirstReportWitness(t *testing.T) {
-	for _, name := range []string{"stable", "second marker replacement", "late marker replacement", "wrong authorization", "planning", "wrong issuer", "wrong witness", "second observation drift"} {
+	for _, name := range []string{"stable", "second marker replacement", "late marker replacement", "wrong authorization", "planning", "planning signature", "wrong issuer", "wrong witness", "second observation drift"} {
 		t.Run(name, func(t *testing.T) { checkFirstReportWitness(t, name) })
 	}
 }
@@ -166,6 +166,27 @@ func checkFirstReportWitness(t *testing.T, name string) {
 	replaceMarker := func() {
 		writeMarker(j.pending + ".new")
 		journalOK(t, os.Rename(j.pending+".new", j.pending))
+	}
+	if name == "planning signature" {
+		// Supply the correct head and fresh challenge, signed for planning.
+		// Verify the signature independently before testing the report reader.
+		planning, calls := s.Fetch, 0
+		s.firstReportSHA256 = hash(raw)
+		s.Fetch = func(ctx context.Context, node string, nonce [32]byte) (upgradeCurrentReply, error) {
+			reply, err := planning(ctx, node, nonce)
+			journalOK(t, err)
+			msg := append([]byte(upgradeCurrentDomain), nonce[:]...)
+			if reply.digest() != r.latest || !ed25519.Verify(s.Witness, append(msg, r.latest...), reply.Signature) {
+				t.Fatal("invalid planning fixture")
+			}
+			calls++
+			return reply, nil
+		}
+		got, digest, err := s.current(t.Context())
+		if calls != 1 || err != ErrRecoveryRequired || digest != "" || got.Envelope != "" || got.Signature != nil || got.Proofs != nil {
+			t.Fatal("first report reader did not reject a valid planning signature")
+		}
+		return
 	}
 	if name == "planning" {
 		if _, err := r.replyLocked(t.Context(), j.data, s.NodeID, [32]byte{1}); err != ErrRecoveryRequired {

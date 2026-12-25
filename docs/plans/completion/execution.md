@@ -9201,7 +9201,29 @@ The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51768299
 at `0292e221a` confirmed 509 distinct required passes. Both first-report
 groups passed, including changes to the journal path, device or inode,
 marker replacement during either refresh, and drift in the second
-observation. The responder refused planning signatures and mismatched
-authorization, issuer and witness inputs. The wider unit run logged
+observation. The planning responder refused a terminal marker. The reader
+rejected a first-report signature used for planning or with altered
+capability bytes. Mismatched authorization, issuer and witness inputs
+also failed. The wider unit run logged
 26 skips. The fixture did not acknowledge a report or establish
 exclusive service ownership on an installed host.
+
+## Recovery point selection on 25 December
+
+At `686b51223` the [separate-cluster restore job](https://github.com/Shapehost/shapebox/actions/runs/51770011387/job/160044849446)
+logged 152 passes without skips. A different manifest stopped the
+scratch check. The disk fixture rejected the wrong digest before
+artifact verification and found no target schema, keys or receipt.
+The selected copy passed fenced restore and takeover. The job stopped
+the disposable object store and found no leftover target database,
+temporary source database or test roles. The fixture supplied the
+expected digest. An operator still needs a separately retained record
+for the selected recovery point.
+
+## Launch intervals on 25 December
+
+At `f0d83bfc1` the [Linux source guards](https://github.com/Shapehost/shapebox/actions/runs/51769621041/job/160043709352)
+passed 210 cases, including the launch budget before copying, cancellation
+after simulated root and data clones exceeded their budget, and selection of the longest interval
+before rounding. The privileged transition test skipped. These fixtures
+do not identify the cause of the earlier installed launch delay.
