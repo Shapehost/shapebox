@@ -10430,3 +10430,22 @@ bytes and the publisher withheld the digest.
 Hosted joint testing requires all 21 input and eight restart cases.
 The supervisor still holds the current digest in memory. Independent
 retention across supervisor exit and installed review remain open.
+
+### Witness digest retention on 25 December
+
+S04 verified all 28 snapshot cases, the late snapshot exchange and
+the joint process handoff in the [isolated Linux job at 089336a66](https://github.com/Shapehost/shapebox/actions/runs/51842779727/job/160277168619).
+
+The [retention reader and writer](../../design/teardown-freshness.md#retaining-witness-digests-after-writer-exit)
+passed 23 race cases locally. All nine disposable PostgreSQL 16 restart
+cases passed. A same-byte replacement of the retained successor during
+signing caused the supervisor to withhold a buffered response. Lost
+reply and pin and seed drift also passed. The host path guard caught
+direct joins in the initial change and passed after the writer and
+reader adopted the central path helper. Owner lock, Linux integration
+vet, shell syntax and the witness and publisher race tests passed.
+
+Hosted verification of the new retention cases remains pending.
+The fixture proves reopening after the writer exits. The supervisor
+still selects the phase. Independent current state, durable replay
+protection and installed review remain open.

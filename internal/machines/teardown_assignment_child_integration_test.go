@@ -22,7 +22,7 @@ import (
 func newAssignmentChild(t *testing.T, ctx context.Context) (
 	[32]byte,
 	func(context.Context, string, [32]byte) (teardownAssignmentAnchor, []byte, error),
-	func(teardownAssignmentAnchor, teardownAssignmentAnchor, [32]byte, [32]byte, []byte),
+	func(context.Context, teardownAssignmentAnchor, teardownAssignmentAnchor, [32]byte, [32]byte, []byte),
 	func(string),
 ) {
 	t.Helper()
@@ -44,8 +44,12 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 	}
 
 	var phase, previous, next string
-	var current [32]byte
-	provision := func(retained, latest teardownAssignmentAnchor, inventory, execution [32]byte, snapshot []byte) {
+	custody := filepath.Join(root, "custody")
+	if err := os.Mkdir(custody, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var prior [32]byte
+	provision := func(step context.Context, retained, latest teardownAssignmentAnchor, inventory, execution [32]byte, snapshot []byte) {
 		t.Helper()
 		dir, err := os.MkdirTemp(root, "phase-")
 		if err != nil {
@@ -56,8 +60,22 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 			os.WriteFile(filepath.Join(dir, "snapshot"), snapshot, 0600) != nil {
 			t.Fatal("provision witness phase")
 		}
+		// Only the retention writer receives the reviewed pair. Wait for it
+		// to exit before allowing a fresh reader to answer any challenge.
+		current := sha256.Sum256(raw)
+		writer := exec.CommandContext(step, exe, "-test.run=^TestAssignmentRetentionChild$")
+		writer.Dir = custody
+		writer.Env = []string{"SHAPEBOX_TEST_RETAIN_CHILD=1", "GORACE=atexit_sleep_ms=0"}
+		writer.Stdin = bytes.NewReader(append(prior[:], current[:]...))
+		if err := writer.Run(); err != nil {
+			t.Fatal("retention writer", err)
+		}
+		if phase == "" {
+			prior = current
+		} else {
+			prior = [32]byte{}
+		}
 		previous, phase = phase, dir
-		current = sha256.Sum256(raw)
 	}
 	fetch := func(step context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 		t.Helper()
@@ -77,24 +95,38 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 		}
 		// Supply the supervisor's current digest independently of the request
 		// and the selected directory, even when testing a restored directory.
-		r, w, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer r.Close()
-		n, err := w.Write(current[:])
-		if w.Close() != nil || err != nil || n != len(current) {
-			t.Fatal("send current pin")
-		}
-		cmd.ExtraFiles = []*os.File{r}
-		cmd.Env = []string{"SHAPEBOX_TEST_WITNESS_CHILD=serve", "GORACE=atexit_sleep_ms=0"}
-		if mode != "" {
-			cmd.Env[0] = "SHAPEBOX_TEST_WITNESS_CHILD=" + mode
-		}
-		cmd.Stdin = bytes.NewReader(append(nonce[:], node...))
 		var result bytes.Buffer
-		cmd.Stderr = &result
-		err = cmd.Run()
+		var runErr error
+		held := withAssignmentPin(step, custody, previous != "", func(current [32]byte) error {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			n, err := w.Write(current[:])
+			if w.Close() != nil || err != nil || n != len(current) {
+				t.Fatal("send current pin")
+			}
+			cmd.ExtraFiles = []*os.File{r}
+			cmd.Env = []string{"SHAPEBOX_TEST_WITNESS_CHILD=serve", "GORACE=atexit_sleep_ms=0"}
+			if mode != "" {
+				cmd.Env[0] = "SHAPEBOX_TEST_WITNESS_CHILD=" + mode
+			}
+			cmd.Stdin = bytes.NewReader(append(nonce[:], node...))
+			cmd.Stderr = &result
+			runErr = cmd.Run()
+			return nil
+		})
+		if mode == "late_retention" {
+			if held != ErrConflict || runErr != nil || result.Len() <= ed25519.SignatureSize {
+				t.Fatal("expected buffered reply and failed custody recheck", held, runErr)
+			}
+			return zero, nil, ErrConflict
+		}
+		if held != nil {
+			t.Fatal("retained witness pin unavailable", held)
+		}
+		err := runErr
 		if mode != "" {
 			want := map[string]int{"interrupt": 27, "late_snapshot": 28, "stale_phase": 29}[mode]
 			if want == 0 || err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want || result.Len() != 0 {
@@ -118,6 +150,22 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 		return head, sig, nil
 	}
 	return [32]byte(pub.Bytes()), fetch, provision, func(mode string) { next = mode }
+}
+
+func TestAssignmentRetentionChild(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_RETAIN_CHILD") != "1" {
+		t.Skip("requires private retention fixture")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	input, err := io.ReadAll(io.LimitReader(os.Stdin, 65))
+	if err != nil || len(input) != 64 {
+		t.Fatal("invalid retention pair")
+	}
+	dir, err := os.Getwd()
+	if err != nil || retainAssignmentPin(ctx, dir, [32]byte(input), [32]byte(input[32:])) != nil {
+		t.Fatal("retention failed")
+	}
 }
 
 func TestAssignmentWitnessChild(t *testing.T) {
@@ -168,6 +216,13 @@ func TestAssignmentWitnessChild(t *testing.T) {
 		sig := ed25519.Sign(key, message)
 		switch mode {
 		case "serve":
+		case "late_retention":
+			// A same-byte replacement outside the snapshot directory is visible
+			// only to the supervisor holding the retained descriptors.
+			target := filepath.Join(filepath.Dir(dir), "custody", "successor")
+			if os.WriteFile(target+".new", pin, 0600) != nil || os.Rename(target+".new", target) != nil {
+				t.Fatal("replace retained pin")
+			}
 		case "interrupt":
 			os.Exit(27)
 		case "late_snapshot":
@@ -191,7 +246,7 @@ func TestAssignmentWitnessChild(t *testing.T) {
 			os.Exit(29)
 		}
 	}
-	if err != nil || mode != "serve" || !coldInputMatches(ctx, seedFile, &seed) {
+	if err != nil || (mode != "serve" && mode != "late_retention") || !coldInputMatches(ctx, seedFile, &seed) {
 		t.Fatal("witness refused challenge")
 	}
 	body, err := json.Marshal(head)

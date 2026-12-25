@@ -1371,7 +1371,7 @@ inventory, execution and witness public keys. The reader keeps the pins
 file and parent open and verifies the bytes before reading history,
 immediately before signing and again before returning the response.
 
-The fixture supervisor keeps the current digest in memory and sends
+The fixture supervisor reopens the retained digest and sends
 exactly 32 bytes over a dedicated pipe to each new witness. Restoring
 the entire earlier directory cannot select that digest. The request
 still contains only a nonce and node ID. This protects the fixture
@@ -1379,3 +1379,25 @@ against directory rollback while the supervisor remains current.
 A restarted supervisor needs independently authenticated current state.
 The fixture does not establish that custody or review all installed
 execution keys.
+
+### Retaining witness digests after writer exit
+
+A separate fixture writer [retains the reviewed digest](../../internal/machines/teardown_assignment_retention.go)
+in a private directory for one disclosure. It creates the predecessor
+exclusively and syncs the file and directory. Once the approved export
+commits, a second writer checks the predecessor against the original pin
+and creates a distinct successor the same way. Either failure requires
+review of any occupied destination. Never retry by overwriting it.
+
+The supervisor chooses the phase independently of the snapshot directory.
+It waits for the writer to exit, opens the required files for each new
+challenge and holds their descriptors through witness exit. It compares
+the identities and bytes again before releasing a buffered response. Any
+occupied successor blocks the earlier phase. The later phase requires
+both files. Missing evidence cannot select a different phase.
+
+The separately checked audit chain and approvals establish the connection
+between the two observations. The stored digests alone cannot prove it.
+The fixture still trusts the supervisor for the current phase and uses
+one account. It cannot detect a coordinated rollback of all storage and
+the supervisor. Independent custody and installed review remain open.

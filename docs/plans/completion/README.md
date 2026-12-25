@@ -206,7 +206,8 @@ action or installed evidence.
    across witness signing. A [fresh witness process](../../design/teardown-freshness.md#witness-process-restart-on-25-december)
    answers issuer and publisher challenges across the export. A separate
    digest rejects a [restored witness directory](../../design/teardown-freshness.md#restoring-a-witness-directory-on-25-december)
-   before signing. Independent retention and direct
+   before signing. The [retained digests](../../design/teardown-freshness.md#retaining-witness-digests-after-writer-exit)
+   survive writer exit. Independent retention and direct
    review on an installed host remain open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)

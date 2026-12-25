@@ -172,7 +172,7 @@ func coldProcessReview(t *testing.T, name, child string) {
 			t.Fatal(err)
 		}
 		defer clear(raw)
-		provision(tip, latest, scope.Key, [32]byte(execution), raw)
+		provision(step, tip, latest, scope.Key, [32]byte(execution), raw)
 	}
 	requests := 0
 	fixture.publish = func(ctx context.Context, f coldPublicationFixture) coldRetentionReply {
