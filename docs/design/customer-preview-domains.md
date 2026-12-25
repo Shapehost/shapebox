@@ -687,7 +687,11 @@ The wake transaction takes the idle lock and checks the binding under a
 shared project lock. Only a running machine can reuse a live route for
 the same request. A new request must pass the key and host retention
 checks. An idle resume uses the earlier of session and proof expiry
-for the final audit write. A retry while resuming returns the existing
+for the final audit write. If the [audit write waits](../../internal/machines/preview_customer_wake_audit_integration_test.go)
+past that limit, an earlier proof deadline returns a conflict. An
+earlier or equal session deadline returns an authorization error.
+Both refusals roll back the resume and its audit event.
+A retry while resuming returns the existing
 operation. Wake creates no route and grants no traffic.
 
 [Admission tests](../../internal/machines/preview_customer_wake_integration_test.go)
@@ -761,6 +765,22 @@ The test supplies DNS evidence, operator signatures and TLS metadata.
 It does not establish public DNS, certificate trust, a browser form
 submission or a live guest connection.
 
+### Cancellation and cleanup
+
+[Bootstrap](../../internal/previewgateway/bootstrap_cancel_test.go)
+checks request and gateway cancellation before calling the store.
+Gateway shutdown cancels outstanding redemption work. A late store
+reply or cancellation while updating the limiter must leave no cookie
+in the response. The gateway drops the new session hint if the final
+check fails. Redemption may already have committed, so the caller
+must obtain a new ticket if the first one was consumed.
+
+After withdrawal the [attachment test](../../internal/machines/preview_customer_attachment_integration_test.go)
+checks that another project or binding cannot release the first or discard the second
+attachment. With approval lookup unavailable, the original binding can
+discard an unsent open and release the other attachment. The released
+row remains for accounting.
+
 ## Private assignment reload on 17 December 2026
 
 The [Unix reader](../../internal/machines/preview_customer_file.go)
@@ -803,6 +823,12 @@ It exercises the file loader, dashboard and gateway together. Deployment
 still requires an independently maintained operator, protected installation
 inputs, certificate selection and fresh authorization during TLS handling.
 The control-plane command continues to use its existing shared listener.
+
+A supervisor can sample [PublicationCurrent](../../internal/machines/preview_customer_current.go)
+on a loaded assignment without opening a browser session. It checks the
+stored proof before and after a fresh operator challenge. Cancellation
+or withdrawal before the first check prevents an operator call. A
+successful sample grants no authority for a later handshake or request.
 
 ## Customer TLS approval on 17 December 2026
 

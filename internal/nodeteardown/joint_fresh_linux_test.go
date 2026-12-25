@@ -112,6 +112,14 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		}
 		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &client})
 	}
+	// Reusing DATA and the install plan does not transfer a prior review.
+	// Change only one independently supplied journal digest at a time.
+	otherIntent, otherCompletion := r.original, r.original
+	otherIntent.Intent = sum([]byte("another installation intent"))
+	otherCompletion.Complete = sum([]byte("another installation completion"))
+	if otherIntent == r.original || otherCompletion == r.original {
+		t.Fatal("expected distinct installation journal pins")
+	}
 	blocked, err := buildWithLockedReview(ctx, r.env, r.in, func(p *planner, h Host, rebuild func() bool) error {
 		r.locked()
 		if h != host || p.blockedDigest == r.before.Digest || !slices.Equal(p.unattributed, r.before.Unattributed) {
@@ -121,11 +129,15 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 			original: r.original, qualification: r.authority.Qualification,
 			receipt: r.acceptance.ReceiptSHA256, decision: dvJSON(t, r.in.Decision),
 		}
-		for _, field := range []string{"DATA identity", "receipt", "decision"} {
+		for _, field := range []string{"DATA identity", "intent", "completion", "receipt", "decision"} {
 			wrong := pins
 			switch field {
 			case "DATA identity":
 				wrong.original.DataIdentity[0] ^= 1
+			case "intent":
+				wrong.original = otherIntent
+			case "completion":
+				wrong.original = otherCompletion
 			case "decision":
 				wrong.decision = append([]byte(" "), pins.decision...)
 			case "receipt":
@@ -197,6 +209,15 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		t.Fatal("another installation reached authority", err)
 	}
 	t.Log("another installation refused before authority")
+	for field, original := range map[string]teardownproof.Installation{"intent": otherIntent, "completion": otherCompletion} {
+		wrong = record
+		wrong.original = original
+		if err := reviewRetainedPairedRecord(ctx, r.env, r.in, wrong, r.signed, review, fetch); err != errInventoryPreview || reads != 3 || walks != 3 || answers != 0 || checks != 1 || ctx.Err() != nil {
+			t.Fatal("changed installation journal reached authority or rebuild", field, err, reads, walks, answers, checks)
+		}
+		r.locked()
+	}
+	t.Log("same DATA with changed installation intent or completion refused before authority")
 	// The inputs are independently supplied and syntactically valid. A
 	// mismatch with local evidence must stop before any remote observation.
 	pub, _, err := ed25519.GenerateKey(nil)
