@@ -8547,3 +8547,14 @@ object. Local worker execution failed at the Linux openat2 requirement.
 Linux AMD64 compilation and vet passed. The focused runner selected
 70 distinct required results. Worker execution and installed M4-02
 verification remain open.
+
+## Android teardown observation review on 25 December
+
+The [report tests](../../../internal/androidacceptance/clock_review_test.go)
+reproduced archived acceptance after omitting a transient runtime.
+Both review paths also accepted contradictory observations for retirement,
+deletion and leaks. The shared checker now compares the complete ordered
+operation list with the clean scan and distinguishes an existing deletion
+from driver cleanup. Eleven focused tests passed with race detection and
+shuffling, including both deletion paths and an already stopped source.
+Simulated reports cannot establish installed cleanup or qualify M0-10.

@@ -589,6 +589,12 @@ no ADB exposure findings. The boot ID and container epoch must remain
 constant and the agent and profile comparisons must pass. From cycle
 two onward the previous checkpoint must be retired.
 
+A recorded source stop must precede checkpoint retirement and report
+`stopped`. A source already deleted must have the matching cleanup
+receipt assertion and no stop attempt. Both paths require a retired
+checkpoint and an empty leak scan that echoes the full operation list,
+including transient runtimes.
+
 The reviewer cannot replay the observer scan. A two-cycle pilot
 reports `m0_10_count_met=false`. Even a consistent 100-cycle report yields
 `installed_acceptance=false` because this check alone cannot establish

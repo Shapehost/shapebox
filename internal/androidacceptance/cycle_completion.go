@@ -123,6 +123,11 @@ func (r *Report) checkpointBaseline() (string, string, error) {
 	return direction, button, nil
 }
 
+const (
+	existingCheckpointCleanup  = "existing deletion has a matching checkpoint cleanup receipt"
+	requestedCheckpointCleanup = "retained checkpoint retired with artifacts removed"
+)
+
 var resumeIncarnation = regexp.MustCompile(`^boot ([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}) container_epoch [0-9a-f]{64} agent_match=true profile_match=true$`)
 
 // checkSequence checks the evidence shared by live and archived reports.
@@ -229,7 +234,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				continue
 			}
 			for cursor < len(r.Assertions) && r.Assertions[cursor].Cycle == 0 {
-				if slices.Contains(finalSteps, r.Assertions[cursor].ID) {
+				if r.Assertions[cursor].ID == "teardown.stop" || slices.Contains(finalSteps, r.Assertions[cursor].ID) {
 					return fmt.Errorf("premature teardown assertion at cycle %d", c.Cycle)
 				}
 				cursor++
@@ -285,15 +290,50 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		}
 	}
 	next := 0
+	stopped := false
+	deletion := "deleted"
 	for _, a := range r.Assertions[cursor:] {
 		if a.Cycle != 0 {
 			return fmt.Errorf("unexpected extra assertion at cycle %d", a.Cycle)
+		}
+		if a.ID == "teardown.stop" {
+			if stopped || next != 0 || !a.Passed || a.Observed != "stopped" {
+				return fmt.Errorf("inconsistent source stop")
+			}
+			stopped = true
+			continue
 		}
 		if !slices.Contains(finalSteps, a.ID) {
 			continue
 		}
 		if next == len(finalSteps) || a.ID != finalSteps[next] || !a.Passed {
 			return fmt.Errorf("invalid or out-of-order %s assertion", a.ID)
+		}
+		switch a.ID {
+		case "teardown.checkpoint_delete":
+			if a.Expected == existingCheckpointCleanup && !stopped {
+				deletion = "already deleted"
+			} else if a.Expected != requestedCheckpointCleanup {
+				return fmt.Errorf("inconsistent checkpoint cleanup path")
+			}
+			if a.Observed != "retired" {
+				return fmt.Errorf("inconsistent checkpoint retirement")
+			}
+		case "teardown.deleted":
+			if a.Observed != deletion {
+				return fmt.Errorf("inconsistent source deletion")
+			}
+		case "teardown.leaks":
+			// The archived observer echo includes transient runtimes that
+			// cannot be reconstructed from the successful cycles alone.
+			clean := Leaks{
+				Version: 1, Verb: "leaks", Operations: operations,
+				LiveProcesses: []string{}, WorkPaths: []string{}, Cgroups: []string{},
+				Namespaces: []string{}, HostADBListens: []string{},
+			}
+			if a.Observed != fmt.Sprintf("%+v", clean) {
+				return fmt.Errorf("inconsistent teardown leak scan")
+			}
 		}
 		next++
 	}
