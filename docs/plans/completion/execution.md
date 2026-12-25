@@ -9934,3 +9934,19 @@ agent cases. Results are pending. The local inventory guard, Linux integration
 vet, shell syntax and nine portable race tests passed. Intent and backup
 publication, the installed command, rollback and installed evidence remain
 open. No installed operations ran.
+
+### Upgrade intent on 25 December
+
+The hosted source guards and unit suites passed at `4e5b5b6b6` and
+`fbf7a49c2`. The [handoff job](https://github.com/Shapehost/shapebox/actions/runs/51818938650/job/160201123896)
+passed the freeze transition, forward observations and quiescence record.
+The [admission job](https://github.com/Shapehost/shapebox/actions/runs/51819073183/job/160201632329)
+also passed the node stop and admission record tests.
+
+The [intent publisher](../../design/upgrade-report.md#recording-intent)
+now connects the plan, protected originals, journal and target staging under
+the service locks. Local Linux integration vet, the path inventory guard,
+shell syntax and nine portable race tests passed. Hosted Linux evidence
+remains pending for 20 plan cases, 25 backup cases, 18 intent cases and
+two publication sequences. Installed preflight and command integration,
+rollback, recovery and installed proof remain open. No host operation ran.

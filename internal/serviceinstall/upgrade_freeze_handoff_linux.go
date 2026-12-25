@@ -5,7 +5,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
@@ -39,29 +38,14 @@ func commitHelperQuiescent(ctx context.Context, prefix *freezePrefix, stage *ter
 	return recordHelperQuiescent(ctx, stage, &records, proof, plan, check, syncFile)
 }
 
-// The publisher fills the observed intent time and backup descriptor
-// before returning. The terminal result is available only on success.
+// The caller supplies the protected backup parent and authenticated
+// history. This attempt owns the backup descriptor through completion.
 type freezeHandoff struct {
-	stageDir, opt, source *os.File
-	input                 upgradeCompletionInput
-	target                upgradeJournalStamp
-	nodeConfig, nodeCA    []byte
-	certificate           [32]byte
-	prepare               prepareUpgradeHeartbeat
-	terminal              upgradegrant.Terminal
-}
-
-func (h *freezeHandoff) published(e upgradePlanEvidence, stage *terminalStage) (upgradeCompletionInput, upgradeHistoricalProof, error) {
-	var zero upgradeCompletionInput
-	if len(h.input.prior) != 1 {
-		return zero, upgradeHistoricalProof{}, ErrRecoveryRequired
-	}
-	in := h.input
-	in.stage = stage
-	in.prior = slices.Clone(in.prior)
-	proof := upgradeHistoricalProof{e, in.prior[0]}
-	if !in.validObservations(proof) {
-		return zero, upgradeHistoricalProof{}, ErrRecoveryRequired
-	}
-	return in, proof, nil
+	stageDir, opt, source, backupRoot *os.File
+	input                             upgradeCompletionInput
+	target                            upgradeJournalStamp
+	nodeConfig, nodeCA                []byte
+	certificate                       [32]byte
+	prepare                           prepareUpgradeHeartbeat
+	terminal                          upgradegrant.Terminal
 }

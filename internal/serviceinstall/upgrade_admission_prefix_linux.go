@@ -12,7 +12,7 @@ func stagedAdmission(data *os.File, before *upgradeJournalSnapshot, proof upgrad
 }
 
 func liveAdmissionPrefix(data *os.File, before *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int) (*upgradeJournalSnapshot, error) {
-	if data == nil || before == nil || (next != 1 && next != 2) {
+	if data == nil || before == nil || next < 0 || next > 2 {
 		return nil, ErrRecoveryRequired
 	}
 	current, err := scanUpgradeJournal(data, nil)

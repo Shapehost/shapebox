@@ -5,6 +5,13 @@ import (
 	"os"
 )
 
+// Only the active writer may advance its own plan-only attempt. The caller
+// pins the original services, durable backups and live agent identity.
+func recordUpgradeIntent(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {
+	updated, _, err := advanceStoppedJournal(ctx, s, authenticated, proof, plan, 0, check, syncFile)
+	return updated, err
+}
+
 // The live writer must verify the staged executable, original services
 // and agent identity through both syncs before closing admission.
 func recordStaged(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {

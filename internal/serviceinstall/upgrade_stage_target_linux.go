@@ -9,10 +9,10 @@ import (
 
 // The intent publisher has already returned under the same service locks.
 // Do not treat an interrupted release as a source or a successful stage.
-func (h *freezeHandoff) stageTarget(ctx context.Context, roots *upgradeServiceRoots, before *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, helper upgradeHelperProcess, in *upgradeCompletionInput, control *upgradeFreezerControl, timer *upgradeReviewClock) error {
+func (h *freezeHandoff) stageTarget(ctx context.Context, roots *upgradeServiceRoots, before *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, helper upgradeHelperProcess, in *upgradeCompletionInput, control *upgradeFreezerControl, timer *upgradeReviewClock, published *upgradeJournalSnapshot) error {
 	data := roots.data
 	intent, err := liveAdmissionPrefix(data, before, proof, plan, 1)
-	if err != nil || h.checkStaged(ctx, *in, proof, plan, helper, roots, intent) != nil {
+	if err != nil || !reflect.DeepEqual(intent, published) || h.checkStaged(ctx, *in, proof, plan, helper, roots, intent) != nil {
 		return ErrRecoveryRequired
 	}
 	files := upgradeFormFiles{backups: in.backups, units: roots.units.pin, config: roots.config.pin, forwarding: proof.Installed.Forwarding != nil}

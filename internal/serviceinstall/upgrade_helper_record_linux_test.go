@@ -12,6 +12,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestUpgradeIntentRecord(t *testing.T) {
+	testStoppedRecord(t, 0)
+}
+
 func TestStagedRecord(t *testing.T) {
 	testStoppedRecord(t, 1)
 }
@@ -48,6 +52,8 @@ func testStoppedRecord(t *testing.T, next int) {
 	t.Helper()
 	write := recordHelperVerified
 	switch next {
+	case 0:
+		write = recordUpgradeIntent
 	case 1:
 		write = recordStaged
 	case 2:
@@ -65,6 +71,10 @@ func testStoppedRecord(t *testing.T, next int) {
 	}
 	stages := upgradegrant.CompletedStages()
 	fileName := stages[next] + ".json"
+	predecessor := "plan.json"
+	if next > 0 {
+		predecessor = stages[next-1] + ".json"
+	}
 	cases := []string{
 		"stable", "wrong_prefix", "stale_snapshot", "existing_record", "stage_residue", "existing_marker", "ack_temp",
 		"lost_authority", "late_authority", "record_sync", "attempt_sync", "record_replaced", "late_marker", "late_cancel", "lost_lock",
@@ -93,14 +103,17 @@ func testStoppedRecord(t *testing.T, next int) {
 				journalOK(t, e)
 			}
 			journalOK(t, os.MkdirAll(dir, 0700))
-			journalOK(t, exclusive(dir+"/plan.json", []byte(records["plan.json"]), 0600))
-			for _, stage := range stages[:next] {
-				file := stage + ".json"
+			writePrefix := func(file string) {
+				t.Helper()
 				body := records[file]
-				if stage == stages[next-1] && name == "wrong_prefix" {
-					body = records[stages[next]+".json"]
+				if file == predecessor && name == "wrong_prefix" {
+					body = records[fileName]
 				}
 				journalOK(t, exclusive(dir+"/"+file, []byte(body), 0600))
+			}
+			writePrefix("plan.json")
+			for _, stage := range stages[:next] {
+				writePrefix(stage + ".json")
 			}
 			stagePath := filepath.Join(data.Name(), terminalStageName)
 			journalOK(t, os.Mkdir(stagePath, 0700))
@@ -138,7 +151,7 @@ func testStoppedRecord(t *testing.T, next int) {
 			var retain string
 			switch name {
 			case "stale_snapshot":
-				replace(stages[next-1] + ".json")
+				replace(predecessor)
 			case "existing_record":
 				retain = destination
 			case "stage_residue":
@@ -204,14 +217,14 @@ func testStoppedRecord(t *testing.T, next int) {
 			if _, changed := before.records[attempt][fileName]; changed {
 				t.Fatal("mutated authenticated prefix")
 			}
-			if name == "stable" || next == 1 && name == "heartbeat" {
+			if name == "stable" || next <= 1 && name == "heartbeat" {
 				journalOK(t, err)
 				current, err := scanUpgradeRecords(data)
 				journalOK(t, err)
-				if next == 1 && settled != nil {
-					staged, e := stagedAdmission(data, settled, proof, plan)
-					if e != nil || !reflect.DeepEqual(staged, after) {
-						t.Fatal("cannot carry staged snapshot into admission", e)
+				if next <= 1 && settled != nil {
+					prefix, e := liveAdmissionPrefix(data, settled, proof, plan, next+1)
+					if e != nil || !reflect.DeepEqual(prefix, after) {
+						t.Fatal("cannot carry journal snapshot into the next stage", e)
 					}
 				}
 				if !reflect.DeepEqual(current, after) {

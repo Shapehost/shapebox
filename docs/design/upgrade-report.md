@@ -462,6 +462,27 @@ uses that result and its original start time. Enrollment, rotation and a
 duplicate post are skipped for that iteration. A failed exchange never falls
 through to ordinary startup.
 
+### Recording intent
+
+The [private publisher](../../internal/serviceinstall/upgrade_publish_intent_linux.go)
+requires an independently authenticated proposal, settled history, pinned
+source and original helper, service locks and exclusive freezer control.
+It checks the source digest and destination before creating a new attempt.
+It writes the canonical plan exclusively and syncs the plan, attempt,
+journal and DATA directories. The journal must still extend the original
+history after the first directory creation and each subsequent sync.
+
+The caller supplies a protected root-owned 0700 directory at
+`DATA/service-upgrade-backups`. Each plan gets a new directory named
+by its digest, separate from the record-only journal. The
+[backup writer](../../internal/serviceinstall/upgrade_publish_backups_linux.go)
+compares the live service units and preflight with the expected originals,
+preserves their bytes, mode and ownership, and syncs the files and directory.
+The publisher syncs the backup parent and checks both copies again across
+the intent append. It passes the verified journal and open backup directory
+directly to staging. A partial write remains for recovery. No subsequent
+attempt can adopt a leftover directory.
+
 ### Staging the target release
 
 The private [staging path](../../internal/serviceinstall/upgrade_stage_target_linux.go)
@@ -514,8 +535,8 @@ installer passes the original service locks and freezer descriptors
 directly to the stop step. Recovery cannot reconstruct this ownership.
 
 The combined path rejects installations with an envelope before publication.
-The earlier publisher and installed command are still needed to exercise
-the full sequence on a host.
+The installed command still needs to supply the authenticated proposal,
+protected directories and continuous service exclusion for a host drill.
 
 ### Stopping the original helper
 

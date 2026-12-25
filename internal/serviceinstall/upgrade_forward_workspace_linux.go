@@ -26,11 +26,11 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	if handoff != nil {
 		// Stage one cannot yet measure an envelope with the node stopped.
 		// Refuse before publishing intent or performing any service operation.
-		if handoff.source == nil || handoff.target != (upgradeJournalStamp{}) || handoff.stageDir == nil || handoff.opt == nil || handoff.prepare == nil || handoff.terminal.Valid() || evidence.Generation.ResourceEnvelope != nil || evidence.Installed.Config.ResourceEnvelope {
+		if publish != nil || handoff.backupRoot == nil || handoff.input.backups != nil || len(handoff.input.prior) != 0 || handoff.source == nil || handoff.target != (upgradeJournalStamp{}) || handoff.stageDir == nil || handoff.opt == nil || handoff.prepare == nil || handoff.terminal.Valid() || evidence.Generation.ResourceEnvelope != nil || evidence.Installed.Config.ResourceEnvelope {
 			return ErrRecoveryRequired
 		}
 	}
-	if authenticated == nil || upgradeReviewExpired(ctx) || exclusive == nil || publish == nil || !helper.pinned() {
+	if authenticated == nil || upgradeReviewExpired(ctx) || exclusive == nil || (handoff == nil && publish == nil) || !helper.pinned() {
 		return ErrRecoveryRequired
 	}
 	services, err := lockUpgradeServiceRoots(data, units, config, TeardownUnitDir, configRoot)
@@ -147,22 +147,21 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 		}
 		closed := &freezePrefix{}
 		observed.closed = closed
-		publishIntent := publishLocked
+		defer func() {
+			if in.backups != nil {
+				in.backups.Close()
+			}
+		}()
 		publishLocked = func(step context.Context) error {
 			timer := upgradeReviewClock{clock: time.Now}
-			if timer.sample().IsZero() || publishIntent(step) != nil {
-				return ErrRecoveryRequired
-			}
+			var intent *upgradeJournalSnapshot
 			var e error
-			stage, e = pinTerminalStage(data, handoff.stageDir)
-			if e != nil || !intact() {
-				return ErrRecoveryRequired
-			}
-			in, proof, e = handoff.published(evidence, stage)
+			in, proof, intent, e = handoff.publishIntent(step, services, authenticated, reviewed, evidence, plan, helper, &control, &timer)
 			if e != nil {
 				return ErrRecoveryRequired
 			}
-			if handoff.stageTarget(step, services, authenticated, proof, plan, helper, &in, &control, &timer) != nil {
+			stage = in.stage
+			if handoff.stageTarget(step, services, authenticated, proof, plan, helper, &in, &control, &timer, intent) != nil {
 				return ErrRecoveryRequired
 			}
 			stopped, e := handoff.closeAdmission(step, services, authenticated, proof, plan, helper, in, &control, &timer, observe, closed)
