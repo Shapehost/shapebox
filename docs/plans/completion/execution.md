@@ -10296,3 +10296,19 @@ six first-delivery cases. These Linux cases await execution. The local
 run passed 52 top-level race tests, owner lock and host path guards,
 shell syntax and Linux integration vet. Two ownership cases require root
 and skipped locally. Independent custody and installed recovery remain open.
+
+### Stored issuer review on 25 December
+
+S08 verified the [corrected source guard](https://github.com/Shapehost/shapebox/actions/runs/51837207588/job/160259428633)
+and [Linux tests at 4af730ff3](https://github.com/Shapehost/shapebox/actions/runs/51837207588/job/160259428744).
+All 22 digest directory cases including foreign ownership and 19
+conditional promotion cases passed.
+
+The [first report review](../../design/upgrade-report.md#serving-a-reopened-inventory)
+keeps the digest lock through both issuer calls. Nine Linux cases require
+an exact receipt on success, empty evidence on refusal, retention of the
+marker and release of the lock. Hosted execution remains pending.
+Local checks passed 52 top-level race tests, owner lock and host path
+guards, shell syntax and Linux integration vet. Both foreign-owner cases
+skipped locally. Independent custody, installed recovery and retirement
+after a prior full rollback remain open.

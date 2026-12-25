@@ -221,7 +221,9 @@ action or installed evidence.
    [Conditional promotion](execution.md#conditional-rollback-promotion-on-25-december)
    and [archive reopen](execution.md#signed-inventory-archive-on-25-december)
    passed in disposable storage. The [reopened witness](execution.md#reopened-inventory-challenges-on-25-december)
-   requires an independently retained current digest. Custody remains open.
+   requires an independently retained current digest. The [first report
+   review](execution.md#stored-issuer-review-on-25-december) holds the
+   digest lock across both witnesses. Custody remains open.
    Verify source node restart and an independent heartbeat on an installed
    host before claiming successful rollback.
 3. **M0-10** needs an available approved qualification host and verified

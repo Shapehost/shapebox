@@ -1232,3 +1232,12 @@ terminal marker and binds the signature to the report capability.
 
 The operator must protect the directory names and supply the independent
 digest. The local reader cannot detect rollback of all copies together.
+
+For the first report, the issuer review holds that same digest lock
+across both issuer challenges and both journal challenges. It checks
+the stored prefix and signed archive before and after each issuer call.
+This catches an in-place rewrite during the final issuer refresh, even
+when the directory entries and the bytes still match. The final DATA
+and marker comparisons follow the last storage callback. Failure
+returns no issuer evidence. The review leaves the marker in place and
+cannot acknowledge settlement.

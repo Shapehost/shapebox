@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -309,41 +310,50 @@ func checkFirstReportWitness(t *testing.T, name string) {
 
 // A cold witness must still bind the first delivery to the exact marker.
 // Neither planning nor a different capability may reuse its signature.
+func storedReportFixture(t *testing.T) (firstReportFixture, inventoryPins, inventoryArchive, func(string)) {
+	t.Helper()
+	ctx := t.Context()
+	f := newFirstReportFixture(t, "stable")
+	r := f.responder
+	writeMarker := func(path string) {
+		journalOK(t, os.WriteFile(path, f.raw, 0400))
+		journalOK(t, os.Chown(path, int(UID), int(GID)))
+	}
+	writeMarker(f.j.pending)
+	open := func(path string) *os.File {
+		journalOK(t, os.Chmod(path, 0700))
+		dir, err := os.Open(path)
+		journalOK(t, err)
+		return dir
+	}
+	archiveRoot, pinRoot := t.TempDir(), t.TempDir()
+	a := inventoryArchive{dir: open(archiveRoot), node: f.s.NodeID, witness: f.s.Witness, syncFile: (*os.File).Sync}
+	pins := inventoryPins{dir: open(pinRoot), anchor: hash([]byte("previous")), syncFile: (*os.File).Sync}
+	head, err := r.observe(ctx)
+	journalOK(t, err)
+	r.observe = nil
+	digest, err := a.store(ctx, head)
+	journalOK(t, err)
+	if digest != r.latest {
+		t.Fatal("unexpected archive digest")
+	}
+	journalOK(t, pins.advance(ctx, pins.anchor, digest))
+	journalOK(t, a.dir.Close())
+	journalOK(t, pins.dir.Close())
+	a.dir, pins.dir = open(archiveRoot), open(pinRoot)
+	t.Cleanup(func() { a.dir.Close(); pins.dir.Close() })
+	f.responder = r
+	return f, pins, a, writeMarker
+}
+
 func TestInventoryFirstReportLocked(t *testing.T) {
 	for _, name := range []string{"stable", "stale_latest", "wrong_capability", "marker_exchange", "archive_exchange", "planning"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
-			f := newFirstReportFixture(t, "stable")
+			f, pins, a, writeMarker := storedReportFixture(t)
 			r := f.responder
-			writeMarker := func(path string) {
-				journalOK(t, os.WriteFile(path, f.raw, 0400))
-				journalOK(t, os.Chown(path, int(UID), int(GID)))
-			}
-			writeMarker(f.j.pending)
-			open := func(path string) *os.File {
-				journalOK(t, os.Chmod(path, 0700))
-				dir, err := os.Open(path)
-				journalOK(t, err)
-				return dir
-			}
-			archiveRoot, pinRoot := t.TempDir(), t.TempDir()
-			a := inventoryArchive{dir: open(archiveRoot), node: f.s.NodeID, witness: f.s.Witness, syncFile: (*os.File).Sync}
-			pins := inventoryPins{dir: open(pinRoot), anchor: hash([]byte("previous")), syncFile: (*os.File).Sync}
-			head, err := r.observe(ctx)
-			journalOK(t, err)
-			r.observe = nil
-			digest, err := a.store(ctx, head)
-			journalOK(t, err)
-			if digest != r.latest {
-				t.Fatal("unexpected archive digest")
-			}
-			journalOK(t, pins.advance(ctx, pins.anchor, digest))
-			journalOK(t, a.dir.Close())
-			journalOK(t, pins.dir.Close())
-			a.dir, pins.dir = open(archiveRoot), open(pinRoot)
-			defer a.dir.Close()
-			defer pins.dir.Close()
-
+			archiveRoot, digest := a.dir.Name(), r.latest
+			var err error
 			capability := bytes.Clone(f.raw)
 			switch name {
 			case "stale_latest":
@@ -395,6 +405,100 @@ func TestInventoryFirstReportLocked(t *testing.T) {
 			retained, err := os.ReadFile(f.j.pending)
 			if err != nil || !bytes.Equal(retained, f.raw) {
 				t.Fatal("lost original terminal marker", err)
+			}
+		})
+	}
+}
+
+func TestStoredIssuerReview(t *testing.T) {
+	for _, name := range []string{"stable", "early_archive", "late_archive", "late_pin", "late_marker", "late_journal", "late_signature", "missing_fetch", "stale_latest"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f, pins, a, writeMarker := storedReportFixture(t)
+			w, r := f.w, f.responder
+			fetch, sign := w.Fetch, r.sign
+			visits, signs := 0, 0
+			r.sign = func(c context.Context, msg []byte) ([]byte, error) {
+				signs++
+				return sign(c, msg)
+			}
+			rewrite := func(path string) {
+				t.Helper()
+				raw, err := os.ReadFile(path)
+				journalOK(t, err)
+				var before, after unix.Stat_t
+				journalOK(t, unix.Stat(path, &before))
+				for range 100 {
+					journalOK(t, os.WriteFile(path, raw, 0600))
+					journalOK(t, unix.Stat(path, &after))
+					if after.Ctim != before.Ctim {
+						return
+					}
+					time.Sleep(time.Millisecond)
+				}
+				t.Fatal("rewrite did not advance ctime")
+			}
+			w.Fetch = func(c context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
+				visits++
+				if lock, err := pins.lock(c); err == nil {
+					lock.Close()
+					t.Fatal("issuer called without inventory lock")
+				}
+				h, sig, err := fetch(c, node, install, nonce)
+				if err != nil || len(sig) != ed25519.SignatureSize {
+					t.Fatal("issuer fixture failed", err)
+				}
+				if visits == 1 && name == "early_archive" {
+					rewrite(a.dir.Name() + "/" + r.latest + ".snapshot")
+				}
+				if visits == 2 {
+					switch name {
+					case "late_archive":
+						rewrite(a.dir.Name() + "/" + r.latest + ".snapshot")
+					case "late_pin":
+						rewrite(pins.dir.Name() + "/0001.pin")
+					case "late_marker":
+						writeMarker(f.j.pending + ".new")
+						journalOK(t, os.Rename(f.j.pending+".new", f.j.pending))
+					case "late_journal":
+						rewrite(f.dir + "/intent.json")
+					case "late_signature":
+						sig[0] ^= 1
+					}
+				}
+				return h, sig, err
+			}
+			wantVisits, wantSigns := 2, 2
+			switch name {
+			case "missing_fetch":
+				w.Fetch = nil
+				wantVisits, wantSigns = 0, 0
+			case "stale_latest":
+				r.latest = pins.anchor
+				wantVisits, wantSigns = 0, 0
+			case "early_archive":
+				wantVisits, wantSigns = 1, 0
+			}
+			got, err := w.reviewStoredFirstReportLocked(ctx, f.j.data, f.s, f.prior, []string{f.row}, f.s.NodeID, f.raw, r, pins, a)
+			if visits != wantVisits || signs != wantSigns {
+				t.Fatal("unexpected witness calls", visits, signs, err)
+			}
+			if name == "stable" {
+				journalOK(t, err)
+				receipt, err := os.ReadFile(f.dir + "/receipt.json")
+				journalOK(t, err)
+				if got.Receipt != string(receipt) || got.Head.Count != 1 || got.Head.SHA256 != hash([]byte(f.row)) || got.Report.Receipt != hash(receipt) {
+					t.Fatal("wrong issuer evidence")
+				}
+			} else if err != ErrRecoveryRequired || got != (upgradeReportIssuerEvidence{}) {
+				t.Fatal("released uncertain evidence", err)
+			}
+			lock, err := pins.lock(ctx)
+			journalOK(t, err)
+			journalOK(t, lock.Close())
+			raw, err := os.ReadFile(f.j.pending)
+			if err != nil || !bytes.Equal(raw, f.raw) {
+				t.Fatal("terminal marker lost")
 			}
 		})
 	}
