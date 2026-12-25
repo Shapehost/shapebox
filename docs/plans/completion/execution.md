@@ -8927,3 +8927,23 @@ without duplicating a write. The scheduled cases covered interrupted
 retention, artifact readback and custody identity. The fixture reported
 no temporary databases or roles left and stopped both servers. Installed
 recovery and independent custody remain open.
+
+## Hosted inventory and restore checks on 25 December
+
+At `73789f714` the [Linux inventory job](https://github.com/Shapehost/shapebox/actions/runs/51735507223/job/159934108786)
+recorded 592 passes without skips. The standalone comparator and the
+installation planner each passed the stable case and refused both a
+missing terminal receipt and new paired history on the final checkpoint
+read. Each ran against initial and restarted disposable workspaces.
+The [restore job](https://github.com/Shapehost/shapebox/actions/runs/51735512059/job/159934125724)
+recorded 117 passes without skips, including all 24 upgrade issuer
+checks. These fixtures did not read or authorize removal of any retained
+installation history.
+
+At `7aac7b864` the [expanded restore job](https://github.com/Shapehost/shapebox/actions/runs/51736149186/job/159936181804)
+recorded 133 passes without skips. The 16 additional results were three
+Android capture replays, one retained publisher recovery test and twelve
+backup and custody checks. Both restore jobs reported no leftover test
+databases or roles and stopped both fixture servers. Installed Android
+qualification, installed upgrade recovery and independent custody still
+require separate evidence.
