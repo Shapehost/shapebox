@@ -278,3 +278,19 @@ all 18 files in the 58,651,648-byte archive and all three receipts.
 The source comparison checked five binaries and 24 Go modules. It
 matched 28 attributions and 12 distinct notice texts against 24 module
 archives. These digests belong to this rehearsal only.
+
+### Integrated candidate on 25 December
+
+The [first runner](https://github.com/Shapehost/shapebox/actions/runs/51775667170/job/160063096832)
+and [second runner](https://github.com/Shapehost/shapebox/actions/runs/51775667170/job/160063097203)
+both checked out the test merge `71da1f7cd31b114c9d3d2a0b240a188565b6e92a`
+of `0292c7c3f` into `ae09040eb`. The two Linux AMD64 build logs agree on
+the following SHA-256 digests for `v0.0.0-ci`.
+
+| Payload | SHA-256 |
+| --- | --- |
+| Archive | `5708bfa5bef89438177b1b17811e1a645ca0811af5f94a739494fc19e9c072e1` |
+| Companion | `f9a7e8b951e3f29acebb87fbf402a0c4b5bbcc2daf1dc359ad9bd84f9f191a4a` |
+
+These values identify the test merge only. A release from a different
+commit requires its own build and review.
