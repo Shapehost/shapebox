@@ -34,36 +34,11 @@ func CustomerHTTPWithdrawalFixture(t *testing.T, s *Store, p auth.Principal, ctx
 
 // CustomerHTTPHandoffFixture follows a non-platform project owner's
 // reservation through proof and withdrawal by a separate administrator.
-func CustomerHTTPHandoffFixture(t *testing.T, s *Store, owner, admin auth.Principal, ctx context.Context, project, dashboard, shared, origin string) (*CustomerPreview, func()) {
+func CustomerHTTPHandoffFixture(t *testing.T, s *Store, owner, admin auth.Principal, ctx context.Context, project, dashboard, shared, origin string) (*CustomerPreview, func(), string, int64) {
 	t.Helper()
-	if owner.User.PlatformAdmin || !admin.User.PlatformAdmin || owner.User.ID == admin.User.ID || owner.SessionID == admin.SessionID {
-		t.Fatal("expected independent owner and administrator sessions")
-	}
 	binding, withdraw := customerHTTPFixture(t, s, owner, admin, ctx, project, dashboard, shared, origin, false, nil)
 	b := binding.proof.reservation
-	var last int64
-	check := func(action string, actor auth.Principal) {
-		t.Helper()
-		var count int
-		var seq int64
-		err := s.db.QueryRowContext(ctx, `SELECT count(*), coalesce(max(seq) FILTER (
- WHERE actor_kind='user' AND actor_id=$3 AND authn_method='session' AND auth_session_id=$4
- AND platform_admin=$5 AND project_id=$6 AND details->'generation'=to_jsonb($7::bigint)), 0)
- FROM audit_events WHERE action=$1 AND target_id=$2 AND outcome='succeeded'`,
-			action, b.BindingID, actor.User.ID, actor.SessionID, actor.User.PlatformAdmin, project, b.Generation).Scan(&count, &seq)
-		if err != nil || count != 1 || seq <= last {
-			t.Fatal("missing or inconsistent customer handoff audit", action, err)
-		}
-		last = seq
-	}
-	check("preview.customer.reserve", owner)
-	check("preview.customer.issue", admin)
-	check("preview.customer.verify", admin)
-	return binding, func() {
-		t.Helper()
-		withdraw()
-		check("preview.customer.withdraw", admin)
-	}
+	return binding, withdraw, b.BindingID, b.Generation
 }
 
 type CustomerFixtureInputs struct {

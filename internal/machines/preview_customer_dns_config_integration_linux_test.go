@@ -58,7 +58,7 @@ func TestCustomerDNSReviewHandoff(t *testing.T) {
 	cfg.Assignment, cfg.BindingID, cfg.InvalidThrough = a, b.BindingID, 0
 	pin := writeCustomerOperatorJSON(t, path, cfg)
 	// A stale floor must fail before any DNS request.
-	if out, err := s.verifyCustomerDNSFile(request(admin), admin, scope, dashboard, shared, path, pin, b.Generation); err != ErrConflict || out != (customerProofRecord{}) {
+	if review, closeReview, err := loadCustomerDNSReview(ctx, scope, dashboard, shared, path, pin, b.Generation); err != ErrConflict || closeReview != nil || review.set != nil {
 		t.Fatal("withdrawn generation", err)
 	}
 	for _, replace := range []bool{true, false} {

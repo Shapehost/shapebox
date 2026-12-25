@@ -827,7 +827,14 @@ detector passed `TestCustomerPreviewHandshake`, `TestCustomerPreviewFile`,
 `TestCustomerPreviewRecord`, `TestCustomerPreviewProof` and
 `TestObserveCustomerProof`. Withdrawal during a rejected audit commit
 returned an empty result and left neither proof nor verification event.
-The local run skipped the opt-in Chromium scenario.
+The local run skipped the opt-in Chromium scenario. The
+[hosted browser job](https://github.com/Shapehost/shapebox/actions/runs/51778642376/job/160072628545)
+at `dc0552927` passed both fresh and replayed previews, native event
+stream replay and dashboard replay. Two other jobs on that revision
+rejected direct audit assertions in the integration helper. Moving
+those assertions into the TLS test preserved the ordered actor and
+session checks. All three audit guards and the handshake then passed
+locally under the race detector.
 
 ## Private assignment reload on 17 December 2026
 
