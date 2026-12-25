@@ -9021,3 +9021,8 @@ tests also exercised missing privileges, a grant and retry, a non-superuser
 restore check and recovery from a local copy after pruning. Other client
 major versions were simulated. Off-site durability and installed recovery
 remain unverified by these fixtures.
+
+At `b8955de61` the [hosted PostgreSQL 16 run](https://github.com/Shapehost/shapebox/actions/runs/51744560179/job/159963057035)
+recorded 143 passes and no skips, including all nine new cases. The
+runner found no leftover restore target, temporary source database or
+test roles. Both servers stopped.
