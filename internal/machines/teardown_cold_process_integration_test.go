@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"net"
 	"os"
 	"os/exec"
@@ -14,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shapehost/shapebox/internal/teardownproof"
 	"golang.org/x/sys/unix"
 )
 
@@ -111,7 +109,10 @@ func TestTeardownJointColdProcessHandoff(t *testing.T) {
 
 func coldProcessReview(t *testing.T, name, child string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -137,20 +138,15 @@ func coldProcessReview(t *testing.T, name, child string) {
 	}
 	fixture := coldRetentionFixture{public: [32]byte(pub)}
 	requests := 0
-	fixture.retain = func(p teardownExportPins, o teardownproof.PairedRevalidation, key, witness [32]byte, _ teardownReviewSigner) coldRetentionReply {
-		raw, err := encodeColdSuccessorRecord(p, o, key, witness)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pin := sha256.Sum256(raw)
+	fixture.publish = func(ctx context.Context, f coldPublicationFixture) coldRetentionReply {
+		pin := f.publishForProcess(t, ctx, fixture.public, dir, name == "process_restart")
 		save := func(file string, b []byte) {
 			if err := os.WriteFile(filepath.Join(dir, file), b, 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		save("successor", raw)
 		save("digest", pin[:])
-		save("witness", witness[:])
+		save("witness", f.authority.Witness)
 		return func(step context.Context, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 			requests++
 			mode, want := "serve", 0

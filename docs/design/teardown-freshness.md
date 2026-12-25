@@ -1288,6 +1288,22 @@ fails. Fresh readers can recover the single committed successor using
 the original approvals. Changing the digest before recovery stops review
 before any installation check.
 
-The processes share a test account. The supervisor still seeds retention
+The processes share a test account. The supervisor still supplies the initial successor
 from the committed database observation. Independent storage, key custody,
 transport provisioning and administrator approval remain operator inputs.
+
+### Publishing the retained cold successor
+
+The private Unix [publisher](../../internal/machines/teardown_installation_publish.go)
+requires the original signed export, both approvals, an independently
+retained successor and separate custodian and witness keys. It challenges
+the witness and checks the restricted audit history, current administrator
+roles and maintenance state before and after the exclusive file write.
+It syncs the file and directory and compares the published bytes before
+returning the digest for separate retention.
+
+A late refusal can leave a file. Its presence does not authorize digest
+reconstruction or replacement. The process fixture obtains its digest
+from this publisher. The fixture derives both the initial successor and
+the simulated witness observation from the same database. Installed
+custody still requires independent provisioning and operator review.

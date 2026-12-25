@@ -37,9 +37,18 @@ func TestTeardownJointColdPairedHandoff(t *testing.T) {
 
 // Retain the approved observation once at commit. Only challenges may
 // cross to the reader thereafter, including on issuer recovery.
+type coldPublicationFixture struct {
+	owner, reader *Store
+	authority     teardownAssignmentAuthority
+	pins          teardownExportPins
+	inventory     teardownSignedReview
+	approvals     [2][]byte
+}
+
 type coldRetentionFixture struct {
-	public [32]byte
-	retain func(teardownExportPins, teardownproof.PairedRevalidation, [32]byte, [32]byte, teardownReviewSigner) coldRetentionReply
+	publish func(context.Context, coldPublicationFixture) coldRetentionReply
+	public  [32]byte
+	retain  func(teardownExportPins, teardownproof.PairedRevalidation, [32]byte, [32]byte, teardownReviewSigner) coldRetentionReply
 }
 type coldRetentionReply func(context.Context, [32]byte) (teardownAssignmentAnchor, []byte, error)
 
@@ -212,7 +221,16 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 
 func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation, fixture *coldRetentionFixture) {
 	t.Helper()
-	issuer, tip, nonces := testAssignmentAuthority(t, s.db, reader.db, ctx, scope)
+	issuer, tip, allNonces := testAssignmentAuthority(t, s.db, reader.db, ctx, scope)
+	// Count issuer challenges separately from the publisher's. Both use the
+	// same witness, which independently rejects reuse across both callers.
+	publisher := issuer
+	fetch := issuer.Fetch
+	nonces := map[[32]byte]bool{}
+	issuer.Fetch = func(step context.Context, id string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+		nonces[nonce] = true
+		return fetch(step, id, nonce)
+	}
 	issuer.Retained = tip
 	export, approve := testExportApprovals(t, s.db, scope, tip)
 	idle := func(step context.Context) {
@@ -327,10 +345,21 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 			if err != nil {
 				t.Fatal(err)
 			}
-			saved = checked.pairedObservation(committed())
-			if fixture != nil {
-				reply = fixture.retain(export, saved, custodian.key, custodian.witness, custodian.sign)
-				saved = teardownproof.PairedRevalidation{}
+			head := committed()
+			if fixture != nil && fixture.publish != nil {
+				// Simulate a separately retained commit observation. Never adopt the
+				// response to a publisher challenge as the retained successor.
+				publisher.Retained = head
+				reply = fixture.publish(step, coldPublicationFixture{owner: s, reader: reader, authority: publisher, pins: export, inventory: *signed, approvals: retained})
+				if reply == nil || len(allNonces) < len(nonces)+2 {
+					t.Fatal("missing publication checks")
+				}
+			} else {
+				saved = checked.pairedObservation(head)
+				if fixture != nil {
+					reply = fixture.retain(export, saved, custodian.key, custodian.witness, custodian.sign)
+					saved = teardownproof.PairedRevalidation{}
+				}
 			}
 			switch name {
 			case "drift_after_commit":
