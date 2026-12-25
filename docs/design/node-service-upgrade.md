@@ -2090,6 +2090,14 @@ rechecks the DATA lock before contacting the witness. Elapsed time
 includes both replies, the final clock sample and the closing journal
 scan, even when the supplied wall clock stalls.
 
+The [locked responder fixture](../../internal/serviceinstall/upgrade_current_responder_linux_test.go)
+uses two distinct challenges during one journal read. Each response
+requires a stable replay on both sides of signing. The caller also
+compares file identities across the entire read. Replacing the completion
+file with identical bytes between challenges must fail even if each
+response is valid in isolation. The test uses local witness keys and
+disposable journals. It cannot establish independent witness custody.
+
 The [Linux rehearsal](../../internal/serviceinstall/upgrade_issuer_next_linux.go)
 locks a separately selected DATA directory and matches its identity to
 the supplied observation. It compares all journal bytes and file stamps
