@@ -315,3 +315,29 @@ of the first accepted heartbeat. The installed apply path still needs
 the independent acknowledgement, continuous ownership and an explicit
 decision on failure before writing `node_verified`. A later first report
 cannot recreate the pre-start baseline or restart the 180-second clock.
+
+### First heartbeat during node startup
+
+The private [agent path](../../internal/nodeclient/upgrade_ack_linux.go)
+requires an explicit attempt. Ordinary heartbeats do not opt in. Before
+start the installer must pin the persisted sequence independently. Only
+the next sequence can count. The agent checks its invocation, pending
+marker and helper generation, then sends the two pending digests as
+`service_upgrade`. It requires an authenticated HTTP 200 echoing the node,
+sequence, generation and pending pair in Validating or Ready state. The
+invocation stays local. A lost reply leaves the sequence consumed.
+
+Before qualification the agent writes `service-upgrade-ack.json.tmp`,
+syncs it, renames without replacement to `service-upgrade-ack.json` and
+syncs the directory. Both the pending marker and acknowledgement must be
+single-link mode 0400 files in mode 0700 `DATA/service-agent`, all owned
+by 61002:61002. The [version 1 record](../../internal/upgradegrant/heartbeat.go)
+uses compact Go JSON in declared field order without a trailing newline.
+An existing temporary file requires recovery.
+
+The [installer](../../internal/serviceinstall/upgrade_health_ack_linux.go)
+holds both files open across the journal and process review. It checks
+the DATA lock, file identity, contents and original 180-second deadline
+again before returning the generation. This agent-owned record alone
+cannot establish independent control-plane acceptance. No installed
+command selects this path, clears the marker or writes a terminal receipt.
