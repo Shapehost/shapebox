@@ -33,12 +33,19 @@ class ExecutorReview(unittest.TestCase):
             for name in names:
                 expected[name] = hashlib.sha256(name.encode()).hexdigest()
                 lines.append('| `' + name + '` | `' + expected[name] + '` |')
+        command = 'merge=' + merge
+        lines.append(command)
         current = '\n'.join(lines)
         prior = current.replace(heading, '### Historical executor pins') + '\n'
         self.assertEqual(review.published(prior + current, merge), expected)
-        for bad in (prior, current + '\n' + current, current.replace(merge, '2' * 40),
-                    current + '\n' + lines[-1], current.replace(lines[4], ''),
-                    current.replace(lines[-1], '### Another section\n' + lines[-1]),
+        for bad in (current.replace(command, ''), current.replace(command, 'merge=' + '2' * 40),
+                    current + '\nmerge=stale', current + '\n' + lines[1],
+                    current + '\n`' + '2' * 40 + '`. Earlier version.',
+                    current + '\n> **25 December publication hold.**',
+                    current + '\n> **25 December publication\n>   hold.**',
+                    prior, current + '\n' + current, current.replace(merge, '2' * 40),
+                    current + '\n' + lines[-2], current.replace(lines[4], ''),
+                    current.replace(lines[-2], '### Another section\n' + lines[-2]),
                     current.replace(expected[review.SOURCES[0]], 'AWAITING')):
             with self.assertRaises(ValueError):
                 review.published(bad, merge)
