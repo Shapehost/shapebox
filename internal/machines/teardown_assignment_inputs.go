@@ -17,7 +17,7 @@ type assignmentWitnessPins struct {
 	Inventory, Execution, Witness, Digest [32]byte
 }
 
-func replyAssignmentInputs(ctx context.Context, snapshotPath, pinsPath string, pin [32]byte, sign teardownReviewSigner, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+func replyAssignmentInputs(ctx context.Context, snapshotPath, pinsPath string, pin, key [32]byte, sign teardownReviewSigner, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 	var zero teardownAssignmentAnchor
 	if !pairedCustodyLive(ctx) || sign == nil || pin == [32]byte{} || snapshotPath == pinsPath {
 		return zero, nil, ErrConflict
@@ -41,7 +41,7 @@ func replyAssignmentInputs(ctx context.Context, snapshotPath, pinsPath string, p
 		return zero, nil, ErrConflict
 	}
 	canonical, err := json.Marshal(pins)
-	if err != nil || !bytes.Equal(canonical, raw) || pins.Inventory == pins.Execution {
+	if err != nil || !bytes.Equal(canonical, raw) || pins.Witness != key || pins.Inventory == pins.Execution {
 		return zero, nil, ErrConflict
 	}
 	w := teardownAssignmentWitness{retained: pins.Retained, witness: pins.Witness, inventory: pins.Inventory, execution: pins.Execution}

@@ -1354,8 +1354,8 @@ answers each issuer and publisher challenge. Its setup process creates
 the ephemeral key and returns only the public key. The request contains
 the nonce and node ID. The child receives no database settings and reads
 its seed, pins and snapshot from private files. Both callers share a
-nonce check in the test supervisor. This check does not survive a
-supervisor restart.
+nonce check in the test supervisor. The witness also checks its own
+[reservation directory](#reserving-witness-challenges-across-restarts).
 
 The supervisor and children share one account. The same database still
 supplies the history and both positions. Independent provisioning, key
@@ -1401,3 +1401,21 @@ between the two observations. The stored digests alone cannot prove it.
 The fixture still trusts the supervisor for the current phase and uses
 one account. It cannot detect a coordinated rollback of all storage and
 the supervisor. Independent custody and installed review remain open.
+
+### Reserving witness challenges across restarts
+
+The private [one-use responder](../../internal/machines/teardown_assignment_replay.go)
+requires one protected directory per witness key across both disclosure
+phases. Setup binds the empty directory to that key. The responder
+verifies the supplied key against the reviewed pins, checks the snapshot
+and exclusively creates a record named by the SHA-256 digest of the nonce.
+It syncs the record and directory before signing and checks the record,
+key and directory again after signing. Cancellation, signer failure and
+lost responses consume the nonce. Recovery needs a fresh challenge.
+
+The offline fixture limits reservations to 256 per key to bound storage.
+A full directory stops signing. Never remove individual entries or reuse
+a key with a fresh directory. The fixture assumes exclusive custody and
+intact storage. An operator who can delete or roll back the directory
+can defeat this check. Independent retention and installed recovery
+remain open.

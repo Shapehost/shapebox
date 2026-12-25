@@ -10449,3 +10449,22 @@ Hosted verification of the new retention cases remains pending.
 The fixture proves reopening after the writer exits. The supervisor
 still selects the phase. Independent current state, durable replay
 protection and installed review remain open.
+
+### Witness replay checks on 25 December
+
+S04 verified all seven publication restart cases and the joint cold
+process handoff in the [isolated Linux job at d233d1125](https://github.com/Shapehost/shapebox/actions/runs/51843360589/job/160279031860).
+
+All 20 [replay cases](../../../internal/machines/teardown_assignment_replay_test.go)
+and ten disposable PostgreSQL 16 restart cases passed locally under the
+race detector. Fresh processes rejected the nonce from an interrupted
+signature and a predecessor nonce reused after disclosure. Both tests
+bypassed the supervisor's duplicate check and required no signer call
+and zero response bytes. Lost reply, pin drift, seed drift and the
+existing input, retention, snapshot, witness, publisher and stream
+tests passed. The owner lock and host path guards, Linux integration
+vet and shell syntax checks passed.
+
+Hosted joint verification remains pending. The witness relies on the
+integrity of its private reservation directory. Independent protection
+against storage rollback and installed verification remain open.

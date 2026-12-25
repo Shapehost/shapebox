@@ -128,7 +128,7 @@ func TestAssignmentInputs(t *testing.T) {
 				return sig, nil
 			}
 			nonce := [32]byte{7}
-			got, sig, err := replyAssignmentInputs(ctx, snapshotPath, path, pin, sign, tip.NodeID, nonce)
+			got, sig, err := replyAssignmentInputs(ctx, snapshotPath, path, pin, [32]byte(pub), sign, tip.NodeID, nonce)
 			if name == "stable" {
 				msg := append([]byte(assignmentHeadDomain), nonce[:]...)
 				if err != nil || got != tip || calls != 1 || !ed25519.Verify(pub, append(msg, assignmentJSON(t, tip)...), sig) {
@@ -137,7 +137,7 @@ func TestAssignmentInputs(t *testing.T) {
 				return
 			}
 			want := 0
-			if strings.HasPrefix(name, "late_") || name == "wrong_witness" {
+			if strings.HasPrefix(name, "late_") {
 				want = 1
 			}
 			if err != ErrConflict || got != (teardownAssignmentAnchor{}) || sig != nil || calls != want {

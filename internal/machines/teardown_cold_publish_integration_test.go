@@ -42,7 +42,7 @@ func (f coldPublicationFixture) publishForProcess(t *testing.T, ctx context.Cont
 		calls := 0
 		authority.Fetch = func(step context.Context, id string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 			calls++
-			refusal := calls == 2 && (name == "late_snapshot" || name == "interrupt" || name == "stale_phase" || name == "late_retention")
+			refusal := calls == 2 && (name == "late_snapshot" || name == "interrupt" || name == "stale_phase" || name == "late_retention" || name == "cross_phase_replay")
 			if refusal {
 				f.fault(name)
 			}
@@ -114,7 +114,7 @@ func (f coldPublicationFixture) publishForProcess(t *testing.T, ctx context.Cont
 		}
 	}
 	if checkRefusals {
-		for _, name := range []string{"missing_approval", "wrong_successor", "late_witness", "late_admin", "late_snapshot", "interrupt", "stale_phase", "late_retention", "exact"} {
+		for _, name := range []string{"missing_approval", "wrong_successor", "late_witness", "late_admin", "late_snapshot", "interrupt", "stale_phase", "late_retention", "cross_phase_replay", "exact"} {
 			if !t.Run(name, func(t *testing.T) { publish(t, name) }) {
 				t.FailNow()
 			}

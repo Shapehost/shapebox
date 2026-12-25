@@ -43,6 +43,14 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 		t.Fatal("witness setup", err)
 	}
 
+	replay := filepath.Join(root, "replay")
+	if err := os.Mkdir(replay, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := initAssignmentReplay(ctx, replay, [32]byte(pub.Bytes())); err != nil {
+		t.Fatal("witness replay setup", err)
+	}
+
 	var phase, previous, next string
 	custody := filepath.Join(root, "custody")
 	if err := os.Mkdir(custody, 0700); err != nil {
@@ -77,12 +85,13 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 		}
 		previous, phase = phase, dir
 	}
-	fetch := func(step context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+	run := func(step context.Context, node string, nonce [32]byte, mode string) (teardownAssignmentAnchor, []byte, error) {
 		t.Helper()
 		var zero teardownAssignmentAnchor
-		mode := next
-		next = ""
 		if phase == "" || !pairedCustodyLive(step) || !reviewIdentity.MatchString(node) || nonce == [32]byte{} {
+			if mode != "" {
+				t.Fatal("fault did not reach witness process", mode)
+			}
 			return zero, nil, ErrConflict
 		}
 		cmd := exec.CommandContext(step, exe, "-test.run=^TestAssignmentWitnessChild$")
@@ -128,7 +137,7 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 		}
 		err := runErr
 		if mode != "" {
-			want := map[string]int{"interrupt": 27, "late_snapshot": 28, "stale_phase": 29}[mode]
+			want := map[string]int{"interrupt": 27, "late_snapshot": 28, "stale_phase": 29, "replay": 30}[mode]
 			if want == 0 || err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want || result.Len() != 0 {
 				t.Fatal("unexpected witness fault", mode, err)
 			}
@@ -148,6 +157,28 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 		}
 		// The authority verifies the signature over its nonce and this head.
 		return head, sig, nil
+	}
+	// Inject duplicates below the supervisor's own nonce check. Each run
+	// uses a new witness process and reopens the current custody pin.
+	var predecessorNonce [32]byte
+	fetch := func(step context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+		t.Helper()
+		mode := next
+		next = ""
+		if mode == "cross_phase_replay" {
+			if previous == "" || predecessorNonce == [32]byte{} || nonce == predecessorNonce {
+				t.Fatal("missing distinct predecessor challenge")
+			}
+			return run(step, node, predecessorNonce, "replay")
+		}
+		head, sig, err := run(step, node, nonce, mode)
+		if mode == "interrupt" {
+			return run(step, node, nonce, "replay")
+		}
+		if previous == "" && err == nil {
+			predecessorNonce = nonce
+		}
+		return head, sig, err
 	}
 	return [32]byte(pub.Bytes()), fetch, provision, func(mode string) { next = mode }
 }
@@ -207,8 +238,8 @@ func TestAssignmentWitnessChild(t *testing.T) {
 	exchanged, called := false, false
 	sign := func(step context.Context, message []byte) ([]byte, error) {
 		called = true
-		if mode == "stale_phase" {
-			t.Fatal("stale phase reached signer")
+		if mode == "stale_phase" || mode == "replay" {
+			t.Fatal("unsafe challenge reached signer", mode)
 		}
 		if !coldInputMatches(step, seedFile, &seed) {
 			return nil, ErrConflict
@@ -237,13 +268,18 @@ func TestAssignmentWitnessChild(t *testing.T) {
 		}
 		return sig, nil
 	}
-	head, sig, err := replyAssignmentInputs(ctx, path, filepath.Join(dir, "pins"), [32]byte(pin), sign, string(req[32:]), [32]byte(req))
+	replay := filepath.Join(filepath.Dir(dir), "replay")
+	pub := [32]byte(key.Public().(ed25519.PublicKey))
+	head, sig, err := replyAssignmentOnce(ctx, path, filepath.Join(dir, "pins"), replay, [32]byte(pin), pub, sign, string(req[32:]), [32]byte(req))
 	if err == ErrConflict && head == (teardownAssignmentAnchor{}) && sig == nil && pairedCustodyLive(ctx) {
 		if exchanged {
 			os.Exit(28)
 		}
 		if mode == "stale_phase" && !called {
 			os.Exit(29)
+		}
+		if mode == "replay" && !called {
+			os.Exit(30)
 		}
 	}
 	if err != nil || (mode != "serve" && mode != "late_retention") || !coldInputMatches(ctx, seedFile, &seed) {
