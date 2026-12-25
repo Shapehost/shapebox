@@ -210,6 +210,22 @@ two-cycle run. The second requires that pilot and a later complete
 Use the same harness alias for the same verified harness revision.
 Preserve separate run IDs, bundle pins and witness proofs for each run.
 
+A completed run stays in the summary even if a later attempt fails.
+Read the completion fields alongside these counts of runs with a failure
+reference and no diagnosis. Each count uses the same host, profile,
+release and harness as the corresponding completion check.
+
+| Selection | Counts of undiagnosed runs |
+|---|---|
+| Pair | `selected_linux_disk_100_undiagnosed_runs` across A and B |
+| `android` | `selected_android_2_undiagnosed_runs` and `selected_android_100_undiagnosed_runs` on B |
+| `linux_network` | `selected_linux_network_2_undiagnosed_runs` and `selected_linux_network_100_undiagnosed_runs` on the chosen host |
+
+The checker omits counts for unselected campaigns. Each campaign can
+have at most one undiagnosed run per matching host because the checker
+refuses another attempt in that context until a diagnosis is recorded.
+Zero can also mean no attempt was recorded.
+
 The remaining totals cover the entire ledger. Review every failure and
 interruption even if another run completed. Verify order against the
 original timestamps.

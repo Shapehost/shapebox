@@ -386,6 +386,14 @@ and `selected_android_100_after_2_complete` against the original host B
 receipts. Overall campaign totals include other hosts and releases.
 Review the recorded order, cold readiness and cleanup separately.
 
+Review the selected undiagnosed counts for disk, network and Android
+alongside the historical completions. For example, a successful Android
+pilot followed by a failed cold readiness check can leave
+`selected_android_2_complete` true and
+`selected_android_2_undiagnosed_runs` at one. Find that attempt in the
+protected ledger and investigate before repeating the pilot. Reconcile
+the global `undiagnosed_runs` separately for other hosts and releases.
+
 For M0-12, present Linux, Android, storage and checkpoints for independent proceed or revise
 decisions. Use measured throughput and remaining bookings to update the
 delivery estimate.

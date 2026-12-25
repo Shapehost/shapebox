@@ -160,3 +160,7 @@ accepted the exact interval and rejected a duration two nanoseconds
 short in both live and serialized reports. The full acceptance package
 passed locally with Go 1.27.3. These simulations do not establish an
 installed Android lifecycle result.
+
+Using the reader from `c2585db4f` with the new regression tests reproduced
+the false acceptance in both report forms at both cycle counts. The
+focused cases passed with the race detector at `a60a366d0`.

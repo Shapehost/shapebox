@@ -151,12 +151,18 @@ def review(stream):
                   admission=False, qualification=False)
     if selection is not None:
         pair = {selection['host_a'], selection['host_b']}
-        matching = disk_hosts_by_context.get(configuration_key(selection), set())
+        disk = configuration_key(selection)
+        matching = disk_hosts_by_context.get(disk, set())
         result['selected_linux_disk_100_complete_host_count'] = len(pair & matching)
+        # Historical completions can coexist with later unexplained failures.
+        result['selected_linux_disk_100_undiagnosed_runs'] = sum(
+            ('linux_disk_100', (host, *disk)) in undiagnosed for host in pair)
     for campaign, context in selected.items():
         pilot = FIRST[campaign]
         result[f'selected_{pilot}_complete'] = (pilot, context) in contexts
         result[f'selected_{campaign}_after_2_complete'] = campaign in after_pilot
+        for name in (pilot, campaign):
+            result[f'selected_{name}_undiagnosed_runs'] = int((name, context) in undiagnosed)
     return result
 
 
