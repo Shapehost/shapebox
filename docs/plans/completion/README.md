@@ -224,7 +224,9 @@ action or installed evidence.
    requires an independently retained current digest. The [first report
    review](execution.md#stored-issuer-review-on-25-december) holds the
    digest lock across both witnesses. [Terminal retirement](execution.md#terminal-retirement-after-rollback-on-25-december)
-   replays the prior rollback and the later completion. Custody remains open.
+   replays the prior rollback and the later completion. [Lost reply
+   recovery](execution.md#rollback-promotion-recovery-on-25-december)
+   needs independent confirmation of the current digest. Custody remains open.
    Verify source node restart and an independent heartbeat on an installed
    host before claiming successful rollback.
 3. **M0-10** needs an available approved qualification host and verified

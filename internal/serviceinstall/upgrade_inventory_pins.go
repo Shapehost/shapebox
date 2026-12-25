@@ -23,9 +23,9 @@ type inventoryPins struct {
 }
 
 type inventoryPrefix struct {
-	head   string
-	seen   map[string]bool
-	stamps []retirementStamp
+	previous, head string
+	seen           map[string]bool
+	stamps         []retirementStamp
 }
 
 func (p inventoryPins) open() (*os.File, error) {
@@ -94,7 +94,7 @@ func (p inventoryPins) scan(ctx context.Context, held *os.File, resync bool) (in
 			if !validHash(next) || prefix.seen[next] {
 				return ErrRecoveryRequired
 			}
-			prefix.head = next
+			prefix.previous, prefix.head = prefix.head, next
 			prefix.seen[next] = true
 			if resync && i == len(names)-1 {
 				return p.syncFile(f)

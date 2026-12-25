@@ -1206,6 +1206,22 @@ detect removal of a complete suffix.
 The tests use disposable storage. The custodian still needs independent
 protection against rollback.
 
+## Recovering a lost promotion reply
+
+The [recovery reader](../../internal/serviceinstall/upgrade_rollback_recovery.go)
+requires the original predecessor digest and independent confirmation
+of the current digest. The intended successor alone cannot establish
+that the write committed. If independent confirmation is unavailable,
+keep both versions and leave recovery pending.
+
+Under the digest directory lock, the reader checks that the final row
+connects those exact digests with no intervening update. It reopens
+both signed archive entries, replays both journal views, checks the
+independent health record and challenges the issuer twice. The file
+identities and complete digest prefix must remain stable through the
+last challenge. Success returns the confirmed digest. Failure returns
+no digest. Neither outcome signs a snapshot or appends a row.
+
 ## Signed inventory archive
 
 The [archive](../../internal/serviceinstall/upgrade_inventory_archive.go)

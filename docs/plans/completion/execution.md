@@ -10328,3 +10328,21 @@ confirmation. These cases await execution. The portable run passed 53
 top-level race tests. Owner lock and host path guards, shell syntax and
 Linux integration vet passed. Two foreign-owner cases skipped locally.
 Installed delivery, independent custody and recovery remain open.
+
+### Rollback promotion recovery on 25 December
+
+S08 verified 26 archive cases including foreign ownership in the
+[Linux job at 8fdf59df3](https://github.com/Shapehost/shapebox/actions/runs/51837563565/job/160260537643).
+The [Linux job at f390386ca](https://github.com/Shapehost/shapebox/actions/runs/51838198444/job/160262589648)
+passed 21 planning cases, six first-report cases and both signed
+rollback replays against reopened stores.
+
+[Lost reply recovery](../../design/upgrade-report.md#recovering-a-lost-promotion-reply)
+passed 21 local cases within 53 top-level race tests. A fixture lost
+the response after a successful append, closed both stores and verified
+the commit without another write. The Linux replay cases now require
+the same recovery on both rollback paths and preservation of the
+original pin file. Hosted execution of those changes remains pending.
+Owner lock and host path guards, Linux integration vet and shell syntax
+passed. Two ownership cases skipped locally. Independent confirmation,
+protected custody and installed recovery remain open.

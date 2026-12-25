@@ -88,7 +88,22 @@ func testCapturedRollback(t *testing.T, data *os.File, f *upgradeFixture, catalo
 	journalOK(t, archive.dir.Close())
 	archive.dir = openArchive()
 	staged := func(step context.Context) (upgradeCurrentReply, error) { return archive.load(step, successor) }
-	digest, err := signer.promoteRollback(ctx, staged, pins.current, pins.advance)
+	// Commit the real append but lose its reply. The failed promotion
+	// must not disclose a digest or attempt to advance a second time.
+	advances := 0
+	lost := func(step context.Context, previous, next string) error {
+		advances++
+		if advances != 1 || previous != predecessor || next != successor {
+			t.Fatal("unexpected promotion attempt", advances)
+		}
+		journalOK(t, pins.advance(step, previous, next))
+		return ErrRecoveryRequired
+	}
+	if got, err := signer.promoteRollback(ctx, staged, pins.current, lost); err != ErrRecoveryRequired || got != "" || advances != 1 {
+		t.Fatal("released uncertain promotion", got, err, advances)
+	}
+	pinPath := filepath.Join(root, "0001.pin")
+	committed, err := os.Stat(pinPath)
 	journalOK(t, err)
 	journalOK(t, dir.Close())
 	journalOK(t, archive.dir.Close())
@@ -96,6 +111,22 @@ func testCapturedRollback(t *testing.T, data *os.File, f *upgradeFixture, catalo
 	pins.dir, err = os.Open(root)
 	journalOK(t, err)
 	defer pins.dir.Close()
+
+	// Reconcile the reopened stores with the independently retained
+	// successor, without the original observer or a snapshot signing key.
+	signer.prior.observe = nil
+	signer.prior.sign = nil
+	digest, err := signer.recoverPromotion(ctx, pins, archive, signed.digest())
+	if err != nil || digest != successor {
+		t.Fatal("failed to recover committed promotion", err)
+	}
+	entries, err := os.ReadDir(root)
+	journalOK(t, err)
+	reopened, err := os.Stat(pinPath)
+	journalOK(t, err)
+	if len(entries) != 1 || !os.SameFile(committed, reopened) || !committed.ModTime().Equal(reopened.ModTime()) {
+		t.Fatal("recovery changed the committed pin")
+	}
 	latest, err := pins.current(ctx)
 	if err != nil || latest != digest || latest != signed.digest() {
 		t.Fatal("lost promoted successor", err)
