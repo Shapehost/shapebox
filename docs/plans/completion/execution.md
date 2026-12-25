@@ -9026,3 +9026,8 @@ At `b8955de61` the [hosted PostgreSQL 16 run](https://github.com/Shapehost/shape
 recorded 143 passes and no skips, including all nine new cases. The
 runner found no leftover restore target, temporary source database or
 test roles. Both servers stopped.
+
+The [hosted disk recovery](../../reports/scheduled-fenced-2026-12-16.md#hosted-disk-recovery-on-25-december)
+at `e5c18ec72` passed after correcting the target fixture locale. The
+restore job recorded 145 passes without skips. M7-01 still needs a
+separate installation, independent key custody and measured objectives.

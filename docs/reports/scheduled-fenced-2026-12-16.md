@@ -155,3 +155,27 @@ SHAPEBOX_TEST_RECOVERY_DISKS=1 go test -tags integration -race -v -count=3 \
 ```
 
 Require three parent passes. Missing server tools skip the parent test.
+
+## Hosted disk recovery on 25 December
+
+The [first Linux job](https://github.com/Shapehost/shapebox/actions/runs/51746688331/job/159969907949)
+at `c9f025d9d` completed scheduling but refused recovery during target
+preflight. Both disposable clusters used the C locale. The target helper
+requested `en_US.utf8` when available. The [scheduled test](../../internal/machines/recovery_scheduled_artifacts_integration_test.go)
+now inherits the target cluster's locale. Production still requires exact
+encoding, collation and character classification matches.
+
+The [rerun](https://github.com/Shapehost/shapebox/actions/runs/51747911598/job/159973827194)
+at `e5c18ec72` logged 145 passes without skips across the restore job.
+The scheduled backup scratch check covered 132 tables and 187 rows.
+After source removal a reader that simulated missing chunks stopped
+recovery before target schema, key or receipt writes. With the actual
+loopback SeaweedFS reader the retry fenced prior identities, checked
+the receipt and publication, and reconstructed and rehashed both
+128 MiB scratch disks. The 2.499 seconds from source removal included
+the refusal and target setup. It excluded scheduling and guest startup.
+
+The object store stopped, database and role cleanup checks passed and
+both outer PostgreSQL servers stopped. This single hosted run used one
+machine and a fixture key. Independent storage, installed custody, guest
+boot and recovery objectives remain open.
