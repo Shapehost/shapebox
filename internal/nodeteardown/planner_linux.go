@@ -77,8 +77,21 @@ func buildWithLockedReview(ctx context.Context, env Environment, in Input, revie
 type lockedReview func(*planner, Host, func() bool) error
 
 func buildForReview(ctx context.Context, env Environment, in Input, review, ordinary lockedReview) (Plan, error) {
+	return buildReview(ctx, env, in, review, ordinary, false)
+}
+
+// The caller retains the original exclusive lock. This comparison cannot
+// acquire a replacement descriptor or return an applicable plan.
+func buildForOrdinaryPreApply(ctx context.Context, env Environment, in Input, ordinary lockedReview) (Plan, error) {
+	return buildReview(ctx, env, in, nil, ordinary, true)
+}
+
+func buildReview(ctx context.Context, env Environment, in Input, review, ordinary lockedReview, preApply bool) (Plan, error) {
 	var empty Plan
-	if ordinary != nil && (review != nil || !checkpointLive(ctx) || env.Lock == nil || env.heldData != nil ||
+	if preApply && (ordinary == nil || env.Lock != nil || env.heldData == nil) {
+		return empty, errInventoryPreview
+	}
+	if ordinary != nil && (review != nil || !checkpointLive(ctx) || !preApply && (env.Lock == nil || env.heldData != nil) ||
 		env.InventoryRequest != nil || env.InventoryRequestSHA256 != "" || in.ownJournal != "" || in.Decision == nil) {
 		return empty, errInventoryPreview
 	}
@@ -97,6 +110,9 @@ func buildForReview(ctx context.Context, env Environment, in Input, review, ordi
 	p := &planner{ctx: ctx, env: env, fs: fs, ip: ip, layout: serviceinstall.TeardownLayoutOf(ip), objects: map[string]Object{}, ownJournal: in.ownJournal}
 	fs.owned = map[string]uint32{p.layout.State: env.ServiceUID}
 	data := p.layout.DataDir
+	if preApply && !p.installationLockHeld(nil) {
+		return empty, errInventoryPreview
+	}
 	dataStat, dataUUID, err := observeData(env, fs, data)
 	if err != nil {
 		return empty, &Refusal{Reason: RefusalUnsafeDataDirectory, Path: data}
@@ -112,6 +128,9 @@ func buildForReview(ctx context.Context, env Environment, in Input, review, ordi
 		defer lock.Close()
 		p.env.heldData, _ = lock.(*os.File)
 	}
+	if preApply && !p.installationLockHeld(nil) {
+		return empty, errInventoryPreview
+	}
 	facts, err := env.Facts(ctx, ip)
 	if err != nil || !bootIDPattern.MatchString(facts.BootID) || facts.Hostname == "" || len(facts.Hostname) > 253 {
 		return empty, &Refusal{Reason: RefusalObservationFailed, Path: "host"}
@@ -122,6 +141,9 @@ func buildForReview(ctx context.Context, env Environment, in Input, review, ordi
 	// that boot.
 	if err = hostRefusal(installer.CompareDataIdentity(ip.Snapshot.DataIdentity(), host.dataIdentity())); err != nil {
 		return empty, err
+	}
+	if preApply && !p.installationLockMatches(host) {
+		return empty, errInventoryPreview
 	}
 	p.bootID = facts.BootID
 	install, err := p.readJournal()
@@ -212,7 +234,7 @@ func buildForReview(ctx context.Context, env Environment, in Input, review, ordi
 			valid = err == nil && next.Applicable && next.Digest == plan.Digest && checkpointLive(ctx)
 			return valid
 		}
-		if ordinary(p, host, revalidate) != nil || !valid || !checkpointLive(ctx) {
+		if ordinary(p, host, revalidate) != nil || !valid || !checkpointLive(ctx) || preApply && !p.installationLockMatches(host) {
 			return empty, errInventoryPreview
 		}
 		return empty, nil

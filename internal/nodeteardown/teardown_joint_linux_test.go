@@ -840,7 +840,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 	}
 	refreshKey, err := hex.DecodeString(os.Getenv("SHAPEBOX_TEST_REFRESH_KEY"))
 	must(err)
-	witnessLimit := 6
+	witnessLimit := 9
 	refreshes := 0
 	challenges := map[[32]byte]bool{}
 	var last jointtest.Response
@@ -915,7 +915,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 	fetch := func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
 		locked()
 		bound++
-		if ctx.Err() != nil || nonce == [32]byte{} || plan != first.plan || bound > 4 {
+		if ctx.Err() != nil || nonce == [32]byte{} || plan != first.plan || bound > 7 {
 			t.Fatal("unexpected ordinary plan challenge")
 		}
 		send(jointtest.OrdinaryChallenge{Nonce: nonce, Plan: plan})
@@ -931,6 +931,35 @@ func jointComparator(t *testing.T, history jointHistory) {
 	}
 	send(first.commitment)
 
+	// A pre-apply observation must neither acquire nor release the caller's lock.
+	if req.checkBeforeApply(ctx, env, in, record) != errInventoryPreview {
+		t.Fatal("accepted implicit lock")
+	}
+	shared := f.env
+	shared.Lock, shared.heldData = nil, other
+	shared.FilesystemUUID = func(int) (string, error) {
+		t.Fatal("shared lock reached host observation")
+		return "", errInventoryPreview
+	}
+	must(unix.Flock(int(other.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+	if req.checkBeforeApply(ctx, shared, in, record) != errInventoryPreview {
+		t.Fatal("accepted shared DATA lock")
+	}
+	must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
+	caller, err := f.env.Lock(q.Root.AllowedParent.Path)
+	must(err)
+	held := env
+	held.Lock = nil
+	held.heldData = caller.(*os.File)
+	must(req.checkBeforeApply(ctx, held, in, record))
+	locked()
+	must(caller.Close())
+	released()
+	if locks != 2 || builds != 6 || drains != 15 || reads != 9 || checkpoints != 12 || refreshes != 3 || bound != 6 || len(challenges) != 9 {
+		t.Fatal("incomplete pre-apply review", locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
+	}
+	send(first.commitment)
+
 	// Even a consistent commitment cannot move approval to another installation.
 	changed := first.plan
 	changed.Complete[0] ^= 1
@@ -941,7 +970,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 	refuse := func(input ordinaryAssignmentRecord, attempt, observations, replies int) {
 		t.Helper()
 		if err := req.confirm(ctx, env, in, input); err != errInventoryPreview || ctx.Err() != nil ||
-			locks != 2+attempt || builds != 4+attempt || drains != 10+attempt || reads != 6+observations || checkpoints != 8+observations || refreshes != 3 || bound != 3+replies || len(challenges) != 6 {
+			locks != 2+attempt || builds != 6+attempt || drains != 15+attempt || reads != 9+observations || checkpoints != 12+observations || refreshes != 3 || bound != 6+replies || len(challenges) != 9 {
 			t.Fatal("wrong record refusal boundary", attempt, err, locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
 		}
 		released()

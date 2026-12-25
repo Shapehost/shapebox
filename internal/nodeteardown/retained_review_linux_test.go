@@ -167,9 +167,11 @@ func TestRetainedJournalWitness(t *testing.T) {
 			wantPin := pins[0]
 			wantLocal := teardownproof.Installation{NodeID: fxNodeID, PlanDigest: f.plan.Install.PlanDigest,
 				PlanFile: FileSHA256(plan), Intent: f.plan.Install.IntentSHA256, Complete: f.plan.Install.CompleteSHA256, DataIdentity: identity}
-			var check retainedDisclosureCheck = func(step context.Context, pin retainedPin, local teardownproof.Installation) bool {
+			var check teardownproof.RetainedDisclosureCheck = func(step context.Context, request teardownproof.RetainedRequest) bool {
 				reviews++
-				if step.Err() != nil || calls != 1 || pin != wantPin || local != wantLocal {
+				if step.Err() != nil || calls != 1 || request.Index != 0 || request.Count != 1 ||
+					request.PlanSHA256 != wantPin.PlanSHA256 || request.ReceiptSHA256 != wantPin.ReceiptSHA256 ||
+					request.Installation != wantLocal {
 					t.Fatal("wrong locked disclosure input")
 				}
 				if other, err := serviceinstall.LockInstallData(f.host(fxData)); err == nil {

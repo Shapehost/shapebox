@@ -13,16 +13,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The independent reviewer must select and verify the historical two-admin
-// disclosure for this exact receipt and installation. Never reuse an earlier
-// result or combine multiple disclosures into permission to apply.
-type retainedDisclosureCheck func(context.Context, retainedPin, teardownproof.Installation) bool
-
 // Private read-only review. The caller independently authenticates the
 // current host, original verification records and retained witness key.
 // The DATA lock spans both nonce exchanges and all local observations.
 // A match authorizes no installation, journal change or checkpoint update.
-func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, originals []retainedInstallation, check retainedDisclosureCheck) bool {
+func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, originals []retainedInstallation, check teardownproof.RetainedDisclosureCheck) bool {
 	if check == nil || w.fetch == nil || !inventoryKeyPresent(w.key) || !retainedWitnessPins(prior) || len(originals) != len(prior) {
 		return false
 	}
@@ -77,7 +72,12 @@ func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root
 				return false
 			}
 			for i, pin := range pins {
-				if !held() || !check(step, pin, originals[i].expected.localInstallation()) || !held() {
+				request := teardownproof.RetainedRequest{
+					Index: i, Count: len(pins),
+					PlanSHA256: pin.PlanSHA256, ReceiptSHA256: pin.ReceiptSHA256,
+					Installation: originals[i].expected.localInstallation(),
+				}
+				if !held() || !check(step, request) || !held() {
 					return false
 				}
 			}
