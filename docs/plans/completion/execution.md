@@ -8755,3 +8755,31 @@ passed for the control plane and machines. Both disposable PostgreSQL
 servers stopped and no temporary database or test roles remained. This
 covers one loopback process at a time with fixture trust. L17 still needs
 installed restart and withdrawal across deployed gateways.
+
+## Takeover startup and disclosure commit checks on 25 December
+
+The [takeover fixture](../../../internal/cprecovery/schedule_takeover_integration_test.go)
+restored 132 tables and 116 rows after signer rotation and source removal.
+The snapshot was 1.139 seconds old at confirmed loss. The control plane
+refused missing, changed and contradictory receipts and a different
+valid signer. The matching configuration reached TLS readiness with the
+expected metrics, release floor and post-rotation project marker. Elapsed
+time from confirmed loss through those checks was 1.333 seconds, including
+refusal probes. Both PostgreSQL 16 clusters ran on one machine. Independent
+installation recovery and workload availability remain open.
+
+The [two-admin disclosure fixture](../../../internal/machines/teardown_inventory_commit_integration_test.go)
+withheld the signed export when the database driver reported an uncertain
+commit. Rollback left the audit head unchanged and allowed one exact retry.
+A lost acknowledgement after commit left one bound disclosure event and
+blocked replay. The fixture simulated driver errors without touching
+retained installations. Both suites passed with race detection alongside
+fenced startup and the existing two-admin controls. Integration vet passed.
+Both servers stopped without leftover test roles or temporary databases.
+
+The [Linux release job](../../../scripts/ci/release-roundtrip.sh) now
+requires explicit passes for format isolation and README extraction on
+the same output. Locally, 22 bootstrap tests and a signed synthetic
+format-4 fixture passed. The runner accepted both verbose unittest formats
+and rejected a missing pass, skip, failure and nonzero exit. Native Linux
+verification of this change remains pending.
