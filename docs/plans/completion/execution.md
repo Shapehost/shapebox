@@ -9061,6 +9061,12 @@ comparison used synthetic receipts. The locked test at this revision
 used one completed teardown. Installed review of retained archives and
 fresh administrator approval remain open.
 
+At `83293c194`, the [joint PostgreSQL and Linux fixture](https://github.com/Shapehost/shapebox/actions/runs/51755446812/job/159998042570)
+logged 650 passes without skips. The historical comparison rejected
+changes to either administrator signature, the original installation,
+the audit chain and the disclosure event. This tested the private
+comparison separately from the locked reviewer.
+
 ## Hosted heartbeat recovery on 25 December
 
 At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)

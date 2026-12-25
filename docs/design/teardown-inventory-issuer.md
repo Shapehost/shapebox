@@ -475,7 +475,12 @@ Missing or exchanged evidence blocks comparison before the first
 witness challenge. A longer signed history requires a new complete
 set of evidence. The [single-installation reader](../../internal/nodeteardown/retained_readback_linux.go)
 uses the same plan checks and refuses additional journals.
-Neither comparison supplies the separate two-admin approvals.
+Between two witnessed heads the locked reviewer requires an independent
+disclosure check for each original installation in order. It rechecks
+the lock around each call and compares the archives and journals again.
+A missing check or any refusal stops the review. The Linux fixture uses
+a stand-in for the reviewer. Connecting it to a separate control plane
+across multiple retained installations remains open.
 
 The [historical disclosure check](../../internal/machines/teardown_inventory_successor.go)
 compares one independently pinned installation and enrollment with

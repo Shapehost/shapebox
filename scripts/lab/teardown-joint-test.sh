@@ -254,3 +254,6 @@ grep -q '^--- PASS: TestTeardownJointWarmInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointFourOwnerInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointEnrolledOrdinaryHandoff (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointEnrolledPairedHandoff (' "$tmp/result"
+for paired in true false; do
+  grep -Fq -- "historical disclosure verified before directory drift and rejected after drift (paired=$paired)" "$tmp/result"
+done

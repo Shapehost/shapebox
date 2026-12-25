@@ -9,15 +9,21 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/fsidentity"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 	"golang.org/x/sys/unix"
 )
+
+// The independent reviewer must select and verify the historical two-admin
+// disclosure for this exact receipt and installation. Never reuse an earlier
+// result or combine multiple disclosures into permission to apply.
+type retainedDisclosureCheck func(context.Context, retainedPin, teardownproof.Installation) bool
 
 // Private read-only review. The caller independently authenticates the
 // current host, original verification records and retained witness key.
 // The DATA lock spans both nonce exchanges and all local observations.
 // A match authorizes no installation, journal change or checkpoint update.
-func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, originals []retainedInstallation) bool {
-	if w.fetch == nil || !inventoryKeyPresent(w.key) || !retainedWitnessPins(prior) || len(originals) != len(prior) {
+func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, originals []retainedInstallation, check retainedDisclosureCheck) bool {
+	if check == nil || w.fetch == nil || !inventoryKeyPresent(w.key) || !retainedWitnessPins(prior) || len(originals) != len(prior) {
 		return false
 	}
 	prior = slices.Clone(prior)
@@ -66,8 +72,16 @@ func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root
 			return held() && maps.Equal(archives, inspectRetainedArchives(ctx, env, fs, host, prior, o)) &&
 				held() && slices.Equal(journals, inspectRetainedJournals(ctx, data, host, prior, o)) && held()
 		}
-		return w.verify(ctx, host, prior, func(_ context.Context, _ Host, pins []retainedPin) bool {
-			return slices.Equal(pins, prior) && unchanged()
+		return w.verify(ctx, host, prior, func(step context.Context, _ Host, pins []retainedPin) bool {
+			if !slices.Equal(pins, prior) || !unchanged() {
+				return false
+			}
+			for i, pin := range pins {
+				if !held() || !check(step, pin, originals[i].expected.localInstallation()) || !held() {
+					return false
+				}
+			}
+			return unchanged()
 		}) && unchanged()
 	})
 }

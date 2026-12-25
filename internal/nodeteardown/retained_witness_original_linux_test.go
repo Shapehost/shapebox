@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 	"golang.org/x/sys/unix"
 )
 
@@ -383,9 +384,17 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 				msg := append([]byte(retainedWitnessDomain), nonce[:]...)
 				return body, ed25519.Sign(witnessKey, append(msg, body...)), nil
 			}}
-			got := client.reviewLocked(t.Context(), f.env, root, plan.Host, pins, local, tc.inputs)
-			if got != tc.want || calls != tc.calls {
-				t.Fatalf("accepted=%v challenges=%d", got, calls)
+			reviews := 0
+			compare := func(step context.Context, pin retainedPin, observed teardownproof.Installation) bool {
+				reviews++
+				if calls != 1 || pin != pins[0] || observed != expected.localInstallation() || step.Err() != nil {
+					t.Fatal("unexpected installation disclosure")
+				}
+				return true
+			}
+			got := client.reviewLocked(t.Context(), f.env, root, plan.Host, pins, local, tc.inputs, compare)
+			if got != tc.want || calls != tc.calls || reviews > 1 || (reviews == 1) != tc.want {
+				t.Fatalf("accepted=%v challenges=%d disclosures=%d", got, calls, reviews)
 			}
 			lock, err := serviceinstall.LockInstallData(f.host(fxData))
 			if err != nil {

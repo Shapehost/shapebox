@@ -9,11 +9,12 @@ import (
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 	"golang.org/x/sys/unix"
 )
 
 func TestRetainedJournalWitness(t *testing.T) {
-	for _, name := range []string{"stable", "blocked", "different decision", "missing original", "different plan", "different DATA", "different completion", "different node", "oversize plan", "oversize decision", "mutated originals", "longer history", "first journal replacement", "first owner replacement", "journal replacement", "owner replacement", "foreign marker", "new journal", "lost witness", "mutated inputs", "lock lost", "shared lock", "different mount", "payload remounted", "payload mount unavailable"} {
+	for _, name := range []string{"stable", "missing disclosure", "refused disclosure", "canceled disclosure", "disclosure lock lost", "disclosure owner replacement", "blocked", "different decision", "missing original", "different plan", "different DATA", "different completion", "different node", "oversize plan", "oversize decision", "mutated originals", "longer history", "first journal replacement", "first owner replacement", "journal replacement", "owner replacement", "foreign marker", "new journal", "lost witness", "mutated inputs", "lock lost", "shared lock", "different mount", "payload remounted", "payload mount unavailable"} {
 		t.Run(name, func(t *testing.T) {
 			f := newApplyFixture(t, applyOptions{forwarding: true})
 			must := func(err error) {
@@ -85,7 +86,7 @@ func TestRetainedJournalWitness(t *testing.T) {
 				}
 				id, err := statxMountID(fd, entry)
 				if err == nil && id == live {
-					if listings == 6 && entry == payload {
+					if listings == 8 && entry == payload {
 						switch name {
 						case "payload remounted":
 							return 43, nil
@@ -160,7 +161,34 @@ func TestRetainedJournalWitness(t *testing.T) {
 				must(err)
 				defer owner.Close()
 			}
-			wantCalls := 0
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reviews := 0
+			wantPin := pins[0]
+			wantLocal := teardownproof.Installation{NodeID: fxNodeID, PlanDigest: f.plan.Install.PlanDigest,
+				PlanFile: FileSHA256(plan), Intent: f.plan.Install.IntentSHA256, Complete: f.plan.Install.CompleteSHA256, DataIdentity: identity}
+			var check retainedDisclosureCheck = func(step context.Context, pin retainedPin, local teardownproof.Installation) bool {
+				reviews++
+				if step.Err() != nil || calls != 1 || pin != wantPin || local != wantLocal {
+					t.Fatal("wrong locked disclosure input")
+				}
+				if other, err := serviceinstall.LockInstallData(f.host(fxData)); err == nil {
+					other.Close()
+					t.Fatal("DATA unlocked during disclosure check")
+				}
+				switch name {
+				case "refused disclosure":
+					return false
+				case "canceled disclosure":
+					cancel()
+				case "disclosure lock lost":
+					must(unix.Flock(held, unix.LOCK_UN))
+				case "disclosure owner replacement":
+					replace(f.host(r.Anchors[0].Path + "/" + AnchorOwnerName))
+				}
+				return true
+			}
+			wantCalls, wantReviews := 0, 0
 			switch name {
 			case "different decision":
 				d := f.decision
@@ -180,20 +208,24 @@ func TestRetainedJournalWitness(t *testing.T) {
 				originals[0].plan = make([]byte, maxConfigFile+1)
 			case "oversize decision":
 				originals[0].decision = make([]byte, MaxDecisionBytes+1)
+			case "missing disclosure":
+				check = nil
+			case "refused disclosure", "canceled disclosure", "disclosure lock lost", "disclosure owner replacement":
+				wantCalls, wantReviews = 1, 1
 			case "blocked":
 			case "longer history", "first journal replacement", "first owner replacement":
 				wantCalls = 1
 			default:
-				wantCalls = 2
+				wantCalls, wantReviews = 2, 1
 			}
-			got := w.reviewLocked(t.Context(), f.env, root, host, pins, o, originals)
+			got := w.reviewLocked(ctx, f.env, root, host, pins, o, originals, check)
 			if name == "mutated originals" && originals[0].plan != nil {
 				t.Fatal("first lock callback did not run")
 			}
-			if got != (name == "stable" || name == "mutated inputs" || name == "mutated originals") || calls != wantCalls {
-				t.Fatal("match, challenges", got, calls)
+			if got != (name == "stable" || name == "mutated inputs" || name == "mutated originals") || calls != wantCalls || reviews != wantReviews {
+				t.Fatal("match, challenges, disclosures", got, calls, reviews)
 			}
-			if (name == "payload remounted" || name == "payload mount unavailable") && listings != 6 {
+			if (name == "payload remounted" || name == "payload mount unavailable") && listings != 8 {
 				t.Fatal("last inventory not reached", listings)
 			}
 			if name != "blocked" {

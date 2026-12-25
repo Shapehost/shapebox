@@ -82,6 +82,11 @@ func (p *planner) compareOriginalInstallation(raw []byte, expected installationO
 	if !read() || !revalidate() || !p.installationLockMatches(host) || !read() || !p.installationLockMatches(host) || !checkpointLive(p.ctx) {
 		return teardownproof.Installation{}, false
 	}
+	return expected.localInstallation(), true
+}
+
+// Project only the installation fields independently checked under DATA.
+func (expected installationObservation) localInstallation() teardownproof.Installation {
 	j := expected.Journal
-	return teardownproof.Installation{NodeID: expected.NodeID, PlanDigest: j.PlanDigest, PlanFile: j.InstallPlanFileSHA256, Intent: j.IntentSHA256, Complete: j.CompleteSHA256, DataIdentity: digest}, true
+	return teardownproof.Installation{NodeID: expected.NodeID, PlanDigest: j.PlanDigest, PlanFile: j.InstallPlanFileSHA256, Intent: j.IntentSHA256, Complete: j.CompleteSHA256, DataIdentity: expected.DataIdentity}
 }
