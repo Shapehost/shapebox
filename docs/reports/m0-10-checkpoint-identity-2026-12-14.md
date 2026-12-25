@@ -181,3 +181,18 @@ review in the two-cycle and 100-cycle simulations. The updated reader
 rejected all 16 combinations. The focused race test, acceptance package
 and CLI tests passed. Checkpoint IDs must also match the manifest's
 32-character lowercase hexadecimal format. Installed testing remains open.
+
+## Restored frame chronology on 25 December
+
+Resume timing ends before binder readiness. The viewer then records
+its initial display before the probe reads the settled frame. The
+reported resume-to-frame latency must cover at least the resume time
+plus the interval from readiness to display, allowing one nanosecond
+for rounding.
+
+The [simulations](../../internal/androidacceptance/clock_review_test.go)
+recomputed the measurement summary after changing the last sample.
+Live and archived reports at 2 and 100 cycles accepted the exact
+minimum and rejected a latency two nanoseconds short. The Android
+acceptance package passed with the race detector. Installed checkpoint
+timing remains unverified.

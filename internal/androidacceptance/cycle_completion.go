@@ -289,6 +289,13 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				}
 			case "binder_display_ready":
 				readyAt = a.AtSecond
+			case "display":
+				// Resume timing ends before readiness. Only after the
+				// initial display frame does waitScreen read the settled
+				// probe frame used for resume-to-frame latency.
+				if frames[i]+1e-9 < c.ResumeSeconds+(a.AtSecond-readyAt) {
+					return fmt.Errorf("restored frame predates display at cycle %d", c.Cycle)
+				}
 			case "app_state":
 				if a.AtSecond-suspendedAt+1e-9 < c.DwellSeconds+frames[i] {
 					return fmt.Errorf("frame after app state assertion at cycle %d", c.Cycle)

@@ -233,6 +233,40 @@ func TestCheckpointObservationsMatchVerdict(t *testing.T) {
 			r.RunID = "android-accept-abcdef123456"
 			checkReportEvidence(t, r, true)
 			t.Run("launch_evidence", func(t *testing.T) { checkLaunchEvidence(t, r) })
+			t.Run("restored_frame_interval", func(t *testing.T) {
+				var ready, display float64
+				for _, a := range r.Assertions {
+					if a.Cycle != n {
+						continue
+					}
+					switch a.ID {
+					case "M0-10.binder_display_ready":
+						ready = a.AtSecond
+					case "M0-10.display":
+						display = a.AtSecond
+					}
+				}
+				if ready <= 0 || display-ready <= 2e-9 {
+					t.Fatal("expected measurable readiness-to-display interval")
+				}
+				const metric = "checkpoint_resume_to_frame"
+				i := slices.IndexFunc(r.Measurements, func(m Measurement) bool { return m.Metric == metric })
+				if i < 0 {
+					t.Fatal("missing frame latency")
+				}
+				samples, summary := r.samples[metric], r.Measurements[i]
+				defer func() { r.samples[metric], r.Measurements[i] = samples, summary }()
+				frames := slices.Clone(samples)
+				r.samples[metric] = frames
+				// Recompute the published summary so only chronology
+				// distinguishes the invalid report from the valid one.
+				frames[n-1] = r.Cycles[n-1].ResumeSeconds + (display - ready)
+				r.Measurements[i] = summarize(metric, frames)
+				checkReportEvidence(t, r, true)
+				frames[n-1] -= 2e-9
+				r.Measurements[i] = summarize(metric, frames)
+				checkReportEvidence(t, r, false)
+			})
 			t.Run("verification_interval", func(t *testing.T) {
 				var ready, input float64
 				for _, a := range r.Assertions {
