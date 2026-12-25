@@ -22,7 +22,7 @@ import (
 // Build a retained catalog outside DATA, with genuine signed archives and
 // the production release basenames. Only the publisher is shared between
 // the installation and candidate. Neither witness supplies a release path.
-func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSource, issuer ed25519.PublicKey) (upgradeCurrentSource, upgradeReleasePin) {
+func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSource, issuer ed25519.PublicKey, legacy bool) (upgradeCurrentSource, upgradeReleasePin) {
 	t.Helper()
 	root := t.TempDir()
 	archives, keys := filepath.Join(root, "archives"), filepath.Join(root, "keys")
@@ -35,6 +35,9 @@ func upgradeReviewCatalog(t *testing.T, f *upgradeFixture, s upgradeCurrentSourc
 	f.e.Manifest.Archive.Name = "shapebox-" + f.e.Manifest.Version + "-linux-amd64.tar.gz"
 	_, catalog := archiveUpgradeWithKey(t, f, "new", k)
 	initialUpgradeFixtureWithKey(t, f, catalog, k)
+	if legacy {
+		legacyInitialRelease(t, f, catalog, k)
+	}
 	read := func(p string) []byte { raw, err := os.ReadFile(p); journalOK(t, err); return raw }
 	idx := upgradeReleaseIndex{Version: 1}
 	for digest, a := range catalog {
@@ -89,6 +92,19 @@ func newLockedCatalogFixture(t *testing.T, name string) lockedCatalogFixture {
 
 func newConfiguredLockedCatalogFixture(t *testing.T, name string, configure func(*upgradeFixture)) lockedCatalogFixture {
 	t.Helper()
+	return buildLockedCatalogFixture(t, name, configure, false)
+}
+
+func newLegacyLockedCatalogFixture(t *testing.T) lockedCatalogFixture {
+	t.Helper()
+	return buildLockedCatalogFixture(t, "initial", func(f *upgradeFixture) {
+		f.e.Installed.Config.ResourceEnvelope = false
+		f.e.Generation.ResourceEnvelope = nil
+	}, true)
+}
+
+func buildLockedCatalogFixture(t *testing.T, name string, configure func(*upgradeFixture), legacy bool) lockedCatalogFixture {
+	t.Helper()
 	j := newUpgradeJournal(t, 0)
 	root := j.data.Name()
 	journalOK(t, os.Chmod(root, 0700))
@@ -113,7 +129,7 @@ func newConfiguredLockedCatalogFixture(t *testing.T, name string, configure func
 	journalOK(t, err)
 	reply := upgradeCurrentReply{Proofs: []string{}}
 	node := f.a.NodeID
-	s, pin := upgradeReviewCatalog(t, f, fixtureUpgradeSource(inventory, inventoryKey, node, &reply), issuer)
+	s, pin := upgradeReviewCatalog(t, f, fixtureUpgradeSource(inventory, inventoryKey, node, &reply), issuer, legacy)
 	install := f.b.FromReceiptSHA256
 	intent := installIntentBytes(*p)
 	journalOK(t, os.WriteFile(root+"/service-install/intent.json", intent, 0600))

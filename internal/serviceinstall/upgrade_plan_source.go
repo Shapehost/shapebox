@@ -51,10 +51,12 @@ func (a upgradeReleaseArchive) matches(ctx context.Context, proof upgradePlanEvi
 }
 
 type upgradeCurrentSource struct {
-	Initial  upgradeInitialInstall
-	Releases map[string]upgradeReleaseArchive
-	NodeID   string
-	Witness  ed25519.PublicKey
+	// Provisioned separately from the journal, inventory and release catalog.
+	rollbackSource legacyNodeSource
+	Initial        upgradeInitialInstall
+	Releases       map[string]upgradeReleaseArchive
+	NodeID         string
+	Witness        ed25519.PublicKey
 	// Fetch must honor the review context on both witness reads.
 	Fetch func(ctx context.Context, node string, challenge [32]byte) (upgradeCurrentReply, error)
 	// Set only on the first-delivery reader's private copy.
@@ -128,8 +130,10 @@ func (s upgradeCurrentSource) current(ctx context.Context) (upgradeCurrentReply,
 // transitions valid. This projection covers only class (ii) binary changes.
 // Neither runtime trust rotation nor a security floor override is encoded.
 type upgradeHistoryPins struct {
-	// Full receipts bind the last stage. Compact receipts and verified
-	// rollbacks establish only the intent time as a lower bound.
+	sourceWithoutCompat bool
+	// A verified source restart pins the resulting generation and health
+	// time. Older compact receipts only establish an intent time floor.
+	restoredGeneration       string
 	lastObservationFloor     time.Time
 	nonPublishers            map[string]bool
 	plan, release, dataFloor string
@@ -236,7 +240,33 @@ func (pins upgradeHistoryPins) target(e upgradePlanEvidence, initial upgradeInit
 	if !ok || hash(from) != pins.installedPreflightSHA256 {
 		return Plan{}, "", false
 	}
+	if pins.sourceWithoutCompat && (!matchesSourcePolicy(e, from) || e.Compat == nil || e.Compat.Record.PreflightDigestVersion != 2) {
+		return Plan{}, "", false
+	}
 	return target, hash(to), true
+}
+
+// Reconstruct the expected v2 policy preimage from the receipt-checked
+// installed configuration and the witnessed host. The installer observes
+// the source path, while the helper observes the installed release path.
+// This projection is only for comparing the signed generation. It cannot
+// replace live executable verification or establish acknowledgement support.
+func matchesSourcePolicy(e upgradePlanEvidence, installed []byte) bool {
+	var cfg installer.Config
+	p := e.Installed
+	if installer.PreflightPolicyVersion != 2 || decode(installed, &cfg) != nil || e.Generation.HelperSHA256 != p.Agent.SHA256 ||
+		!upgradeArtifactsMatch(p.Snapshot.Artifacts, e.Host.Artifacts) || installedUpgradeAgentSize(p) == 0 {
+		return false
+	}
+	expected := e.Host
+	expected.Artifacts = slices.Clone(e.Host.Artifacts)
+	for i, a := range expected.Artifacts {
+		if a.Kind == "node-agent" {
+			expected.Artifacts[i].Path = installer.SelfNodeAgentPath(p.Agent.SHA256)
+		}
+	}
+	digest, err := installer.PreflightPolicyDigest(cfg, expected, p.Agent.SHA256)
+	return err == nil && digest == e.Generation.PreflightPolicySHA256
 }
 
 // A current proposal must continue exactly the same installation as a
@@ -245,7 +275,7 @@ func (pins upgradeHistoryPins) target(e upgradePlanEvidence, initial upgradeInit
 func (pins upgradeHistoryPins) matches(e upgradePlanEvidence) bool {
 	order, err := release.CompareVersions(e.DataFloor, pins.dataFloor)
 	g := e.Generation
-	return !e.Host.ObservedAt.Before(pins.lastObservationFloor) && err == nil && order >= 0 && e.SecurityFloor != nil && *e.SecurityFloor >= pins.securityFloor &&
+	return (pins.restoredGeneration == "" || g.SHA256() == pins.restoredGeneration) && !e.Host.ObservedAt.Before(pins.lastObservationFloor) && err == nil && order >= 0 && e.SecurityFloor != nil && *e.SecurityFloor >= pins.securityFloor &&
 		e.InstalledRelease == pins.release && e.Installed.Digest == pins.plan &&
 		(pins.preflight == "" || (g.Artifacts != nil && pins.preflight == g.PreflightPolicySHA256 && pins.artifacts == *g.Artifacts))
 }
@@ -302,6 +332,7 @@ func (pins *upgradeHistoryPins) advance(proof upgradeHistoricalProof, a upgradeR
 		next.retainedAgents = append(slices.Clip(pins.retainedAgents), target.Agent.SHA256)
 	}
 	if a.Outcome == "completed" {
+		next.sourceWithoutCompat = false
 		next.release = proof.Manifest.Version
 		next.manifestSHA256 = targetManifestSHA256
 		next.securityFloor = c.Epoch()
@@ -322,6 +353,9 @@ type upgradeScanner func(upgradeSnapshot, verifyUpgradeRecords) (upgradeConsumpt
 // immutable across both witness calls. Neither supplies a publisher key.
 // A proposal is never appended to the journal by this offline check.
 type upgradeProposal struct {
+	// Private output owned by the locked reviewer. It cannot be used
+	// until both independent issuer challenges also succeed.
+	history     *upgradeHistoryPins
 	Plan        string
 	Observation string
 	Clock       func() time.Time
@@ -406,6 +440,9 @@ func (s upgradeCurrentSource) verifyHistoryAfterPin(ctx context.Context, scan up
 		if upgradeReviewExpired(ctx) {
 			return nil, ErrRecoveryRequired
 		}
+		if next.history != nil {
+			*next.history = pins
+		}
 	}
 	return used, nil
 }
@@ -476,7 +513,11 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
 		inv.History = map[string]upgradeHistoricalProof{proof.HeadReceiptSHA256: proof}
-		a, err := inv.verifyRecords(records)
+		receipt, rollback, ok := decodeSettledReceipt(records["receipt.json"])
+		if !ok {
+			return upgradeReplayAttempt{}, ErrRecoveryRequired
+		}
+		a, err := inv.verifyLinkedRecords(records, receipt)
 		if err != nil {
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
@@ -485,7 +526,7 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 		manifest, err := release.Canonical(proof.Manifest)
 		targetManifestSHA256 := hash(manifest)
 		archive := s.Releases[targetManifestSHA256]
-		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advance(proof, a, s.Initial, targetManifestSHA256) {
+		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advanceHistory(proof, a, s.Initial, targetManifestSHA256, s.rollbackSource, rollback, records["plan.json"]) {
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
 		used[a.Intent.AuthorizationSHA256] = a.AuthorizationID
