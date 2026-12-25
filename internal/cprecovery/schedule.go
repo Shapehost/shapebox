@@ -449,7 +449,7 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		record = BackupRecord{Format: recordFormat, Name: st.Backup, CreatedAt: m.CreatedAt, SnapshotAt: m.SnapshotAt, ManifestSHA256: v.ManifestSHA256, Inventory: m.Inventory, RestoreCheck: rc, Files: map[string]FileDigest{}}
 		if c.EncryptionKeyFile != "" {
 			clock.begin("seal")
-			sealed, keyID, err := sealBackup(entry, c.EncryptionKeyFile, v.ManifestSHA256)
+			sealed, keyID, err := SealBackup(entry, c.EncryptionKeyFile, v.ManifestSHA256)
 			if err != nil {
 				fail("seal", err)
 				return false
@@ -475,7 +475,12 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		record.VerifiedAt = s.now()
 		// Retention deliberately checks sizes only. A changed payload must
 		// never acquire a verification record and displace a prior backup.
-		for name, want := range record.Files {
+		names := sealOrder
+		if record.Encrypted {
+			names = []string{sealedFile}
+		}
+		for _, name := range names {
+			want := record.Files[name]
 			sum, n, err := hashProtectedContext(ctx, filepath.Join(entry, name))
 			if err != nil || sum != want.SHA256 || n != want.Bytes {
 				fail("record", errors.New("backup payload could not be verified before publication"))

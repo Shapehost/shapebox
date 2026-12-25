@@ -111,7 +111,7 @@ func testSealedMetadataAcrossClusters(t *testing.T, operations int, interrupt bo
 		if _, err := db.Exec("UPDATE project_memberships SET role='operator' WHERE project_id=md5('1')"); err != nil || contents(db) == expected {
 			t.Fatal("post-backup marker", err)
 		}
-		file, _, err := SealBackup(dir, key)
+		file, _, err := SealBackup(dir, key, manifest)
 		if err != nil || file.Bytes <= 2*sealFrame {
 			t.Fatal("expected a multi-frame sealed archive", file.Bytes, err)
 		}

@@ -185,16 +185,12 @@ func sealMemberHeader(name string, size int64) *tar.Header {
 // backup that VerifyBackup accepts, then re-reads the sealed file and checks
 // every member against the manifest. It returns the sealed file's digest and
 // the key identifier. The plaintext files are left for the caller to remove.
-func SealBackup(dir, keyPath string) (FileDigest, string, error) {
-	return sealBackup(dir, keyPath, "")
-}
-
-func sealBackup(dir, keyPath, wantManifest string) (FileDigest, string, error) {
+func SealBackup(dir, keyPath, wantManifest string) (FileDigest, string, error) {
 	v, err := VerifyBackup(dir)
 	if err != nil {
 		return FileDigest{}, "", err
 	}
-	if wantManifest != "" && v.ManifestSHA256 != wantManifest {
+	if v.ManifestSHA256 != wantManifest {
 		return FileDigest{}, "", refuse("seal", "manifest changed after scratch restore")
 	}
 	key, keyID, err := readWrappingKey(keyPath)

@@ -144,7 +144,7 @@ func TestArtifactsDocumentAtBoundReadsBack(t *testing.T) {
 	if err = GenerateWrappingKey(key); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = SealBackup(dir, key); err != nil {
+	if _, _, err = SealBackup(dir, key, v.ManifestSHA256); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = OpenSealed(filepath.Join(dir, sealedFile), key, "", ""); err != nil {

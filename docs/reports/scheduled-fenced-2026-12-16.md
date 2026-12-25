@@ -198,3 +198,13 @@ and rehashed both 128 MiB scratch disks. The object store and both
 PostgreSQL servers stopped. Cleanup found no temporary databases or roles.
 Both restores ran on one disposable host. This does not establish
 independent custody, off-site durability, guest startup or recovery time.
+
+At `e5801a0a5` the [follow-up recovery job](https://github.com/Shapehost/shapebox/actions/runs/51755258893/job/159997404780)
+logged 150 passes without skips. The scheduler refused a different
+manifest, changed dump, changed sealed payload and canceled publication.
+Both disk restores passed again and cleanup found no leftover databases
+or roles. The [separate path inventory check](https://github.com/Shapehost/shapebox/actions/runs/51755263863/job/159997424126)
+flagged the optional sealing entry point and filenames drawn from a map.
+The follow-up requires the restored manifest digest on every seal and
+rechecks only the fixed backup filenames. The local path inventory test
+passed with the same guard rules.

@@ -133,7 +133,7 @@ func TestScheduledBackupCycle(t *testing.T) {
 		if rc, err := verifyRestore(t.Context(), opts, other); err == nil || !strings.Contains(err.Error(), "manifest changed") || rc.Database != "" {
 			t.Fatal("scratch restore accepted another manifest", err, rc)
 		}
-		if _, _, err := sealBackup(v.Dir, key, other); err == nil || !strings.Contains(err.Error(), "manifest changed") {
+		if _, _, err := SealBackup(v.Dir, key, other); err == nil || !strings.Contains(err.Error(), "manifest changed") {
 			t.Fatal("seal accepted another manifest", err)
 		}
 		if _, err := os.Lstat(filepath.Join(v.Dir, sealedFile)); !os.IsNotExist(err) {
