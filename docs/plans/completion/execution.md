@@ -10992,3 +10992,18 @@ Both root-only Unix cases skipped locally. Linux CI now requires explicit
 passes for legacy and v2 commands through Begin, both disk writes,
 Lookup and Seal with a fake manager. The test compares complete wire
 acknowledgements including index zero. Installed evidence is outstanding.
+
+### M4-02 receipt handoff on 26 December
+
+The [synchronous comparison](../../compressed-publications-design.md#synchronous-decoder-receipts-on-26-december-2026)
+passed the portable Go race test and 17 Python tests. The supervisor
+withheld replies on malformed, partial or out-of-order receipts and
+refused an extra frame or missing journal. The helper client now requires
+an explicit integer index even for extent zero. Its race test accepted
+both valid examples and refused 13 malformed acknowledgements.
+
+Go vet passed locally and for Linux amd64. The Linux nodeclient test
+binary compiled. Local execution skipped the Linux worker journal and
+root-only Unix tests. CI requires their named passes. The portable
+fixture supplies projected replies and simulated telemetry. No installed
+memory measurement or recovery gate is claimed.

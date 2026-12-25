@@ -15,7 +15,8 @@ import time
 
 from node_memory_pressure import CG, LEAF, check_mounts, process, protected_directory, read
 from publication_crash_fixture import node_executable
-from publication_decoder_evidence import SELECTOR, canonical, compare_decoder, number, require, unique
+from publication_decoder_evidence import (SELECTOR, canonical, check_write, compare_decoder,
+                                          number, require, reviewed_import, unique)
 
 
 def _counter(raw):
@@ -197,3 +198,40 @@ class _Window:
         require(ready, 'incomplete observation')
         return compare_decoder(pins=self._pins, command=self._command, samples=self._rows,
                                release=release, manifest=manifest, journal=journal)
+
+
+def supervise_decoder(*, pins, command, release, manifest, incoming, outgoing, read_journal):
+    """Use private binary streams with a caller-enforced deadline and a trusted journal reader.
+
+    The sender waits for ready, then for a matching response after every receipt.
+    Close the sending end only after the prepared journal has been committed.
+    """
+    pins, command, release = deepcopy((pins, command, release))
+    m, prepared = reviewed_import(pins, release, manifest, command)
+
+    def reply(name):
+        line = (name + ' ' + pins['command_sha256'] + '\n').encode('ascii')
+        require(outgoing.write(line) == len(line), 'short observer reply')
+        outgoing.flush()
+
+    with decoder_window(pins=pins, command=command) as window:
+        reply('ready')
+        for boundary in ('begin', 'write', 'seal'):
+            raw = incoming.readline(65537)
+            require(len(raw) <= 65536 and raw.endswith(b'\n'), 'incomplete or oversized receipt')
+            record = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
+            require(isinstance(record, dict) and record.keys() == {'boundary', 'receipt'}
+                    and record['boundary'] == boundary, 'unexpected receipt')
+            receipt = record['receipt']
+            if boundary == 'write':
+                try:
+                    check_write(m, pins['command_sha256'], receipt)
+                except (KeyError, TypeError, IndexError) as exc:
+                    raise ValueError('invalid write receipt') from exc
+            else:
+                expected = dict(prepared, state='receiving') if boundary == 'begin' else prepared
+                require(canonical(receipt) == canonical(expected), 'helper status')
+            window.record(boundary, receipt)
+            reply(boundary)
+        require(incoming.read(1) == b'', 'extra decoder receipt')
+        return window.finish(release=release, manifest=manifest, journal=read_journal())

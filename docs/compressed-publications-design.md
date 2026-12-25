@@ -266,3 +266,31 @@ all service allocations since the kernel peak baseline, including activity
 before the import. The observer cannot attribute bytes to the decoder.
 Transport from the installed worker, independent witnessing and a real
 measurement remain open. Compressed admission stays disabled.
+
+### Synchronous decoder receipts on 26 December 2026
+
+The [supervisor library](../scripts/lab/publication_decoder_observer.py)
+accepts private binary streams with a deadline enforced by its caller.
+Supply the validated release, pinned manifest, command and policy outside
+the receipt stream. Provide a trusted reader for the terminal journal.
+The supervisor checks the review inputs and opens a single observation
+window before replying with `ready`, one space, the command digest and LF.
+
+Send exactly three LF-terminated JSON objects, each at most 65,536 bytes
+including LF. Each object carries only `boundary` and `receipt`. Wait for
+the matching boundary name and command digest after every frame. The
+supervisor compares the complete Begin and Seal statuses and checks the
+gzip write against its manifest extent before acknowledging the sample.
+After saving the prepared journal, close the sending end. A Seal reply
+alone cannot establish success. Only the final comparison after EOF
+returns the service peak. On timeout, short read or any mismatch, discard
+the run. Never send grants, request bodies or object contents.
+
+The [worker test](../internal/nodeclient/publication_decoder_fixture_test.go)
+uses a simulated helper and store. The Linux case exercises the worker
+inbox, grant exchange, reconstruction and saved journal. The portable case
+calls the reconstruction engine directly. Both use a separate Python
+process with simulated service counters. The test supplies its own review
+inputs and copies the journal for comparison. An installed transport,
+independent custody of those inputs and a witnessed measurement remain
+open. No service endpoint or compressed admission was enabled.

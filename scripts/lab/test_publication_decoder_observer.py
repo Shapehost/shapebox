@@ -1,6 +1,8 @@
 """Simulated Linux counters, process identity and pidfd. No host service access."""
 from contextlib import contextmanager, ExitStack
 import hashlib
+import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -80,6 +82,34 @@ class ObserverTests(unittest.TestCase):
     def record(self, window, index):
         sample = self.case['samples'][index]
         window.record(sample['boundary'], sample.get('ack', sample.get('status')))
+
+    def frames(self):
+        return [json.dumps(dict(boundary=s['boundary'], receipt=s.get('ack', s.get('status')))).encode()
+                + b'\n' for s in self.case['samples']]
+
+    def stream(self, data, replies, journal):
+        return observer.supervise_decoder(
+            **{k: self.case[k] for k in ('pins', 'command', 'manifest', 'release')},
+            incoming=io.BytesIO(data), outgoing=replies, read_journal=journal)
+
+    def test_stream_refuses_before_next_reply(self):
+        begin, write, seal = self.frames()
+        partial = write.replace(b'"bytes": 1024', b'"bytes": 1023')
+        for data, sent in (
+                (begin[:-1], 1), (b' ' * 65536 + begin, 1),
+                (b'{"boundary":"begin",' + begin[1:], 1), (write, 1),
+                (begin + partial, 2), (begin + write + begin, 3),
+                (begin + write + seal + seal, 4)):
+            replies = io.BytesIO()
+            with self.subTest(sent=sent), self.assertRaises(ValueError):
+                self.stream(data, replies, lambda: self.fail('unexpected journal read'))
+            self.assertEqual(len(replies.getvalue().splitlines()), sent)
+
+    def test_stream_requires_committed_journal(self):
+        replies = io.BytesIO()
+        with self.assertRaisesRegex(ValueError, 'terminal journal'):
+            self.stream(b''.join(self.frames()), replies, lambda: {})
+        self.assertEqual(len(replies.getvalue().splitlines()), 4)
 
     def test_complete(self):
         window = self.window()
