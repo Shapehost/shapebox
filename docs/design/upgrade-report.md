@@ -243,10 +243,31 @@ locks the outcome and commits the receipt with one node audit event.
 Earlier expiry and void observations survive. A failed audit write rolls
 back the receipt. An identical retry can use the retained outcome.
 
-Only tests supply these inputs. The Linux inspector does not call the
-storage operation. An installed receipt writer, independent service health
-evidence, authenticated delivery and an approved handoff remain open.
-Neither path clears a marker, acknowledges delivery or grants Ready.
+### Comparing the live terminal heartbeat
+
+The [private comparison](../../internal/machines/upgrade_report_live.go)
+accepts a transport-verified peer leaf and original capabilities. It
+commits ordinary liveness first. A failed comparison preserves that
+heartbeat and withholds the settlement acknowledgement. The
+[parser](../../internal/upgradegrant/terminal_capabilities.go) rejects
+duplicate names and aliases for the report and generation. It supplies
+the exact report bytes to the independent reviewer. Reading the stored
+JSONB document cannot recover these bytes.
+
+Before first settlement the reviewer must bind the node, certificate,
+sequence, generation, installation, issuer and all four terminal fields.
+It must keep the installation evidence valid through commit. Under the
+node lock, storage checks the sequence, heartbeat time, generation and
+full JSONB inventory against the accepted request. A newer heartbeat
+invalidates that comparison.
+
+Only a committed result yields the private acknowledgement containing
+the node and terminal fields. Without a reviewer, a fresh authenticated
+heartbeat can only confirm a matching retained outcome. This path
+rechecks inventory and issuer history without emitting a second event.
+No public handler uses this comparison. The independent evidence
+transport, installed review through commit, delivery to the agent and
+marker retirement remain open. No result grants Ready.
 
 ### Completion receipt checks
 

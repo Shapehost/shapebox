@@ -128,11 +128,12 @@ func TestUpgradeRegistration(t *testing.T) {
 	})
 	t.Run("already_reported", func(t *testing.T) {
 		f.review.LastSequence = request.Sequence
+		f.heartbeat(t, f.review.Generation)
 		if err := f.settle(); err != nil {
 			t.Fatal(err)
 		}
 		req := request
-		req.Sequence++
+		req.Sequence = f.review.LastSequence + 1
 		review.Registration = req
 		refuse(t, review, req)
 	})

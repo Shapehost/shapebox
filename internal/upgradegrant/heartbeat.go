@@ -3,10 +3,8 @@ package upgradegrant
 import (
 	"bytes"
 	"encoding/json"
-	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"regexp"
-	"strings"
 )
 
 // Pending is the class (ii) service_upgrade capability before completion.
@@ -36,17 +34,12 @@ func ParsePending(raw []byte) (Pending, bool) {
 // echo. Callers bound their respective messages before decoding. Permit
 // unrelated capabilities, but never ambiguous names for the two pins.
 func (p Pending) MatchesCapabilities(raw []byte, generation string) bool {
-	var fields map[string]jsontext.Value
-	if !p.Valid() || !receiptDigest.MatchString(generation) || !jsontext.Value(raw).IsValid() || jsonv2.Unmarshal(raw, &fields) != nil {
+	if !p.Valid() || !receiptDigest.MatchString(generation) {
 		return false
 	}
-	normalize := strings.NewReplacer("_", "", "-", "")
-	for key := range fields {
-		name := normalize.Replace(key)
-		if (key != "service_upgrade" && strings.EqualFold(name, "serviceupgrade")) ||
-			(key != "host_generation_sha256" && strings.EqualFold(name, "hostgenerationsha256")) {
-			return false
-		}
+	fields, valid := upgradeCapabilityFields(raw)
+	if !valid {
+		return false
 	}
 	pending, ok := ParsePending(fields["service_upgrade"])
 	var got string
