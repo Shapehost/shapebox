@@ -921,10 +921,10 @@ persistence, [guest device placement](linux-user-workflow.md#guest-storage-place
 and the strict package installation deadline. The #1174 runner did
 not perform those checks.
 
-The browser fixture at `af0ee3560cf8bd2a7378cc10ddfea9989f87852d` also
-requires integer generations. Before staging, fetch main and verify
-`git merge-base --is-ancestor af0ee3560cf8bd2a7378cc10ddfea9989f87852d origin/main`
-and `git merge-base --is-ancestor af0ee3560cf8bd2a7378cc10ddfea9989f87852d HEAD`.
+The browser fixture at `27954dc4d7ef900a76881f9b9c3044be4bc59fbc` also
+requires positive integer generations. Before staging, fetch main and verify
+`git merge-base --is-ancestor 27954dc4d7ef900a76881f9b9c3044be4bc59fbc origin/main`
+and `git merge-base --is-ancestor 27954dc4d7ef900a76881f9b9c3044be4bc59fbc HEAD`.
 Stop if either check fails.
 
 Before staging, run `python3 -IB scripts/lab/test_m3_runner_pins.py --require-published`
@@ -946,6 +946,6 @@ Require the [lifecycle and persistence evidence](linux-user-workflow.md#executab
 | `scripts/lab/persistent_user_workflow.py` | `8c7d41bf045426c350b3722d890a921f825d6a31902f3d9748953a35904e438e` |
 | `scripts/lab/test_persistent_user_workflow.py` | `e9803cf5e6ecfd4456eb5eea3720dea462afd38a066ef446ef87d15e54d1b7b7` |
 | `scripts/lab/desktop_fixture.py` | `c827366b8145f9fcc12d8e8649d904e7cf6ee97a175664aef66d8824bb12fa27` |
-| `scripts/lab/file_stream_browser_fixture.py` | `84ad62f3ed1f14b9c7afe209f7f0773450ae59e245311d8ca663add6c920965c` |
+| `scripts/lab/file_stream_browser_fixture.py` | `0941c4aa45cf31dae3794253259f30b46baf37ab748da0bea1f55c16aad270fa` |
 | `scripts/lab/browser_machine_fixture.py` | `88ac74f66019e2a16b9352c8d4721da0d27eb53a14511f39ea8c5233d4891c95` |
 | `scripts/lab/linux_product_fixture.py` | `f35a8a37c95a0e844ca87c2437d2b68edd0e5c9ceaf252108434b894ad6fc0e4` |
