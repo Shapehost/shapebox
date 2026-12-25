@@ -19,6 +19,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/shapehost/shapebox/internal/cprecovery"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/pgtestcluster"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
 	"github.com/shapehost/shapebox/internal/snapshotstore"
@@ -64,7 +65,13 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 	if err := cprecovery.GenerateWrappingKey(key); err != nil {
 		t.Fatal(err)
 	}
-	var schema, sourceDir, sourceSocket, sourceSystem, root string
+	wrap := filepath.Join(recoveryDir(t), "custody.key")
+	if err := cprecovery.GenerateWrappingKey(wrap); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(recoveryDir(t), "custody.bundle")
+	var expected cprecovery.KeyIdentity
+	var schema, sourceDir, sourceSocket, sourceSystem, root, origin, node string
 	var dest recoveryDestination
 	var status cprecovery.ScheduleStatus
 	sealed := filepath.Join(retained, "backup.sealed")
@@ -76,7 +83,16 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 		t.Setenv("SHAPEBOX_TEST_DATABASE_URL", dsn)
 		sourceDir, root = recoveryDir(t), recoveryDir(t)
 		src := seedRecoverySource(t, sourceDir)
-		schema = src.schema
+		schema, origin = src.schema, src.cfg.ExternalOrigin
+		if err := src.db.QueryRowContext(t.Context(), "SELECT id FROM nodes WHERE state <> 'Revoked' ORDER BY id LIMIT 1").Scan(&node); err != nil {
+			t.Fatal(err)
+		}
+		identity := filepath.Join(sourceDir, "identity.json")
+		var err error
+		expected, err = cprecovery.ExportKeysWithIdentity(src.cfg, wrap, bundle, identity)
+		if err != nil {
+			t.Fatal(err)
+		}
 		raw, err := os.ReadFile(filepath.Join(sourceDir, "publication-backend.json"))
 		var backend struct {
 			Destination recoveryDestination `json:"destination"`
@@ -89,11 +105,13 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 		writePrivate(t, verify, []byte(dsn+"\n"))
 		cfg := cprecovery.ScheduleConfig{
 			Version: 1, ServerConfig: writeServerConfig(t, sourceDir, src.cfg), BackupRoot: root,
-			PostgresBin: pg, VerifyDatabaseURLFile: verify, EncryptionKeyFile: key, Timeout: "5m",
+			PostgresBin: pg, VerifyDatabaseURLFile: verify, EncryptionKeyFile: key, CustodyIdentityFile: identity, Timeout: "5m",
 			Retention: cprecovery.RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30},
 		}
 		status, err = (cprecovery.ScheduleRun{Config: cfg}).Run(t.Context())
-		if err != nil || !status.Success || !status.Encrypted || status.RestoreCheck == nil || !status.RestoreCheck.Dropped {
+		if err != nil || !status.Success || !status.Encrypted || status.SnapshotAt == nil ||
+			status.KeyIdentity == nil || status.KeyIdentity.Result != cprecovery.KeyIdentityExported ||
+			status.RestoreCheck == nil || !status.RestoreCheck.Dropped {
 			t.Fatal("scheduled backup", status.FailedStage, err)
 		}
 		if err = os.Rename(filepath.Join(root, status.Backup, "backup.sealed"), sealed); err != nil {
@@ -111,12 +129,17 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 		}
 	}
 	start := time.Now()
+	bundleBytes, err := os.ReadFile(bundle)
+	bundlePin := sha256.Sum256(bundleBytes)
+	if err != nil || status.KeyIdentity.BundleSHA256 != hex.EncodeToString(bundlePin[:]) {
+		t.Fatal("scheduled custody bundle mismatch", err)
+	}
 	opened := filepath.Join(recoveryDir(t), "backup")
 	if got, err := cprecovery.OpenSealed(sealed, key, status.ManifestSHA256, opened); err != nil || got != status.ManifestSHA256 {
 		t.Fatal("unseal", err)
 	}
 	v, err := cprecovery.VerifyBackup(opened)
-	if err != nil || v.ManifestSHA256 != status.ManifestSHA256 || len(v.Artifacts.References) != 1 {
+	if err != nil || v.ManifestSHA256 != status.ManifestSHA256 || v.Manifest.Keys != expected || len(v.Artifacts.References) != 1 {
 		t.Fatal("backup reference", err)
 	}
 	ref := v.Artifacts.References[0]
@@ -156,39 +179,116 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 		t.Fatal("missing chunks did not prevent recovery", err)
 	}
 	db := openTarget(t, fresh.dsn)
-	if schemaExists(t, db, schema) {
-		t.Fatal("missing chunks wrote target schema")
-	}
-	for _, p := range []string{fresh.cfg.NodeCACertFile, fresh.cfg.NodeCAKeyFile, fresh.cfg.ExecutionSigningKeyFile, fresh.cfg.RecoveryReceiptFile} {
-		if _, err := os.Lstat(p); !os.IsNotExist(err) {
-			t.Fatal("refusal wrote recovery files", err)
+	untouched := func(t *testing.T, target freshTarget, db *sql.DB) {
+		t.Helper()
+		if schemaExists(t, db, schema) {
+			t.Fatal("refusal wrote target schema")
+		}
+		for _, p := range []string{target.cfg.NodeCACertFile, target.cfg.NodeCAKeyFile, target.cfg.ExecutionSigningKeyFile, target.cfg.RecoveryReceiptFile} {
+			if _, err := os.Lstat(p); !os.IsNotExist(err) {
+				t.Fatal("refusal wrote recovery files", err)
+			}
 		}
 	}
+	untouched(t, fresh, db)
 	opts.Backends[backendKey] = store
 	r, err := cprecovery.Restore(ctx, opts)
-	if err != nil || !r.Completed || r.CleanupSyncUnconfirmed || r.Artifacts == nil || r.Artifacts.Verified != 1 ||
+	if err != nil || !r.Completed || r.CleanupSyncUnconfirmed || r.Mode != cprecovery.ModeFenced ||
+		r.SourceKeys == nil || *r.SourceKeys != expected || r.Keys.NodeCACertSHA256 == expected.NodeCACertSHA256 ||
+		r.Keys.ExecutionSigningPublicKey == expected.ExecutionSigningPublicKey || r.Artifacts == nil || r.Artifacts.Verified != 1 ||
 		r.Fencing == nil || r.Fencing.RevokedNodes < 1 || r.Fencing.RetiredCertificates < 1 || r.Fencing.RevokedSessions < 1 || r.Fencing.ExpiredBootstrap != 1 {
 		t.Fatal("fenced recovery", err)
 	}
-	receipt, err := cprecovery.LoadReceipt(fresh.cfg.RecoveryReceiptFile)
-	if err != nil || receipt.BackupManifestSHA256 != status.ManifestSHA256 || receipt.CheckConfig(fresh.cfg) != nil || receipt.CheckDatabase(ctx, db) != nil {
-		t.Fatal("receipt mismatch", err)
+	verify := func(t *testing.T, target freshTarget, db *sql.DB, result cprecovery.Receipt) {
+		t.Helper()
+		ctx := t.Context()
+		// Pin the successful return value independently of the installed bytes.
+		raw, err := json.MarshalIndent(result, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin := sha256.Sum256(append(raw, '\n'))
+		cfg := target.cfg
+		cfg.RecoveryReceiptSHA256 = hex.EncodeToString(pin[:])
+		receipt, err := cprecovery.LoadConfiguredReceipt(cfg)
+		if err != nil || receipt.BackupManifestSHA256 != status.ManifestSHA256 || !receipt.SourceSnapshotAt.Equal(*status.SnapshotAt) ||
+			receipt.CheckDatabase(ctx, db) != nil {
+			t.Fatal("receipt mismatch", err)
+		}
+		// Removing only the final newline preserves valid JSON but breaks the pin.
+		changed := cfg
+		changed.RecoveryReceiptFile = filepath.Join(recoveryDir(t), "changed.json")
+		writePrivate(t, changed.RecoveryReceiptFile, raw)
+		if _, err := cprecovery.LoadReceipt(changed.RecoveryReceiptFile); err != nil {
+			t.Fatal("expected valid unpinned receipt", err)
+		}
+		if _, err := cprecovery.LoadConfiguredReceipt(changed); err == nil {
+			t.Fatal("accepted changed receipt with original pin")
+		}
+		ca, err := os.ReadFile(cfg.NodeCACertFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signer, err := executiongrant.LoadSigner(cfg.ExecutionSigningKeyFile)
+		if err != nil || receipt.CheckKeys(ca, signer.PublicKey()) != nil {
+			t.Fatal("installed authority mismatch", err)
+		}
+		checkRecoveryPublication(t, ctx, db, ref)
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		set, err := cprecovery.CollectArtifacts(ctx, tx, schema)
+		if err != nil || len(set.References) != 1 || set.References[0] != ref {
+			t.Fatal("restored publication identity", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		rehashRecoveryPair(t, store, set.References[0])
 	}
-	checkRecoveryPublication(t, ctx, db, ref)
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	set, err := cprecovery.CollectArtifacts(ctx, tx, schema)
-	if err != nil || len(set.References) != 1 || set.References[0] != ref {
-		t.Fatal("restored publication identity", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	rehashRecoveryPair(t, store, set.References[0])
+	verify(t, fresh, db, r)
 	t.Logf("scheduled scratch check covered %d tables and %d rows, both 128 MiB disks rehashed after source removal in %s including refusal and target setup", status.RestoreCheck.Tables, status.RestoreCheck.Rows, time.Since(start))
+
+	t.Run("takeover", func(t *testing.T) {
+		ctx := t.Context()
+		target := newTargetWithLocale(t, openTarget(t, dsn), dsn, schema, origin, false)
+		db := openTarget(t, target.dsn)
+		takeover := cprecovery.RestoreOptions{
+			Backup: opened, TargetConfigPath: target.configPath, PostgresBin: pg,
+			Mode: cprecovery.ModeTakeover, KeyBundle: bundle, WrappingKey: wrap,
+			Timeout: 5 * time.Minute, Backends: opts.Backends,
+		}
+		refused, err := cprecovery.Restore(ctx, takeover)
+		if !errors.Is(err, cprecovery.ErrRefused) || !strings.Contains(err.Error(), ": identity:") || refused.Completed {
+			t.Fatal("expected takeover refusal without fencing evidence", err)
+		}
+		untouched(t, target, db)
+		evidence, err := json.Marshal(cprecovery.Attestation{
+			Version: 1, BackupManifestSHA256: status.ManifestSHA256, OriginalOrigin: origin,
+			OriginalFencedBy: "disposable source cluster removed", OriginalFencedAt: start.UTC(), NoWritesAfterBackup: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		takeover.AttestationPath = filepath.Join(recoveryDir(t), "attestation.json")
+		writePrivate(t, takeover.AttestationPath, evidence)
+		digest := sha256.Sum256(evidence)
+		result, err := cprecovery.Restore(ctx, takeover)
+		if err != nil || !result.Completed || result.CleanupSyncUnconfirmed || result.Mode != cprecovery.ModeTakeover ||
+			result.Keys != expected || result.AttestationSHA256 != hex.EncodeToString(digest[:]) ||
+			result.Artifacts == nil || result.Artifacts.Verified != 1 || result.Fencing == nil ||
+			result.Fencing.RevokedNodes != 0 || result.Fencing.RetiredCertificates != 0 ||
+			result.Fencing.RevokedSessions < 1 || result.Fencing.ExpiredBootstrap != 1 {
+			t.Fatal("takeover recovery", err)
+		}
+		var active bool
+		if err := db.QueryRowContext(ctx, "SELECT state <> 'Revoked' FROM nodes WHERE id=$1", node).Scan(&active); err != nil || !active {
+			t.Fatal("takeover lost source node", err)
+		}
+		verify(t, target, db, result)
+	})
 }
 
 func rehashRecoveryPair(t *testing.T, store snapshotpublication.Backend, recovered cprecovery.ArtifactReference) {
