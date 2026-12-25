@@ -34,6 +34,14 @@ type ObservationReceipt struct {
 	ReservationsHeld bool      `json:"reservations_held"`
 }
 
+// MatchesRuntimeObservation binds the network, runtime profile and any
+// resumed guest to this assignment. Callers also check status validity,
+// operation identity and command digest.
+func (c Command) MatchesRuntimeObservation(s hostruntime.PersistentStatus) bool {
+	return s.NetworkMode == c.Template.EffectiveNetworkMode() &&
+		commandRuntimeProfileMatches(c, s) && c.MatchesCheckpointRuntime(s)
+}
+
 // MatchesCheckpointRuntime checks the extra startup binding for same-RAM
 // resumes. Callers separately validate the command and status structure.
 // ValidObservation checks that the helper's fields agree with each other,
@@ -99,10 +107,7 @@ func (s *Store) ObserveRuntime(ctx context.Context, leaf *x509.Certificate, inpu
 	if e != nil {
 		return empty, false, e
 	}
-	if c.SHA256() != input.CommandSHA256 || !commandRuntimeProfileMatches(c, input.Status) {
-		return empty, false, ErrConflict
-	}
-	if input.Status.NetworkMode != c.Template.EffectiveNetworkMode() || !c.MatchesCheckpointRuntime(input.Status) {
+	if c.SHA256() != input.CommandSHA256 || !c.MatchesRuntimeObservation(input.Status) {
 		return empty, false, ErrConflict
 	}
 	// Dedicated completion inserts the first authoritative observation under

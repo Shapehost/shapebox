@@ -152,8 +152,8 @@ func (c *Client) flushRuntimeReport(ctx context.Context, r runtimeReportState, c
 	if r.Receipt != nil {
 		return r, nil
 	}
-	if !command.MatchesCheckpointRuntime(r.Report.Status) {
-		return r, errors.New("runtime observation differs from checkpoint resume")
+	if !command.MatchesRuntimeObservation(r.Report.Status) {
+		return r, errors.New("runtime observation differs from assignment")
 	}
 	if err := c.checkReportedStop(r.Report.Status, command); err != nil {
 		return r, err
@@ -179,7 +179,7 @@ func (c *Client) flushRuntimeReport(ctx context.Context, r runtimeReportState, c
 }
 func (c *Client) reportRuntime(ctx context.Context, status hostruntime.PersistentStatus, command machines.Command) error {
 	capturedAt := time.Now().UTC()
-	if !status.ValidObservation() || status.CommandSHA256 != command.SHA256() || status.OperationID != command.OperationID || !command.MatchesCheckpointRuntime(status) {
+	if !status.ValidObservation() || status.CommandSHA256 != command.SHA256() || status.OperationID != command.OperationID || !command.MatchesRuntimeObservation(status) {
 		return errors.New("invalid runtime evidence")
 	}
 	commands, receipts, e := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
