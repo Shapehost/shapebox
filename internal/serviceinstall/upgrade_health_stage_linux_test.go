@@ -11,7 +11,7 @@ import (
 )
 
 func TestUpgradeHealthStage(t *testing.T) {
-	for _, name := range []string{"stable", "plan", "previous_start", "different_invocation", "exit", "expired", "late", "process_drift", "canceled", "ack_stable", "ack_sequence", "ack_node", "ack_plan", "ack_authorization", "ack_invocation", "ack_generation", "ack_lost_lock", "ack_clock_back"} {
+	for _, name := range []string{"stable", "plan", "previous_start", "different_invocation", "exit", "expired", "late", "process_drift", "canceled", "ack_stable", "ack_sequence", "ack_node", "ack_plan", "ack_authorization", "ack_invocation", "ack_generation", "ack_lost_lock", "ack_clock_back", "ack_marker_exchange", "ack_revoked"} {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
 			var auth upgradeAuthorization
@@ -136,11 +136,42 @@ func TestUpgradeHealthStage(t *testing.T) {
 						return units, err
 					}
 				}
-				for path, raw := range map[string][]byte{j.pending: upgradeJSON(t, ack.Pending), j.data.Name() + "/service-agent/" + nodeHealthAckName: upgradeJSON(t, ack)} {
-					journalOK(t, exclusive(path, raw, 0400))
+				write := func(path string, raw []byte, mode os.FileMode) {
+					t.Helper()
+					journalOK(t, exclusive(path, raw, mode))
 					journalOK(t, os.Chown(path, int(UID), int(GID)))
 				}
-				result, err = (nodeHealthAttempt{b, 16}).reviewAcknowledged(ctx, j.data, ack, proof, plan, target, reader, live)
+				write(j.pending, upgradeJSON(t, ack.Pending), 0400)
+				state := j.data.Name() + "/service-agent/"
+				var attempt nodeHealthAttempt
+				if name == "ack_stable" {
+					pins, saved := stoppedFixture(t, ack.Node)
+					pins.pending = ack.Pending
+					write(state+"lock", nil, 0600)
+					save := func(path string, sequence int64) {
+						saved.Sequence = sequence
+						raw := upgradeJSON(t, saved)
+						defer clear(raw)
+						write(path, raw, 0600)
+					}
+					save(state+"identity.json", ack.Sequence-1)
+					attempt, err = captureUpgradeStart(ctx, j.data, pins, func(context.Context) (nodeHealthBaseline, error) { return b, nil })
+					journalOK(t, err)
+					save(state+"identity.new", ack.Sequence)
+					journalOK(t, os.Rename(state+"identity.new", state+"identity.json"))
+				} else {
+					attempt = nodeHealthAttempt{b, 16, fixtureStartOrigin(t, j.data, ack.Node)}
+				}
+				write(state+nodeHealthAckName, upgradeJSON(t, ack), 0400)
+				switch name {
+				case "ack_marker_exchange":
+					journalOK(t, exclusive(j.pending+".new", upgradeJSON(t, ack.Pending), 0400))
+					journalOK(t, os.Chown(j.pending+".new", int(UID), int(GID)))
+					journalOK(t, os.Rename(j.pending+".new", j.pending))
+				case "ack_revoked":
+					journalOK(t, os.Symlink("missing", j.data.Name()+"/service-agent/revoked.json"))
+				}
+				result, err = attempt.reviewAcknowledged(ctx, j.data, ack, proof, plan, target, reader, live)
 			} else {
 				result, err = b.review(ctx, proof, plan, target, reader, live)
 			}

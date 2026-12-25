@@ -318,9 +318,27 @@ cannot recreate the pre-start baseline or restart the 180-second clock.
 
 ### First heartbeat during node startup
 
+While the node is stopped, the private [installer comparison](../../internal/serviceinstall/upgrade_start_sequence_linux.go)
+reads the persisted sequence from `DATA/service-agent/identity.json`.
+It takes the [existing agent lock](../../internal/serviceinstall/upgrade_agent_lock_linux.go)
+exclusively across the journal baseline. It opens no client and writes
+no state. The [identity check](../../internal/nodeclient/enrollment_review.go)
+requires canonical state, the expected node, server and trust material,
+a matching certificate expiry and an independent control-plane pin for
+the SHA-256 digest of the DER certificate. The sequence must be
+nonnegative with room for one more heartbeat.
+
+The installer rechecks the locks, identity and pending marker after
+reading the journal. Revocation, a prior acknowledgement or its temporary
+file stops capture. The installer releases the agent lock before startup.
+That advisory lock excludes cooperating clients only. The caller must
+still prevent unrelated service starts and keep DATA locked. Heartbeat
+persistence can replace the identity file and change the directory
+timestamps. Review requires the original state directory device and
+inode, the same DATA stamp and the original pending marker.
+
 The private [agent path](../../internal/nodeclient/upgrade_ack_linux.go)
-requires an explicit attempt. Ordinary heartbeats do not opt in. Before
-start the installer must pin the persisted sequence independently. Only
+requires an explicit attempt. Ordinary heartbeats do not opt in. Only
 the next sequence can count. The agent checks its invocation, pending
 marker and helper generation, then sends the two pending digests as
 `service_upgrade`. It requires an authenticated HTTP 200 echoing the node,

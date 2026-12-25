@@ -9491,3 +9491,24 @@ state. Each case checked that the original export remained the only append.
 Integration vet passed. The local cases simulated custody and installation
 observations. The [signed handoff](../../design/teardown-freshness.md#authenticating-the-cold-disclosure-successor)
 still needs hosted joint verification and independent operator evidence.
+
+### Stopped agent sequence and hosted handoff on 25 December
+
+At `ec5a152` the [joint Linux and PostgreSQL job](https://github.com/Shapehost/shapebox/actions/runs/51796415474/job/160129362512)
+passed `TestTeardownJointColdPairedHandoff` for both `exact` and
+`drift_after_commit`, with two passes of `TestTeardownColdDirectoryChild`.
+The Linux fixture retained the original DATA lock across PostgreSQL review.
+The witness was simulated. This run predates signed custody.
+
+The [agent job](https://github.com/Shapehost/shapebox/actions/runs/51796415419/job/160129356774)
+at the same revision passed `TestPublishUpgradeAck`,
+`TestUpgradeHeartbeatAcknowledgement` and `TestFirstUpgradeHeartbeat`,
+including rotation and revocation during file and directory sync.
+
+For S08 the [pre-start comparison](../../design/upgrade-report.md#first-heartbeat-during-node-startup)
+now reads the stopped agent's persisted sequence under its existing lock
+and checks the original pending marker again during acknowledgement review.
+Local race tests passed the initial, qualified and upgrade identity cases.
+Linux vet passed with integration tags. Hosted Linux still needs to exercise
+the new lock and capture cases. The installed caller, continuous service
+ownership and independent control-plane evidence remain open.

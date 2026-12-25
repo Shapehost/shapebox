@@ -46,7 +46,7 @@ func openNodeHealthFiles(data *os.File, expected upgradegrant.HeartbeatAck) (nod
 	pair := nodeHealthFiles{marker, ack}
 	pending, ok := upgradegrant.ParsePending(marker.raw)
 	got, complete := upgradegrant.ParseHeartbeatAck(ack.raw)
-	if !ok || pending != expected.Pending || !complete || got != expected || ack.stateStamp != marker.stateStamp || !upgradeAgentRecordAbsent(ack.state, nodeHealthAckName+".tmp") {
+	if !ok || pending != expected.Pending || !complete || got != expected || ack.stateStamp != marker.stateStamp || !upgradeAgentRecordAbsent(ack.state, "revoked.json") || !upgradeAgentRecordAbsent(ack.state, nodeHealthAckName+".tmp") {
 		pair.close()
 		return zero, ErrRecoveryRequired
 	}
@@ -55,7 +55,7 @@ func openNodeHealthFiles(data *os.File, expected upgradegrant.HeartbeatAck) (nod
 
 // The caller supplies the first expected sequence independently of the
 // agent files. Pin both descriptors across the entire live observation.
-func verifyNodeHealthAck(ctx context.Context, data *os.File, expected upgradegrant.HeartbeatAck, syncState func(*os.File) error, inspect func(context.Context) error) error {
+func verifyNodeHealthAck(ctx context.Context, data *os.File, expected upgradegrant.HeartbeatAck, origin upgradeStartOrigin, syncState func(*os.File) error, inspect func(context.Context) error) error {
 	if upgradeReviewExpired(ctx) || data == nil || !expected.Valid() || syncState == nil || inspect == nil {
 		return ErrRecoveryRequired
 	}
@@ -68,7 +68,7 @@ func verifyNodeHealthAck(ctx context.Context, data *os.File, expected upgradegra
 		return ErrRecoveryRequired
 	}
 	defer before.close()
-	if upgradeReviewExpired(ctx) || inspect(ctx) != nil || upgradeReviewExpired(ctx) {
+	if !origin.matches(root, before.marker, expected.Node) || upgradeReviewExpired(ctx) || inspect(ctx) != nil || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
 	// A rename can be visible before the publishing agent has synced its

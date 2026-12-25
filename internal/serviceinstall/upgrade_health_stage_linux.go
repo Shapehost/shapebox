@@ -3,30 +3,52 @@ package serviceinstall
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"os"
 
+	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 type nodeHealthAttempt struct {
 	nodeHealthBaseline
 	beforeSequence int64
+	origin         upgradeStartOrigin
 }
 
 // Called with the node still stopped and the approved plan already pinned.
 // Hold DATA and exclude unit changes other than the planned start until
 // the final observation returns. A baseline is local to this attempt.
-func captureNodeHealth(ctx context.Context, planSHA256 string, beforeSequence int64) (nodeHealthAttempt, error) {
-	boot, err := smallText("/proc/sys/kernel/random/boot_id")
-	if err != nil || beforeSequence < 0 || beforeSequence == math.MaxInt64 {
+func captureNodeHealth(ctx context.Context, data *os.File, proof upgradeHistoricalProof, plan upgradeJournalPlan, nodeConfig, nodeCA []byte, certificate [32]byte) (nodeHealthAttempt, error) {
+	installed := proof.Installed
+	var cfg nodeclient.Config
+	if upgradeReviewExpired(ctx) || data == nil || data.Name() != proof.Host.DataDir || len(nodeConfig) > maxJSON || hash(nodeConfig) != installed.NodeConfig.SHA256 ||
+		decode(nodeConfig, &cfg) != nil || cfg.ExpectedNodeID != proof.NodeID ||
+		installed.Config.Installer.DataDir != data.Name() || cfg.ServerCAFile != installed.ServerCA.Path || cfg.NodeCAFile != installed.NodeCA.Path ||
+		installed.Digest != plan.Binding.FromPlanSHA256 || ValidatePlan(installed) != nil {
 		return nodeHealthAttempt{}, ErrRecoveryRequired
 	}
-	b, err := (nodeHealthReader{readNodeHealthJournal, nodeHealthUsec}).capture(ctx, boot, planSHA256)
+	root, err := lockedUpgradeDataStamp(data)
+	if err != nil || root.Dev != proof.Host.DataDevice || root.Ino != proof.Host.DataInode ||
+		root.Dev != installed.Snapshot.DataDevice || root.Ino != installed.Snapshot.DataInode {
+		return nodeHealthAttempt{}, ErrRecoveryRequired
+	}
+	auth, err := json.Marshal(plan.Authorization)
+	if err != nil || plan.Version != 1 || hash(auth) != plan.Binding.AuthorizationSHA256 || plan.Authorization.Payload.NodeID != proof.NodeID {
+		return nodeHealthAttempt{}, ErrRecoveryRequired
+	}
+	raw, err := json.Marshal(plan)
 	if err != nil {
 		return nodeHealthAttempt{}, ErrRecoveryRequired
 	}
-	return nodeHealthAttempt{b, beforeSequence}, nil
+	pins := upgradeStartPins{node: proof.NodeID, serverURL: cfg.ServerURL, serverCAHash: installed.ServerCA.SHA256, nodeCAHash: installed.NodeCA.SHA256, nodeCA: nodeCA, certificate: certificate, expires: proof.CertificateExpires,
+		pending: upgradegrant.Pending{Authorization: plan.Binding.AuthorizationSHA256, Plan: hash(raw)}}
+	return captureUpgradeStart(ctx, data, pins, func(step context.Context) (nodeHealthBaseline, error) {
+		boot, err := smallText("/proc/sys/kernel/random/boot_id")
+		if err != nil || boot != proof.Generation.BootID {
+			return nodeHealthBaseline{}, ErrRecoveryRequired
+		}
+		return (nodeHealthReader{readNodeHealthJournal, nodeHealthUsec}).capture(step, boot, pins.pending.Plan)
+	})
 }
 
 // The local acknowledgement corroborates the observed invocation. It does
@@ -64,7 +86,7 @@ func (a nodeHealthAttempt) reviewAcknowledged(ctx context.Context, data *os.File
 		}
 		return units, nil
 	}
-	err = verifyNodeHealthAck(ctx, data, expected, (*os.File).Sync, func(step context.Context) error {
+	err = verifyNodeHealthAck(ctx, data, expected, a.origin, (*os.File).Sync, func(step context.Context) error {
 		generation, err := a.review(step, proof, plan, target, reader, live)
 		if err != nil || generation != expected.Generation {
 			return ErrRecoveryRequired

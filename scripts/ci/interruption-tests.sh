@@ -27,10 +27,14 @@ case "${1:-}" in
     ;;
   nodeclient)
     pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|PublicationCollectionStopsFetchingAtFirstGap|PublicationImportExportContention|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
-    pattern+='|^Test(UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|FirstUpgradeHeartbeat)$'
+    pattern+='|^Test(UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
+      TestReviewUpgradeIdentity{,/single,/trust_set,/zero,/last_usable,/progress}
+      TestReviewUpgradeIdentity/{negative,exhausted,overflow,pending,bad_progress,recovery_only,wrong_ca}
+      TestReviewUpgradeIdentity/{ca_hash,node_id,leaf_node,server_url,server_ca,wrong_key,wrong_csr}
+      TestReviewUpgradeIdentity/{duplicate,unknown,noncanonical,oversize,missing_sequence}
       TestUpgradeHeartbeatEcho TestUpgradeHeartbeatAcknowledgement
       TestUpgradeHeartbeatAcknowledgement/{acknowledged,ordinary,wrong_node,wrong_sequence,missing_probe,changed_probe}
       TestUpgradeHeartbeatAcknowledgement/{missing_pending,missing_generation,changed_generation,changed_plan,changed_authorization}

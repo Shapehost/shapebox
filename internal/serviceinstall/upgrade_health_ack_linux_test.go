@@ -12,6 +12,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func fixtureStartOrigin(t *testing.T, data *os.File, node string) upgradeStartOrigin {
+	t.Helper()
+	root, err := lockedUpgradeDataStamp(data)
+	journalOK(t, err)
+	marker, err := openUpgradeReportMarker(data)
+	journalOK(t, err)
+	defer marker.close()
+	return startOrigin(node, root, marker)
+}
+
 func TestUpgradeNodeHealthAck(t *testing.T) {
 	for _, name := range []string{
 		"stable", "missing", "torn", "whitespace", "duplicate", "node", "invocation", "generation",
@@ -86,6 +96,10 @@ func checkNodeHealthAck(t *testing.T, name string, wantCalls int) {
 	if name != "missing pending" {
 		write(j.pending, pending)
 	}
+	var origin upgradeStartOrigin
+	if name != "missing pending" {
+		origin = fixtureStartOrigin(t, j.data, expected.Node)
+	}
 	switch name {
 	case "missing":
 	case "fifo":
@@ -134,7 +148,7 @@ func checkNodeHealthAck(t *testing.T, name string, wantCalls int) {
 		}
 		return dir.Sync()
 	}
-	err := verifyNodeHealthAck(ctx, j.data, expected, syncState, func(step context.Context) error {
+	err := verifyNodeHealthAck(ctx, j.data, expected, origin, syncState, func(step context.Context) error {
 		calls++
 		journalOK(t, step.Err())
 		switch name {
