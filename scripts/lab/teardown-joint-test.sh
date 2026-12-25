@@ -33,11 +33,13 @@ cleanup() {
 }
 trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
 # Check identity pins and qualified responses before starting any child or database.
-go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
+go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedReviewWindow|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
   tee "$tmp/identity"
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
+grep -q '^--- PASS: TestPairedReviewWindow (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
-for name in fresh replayed_response v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error; do
+for name in fresh replayed_response v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error \
+  different_{plan,signature,plan_file,intent,complete,data_identity,request,graph,response_key}; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/$name [(]" "$tmp/identity"
 done
 grep -q '^--- PASS: TestPairedInventoryRevalidation (' "$tmp/identity"
@@ -56,8 +58,17 @@ for name in initial resumed null empty unknown malformed duplicate short_certifi
   grep -Eq "^[[:space:]]+--- PASS: TestJointWorkerCompletion/$name [(]" "$tmp/identity"
 done
 # The process test starts its own children with private inputs.
-go test -race -count=1 -v -run '^TestQualifiedCustody(Process|Reopen|Changes|FinalLookup)$' ./internal/machines |
+go test -race -count=1 -v -run '^TestQualified(IssuerInput|Custody(Process|Reopen|Changes|FinalLookup))$' ./internal/machines |
   tee "$tmp/custody"
+grep -q '^--- PASS: TestQualifiedIssuerInput (' "$tmp/custody"
+for name in fresh_scope cancelled_after_refresh stale_selector closed_selector missing_authority \
+  authority_error selector_replaced_during_fetch closed_anchor signed_refresh_timeout replayed_refresh_signature \
+  selector_lost_during_refresh anchor_lost_during_refresh cancelled_before_refresh cancelled_during_refresh; do
+  grep -Eq "^[[:space:]]+--- PASS: TestQualifiedIssuerInput/$name [(]" "$tmp/custody" || {
+    echo "Missing pass for TestQualifiedIssuerInput/$name" >&2
+    exit 1
+  }
+done
 for name in Process Reopen Changes FinalLookup \
   Reopen/{wrong_key,wrong_digest,wrong_installation,wrong_challenge,missing_current,missing_scope,missing_signer,unavailable_current,stale_selector,different_anchor} \
   Changes/{wrong_pin,pin_changed_while_signing,pin_changed_after_second_scope,stale_scope,scope_changed_while_signing,final_scope_error,final_digest_error} \

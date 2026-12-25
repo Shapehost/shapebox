@@ -284,13 +284,14 @@ with verified ownership and block the subsequent workspace scan.
 Five additional cases require fresh authority before inventory, the helper
 probe, the host observation and repeated workspace scans. A parent test
 can pass with skipped subtests.
-The runner also requires four rollback suites and 90 individual passes.
-These include 11 service state cases, eight cgroup cases and all 71
+The runner also requires four rollback suites and 91 individual passes.
+These include 11 service state cases, eight cgroup cases and all 72
 backup comparisons. A skipped case cannot satisfy a required pass.
 Six cases check local and target rollback floors at swap intent and
 after swap, including equal versions with different build metadata.
 Replacing a backup with identical content or rewriting a live unit
-during the last cgroup read must withhold all file results.
+or preflight file during the last cgroup read must withhold all file
+results.
 The forward review compares the node, helper and any forwarding unit
 again after hashing the helper executable. A pending job or changed
 transition timestamp invalidates the observation.
@@ -546,17 +547,23 @@ review. The paired run must also reject the previous selector, verify
 a fresh service identity plan and refuse both plans after administrator
 demotion. It must confirm two service issuers, twelve fresh custody
 processes and successful service plan verification after the fixture
-restores the administrator role. The retained review must reject a
-different DATA identity, repeat three history checks and refuse an
-authority outage. Before launching the fixture the runner also requires
+restores the administrator role. The original planner must refuse a
+different DATA identity before the plan challenge. The reopened reviewer
+must repeat three history checks and refuse an authority outage.
+Reusing DATA must still fail before authority lookup when either the
+installation intent or completion digest changes. The runner requires
+all fourteen issuer input cases, including refusal of a signed reply
+returned with a timeout and a signature from the preceding challenge.
+Before launching the fixture the runner also requires
 the valid control and refusals for a changed administrator, approval,
 audit tip or role. A timeout on the third observation must fail, as
 must a timeout returned with a valid signature on the final challenge.
 The regular PostgreSQL job skips the six joint tests without the
 isolated child.
 
-Before starting PostgreSQL, the runner requires eight qualified plan
-response cases. They cover a fresh response, replay, the old wire
+Before starting PostgreSQL, the runner checks the signed review window
+and seventeen qualified plan responses. Nine cases keep the signer and
+fresh nonce fixed and change one plan field at a time. The others cover a fresh response, replay, the old wire
 version, a different certificate, sequence or challenge, a refresh
 without a plan and a signed reply returned with a timeout. The last
 case must return no authority even when the caller's context is live.

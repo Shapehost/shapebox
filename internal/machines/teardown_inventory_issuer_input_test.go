@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ func TestQualifiedIssuerInput(t *testing.T) {
 	for _, name := range []string{
 		"fresh scope", "cancelled after refresh", "stale selector", "closed selector", "missing authority",
 		"authority error", "selector replaced during fetch", "closed anchor",
+		"signed refresh timeout", "replayed refresh signature",
 		"selector lost during refresh", "anchor lost during refresh", "cancelled before refresh", "cancelled during refresh",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -46,6 +48,8 @@ func TestQualifiedIssuerInput(t *testing.T) {
 				must(os.Rename(path+".new", path))
 			}
 			var first [32]byte
+			var firstProof pairedCustodyProof
+			var firstSignature []byte
 			calls := 0
 			fetch := func(step context.Context, nonce [32]byte) (pairedCustodyProof, []byte, error) {
 				calls++
@@ -57,8 +61,8 @@ func TestQualifiedIssuerInput(t *testing.T) {
 				}
 				proof, sig, err := r.reply(step, nonce)
 				must(err)
-				// Return a valid signature even when custody was lost in flight.
 				if calls == 1 {
+					firstProof, firstSignature = proof, bytes.Clone(sig)
 					switch name {
 					case "authority error":
 						return proof, sig, context.DeadlineExceeded
@@ -67,6 +71,13 @@ func TestQualifiedIssuerInput(t *testing.T) {
 					}
 				} else {
 					switch name {
+					case "signed refresh timeout":
+						return proof, sig, context.DeadlineExceeded
+					case "replayed refresh signature":
+						if proof != firstProof || len(firstSignature) == 0 || bytes.Equal(sig, firstSignature) {
+							t.Fatal("expected unchanged custody and a new signature")
+						}
+						return proof, firstSignature, nil
 					case "cancelled during refresh":
 						cancel()
 					case "selector lost during refresh":
@@ -145,6 +156,11 @@ func TestQualifiedIssuerInput(t *testing.T) {
 			}
 			if err != ErrConflict || scope != (teardownReviewScope{}) {
 				t.Fatal("lost custody exposed a scope", err)
+			}
+			if name == "signed refresh timeout" || name == "replayed refresh signature" {
+				if !pairedCustodyLive(ctx) || !pairedCustodyLive(step) || !anchor.intact() || !selector.intact() || !expected.exportLive(step) {
+					t.Fatal("refresh refusal coincided with lost authority")
+				}
 			}
 			want := 2
 			if name == "closed anchor" || name == "cancelled before refresh" {

@@ -575,14 +575,15 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		}
 	}
 	base := "/v1/projects/" + f.project + "/machines/" + machine + "/previews"
-	// Check the browser request against the only stored route before
-	// withdrawal can release attachments or any other ticket is issued.
+	// Check the browser request against the only stored route and live
+	// session before any other ticket is issued.
 	verifyBrowserRoute := func(submitted, originalID string) {
 		t.Helper()
 		guest.verify(t)
 		var ok bool
 		err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(r.expected_host=$3 AND r.request_key=$4 AND ($5::text='' OR r.id=$5) AND r.customer_binding_id IS NOT NULL
-      AND r.phase='ready' AND r.revoked_at IS NULL
+      AND r.phase='ready' AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp()
+      AND (SELECT count(*)=1 AND bool_and(revoked_at IS NULL AND expires_at>clock_timestamp()) FROM preview_browser_sessions WHERE preview_id=r.id)
       AND (SELECT count(*)=1 AND bool_and(consumed_at IS NOT NULL) FROM preview_tickets WHERE preview_id=r.id)
       AND (SELECT count(*)=1 AND bool_and(revoked_at IS NOT NULL) FROM preview_attachments WHERE preview_id=r.id))
       FROM preview_routes r WHERE project_id=$1 AND machine_id=$2`, f.project, machine, routeHost(), submitted, originalID).Scan(&ok)
@@ -595,7 +596,24 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, submitted := runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, "", routeHost)
+		withdrawAfterRelease := func() {
+			var released bool
+			err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(a.revoked_at IS NOT NULL)
+ FROM preview_attachments a JOIN preview_routes r ON r.id=a.preview_id WHERE r.expected_host=$1`, routeHost()).Scan(&released)
+			if err != nil || !released {
+				t.Fatal("expected browser attachment release before withdrawal", err)
+			}
+			withdraw()
+		}
+		_, submitted := runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, "", routeHost, withdrawAfterRelease)
+		select {
+		case <-unexpectedOpen:
+			t.Fatal("withdrawn browser request reached the node")
+		default:
+		}
+		if live, _ := broker.Live("node-a"); !live {
+			t.Fatal("node disconnected during withdrawal")
+		}
 		verifyBrowserRoute(submitted, "")
 		return
 	}
@@ -703,7 +721,7 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 			t.Fatal("customer dashboard required")
 		}
 		var submitted string
-		browserCookie, submitted = runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, host, routeHost)
+		browserCookie, submitted = runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, host, routeHost, nil)
 		verifyBrowserRoute(submitted, route.ID)
 		wantAttachments++
 		wantSessions++
@@ -829,7 +847,23 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 			t.Fatal("release after withdrawal", err)
 		}
 	}
-	post(base+"/"+route.ID+"/revoke", `{}`, 200, nil)
+	// Withdrawal and attachment release already block access in the customer
+	// case. Verify that this request changes the route itself.
+	var ready bool
+	if err := f.db.QueryRowContext(ctx, `SELECT phase='ready' AND revoked_at IS NULL
+		FROM preview_routes WHERE id=$1`, route.ID).Scan(&ready); err != nil || !ready {
+		t.Fatal("expected an unrevoked route before owner revocation", err)
+	}
+	var result machines.PreviewRoute
+	post(base+"/"+route.ID+"/revoke", `{}`, 200, &result)
+	if result.ID != route.ID || result.Phase != "revoked" || result.RevokedAt == nil || result.RevokedAt.IsZero() {
+		t.Fatal("unexpected preview revocation response")
+	}
+	var revokedAt time.Time
+	if err := f.db.QueryRowContext(ctx, `SELECT revoked_at FROM preview_routes
+		WHERE id=$1 AND phase='revoked' AND revoked_at IS NOT NULL`, route.ID).Scan(&revokedAt); err != nil || !revokedAt.Equal(*result.RevokedAt) {
+		t.Fatal("stored revocation differs from the response", err)
+	}
 	post(base+"/"+route.ID+"/bootstrap-tickets", `{}`, 409, nil)
 	refused(redeem(outstanding, host, host, origin), 403)
 	if _, err := check(ctx, cookie.Value, host, attachment.Identity.AttachmentID); !errors.Is(err, machines.ErrConflict) {

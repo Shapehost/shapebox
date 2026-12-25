@@ -43,6 +43,7 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"rollback files final cancel", "swapped", true, false},
 		{"rollback files after confirmation backup replacement", "swapped", true, false},
 		{"rollback files after confirmation live rewrite", "swapped", true, false},
+		{"rollback files after confirmation preflight rewrite", "swapped", true, false},
 		{"rollback files after confirmation transition", "swapped", true, false},
 		{"rollback files after confirmation displaced group", "swapped", true, false},
 		{"rollback files after confirmation unit read error", "swapped", true, false},
@@ -307,6 +308,9 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 							case "rollback files after confirmation live rewrite":
 								path := filepath.Join(files.units.Name(), helperUnitName)
 								journalOK(t, os.WriteFile(path, []byte(live[helper].body+"\n"), 0644))
+							case "rollback files after confirmation preflight rewrite":
+								path := filepath.Join(files.config.Name(), "preflight.json")
+								journalOK(t, os.WriteFile(path, []byte(live[preflight].body+"\n"), 0600))
 							case "rollback files after confirmation group read error":
 								return ids, ErrRecoveryRequired
 							case "rollback files after confirmation displaced group":

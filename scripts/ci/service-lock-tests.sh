@@ -46,7 +46,7 @@ require_pass TestUpgradeBackupFormsLocked/rollback_files_final_{backup,live,inte
 require_pass TestUpgradeBackupFormsLocked/rollback_files_final_{reboot,transition,pending_job,lock_lost,cancel}
 require_pass TestUpgradeBackupFormsLocked/rollback_files_final_{displaced_group,group_read_error}
 
-require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{backup_replacement,live_rewrite}
+require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{backup_replacement,live_rewrite,preflight_rewrite}
 require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{transition,displaced_group,lock_lost,cancel,unit_read_error,group_read_error}
 
 # A successful parent alone does not establish that the root-owned fixture ran.
