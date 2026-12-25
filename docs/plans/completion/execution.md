@@ -10860,3 +10860,21 @@ Linux CI requires that case and the three new exits individually. The
 Linux AMD64 test binary compiled, native and Linux vet passed and the
 CI script passed shell syntax checking. Power loss, installed service
 recovery and independent custody remain open.
+
+### Android qualification resource comparison on 26 December
+
+The [M0-10 reviewer](../../runbooks/android-qualification-review.md)
+binds the captured envelope to the pinned service policy, capacity,
+qualification reserve and preflight memory. Eight Python tests passed.
+The race-enabled Go suite passed with PostgreSQL 16.16 capture and the
+Python wrapper invoking the Go verifier. Both opt-in settings passed.
+Eight mismatches failed despite coherent receipt digests. The same
+PostgreSQL capture failed review against a different disk capacity and
+against disabled reporting. Integration vet passed. These synthetic
+records leave host qualification and the 100 installed cycles open.
+
+S04 [Linux inventory job 160332549840](https://github.com/Shapehost/shapebox/actions/runs/51860012984/job/160332549840)
+at `b50af1bd2` passed all ten assignment isolation subtests, including
+the access checks before and after the successor, the two refusals
+inside the successor exchange and the restart. This fixture uses
+separate accounts controlled by one supervisor.

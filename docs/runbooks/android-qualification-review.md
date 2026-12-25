@@ -149,6 +149,15 @@ description. The preflight snapshot supplies no independent build
 description. This comparison is separate from checking the Android
 guest kernel SHA-256. Use a matching wrapper and verifier build.
 
+The wrapper rereads the pinned `services.json`. When the approved service
+enables `resource_envelope`, the receipt must include the same resource
+policy, fleet capacity including UID and GID bases, and qualification
+reserve. The observed host memory total in bytes must match the preflight
+snapshot. The [runtime checks](../../internal/hostruntime/resource_envelope.go)
+also validate the measured cgroups and executable. When the flag is false
+or omitted, the receipt must omit the envelope. That case supplies no
+evidence of enforced resource limits.
+
 The wrapper also rereads the pinned smoke profile. The verifier derives the
 [qualification lane](../../internal/hostruntime/qualification_lane.go)
 using the same Go code as the runtime. The workspace ends in
