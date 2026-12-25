@@ -86,6 +86,9 @@ func unitDirectives(t *testing.T, text string) map[string][]string {
 		}
 		out[section+"."+key] = append(out[section+"."+key], value)
 	}
+	if err := s.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 
@@ -162,6 +165,49 @@ func TestShippedControlPlaneUnitIsHardened(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(exec, ""), "+") || strings.HasPrefix(exec[0], "!") || strings.HasPrefix(exec[0], "@") || strings.HasPrefix(exec[0], "-") {
 		t.Fatal("ExecStart must not carry privilege or failure-ignoring prefixes")
+	}
+}
+
+func TestShippedBackupSchedule(t *testing.T) {
+	const base = "packaging/systemd/shapebox-control-plane-backup"
+	exact := func(d map[string][]string, expected map[string]string) {
+		t.Helper()
+		for key, want := range expected {
+			if got := d[key]; len(got) != 1 || got[0] != want {
+				t.Errorf("%s = %q, want exactly %q", key, got, want)
+			}
+		}
+	}
+
+	// The daily schedule underlies the 26-hour backup alerts. Keep the
+	// implicit same-name service target and reject any extra triggers.
+	timer := unitDirectives(t, repoFile(t, base+".timer"))
+	schedule := map[string]string{
+		"Timer.OnCalendar":         "*-*-* 02:30:00 UTC",
+		"Timer.RandomizedDelaySec": "30m",
+		"Timer.Persistent":         "true",
+		"Timer.AccuracySec":        "1m",
+		"Install.WantedBy":         "timers.target",
+	}
+	exact(timer, schedule)
+	for key := range timer {
+		if _, ok := schedule[key]; !ok && (strings.HasPrefix(key, "Timer.") || strings.HasPrefix(key, "Install.")) {
+			t.Errorf("unreviewed backup timer directive %s", key)
+		}
+	}
+
+	service := unitDirectives(t, repoFile(t, base+".service"))
+	exact(service, map[string]string{
+		"Service.Type":            "oneshot",
+		"Service.User":            "shapebox-cp",
+		"Service.Group":           "shapebox-cp",
+		"Service.ExecStart":       "/opt/shapebox/bin/control-plane-recovery scheduled-backup --schedule /etc/shapebox/backup.json",
+		"Service.TimeoutStartSec": "2h",
+	})
+	for key := range service {
+		if strings.HasPrefix(key, "Service.Exec") && key != "Service.ExecStart" {
+			t.Errorf("unreviewed backup service command %s", key)
+		}
 	}
 }
 

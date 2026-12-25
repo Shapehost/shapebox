@@ -41,3 +41,17 @@ configurations passed for the reader. Independent review confirmed
 the installed unit names and refusal of unsupported exports. These
 fixtures cannot demonstrate persistence after rotation, forwarding,
 or actual retention on an installed system.
+
+## Scheduled backup service on 25 December 2026
+
+All nine tests in `tools/journal-config-summary` passed locally under
+the race detector. The [backup service test](../../tools/journal-config-summary/unit_test.go)
+checked the exact seven properties for a synthetic export of
+`shapebox-control-plane-backup.service`. The summary reported a named
+journal without disclosing its namespace. The timer, an instance name,
+a similarly named service and a path each produced the same refusal
+with empty standard output.
+
+The [backup schedule](../runbooks/control-plane-backup-schedule.md)
+uses the service journal for diagnostics. Installed log retention through
+rotation and delivery through an approved forwarding route remain unverified.

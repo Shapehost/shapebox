@@ -252,3 +252,17 @@ and both outer servers stopped. The runner found no remaining restore
 target, temporary source database or test roles. All services ran on
 one disposable host. Independent storage custody, installed guest
 startup and a measured recovery objective remain open.
+
+## Shipped schedule review on 25 December
+
+All five `TestShipped` cases in the [packaging tests](../../internal/releasebuild/packaging_test.go)
+passed under the race detector. The new schedule check reads the shipped
+units. It requires a daily 02:30 UTC trigger, 30 minutes of random delay,
+one minute of accuracy, persistent catch-up and installation under
+`timers.target`. Extra timer directives, including a different target
+service, fail the check. The matching service must run the scheduled
+backup command as `shapebox-cp` with the reviewed configuration path
+and a two-hour start timeout.
+
+This verifies the files supplied to operators. Installed overrides, actual
+timer firings and independent recovery still need [operational evidence](../runbooks/control-plane-backup-schedule.md#run-once-and-check).
