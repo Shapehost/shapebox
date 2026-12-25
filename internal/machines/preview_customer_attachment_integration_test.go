@@ -84,6 +84,30 @@ func TestCustomerAttachment(t *testing.T) {
 	if err != nil || executiongrant.VerifyPreviewOpen(key, grant, open, grant.Payload.IssuedAt) != nil {
 		t.Fatal("open authorization", err)
 	}
+	if !t.Run("future_heartbeat", func(t *testing.T) {
+		if _, err := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()+interval '1 hour' WHERE id=$1`, start.NodeID); err != nil {
+			t.Fatal(err)
+		}
+		for _, renew := range []bool{false, true} {
+			if got, err := check(renew); !errors.Is(err, ErrNoCapacity) || got != (PreviewAttachment{}) {
+				t.Fatal("future heartbeat allowed attachment", renew, err)
+			}
+		}
+		if got, err := authorize(open.Request()); !errors.Is(err, ErrNoCapacity) || got != (executiongrant.Grant{}) {
+			t.Fatal("future heartbeat allowed open grant", err)
+		}
+		if got, err := s.attachCustomerPreview(ctx, token, host, admit, authority, proof); !errors.Is(err, ErrNoCapacity) || got != (PreviewAttachment{}) || admitted != 1 {
+			t.Fatal("future heartbeat allowed new admission", admitted, err)
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, start.NodeID); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := check(false); err != nil || got != checked {
+			t.Fatal("refusal changed the original lease", err)
+		}
+	}) {
+		return
+	}
 	renewed, err := check(true)
 	if err != nil || renewed.Identity != attached.Identity || !renewed.ExpiresAt.After(attached.ExpiresAt) || renewed.ExpiresAt.After(session.ExpiresAt) {
 		t.Fatal("renewal", err)

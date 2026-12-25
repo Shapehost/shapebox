@@ -386,9 +386,11 @@ const (
 	customerSQLWithdrawal
 	customerOperatorWithdrawal
 	customerListenerCancel
+	customerFutureHeartbeat
 )
 
 func TestCustomerPreviewStreamWithdrawal(t *testing.T) {
+	t.Run("future heartbeat", func(t *testing.T) { runPreviewScenario(t, customerFutureHeartbeat) })
 	t.Run("listener cancel", func(t *testing.T) { runPreviewScenario(t, customerListenerCancel) })
 	t.Run("sql", func(t *testing.T) { runPreviewScenario(t, customerSQLWithdrawal) })
 	t.Run("operator", func(t *testing.T) { runPreviewScenario(t, customerOperatorWithdrawal) })
@@ -400,7 +402,7 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 	fresh := scenario == customerFreshBrowser
 	browser := scenario == customerBrowser || fresh
 	listenerOnly := scenario == customerListenerCancel
-	streaming := listenerOnly || scenario == customerSQLWithdrawal || scenario == customerOperatorWithdrawal
+	streaming := listenerOnly || scenario == customerFutureHeartbeat || scenario == customerSQLWithdrawal || scenario == customerOperatorWithdrawal
 	f, machine, _, identity := terminalRunningWithIdentity(t, newEventFixture(t))
 	timeout := 15 * time.Second
 	if browser {
@@ -778,7 +780,12 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
 			if err := f.db.QueryRowContext(ctx, `SELECT id FROM preview_attachments WHERE preview_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()+interval '4 seconds'`, route.ID).Scan(&activeID); err != nil {
 				t.Fatal("missing live attachment", err)
 			}
-			if !listenerOnly {
+			if scenario == customerFutureHeartbeat {
+				// Change only the heartbeat while the stream and both approvals are live.
+				if _, err := f.db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()+interval '1 hour' WHERE id='node-a'`); err != nil {
+					t.Fatal(err)
+				}
+			} else if !listenerOnly {
 				withdraw()
 			}
 		})
@@ -795,6 +802,18 @@ func runPreviewScenario(t *testing.T, scenario previewScenario) {
  FROM preview_attachments a JOIN preview_routes r ON r.id=a.preview_id
  JOIN preview_browser_sessions b ON b.id=a.session_id WHERE r.id=$1`, route.ID, activeID).Scan(&released); err != nil || !released {
 			t.Fatal("expected release before expiry with a live route and session", err)
+		}
+		if scenario == customerFutureHeartbeat {
+			if _, err := f.db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id='node-a'`); err != nil {
+				t.Fatal(err)
+			}
+			next, err := attach(ctx, cookie.Value, host, nil)
+			if err != nil || next.Identity.RouteID != route.ID || next.Identity.AttachmentID == activeID {
+				t.Fatal("fresh heartbeat did not restore attachment eligibility", err)
+			}
+			if err := binding.ReleasePreviewAttachment(ctx, cookie.Value, host, next.Identity.AttachmentID); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return
 	}

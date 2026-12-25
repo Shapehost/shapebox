@@ -8977,3 +8977,23 @@ replays rejected both old and future heartbeats. Ten Python capture tests
 and the CI release compatibility test passed. Both database servers
 stopped with no temporary databases or test roles left. No installed
 control plane was migrated.
+
+## Preview and takeover with a future heartbeat on 25 December
+
+On schema 109, the [loopback TLS test](../../../internal/httpapi/preview_integration_test.go)
+changed only the node heartbeat during an active customer preview.
+The stream ended and the gateway released its attachment before expiry.
+The route and browser session stayed live. The gateway refused a new
+request while the heartbeat was ahead of database time. The same cookie
+obtained a different attachment after the fixture restored a current
+heartbeat. The [store checks](../../../internal/machines/preview_customer_attachment_integration_test.go)
+also refused renewal and signing. Shared preview access failed closed.
+
+The [takeover fixture](../../../internal/machines/recovery_integration_test.go)
+restored the future timestamp and original sequence on a second PostgreSQL
+16 cluster. Historical replay preserved the stopped machine. The node
+remained ineligible after a duplicate heartbeat and returned to Ready
+on the next sequence using the original certificate. The tests passed
+locally under race detection. Both servers stopped with no temporary
+databases or test roles left. The artifact backend was in memory.
+Public routing and installed takeover remain unverified.

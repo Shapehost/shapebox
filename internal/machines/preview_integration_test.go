@@ -193,7 +193,7 @@ func TestPreviewFreshAuthorityDriftAndExpiry(t *testing.T) {
 }
 
 func TestPreviewBrowserCapabilityCannotBypassCurrentAuthority(t *testing.T) {
-	for _, change := range []string{"membership", "generation", "session_expiry"} {
+	for _, change := range []string{"membership", "generation", "future_heartbeat", "session_expiry"} {
 		t.Run(change, func(t *testing.T) {
 			s, db, ctx, cert, start, _ := execStoreFixture(t)
 			p := terminalTestPrincipal(t, db, ctx, "operator")
@@ -225,6 +225,8 @@ func TestPreviewBrowserCapabilityCannotBypassCurrentAuthority(t *testing.T) {
 				_, e = db.ExecContext(ctx, `UPDATE project_memberships SET role='viewer' WHERE project_id=$1 AND user_id=$2`, execProject, p.User.ID)
 			case "generation":
 				_, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=repeat('f',64) WHERE id=$1`, d.NodeID)
+			case "future_heartbeat":
+				_, e = db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()+interval '1 hour' WHERE id=$1`, d.NodeID)
 			case "session_expiry":
 				_, e = db.ExecContext(ctx, `UPDATE preview_browser_sessions SET created_at=statement_timestamp()-interval '11 minutes',expires_at=statement_timestamp()-interval '1 minute' WHERE id=$1`, session.ID)
 			}
