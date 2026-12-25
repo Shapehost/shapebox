@@ -224,3 +224,21 @@ payload against that record. A copy missing the last byte failed before
 publication of a usable manifest. Both restores used the complete local
 copy. Database and role cleanup passed. This single-host test leaves
 independent custody, off-site durability and guest startup open.
+
+## Recovery database privileges and access checks
+
+The [scheduled disk fixture](../../internal/machines/recovery_scheduled_artifacts_integration_test.go)
+uses SCRAM logins in the two disposable clusters. The scratch verifier
+can create databases. Each restore uses its own database owner without
+that privilege. The test checks the login attributes and ownership of
+the database and recovered schema. The cluster administrator still
+creates the fixture roles and target databases. Each target database
+must be removed before its owner can be dropped.
+
+Before backup, the test identifies the node by its certificate fingerprint
+and checks that the operator session and the administrator bootstrap token are live.
+Both restores must revoke the operator session and expire the unconsumed
+bootstrap token. Fenced recovery must revoke the node and retire that
+certificate. Takeover must retain both as active. The fixture checks the
+database rows independently of the receipt counters. Its test certificate
+cannot establish that a node reconnected over TLS.

@@ -4,6 +4,7 @@ package machines
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -28,7 +29,7 @@ import (
 // Never use a configured application database. Each subtest owns its cluster.
 func scheduledCluster(t *testing.T) (dsn, socket, system string) {
 	t.Helper()
-	c := pgtestcluster.New(t)
+	c := pgtestcluster.NewWithRoleLogins(t)
 	conn, err := c.Open(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +37,68 @@ func scheduledCluster(t *testing.T) (dsn, socket, system string) {
 	defer conn.Close(t.Context())
 	socket = conn.Config().Host
 	return "postgres://postgres@/postgres?sslmode=disable&host=" + url.QueryEscape(socket), socket, c.Instance(t, t.Context()).System
+}
+
+// Only the scratch verifier may create databases. Register each login's
+// cleanup before opening its connections or creating its restore target,
+// so the owning database goes away before the role and then the cluster.
+func scheduledLogin(t *testing.T, admin *sql.DB, dsn string, createDB bool) (string, string) {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	if err != nil || u.User.Username() != "postgres" || u.Query().Get("host") == "" {
+		t.Fatal("expected disposable cluster administrator URL")
+	}
+	var random [32]byte
+	rand.Read(random[:])
+	role := "ac_disk_" + hex.EncodeToString(random[:8])
+	password := hex.EncodeToString(random[8:])
+	privilege := "NOCREATEDB"
+	if createDB {
+		privilege = "CREATEDB"
+	}
+	// The name and password contain only a fixed prefix and random hex.
+	stmt := "CREATE ROLE " + role + " LOGIN NOSUPERUSER NOCREATEROLE NOREPLICATION NOBYPASSRLS " + privilege + " PASSWORD '" + password + "'"
+	if _, err := admin.ExecContext(t.Context(), stmt); err != nil {
+		t.Fatal("could not create disposable recovery login")
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, err := admin.ExecContext(ctx, "DROP ROLE "+role); err != nil {
+			t.Error("recovery login cleanup failed")
+		}
+	})
+	u.User = url.UserPassword(role, password)
+	login := u.String()
+	db := openTarget(t, login)
+	var valid bool
+	err = db.QueryRowContext(t.Context(), `SELECT current_user = $1 AND session_user = current_user
+		AND rolcanlogin AND rolcreatedb = $2 AND NOT (rolsuper OR rolcreaterole OR rolreplication OR rolbypassrls)
+		FROM pg_roles WHERE rolname = current_user`, role, createDB).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatal("unexpected recovery login privileges")
+	}
+	return login, role
+}
+
+func scheduledTarget(t *testing.T, dsn, schema, origin string) (freshTarget, *sql.DB) {
+	t.Helper()
+	admin := openTarget(t, dsn)
+	login, owner := scheduledLogin(t, admin, dsn, false)
+	// Both private clusters use initdb --no-locale. Inherit the same C
+	// locale even on runners that also provide en_US.utf8.
+	target := newTargetWithLocale(t, admin, login, schema, origin, false)
+	if _, err := admin.ExecContext(t.Context(), "ALTER DATABASE "+target.database+" OWNER TO "+owner); err != nil {
+		t.Fatal("could not assign recovery database owner")
+	}
+	db := openTarget(t, target.dsn)
+	var valid bool
+	err := db.QueryRowContext(t.Context(), `SELECT current_user = $1 AND current_database() = $2
+		AND pg_get_userbyid(datdba) = current_user FROM pg_database WHERE datname = current_database()`, owner, target.database).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatal("unexpected recovery database owner")
+	}
+	return target, db
 }
 
 // Refuse one class of reads without mutating the retained object set.
@@ -72,6 +135,25 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 	bundle := filepath.Join(recoveryDir(t), "custody.bundle")
 	var expected cprecovery.KeyIdentity
 	var schema, sourceDir, sourceSocket, sourceSystem, root, origin, node string
+	var fingerprint [32]byte
+	// Read back the exact fixture identities independently of the receipt counts.
+	checkAccess := func(t *testing.T, db *sql.DB, restored, fenced bool) {
+		t.Helper()
+		var sessionRevoked, expired, revoked, retired bool
+		err := db.QueryRowContext(t.Context(), `SELECT
+			s.revoked_at IS NOT NULL, b.expires_at <= clock_timestamp(),
+			n.state = 'Revoked' AND n.revoked_at IS NOT NULL, c.status = 'retired'
+			FROM nodes n JOIN node_certificates c ON c.node_id=n.id AND c.fingerprint=n.cert_fingerprint
+			CROSS JOIN auth_sessions s CROSS JOIN auth_bootstrap b
+			WHERE n.id=$1 AND c.fingerprint=$2 AND c.status IN ('active','retired')
+			  AND (n.state='Revoked') = (n.revoked_at IS NOT NULL)
+			  AND s.id='dr-session' AND s.user_id='operator' AND s.expires_at > clock_timestamp()
+			  AND b.singleton AND b.consumed_at IS NULL`, node, fingerprint[:]).
+			Scan(&sessionRevoked, &expired, &revoked, &retired)
+		if err != nil || sessionRevoked != restored || expired != restored || revoked != fenced || retired != fenced {
+			t.Fatalf("unexpected access state restored=%t fenced=%t: %v", restored, fenced, err)
+		}
+	}
 	var dest recoveryDestination
 	var status cprecovery.ScheduleStatus
 	// Exercise the real hook contract with a private local destination.
@@ -100,9 +182,11 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		sourceDir, root = recoveryDir(t), recoveryDir(t)
 		src := seedRecoverySource(t, sourceDir)
 		schema, origin = src.schema, src.cfg.ExternalOrigin
-		if err := src.db.QueryRowContext(t.Context(), "SELECT id FROM nodes WHERE state <> 'Revoked' ORDER BY id LIMIT 1").Scan(&node); err != nil {
+		fingerprint = sha256.Sum256(src.cert.Raw)
+		if err := src.db.QueryRowContext(t.Context(), "SELECT id FROM nodes WHERE cert_fingerprint=$1", fingerprint[:]).Scan(&node); err != nil {
 			t.Fatal(err)
 		}
+		checkAccess(t, src.db, false, false)
 		identity := filepath.Join(sourceDir, "identity.json")
 		var err error
 		expected, err = cprecovery.ExportKeysWithIdentity(src.cfg, wrap, bundle, identity)
@@ -118,7 +202,8 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		}
 		dest = backend.Destination
 		verify := filepath.Join(sourceDir, "verify.url")
-		writePrivate(t, verify, []byte(dsn+"\n"))
+		verifier, _ := scheduledLogin(t, openTarget(t, dsn), dsn, true)
+		writePrivate(t, verify, []byte(verifier+"\n"))
 		cfg := cprecovery.ScheduleConfig{
 			Version: 1, ServerConfig: writeServerConfig(t, sourceDir, src.cfg), BackupRoot: root,
 			PostgresBin: pg, VerifyDatabaseURLFile: verify, EncryptionKeyFile: key, CustodyIdentityFile: identity, Timeout: "5m",
@@ -227,9 +312,7 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 	if sourceSystem == system {
 		t.Fatal("expected independent target")
 	}
-	// Both private clusters use initdb --no-locale. Inherit the same C
-	// locale even on runners that also provide en_US.utf8.
-	fresh := newTargetWithLocale(t, openTarget(t, dsn), dsn, schema, "https://recovered.dr.test", false)
+	fresh, db := scheduledTarget(t, dsn, schema, "https://recovered.dr.test")
 	backendKey := cprecovery.BackendKey{ID: dest.ID, ConfigSHA256: ref.BackendConfigSHA256}
 	opts := cprecovery.RestoreOptions{
 		Backup: opened, TargetConfigPath: fresh.configPath, PostgresBin: pg,
@@ -243,7 +326,6 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		len(refused.Artifacts.Failures) != 1 || refused.Artifacts.Failures[0] != wantFailure {
 		t.Fatal("missing chunks did not prevent recovery", err)
 	}
-	db := openTarget(t, fresh.dsn)
 	untouched := func(t *testing.T, target freshTarget, db *sql.DB) {
 		t.Helper()
 		if schemaExists(t, db, schema) {
@@ -267,6 +349,13 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 	verify := func(t *testing.T, target freshTarget, db *sql.DB, result cprecovery.Receipt) {
 		t.Helper()
 		ctx := t.Context()
+		checkAccess(t, db, true, result.Mode == cprecovery.ModeFenced)
+		var owned bool
+		err := db.QueryRowContext(ctx, `SELECT pg_get_userbyid(nspowner) = current_user
+			FROM pg_namespace WHERE nspname = $1`, schema).Scan(&owned)
+		if err != nil || !owned {
+			t.Fatal("restore login does not own the recovered schema")
+		}
 		// Pin the successful return value independently of the installed bytes.
 		raw, err := json.MarshalIndent(result, "", "  ")
 		if err != nil {
@@ -318,8 +407,7 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 
 	t.Run("takeover", func(t *testing.T) {
 		ctx := t.Context()
-		target := newTargetWithLocale(t, openTarget(t, dsn), dsn, schema, origin, false)
-		db := openTarget(t, target.dsn)
+		target, db := scheduledTarget(t, dsn, schema, origin)
 		takeover := cprecovery.RestoreOptions{
 			Backup: opened, TargetConfigPath: target.configPath, PostgresBin: pg,
 			Mode: cprecovery.ModeTakeover, KeyBundle: bundle, WrappingKey: wrap,
@@ -347,10 +435,6 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 			result.Fencing.RevokedNodes != 0 || result.Fencing.RetiredCertificates != 0 ||
 			result.Fencing.RevokedSessions < 1 || result.Fencing.ExpiredBootstrap != 1 {
 			t.Fatal("takeover recovery", err)
-		}
-		var active bool
-		if err := db.QueryRowContext(ctx, "SELECT state <> 'Revoked' FROM nodes WHERE id=$1", node).Scan(&active); err != nil || !active {
-			t.Fatal("takeover lost source node", err)
 		}
 		verify(t, target, db, result)
 	})
