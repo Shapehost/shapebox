@@ -578,6 +578,20 @@ Separate sealed restores compare 20,000 project memberships after
 source removal and exercise recovery after a partial key installation.
 The larger operation history fixture stays opt-in.
 
+On GitHub-hosted Linux the runner also requires the
+[scheduled disk recovery test](../internal/machines/recovery_scheduled_artifacts_integration_test.go)
+and its schedule step to pass. The `--hosted-disks` option starts
+SeaweedFS 4.53 on loopback with a temporary bucket and credentials.
+The runner verifies both the archive and executable hashes, checks
+that anonymous access fails and verifies authenticated bucket access.
+It stops the store and removes its files on exit.
+
+After removal of the source database and configuration, unavailable
+chunks must prevent recovery before target writes. A successful retry
+must reconstruct and rehash both 128 MiB scratch disks. The test uses
+one machine and synthetic lifecycle records. Independent storage and
+guest boot still need installed verification.
+
 The tests cover audit timestamps before and after actor removal,
 customer approval after a [fenced logical restore](design/customer-preview-domains.md#fenced-logical-restore-on-24-december),
 [upgrade history](reports/upgrade-fenced-history-2026-12-14.md#verification)
