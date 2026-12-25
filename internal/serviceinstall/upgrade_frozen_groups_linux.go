@@ -14,14 +14,14 @@ import (
 // and DATA lock, pin the installed release directory and generation, and
 // independently check stopped admission and the node's ControlGroup value.
 // Never send a socket probe while the helper is frozen.
-func inspectFrozenUpgradeLocked(ctx context.Context, root, releases *os.File, g hostruntime.HostGeneration, helper upgradeHelperProcess, control string) error {
+func inspectFrozenUpgradeLocked(ctx context.Context, root, releases *os.File, g hostruntime.HostGeneration, controls *hostruntime.ResourceEnvelope, helper upgradeHelperProcess, control string) error {
 	if upgradeReviewExpired(ctx) || releases == nil || !g.ValidQualificationGeneration() ||
-		g.ResourceEnvelope == nil || !g.ResourceEnvelope.Valid() || g.HelperSHA256 != helper.digest ||
+		controls == nil || !controls.Valid() || controls.NodeExecutableSHA256 != g.HelperSHA256 || g.ResourceEnvelope != nil && controls != g.ResourceEnvelope || g.HelperSHA256 != helper.digest ||
 		!stoppedUpgradeRoot(root) {
 		return ErrRecoveryRequired
 	}
 	defer runtime.KeepAlive(releases)
-	groups := [7]hostruntime.ResourceCgroup(g.ResourceEnvelope.Cgroups)
+	groups := [7]hostruntime.ResourceCgroup(controls.Cgroups)
 	inventory := func(ctx context.Context) error {
 		var device unix.Stat_t
 		if unix.Lstat("/dev/kvm", &device) != nil || device.Mode&unix.S_IFMT != unix.S_IFCHR {
