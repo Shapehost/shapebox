@@ -12,6 +12,7 @@ type restoredSwap struct {
 	intentAt      time.Time
 	consumed      bool
 	nodeAttempted bool
+	verified      *restoredHealth
 	journal       *upgradeJournalSnapshot
 	forms         upgradeFormScan
 }

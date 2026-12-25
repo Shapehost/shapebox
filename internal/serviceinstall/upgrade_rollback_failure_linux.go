@@ -18,7 +18,7 @@ func (r *restoredSwap) recordSourceFailure(ctx context.Context, in upgradeComple
 // restored files and the staged release. Never infer a new generation
 // or reconstruct authority from an interrupted rollback.
 func (r *restoredSwap) recordFailure(ctx context.Context, stage *terminalStage, e upgradeCompletionEvidence, check func(context.Context) error, syncFile func(*os.File) error) error {
-	if r == nil || r.consumed {
+	if r == nil || r.consumed || r.verified != nil {
 		return ErrRecoveryRequired
 	}
 	r.consumed = true

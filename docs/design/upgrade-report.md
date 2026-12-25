@@ -1050,3 +1050,28 @@ The Linux fixtures supply simulated service operations and a test-only
 source identity. The installed writer still stops after restoring the
 helper. This window neither selects an installed release nor writes a
 successful rollback receipt.
+
+## Successful rollback receipt
+
+The [private writer](../../internal/serviceinstall/upgrade_rollback_receipt_linux.go)
+keeps the canonical receipt bytes at the end of the restored node health
+review. Only the same writer may publish them. It checks the original
+lock, agent directory, authenticated journal, restored generation and
+both running processes through publication. The caller must retain and
+recheck release identity, file inventory and authority. A failed sync or
+a late refusal may leave a receipt. The writer cannot retry or replace it
+with a failure receipt.
+
+The [receipt](../../internal/upgradegrant/rollback.go) covers the exact
+forward stages through swap intent or candidate helper startup, then
+rollback intent. The target manifest and staged agent describe the
+retained candidate. The file records describe the restored originals.
+The second generation digest describes the restored source, whose only
+permitted generation change is the helper cgroup inode. The receipt
+records that inode and the UTC health verification time separately from
+the journal stage times. It makes no Ready claim.
+
+This format requires separate verification before advancing witnessed
+history. The ordinary reader continues to refuse these bytes. The
+installed path still needs independent source evidence, a decision on
+modern heartbeat proof and an installed recovery drill.

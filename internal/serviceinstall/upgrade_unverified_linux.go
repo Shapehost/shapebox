@@ -12,16 +12,22 @@ import (
 // Keep the exact prefix observed by the active writer. Only the forward
 // path has a verified target generation. Neither outcome proves health.
 func (e upgradeCompletionEvidence) failureReceipt(records map[string]string, restored bool) ([]byte, error) {
+	return e.interruptedReceipt(records, restored, 0)
+}
+
+// A nonzero restored inode is supplied only by the successful health
+// review. The staged executable remains part of the retained inventory.
+func (e upgradeCompletionEvidence) interruptedReceipt(records map[string]string, restored bool, inode uint64) ([]byte, error) {
 	n := len(e.times)
 	if restored {
-		if n != 7 && n != 9 || e.generation != "" || e.proof.Compat == nil {
+		if n != 7 && n != 9 || (inode == 0) != (e.generation == "") || e.proof.Compat == nil {
 			return nil, ErrRecoveryRequired
 		}
 		disposition, err := rollbackDisposition(e.proof, n-1)
 		if err != nil || disposition != upgradeInspectBackups {
 			return nil, ErrRecoveryRequired
 		}
-	} else if n != 10 && n != 11 {
+	} else if inode != 0 || n != 10 && n != 11 {
 		return nil, ErrRecoveryRequired
 	}
 	if len(records) != n+1 || e.observed.IsZero() || e.observed.Location() != time.UTC || e.observed.Year() < 1 || e.observed.Year() > 9999 || e.times[n-1].After(e.observed) || !e.pins.matches(e.proof.upgradePlanEvidence) {
@@ -59,7 +65,19 @@ func (e upgradeCompletionEvidence) failureReceipt(records map[string]string, res
 	}
 	receipt := upgradegrant.UnverifiedReceipt{Binding: binding, Stages: stages, LastStageSHA256: prev, Outcome: "node_unverified", Evidence: *c}
 	var raw []byte
-	if restored {
+	if inode != 0 {
+		g := e.proof.Generation
+		if inode == g.CgroupInode || !e.times[0].Equal(e.proof.IntentTime) {
+			return nil, ErrRecoveryRequired
+		}
+		g.CgroupInode = inode
+		receipt.Outcome = "rolled_back"
+		success := upgradegrant.RollbackReceipt{UnverifiedReceipt: receipt, RestoredCgroupInode: inode, VerifiedAt: e.observed}
+		if !success.Valid() || !g.ValidQualificationGeneration() || g.SHA256() != e.generation {
+			return nil, ErrRecoveryRequired
+		}
+		raw, err = json.Marshal(success)
+	} else if restored {
 		failure := upgradegrant.RollbackFailureReceipt(receipt)
 		failure.Outcome = "rollback_failed"
 		if !failure.Valid() || !e.times[0].Equal(e.proof.IntentTime) {

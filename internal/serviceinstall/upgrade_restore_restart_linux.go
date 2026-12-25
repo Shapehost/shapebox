@@ -11,6 +11,7 @@ import (
 // evidence to arrive. It cannot certify health or dispatch a second start.
 type legacyNodeRestart struct {
 	source              legacyNodeSource
+	verifiedAt          func() time.Time
 	reader              nodeHealthReader
 	live                runningReportReview
 	stopped             func(context.Context, string, Plan) (stoppedUpgradeUnits, error)
@@ -23,7 +24,7 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 	}
 	r.nodeAttempted = true
 	if upgradeReviewExpired(ctx) || !in.stage.intact() || r.journal == nil || len(r.journal.attempts) == 0 ||
-		w.reader.clock == nil || w.check == nil || w.start == nil || w.await == nil || w.stopped == nil || w.live.observe == nil || w.live.generation == nil ||
+		w.verifiedAt == nil || w.reader.clock == nil || w.check == nil || w.start == nil || w.await == nil || w.stopped == nil || w.live.observe == nil || w.live.generation == nil ||
 		!w.source.matches(in.pins, in.initial, proof, plan) || r.intentAt.Before(proof.IntentTime) {
 		return "", ErrRecoveryRequired
 	}
@@ -81,12 +82,14 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 	if err != nil || b.remaining(from) == 0 || upgradeReviewExpired(step) {
 		return "", ErrRecoveryRequired
 	}
+	var observed runningUpgradeUnits
 	observe := w.live.observe
 	w.live.observe = func(current context.Context, p Plan, digest string) (runningUpgradeUnits, error) {
 		units, e := observe(current, p, digest)
 		if e != nil || units.node.started < from {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
+		observed = units
 		return units, nil
 	}
 	dispatch, done := context.WithTimeout(step, b.remaining(from))
@@ -98,9 +101,15 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 	if err != nil || got != generation || !protected(dispatch, false) {
 		return "", ErrRecoveryRequired
 	}
+	health := &restoredHealth{units: observed, generation: got, verifiedAt: w.verifiedAt(), stage: in.stage, agent: original, source: w.source}
+	health.raw, err = r.rollbackBytes(in, proof, health)
+	if err != nil || !protected(dispatch, false) {
+		return "", ErrRecoveryRequired
+	}
 	end, err := w.reader.clock()
 	if err != nil || end < from || b.remaining(end) == 0 || upgradeReviewExpired(dispatch) {
 		return "", ErrRecoveryRequired
 	}
+	r.verified = health
 	return got, nil
 }

@@ -10141,8 +10141,8 @@ S08 added [68 supervised interruption cases](../../design/upgrade-interruption-r
 Hosted Linux CI requires a named pass for every case. Local checks passed
 for the host path inventory, Linux integration vet, shell syntax and 23
 portable race tests covering interruption, receipts, helper timeouts,
-release policy and plan records. The root-only process tests await Linux
-execution. Installed interruption drills and independent review remain open.
+release policy and plan records. The [Linux log on 0a89a0b7c](https://github.com/Shapehost/shapebox/actions/runs/51830098620/job/160236689848)
+records 68 distinct passing process-death cases. Installed interruption drills and independent review remain open.
 
 ### Legacy source selection on 25 December
 
@@ -10150,9 +10150,10 @@ S08 now [checks the source identity](../../design/upgrade-report.md#legacy-sourc
 before the legacy rollback health comparison. The portable fixture
 verifies a signed initial archive and a receipt-derived preflight policy.
 All 15 selection cases passed within 24 local race tests. Linux integration
-vet, the host path guard and shell syntax passed. Hosted Linux tests
-must also show that missing approval, a modern source or a different
-manifest stops review before process and journal observations.
+vet, the host path guard and shell syntax passed. The [Linux log on 8b1e3d07d](https://github.com/Shapehost/shapebox/actions/runs/51830843265/job/160239069496)
+records all 21 legacy health cases passing, including refusal of missing
+approval, a modern source or a different manifest before process and
+journal observations.
 The fixture supplies both identity pins. Independent evidence of a
 specific installed release's protocol remains outstanding.
 
@@ -10179,3 +10180,15 @@ For S04 the [PostgreSQL 16 and Linux job on 47d6c9615](https://github.com/Shapeh
 passed TestColdSuccessorInputs, TestTeardownColdProcessHandoff and
 TestTeardownJointColdProcessHandoff. Independent provisioning and
 two-administrator review for each installation remain open.
+
+### Successful rollback receipt on 25 December
+
+S08 added a [private receipt writer](../../design/upgrade-report.md#successful-rollback-receipt)
+for the same attempt that verified the restored node. Local Linux
+integration vet, shell syntax, host path checks and 25 portable race
+tests passed. The receipt tests distinguish successful rollback from
+completion, failed rollback and unverified startup. Hosted Linux CI
+requires 21 publication cases including changed health evidence, process
+drift, marker conflicts, interrupted syncs and refusal of a second write.
+Those cases await execution. The reader, independent observation and
+installed drill remain open.

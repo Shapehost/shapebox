@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"golang.org/x/sys/unix"
@@ -16,6 +17,7 @@ func TestReviewLegacyNode(t *testing.T) {
 	for _, name := range []string{
 		"stable", "unknown_source", "modern_source", "other_archive", "plan", "previous_start", "invocation", "plain", "short", "exit", "anchor",
 		"expired", "late", "helper", "helper_invocation", "forwarding", "node_executable", "process_drift", "generation", "cgroup", "canceled",
+		"receipt_swap", "receipt_candidate", "receipt_missing_health", "receipt_inode", "receipt_generation", "receipt_target", "receipt_verified_at", "receipt_marker", "receipt_ack", "receipt_journal", "receipt_prior_plan", "receipt_intent_time", "receipt_altered_form", "receipt_lost_before", "receipt_lost_after", "receipt_receipt_sync", "receipt_receipt_dir", "receipt_late_marker", "receipt_late_cancel", "receipt_receipt_exchange", "receipt_process_drift",
 		"restart_swap", "restart_candidate", "restart_modern", "restart_marker", "restart_ack", "restart_revoked", "restart_lock", "restart_unlock", "restart_clock_regression", "restart_chain", "restart_early_start", "restart_dispatch", "restart_helper_drift", "restart_authority", "restart_late_marker", "restart_wait", "restart_timeout", "restart_cancel", "restart_late_authority", "restart_late_journal", "restart_late_clock",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -27,7 +29,8 @@ func TestReviewLegacyNode(t *testing.T) {
 			f.b.GenerationSHA256 = f.e.Generation.SHA256()
 			f.a.GenerationSHA256 = f.b.GenerationSHA256
 			var data *os.File
-			if strings.HasPrefix(name, "restart_") {
+			receipt := strings.HasPrefix(name, "receipt_")
+			if receipt || strings.HasPrefix(name, "restart_") {
 				data = legacyRestartData(t, f)
 			}
 			pins := legacyRestoreSource(t, f)
@@ -153,12 +156,19 @@ func TestReviewLegacyNode(t *testing.T) {
 			}
 			if data != nil {
 				fault := strings.TrimPrefix(name, "restart_")
+				if receipt {
+					fault = "candidate"
+					if name == "receipt_swap" {
+						fault = "swap"
+					}
+				}
 				n := 8
 				if fault == "swap" {
 					n = 6
 				}
 				r, stage, dir := legacyRestartWriter(t, f, n, data)
 				in := upgradeCompletionInput{stage: stage, pins: pins, initial: f.initial}
+				prepareRestoredReceipt(t, r, &in, proof, n)
 				now = w.from
 				starts, checks := 0, 0
 				agent := filepath.Join(data.Name(), "service-agent")
@@ -186,7 +196,7 @@ func TestReviewLegacyNode(t *testing.T) {
 				case "chain":
 					changeJournal()
 				}
-				restart := legacyNodeRestart{source: source, reader: reader, live: live,
+				restart := legacyNodeRestart{verifiedAt: func() time.Time { return proof.IntentTime.Add(time.Minute) }, source: source, reader: reader, live: live,
 					check: func(context.Context) error {
 						checks++
 						if fault == "authority" && checks == 2 || fault == "late_authority" && observations == 2 {
@@ -247,6 +257,9 @@ func TestReviewLegacyNode(t *testing.T) {
 					}
 				} else if got != "" || e != ErrRecoveryRequired {
 					t.Fatal("accepted uncertain start", e)
+				}
+				if receipt {
+					testRestoredReceipt(t, strings.TrimPrefix(name, "receipt_"), r, in, proof, plan, dir, live)
 				}
 				want := 1
 				switch fault {
