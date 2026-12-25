@@ -156,12 +156,83 @@ func checkReportEvidence(t *testing.T, r *Report, want bool) {
 	}
 }
 
+func checkLaunchEvidence(t *testing.T, r *Report) {
+	t.Helper()
+	find := func(id string) int {
+		t.Helper()
+		i := slices.IndexFunc(r.Assertions, func(a Assertion) bool { return a.ID == id })
+		if i < 0 {
+			t.Fatal("missing fixture assertion", id)
+		}
+		return i
+	}
+	tapped := r.Assertions[find("M6-02.input.tap")].Observed
+	for _, tc := range []struct{ name, id, observed string }{
+		{"initial_tap", "M6-02.input.tap", "button " + strings.Repeat("a", 64)},
+		{"cold_retained_tap", "M0-10.cold.probe_visible", "swipe none " + tapped},
+		{"cold_wrong_direction", "M0-10.cold.swipe_left", "swipe right"},
+		{"cold_wrong_screenshot", "M0-10.cold.screenshot", "png sha256 " + strings.Repeat("f", 64)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &r.Assertions[find(tc.id)]
+			saved := a.Observed
+			defer func() { a.Observed = saved }()
+			a.Observed = tc.observed
+			checkReportEvidence(t, r, false)
+		})
+	}
+	for _, label := range []string{"M6-02.input-initial", "M0-10.cold-initial"} {
+		t.Run(label, func(t *testing.T) {
+			saved := r.Screenshots[label]
+			defer func() { r.Screenshots[label] = saved }()
+			delete(r.Screenshots, label)
+			checkReportEvidence(t, r, false)
+			r.Screenshots[label] = "invalid"
+			checkReportEvidence(t, r, false)
+		})
+	}
+	t.Run("unchanged_button", func(t *testing.T) {
+		original := r.Assertions
+		defer func() { r.Assertions = original }()
+		r.Assertions = slices.Clone(original)
+		for _, prefix := range []string{"M6-02.input", "M0-10.cold"} {
+			r.Assertions[find(prefix+".probe_visible")].Observed = "swipe none " + tapped
+		}
+		checkReportEvidence(t, r, false)
+	})
+	t.Run("missing_cold_reset", func(t *testing.T) {
+		i := find("M0-10.cold.probe_visible")
+		original := r.Assertions
+		defer func() { r.Assertions = original }()
+		r.Assertions = slices.Delete(slices.Clone(original), i, i+1)
+		checkReportEvidence(t, r, false)
+	})
+	t.Run("cold_before_boot", func(t *testing.T) {
+		i, j := find("M0-10.cold_new_boot"), find("M0-10.cold.probe_visible")
+		a, b := r.Assertions[i], r.Assertions[j]
+		defer func() { r.Assertions[i], r.Assertions[j] = a, b }()
+		r.Assertions[i], r.Assertions[j] = b, a
+		r.Assertions[i].AtSecond, r.Assertions[j].AtSecond = a.AtSecond, b.AtSecond
+		checkReportEvidence(t, r, false)
+	})
+	t.Run("checkpoint_id", func(t *testing.T) {
+		c := &r.Cycles[len(r.Cycles)-1]
+		saved := c.CheckpointID
+		defer func() { c.CheckpointID = saved }()
+		for _, bad := range []string{saved[:31], saved + "0", strings.Repeat("A", 32), strings.Repeat("g", 32)} {
+			c.CheckpointID = bad
+			checkReportEvidence(t, r, false)
+		}
+	})
+}
+
 func TestCheckpointObservationsMatchVerdict(t *testing.T) {
 	for _, n := range []int{2, 100} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			r := run(t, nil, n)
 			r.RunID = "android-accept-abcdef123456"
 			checkReportEvidence(t, r, true)
+			t.Run("launch_evidence", func(t *testing.T) { checkLaunchEvidence(t, r) })
 			t.Run("verification_interval", func(t *testing.T) {
 				var ready, input float64
 				for _, a := range r.Assertions {

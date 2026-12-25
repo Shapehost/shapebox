@@ -164,3 +164,20 @@ installed Android lifecycle result.
 Using the reader from `c2585db4f` with the new regression tests reproduced
 the false acceptance in both report forms at both cycle counts. The
 focused cases passed with the race detector at `a60a366d0`.
+
+## Initial and cold launch evidence on 25 December
+
+The [reader](../../internal/androidacceptance/cycle_completion.go) now
+checks the initial and cold probe sequences in order, separated by the
+new boot. Both must start with the same untapped button, change to the
+same tapped state and retain that state through left and right swipes.
+Each launch needs initial and final PNG digests. The final digest must
+match its screenshot assertion. The reader checks digest syntax and
+agreement within the report. It does not open the PNGs.
+
+With the reader from `09b812438`, removing either initial digest or
+replacing it with malformed text still passed both live and archived
+review in the two-cycle and 100-cycle simulations. The updated reader
+rejected all 16 combinations. The focused race test, acceptance package
+and CLI tests passed. Checkpoint IDs must also match the manifest's
+32-character lowercase hexadecimal format. Installed testing remains open.
