@@ -9312,6 +9312,26 @@ S04 adds a [read-only comparison](../../design/teardown-inventory-issuer.md#mixe
 for a snapshot pair and an ordinary assignment in the same installation.
 The joint test requires three fresh pre-apply responses and refusal on a
 new attempt when the second administrator loses privileges. Linux vet
-passed with integration tags. Hosted execution remains pending. The
-fixture cannot establish independent custody for the 32 retained markers.
-No installed action or gate decision follows from this comparison.
+passed with integration tags. At `361492207`, the
+[hosted joint test](https://github.com/Shapehost/shapebox/actions/runs/51787021389/job/160099405160)
+passed the mixed history, including refusal of a changed record pin before
+contacting authority and second administrator demotion during review.
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51787021260/job/160099405710)
+passed all six selector cases. The fixture cannot establish independent
+custody for the 32 retained markers. No installed action or gate decision
+follows from this comparison.
+
+### Installation history and upgrade retries on 25 December
+
+At `1d0c440ff`, the [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/51785795408/job/160095498611)
+passed all eight disclosure custody cases. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51785794894/job/160095497475)
+passed all twelve mixed assignment binding cases and the missing, refused,
+replaced and cancelled disclosure checks for the original installation.
+
+Local PostgreSQL 16 race tests passed the ten
+[cold pair cases](../../design/teardown-freshness.md#cold-installation-observations-on-25-december)
+and thirteen [completed report retry cases](../../design/upgrade-report.md#comparing-a-retry-after-completion).
+The latter used signed grants and seeded outcomes. Two simultaneous
+retries left the outcomes and audit count unchanged. The service plan,
+report and upgrade grant checks passed with race detection. Linux vet
+passed with integration tags. The new node process test awaits hosted CI.

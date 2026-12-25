@@ -74,7 +74,7 @@ func classifyUpgradeInterruption(prior upgradeReplayHistory, tail upgradeInterru
 		return refuse()
 	}
 	b := plan.Binding
-	binding := upgradeReplayBinding{b.FromReceiptSHA256, tail.Reviewed, b.AuthorizationSHA256}
+	binding := upgradeReplayBinding{FromReceiptSHA256: b.FromReceiptSHA256, PlanSHA256: tail.Reviewed, AuthorizationSHA256: b.AuthorizationSHA256}
 	prev := tail.Reviewed
 	for _, name := range stages[:count] {
 		r := tail.Records[name+".json"]

@@ -1163,3 +1163,22 @@ The fixture supervisor provides the baseline and disposable key.
 Installed custody, key distribution and independent verification of the
 original records remain open. No historical comparison substitutes for
 live administrator and history checks or authorizes moving an archive.
+
+### Cold installation observations on 25 December
+
+The [cold pair observer](../../internal/machines/teardown_installation_cold.go)
+requires a separate, independently pinned audit head for each phase.
+It checks the locked installation before and after the review, obtains
+two fresh witness responses and compares the full restricted audit chain
+with the issuer's snapshot. It also checks the consumed enrollment and
+current requester. After disclosure the caller must supply the exact
+approved successor and both administrators must still hold their roles.
+A source for the previous head cannot advance itself.
+
+The [PostgreSQL fixture](../../internal/machines/teardown_cold_source_integration_test.go)
+uses a redeemed ticket and disposable witness. All ten cases passed with
+race detection, including rollback, missing approval, a changed final DATA
+identity and second administrator demotion. The local observation is
+simulated. The caller must still provide a trusted observer holding the
+original DATA lock throughout and an independent handoff between phases.
+This adapter does not authorize apply or cover warm or mixed histories.

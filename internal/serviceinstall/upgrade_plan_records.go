@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // Private offline format. A separate inventory witness authenticates the
@@ -68,12 +70,7 @@ type upgradeJournalStage struct {
 	PreviousSHA256 string
 }
 
-type upgradeJournalReceipt struct {
-	Binding         upgradeReplayBinding
-	Stages          []string
-	LastStageSHA256 string
-	Outcome         string
-}
+type upgradeJournalReceipt = upgradegrant.JournalReceipt
 
 func canonicalUpgradeRecord(raw string, dst any) bool {
 	if len(raw) == 0 || len(raw) > maxJSON || decode([]byte(raw), dst) != nil {
@@ -109,7 +106,7 @@ func (inv upgradeInventory) verifyRecords(records map[string]string) (upgradeRep
 	// cannot independently select a different grant identity.
 	a.AuthorizationID = plan.Authorization.Payload.ID
 	prev := hash([]byte(records["plan.json"]))
-	a.ReviewedPlan = upgradeReplayBinding{b.FromReceiptSHA256, prev, b.AuthorizationSHA256}
+	a.ReviewedPlan = upgradeReplayBinding{FromReceiptSHA256: b.FromReceiptSHA256, PlanSHA256: prev, AuthorizationSHA256: b.AuthorizationSHA256}
 	for _, name := range receipt.Stages {
 		raw := records[name+".json"]
 		var stage upgradeJournalStage

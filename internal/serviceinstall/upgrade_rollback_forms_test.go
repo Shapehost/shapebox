@@ -48,7 +48,7 @@ func TestUpgradeRollbackForms(t *testing.T) {
 				last := upgradeReplayFixture().Attempts[1].Stages[n-1]
 				tail.Records["rollback_intent.json"] = string(upgradeJSON(t, upgradeJournalStage{
 					Stage:          "rollback_intent",
-					Binding:        upgradeReplayBinding{f.b.FromReceiptSHA256, tail.Reviewed, f.b.AuthorizationSHA256},
+					Binding:        upgradeReplayBinding{FromReceiptSHA256: f.b.FromReceiptSHA256, PlanSHA256: tail.Reviewed, AuthorizationSHA256: f.b.AuthorizationSHA256},
 					PreviousSHA256: hash([]byte(tail.Records[last+".json"])),
 				}))
 				check := func(t *testing.T, backups, live map[string]upgradeBackupFile, want map[string]bool) {

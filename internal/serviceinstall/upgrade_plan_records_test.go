@@ -19,13 +19,13 @@ func upgradeRecords(t *testing.T, f *upgradeFixture, attempt upgradeReplayAttemp
 	plan := upgradeJSON(t, upgradeJournalPlan{1, f.b, auth})
 	records := map[string]string{"plan.json": string(plan)}
 	prev := hash(plan)
-	b := upgradeReplayBinding{f.b.FromReceiptSHA256, prev, f.b.AuthorizationSHA256}
+	b := upgradeReplayBinding{FromReceiptSHA256: f.b.FromReceiptSHA256, PlanSHA256: prev, AuthorizationSHA256: f.b.AuthorizationSHA256}
 	for _, name := range attempt.Stages {
 		raw := upgradeJSON(t, upgradeJournalStage{name, b, prev})
 		records[name+".json"] = string(raw)
 		prev = hash(raw)
 	}
-	records["receipt.json"] = string(upgradeJSON(t, upgradeJournalReceipt{b, attempt.Stages, prev, attempt.Outcome}))
+	records["receipt.json"] = string(upgradeJSON(t, upgradeJournalReceipt{Binding: b, Stages: attempt.Stages, LastStageSHA256: prev, Outcome: attempt.Outcome}))
 	return records
 }
 

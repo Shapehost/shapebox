@@ -32,7 +32,7 @@ go test -count=1 -timeout 45m -v ./internal/serviceinstall ./internal/nodeteardo
   rm -- "$stage/shapebox"
   env -i HOME=/root TMPDIR="$private" SHAPEBOX_TEST_NODE_PROBE=1 \
     "$stage/serviceinstall.test" -test.v -test.timeout=90s \
-    -test.run='^Test(HelperNodeProbe|UpgradeGenerationNodeProbe)$' 2>&1 | tee "$private/probes.log"
+    -test.run='^Test(HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess)$' 2>&1 | tee "$private/probes.log"
   if grep -F -- '--- SKIP:' "$private/probes.log"; then exit 1; fi
   cat "$private/probes.log" >> "$results"
 )
@@ -49,6 +49,7 @@ require_pass() {
   done
 }
 
+require_pass TestUpgradeHelperProcess TestUpgradeNodeProcess
 require_pass TestHelperNodeProbe TestUpgradeGenerationNodeProbe TestUpgradeGenerationProbeOutput
 require_pass TestUpgradeCurrentResponder TestUpgradePlanCurrentSourceHistoryOrder
 require_pass TestUpgradeCurrentResponder/{issuer_witness,issuer_execution,issuer_length,unused_witness,unused_issuer,unused_execution,oversized_key,excess_entries}

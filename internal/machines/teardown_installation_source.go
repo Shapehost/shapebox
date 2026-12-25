@@ -16,7 +16,7 @@ import (
 type teardownInstallationObserver func(context.Context, teardownReviewScope) (teardownproof.Installation, *teardownInventoryEvidence, error)
 
 // Wrap a revision source without caching a successful comparison between
-// signing, approval and handoff. No transport or production observer exists.
+// signing, approval and handoff. The caller must supply the trusted observer.
 func (pin teardownEnrollmentPin) installationSource(nodes *enrollment.Store, want enrollment.TicketExpectation, expected teardownReviewScope, revision teardownReviewSource, observe teardownInstallationObserver) teardownReviewSource {
 	if len(want.CSRPEM) > nodepki.MaxPEMBytes {
 		want.CSRPEM = nil

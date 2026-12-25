@@ -208,3 +208,19 @@ and a new helper cgroup inode. It preserves the approved stack, workspace,
 boot and resource policy. The reviewer rechecks the files and journal
 before releasing the service locks. This read-only check cannot establish
 the timing of stage 2, prove uninterrupted ownership or acknowledge delivery.
+
+### Comparing a retry after completion
+
+The [private comparison](../../internal/machines/upgrade_report_retry.go)
+takes the transport-verified peer certificate, independently pinned
+installation and execution key, and the four parsed report fields. It
+checks the enrolled identity before and after reading the locked history.
+The exact signed issuance can precede a later grant. Its stored receipt
+must have the canonical completed stages and match all four fields.
+The comparison needs no live marker. It changes no outcome and emits no
+event. First acceptance, delivery and marker removal remain separate work.
+
+The [Linux process test](../../internal/serviceinstall/upgrade_node_process_linux_test.go)
+runs an observer and child under the node account. It checks the child's
+start time and executable, including replacement with identical bytes.
+This setup does not exercise systemd or cross-account process inspection.
