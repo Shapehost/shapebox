@@ -380,9 +380,12 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		r.locked()
 	}
 	t.Log("paired pre-apply refused a rehashed prior plan, wrong hash, confirmation, check and resume before authority")
-	must(checkRetainedPairedBeforeApply(ctx, final, request, record, r.signed, review, fetch))
-	r.locked()
-	if r.lockCount() != before+1 || reads != 9 || walks != 9 || answers != 2 || ctx.Err() != nil {
+	release()
+	r.unlocked()
+	paired := pairedApplyReview{record: record, signed: r.signed, review: review, fetch: fetch}
+	must(compareInventoryBeforeApply(ctx, r.env, request, nil, &paired))
+	r.unlocked()
+	if r.lockCount() != before+2 || reads != 9 || walks != 9 || answers != 2 || ctx.Err() != nil {
 		t.Fatal("incomplete pre-apply comparison", reads, walks, answers)
 	}
 	t.Log("qualified pre-apply check repeated the retained review under the caller's DATA lock")

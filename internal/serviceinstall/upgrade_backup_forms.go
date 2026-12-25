@@ -55,8 +55,14 @@ func inspectUpgradeRollbackForms(prior upgradeReplayHistory, tail upgradeInterru
 // A true entry identifies a replacement still present. Even a fully
 // restored live inventory must retain every independently verified backup.
 func compareUpgradeForms(tail upgradeInterruptedTail, initial upgradeInitialInstall, backups, live map[string]upgradeBackupFile, rollingBack bool) (map[string]bool, error) {
-	from := tail.Proof.Installed
-	to, ok := upgradedPlan(from, tail.Proof.Manifest)
+	return compareUpgradeFileRecords(tail.Proof, tail.Records, initial, backups, live, rollingBack)
+}
+
+// Shared by interruption review and the verified completed head. A completed
+// attempt must additionally match the replacement form at every path.
+func compareUpgradeFileRecords(proof upgradeHistoricalProof, records map[string]string, initial upgradeInitialInstall, backups, live map[string]upgradeBackupFile, rollingBack bool) (map[string]bool, error) {
+	from := proof.Installed
+	to, ok := upgradedPlan(from, proof.Manifest)
 	if !ok {
 		return nil, ErrRecoveryRequired
 	}
@@ -65,8 +71,8 @@ func compareUpgradeForms(tail upgradeInterruptedTail, initial upgradeInitialInst
 	if !ok || len(backups) != len(units)+1 || len(live) != len(backups) {
 		return nil, ErrRecoveryRequired
 	}
-	_, intent := tail.Records["swap_intent.json"]
-	_, swapped := tail.Records["swapped.json"]
+	_, intent := records["swap_intent.json"]
+	_, swapped := records["swapped.json"]
 	updated := make(map[string]bool, len(live))
 	check := func(path string, old, replacement []byte, mode uint32) bool {
 		before := upgradeBackupFile{body: string(old), mode: mode}

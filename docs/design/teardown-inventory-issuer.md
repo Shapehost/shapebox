@@ -1426,3 +1426,13 @@ times, including original installation review and paired revalidation.
 These results cover private review only. The installed teardown still
 requires independent witnesses and fresh administrator checks for each
 installation under its original DATA lock.
+
+### Comparison at the apply boundary
+
+The [private comparison](../../internal/nodeteardown/inventory_apply_review_linux.go)
+uses the same plan validation and DATA acquisition as apply. It accepts
+exactly one independently selected history and refuses operator inventory
+overrides. It checks the lock, host identity and absence of an active
+journal before and after fresh review. The comparator cannot start a
+service action, commit a journal or produce a reusable authorization.
+Version 1 still refuses inventory-backed apply.

@@ -47,6 +47,13 @@ def assess(doc):
     return check.assess(json.dumps(doc).encode())
 
 
+RETAINED_REVIEW = {
+    'installation_attribution': 'not_verified',
+    'two_admin_approval_per_installation': 'not_verified',
+    'archive_changes_authorized': False,
+}
+
+
 class DefaultMountTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -148,6 +155,15 @@ class DefaultMountTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.review(o)
 
+    def test_target_approval_and_receipt_do_not_verify_installation_ownership(self):
+        self.assertNotIn('retained_review', self.review(self.observation()))
+        doc = self.observation(system=3, data=1, journal=True, rc=1)
+        doc['teardown']['verification'] = retained()['teardown']['verification']
+        result = self.review(doc)
+        self.assertEqual(result['retained_review'], RETAINED_REVIEW)
+        self.assertEqual(result['blockers'], ['previous_teardown_requires_review'])
+        self.assertFalse(result['applicable'])
+
     def test_marker_counts_are_mandatory_and_still_block(self):
         for o in (self.observation(system=24, data=8, rc=1), self.observation(journal=True, rc=1)):
             self.assertIn('previous_teardown_requires_review', self.review(o)['blockers'])
@@ -189,6 +205,29 @@ class MarkerTests(unittest.TestCase):
         doc = baseline_v2()
         doc['teardown']['verification'] = retained()['teardown']['verification']
         self.assertIn('incomplete_teardown_evidence', assess(doc)['blockers'])
+
+    def test_prior_history_reports_limits_even_without_matching_markers(self):
+        for clean in (baseline(), baseline_v2()):
+            self.assertNotIn('retained_review', assess(clean))
+        orphan = baseline_v2()
+        orphan['teardown']['verification'] = retained()['teardown']['verification']
+        for doc in (retained(), orphan, baseline_v2(24, 8, False, 1), baseline_v2(journal=True, rc=1)):
+            with self.subTest(teardown=doc['teardown']):
+                result = assess(doc)
+                self.assertEqual(result['retained_review'], RETAINED_REVIEW)
+                self.assertFalse(result['applicable'])
+                self.assertIn('previous_teardown_requires_review', result['blockers'])
+
+    def test_retained_review_is_output_only(self):
+        for location in ((), ('teardown',), ('teardown', 'verification')):
+            with self.subTest(location=location):
+                doc = retained()
+                part = doc
+                for field in location:
+                    part = part[field]
+                part['retained_review'] = dict(RETAINED_REVIEW, archive_changes_authorized=True)
+                with self.assertRaises(ValueError):
+                    assess(doc)
 
     def test_invalid_or_inconsistent_marker_evidence_refused(self):
         for bad in (baseline_v2(rc=1), baseline_v2(rc=2), baseline_v2(rc=False), baseline_v2(rc=0.0),
@@ -341,7 +380,10 @@ class ReinstallTests(unittest.TestCase):
             self.assertEqual(proc.returncode, status)
             self.assertNotIn(b'private-detail', proc.stderr + proc.stdout)
             if proc.stdout:
-                self.assertFalse(json.loads(proc.stdout)['applicable'])
+                result = json.loads(proc.stdout)
+                self.assertFalse(result['applicable'])
+                if status == 2:
+                    self.assertEqual(result['retained_review'], RETAINED_REVIEW)
 
 
 if __name__ == '__main__':

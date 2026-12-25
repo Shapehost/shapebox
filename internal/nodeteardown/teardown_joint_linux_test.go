@@ -804,11 +804,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 					send: send, receive: receive,
 				}
 				next.compare(t, ctx)
-				// Creation, contention, six locked substitutions, success, authority outage
-				// and pre-apply comparison with fixture restoration. The last lock
-				// adds two local builds and drains for wrong confirmation and
-				// rehashed plan before the four successful comparison builds.
-				if locks != 11 || builds != 20 || drains != 33 {
+				// Two additional locks separate the final comparison from
+				// input substitutions and from restoration. Host checks bracket it.
+				if locks != 13 || builds != 22 || drains != 33 {
 					t.Fatal("incomplete service identity review", locks, builds, drains)
 				}
 				unlocked()
@@ -992,11 +990,16 @@ func jointComparator(t *testing.T, history jointHistory) {
 		}
 		locked()
 	}
-	must(req.checkBeforeApply(ctx, held, request, record))
-	locked()
 	must(caller.Close())
 	released()
-	if locks != 2 || builds != 6+localBuilds || drains != 15+localBuilds || reads != 9 || checkpoints != 12 || refreshes != 3 || bound != 6 || len(challenges) != 9 {
+	comparison := ordinaryApplyReview{review: req, record: record}
+	if compareInventoryBeforeApply(ctx, env, request, nil, nil) != errInventoryPreview ||
+		compareInventoryBeforeApply(ctx, env, request, &comparison, &pairedApplyReview{}) != errInventoryPreview || locks != 2 {
+		t.Fatal("missing or ambiguous history acquired DATA")
+	}
+	must(compareInventoryBeforeApply(ctx, env, request, &comparison, nil))
+	released()
+	if locks != 3 || builds != 8+localBuilds || drains != 15+localBuilds || reads != 9 || checkpoints != 12 || refreshes != 3 || bound != 6 || len(challenges) != 9 {
 		t.Fatal("incomplete pre-apply review", locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
 	}
 	send(first.commitment)
@@ -1011,7 +1014,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 	refuse := func(input ordinaryAssignmentRecord, attempt, observations, replies int) {
 		t.Helper()
 		if err := req.confirm(ctx, env, in, input); err != errInventoryPreview || ctx.Err() != nil ||
-			locks != 2+attempt || builds != 6+localBuilds+attempt || drains != 15+localBuilds+attempt || reads != 9+observations || checkpoints != 12+observations || refreshes != 3 || bound != 6+replies || len(challenges) != 9 {
+			locks != 3+attempt || builds != 8+localBuilds+attempt || drains != 15+localBuilds+attempt || reads != 9+observations || checkpoints != 12+observations || refreshes != 3 || bound != 6+replies || len(challenges) != 9 {
 			t.Fatal("wrong record refusal boundary", attempt, err, locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
 		}
 		released()
@@ -1093,6 +1096,21 @@ func jointComparator(t *testing.T, history jointHistory) {
 	if !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {
 		t.Fatal("SQL export changed during refusal checks")
 	}
+	// Plant only disposable journal names after all original comparisons.
+	// Each must stop preflight at the first host check, before any drain.
+	journal := f.host(before.Host.DataDir + "/" + JournalDirName)
+	must(os.Mkdir(journal, 0700))
+	for _, name := range []string{request.PlanSHA256 + ".creating", request.PlanSHA256, "foreign"} {
+		path := journal + "/" + name
+		must(os.Mkdir(path, 0700))
+		l, b, d, n := locks, builds, drains, reads
+		if compareInventoryBeforeApply(ctx, env, request, &comparison, nil) != errInventoryPreview || locks != l+1 || builds != b+1 || drains != d || reads != n {
+			t.Fatal("journal did not stop comparison before planner", name, locks, builds, drains, reads)
+		}
+		released()
+		must(os.Remove(path))
+	}
+	must(os.Remove(journal))
 	send(jointtest.Done{ExportSHA256: got.preview.ExportSHA256})
 }
 

@@ -158,3 +158,14 @@ the outstanding transport, installation and recovery work.
 | Installed | Interrupt before and after each acknowledgement and marker replacement. Verify the recovered chain, operator-visible outcome and separate qualification gate. Require an approved disposable Linux window. |
 
 No installed or signed-report acceptance is claimed.
+
+### File review of a completed attempt
+
+The [private Linux comparison](../../internal/serviceinstall/upgrade_report_files_linux.go)
+pins both agent executables, unit files, preflight configuration and
+backups during review of the pending first report. The witness must
+confirm the same final historical proof. All live forms must match the
+replacement and all backup forms must match the predecessor. The caller
+retains DATA and must exclude concurrent service and namespace changes.
+This comparison cannot prove inode identity at receipt creation, process
+health or post-upgrade generation. It leaves the report pending.

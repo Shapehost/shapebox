@@ -127,64 +127,81 @@ func (a *applier) lockConfiguration(resume bool) error {
 	return nil
 }
 
-// Apply runs one teardown-apply. It returns a typed *Refusal on every
-// refusal; a refusal before the journal exists changed nothing.
-func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, error) {
-	var res ApplyResult
+// openApplyPreflight validates the selected plan and acquires DATA. The
+// caller owns both the filesystem and lock. A comparison needs no writers.
+func openApplyPreflight(ctx context.Context, env Environment, in ApplyInput, comparison bool) (*applier, io.Closer, error) {
 	if !hexDigest.MatchString(in.PlanSHA256) || FileSHA256(in.PlanBytes) != in.PlanSHA256 {
-		return res, refused(RefusalPlanSHA256Mismatch, "")
+		return nil, nil, refused(RefusalPlanSHA256Mismatch, "")
 	}
 	plan, err := Decode(in.PlanBytes)
 	if err != nil {
-		return res, refused(RefusalInvalidPlan, "")
+		return nil, nil, refused(RefusalInvalidPlan, "")
 	}
 	if !plan.Applicable {
-		return res, refused(RefusalPlanNotApplicable, "")
+		return nil, nil, refused(RefusalPlanNotApplicable, "")
 	}
 	if plan.CP.Binding == BindingUnbound || plan.CP.DecisionSHA256 == "" {
-		return res, refused(RefusalCPUnbound, "")
+		return nil, nil, refused(RefusalCPUnbound, "")
 	}
 	// T3 accepts only the lab drill: production use (Q4, decided 2026-12-05,
 	// U3) is a later code slice. A plan must carry the lab-drill decision binding and report cp_unverified.
 	if plan.CP.Use != UseLabDrill || plan.CP.Verification != VerificationCPUnverified {
-		return res, refused(RefusalDecisionProductionUse, "")
+		return nil, nil, refused(RefusalDecisionProductionUse, "")
 	}
 	if in.Confirm == "" || in.Confirm != plan.Host.Hostname {
-		return res, refused(RefusalConfirmMismatch, "")
+		return nil, nil, refused(RefusalConfirmMismatch, "")
 	}
 	if in.DecisionSHA256 != plan.CP.DecisionSHA256 || in.InstallPlanFileSHA256 != plan.Install.InstallPlanFileSHA256 || in.InstallPlan.Digest != plan.Install.PlanDigest {
-		return res, refused(RefusalInputMismatch, "")
+		return nil, nil, refused(RefusalInputMismatch, "")
 	}
 	if serviceinstall.ValidatePlan(in.InstallPlan) != nil {
-		return res, refused(RefusalInvalidInstallPlan, "")
+		return nil, nil, refused(RefusalInvalidInstallPlan, "")
 	}
-	if env.Root == "" || env.Facts == nil || env.FilesystemUUID == nil || env.Units == nil || env.Lock == nil || env.Systemctl == nil || (env.RecoverForwarding == nil && hasAction(plan, ActionForwardingRollback)) {
-		return res, refused(RefusalApplySeamMissing, "")
+	if env.Root == "" || env.Facts == nil || env.FilesystemUUID == nil || env.Units == nil || env.Lock == nil ||
+		!comparison && (env.Systemctl == nil || env.RecoverForwarding == nil && hasAction(plan, ActionForwardingRollback)) {
+		return nil, nil, refused(RefusalApplySeamMissing, "")
 	}
 	layout := serviceinstall.TeardownLayoutOf(in.InstallPlan)
 	if layout.DataDir != plan.Host.DataDir {
-		return res, refused(RefusalInputMismatch, "data_dir")
+		return nil, nil, refused(RefusalInputMismatch, "data_dir")
 	}
 	fs, err := openFS(env.Root, env.RootUID)
 	if err != nil {
-		return res, refused(RefusalObservationFailed, "")
+		return nil, nil, refused(RefusalObservationFailed, "")
 	}
-	defer fs.close()
 	fs.owned = map[string]uint32{layout.State: env.ServiceUID}
 	lock, err := env.Lock(layout.DataDir)
-	if err != nil {
-		return res, refused(RefusalInstallerLockBusy, layout.DataDir)
+	if err != nil || lock == nil {
+		fs.close()
+		return nil, nil, refused(RefusalInstallerLockBusy, layout.DataDir)
 	}
-	defer lock.Close()
 	a := &applier{ctx: ctx, env: env, fs: fs, plan: plan, ip: in.InstallPlan, sha: in.PlanSHA256, layout: layout, results: map[int]stepRecord{}, anchors: map[string]Anchor{}, moved: map[string]string{}, objects: map[string]Object{}}
 	a.journal = filepath.Join(layout.DataDir, JournalDirName, in.PlanSHA256)
 	for _, o := range plan.Objects {
 		a.objects[o.Path] = o
 	}
-	if err = a.checkHost(); err != nil {
+	return a, lock, nil
+}
+
+func (a *applier) observeApplyState() (journalStatus, error) {
+	if err := a.checkHost(); err != nil {
+		return 0, err
+	}
+	return a.journalState()
+}
+
+// Apply runs one teardown-apply. It returns a typed *Refusal on every
+// refusal; a refusal before the journal exists changed nothing.
+func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, error) {
+	var res ApplyResult
+	a, lock, err := openApplyPreflight(ctx, env, in, false)
+	if err != nil {
 		return res, err
 	}
-	state, err := a.journalState()
+	defer a.fs.close()
+	defer lock.Close()
+	plan, fs := a.plan, a.fs
+	state, err := a.observeApplyState()
 	if err != nil {
 		return res, err
 	}
@@ -208,10 +225,8 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 	// Version 1 records inventory use in the workspace evidence. It
 	// cannot bind the signed export or revalidate its two approvals.
 	// Check the reviewed plan even when a retry omitted the request.
-	for _, o := range plan.Objects {
-		if o.Class == ClassRuntime && strings.HasPrefix(o.Evidence, inventoryEvidencePrefix) {
-			return res, refused(RefusalInventoryAuthorityRequired, o.Path)
-		}
+	if path, ok := plan.inventoryEvidencePath(); ok {
+		return res, refused(RefusalInventoryAuthorityRequired, path)
 	}
 	// Installations with different DATA roots share the systemd directory.
 	// Serialize writers after DATA, before re-derivation or resume, through
@@ -280,6 +295,16 @@ func Apply(ctx context.Context, env Environment, in ApplyInput) (ApplyResult, er
 	}
 	res.Status, res.Receipt, res.ReceiptPath = StatusApplied, &r, filepath.Join(a.journal, "receipt.json")
 	return res, nil
+}
+
+// Use the same evidence marker for the v1 refusal and private comparison.
+func (p Plan) inventoryEvidencePath() (string, bool) {
+	for _, o := range p.Objects {
+		if o.Class == ClassRuntime && strings.HasPrefix(o.Evidence, inventoryEvidencePrefix) {
+			return o.Path, true
+		}
+	}
+	return "", false
 }
 
 func hasAction(p Plan, kind string) bool {

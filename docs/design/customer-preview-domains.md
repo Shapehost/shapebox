@@ -1263,3 +1263,13 @@ label from the project, machine and pending request key. It checks
 that the request is still current after computing the digest. The
 admission service remains responsible for the authorized base domain.
 A delayed form cleanup cannot erase a refreshed ticket.
+
+## Linux DNS file checks on 25 December 2026
+
+At `41a3599f5` the [hosted restore job](https://github.com/Shapehost/shapebox/actions/runs/51779530993/job/160075497515)
+passed the DNS configuration, refusal and database handoff tests. An
+identical replacement during the simulated lookup left no proof or
+verification audit event. A fresh review consumed the outstanding
+challenge and returned a decodable record with the challenge expiry.
+The subsequent lock refactor shares one regular-file reader between
+DNS review and operator approval. The earlier job predates that change.

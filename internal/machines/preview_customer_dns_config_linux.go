@@ -3,15 +3,12 @@ package machines
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"net/netip"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/auth"
-	"github.com/shapehost/shapebox/internal/guestpreview"
 	"github.com/shapehost/shapebox/internal/previeworigin"
-	"golang.org/x/sys/unix"
 )
 
 // This review precedes proof consumption. It contains neither an operator
@@ -38,7 +35,7 @@ func loadCustomerDNSReview(ctx context.Context, scope previeworigin.CustomerScop
 	if err != nil {
 		return zero, nil, ErrConflict
 	}
-	file, err := openCustomerOperatorInput(ctx, path, 1, guestpreview.MaxEnvelopeBytes)
+	file, raw, err := openCustomerReview(ctx, path, pin)
 	if err != nil {
 		return zero, nil, ErrConflict
 	}
@@ -48,14 +45,7 @@ func loadCustomerDNSReview(ctx context.Context, scope previeworigin.CustomerScop
 			file.close()
 		}
 	}()
-	if unix.Flock(int(file.file.Fd()), unix.LOCK_SH|unix.LOCK_NB) != nil {
-		return zero, nil, ErrConflict
-	}
-	raw := make([]byte, file.record.size)
 	defer clear(raw)
-	if n, err := file.file.ReadAt(raw, 0); err != nil || n != len(raw) || sha256.Sum256(raw) != pin {
-		return zero, nil, ErrConflict
-	}
 	var c customerDNSConfig
 	generation := int64(scope.Generation)
 	if previewDecode(raw, &c) != nil || c.Version != 1 || c.BindingID != scope.Binding ||

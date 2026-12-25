@@ -1,0 +1,159 @@
+package serviceinstall
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestUpgradeFirstReportFiles(t *testing.T) {
+	for _, name := range []string{
+		"stable", "bad backup", "old live unit", "bad preflight", "bad target", "changed proof",
+		"early old replacement", "late target replacement", "late backup replacement",
+		"late unit replacement", "late preflight rewrite",
+	} {
+		t.Run(name, func(t *testing.T) { checkFirstReportFiles(t, name) })
+	}
+}
+
+func firstReportForms(t *testing.T, name string, proof upgradeHistoricalProof, initial upgradeInitialInstall) upgradeFormFiles {
+	t.Helper()
+	from := proof.Installed
+	to, ok := upgradedPlan(from, proof.Manifest)
+	if !ok {
+		t.Fatal("invalid target plan")
+	}
+	old, next, ok := upgradedPreflights(from, to, initial)
+	if !ok {
+		t.Fatal("invalid preflights")
+	}
+	const preflight = configRoot + "/preflight.json"
+	backups := map[string]upgradeBackupFile{preflight: {body: string(old), mode: 0600}}
+	live := map[string]upgradeBackupFile{preflight: {body: string(next), mode: 0600}}
+	for _, unit := range installationUnits(from) {
+		path := unitPath(unit)
+		before, oldOK := InstalledFileBytes(from, path)
+		after, newOK := InstalledFileBytes(to, path)
+		if !oldOK || !newOK {
+			t.Fatal("missing unit", path)
+		}
+		backups[path] = upgradeBackupFile{body: string(before), mode: 0644}
+		live[path] = upgradeBackupFile{body: string(after), mode: 0644}
+	}
+	helper := unitPath(helperUnitName)
+	switch name {
+	case "bad backup":
+		backups[helper] = live[helper]
+	case "old live unit":
+		live[helper] = backups[helper]
+	case "bad preflight":
+		live[preflight] = backups[preflight]
+	}
+	files := pinnedUpgradeFormFixture(t, backups, live)
+	files.forwarding = from.Forwarding != nil
+	return *files
+}
+
+func checkFirstReportFiles(t *testing.T, name string) {
+	t.Setenv("TMPDIR", rootFixture(t))
+	f := newFirstReportFixture(t, "stable")
+	journalOK(t, exclusive(f.j.pending, f.raw, 0400))
+	journalOK(t, os.Chown(f.j.pending, int(UID), int(GID)))
+	head, err := f.responder.observe(t.Context())
+	journalOK(t, err)
+	historical := head.Proofs[0]
+	var proof upgradeHistoricalProof
+	if !canonicalUpgradeRecord(historical, &proof) {
+		t.Fatal("invalid fixture proof")
+	}
+	files := firstReportForms(t, name, proof, f.s.Initial)
+	if name == "changed proof" {
+		proof.IntentTime = proof.IntentTime.Add(time.Nanosecond)
+		historical = string(upgradeJSON(t, proof))
+	}
+
+	opt := upgradeFixtureOpt(t)
+	agent := func(body string) string {
+		return filepath.Join(opt.Name(), filepath.Base(releaseRoot), "releases", hash([]byte(body)), "node-agent")
+	}
+	for _, body := range []string{"old", "new"} {
+		path := agent(body)
+		upgradeFixtureReleaseDir(t, filepath.Dir(path))
+		if name == "bad target" && body == "new" {
+			body = "bad"
+		}
+		journalOK(t, exclusive(path, []byte(body), 0555))
+	}
+
+	// Preserve the bytes and mode so only file identity changes.
+	injected := false
+	replace := func(path string, mode os.FileMode) {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		journalOK(t, err)
+		journalOK(t, exclusive(path+".new", raw, mode))
+		journalOK(t, os.Rename(path+".new", path))
+		injected = true
+	}
+	fetch, calls := f.w.Fetch, 0
+	f.w.Fetch = func(ctx context.Context, n, i string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
+		calls++
+		for _, root := range []*os.File{f.j.data, files.units, files.config} {
+			probe, err := os.Open(root.Name())
+			journalOK(t, err)
+			err = unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB)
+			journalOK(t, probe.Close())
+			if err != unix.EWOULDBLOCK {
+				t.Fatalf("expected exclusive lock on %s, shared lock returned %v", root.Name(), err)
+			}
+		}
+		if calls == 1 && name == "early old replacement" {
+			replace(agent("old"), 0555)
+		}
+		if calls == 2 {
+			switch name {
+			case "late target replacement":
+				replace(agent("new"), 0555)
+			case "late backup replacement":
+				replace(filepath.Join(files.backups.Name(), helperUnitName), 0644)
+			case "late unit replacement":
+				replace(filepath.Join(files.units.Name(), helperUnitName), 0644)
+			case "late preflight rewrite":
+				journalOK(t, os.WriteFile(filepath.Join(files.config.Name(), "preflight.json"), []byte("bad"), 0600))
+				injected = true
+			}
+		}
+		return fetch(ctx, n, i, nonce)
+	}
+	err = f.w.compareFirstReportFilesLocked(t.Context(), f.j.data, opt, f.s, f.prior, []string{f.row}, f.s.NodeID, f.raw, f.responder, files, historical)
+	if name == "stable" {
+		journalOK(t, err)
+	} else if err != ErrRecoveryRequired {
+		t.Fatalf("expected recovery, got %v", err)
+	}
+	late := strings.HasPrefix(name, "late ")
+	if (late || strings.HasPrefix(name, "early ")) && !injected {
+		t.Fatal("replacement never exercised")
+	}
+	if (name == "stable" || late) && calls != 2 {
+		t.Fatal("issuer calls", calls)
+	}
+	raw, err := os.ReadFile(f.j.pending)
+	journalOK(t, err)
+	if !bytes.Equal(raw, f.raw) {
+		t.Fatal("pending report changed")
+	}
+	_, err = lockedUpgradeDataStamp(f.j.data)
+	journalOK(t, err)
+	for _, root := range []*os.File{files.units, files.config} {
+		lock, err := lockData(root.Name())
+		journalOK(t, err)
+		journalOK(t, lock.Close())
+	}
+}

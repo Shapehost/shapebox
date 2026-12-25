@@ -35,11 +35,18 @@ the control plane (T5). Teardown does not touch the control plane: for an enroll
 node that will not return, revoke its identity afterwards
 ([nodes](nodes.md#revocation)).
 
-After apply the host can be installed again in place: the install journal and every
-installation path are archived, so a fresh `service-plan` + `service-apply` no
-longer answers `split service installation requires explicit recovery`. That
-install re-runs the drain verifier on the retained workspace before it installs
-over it, and enrolls with a new ticket.
+After apply, archiving the install journal and installation paths allows
+a fresh `service-plan` and `service-apply` to reuse those paths. The
+installer rechecks the retained workspace and enrolls with a new ticket.
+Prior archives still block the [fresh lab baseline](../runbooks/release-n-format4.md#review-the-lab02-reinstall-baseline-offline)
+and a new teardown plan.
+
+Keep [each installation separate](../design/teardown-inventory-issuer.md#installation-boundaries-after-reinstall).
+Review each installation under the exclusive lock on its original,
+verified `DATA` directory. Each export needs its own two-administrator
+approval and audit event. A verified receipt cannot supply those
+approvals. Preserve all archives and stop if any record has no clear
+owner. Separate reviews grant no permission to clear mixed history.
 
 ## 1. Before you start
 

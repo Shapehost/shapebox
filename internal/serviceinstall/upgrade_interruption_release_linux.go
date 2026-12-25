@@ -85,13 +85,17 @@ func interruptedOpen(parent int, name string, flags int) (int, error) {
 }
 
 func (r *interruptedReleases) scan(ctx context.Context, tail upgradeInterruptedTail, verify bool) (interruptedReleaseStamps, error) {
+	return r.scanRecords(ctx, tail.Proof.Installed.Agent.SHA256, tail.Reviewed, tail.Records, verify)
+}
+
+func (r *interruptedReleases) scanRecords(ctx context.Context, old, reviewed string, records map[string]string, verify bool) (interruptedReleaseStamps, error) {
 	var out interruptedReleaseStamps
 	var plan upgradeJournalPlan
-	if r.opt == nil || upgradeReviewExpired(ctx) || !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) ||
-		hash([]byte(tail.Records["plan.json"])) != tail.Reviewed {
+	if r.opt == nil || upgradeReviewExpired(ctx) || !canonicalUpgradeRecord(records["plan.json"], &plan) ||
+		hash([]byte(records["plan.json"])) != reviewed {
 		return out, ErrRecoveryRequired
 	}
-	old, target := tail.Proof.Installed.Agent.SHA256, plan.Binding.TargetAgentSHA256
+	target := plan.Binding.TargetAgentSHA256
 	if !validHash(target) || old == target {
 		return out, ErrRecoveryRequired
 	}
@@ -122,7 +126,7 @@ func (r *interruptedReleases) scan(ctx context.Context, tail upgradeInterruptedT
 	}
 	// Only absence of the digest directory itself can represent a target
 	// that has not been staged. An empty directory is always ambiguous.
-	if _, staged := tail.Records["staged.json"]; !staged && unix.Fstatat(parent, target, &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT {
+	if _, staged := records["staged.json"]; !staged && unix.Fstatat(parent, target, &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT {
 		return out, nil
 	}
 	out.target, err = interruptedAgent(ctx, parent, target, verify)
