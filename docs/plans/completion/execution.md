@@ -8297,3 +8297,20 @@ reported 470 passes including subtests, with race detection, shuffling
 and no skips. Vet passed. The fixtures include replacement without a
 change in thread count. Sampling cannot exclude transient threads
 between reads. These checks supply no installed Android qualification.
+
+## Launch cancellation and hosted inventory on 25 December
+
+The [isolated job](https://github.com/Shapehost/shapebox/actions/runs/51700049284/job/159819014829)
+at `bc4611d29` passed the paired inventory fixture. It reported three
+additional history walks, refusal during an authority outage, refusal of
+both plans after administrator demotion and a successful service plan
+check after the fixture restored that role. The disk sync and joint stop
+tests passed and both PostgreSQL servers stopped. This predates the
+interrupted joint stop and the additional launch checks.
+
+For [LNX-25](../../reports/launch-cancellation-2026-12-16.md#manager-retry-after-disconnect),
+both portable context tests passed three shuffled runs with race
+detection. Linux AMD64 compilation and vet passed with the joint stop
+tag. All ten selected test symbols were present. The runner accepted
+37 synthetic results, rejected each individual omission and rejected
+an extra skip. These checks do not establish installed restart behavior.

@@ -238,3 +238,19 @@ FOWNER capabilities for fixture ownership. It had no network or host
 mounts and was removed. The handoff test calls the preparation helper
 directly. A full manager retry, installed cancellation and physical
 reclamation still need evidence for LNX-25.
+
+## Manager retry after disconnect
+
+On 25 December the [handoff fixture](../../internal/hostruntime/persistent_restart_test.go)
+added three calls to `PersistentManager.Restart` after disconnect during
+the first copy. Each uses a fresh manager over the retained workspace.
+The exact command must reach profile validation, where the fixture's
+zero UID prevents launch. A different command digest or another successor
+must fail the lineage check first. All three must release the workspace
+lock, preserve both disk identities and hashes and leave the predecessor
+as the only runtime history entry.
+
+The [Linux runner](../../scripts/lab/stop-verification-joint-test.sh)
+requires those results alongside the original cancellation cases.
+The new cases still need Linux execution. Successful admission, a real
+VM restart and installed cleanup remain open.

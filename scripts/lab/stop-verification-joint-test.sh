@@ -51,6 +51,29 @@ COPYFILE_DISABLE=1 tar -C "$tmp" -cf - hostruntime.test | engine exec -i -w /tmp
 engine exec -w /tmp "$cid" ./hostruntime.test -test.run='^TestStopVerificationDiskSync$' -test.v -test.timeout=30s |
   tee "$tmp/disk-result"
 grep -Eq '^[[:space:]]+--- PASS: TestStopVerificationDiskSync/issued_before_challenge [(]' "$tmp/disk-result"
+# Run cancellation tests in a separate process before starting PostgreSQL.
+launch_tests=(
+  FleetCanceledCreateReservations FleetCanceledRestartRoute FleetCanceledSnapshotRestoreRoute
+  AuthorizedStopCancellationDuringGuestDrain PersistentLaunchContexts PersistentLaunchBudgetNotRenewed
+  RestartDisconnectDuringHandoff RestartHandoffPreservesBothRetainedImages
+  RestartPartialPairRebuildAndCommittedRetirementRecovery SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords
+)
+pattern=$(IFS='|'; echo "${launch_tests[*]}")
+engine exec -w /tmp "$cid" ./hostruntime.test -test.run="^Test($pattern)$" -test.v -test.timeout=30s |
+  tee "$tmp/launch-result"
+if grep -q -- '--- SKIP:' "$tmp/launch-result"; then exit 1; fi
+for name in "${launch_tests[@]}" \
+  FleetCanceledCreateReservations/{before_admission,during_admission,retry_existing_route} \
+  FleetCanceledSnapshotRestoreRoute/{none,routed} AuthorizedStopCancellationDuringGuestDrain/{file,job,exec} \
+  PersistentLaunchBudgetNotRenewed/{grant,service,local} RestartDisconnectDuringHandoff/{retry,changed_command,other_successor} \
+  RestartPartialPairRebuildAndCommittedRetirementRecovery/{partial-pair,partial-retirement} \
+  SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords/{canceled,torn,owner-workspace-exists,reference-exists} \
+  SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords/{mode-0644,mode-0700,foreign-owner,content,directory,fifo,references-symlink}; do
+  grep -Eq "^[[:space:]]*--- PASS: Test$name [(]" "$tmp/launch-result" || {
+    echo "Missing pass for Test$name" >&2
+    exit 1
+  }
+done
 printf '#!/bin/bash\nendpoint=%q\ncid=%q\n' "$endpoint" "$cid" > "$tmp/child"
 cat >> "$tmp/child" <<'CHILD'
 set -euo pipefail

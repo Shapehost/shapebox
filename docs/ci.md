@@ -523,7 +523,7 @@ skipped test is not evidence.
 The [joint workflow](../.github/workflows/teardown-joint.yml) runs on
 same-repository pull requests to `main` that change the workflow, its
 runners or the listed teardown, service installation, enrollment,
-qualification and stop verification paths. It also supports manual
+qualification, launch cancellation and stop verification paths. It also supports manual
 dispatch. The Linux job requires the node client to retain its qualified
 identity across restart.
 It runs separately from the five required checks. A skipped job provides
@@ -650,7 +650,13 @@ anchors and an older selection after a newer acceptance.
 
 The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
 the race-enabled parent before the Linux child's 180-second timer starts.
-It uses a fresh database and requires explicit passes for
+Before database startup, a separate invocation of the same isolated
+binary checks launch cancellation, guest drain, handoff and torn
+snapshot routes. It requires ten top-level passes and 27 subtest passes
+and rejects skips. The [restart fixture](reports/launch-cancellation-2026-12-16.md#manager-retry-after-disconnect)
+stops at profile validation.
+
+The stop approval test uses a fresh database and requires explicit passes for
 `TestStopVerificationDiskSync/issued_before_challenge` and
 `TestStopVerificationJointApproval`, including its `verified` and
 `interrupted_work` cases. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)

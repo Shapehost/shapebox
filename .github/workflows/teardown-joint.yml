@@ -10,6 +10,13 @@ on:
       - scripts/lab/stop-verification-joint-test.sh
       - internal/executiongrant/stop_verification*.go
       - internal/hostruntime/stop_verification*.go
+      - internal/hostruntime/fleet*.go
+      - internal/hostruntime/launch_context*.go
+      - internal/hostruntime/persistent.go
+      - internal/hostruntime/persistent_restart*.go
+      - internal/hostruntime/persistent_shutdown*.go
+      - internal/hostruntime/persistent_snapshot*.go
+      - internal/hostruntime/sec90_slice5f_fixture_linux_test.go
       - internal/machines/stop_verification*.go
       - internal/machines/teardown*.go
       - scripts/lab/rollback-entry-test.sh
@@ -75,6 +82,6 @@ jobs:
           docker --context default pull "$image"
           bash scripts/lab/rollback-entry-test.sh default
           bash scripts/lab/teardown-joint-test.sh default
-      - name: Verify stop disk sync and cross-process approval
+      - name: Verify launch cancellation, stop disk sync and cross-process approval
         shell: bash
         run: bash scripts/lab/stop-verification-joint-test.sh default
