@@ -30,7 +30,8 @@ import (
 )
 
 // The opt-in wrapper runs the Linux fixture on disposable storage. Keep the
-// SQL connection settings and both private signing keys in this process.
+// SQL settings and fixture approvals here. Ordinary and mixed assignment
+// witnesses sign in separate children with no database settings.
 func TestTeardownJointOrdinaryInventory(t *testing.T) {
 	child := jointInventoryChild(t)
 	t.Run("single", func(t *testing.T) { jointInventory(t, child, jointtest.Start{}) })
@@ -42,7 +43,11 @@ func TestTeardownJointMixedAssignmentInventory(t *testing.T) {
 }
 
 func TestTeardownJointPairedInventory(t *testing.T) {
-	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true})
+	child := jointInventoryChild(t)
+	// The additional fault probes exceed one key's replay budget. Run
+	// the complete Linux exchange on a separate database and export.
+	t.Run("detached", func(t *testing.T) { jointInventoryRun(t, child, true, jointtest.Start{Fork: true}) })
+	t.Run("extended", func(t *testing.T) { jointInventory(t, child, jointtest.Start{Fork: true}) })
 }
 
 func TestTeardownJointWarmInventory(t *testing.T) {
@@ -122,6 +127,11 @@ func jointQualifiedCustody(t *testing.T, ctx context.Context, record [32]byte, o
 }
 
 func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
+	t.Helper()
+	jointInventoryRun(t, child, false, starts...)
+}
+
+func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...jointtest.Start) {
 	f, readerRole, pool, readerURL := assignmentReaderLogin(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
@@ -336,28 +346,59 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		installation = scope.Installation
 	}
 	var exportSHA string
+	finishReview := func() {
+		t.Helper()
+		var done jointtest.Done
+		receive(&done)
+		if done.ExportSHA256 != exportSHA || exportSHA == "" {
+			t.Fatal("node reviewed a different inventory")
+		}
+		finish()
+	}
+
 	if starts[0].Fork && !mixedAssignment {
 
 		// Paired histories have no ordinary assignment head. Even here the
 		// Linux child only receives the bytes returned by the audited release.
-		authority, tip, nonces := testAssignmentAuthority(t, db, pool, ctx, scope)
+		_, tip := testAssignmentHeads(t, db, ctx, scope)
 		var approved *approvedTeardownExport
-		var source teardownReviewSource = func(context.Context) (teardownReviewScope, error) { return scope, nil }
+		var authority teardownAssignmentAuthority
+		var nonces, serviceNonces map[[32]byte]bool
+		detached := !cold || detachedCold
+		if detached {
+			authority, nonces = restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
+		} else {
+			authority, _, nonces = testAssignmentAuthority(t, db, pool, ctx, scope)
+		}
+		var source, serviceSource teardownReviewSource
+		source = func(context.Context) (teardownReviewScope, error) { return scope, nil }
 		if cold {
-			source = jointEnrolledSource(t, ctx, enrolled, pool, &scope, plan, tip, &approved)
+			enrollment, baseline, _ := testAssignmentAuthority(t, db, pool, ctx, scope)
+			if baseline != tip {
+				t.Fatal("enrollment witness disagrees with issuer tip")
+			}
+			source = jointEnrolledSource(enrollment, enrolled, pool, &scope, plan, tip, &approved)
+			// Only the reopened service custodian uses this observer. Bind
+			// its independent key and history before the disclosure.
+			var service teardownAssignmentAuthority
+			service, serviceNonces = restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
+			if bytes.Equal(service.Witness, authority.Witness) || bytes.Equal(service.Witness, enrollment.Witness) {
+				t.Fatal("reused service witness")
+			}
+			serviceSource = jointEnrolledSource(service, enrolled, pool, &scope, plan, tip, &approved)
 		}
 		review := signJointPairs(t, ctx, s, scope, key, pairs, source)
-		pins, approve := testExportApprovals(t, db, scope, tip)
-		if cold {
-			signApprovals := approve
-			approve = func(ctx context.Context, statement []byte) ([2][]byte, error) {
-				signatures, err := signApprovals(ctx, statement)
-				if err != nil {
-					return [2][]byte{}, err
-				}
-				approved, err = pins.verify(teardownAssignmentReview{inventory: review.Signed}, signatures)
-				return signatures, err
+		pins, signApprovals := testExportApprovals(t, db, scope, tip)
+		approve := func(ctx context.Context, statement []byte) ([2][]byte, error) {
+			if approved != nil {
+				return [2][]byte{}, ErrConflict
 			}
+			signatures, err := signApprovals(ctx, statement)
+			if err != nil {
+				return [2][]byte{}, err
+			}
+			approved, err = pins.verify(teardownAssignmentReview{inventory: review.Signed}, signatures)
+			return signatures, err
 		}
 		released, refresh, err := s.releaseTeardownPairsWithRefresh(ctx, NewStore(pool), authority, pins, source, review.Signed, approve)
 		if err != nil || released == nil || refresh == nil || !bytes.Equal(released.Body, review.Signed.Body) || !bytes.Equal(released.Signature, review.Signed.Signature) {
@@ -443,6 +484,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 						t.Fatal("missing service plan custody before live scope check", err)
 					}
 					return teardownReviewScope{}, ErrConflict
+				}
+				if reopen {
+					return serviceSource(step)
 				}
 				return source(step)
 			}
@@ -595,6 +639,9 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					t.Fatal("wrong witnessed pre-apply response", err)
 				}
 				operator.check(t, 18, 36, 18)
+				if len(serviceNonces) != 72 {
+					t.Fatal("missing service enrollment comparisons", len(serviceNonces))
+				}
 				send(jointtest.PairedRefreshResponse{Observation: selected.Expected, Signature: proof})
 				t.Log("fresh pre-apply issuer completed six custody processes and ten witness comparisons")
 			}
@@ -671,6 +718,19 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			send(jointtest.PairedRefreshResponse{Observation: observation, Signature: sig})
 		}
+		if detached {
+			// Five for release, two for recovery, seven plain replies
+			// and nine reopened plans. Cold adds three plan replies,
+			// nine service walks and three service issuer exchanges.
+			want := 5 + 2 + 7*4 + 9*10
+			if cold {
+				want += 3*10 + 9*4 + 3*10
+			}
+			if len(nonces) != want {
+				t.Fatalf("paired Linux review used %d witness processes, want %d", len(nonces), want)
+			}
+			t.Logf("paired Linux review used %d witness processes for %s", len(nonces), fixture)
+		}
 		// The last Linux walk demoted one administrator. Even a fresh
 		// process given the unchanged plan must now refuse recovery.
 		rand.Read(input.Challenge[:])
@@ -684,6 +744,11 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			challengeResponder(t, serviceInput, authority, refreshSigner, "demoted")
 			serviceInput.custodian.reopened.check(t, 19, 37, 18)
 			t.Log("both qualified plans refused after administrator demotion")
+			if detachedCold {
+				finishReview()
+				t.Log("detached cold comparison completed with 72 service enrollment challenges through pre-apply")
+				return
+			}
 		}
 		// Reuse every previously accepted plan field with a fresh challenge.
 		// The issuer must check both administrators again before signing.
@@ -990,6 +1055,13 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		}
 		setAdmin(true)
 		probe(readCommitment, sign, true)
+		if !cold {
+			// The extended custody and drift checks add 100 challenges.
+			if len(nonces) != 225 {
+				t.Fatal("incomplete paired custody checks", len(nonces))
+			}
+			t.Logf("paired custody checks used %d witness processes for %s", len(nonces), fixture)
+		}
 		if cold {
 			// The independent issuer probes reuse the reviewed SQL observation.
 			client := *review.Qualified
@@ -1139,7 +1211,7 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 		set, _ := fixtureAssignment(scope, first)
 		set.Owners[0].HeadOperationID = head.OperationID
 		set.Owners[0].CommandSHA256 = head.SHA256()
-		inspectAssignmentExport(t, db, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
+		inspectExportWithWitness(t, db, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
 			if mixedAssignment {
 				// Only the final standalone create requires an assignment.
 				// The cold source and fork must match the paired journals.
@@ -1206,6 +1278,13 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 			// One more signed response races a byte-identical record replacement.
 			// A requests a fresh pre-apply observation under caller-held DATA.
 			const success = comparisons + "AWAWAWC"
+			// Seven challenges release the export. Each of three walks
+			// needs four issuer challenges for a refresh or eight for a
+			// reopened plan, plus one direct challenge from Linux.
+			const refreshed = 7 + 3*(4+1)
+			const reviewed = refreshed + 3*(8+1)
+			const preApply = reviewed + 3*(8+1)
+			milestones := map[int]int{len("RWRWRWC") - 1: refreshed, len(comparisons) - 1: reviewed, len(success) - 1: preApply}
 			sequence := success + "P" + "RWRWRW" + "R" + "RW" + "RWR"
 			if mixedAssignment {
 				// Reopen custody and revoke the second administrator after
@@ -1219,6 +1298,15 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 					receive(&got)
 					if got != pin {
 						t.Fatal("wrong ordinary commitment", i)
+					}
+					if p.witnessProcesses == nil {
+						t.Fatal("joint review requires detached signing")
+					}
+					if got := p.witnessProcesses(); got != milestones[i] {
+						t.Fatalf("joint step %d: got %d witness processes, want %d", i, got, milestones[i])
+					}
+					if i == len(success)-1 {
+						t.Logf("joint assignment verified %d witness processes through pre-apply mixed=%t restart=%t", p.witnessProcesses(), mixedAssignment, starts[0].Restart)
 					}
 					if i == len("RWRWRWC")-1 {
 						send(recordPin)
@@ -1306,14 +1394,9 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 				}
 				send(jointtest.Response{Tip: tip, Signature: sig})
 			}
-		}, refreshSigner)
+		}, true, refreshSigner)
 	}
-	var done jointtest.Done
-	receive(&done)
-	if done.ExportSHA256 != exportSHA || exportSHA == "" {
-		t.Fatal("node reviewed a different inventory")
-	}
-	finish()
+	finishReview()
 	if mixedAssignment {
 		t.Log("mixed assignment pre-apply verified three fresh responses and refused second administrator demotion under caller-held DATA")
 	}
