@@ -1007,3 +1007,40 @@ the state and configuration paths with its original descriptors. This
 prevents a paused command from writing through a directory that teardown
 already moved. Independent writers and namespace changes still require
 external control. The inventory authorization requirement is unchanged.
+
+## Process death during a journal append
+
+The [supervisor](../../internal/serviceinstall/upgrade_journal_exit_linux_test.go)
+prepares a single attempt and releases the installer lock. A separate
+[writer](../../internal/serviceinstall/upgrade_exit_writer_linux_test.go)
+takes that lock and calls the production append function. It pauses before
+creation, after the write, after file sync or after directory sync. The
+supervisor checks that a second installer cannot take the lock, kills the
+writer with SIGKILL and reacquires the lock after exit.
+
+The Linux runner requires 92 cases. Each row below runs at all four
+boundaries. Each restart checks the visible bytes, pending marker,
+interruption diagnosis, ordinary replay refusal and unchanged journal
+after review.
+
+| Record | Append positions | Cases |
+| --- | ---: | ---: |
+| Plan, thirteen forward records and compact receipt | 15 | 60 |
+| Rollback intent after swap intent, swap, helper start or helper verification | 4 | 16 |
+| Full success and failure receipts after swap intent or helper start | 4 | 16 |
+
+The two full receipt paths use the legacy source fixture. Before the
+append, the reader must verify the rollback intent chain. Once the receipt
+is visible, the reader must reject an intent-only interpretation. A failure
+cannot settle the attempt. A valid success receipt still lacks the new
+witnessed head required for ordinary replay.
+
+A separate [observation writer](../../internal/serviceinstall/upgrade_rollback_cold_test.go)
+exits without publishing its digest after writing, syncing the file or
+syncing the directory. The reader rejects missing and incorrect digests,
+then reopens and syncs the record against the digest of an independent
+publication. A repeated write must leave the original record intact.
+
+The kernel remains running and can retain unsynced writes. These fixtures
+cannot prove persistence after power loss, recovery of live services or
+safe execution of the complete upgrade command.
