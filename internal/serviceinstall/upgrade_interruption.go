@@ -112,31 +112,37 @@ func classifyUpgradeInterruption(prior upgradeReplayHistory, tail upgradeInterru
 	case "helper_quiescent", "helper_stopped", "swap_intent", "swapped", "helper_started", "helper_verified":
 		// Once quiescence is recorded, a missing helper_stopped cannot
 		// establish that the old helper still owns the runtime.
-		c := proof.Compat.Record
-		if c.HelperStartWritesState {
-			return upgradeRetainStateRisk, nil
-		}
-		if order, err := release.CompareVersions(proof.InstalledRelease, proof.DataFloor); err != nil {
-			return refuse()
-		} else if order < 0 {
-			return upgradeRetainStateRisk, nil
-		}
-		// Starting the candidate may precede the helper_started record.
-		if count >= 7 {
-			order, err := release.CompareVersions(proof.InstalledRelease, c.NodeRollbackFloor)
-			if err != nil {
-				return refuse()
-			}
-			if order < 0 {
-				return upgradeRetainStateRisk, nil
-			}
-		}
-		return upgradeInspectBackups, nil
+		return rollbackDisposition(proof, count)
 	case "admission_reopen_intent", "node_started", "node_verified", "completed":
 		return upgradeRetainReopened, nil
 	default:
 		return refuse()
 	}
+}
+
+// Apply the same state and rollback floor checks to a verified forward
+// prefix before recording rollback intent or classifying an interruption.
+func rollbackDisposition(proof upgradeHistoricalProof, count int) (upgradeDisposition, error) {
+	c := proof.Compat.Record
+	if c.HelperStartWritesState {
+		return upgradeRetainStateRisk, nil
+	}
+	if order, err := release.CompareVersions(proof.InstalledRelease, proof.DataFloor); err != nil {
+		return upgradeRetainUnknown, ErrRecoveryRequired
+	} else if order < 0 {
+		return upgradeRetainStateRisk, nil
+	}
+	// Starting the candidate may precede the helper_started record.
+	if count >= 7 {
+		order, err := release.CompareVersions(proof.InstalledRelease, c.NodeRollbackFloor)
+		if err != nil {
+			return upgradeRetainUnknown, ErrRecoveryRequired
+		}
+		if order < 0 {
+			return upgradeRetainStateRisk, nil
+		}
+	}
+	return upgradeInspectBackups, nil
 }
 
 // ErrUpgradedInstallation signals the presence of the upgrade directory.
