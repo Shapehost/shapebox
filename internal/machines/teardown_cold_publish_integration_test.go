@@ -15,6 +15,24 @@ import (
 // comparison. Only the exact publication may provision a fresh responder.
 func (f coldPublicationFixture) publishForProcess(t *testing.T, ctx context.Context, key [32]byte, dir string, checkRefusals bool) [32]byte {
 	t.Helper()
+	// Detach the complete fixture chain once. The publisher still reviews
+	// SQL on either side of the write. The witness only reads its private
+	// snapshot and uses a separately supplied head for both challenges.
+	latest := f.authority.Retained
+	approved, err := f.pins.verify(teardownAssignmentReview{inventory: f.inventory}, f.approvals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := coldInstallationRows(ctx, f.reader.db, f.pins.Scope, latest, approved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := encodeAssignmentSnapshot(ctx, latest, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(snapshot)
+	digest := sha256.Sum256(snapshot)
 	var pin [32]byte
 	publish := func(t *testing.T, name string) {
 		t.Helper()
@@ -39,13 +57,51 @@ func (f coldPublicationFixture) publishForProcess(t *testing.T, ctx context.Cont
 				t.Fatal("expected second administrator status change", n, err)
 			}
 		}
-		calls := 0
+		private, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(private, 0700); err != nil {
+			t.Fatal(err)
+		}
+		source := filepath.Join(private, "audit")
+		if err := os.WriteFile(source, snapshot, 0600); err != nil {
+			t.Fatal(err)
+		}
+		calls, signs := 0, 0
+		witness := f.witness
+		witness.sign = func(step context.Context, msg []byte) ([]byte, error) {
+			signs++
+			sig, err := f.witness.sign(step, msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "late_snapshot" && signs == 2 {
+				if err := os.WriteFile(source+".new", snapshot, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(source+".new", source); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return sig, nil
+		}
 		authority.Fetch = func(step context.Context, id string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 			if f.owner.db.Stats().InUse != 0 || f.reader.db.Stats().InUse != 0 {
 				t.Fatal("witness callback held SQL connection")
 			}
+			if nonce == [32]byte{} || f.nonces[nonce] {
+				t.Fatal("invalid or reused publisher challenge")
+			}
+			f.nonces[nonce] = true
 			calls++
-			head, sig, err := f.authority.Fetch(step, id, nonce)
+			head, sig, err := witness.replySnapshot(step, source, digest, latest, id, nonce)
+			if name == "late_snapshot" && calls == 2 {
+				if err != ErrConflict || head != (teardownAssignmentAnchor{}) || sig != nil {
+					t.Fatal("released disputed witness response", err)
+				}
+				return head, sig, err
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -74,8 +130,8 @@ func (f coldPublicationFixture) publishForProcess(t *testing.T, ctx context.Cont
 		case "wrong_successor":
 			expectedCalls = 1
 		}
-		if calls != expectedCalls {
-			t.Fatal("unexpected publisher challenges", calls, expectedCalls, err)
+		if calls != expectedCalls || signs != expectedCalls {
+			t.Fatal("unexpected publisher challenges", calls, signs, expectedCalls, err)
 		}
 		if name != "exact" && (err != ErrConflict || got != [32]byte{}) {
 			t.Fatal("released disputed successor", err)
@@ -107,7 +163,7 @@ func (f coldPublicationFixture) publishForProcess(t *testing.T, ctx context.Cont
 		}
 	}
 	if checkRefusals {
-		for _, name := range []string{"missing_approval", "wrong_successor", "late_witness", "late_admin", "exact"} {
+		for _, name := range []string{"missing_approval", "wrong_successor", "late_witness", "late_admin", "late_snapshot", "exact"} {
 			if !t.Run(name, func(t *testing.T) { publish(t, name) }) {
 				t.FailNow()
 			}

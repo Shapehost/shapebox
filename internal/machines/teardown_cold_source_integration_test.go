@@ -38,6 +38,8 @@ func TestTeardownJointColdPairedHandoff(t *testing.T) {
 // Retain the approved observation once at commit. Only challenges may
 // cross to the reader thereafter, including on issuer recovery.
 type coldPublicationFixture struct {
+	witness       teardownAssignmentWitness
+	nonces        map[[32]byte]bool
 	owner, reader *Store
 	authority     teardownAssignmentAuthority
 	pins          teardownExportPins
@@ -221,7 +223,7 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 
 func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation, fixture *coldRetentionFixture) {
 	t.Helper()
-	issuer, tip, allNonces := testAssignmentAuthority(t, s.db, reader.db, ctx, scope)
+	issuer, tip, allNonces, signWitness := testAssignmentAuthorityWithSigner(t, s.db, reader.db, ctx, scope)
 	// Count issuer challenges separately from the publisher's. Both use the
 	// same witness, which independently rejects reuse across both callers.
 	publisher := issuer
@@ -350,7 +352,16 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 				// Simulate a separately retained commit observation. Never adopt the
 				// response to a publisher challenge as the retained successor.
 				publisher.Retained = head
-				reply = fixture.publish(step, coldPublicationFixture{owner: s, reader: reader, authority: publisher, pins: export, inventory: *signed, approvals: retained})
+				// Simulate an independent execution key outside the review scope.
+				execPublic, execPrivate, err := ed25519.GenerateKey(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				clear(execPrivate)
+				reply = fixture.publish(step, coldPublicationFixture{
+					nonces:  allNonces,
+					witness: teardownAssignmentWitness{retained: tip, witness: [32]byte(issuer.Witness), inventory: scope.Key, execution: [32]byte(execPublic), sign: signWitness},
+					owner:   s, reader: reader, authority: publisher, pins: export, inventory: *signed, approvals: retained})
 				if reply == nil || len(allNonces) < len(nonces)+2 {
 					t.Fatal("missing publication checks")
 				}

@@ -87,6 +87,12 @@ func checkAssignmentExport(t *testing.T, mixed bool, consume inventoryConsumer) 
 
 func testAssignmentAuthority(t *testing.T, owner, pool *sql.DB, ctx context.Context, scope teardownReviewScope) (teardownAssignmentAuthority, teardownAssignmentAnchor, map[[32]byte]bool) {
 	t.Helper()
+	authority, tip, nonces, _ := testAssignmentAuthorityWithSigner(t, owner, pool, ctx, scope)
+	return authority, tip, nonces
+}
+
+func testAssignmentAuthorityWithSigner(t *testing.T, owner, pool *sql.DB, ctx context.Context, scope teardownReviewScope) (teardownAssignmentAuthority, teardownAssignmentAnchor, map[[32]byte]bool, teardownReviewSigner) {
+	t.Helper()
 	// The restricted reader reconstructs the assignments from real
 	// audit rows. Only the pinned tip and witness custody are simulated.
 	retained := teardownAssignmentAnchor{NodeID: scope.NodeID, GenerationSHA256: scope.GenerationSHA256, InstallPlanSHA256: scope.InstallPlanSHA256}
@@ -124,7 +130,8 @@ func testAssignmentAuthority(t *testing.T, owner, pool *sql.DB, ctx context.Cont
 			return fresh, ed25519.Sign(witness, append(msg, raw...)), err
 		},
 	}
-	return authority, tip, nonces
+	t.Cleanup(func() { clear(witness) })
+	return authority, tip, nonces, func(_ context.Context, msg []byte) ([]byte, error) { return ed25519.Sign(witness, msg), nil }
 }
 
 func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, set teardownproof.Assignments, consume inventoryConsumer, revalidationKey ...ed25519.PrivateKey) {

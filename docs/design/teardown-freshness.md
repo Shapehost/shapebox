@@ -1324,3 +1324,24 @@ after signing prevented the recovery process from releasing a response.
 The committed successor and approval count stayed unchanged. The fixture
 uses one account and a simulated independent observation. Installed key
 custody, independent provisioning and L14 review remain open.
+
+### Detached assignment history on 25 December
+
+The private Unix [witness reader](../../internal/machines/teardown_assignment_snapshot.go)
+requires a retained checkpoint, a separate current head and the digest
+of a complete snapshot. The snapshot contains cross-project data and
+must stay with the custodian. A version line precedes the canonical JSON
+head and one JSON line per audit row. The reader rejects histories above
+16,384 rows or 4 MiB. Never trim older rows to fit.
+
+For each publisher challenge the witness holds the file and its parent
+open. Before and after signing it verifies the digest, replays the chain
+from genesis, checks the retained row and compares the final position
+with the supplied head. File replacement invalidates the response even
+when the bytes match. No checkpoint advances automatically.
+
+The [publication fixture](../../internal/machines/teardown_cold_publish_integration_test.go)
+takes one snapshot through the restricted PostgreSQL reader. The witness
+does not query SQL during signing. The fixture still gets both pins and
+the original history from the same database. It cannot establish that an
+operator holds an independent and current copy.

@@ -201,7 +201,9 @@ action or installed evidence.
    key and selector digest. The [local journal check](../../design/teardown-freshness.md#rebuilding-local-history-on-17-december-2026)
    reconstructs the owner list under the original installation lock.
    [Cold successor recovery](../../design/teardown-freshness.md#cold-successor-custody-across-process-exit)
-   survived a signer exit after commit. Independent retention and direct
+   survived a signer exit after commit. The publisher fixture checks
+   [detached assignment history](../../design/teardown-freshness.md#detached-assignment-history-on-25-december)
+   across witness signing. Independent retention and direct
    review on an installed host remain open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)

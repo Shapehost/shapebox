@@ -10377,3 +10377,21 @@ storage cases and both published rollback paths using fresh reads before
 and after receipt publication, during signing and during recovery. Those
 checks remain pending. The tests use synthetic journal data under one
 account. Independent custody and installed recovery remain open.
+
+### Detached assignment history on 25 December
+
+S08 verified all 14 restart observation cases and both signed rollback
+replays in the [Linux job at 9eb13b41f](https://github.com/Shapehost/shapebox/actions/runs/51840986460/job/160271454815).
+
+S04 passed all 28 [snapshot cases](../../../internal/machines/teardown_assignment_snapshot_test.go)
+under the race detector, including a changed actor with a recomputed
+file digest, a shorter valid chain and a same-byte exchange. The witness,
+publisher, input and stream tests passed alongside the owner lock and
+host path guards, Linux integration vet and shell syntax checks.
+
+The disposable PostgreSQL 16 process handoff passed all six restart
+cases under the race detector plus lost reply, pin drift and seed drift.
+Replacing the snapshot during the second signature withheld the digest
+and left the original successor intact. The hosted joint test requires
+all 28 snapshot cases and the six restart cases. Hosted verification,
+independent provisioning and installed review remain open.
