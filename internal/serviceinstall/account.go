@@ -63,6 +63,14 @@ func commandContext(ctx context.Context, binary string, args ...string) (context
 func command(ctx context.Context, binary string, args ...string) ([]byte, error) {
 	ctx, cancel := commandContext(ctx, binary, args...)
 	defer cancel()
+	return runBoundedServiceCommand(ctx, binary, args...)
+}
+
+// Callers must supply the deadline for their particular service operation.
+func runBoundedServiceCommand(ctx context.Context, binary string, args ...string) ([]byte, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return nil, errors.New("service command requires a deadline")
+	}
 	c := exec.CommandContext(ctx, binary, args...)
 	c.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C", "SYSTEMD_PAGER=cat"}
 	c.WaitDelay = time.Second
