@@ -63,9 +63,15 @@ func TestUpgradeLiveReport(t *testing.T) {
 			wantCalls := 1
 			switch name {
 			case "duplicate":
-				// JSONB would silently retain the second, valid report.
-				raw = []byte(`{"service_upgrade":null,` + caps[1:])
-				wantCalls = 0
+				// A duplicate cannot consume the sequence or trigger review.
+				before := f.settlementSnapshot(t)
+				duplicate := []byte(`{"service_upgrade":null,` + caps[1:])
+				n, ack, err := acceptUpgradeReport(step, f.db, f.leaf, seq, duplicate, r.Head.InstallSHA256, r.Head.PublicKey, review)
+				if !errors.Is(err, enrollment.ErrInvalid) || n.ID != "" || ack != (upgradegrant.SettlementAck{}) ||
+					calls != 0 || f.settlementSnapshot(t) != before {
+					t.Fatal("duplicate heartbeat changed state or reached review", err)
+				}
+				// Retry the original report below at the same sequence.
 			case "stale":
 				f.heartbeat(t, r.Generation)
 				wantCalls = 0
@@ -95,7 +101,7 @@ func TestUpgradeLiveReport(t *testing.T) {
 					t.Fatal("unexpected heartbeat, retained receipt or report event count", err)
 				}
 			}
-			if name != "settle_and_retry" {
+			if name != "settle_and_retry" && name != "duplicate" {
 				if err == nil || ack != (upgradegrant.SettlementAck{}) {
 					t.Fatal("unsettled report acknowledged", err)
 				}

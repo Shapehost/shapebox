@@ -10779,6 +10779,14 @@ invalidation, guarded suspension and resume, and stored null handling.
 The rejected reports preserved the prior sequence and changed-stack
 state. No installed compatibility class or pool admission follows.
 
+The machines jobs on [2d0119eb1](https://github.com/Shapehost/shapebox/actions/runs/51859303578/job/160330312588)
+and [dc69c9f38](https://github.com/Shapehost/shapebox/actions/runs/51859403572/job/160330609655)
+exposed two more stale heartbeat expectations. Both live report and
+settlement refusal suites passed locally under the race detector with
+PostgreSQL 16. A duplicate report or outcome leaves stored state unchanged.
+A valid retry uses the same sequence. Independent settlement still rejects
+ambiguous original bytes even when JSONB matches the accepted report.
+
 [Enrollment job 160327351433](https://github.com/Shapehost/shapebox/actions/runs/51858393285/job/160327351433)
 on `5b3b02f2a` exposed a stale expectation in the confirmation fixture.
 A repeated upgrade field now fails before storage. PostgreSQL 16 race
