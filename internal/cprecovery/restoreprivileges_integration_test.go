@@ -46,7 +46,7 @@ type pgServer struct {
 func (s pgServer) exec(q string) {
 	s.t.Helper()
 	if _, err := s.admin.ExecContext(context.Background(), q); err != nil {
-		s.t.Fatal(q, err)
+		s.t.Fatal("fixture SQL failed", err) // Role creation SQL contains a password.
 	}
 }
 

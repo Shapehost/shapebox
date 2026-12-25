@@ -55,6 +55,11 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 			s.Phase != PhaseBaseline && s.Time.Before(info.SteadyStart) {
 			return nil, "scrape on wrong side of steady start"
 		}
+		// Use this tenant's drain boundary even when checking only the
+		// shared portion of several runs.
+		if (s.Phase == PhaseDrain || s.Phase == PhaseFinal) && s.Time.Before(info.DrainStart) {
+			return nil, "cleanup scrape before drain"
+		}
 		// The phase is read before dispatching a scrape batch. A request
 		// can start after drain begins and cannot extend steady coverage.
 		if s.Phase == PhaseSteady && !s.Time.Before(start) && !s.Time.After(end) && s.OK && len(s.Values) > 0 {

@@ -183,15 +183,27 @@ type freshTarget struct {
 // directory whose key and receipt paths do not yet exist.
 func newTarget(t *testing.T, admin *sql.DB, adminURL, schema, origin string) freshTarget {
 	t.Helper()
+	return newTargetWithLocale(t, admin, adminURL, schema, origin, true)
+}
+
+func newTargetWithLocale(t *testing.T, admin *sql.DB, adminURL, schema, origin string, preferUS bool) freshTarget {
+	t.Helper()
 	var random [8]byte
 	rand.Read(random[:])
 	name := "ac_dr_" + hex.EncodeToString(random[:])
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name+" TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'en_US.utf8' LC_CTYPE 'en_US.utf8'"); err != nil {
-		if _, err = admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
-			t.Fatal("target database creation failed")
-		}
+	create := "CREATE DATABASE " + name
+	query := create
+	if preferUS {
+		query += " TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'en_US.utf8' LC_CTYPE 'en_US.utf8'"
+	}
+	_, err := admin.ExecContext(ctx, query)
+	if err != nil && preferUS {
+		_, err = admin.ExecContext(ctx, create)
+	}
+	if err != nil {
+		t.Fatal("target database creation failed")
 	}
 	t.Cleanup(func() {
 		c, stop := context.WithTimeout(context.Background(), 30*time.Second)
