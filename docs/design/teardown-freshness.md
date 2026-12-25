@@ -1539,3 +1539,33 @@ The paired-only Linux comparator still uses a simulated assignment
 authority. Separate witness processes share the fixture account and the
 coordinator controls the snapshot selection and approval keys. Independent
 retention, administrator approval and installed review remain open.
+
+### Paired comparison witnesses on 26 December
+
+The [joint fixture](../../internal/machines/teardown_inventory_joint_integration_test.go)
+now requests detached signatures for the paired Linux comparisons. Each
+export has a fresh database and approval pair. The existing ceiling of
+256 reserved challenges per witness stays in force. No run replaces its
+witness on exhaustion.
+
+| Comparison | Required issuer witness processes | Scope |
+| --- | --- | --- |
+| Warm and four-owner, each | 125 at the Linux comparison, 225 after the additional probes | Reopened plans, demotion, custody and installation changes |
+| Cold with detached signing | 221 at the Linux comparison | Includes the fresh service plan and pre-apply under the DATA lock |
+
+The extended cold fault tests run on another disclosure with the original
+simulated issuer witness. They still exercise administrator, ticket,
+custody, signature and heartbeat changes. The main enrollment observer
+also remains simulated. Both cold runs give the reopened service custodian
+its own [enrollment observer](../../internal/machines/teardown_joint_source_integration_test.go)
+before approval. Its separate key and replay ledger must account for two
+witness processes on each of 36 scope reads through pre-apply. The observer
+checks the approved successor against the SQL rows and verifies the cold
+pair and original enrollment again.
+
+The [local PostgreSQL case](../../internal/machines/teardown_cold_source_integration_test.go)
+verified observations on each side of the append, withheld the scope when
+the approval was removed and recovered after restoration. The process
+counts in the table are Linux acceptance criteria. The coordinator still
+selects snapshots and holds both fixture approvals. The test account,
+installed retention and independent operators remain distinct concerns.

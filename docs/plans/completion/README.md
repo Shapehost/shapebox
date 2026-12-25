@@ -1,6 +1,6 @@
 # Shapebox completion plan
 
-**25 December 2026 · Execution continues.** The installed disk test
+**26 December 2026 · Execution continues.** The installed disk test
 passed [100 cycles and cleanup](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification),
 closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
 remain held. No release gate has closed. The next installation on lab02 cannot
@@ -217,7 +217,9 @@ action or installed evidence.
    A [separate process](../../design/teardown-freshness.md#detached-witness-signing-across-sql-issuer-restart)
    now signs each challenge in the standalone restart tests. The
    [ordinary and mixed comparisons](../../design/teardown-freshness.md#detached-signing-for-ordinary-and-mixed-inventory-comparisons)
-   use the same process boundary on Unix. Independent
+   use the same process boundary on Unix. The
+   [paired comparisons](../../design/teardown-freshness.md#paired-comparison-witnesses-on-26-december)
+   separate service enrollment observations from issuer challenges. Independent
    retention and direct review on an installed host remain open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)

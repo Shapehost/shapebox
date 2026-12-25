@@ -17,10 +17,31 @@ const processInventoryBridge = true
 // issuer never sees the snapshot and the coordinator never loads the seed.
 func restartExportWitness(t *testing.T, owner, pool *sql.DB, ctx context.Context, scope teardownReviewScope, review func(teardownAssignmentAnchor) teardownAssignmentReview) (teardownAssignmentAuthority, teardownExportPins, teardownExportApprover, map[[32]byte]bool) {
 	t.Helper()
+	_, tip := testAssignmentHeads(t, owner, ctx, scope)
+	pins, approve := testExportApprovals(t, owner, scope, tip)
+	var approved *approvedTeardownExport
+	authorize := func(step context.Context, msg []byte) ([2][]byte, error) {
+		sigs, err := approve(step, msg)
+		if err != nil || approved != nil {
+			return [2][]byte{}, ErrConflict
+		}
+		approved, err = pins.verify(review(tip), sigs)
+		return sigs, err
+	}
+	authority, seen := restartSnapshotWitness(t, owner, pool, ctx, scope, tip, &approved)
+	return authority, pins, authorize, seen
+}
+
+// Each observer starts before approval, with its own seed and replay ledger.
+// The coordinator may publish only the exact approved successor.
+func restartSnapshotWitness(t *testing.T, owner, pool *sql.DB, ctx context.Context, scope teardownReviewScope, tip teardownAssignmentAnchor, approval **approvedTeardownExport) (teardownAssignmentAuthority, map[[32]byte]bool) {
+	t.Helper()
 	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	retained, tip := testAssignmentHeads(t, owner, setup, scope)
-	pins, approve := testExportApprovals(t, owner, scope, tip)
+	retained, currentTip := testAssignmentHeads(t, owner, setup, scope)
+	if currentTip != tip || approval == nil || *approval != nil {
+		t.Fatal("unexpected witness baseline")
+	}
 	key, fetch, provision, _ := newAssignmentChild(t, setup)
 	execution, secret, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -41,15 +62,6 @@ func restartExportWitness(t *testing.T, owner, pool *sql.DB, ctx context.Context
 		provision(step, prior, head, scope.Key, [32]byte(execution), raw)
 	}
 	publish(setup, retained, tip, nil)
-	var approved *approvedTeardownExport
-	authorize := func(step context.Context, msg []byte) ([2][]byte, error) {
-		sigs, err := approve(step, msg)
-		if err != nil || approved != nil {
-			return [2][]byte{}, ErrConflict
-		}
-		approved, err = pins.verify(review(tip), sigs)
-		return sigs, err
-	}
 	seen := make(map[[32]byte]bool)
 	current := tip
 	authority := teardownAssignmentAuthority{Retained: retained, Witness: key[:]}
@@ -64,6 +76,7 @@ func restartExportWitness(t *testing.T, owner, pool *sql.DB, ctx context.Context
 			t.Fatal("changed retained row")
 		}
 		if head != current {
+			approved := *approval
 			if current != tip || approved == nil || !exactColdSuccessor(tip, head) {
 				t.Fatal("unexpected witness transition")
 			}
@@ -76,5 +89,5 @@ func restartExportWitness(t *testing.T, owner, pool *sql.DB, ctx context.Context
 		}
 		return got, sig, nil
 	}
-	return authority, pins, authorize, seen
+	return authority, seen
 }

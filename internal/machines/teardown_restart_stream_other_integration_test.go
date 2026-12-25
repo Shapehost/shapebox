@@ -31,3 +31,8 @@ func restartExportWitness(t *testing.T, _, _ *sql.DB, _ context.Context, _ teard
 	t.Skip("restart witness requires Unix descriptor passing")
 	return teardownAssignmentAuthority{}, teardownExportPins{}, nil, nil
 }
+
+func restartSnapshotWitness(t *testing.T, _, _ *sql.DB, _ context.Context, _ teardownReviewScope, _ teardownAssignmentAnchor, _ **approvedTeardownExport) (teardownAssignmentAuthority, map[[32]byte]bool) {
+	t.Skip("restart witness requires Unix descriptor passing")
+	return teardownAssignmentAuthority{}, nil
+}

@@ -180,6 +180,17 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 			})
 		}
 		check("predecessor", tip, nil, true)
+		var approved *approvedTeardownExport
+		var observe teardownReviewSource
+		var challenges map[[32]byte]bool
+		if processInventoryBridge {
+			var authority teardownAssignmentAuthority
+			authority, challenges = restartSnapshotWitness(t, f.Owner, pool, ctx, scope, tip, &approved)
+			observe = jointEnrolledSource(authority, node, pool, &scope, local, tip, &approved)
+			if got, err := observe(ctx); err != nil || got != scope || len(challenges) != 2 {
+				t.Fatal("detached predecessor", err)
+			}
+		}
 		revision := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 		signed, err := s.reviewTeardownJournal(ctx, revision, func(_ context.Context, b []byte) ([]byte, error) {
 			return ed25519.Sign(key, b), nil
@@ -191,12 +202,27 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 		if err != nil || out == nil || state == nil || state.expected.Successor.Seq != tip.Seq+1 {
 			t.Fatal("expected one approved append", err)
 		}
-		approved, err := export.verify(state.candidate, state.approvals)
+		approved, err = export.verify(state.candidate, state.approvals)
 		if err != nil {
 			t.Fatal(err)
 		}
 		head := state.expected.Successor
 		check("successor", head, approved, true)
+		if observe != nil {
+			if got, err := observe(ctx); err != nil || got != scope || len(challenges) != 4 {
+				t.Fatal("detached successor", err)
+			}
+			saved := approved
+			approved = nil
+			if got, err := observe(ctx); err != ErrConflict || got != (teardownReviewScope{}) || len(challenges) != 5 {
+				t.Fatal("missing approval returned enrollment evidence", err)
+			}
+			approved = saved
+			if got, err := observe(ctx); err != nil || got != scope || len(challenges) != 7 {
+				t.Fatal("detached approval recovery", err)
+			}
+			t.Log("detached enrollment observer verified both phases and withheld evidence without approval")
+		}
 		check("stale_predecessor", tip, nil, false)
 		check("missing_approval", head, nil, false)
 		for _, name := range []string{"rollback", "wrong_successor", "changed_local", "authority_refusal"} {

@@ -297,6 +297,16 @@ for restart in false true; do
   grep -q "ordinary pre-apply verified three fresh responses under caller-held DATA restart=$restart$" "$tmp/result"
   grep -q "ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=$restart$" "$tmp/result"
 done
+grep -q 'detached enrollment observer verified both phases and withheld evidence without approval$' "$tmp/result"
+for scenario in detached extended; do
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointPairedInventory/$scenario [(]" "$tmp/result"
+done
+grep -q 'paired Linux review used 221 witness processes for TestTeardownJointPairedFixture$' "$tmp/result"
+grep -q 'detached cold comparison completed with 72 service enrollment challenges through pre-apply$' "$tmp/result"
+for history in Warm FourOwner; do
+  grep -q "paired Linux review used 125 witness processes for TestTeardownJoint${history}Fixture$" "$tmp/result"
+  grep -q "paired custody checks used 225 witness processes for TestTeardownJoint${history}Fixture$" "$tmp/result"
+done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
 grep -q 'fresh service identity plan verified after prior selector refusal$' "$tmp/result"
 grep -q 'both qualified plans refused after administrator demotion$' "$tmp/result"

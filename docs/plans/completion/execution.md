@@ -10679,3 +10679,13 @@ The [earlier hosted restart](https://github.com/Shapehost/shapebox/actions/runs/
 at `86b6a77d2` passed both review and pre-apply. S35 also has
 [Linux results for all three outage points](../../reports/s35-drill-records-2026-12-14.md#object-store-outage-timing-on-25-december)
 at `b3bf35aa2`.
+
+### Paired witness scope on 26 December
+
+S04 [paired comparison witnesses](../../design/teardown-freshness.md#paired-comparison-witnesses-on-26-december)
+passed the local PostgreSQL 16 race tests for cold installation observation,
+both issuer restart suites and ordinary and mixed inventory review.
+Removing approval after the witnessed append withheld the enrollment
+result. Restoring it allowed two fresh challenges. Integration vet passed
+natively and for Linux AMD64. Hosted Linux must verify the exact counts
+for cold, warm and four-owner review. Installed teardown remains held.
