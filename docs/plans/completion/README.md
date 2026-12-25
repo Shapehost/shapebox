@@ -208,7 +208,8 @@ action or installed evidence.
    digest rejects a [restored witness directory](../../design/teardown-freshness.md#restoring-a-witness-directory-on-25-december)
    before signing. The [retained digests](../../design/teardown-freshness.md#retaining-witness-digests-after-writer-exit)
    survive writer exit. The witness [reserves each challenge](../../design/teardown-freshness.md#reserving-witness-challenges-across-restarts)
-   before signing across both phases. Hosted verification of
+   before signing across both phases. The [private stream](../../design/teardown-freshness.md#private-assignment-witness-stream)
+   separates the request from digest delivery. Hosted verification of
    [separate Linux accounts](../../design/teardown-freshness.md#separate-linux-witness-accounts)
    is pending. Independent retention and direct
    review on an installed host remain open.

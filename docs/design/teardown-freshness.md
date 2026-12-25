@@ -1441,3 +1441,20 @@ The privileged test coordinator provisions a synthetic history and can
 access every directory. This comparison covers one predecessor under
 separate accounts. The PostgreSQL handoff still runs under one account.
 Independent operators, installed keys and live approval checks remain open.
+
+### Private assignment witness stream
+
+The [one-shot Unix adapter](../../internal/machines/teardown_assignment_stream.go)
+consumes a preconnected stream. The operator supplies the snapshot path,
+pins, replay directory, witness public key, signer and current digest.
+The request carries only a 32-byte nonce followed by a validated node ID
+of up to 128 bytes. The sender closes its write side. Both directions
+require EOF and honor the earlier of the caller deadline and two seconds.
+
+The witness verifies the history and reserves the nonce before signing.
+The reply contains a 64-byte signature followed by the canonical JSON
+head, with a combined limit of 1,024 bytes. The client verifies the
+signature against the requested nonce and pinned key. The issuer still
+checks the installation scope and current position. The process fixtures
+keep the digest on a separate pipe and wait for custody to succeed before
+releasing the response. No listener or apply authority is enabled.

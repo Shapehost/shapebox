@@ -196,15 +196,13 @@ func TestAssignmentIsolation(t *testing.T) {
 			sign := assignmentRoleCommand(t, ctx, assignmentWitnessUID, phase, "TestAssignmentWitnessChild")
 			sign.Env = append(sign.Env, "SHAPEBOX_TEST_WITNESS_CHILD=serve")
 			sign.ExtraFiles = []*os.File{r}
-			sign.Stdin = bytes.NewReader(challenge)
-			var reply bytes.Buffer
-			sign.Stderr = &reply
-			must(sign.Run())
+			head, sig, err := assignmentChildExchange(t, ctx, sign, tip.NodeID, [32]byte(challenge), [32]byte(pub.Bytes()), false)
+			must(err)
 			_, err = ack.Write([]byte{1})
 			must(err)
 			must(ack.Close())
 			must(hold.Wait())
-			_, err = response.Write(reply.Bytes())
+			_, err = response.Write(append(sig, assignmentJSON(t, head)...))
 			must(err)
 			must(response.Close())
 			must(issue.Wait())

@@ -16,9 +16,46 @@ import (
 	"time"
 )
 
+// The digest arrives independently on descriptor 3. Descriptor 4 is
+// the only channel for the request and signed response.
+func assignmentChildExchange(t *testing.T, ctx context.Context, cmd *exec.Cmd, node string, nonce, key [32]byte, refusal bool) (teardownAssignmentAnchor, []byte, error) {
+	t.Helper()
+	client, server := coldStreamPair(t)
+	defer client.Close()
+	file, err := server.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+	cmd.ExtraFiles = append(cmd.ExtraFiles, file)
+	err = cmd.Start()
+	file.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refusal {
+		// Distinguish an empty refusal from malformed or partial output.
+		req := append(nonce[:], node...)
+		n, writeErr := client.Write(req)
+		closeErr := client.CloseWrite()
+		out, readErr := io.ReadAll(io.LimitReader(client, 1))
+		waitErr := cmd.Wait()
+		if writeErr != nil || n != len(req) || closeErr != nil || readErr != nil || len(out) != 0 {
+			t.Fatal("expected empty witness refusal", writeErr, closeErr, readErr)
+		}
+		return teardownAssignmentAnchor{}, nil, waitErr
+	}
+	head, sig, err := fetchAssignmentWitness(ctx, client, node, nonce, key)
+	waitErr := cmd.Wait()
+	if err != nil || waitErr != nil {
+		t.Fatal("failed witness exchange", err, waitErr)
+	}
+	return head, sig, nil
+}
+
 // The supervisor provisions two fixture phases under one account. It never
 // loads the signing seed. A fresh process sees only the node and nonce on
-// stdin, with no inherited database settings or connection.
+// the request stream, with no inherited database settings or connection.
 func newAssignmentChild(t *testing.T, ctx context.Context) (
 	[32]byte,
 	func(context.Context, string, [32]byte) (teardownAssignmentAnchor, []byte, error),
@@ -104,7 +141,8 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 		}
 		// Supply the supervisor's current digest independently of the request
 		// and the selected directory, even when testing a restored directory.
-		var result bytes.Buffer
+		var head teardownAssignmentAnchor
+		var sig []byte
 		var runErr error
 		held := withAssignmentPin(step, custody, previous != "", func(current [32]byte) error {
 			r, w, err := os.Pipe()
@@ -121,13 +159,11 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 			if mode != "" {
 				cmd.Env[0] = "SHAPEBOX_TEST_WITNESS_CHILD=" + mode
 			}
-			cmd.Stdin = bytes.NewReader(append(nonce[:], node...))
-			cmd.Stderr = &result
-			runErr = cmd.Run()
+			head, sig, runErr = assignmentChildExchange(t, step, cmd, node, nonce, [32]byte(pub.Bytes()), mode != "" && mode != "late_retention")
 			return nil
 		})
 		if mode == "late_retention" {
-			if held != ErrConflict || runErr != nil || result.Len() <= ed25519.SignatureSize {
+			if held != ErrConflict || runErr != nil || len(sig) != ed25519.SignatureSize {
 				t.Fatal("expected buffered reply and failed custody recheck", held, runErr)
 			}
 			return zero, nil, ErrConflict
@@ -138,24 +174,14 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 		err := runErr
 		if mode != "" {
 			want := map[string]int{"interrupt": 27, "late_snapshot": 28, "stale_phase": 29, "replay": 30}[mode]
-			if want == 0 || err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want || result.Len() != 0 {
+			if want == 0 || err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want || sig != nil {
 				t.Fatal("unexpected witness fault", mode, err)
 			}
 			return zero, nil, ErrConflict
 		}
-		if err != nil || !pairedCustodyLive(step) || result.Len() <= ed25519.SignatureSize || result.Len() > 1024 {
+		if err != nil || !pairedCustodyLive(step) {
 			t.Fatal("missing witness reply", err)
 		}
-		sig := result.Next(ed25519.SignatureSize)
-		var head teardownAssignmentAnchor
-		if json.Unmarshal(result.Bytes(), &head) != nil || head.NodeID != node {
-			t.Fatal("invalid witness head")
-		}
-		body, err := json.Marshal(head)
-		if err != nil || !bytes.Equal(body, result.Bytes()) {
-			t.Fatal("noncanonical witness head")
-		}
-		// The authority verifies the signature over its nonce and this head.
 		return head, sig, nil
 	}
 	// Inject duplicates below the supervisor's own nonce check. Each run
@@ -206,10 +232,6 @@ func TestAssignmentWitnessChild(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	req, err := io.ReadAll(io.LimitReader(os.Stdin, 32+128+1))
-	if err != nil || len(req) <= 32 || len(req) > 32+128 {
-		t.Fatal("invalid challenge")
-	}
 	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -270,8 +292,9 @@ func TestAssignmentWitnessChild(t *testing.T) {
 	}
 	replay := filepath.Join(filepath.Dir(dir), "replay")
 	pub := [32]byte(key.Public().(ed25519.PublicKey))
-	head, sig, err := replyAssignmentOnce(ctx, path, filepath.Join(dir, "pins"), replay, [32]byte(pin), pub, sign, string(req[32:]), [32]byte(req))
-	if err == ErrConflict && head == (teardownAssignmentAnchor{}) && sig == nil && pairedCustodyLive(ctx) {
+	conn := coldFixtureConn(t, os.NewFile(4, "assignment"))
+	err = servePinnedAssignmentWitness(ctx, conn, path, filepath.Join(dir, "pins"), replay, [32]byte(pin), pub, sign, func(step context.Context) bool { return coldInputMatches(step, seedFile, &seed) })
+	if err == ErrConflict && pairedCustodyLive(ctx) {
 		if exchanged {
 			os.Exit(28)
 		}
@@ -284,12 +307,5 @@ func TestAssignmentWitnessChild(t *testing.T) {
 	}
 	if err != nil || (mode != "serve" && mode != "late_retention") || !coldInputMatches(ctx, seedFile, &seed) {
 		t.Fatal("witness refused challenge")
-	}
-	body, err := json.Marshal(head)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stderr.Write(append(sig, body...)); err != nil {
-		t.Fatal(err)
 	}
 }

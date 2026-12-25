@@ -10483,3 +10483,18 @@ witness and publisher race tests passed. Hosted Linux CI must verify
 all three access checks and both exchanges without skips. These results
 remain pending. The privileged coordinator still supplies the original
 fixture data. Independent custody and installed review remain open.
+
+### Private assignment witness stream on 25 December
+
+S04 passed all 22 [Unix stream cases](../../../internal/machines/teardown_assignment_stream_test.go)
+under the race detector. These covered missing EOF, cancellation, stale
+signatures, wrong keys and noncanonical replies. The disposable PostgreSQL
+16 run passed all ten restart cases, lost reply and pin and seed drift.
+The existing witness and publisher tests passed. The host path guard
+initially reported an unresolved field. Passing the replay directory
+directly to the adapter cleared the check. Owner lock, Linux integration
+vet, cross-compilation and shell syntax passed.
+
+Hosted verification of the stream with separate Linux accounts remains
+pending. The operator still needs independent current evidence and an
+installed comparison under the original lock.
