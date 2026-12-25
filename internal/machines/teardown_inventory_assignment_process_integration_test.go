@@ -25,12 +25,12 @@ import (
 	"github.com/shapehost/shapebox/internal/teardownproof/jointtest"
 )
 
-// The supervisor provisions the custody public key, selectors, paths and
-// disposable PostgreSQL logins. The challenge travels on a different pipe.
+// The supervisor provisions the custody public key, selectors, purpose, paths and
+// disposable PostgreSQL logins on fd 3. The challenge travels on a different pipe.
 type assignmentRestartSetup struct {
 	CustodianKey, PlanSHA256                     [32]byte
 	Installation                                 teardownInstallationPins
-	Challenge                                    string
+	Challenge, Purpose                           string
 	CustodySocket                                assignmentCustodySocket
 	AnchorPath                                   string
 	IssuerPath, PlanPath                         string
@@ -46,6 +46,14 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 		runAssignmentResponder(t)
 		return
 	}
+	for _, purpose := range []string{restartReview, restartPreApply} {
+		t.Run(purpose, func(t *testing.T) {
+			checkAssignmentIssuerRestart(t, purpose)
+		})
+	}
+}
+
+func checkAssignmentIssuerRestart(t *testing.T, purpose string) {
 	f, role, pool, login := assignmentReaderLogin(t)
 	if f.OwnerURL == "" || login == "" {
 		t.Skip("child pools require a disposable PostgreSQL URL")
@@ -71,7 +79,7 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 	set, _ := fixtureAssignment(scope, first)
 	set.Owners[0].HeadOperationID = head.OperationID
 	set.Owners[0].CommandSHA256 = head.SHA256()
-	setup := assignmentRestartSetup{OwnerURL: f.OwnerURL, ReaderURL: login, Owner: f.OwnerRole, Reader: role, Database: f.Database}
+	setup := assignmentRestartSetup{Purpose: purpose, OwnerURL: f.OwnerURL, ReaderURL: login, Owner: f.OwnerRole, Reader: role, Database: f.Database}
 	var authority teardownAssignmentAuthority
 	var expected assignmentIssuerAnchor
 	var plan teardownproof.AssignmentPlan
@@ -185,7 +193,11 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 			t.Fatal("expected a fresh plan challenge")
 		}
 		message, err := expected.Expected.PlanMessage(plan, challenge.Nonce)
-		if err != nil || previous != nil && ed25519.Verify(responseKey, message, previous) {
+		other, otherErr := expected.Expected.PreApplyMessage(plan, challenge.Nonce)
+		if purpose == restartPreApply {
+			message, other = other, message
+		}
+		if err != nil || otherErr != nil || bytes.Equal(message, other) || previous != nil && ed25519.Verify(responseKey, message, previous) {
 			t.Fatal("invalid or replayed plan challenge")
 		}
 		seen[challenge.Nonce] = true
@@ -195,6 +207,9 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 		}
 		sig := exchangeAssignmentChallenge(t, setup, expected, challenge, scope, authority, signer, message, lastScope, changed)
 		if sig != nil {
+			if ed25519.Verify(responseKey, other, sig) {
+				t.Fatal("assignment signature verified for the opposite purpose")
+			}
 			previous = sig
 		}
 	}
@@ -267,6 +282,7 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 	if len(seen) != assignmentIssuerRuns {
 		t.Fatal("expected nine distinct assignment challenges")
 	}
+	t.Logf("%s assignment issuer signatures rejected for the opposite purpose", purpose)
 	t.Log("nine fresh assignment issuers checked one retained export")
 	t.Log("issuer anchor recovered from independently pinned file")
 	t.Log("assignment publication refused collisions and reuse")
@@ -381,6 +397,9 @@ func runAssignmentResponder(t *testing.T) {
 		t.Fatal("invalid assignment setup")
 	}
 	clear(raw)
+	if setup.Purpose != restartReview && setup.Purpose != restartPreApply {
+		t.Fatal("invalid assignment issuer purpose")
+	}
 	receive := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20))
 	send := json.NewEncoder(os.Stdout)
 	var request jointtest.OrdinaryChallenge
@@ -450,7 +469,7 @@ func runAssignmentResponder(t *testing.T) {
 		call(restartFrame{Kind: "sign", Data: message}, &sig)
 		return sig, nil
 	}
-	got, sig, err := file.answerReopenedPlan(ctx, NewStore(owner), NewStore(reader), authority, source, sign, request.Nonce, request.Plan, setup.IssuerPath, setup.PlanPath)
+	got, sig, err := file.answerReopened(ctx, NewStore(owner), NewStore(reader), authority, source, sign, request.Nonce, request.Plan, setup.IssuerPath, setup.PlanPath, setup.Purpose == restartPreApply)
 	if reads != assignmentCustodyReads {
 		t.Fatal("missing custody challenge", reads)
 	}

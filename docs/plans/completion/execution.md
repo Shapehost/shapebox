@@ -10525,3 +10525,18 @@ fixture matched four browser licences and 63 payloads from Git at
 `9a3c416be`. Verification against newly built archives remains pending.
 This leaves public source verification, signing custody and independent
 review open.
+
+### Assignment custody and issuer purposes on 25 December
+
+S04 [Linux replay checks](https://github.com/Shapehost/shapebox/actions/runs/51845146889/job/160284759363)
+at `6e0288da3` passed 20 replay cases and the interrupted and cross-phase
+handoff checks. The [Linux isolation job](https://github.com/Shapehost/shapebox/actions/runs/51845970455/job/160287444199)
+at `20c6aeb3c` passed issuer, custodian, witness, initial and restart
+checks with separate accounts under a privileged test supervisor.
+
+The [ordinary restart fixture](../../design/teardown-freshness.md#ordinary-issuer-restart-for-both-purposes)
+passed locally on PostgreSQL 16 under the race detector for both review
+and pre-apply. The hosted script now requires both subtests and evidence
+of rejection across purposes. Owner lock and host path guards passed,
+as did Linux AMD64 integration vet. Installed custody, independent
+witnesses and live approval checks remain open.

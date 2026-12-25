@@ -187,6 +187,10 @@ go test -tags integration -race -count=1 -v -run '^Test(AssignmentStream|Assignm
 for name in AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
 done
+for purpose in review pre-apply; do
+  grep -Fq -- "--- PASS: TestTeardownAssignmentIssuerRestart/$purpose (" "$tmp/result"
+  grep -Fq -- "$purpose assignment issuer signatures rejected for the opposite purpose" "$tmp/result"
+done
 for scenario in initial stale recovered; do
   grep -Eq "^[[:space:]]+--- PASS: TestAssignmentCustodyProcess/$scenario [(]" "$tmp/result"
 done

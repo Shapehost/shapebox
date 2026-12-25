@@ -1458,3 +1458,18 @@ signature against the requested nonce and pinned key. The issuer still
 checks the installation scope and current position. The process fixtures
 keep the digest on a separate pipe and wait for custody to succeed before
 releasing the response. No listener or apply authority is enabled.
+
+### Ordinary issuer restart for both purposes
+
+The [PostgreSQL fixture](../../internal/machines/teardown_inventory_assignment_process_integration_test.go)
+runs nine fresh issuer processes for review and another nine for pre-apply.
+The supervisor supplies the purpose through descriptor 3, separately from
+the challenge. The issuer rejects unknown purposes. The supervisor checks
+the signing request and verifies that the reply fails verification for
+the other purpose with the same nonce and plan.
+
+Both runs passed locally under the race detector on 25 December. Each
+withheld replies on administrator demotion, reservation drift, original
+or restart command changes and custody substitution. The supervisor still
+provides the witness response. This exercise neither authorizes an
+installed issuer nor applies a teardown.
