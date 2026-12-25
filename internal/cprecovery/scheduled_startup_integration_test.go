@@ -28,9 +28,11 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
-// Only the receipt path changes. Keep the current independent pin, database,
-// keys and TLS settings. Run waits for the child even if the deadline kills it.
-func refuseScheduledReceipt(t *testing.T, binary string, cfg config.Config) {
+const scheduledReceiptRefusal = "control plane failed: restored installation receipt is missing, incomplete or does not match configuration\n"
+
+// Require the exact startup stage. A timeout or unrelated failure cannot
+// prove refusal. Run waits for the child even if the deadline kills it.
+func refuseScheduledStartup(t *testing.T, binary string, cfg config.Config, refusal string) {
 	t.Helper()
 	raw, err := json.Marshal(cfg)
 	if err != nil {
@@ -41,13 +43,23 @@ func refuseScheduledReceipt(t *testing.T, binary string, cfg config.Config) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "--config", path)
-	var stderr bytes.Buffer
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err = cmd.Run()
-	const refusal = "control plane failed: restored installation receipt is missing, incomplete or does not match configuration\n"
 	exit, ok := err.(*exec.ExitError)
-	if ctx.Err() != nil || !ok || exit.ExitCode() != 1 || stderr.String() != refusal {
-		t.Fatal("expected the restored control plane to refuse the receipt at startup")
+	log := stderr.String()
+	if refusal != scheduledReceiptRefusal {
+		// Receipt failures precede database preparation. A key mismatch
+		// is checked after this fixture's owner-role startup warning.
+		line, rest, found := strings.Cut(log, "\n")
+		if !found || cfg.RoleSplit() || !strings.HasPrefix(line, "audit_role_split: off: ") {
+			t.Fatal("missing database preparation warning before authority check")
+		}
+		log = rest
+	}
+	if ctx.Err() != nil || !ok || exit.ExitCode() != 1 || stdout.Len() != 0 || log != refusal {
+		t.Fatal("unexpected restored control plane refusal stage or exit status")
 	}
 }
 
@@ -116,7 +128,7 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 	t.Run("missing_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
 		missing := cfg
 		missing.RecoveryReceiptFile = filepath.Join(privateDir(t), "absent.json")
-		refuseScheduledReceipt(t, binary, missing)
+		refuseScheduledStartup(t, binary, missing, scheduledReceiptRefusal)
 	})
 	if attempt > 0 {
 		t.Run("stale_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
@@ -126,8 +138,46 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 			if err != nil || old.CheckConfig(stale) != nil || priorReceipt.RecoveryReceiptSHA256 == cfg.RecoveryReceiptSHA256 {
 				t.Fatal("expected a valid previous receipt with a distinct pin")
 			}
-			refuseScheduledReceipt(t, binary, stale)
+			refuseScheduledStartup(t, binary, stale, scheduledReceiptRefusal)
 		})
+		// The current receipt passes configuration and database checks.
+		// Substitute only one usable authority from the previous restore.
+		old, err := LoadConfiguredReceipt(priorReceipt)
+		if err != nil {
+			t.Fatal("missing previous recovery receipt")
+		}
+		current, err := LoadConfiguredReceipt(cfg)
+		if err != nil || current.Keys.sharesKey(old.Keys) {
+			t.Fatal("expected independent restore authorities")
+		}
+		warning := (migrations.SecurityFloorObservation{Epoch: securityepoch.Current, Floor: floor}).Message()
+		if warning != "" {
+			warning += "\n"
+		}
+		const keyRefusal = "control plane failed: restored installation keys are missing, do not match the restored metadata, or are the source installation's keys\n"
+		for _, name := range []string{"stale_ca_", "stale_execution_"} {
+			t.Run(name+strconv.Itoa(attempt), func(t *testing.T) {
+				mixed := cfg
+				want := current.Keys
+				if name == "stale_ca_" {
+					mixed.NodeCACertFile, mixed.NodeCAKeyFile = priorReceipt.NodeCACertFile, priorReceipt.NodeCAKeyFile
+					want = old.Keys
+					want.ExecutionSigningPublicKey = current.Keys.ExecutionSigningPublicKey
+				} else {
+					mixed.ExecutionSigningKeyFile = priorReceipt.ExecutionSigningKeyFile
+					want.ExecutionSigningPublicKey = old.Keys.ExecutionSigningPublicKey
+				}
+				r, err := LoadConfiguredReceipt(mixed)
+				if err != nil || r.Keys != current.Keys || r.CheckDatabase(t.Context(), db) != nil {
+					t.Fatal("mixed authority fixture failed before the installed key check")
+				}
+				material, got, err := loadInstallationKeys(mixed)
+				if err != nil || got != want || r.CheckKeys([]byte(material.NodeCACertPEM), got.ExecutionSigningPublicKey) == nil {
+					t.Fatal("expected exactly one mismatched authority")
+				}
+				refuseScheduledStartup(t, binary, mixed, warning+keyRefusal)
+			})
+		}
 	}
 
 	transport := &http.Transport{

@@ -8244,3 +8244,25 @@ Linux AMD64 integration test compilation and vet passed. The runner
 accepted all 16 new synthetic results and rejected each individual skip.
 The root-only tests and updated host checks still require Linux execution.
 No live unit, forwarding rule or cgroup was changed.
+
+## Previous restore authorities on 25 December
+
+The [hosted restore job](https://github.com/Shapehost/shapebox/actions/runs/51695108508/job/159802760343)
+at `bf48763c0` reported 54 distinct passes and stopped both servers.
+That job predates the mixed-key checks.
+
+The [scheduled startup test](../../../internal/cprecovery/scheduled_startup_integration_test.go)
+ran locally with race detection on two independent PostgreSQL 16.16
+clusters after source removal. For the second and third restores the
+control plane refused the previous target's node CA pair and execution
+signing key separately. Each configuration retained the current
+receipt, digest, database and TLS settings. All four refused startup
+at the authority check. The initial test expectation omitted the
+owner-role warning. The corrected check requires that warning before
+the expected floor diagnostic and refusal.
+
+All three valid startups rejected the source ticket and certificate,
+then accepted fresh enrollment and a heartbeat. The runner rejected
+each individual omission of a mixed-key result. Both clusters stopped
+after checking for leftover test databases and roles. This same-host
+exercise supplies no independent storage or recovery-time guarantee.

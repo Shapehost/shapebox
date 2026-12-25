@@ -458,6 +458,11 @@ checking enrollment, heartbeat and the release floor at each startup.
 Before each startup the binary must refuse a missing receipt. On both
 later attempts it must also refuse the previous valid receipt under
 the new digest. Each refusal requires the specific receipt error.
+On each of those two attempts the test separately substitutes the
+previous target's node CA pair and execution signing key. The current
+receipt and database must still match. The binary must report the
+owner-role warning, any expected release floor warning and the exact
+authority refusal, exit with status one and emit no serving message.
 Separate sealed restores compare 20,000 project memberships after
 source removal and exercise recovery after a partial key installation.
 The larger operation history fixture stays opt-in.
