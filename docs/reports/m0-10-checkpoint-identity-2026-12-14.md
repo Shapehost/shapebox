@@ -146,3 +146,63 @@ package and 1.305 seconds for the command package.
 ```sh
 GOPROXY=off GOMAXPROCS=3 go test -race -p 1 -count=1 ./internal/androidacceptance ./cmd/android-acceptance
 ```
+
+## Verification timing on 25 December
+
+The driver starts the verification timer before Binder and display
+readiness and stops it after the post-resume input check. Collection
+runs separately. The [report reader](../../internal/androidacceptance/cycle_completion.go)
+requires verification time to cover the interval between those assertions,
+allowing one nanosecond for rounding.
+
+The [two-cycle and 100-cycle simulations](../../internal/androidacceptance/clock_review_test.go)
+accepted the exact interval and rejected a duration two nanoseconds
+short in both live and serialized reports. The full acceptance package
+passed locally with Go 1.27.3. These simulations do not establish an
+installed Android lifecycle result.
+
+Using the reader from `c2585db4f` with the new regression tests reproduced
+the false acceptance in both report forms at both cycle counts. The
+focused cases passed with the race detector at `a60a366d0`.
+
+## Initial and cold launch evidence on 25 December
+
+The [reader](../../internal/androidacceptance/cycle_completion.go) now
+checks the initial and cold probe sequences in order, separated by the
+new boot. Both must start with the same untapped button, change to the
+same tapped state and retain that state through left and right swipes.
+Each launch needs initial and final PNG digests. The final digest must
+match its screenshot assertion. The reader checks digest syntax and
+agreement within the report. It does not open the PNGs.
+
+With the reader from `09b812438`, removing either initial digest or
+replacing it with malformed text still passed both live and archived
+review in the two-cycle and 100-cycle simulations. The updated reader
+rejected all 16 combinations. The focused race test, acceptance package
+and CLI tests passed. Checkpoint IDs must also match the manifest's
+32-character lowercase hexadecimal format. Installed testing remains open.
+
+## Restored frame chronology on 25 December
+
+Resume timing ends before binder readiness. The viewer then records
+its initial display before the probe reads the settled frame. The
+reported resume-to-frame latency must cover at least the resume time
+plus the interval from readiness to display, allowing one nanosecond
+for rounding.
+
+The [simulations](../../internal/androidacceptance/clock_review_test.go)
+recomputed the measurement summary after changing the last sample.
+Live and archived reports at 2 and 100 cycles accepted the exact
+minimum and rejected a latency two nanoseconds short. The Android
+acceptance package passed with the race detector. Installed checkpoint
+timing remains unverified.
+
+## Cold restart identity on 25 December
+
+The driver compares the node’s ready boot and container with the API
+description before adopting the restarted instance. In simulation,
+changing either identity stopped the run before the first checkpoint
+cycle and cleanup succeeded. Both live and archived reviews at 2 and
+100 cycles rejected a missing or malformed original binding and a cold
+restart that reused the original boot. The acceptance package passed
+under the race detector. No installed Android run was performed.

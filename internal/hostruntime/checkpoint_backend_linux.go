@@ -241,6 +241,9 @@ func (s *persistentSession) CaptureCheckpoint(ctx context.Context, id string, ex
 		}
 		src.Close()
 		if e == nil {
+			e = ctx.Err()
+		}
+		if e == nil {
 			e = dst.Sync()
 		}
 		if e != nil {
@@ -300,7 +303,16 @@ func (r *checkpointContextReader) Read(p []byte) (int, error) {
 	if e := r.ctx.Err(); e != nil {
 		return 0, e
 	}
-	return r.r.Read(p)
+	n, err := r.r.Read(p)
+	// CopyBuffer writes returned data before checking the error. Discard
+	// late bytes even with EOF, but keep a real source failure visible.
+	if canceled := r.ctx.Err(); canceled != nil {
+		if err != nil && err != io.EOF {
+			return 0, err
+		}
+		return 0, canceled
+	}
+	return n, err
 }
 
 func (s *persistentSession) CheckpointRuntimeIdentity(ctx context.Context) (checkpoint.RuntimeIdentity, error) {

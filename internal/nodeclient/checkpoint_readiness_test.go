@@ -46,6 +46,16 @@ func TestCheckpointRuntimeObservationBinding(t *testing.T) {
 			stoppedAt := tc.status.StartedAt.Add(time.Second)
 			stopped := changed
 			stopped.State, stopped.StoppedAt, stopped.Evidence.CleanupVerified = "stopped", &stoppedAt, true
+			proof := stopState{Version: 1, OperationID: tc.command.OperationID, CommandSHA256: tc.command.SHA256(), StopOperationID: strings.Repeat("d", 32), Status: &stopped}
+			if validStopState(proof, tc.command) {
+				t.Fatal("foreign guest accepted as stop proof")
+			}
+			exact := tc.status
+			exact.State, exact.StoppedAt, exact.Evidence.CleanupVerified = "stopped", &stoppedAt, true
+			proof.Status = &exact
+			if !validStopState(proof, tc.command) {
+				t.Fatal("matching checkpoint stop refused")
+			}
 			for name, status := range map[string]hostruntime.PersistentStatus{
 				"guest reboot": changed, "wrong profile": wrongProfile,
 				"pre-resume startup": stale, "foreign stopped guest": stopped,

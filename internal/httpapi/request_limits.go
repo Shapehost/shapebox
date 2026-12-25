@@ -56,7 +56,7 @@ const (
 	limitUserKeys   = 16384
 	limitNodeKeys   = 4096
 	hintKeys        = 16384
-	hintTTL         = 10 * time.Minute
+	hintTTL         = time.Minute
 )
 
 // scopeNode is the typed refusal scope for a node's share of a relay pool or

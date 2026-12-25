@@ -1627,7 +1627,7 @@ func TestSEC90Slice5bBarriersMatchPathForms(t *testing.T) {
 // the bypasses a review found.
 func TestSEC90Slice5bJournalPathPrimitivesGuard(t *testing.T) {
 	funcs := map[string]map[string]bool{
-		"persistent.go":         {"Start": true, "Inspect": true, "Stop": true, "historicalLocked": true, "stopLocked": true, "lifecycleJournal": true, "historyForRecovery": true, "historyLocked": true, "historyAt": true, "failedCleanStart": true},
+		"persistent.go":         {"Start": true, "Inspect": true, "Stop": true, "historicalLocked": true, "stopLocked": true, "publishStopLocked": true, "lifecycleJournal": true, "historyForRecovery": true, "historyLocked": true, "historyAt": true, "failedCleanStart": true},
 		"persistent_delete.go":  {"deleteLocked": true, "retainedCount": true, "retainedCountAt": true},
 		"persistent_restart.go": {"Restart": true, "restartNotDeleted": true, "restartNotDeletedAt": true},
 		"persistent_journal.go": {"pinPersistentWorkspace": true, "openPersistentJournal": true, "openPersistentJournalIfExists": true, "ensurePersistentJournal": true, "readJournalModeAt": true, "readPersistentDeletionReceipt": true},

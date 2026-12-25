@@ -88,7 +88,7 @@ func buildForOrdinaryPreApply(ctx context.Context, env Environment, in Input, or
 
 func buildReview(ctx context.Context, env Environment, in Input, review, ordinary lockedReview, preApply bool) (Plan, error) {
 	var empty Plan
-	if preApply && (ordinary == nil || env.Lock != nil || env.heldData == nil) {
+	if preApply && ((ordinary == nil) == (review == nil) || env.Lock != nil || env.heldData == nil) {
 		return empty, errInventoryPreview
 	}
 	if ordinary != nil && (review != nil || !checkpointLive(ctx) || !preApply && (env.Lock == nil || env.heldData != nil) ||

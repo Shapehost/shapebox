@@ -101,6 +101,12 @@ remains outstanding.
 
 ## Local verification through 25 December
 
+The [two-installation fixture](execution.md#two-disclosures-under-one-data-lock-on-25-december)
+checked both enrolled disclosures during one locked review. Independent
+[Linux AMD64 builds](execution.md#independent-linux-amd64-payload-builds-on-25-december)
+matched for the tested CI merge. Production signing and installed
+verification remain open.
+
 The [ordinary pre-apply fixture](execution.md#ordinary-pre-apply-observations-on-25-december)
 required fresh replies under an existing exclusive DATA lock. It refused
 administrator and custody changes during signing. Independent custody
@@ -313,8 +319,8 @@ The planning baseline is local commit `b2451d8c31d976fb1fc10512e52e651671520a81`
 |---|---|---|
 | Required tasks | 50 total, 7 done, 41 in progress, 2 TODO | Require reviewed evidence for every criterion. [M1-01](../../reports/m1-component-review-2026-12-14.md), [M1-02](../../reports/m1-identity-2026-12-16.md), [M1-03](../../reports/m1-packaging-2026-12-16.md) and [M4-05](../../reports/s22-snapshot-browser-2026-12-14.md#source-disk-size-and-retention) join the bounded M0-03, M0-06 and M5-04 results. |
 | Milestone gates | 0 of 8 formally closed | Named review, precise candidate, evidence, residual risks and decision for each gate |
-| Findings requiring action | 121 open, 50 needing lab proof, 1 proposed exception | Every row has an explicit supported disposition. No confirmed blocker remains unresolved. |
-| Other findings | 475 fixed and 55 accepted risks | Verify affected fixes and confirm that each exception still applies to the target release. |
+| Findings requiring action | 120 open, 50 needing lab proof, 1 proposed exception | Every row has an explicit supported disposition. No confirmed blocker remains unresolved. |
+| Other findings | 476 fixed and 55 accepted risks | Verify affected fixes and confirm that each exception still applies to the target release. |
 | December findings | INS-46, LNX-24 and LNX-25 open, SNP-59 and SNP-60 need lab proof | Verify creation, stop, teardown and reinstall, queue recovery and restore admission on the installed candidate |
 
 The [G0 review](../../reports/g0-gap-review-2026-12-14.md) maps all twelve

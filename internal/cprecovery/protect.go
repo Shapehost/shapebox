@@ -9,6 +9,7 @@
 package cprecovery
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -121,12 +122,20 @@ func createFile(path string, data []byte, mode os.FileMode) error {
 	return syncDir(filepath.Dir(path))
 }
 
-func createPrivateJSON(path string, v any) error {
+func privateJSON(v any) ([]byte, error) {
 	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
+}
+
+func createPrivateJSON(path string, v any) error {
+	raw, err := privateJSON(v)
 	if err != nil {
 		return err
 	}
-	return createPrivateFile(path, append(raw, '\n'))
+	return createPrivateFile(path, raw)
 }
 
 func syncDir(path string) error {
@@ -202,13 +211,29 @@ func readProtected(path string, limit int64) ([]byte, error) {
 
 // hashProtected streams a protected file and returns its SHA-256 and size.
 func hashProtected(path string) (string, int64, error) {
+	return hashProtectedContext(context.Background(), path)
+}
+
+type protectedReader struct {
+	ctx  context.Context
+	file *os.File
+}
+
+func (r protectedReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.file.Read(p)
+}
+
+func hashProtectedContext(ctx context.Context, path string) (string, int64, error) {
 	f, st, err := openProtected(path)
 	if err != nil {
 		return "", 0, err
 	}
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, f)
+	n, err := io.Copy(h, protectedReader{ctx, f})
 	if err != nil || n != st.Size() {
 		return "", 0, errors.New("protected input changed while hashing")
 	}

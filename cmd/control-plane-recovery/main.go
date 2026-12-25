@@ -42,6 +42,10 @@ commands:
                 --postgres-bin DIR --mode takeover --attestation FILE
                 [--publication-backend FILE ...] [--artifact-concurrency 4] [--timeout 2h]
 
+verify-backup, decrypt-backup, verify-restore and both restore modes accept
+[--backup-manifest-sha256 HEX] to require the independently recorded SHA-256
+of the exact manifest.json bytes (64 lowercase hexadecimal characters).
+
 --artifact-concurrency N (1-16) verifies N publications at once, each reading
 two chunks ahead (3N object GETs in flight per backend); 1 is strictly serial.
 `
@@ -105,7 +109,7 @@ func emit(out io.Writer, v any) error {
 func run(ctx context.Context, command string, args []string) (any, error) {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	var configPath, output, identityOutput, wrapping, postgres, backup, keys, target, mode, attestation, sourceExecutionKey, scratch, sealed, encryptionKey, schedule string
-	var backends repeated
+	var backends, manifestPins repeated
 	var timeout time.Duration
 	var artifactConcurrency int
 	fs.StringVar(&configPath, "config", "", "installed control-plane JSON configuration")
@@ -114,6 +118,7 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 	fs.StringVar(&wrapping, "wrapping-key", "", "protected key-bundle wrapping key file")
 	fs.StringVar(&postgres, "postgres-bin", "", "real directory containing pg_dump and pg_restore")
 	fs.StringVar(&backup, "backup", "", "protected backup directory")
+	fs.Var(&manifestPins, "backup-manifest-sha256", "expected SHA-256 of manifest.json (64 lowercase hexadecimal characters)")
 	fs.StringVar(&keys, "keys", "", "protected wrapped key bundle")
 	fs.StringVar(&target, "target-config", "", "target installation control-plane JSON configuration")
 	fs.StringVar(&mode, "mode", "", "fenced or takeover")
@@ -128,6 +133,18 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 	fs.IntVar(&artifactConcurrency, "artifact-concurrency", cprecovery.DefaultArtifactVerifyConcurrency, "verify-backup and restore: publications verified at once (1-16; 1 is strictly serial)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return nil, errors.New("invalid arguments")
+	}
+	var manifestPin string
+	if len(manifestPins) > 0 {
+		switch command {
+		case "verify-backup", "decrypt-backup", "verify-restore", "restore":
+		default:
+			return nil, errors.New("--backup-manifest-sha256 is only for verify-backup, decrypt-backup, verify-restore and restore")
+		}
+		if len(manifestPins) != 1 || len(manifestPins[0]) != 64 || strings.Trim(manifestPins[0], "0123456789abcdef") != "" {
+			return nil, errors.New("--backup-manifest-sha256 requires one digest of 64 lowercase hexadecimal characters")
+		}
+		manifestPin = manifestPins[0]
 	}
 	if identityOutput != "" && command != "export-keys" {
 		return nil, errors.New("--identity-output is only for export-keys")
@@ -186,7 +203,7 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 		}
 		return r, nil
 	case "verify-backup":
-		v, err := cprecovery.VerifyBackup(backup)
+		v, err := cprecovery.VerifyBackupPinned(backup, manifestPin)
 		if err != nil {
 			return nil, err
 		}
@@ -214,13 +231,13 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 		}
 		return map[string]any{"key_bundle": "verified", "keys": id}, nil
 	case "verify-restore":
-		r, err := cprecovery.VerifyRestore(ctx, cprecovery.RestoreCheckOptions{Backup: backup, DatabaseURLFile: scratch, PostgresBin: postgres, Timeout: timeout})
+		r, err := cprecovery.VerifyRestore(ctx, cprecovery.RestoreCheckOptions{Backup: backup, BackupManifestSHA256: manifestPin, DatabaseURLFile: scratch, PostgresBin: postgres, Timeout: timeout})
 		return r, err
 	case "decrypt-backup":
 		if sealed == "" || encryptionKey == "" || output == "" {
 			return nil, errors.New("--sealed, --encryption-key and --output required")
 		}
-		sum, err := cprecovery.OpenSealed(sealed, encryptionKey, "", output)
+		sum, err := cprecovery.OpenSealed(sealed, encryptionKey, manifestPin, output)
 		if err != nil {
 			return nil, err
 		}
@@ -233,7 +250,7 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 		st, err := cprecovery.ScheduleRun{Config: sc, Log: os.Stderr}.Run(ctx)
 		return st, err
 	case "restore":
-		opts := cprecovery.RestoreOptions{Backup: backup, KeyBundle: keys, WrappingKey: wrapping, TargetConfigPath: target, PostgresBin: postgres, Mode: mode, AttestationPath: attestation, SourceExecutionKey: sourceExecutionKey, ArtifactVerify: verifyOptions, Timeout: timeout}
+		opts := cprecovery.RestoreOptions{Backup: backup, BackupManifestSHA256: manifestPin, KeyBundle: keys, WrappingKey: wrapping, TargetConfigPath: target, PostgresBin: postgres, Mode: mode, AttestationPath: attestation, SourceExecutionKey: sourceExecutionKey, ArtifactVerify: verifyOptions, Timeout: timeout}
 		// Key inputs first (a fenced restore needs --source-execution-key),
 		// before any backend configuration is opened.
 		if err := opts.CheckKeyInputs(); err != nil {

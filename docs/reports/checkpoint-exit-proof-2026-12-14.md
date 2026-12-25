@@ -102,3 +102,26 @@ cgroup files. Dead-owner tests inject resource proof callbacks. No lab
 machine, Firecracker guest, live cgroup or installed helper was exercised.
 A live drill is still needed for those claims. The tests give no guarantee
 that arbitrary blocked input can be interrupted.
+
+## Late reads and artifact syncs
+
+On 25 December 2026 the [store](../../internal/checkpoint/store.go) and
+[Linux capture reader](../../internal/hostruntime/checkpoint_backend_linux.go)
+gained a cancellation check immediately after reading. A read can return
+both bytes and an error. Go's `io.Copy` writes those bytes before processing
+the error. When cancellation is observed, both readers now return zero
+bytes and preserve any underlying error other than EOF.
+
+All five [store subtests](../../internal/checkpoint/store_test.go) passed
+under the race detector with no skips. Linux vet passed.
+
+| Test | Cases | Observed result |
+| --- | --- | --- |
+| `TestStoreCancellationDuringCopyRemovesOwnedStaging` | Root read returns data alone, with EOF or with unexpected EOF after cancellation | No artifact write. The first two cases returned cancellation and the third preserved unexpected EOF. |
+| `TestStoreCancellationAtArtifactSync` | Cancellation at successful root or final state file sync | Publication stopped before checking the next source or writing the manifest, respectively. |
+
+In every case the durability hook recorded no further publication operations
+after cancellation and the store directory was empty after cleanup. The
+tests inject cancellation at return boundaries. They provide no timing
+bound for a blocked system call. [Operational handling](../runbooks/checkpoint-fault-gates.md#blocked-checkpoint-io-ckp-24)
+still needs an installed drill. CKP-24 remains open.

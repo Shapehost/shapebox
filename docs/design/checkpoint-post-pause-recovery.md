@@ -109,30 +109,30 @@ a failed compatibility re-check, space check, clock capability or network observ
 "after Pause". It is **every failure after the intent**. In some of these cases the guest is
 running, not paused.
 
-`CaptureCheckpoint` (`internal/hostruntime/checkpoint_backend_linux.go:121-281`) does these steps
+`CaptureCheckpoint` (`internal/hostruntime/checkpoint_backend_linux.go:132-295`) does these steps
 after its pre-checks:
 
-- `checkpoint_backend_linux.go:170`: "From this point every failure retains the intent/capture
+- `checkpoint_backend_linux.go:181`: "From this point every failure retains the intent/capture
   and never resumes."
-- `checkpoint_backend_linux.go:172-180`: `outputsAbsent` requires both jail output names to be
+- `checkpoint_backend_linux.go:183-191`: `outputsAbsent` requires both jail output names to be
   absent. They are `checkpoint-<id>-memory.bin` and `checkpoint-<id>-state.bin`.
-- `checkpoint_backend_linux.go:181`: `pauseAndSnapshot` (`checkpoint_backend_linux.go:612-630`)
+- `checkpoint_backend_linux.go:192`: `pauseAndSnapshot` (`checkpoint_backend_linux.go:642-660`)
   sends `Pause`, checks `Paused` (`checkpointPaused`, `checkpoint_backend_linux.go:87-105`),
   checks the outputs are absent, then sends `CreateFullSnapshot`.
-- `checkpoint_backend_linux.go:184-271`: the four artifacts are copied into
+- `checkpoint_backend_linux.go:195-285`: the four artifacts are copied into
   `checkpoint-captures/<id>/`. The disks are reflinked, and the memory and state files are copied
   and hashed. Each jail output is unlinked once its copy is synced
-  (`checkpoint_backend_linux.go:259-269`).
-- `checkpoint_backend_linux.go:273`: a final `checkpointPaused` check.
+  (`checkpoint_backend_linux.go:273-283`).
+- `checkpoint_backend_linux.go:287`: a final `checkpointPaused` check.
 
-`store.Publish` (`internal/checkpoint/store.go:506-662`) leaves a trace before it commits:
+`store.Publish` (`internal/checkpoint/store.go:523-685`) leaves a trace before it commits:
 
-- the stage directory `.checkpoint-stage-<nonce>` (`internal/checkpoint/store.go:556-557`);
+- the stage directory `.checkpoint-stage-<nonce>` (`internal/checkpoint/store.go:573-574`);
 - the provenance record, written durably before the rename
-  (`internal/checkpoint/store.go:641-645`). "An orphaned record after a crash fences this ID";
-- the rename to `<checkpoint_id>/` (`internal/checkpoint/store.go:650`).
+  (`internal/checkpoint/store.go:664-668`). "An orphaned record after a crash fences this ID";
+- the rename to `<checkpoint_id>/` (`internal/checkpoint/store.go:673`).
 
-A later `Publish` refuses any of these leftovers (`internal/checkpoint/store.go:526-551`). So a publication trace is visible on
+A later `Publish` refuses any of these leftovers (`internal/checkpoint/store.go:543-568`). So a publication trace is visible on
 disk, and it is already treated as a fence.
 
 ### 1.2 What W3″ showed
@@ -198,7 +198,7 @@ The probe (§4.2) and the abort (§4.3) both call it.
 | --- | --- | --- | --- |
 | **R0 `running_unpublished`** | intent; no receipt; no store trace for the checkpoint ID; jail outputs absent; capture directory absent or empty | exact owner alive (pidfd not readable, runtime identity equal to `persistent-ownership` launched record), VM `Running` | a return between the intent (`persistent_checkpoint_manager.go:210`) and `Pause`; a `Pause` that never took effect |
 | **R1 `paused_unpublished`** | as R0, except the jail outputs and capture files may exist, each a regular file owned by the runtime uid/gid with `nlink == 1` and within its size limit | exact owner alive, VM `Paused` | `pauseAndSnapshot` failures, the copy loop, the final paused check, the network check at `persistent_checkpoint_manager.go:237` (W3″ is R1) |
-| **R2 `publication_traced`** | any of: a stage directory, `<id>.provenance.json`, a `<id>/` directory, or `<id>.ownership.json` with no source exit | owner alive or not | `store.Publish` failures (`internal/checkpoint/store.go:557-657`) |
+| **R2 `publication_traced`** | any of: a stage directory, `<id>.provenance.json`, a `<id>/` directory, or `<id>.ownership.json` with no source exit | owner alive or not | `store.Publish` failures (`internal/checkpoint/store.go:574-680`) |
 | **R3 `source_exited`** | a verified manifest, and ownership with `SourceExit` set; no receipt | owner gone by proof | failures from `RecordSourceExit` to the receipt (`persistent_checkpoint_manager.go:259-295`) |
 | **R4 `owner_lost`** | intent; no receipt; no store trace | no session, a readable pidfd, or a changed identity (helper restart, VMM crash, reboot) | any R0/R1 followed by a helper restart (§1.4) |
 | **unclassifiable** | anything else: an unknown name, a foreign object, an abort intent that disagrees, or more than one unsettled suspend | — | refuses, as today |
@@ -364,7 +364,7 @@ snapshot. The helper would copy, hash and publish them, stop the VMM and write t
   response, and that is what was lost. A full file size does not prove the contents were written.
   A file can be sized before its contents are written, and a partly written sparse file has full
   length. A plausible state file size proves nothing either. Firecracker does not checksum the
-  files it writes. The helper hashes only its own copy (`checkpoint_backend_linux.go:244`).
+  files it writes. The helper hashes only its own copy (`checkpoint_backend_linux.go:258`).
   Accepting the files would build a manifest whose digests cover whatever the files happen to hold.
   A later resume from them could run a guest with torn memory. That is silent state corruption,
   which the exit gate forbids.
@@ -512,7 +512,7 @@ It writes:
 5. Remove the residue by identity:
    - Open each jail output with the existing checks (`openCheckpointOutput`: regular file, owner,
      size limit), and require the observed device and inode with `nlink == 1`. Unlink it, then
-     fsync the jail directory. This is the same identity check the copy loop uses at `checkpoint_backend_linux.go:259-269`.
+     fsync the jail directory. This is the same identity check the copy loop uses at `checkpoint_backend_linux.go:273-283`.
    - In `checkpoint-captures/<id>/`, unlink only the four fixed artifact names, each by identity.
      Then `rmdir` the directory and fsync the parent.
    - An object that is already missing is accepted **only** under this abort intent (the rule in
@@ -703,7 +703,7 @@ exists, and their slices record that gap instead of using the fault build.
 
 | Slice | Content | Tests | Lab evidence |
 | --- | --- | --- | --- |
-| **S0** facts, test only | `classifySuspendResidue` and its DTOs, unused. A table of **every** return after `persistent_checkpoint_manager.go:210` and `checkpoint_backend_linux.go:170`, each mapped to its expected class. Fake backends extend `TestCheckpointPauseAndSnapshotFailureIsFinalAndNamed` (`internal/hostruntime/checkpoint_backend_linux_test.go:274`). The publication boundaries come from the store's `boundaryFault` points (`internal/checkpoint/store.go:609`, `:633`, `:637`, `:649`, `:654`) → R2 | Each return point gets its class. Mutants: drop the stage check, drop the provenance check, accept `nlink > 1`, treat a readable pidfd as alive, accept a residue name outside the fixed set; each is killed by a named test | Real-Firecracker v1.16.0 pins (lab window, Q3): (a) `Inspect` after a cut `CreateFullSnapshot` answers only after the snapshot finishes; (b) `Paused` → `Resumed` after a completed and after a cut snapshot leaves the same PID and start ticks with the guest `Running`; (c) the `io.max` limit (lab-only `io` delegation override) makes the snapshot outlast the 30 s grant. Only if it cannot, the `-tags ckp105fault` build cuts the create after `Pause`; that evidence counts for S0 alone |
+| **S0** facts, test only | `classifySuspendResidue` and its DTOs, unused. A table of **every** return after `persistent_checkpoint_manager.go:210` and `checkpoint_backend_linux.go:181`, each mapped to its expected class. Fake backends extend `TestCheckpointPauseAndSnapshotFailureIsFinalAndNamed` (`internal/hostruntime/checkpoint_backend_linux_test.go:274`). The publication boundaries come from the store's `boundaryFault` points (`internal/checkpoint/store.go:629`, `:656`, `:660`, `:672`, `:677`) → R2 | Each return point gets its class. Mutants: drop the stage check, drop the provenance check, accept `nlink > 1`, treat a readable pidfd as alive, accept a residue name outside the fixed set; each is killed by a named test | Real-Firecracker v1.16.0 pins (lab window, Q3): (a) `Inspect` after a cut `CreateFullSnapshot` answers only after the snapshot finishes; (b) `Paused` → `Resumed` after a completed and after a cut snapshot leaves the same PID and start ticks with the guest `Running`; (c) the `io.max` limit (lab-only `io` delegation override) makes the snapshot outlast the 30 s grant. Only if it cannot, the `-tags ckp105fault` build cuts the create after `Pause`; that evidence counts for S0 alone |
 | **S1** typed failure, no state change | helper stages and `intent_retained`; the cause header on suspend 409; the node stops retrying and reports `suspend-failure`; CP column `suspend_failure` (migration part 1), `shapebox` field, alert; typed lifecycle-lookup answer | Unit tests: stage mapping and the header bound. Node tests: no `suspend` call after `intent_retained`; a 404 is dropped. PG tests: the report is recorded once, a second differing one is refused, a different node or project is refused. Skew: old CP, old node | A fault window on lab02 with the `io.max` method on a frozen release (not the fault build): the typed stage `snapshot_create`, one report, no 2 s loop, the alert fires, `helper probe rejected` is replaced by the typed answer |
 | **S2** read-only probe (built, §10.2) | helper probe route; node delivery behind the capability; CP probe and observed, the `suspend_recovery_required` transition for R2–R4 and unclassifiable (migration part 2) | Every class from S0 driven through real root records. Stale-challenge, wrong-scope and wrong-node grants refused. Authorization matrix: node B cannot probe node A's checkpoint, and project Y cannot read project X (`internal/httpapi/authz_node_matrix_integration_test.go`). An old helper's 404 is logged and changes nothing | The window from S1 (same `io.max` method), continued: the observation is R1 and its residue lists the two jail outputs. Nothing changes |
 | **S3** host abort (built, §10.3) | helper `suspend-abort` and lookup; projection, `Suspend` and `Publish` rules (§4.4); clock sync; the receipt | The crash matrix of §4.5 at every step, with a fake Firecracker for the API and a real root store and journal. Replay returns the receipt. An expired grant is refused before the journal. A stale observation is refused. Residue identity substituted (inode swap, a hard link, a symlink) is refused. A publication trace that appears between probe and abort is refused. A second suspend of the same source is admitted only after the receipt. Stop, delete, restart and helper shutdown of a settled-abort owner, both a create-operation owner and a resumed one, through the settled predicate (§4.4). An old projection refuses the new suffixes. Mutants: resume before removal; removal before the store-trace check; the replay exception applied without an abort intent; removal outside the fixed set; a missing object accepted without the intent; settled intent still counted in `sourceSeen` | — (a host-only slice; its lab evidence comes with S4) |

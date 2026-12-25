@@ -221,17 +221,18 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	}()
 	stage = launch.enter("runtime_artifacts")
 	launch.artifactBudget(ctx)
-	launch.artifact(artifactCopy)
 	fc, jailer := filepath.Join(s.work, "firecracker"), filepath.Join(s.work, "jailer")
 	for _, item := range []struct {
 		a    Artifact
 		path string
-	}{{p.Firecracker, fc}, {p.Jailer, jailer}} {
+		role artifactItem
+	}{{p.Firecracker, fc, itemFirecracker}, {p.Jailer, jailer, itemJailer}} {
+		launch.artifact(artifactCopy, item.role)
 		if e = copyPinned(ctx, item.a, item.path, 0555, 0, 0); e != nil {
 			return nil, e
 		}
 	}
-	launch.artifact(artifactSetup)
+	launch.artifact(artifactSetup, itemWorkspace)
 	base := filepath.Join(s.work, "jails")
 	s.jail = filepath.Join(base, "firecracker", id, "root")
 	if e = ctx.Err(); e != nil {
@@ -243,7 +244,11 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	for _, item := range bootArtifacts(p) {
 		dest := filepath.Join(s.jail, item.name)
 		if item.name == "vmlinux" || item.name == "initrd" {
-			launch.artifact(artifactCopy)
+			role := itemKernel
+			if item.name == "initrd" {
+				role = itemInitrd
+			}
+			launch.artifact(artifactCopy, role)
 			e = copyPinned(ctx, item.a, dest, 0600, p.UID, p.GID)
 		} else if !prepared {
 			verify := artifactRootVerify
@@ -256,11 +261,11 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 	}
-	launch.artifact(artifactSync)
+	launch.artifact(artifactSync, itemDirectories)
 	if e = syncLaunchDirectories(ctx, s.jail, p.Workspace); e != nil {
 		return nil, e
 	}
-	launch.artifact(artifactSetup)
+	launch.artifact(artifactSetup, itemWorkspace)
 	s.jailfd, e = unix.Open(s.jail, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return nil, e

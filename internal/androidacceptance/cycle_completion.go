@@ -59,22 +59,27 @@ func oppositeSwipe(direction string) string {
 	return SwipeRight
 }
 
-// checkpointBaseline reconstructs the probe state left by the cold launch.
-// M6-04 adds alternating graphics swipes and one swipe seen by all viewers.
-func (r *Report) checkpointBaseline() (string, string, error) {
+// The cold launch must reset the probe and reproduce the first launch's
+// one-tap state before any graphics or checkpoint inputs.
+func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 	direction := SwipeRight
-	var button string
+	var initial, button string
 	var setup []Assertion
 	started := false
 	for _, a := range r.Assertions {
 		started = started || a.Cycle != 0
-		switch a.ID {
-		case "M0-10.cold.tap", "M0-10.cold.swipe_right", "M0-10.cold.button_retained",
-			"M6-04.graphics_script", "M6-04.concurrent_same_state", "M6-04.concurrent_input_visible":
-			if started || !a.Passed || len(setup) >= 4+2*MaxConcurrentViewers {
+		switch {
+		case strings.HasPrefix(a.ID, "M6-02.input."), strings.HasPrefix(a.ID, "M0-10.cold."),
+			a.ID == "M0-10.cold_new_boot", a.ID == "M6-04.graphics_script",
+			a.ID == "M6-04.concurrent_same_state", a.ID == "M6-04.concurrent_input_visible":
+			// Two six-step launches, the boot boundary, graphics and two checks per viewer.
+			if started || !a.Passed || len(setup) >= 14+2*MaxConcurrentViewers {
 				return "", "", fmt.Errorf("invalid checkpoint setup assertion %s", a.ID)
 			}
-			if a.ID == "M0-10.cold.button_retained" {
+			switch a.ID {
+			case "M6-02.input.probe_visible":
+				initial = strings.TrimPrefix(a.Observed, "swipe "+SwipeNone+" button ")
+			case "M6-02.input.button_retained":
 				button = a.Observed
 			}
 			setup = append(setup, a)
@@ -87,8 +92,18 @@ func (r *Report) checkpointBaseline() (string, string, error) {
 		setup = setup[1:]
 		return true
 	}
-	if !buttonDigest.MatchString(button) || !match("M0-10.cold.tap", "button "+button) ||
-		!match("M0-10.cold.swipe_right", "swipe "+direction) || !match("M0-10.cold.button_retained", button) {
+	launch := func(prefix string) bool {
+		png := r.Screenshots[prefix+"-after-input"]
+		return buttonDigest.MatchString(r.Screenshots[prefix+"-initial"]) && buttonDigest.MatchString(png) &&
+			match(prefix+".probe_visible", "swipe "+SwipeNone+" button "+initial) &&
+			match(prefix+".tap", "button "+button) &&
+			match(prefix+".swipe_left", "swipe "+SwipeLeft) &&
+			match(prefix+".swipe_right", "swipe "+SwipeRight) &&
+			match(prefix+".screenshot", "png sha256 "+png) &&
+			match(prefix+".button_retained", button)
+	}
+	if !buttonDigest.MatchString(initial) || !buttonDigest.MatchString(button) || initial == button ||
+		!launch("M6-02.input") || !match("M0-10.cold_new_boot", coldBoot) || !launch("M0-10.cold") {
 		return "", "", fmt.Errorf("inconsistent cold probe state")
 	}
 	if slices.Contains(r.TrackerTasks, "M6-04") {
@@ -128,7 +143,10 @@ const (
 	requestedCheckpointCleanup = "retained checkpoint retired with artifacts removed"
 )
 
-var resumeIncarnation = regexp.MustCompile(`^boot ([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}) container_epoch [0-9a-f]{64} agent_match=true profile_match=true$`)
+const guestBootPattern = `[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}`
+
+var initialBinding = regexp.MustCompile(`^(` + guestBootPattern + `) [0-9a-f]{64}$`)
+var resumeIncarnation = regexp.MustCompile(`^boot (` + guestBootPattern + `) container_epoch [0-9a-f]{64} agent_match=true profile_match=true$`)
 
 // checkSequence checks the evidence shared by live and archived reports.
 func (r *Report) checkSequence(operations []string, frames []float64, minimumDwell float64) error {
@@ -158,14 +176,21 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 	// number, but a checkpoint step must never be skipped as setup or teardown.
 	duration := r.FinishedAt.Sub(r.StartedAt).Seconds()
 	elapsed := 0.0
-	var coldBoot string
+	var initialBoot, coldBoot string
 	for _, a := range r.Assertions {
 		if math.IsNaN(a.AtSecond) || a.AtSecond < elapsed || a.AtSecond > duration {
 			return fmt.Errorf("invalid assertion time for %s at cycle %d", a.ID, a.Cycle)
 		}
 		elapsed = a.AtSecond
-		if a.ID == "M0-10.cold_new_boot" {
-			if a.Cycle != 0 || !a.Passed || a.Observed == "" || coldBoot != "" {
+		switch a.ID {
+		case "M6-01.binding_matches_node":
+			match := initialBinding.FindStringSubmatch(a.Observed)
+			if a.Cycle != 0 || !a.Passed || match == nil || initialBoot != "" {
+				return fmt.Errorf("invalid initial boot assertion")
+			}
+			initialBoot = match[1]
+		case "M0-10.cold_new_boot":
+			if a.Cycle != 0 || !a.Passed || initialBoot == "" || a.Observed == "" || a.Observed == initialBoot || coldBoot != "" {
 				return fmt.Errorf("invalid cold boot assertion")
 			}
 			coldBoot = a.Observed
@@ -177,7 +202,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 			return fmt.Errorf("missing cycle number for %s", a.ID)
 		}
 	}
-	direction, button, err := r.checkpointBaseline()
+	direction, button, err := r.checkpointBaseline(coldBoot)
 	if err != nil {
 		return err
 	}
@@ -196,7 +221,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 	}
 	cycleTime := 0.0
 	for i, c := range r.Cycles {
-		if c.Cycle != i+1 || c.CheckpointID == "" || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
+		if c.Cycle != i+1 || !operationID.MatchString(c.CheckpointID) || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
 			return fmt.Errorf("incomplete or repeated evidence at cycle %d", i+1)
 		}
 		runtime := MachineRef{ID: r.Identity["machine_id"], OperationID: r.Identity["source_create_operation_id"], CurrentOperationID: c.ResumeOperationID}
@@ -228,7 +253,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 			cycleTime > duration+float64(i+1)*1e-9 {
 			return fmt.Errorf("inconsistent total duration at cycle %d", i+1)
 		}
-		var suspendedAt float64
+		var suspendedAt, readyAt float64
 		for _, step := range steps {
 			if step == "collect" && i == 0 {
 				continue
@@ -272,11 +297,25 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				if gap <= 0 || gap+1e-9 < c.DwellSeconds || gap+c.VerifySeconds+c.CollectSeconds > c.TotalSeconds+1e-9 {
 					return fmt.Errorf("inconsistent suspend-to-resume interval at cycle %d", c.Cycle)
 				}
+			case "binder_display_ready":
+				readyAt = a.AtSecond
+			case "display":
+				// Resume timing ends before readiness. Only after the
+				// initial display frame does waitScreen read the settled
+				// probe frame used for resume-to-frame latency.
+				if frames[i]+1e-9 < c.ResumeSeconds+(a.AtSecond-readyAt) {
+					return fmt.Errorf("restored frame predates display at cycle %d", c.Cycle)
+				}
 			case "app_state":
 				if a.AtSecond-suspendedAt+1e-9 < c.DwellSeconds+frames[i] {
 					return fmt.Errorf("frame after app state assertion at cycle %d", c.Cycle)
 				}
 			case "input_after_resume", "collect":
+				// The verification timer starts before readiness and ends
+				// after input. Collection runs outside that timer.
+				if step == "input_after_resume" && a.AtSecond-readyAt > c.VerifySeconds+1e-9 {
+					return fmt.Errorf("verification shorter than readiness-to-input interval at cycle %d", c.Cycle)
+				}
 				if a.AtSecond-suspendedAt > c.TotalSeconds+1e-9 {
 					return fmt.Errorf("%s outside cycle %d", step, c.Cycle)
 				}

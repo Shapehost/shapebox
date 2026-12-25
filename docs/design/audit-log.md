@@ -458,7 +458,7 @@ anchor target.
 ### 3.5 Key custody (ties to D-04 and REL-02)
 
 - **A new, dedicated Ed25519 key, `audit_signing_key_file`.** It is not the execution-grant
-  key and not the node CA (`docs/runbooks/disaster-recovery.md:31`, `:198`). A leak of one
+  key and not the node CA (`docs/runbooks/disaster-recovery.md:31`, `:201`). A leak of one
   key must not forge another key's artifacts, and the audit key's verifiers (operators and
   auditors) are not the grant key's verifiers (helpers). It must never be the release
   signing key (REL-02, `SECURITY.md:37`).

@@ -876,6 +876,9 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 	}
 	previous := d.binding
 	res, e := d.describe(ctx, d.source.ID)
+	if e == nil && (!res.Binding.Valid() || res.Binding.GuestBootID != r.GuestBootID || res.Binding.ContainerID != r.ContainerID) {
+		e = errors.New("cold restart describe does not match the observed boot and container")
+	}
 	if e != nil {
 		d.fail("M6-01.cold_restart_describe", "cold restart", e)
 		return errStop

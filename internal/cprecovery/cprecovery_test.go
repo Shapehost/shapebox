@@ -407,6 +407,44 @@ func sealedBackup(t *testing.T, origin string, keys KeyIdentity, refs []Artifact
 	return dir
 }
 
+func TestManifestPinBindsExactBackupBytes(t *testing.T) {
+	dir := sealedBackup(t, "https://original.example", KeyIdentity{}, nil)
+	path := filepath.Join(dir, manifestFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := sha256Hex(raw)
+	if v, err := VerifyBackupPinned(dir, pin); err != nil || v.ManifestSHA256 != pin {
+		t.Fatal("matching pin", err)
+	}
+	for _, bad := range []string{strings.Repeat("A", 64), pin[:63], pin + " ", " "} {
+		if _, err := VerifyBackupPinned(dir, bad); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "invalid backup manifest") {
+			t.Fatal("malformed pin", err)
+		}
+	}
+	// The same decoded manifest is still valid, but its bytes have changed.
+	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := VerifyBackup(dir); err != nil || v.ManifestSHA256 == pin {
+		t.Fatal("unpinned verification", err)
+	}
+	mismatch := func(err error) bool {
+		return errors.Is(err, ErrRefused) && strings.Contains(err.Error(), "manifest changed")
+	}
+	if v, err := VerifyBackupPinned(dir, pin); !mismatch(err) || v.ManifestSHA256 != "" {
+		t.Fatal("verify backup", err)
+	}
+	if check, err := VerifyRestore(t.Context(), RestoreCheckOptions{Backup: dir, BackupManifestSHA256: pin}); !mismatch(err) || check.Database != "" {
+		t.Fatal("verify restore", err)
+	}
+	opts := RestoreOptions{Backup: dir, BackupManifestSHA256: pin, Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained}
+	if r, err := Restore(t.Context(), opts); !mismatch(err) || r.Completed || r.BackupManifestSHA256 != "" {
+		t.Fatal("restore", err)
+	}
+}
+
 func TestVerifyBackupRefusesTamperedOrIncompleteBackups(t *testing.T) {
 	dir := sealedBackup(t, "https://original.example", KeyIdentity{}, nil)
 	v, err := VerifyBackup(dir)

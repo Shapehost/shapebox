@@ -17,10 +17,11 @@ env -i HOME=/tmp TMPDIR=/tmp SHAPEBOX_TEST_OPERATOR_CLI="$dir/shapebox" \
     "$dir/machines.test" -test.v -test.timeout=60s \
     -test.run='^TestCustomerPreviewOperatorService$' | tee "$dir/service"
 if grep -F -- '--- SKIP:' "$dir/config" "$dir/service"; then exit 1; fi
-for name in TestCustomerOperatorConfig{,Refusals,Drift} TestCustomerOperatorConfigRefusals/same_peer; do
+for name in TestCustomerOperatorConfig{,Refusals,Drift} TestCustomerOperatorConfigRefusals/same_peer \
+    TestCustomerOperatorConfigDrift/{review,assignment,seed}_ancestor; do
     grep -Fq -- "--- PASS: $name (" "$dir/config"
 done
-test "$(grep -c -- '--- PASS: TestCustomerOperatorConfig' "$dir/config")" = 35
+test "$(grep -c -- '--- PASS: TestCustomerOperatorConfig' "$dir/config")" = 38
 for name in TestCustomerPreviewOperatorService{,/valid,/floor,/peer,/assignment,/key,/custody,/same_uid,/socket_group,/missing_eof,/withdrawal}; do
     grep -Fq -- "--- PASS: $name (" "$dir/service"
 done

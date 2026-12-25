@@ -209,6 +209,8 @@ jobs:
           test "$(stat -f -c %T "$SHAPEBOX_CHECKPOINT_TEST_PARENT")" = tmpfs
           test "$(stat -c '%a:%u:%g' "$SHAPEBOX_CHECKPOINT_TEST_PARENT")" = 700:0:0
           go test -count=1 -timeout 50m ./internal/checkpoint
+      - name: Require cancellation before checkpoint publication continues
+        run: bash scripts/ci/interruption-tests.sh checkpoint
       # ext4/overlayfs inode reuse exposed a real crash-model bug. Retain
       # these focused disk checks as well as running the full suite on tmpfs.
       - name: Check crash-model inode identity on disk

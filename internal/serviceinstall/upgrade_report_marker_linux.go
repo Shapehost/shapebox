@@ -44,12 +44,7 @@ func verifyUpgradeReportMarker(ctx context.Context, data *os.File, capability []
 		return ErrRecoveryRequired
 	}
 	receipt, err := review(ctx, report)
-	if err != nil || upgradeReviewExpired(ctx) || len(receipt) == 0 || len(receipt) > 16<<10 || hash([]byte(receipt)) != report.Receipt {
-		return ErrRecoveryRequired
-	}
-	var terminal upgradeJournalReceipt
-	if !canonicalUpgradeRecord(receipt, &terminal) || terminal.Outcome != report.Outcome ||
-		terminal.Binding.AuthorizationSHA256 != report.Authorization || terminal.Binding.PlanSHA256 != report.Plan {
+	if err != nil || upgradeReviewExpired(ctx) || !report.matchesReceipt(receipt) {
 		return ErrRecoveryRequired
 	}
 	after, err := openUpgradeReportMarker(data)
@@ -63,6 +58,13 @@ func verifyUpgradeReportMarker(ctx context.Context, data *os.File, capability []
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+func (report upgradeReport) matchesReceipt(receipt string) bool {
+	var terminal upgradeJournalReceipt
+	return len(receipt) > 0 && len(receipt) <= 16<<10 && hash([]byte(receipt)) == report.Receipt &&
+		canonicalUpgradeRecord(receipt, &terminal) && terminal.Outcome == report.Outcome &&
+		terminal.Binding.AuthorizationSHA256 == report.Authorization && terminal.Binding.PlanSHA256 == report.Plan
 }
 
 type upgradeReportMarker struct {

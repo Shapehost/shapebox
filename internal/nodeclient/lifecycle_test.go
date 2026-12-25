@@ -443,3 +443,93 @@ func TestLifecycleRecoversStopAckBeforeHelperOrChangedDesired(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthorizedStopRequiresAssignmentBeforeSavingProof(t *testing.T) {
+	command := testAssignedCommand()
+	stopID := strings.Repeat("d", 32)
+	wrongMode := stoppedRuntime(command)
+	wrongMode.GuestBootID = ""
+	wrongMode.Evidence = hostruntime.Evidence{CleanupVerified: true}
+	wrongMode.NetworkMode = "restricted_ipv4_egress"
+	explicit := stoppedRuntime(command)
+	shape := command.Template.EffectiveRuntimeProfile()
+	explicit.RuntimeProfile, explicit.RuntimeProfileSHA256 = &shape, shape.SHA256()
+	for name, mismatch := range map[string]hostruntime.PersistentStatus{"network": wrongMode, "explicit profile": explicit} {
+		t.Run(name, func(t *testing.T) {
+			if !mismatch.ValidObservation() {
+				t.Fatal("expected independently valid stop")
+			}
+			var authorizations, helpers, observations, completions atomic.Int32
+			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/nodes/commands/authorize-stop":
+					authorizations.Add(1)
+					json.NewEncoder(w).Encode(stopAuthorization(command, stopID))
+				case "/v1/nodes/commands/observe":
+					observations.Add(1)
+					acceptRuntimeReport(t, w, r, command)
+				case "/v1/nodes/commands/stopped":
+					completions.Add(1)
+					json.NewEncoder(w).Encode(map[string]any{"receipt": stopCompletion(command, stopID)})
+				default:
+					t.Error(r.URL.Path)
+					http.Error(w, "unexpected", 500)
+				}
+			}))
+			attach := func(c *Client) {
+				c.cfg.HelperSocket = "/fixture"
+				c.SetRuntimeAuthorizedStop(func(context.Context, string, machines.Command, executiongrant.Grant, string) (hostruntime.PersistentStatus, error) {
+					if helpers.Add(1) == 1 {
+						return mismatch, nil
+					}
+					return stoppedRuntime(command), nil
+				})
+			}
+			c := open()
+			defer c.Close()
+			seedRuntimeInbox(t, c, command)
+			attach(c)
+			if err := c.reportRuntime(t.Context(), mismatch, command); err == nil {
+				t.Fatal("accepted mismatched observation")
+			}
+			old := runtimeReportState{Version: 1, Report: machines.RuntimeObservation{
+				ReportKey: strings.Repeat("4", 32), OperationID: command.OperationID, CommandSHA256: command.SHA256(),
+				ObservedAt: time.Now().UTC(), Status: mismatch,
+			}}
+			if _, err := c.flushRuntimeReport(t.Context(), old, command); err == nil {
+				t.Fatal("replayed mismatched observation")
+			}
+			if _, err := c.StopRuntime(t.Context(), command.OperationID); err == nil {
+				t.Fatal("accepted mismatched stop")
+			}
+			pending, exists, err := c.readStop(command)
+			if err != nil || !exists || pending.StopOperationID != stopID || pending.Status != nil || pending.Completion != nil {
+				t.Fatal("expected only the pending stop identity", err)
+			}
+			if observations.Load() != 0 || completions.Load() != 0 {
+				t.Fatal("published mismatched stop")
+			}
+			c.Close()
+			c = open()
+			defer c.Close()
+			attach(c)
+			if _, err := c.StopRuntime(t.Context(), command.OperationID); err != nil {
+				t.Fatal(err)
+			}
+			completed, exists, err := c.readStop(command)
+			if err != nil || !exists || completed.Completion == nil {
+				t.Fatal("missing completion after corrected retry", err)
+			}
+			completed.Status = &mismatch
+			if err := c.saveStop(completed); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.StopRuntime(t.Context(), command.OperationID); err == nil {
+				t.Fatal("replayed mismatched completed stop")
+			}
+			if authorizations.Load() != 2 || helpers.Load() != 2 || observations.Load() != 1 || completions.Load() != 1 {
+				t.Fatal("unexpected stop delivery counts", authorizations.Load(), helpers.Load(), observations.Load(), completions.Load())
+			}
+		})
+	}
+}

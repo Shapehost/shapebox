@@ -28,7 +28,7 @@ SEC-81,low,fixed,G7,,G7,../../security/findings-register.md#sec-81,verify on imp
 SEC-85,low,fixed,G7,,G7,../../security/findings-register.md#sec-85,verify on impact,
 SEC-17,low,fixed,G7,,G7,../../security/findings-register.md#sec-17,verify on impact,
 SEC-20,low,open,S11,L03,G7,../../security/findings-register.md#sec-20,local access review - retain baseline status,../../design/identity-access-matrix.md
-SEC-22,low,open,S11,L03,G7,../../security/findings-register.md#sec-22,local access review - retain baseline status,../../design/identity-access-matrix.md
+SEC-22,low,open,S11,L03,G7,../../security/findings-register.md#sec-22,Fixed in c6d8bc49d with owner-selected one minute limit - two process simulation passed and installed L03 pending,../../operator/request-limits.md
 SEC-60,medium,fixed,G7,,G7,../../security/findings-register.md#sec-60,verify on impact,
 SEC-59,low,fixed,G7,,G7,../../security/findings-register.md#sec-59,verify on impact,
 SEC-58,low,fixed,G7,,G7,../../security/findings-register.md#sec-58,verify on impact,
@@ -339,7 +339,7 @@ CKP-20,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-20,verify on 
 CKP-21,medium,open,S25,,G5,../../security/findings-register.md#ckp-21,cross-generation checks passed - generic stage recovery and power loss open,../../reports/checkpoint-publication-2026-12-14.md#interrupted-local-publication-across-generations
 CKP-22,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-22,verify on impact,
 CKP-23,low,open,S25,L05,G5,../../security/findings-register.md#ckp-23,Bounded helper export checked in three logging formats. Host journal persistence remains open.,../../runbooks/checkpoint-resume-diagnostics.md#export-a-bounded-resume-summary
-CKP-24,low,open,S25,L05,G5,../../security/findings-register.md#ckp-24,Child identity and final cancellation checked - blocked filesystem calls remain open,../../reports/checkpoint-exit-proof-2026-12-14.md
+CKP-24,low,open,S25,L05,G5,../../security/findings-register.md#ckp-24,Child identity checked. Five store cancellation cases passed under race detection. Installed blocked I/O handling remains open.,../../reports/checkpoint-exit-proof-2026-12-14.md
 CKP-25,low,open,S25,L05,G5,../../security/findings-register.md#ckp-25,Marker-only interruptions keep both owners charged. Automatic recovery remains unavailable.,../../reports/ckp25-cold-marker-interruption-2026-12-14.md
 CKP-26,low,open,S28,,G5,../../security/findings-register.md#ckp-26,Ordinary restart ancestry accepted locally - installed mixed history pending,../../reports/s28-restart-ancestry-2026-12-14.md
 CKP-27,low,open,S28,,G5,../../security/findings-register.md#ckp-27,fixed - accepted input alone advances terminal activity,../../reports/terminal-idle-accounting-2026-12-14.md
@@ -448,7 +448,7 @@ AND-08,low,fixed,G6,,G6,../../security/findings-register.md#and-08,verify on imp
 AND-09,low,fixed,G6,,G6,../../security/findings-register.md#and-09,verify on impact,
 OPS-01,blocker,open,S35,L11,G7,../../security/findings-register.md#ops-01,Incident counter evidence and baseline window checked. Installed soak pending. Concurrent file-session budget checks passed locally at cfdc02f15. Process continuity checks passed locally at 2080a13ed.,../../reports/operations-2026-12-16.md
 OPS-02,blocker,open,S34,L07 L11 L18,G7,../../security/findings-register.md#ops-02,Recorded run and latency validation checked. Host baseline pending. Real descriptor overflow checked in isolated Linux at 82e609e7a.,../../reports/operations-2026-12-16.md
-OPS-03,high,open,S32,L11 L12,G7,../../security/findings-register.md#ops-03,Local sealed copy restored. df023a750 and c00396c57 check backup protection and identity before retention. Installed schedule and independent recovery pending. 16e3d510b checked inventory and metrics after interrupted retention. Same-day snapshots shared a retention slot. See ../../reports/scheduled-fenced-2026-12-16.md.,../../reports/scheduled-copy-2026-12-14.md
+OPS-03,high,open,S32,L11 L12,G7,../../security/findings-register.md#ops-03,Local sealed copy restored. df023a750 and c00396c57 check backup protection and identity before retention. Shipped timer and service defaults checked. Installed schedule and independent recovery pending. 16e3d510b checked inventory and metrics after interrupted retention. Same-day snapshots shared a retention slot. See ../../reports/scheduled-fenced-2026-12-16.md.,../../reports/scheduled-copy-2026-12-14.md
 OPS-04,high,open,S34,L11,G7,../../security/findings-register.md#ops-04,Prometheus forwarding and local Grafana rendering passed. Installed delivery and owner receipt pending.,execution.md#administrator-sessions-lifecycle-reads-and-alerts
 OPS-05,high,open,S33,L12,G7,../../security/findings-register.md#ops-05,Private CA receipt comparison passed - restored fleet recovery pending,../../design/authority-key-rotation.md
 OPS-06,high,open,S32,L12,G7,../../security/findings-register.md#ops-06,Synthetic timing and snapshot consistency passed. Installed recovery measurements and objectives pending.,../../reports/s32-recovery-timing-2026-12-14.md
@@ -458,7 +458,7 @@ OPS-09,medium,fixed,G7,,G7,../../security/findings-register.md#ops-09,verify on 
 OPS-10,medium,open,S34,L04 L07,G7,../../security/findings-register.md#ops-10,Classified exit counter and dashboard verified locally - installed checks open,../../reports/node-exit-observations-2026-12-14.md
 OPS-11,medium,fixed,G7,,G7,../../security/findings-register.md#ops-11,verify on impact,
 OPS-12,medium,open,S36,L11,G7,../../security/findings-register.md#ops-12,Opt-in superseded runtime event pruning tested. D-06 and other growth remain open.,../../reports/outbox-retention-2026-12-14.md
-OPS-13,medium,open,S34,L11,G7,../../security/findings-register.md#ops-13,Offline host and service routing checks passed. Policy and installed retention and delivery pending.,../../reports/s34-journal-configuration-2026-12-14.md
+OPS-13,medium,open,S34,L11,G7,../../security/findings-register.md#ops-13,Nine offline tests passed including backup service routing. Policy and installed retention through rotation and forwarding remain pending.,../../reports/s34-journal-configuration-2026-12-14.md
 OPS-14,medium,open,S36,L11,G7,../../security/findings-register.md#ops-14,Full aggregate counted 32768 operations locally. Retention and installed measurements pending.,../../reports/operation-step-cutoff-2026-12-14.md
 OPS-15,low,fixed,G7,,G7,../../security/findings-register.md#ops-15,verify on impact,
 OPS-16,low,fixed,G7,,G7,../../security/findings-register.md#ops-16,verify on impact,

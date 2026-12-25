@@ -21,10 +21,11 @@ import (
 // URL in DatabaseURLFile names a maintenance database on that server and a
 // role that may create databases; it is never the installation's own URL.
 type RestoreCheckOptions struct {
-	Backup          string
-	DatabaseURLFile string
-	PostgresBin     string
-	Timeout         time.Duration
+	Backup               string
+	BackupManifestSHA256 string // Optional independently retained digest of the selected manifest.
+	DatabaseURLFile      string
+	PostgresBin          string
+	Timeout              time.Duration
 }
 
 // RestoreCheck is the sanitized result of one restore verification. Database
@@ -55,7 +56,7 @@ func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
-	v, err := VerifyBackup(o.Backup)
+	v, err := VerifyBackupPinned(o.Backup, o.BackupManifestSHA256)
 	if err != nil {
 		return r, err
 	}

@@ -202,6 +202,7 @@ func TestStoreRejectsExtraAndHardlinkedArtifacts(t *testing.T) {
 }
 
 type cancelReader struct {
+	err    error
 	cancel context.CancelFunc
 	done   bool
 }
@@ -213,19 +214,73 @@ func (r *cancelReader) Read(b []byte) (int, error) {
 	r.done = true
 	n := copy(b, bytes.Repeat([]byte("x"), 4096))
 	r.cancel()
-	return n, nil
+	return n, r.err
 }
+
 func TestStoreCancellationDuringCopyRemovesOwnedStaging(t *testing.T) {
-	s, root, m, src := storeFixture(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	src.Root = &cancelReader{cancel: cancel}
-	if _, e := s.Publish(ctx, m, src); !errors.Is(e, context.Canceled) {
-		t.Fatal("copy cancellation not propagated", e)
+	for _, tc := range []struct {
+		name string
+		read error
+		want error
+	}{
+		{"data", nil, context.Canceled},
+		{"data and EOF", io.EOF, context.Canceled},
+		{"data and failure", io.ErrUnexpectedEOF, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, root, m, src := storeFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			src.Root = &cancelReader{cancel: cancel, err: tc.read}
+			src.Data = forbiddenReader{t}
+			durableHook = func(op durableOp) error {
+				if !op.Done && ctx.Err() != nil {
+					t.Errorf("unexpected %s after canceled read: %s", op.Kind, op.Label)
+				}
+				return nil
+			}
+			defer func() { durableHook = nil }()
+			if _, err := s.Publish(ctx, m, src); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			assertCanceledStageRemoved(t, root)
+		})
 	}
-	names, e := os.ReadDir(root)
-	if e != nil || len(names) != 0 {
-		t.Fatal("canceled copy leaked staging", e)
+}
+
+func TestStoreCancellationAtArtifactSync(t *testing.T) {
+	for _, name := range []string{RootFileName, StateFileName} {
+		t.Run(name, func(t *testing.T) {
+			s, root, m, src := storeFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if name == RootFileName {
+				// Cancellation must precede even validation of the next source.
+				src.Data = nil
+			}
+			durableHook = func(op durableOp) error {
+				if !op.Done && ctx.Err() != nil {
+					t.Errorf("unexpected %s after canceled sync: %s", op.Kind, op.Label)
+				}
+				if op.Done && op.Kind == "fsync" && op.Label == "publish-artifact:"+name && op.Err == nil {
+					cancel()
+				}
+				return nil
+			}
+			defer func() { durableHook = nil }()
+			if _, err := s.Publish(ctx, m, src); !errors.Is(err, context.Canceled) {
+				t.Fatal("cancellation at artifact sync", err)
+			}
+			assertCanceledStageRemoved(t, root)
+		})
+	}
+}
+
+func assertCanceledStageRemoved(t *testing.T, root string) {
+	t.Helper()
+	names, err := os.ReadDir(root)
+	if err != nil || len(names) != 0 {
+		t.Fatal("canceled publication left store entries", names, err)
 	}
 }
 

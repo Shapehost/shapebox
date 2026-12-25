@@ -81,7 +81,8 @@ for attempt in 1 2 3; do
 done
 run_cases ./internal/nodeteardown RetainedPublisherAcrossClusters RetainedPublisherAcrossClusters
 run_cases ./internal/cprecovery 'ScheduledBackupCycle|ScheduledInterruptedRetention|DropScratchRequiresNameAndOID|ScheduledBackupKeyIdentityCheck|BackupFailsWhenArtifactsDoNotReadBack|BackupRefusesOversizedArtifactsBeforeDump' \
-  ScheduledBackupCycle{,/changed_table_count,/sequence_maximum_off_by_one} \
+  ScheduledBackupCycle{,/changed_table_count,/sequence_maximum_off_by_one,/different_manifest} \
+  ScheduledBackupCycle/{changed_dump,changed_sealed_payload,canceled_publication} \
   ScheduledInterruptedRetention DropScratchRequiresNameAndOID \
   ScheduledBackupKeyIdentityCheck{,/own_bundle,/custody_identity_missing,/not_configured} \
   "ScheduledBackupKeyIdentityCheck/another_installation's_bundle" \
@@ -183,7 +184,7 @@ if [[ ${1-} == --hosted-disks ]]; then
     [[ $ready == true ]] || { echo "Bucket readiness failed ($listener, GET $anonymous, HEAD $signed)" >&2; exit 1; }
     SHAPEBOX_TEST_RECOVERY_DISKS=1 SHAPEBOX_TEST_S3_ENDPOINT="$endpoint" SHAPEBOX_TEST_S3_BUCKET="$bucket" \
       SHAPEBOX_TEST_S3_ACCESS_KEY="$access" SHAPEBOX_TEST_S3_SECRET_KEY="$secret" \
-      run_cases ./internal/machines ScheduledFencedDiskRecovery ScheduledFencedDiskRecovery{,/schedule}
+      run_cases ./internal/machines ScheduledFencedDiskRecovery ScheduledFencedDiskRecovery{,/schedule,/truncated_copy,/wrong_manifest,/takeover}
   )
 fi
 remaining=$(sql "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" "SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'")

@@ -30,7 +30,9 @@ func validStopState(s stopState, c machines.Command) bool {
 	if s.Version != 1 || s.OperationID != c.OperationID || s.CommandSHA256 != c.SHA256() || !qualificationHex32.MatchString(s.StopOperationID) {
 		return false
 	}
-	if s.Status != nil && (!s.Status.ValidObservation() || s.Status.State != "stopped" || s.Status.OperationID != c.OperationID || s.Status.CommandSHA256 != c.SHA256()) {
+	// A saved status replaces helper lookup on every retry. Reject a
+	// mismatched observation before it can become the durable stop proof.
+	if s.Status != nil && (!s.Status.ValidObservation() || s.Status.State != "stopped" || s.Status.OperationID != c.OperationID || s.Status.CommandSHA256 != c.SHA256() || !c.MatchesRuntimeObservation(*s.Status)) {
 		return false
 	}
 	// ValidObservation binds shutdown evidence to the start. Bind it to

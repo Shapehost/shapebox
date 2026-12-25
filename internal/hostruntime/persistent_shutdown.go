@@ -197,11 +197,12 @@ func (m *PersistentManager) StopAuthorized(ctx context.Context, id, commandSHA, 
 	if result.StopOperationID != stopID || !result.validFor(m.active) {
 		return m.active, ErrRecoveryRequired
 	}
-	m.active.Shutdown = &result
-	m.unfinishedShutdown = false
-	// The backend has already observed death and cleaned resources. Stop is now
-	// idempotent; the existing durable terminal path and reservation rules remain.
-	if e = m.stopLocked(); e != nil {
+	// Recheck the ordinary lifecycle fence after the blocking shutdown.
+	// Never switch to a checkpoint stop or repeat guest shutdown here.
+	if e = checkpointLifecycleFence(m.p.Workspace); e != nil {
+		return PersistentStatus{}, e
+	}
+	if e = m.publishStopLocked(&result); e != nil {
 		return PersistentStatus{}, e
 	}
 	return m.active, nil

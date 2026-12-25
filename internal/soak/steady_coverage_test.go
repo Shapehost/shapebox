@@ -63,6 +63,40 @@ func TestRecordedSampleConsistency(t *testing.T) {
 	}
 }
 
+func TestCleanupScrapeBoundaries(t *testing.T) {
+	a, b := soakPair()
+	b.baselineReserved = b.finalReserved
+	// B drains later. A sample just before B's drain is already outside
+	// the shared window but still has to agree with B's own boundary.
+	peer := writeRun(t, a)
+	for _, phase := range []string{PhaseDrain, PhaseFinal} {
+		for _, offset := range []time.Duration{-time.Nanosecond, 0} {
+			t.Run(phase+"/"+offset.String(), func(t *testing.T) {
+				dir := writeRun(t, b)
+				editSamples(t, dir, func(samples []Sample) []Sample {
+					extra := samples[3]
+					extra.Phase, extra.Time = phase, at(b.drain).Add(offset)
+					return append(samples[:3:3], extra, samples[3])
+				})
+				one, err := BuildReport(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				both, err := Combine([]string{dir, peer})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := offset == 0
+				for _, rep := range []Report{one, both} {
+					if rep.Pass != want || (rep.Observation != nil) != want {
+						t.Errorf("%s: pass=%v observation=%v, want both %v", rep.RunID, rep.Pass, rep.Observation != nil, want)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestSteadyScrapeGapsByTenant(t *testing.T) {
 	a, b := soakPair()
 	dir := writeRun(t, a)
@@ -219,5 +253,86 @@ func TestObservationWindowBoundsAndSparseData(t *testing.T) {
 	run.info.Interrupted = true
 	if observationWindow([]recordedRun{run}) != nil {
 		t.Fatal("credited interrupted recording")
+	}
+}
+
+// A batch records targets in completion order with their request start times.
+// Each case preserves per-target ordering, including the invalid recordings.
+func TestRecordedCrossTargetPhaseOrder(t *testing.T) {
+	a, b := soakPair()
+	record := func(t *testing.T, run fakeRun, scenario string) string {
+		t.Helper()
+		dir := writeRun(t, run)
+		info, err := readRunInfo(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info.Targets = append(info.Targets, "node")
+		raw, err := json.Marshal(info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, RunFile), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		editSamples(t, dir, func(samples []Sample) []Sample {
+			node := func(s Sample) Sample {
+				s.Target = "node"
+				s.Values = withProcessGauges(map[string]float64{})
+				return s
+			}
+			base, steady, final := samples[1], samples[2], samples[3]
+			late, drain := steady, steady
+			late.Time = info.DrainStart
+			drain.Phase, drain.Time = PhaseDrain, info.DrainStart
+			out := []Sample{
+				samples[0], node(samples[0]), base, node(base),
+				steady, node(steady), late, node(late),
+				drain, node(drain), final, node(final),
+			}
+			switch scenario {
+			case "reversed within phase":
+				out[7].Time = late.Time.Add(-time.Nanosecond)
+			case "baseline after steady":
+				out[3].Time = steady.Time
+				out[3], out[4] = out[4], out[3]
+			case "steady after drain":
+				out[7], out[8] = out[8], out[7]
+			case "drain after final":
+				out[9].Time = final.Time
+				out[9], out[10] = out[10], out[9]
+			case "drain predates steady":
+				// A batch dispatched in steady may start a scrape after
+				// DrainStart, but all subsequent batches must start later.
+				out[6].Time = late.Time.Add(time.Nanosecond)
+				out[8].Time = out[6].Time
+			case "final predates failed drain":
+				out[8] = Sample{Time: final.Time.Add(time.Nanosecond), Phase: PhaseDrain, Target: "cp", Error: "unreachable"}
+				out[10].Time = out[8].Time
+			}
+			return out
+		})
+		return dir
+	}
+	peer := record(t, b, "simultaneous")
+	for _, name := range []string{"simultaneous", "reversed within phase", "baseline after steady", "steady after drain", "drain after final", "drain predates steady", "final predates failed drain"} {
+		t.Run(name, func(t *testing.T) {
+			dir := record(t, a, name)
+			one, err := BuildReport(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			both, err := Combine([]string{peer, dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := name == "simultaneous" || name == "reversed within phase"
+			for _, rep := range []Report{one, both} {
+				c := check(rep, "recorded_run")
+				if c == nil || c.Target != a.id || c.Status != statusOf(want) || rep.Pass != want || (rep.Observation != nil) != want {
+					t.Errorf("%s: check=%+v pass=%v observation=%v", rep.RunID, c, rep.Pass, rep.Observation != nil)
+				}
+			}
+		})
 	}
 }

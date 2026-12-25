@@ -1,7 +1,9 @@
 package serviceinstall
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"os"
 	"reflect"
 )
@@ -11,11 +13,25 @@ type upgradeDeliveryReview struct {
 	snapshot *upgradeJournalSnapshot
 }
 
-// compareFirstReport is a read-only fixture under the caller's installation
-// lock and DATA pin. Only this review tolerates the exact terminal marker.
-// The caller supplies the authenticated reporter. Successful comparison
-// cannot establish running binary identity or authorize acknowledgement.
-func (w upgradeIssuerWitness) compareFirstReport(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reporter string, capability []byte) error {
+// compareFirstReportLocked composes the offline reader and journal responder
+// under the same retained installation lock. Both have independently supplied
+// pins. Neither side may select a planning response for first delivery.
+func (w upgradeIssuerWitness) compareFirstReportLocked(ctx context.Context, data *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reporter string, capability []byte, responder upgradeCurrentResponder) error {
+	if upgradeReviewExpired(ctx) || len(capability) > 16<<10 || reporter != s.NodeID ||
+		s.firstReportSHA256 != "" || len(w.Key) != ed25519.PublicKeySize || !responder.catalog.boundedPins() ||
+		!bytes.Equal(responder.issuer, w.Key) || !bytes.Equal(responder.catalog.Witness, s.Witness) {
+		return ErrRecoveryRequired
+	}
+	// The issuer's first callback precedes both journal challenges.
+	responder.catalog = responder.catalog.clonePins()
+	responder.issuer = bytes.Clone(responder.issuer)
+	s.firstReportSHA256 = hash(capability)
+	s.Fetch = func(ctx context.Context, node string, nonce [32]byte) (upgradeCurrentReply, error) {
+		if hash(capability) != s.firstReportSHA256 {
+			return upgradeCurrentReply{}, ErrRecoveryRequired
+		}
+		return responder.replyFirstReportLocked(ctx, data, node, nonce, capability)
+	}
 	return verifyUpgradeReportMarker(ctx, data, capability, func(ctx context.Context, terminal upgradeReport) (string, error) {
 		// The witnessed journal must belong to this DATA directory, even
 		// when an exact copy of every record is available on another host.
@@ -25,6 +41,12 @@ func (w upgradeIssuerWitness) compareFirstReport(ctx context.Context, data *os.F
 		plan, err := ParsePlan([]byte(s.Initial.Plan))
 		root, statErr := lockedUpgradeDataStamp(data)
 		if err != nil || statErr != nil || plan.Snapshot.DataDir != data.Name() || plan.Snapshot.DataDevice != root.Dev || plan.Snapshot.DataInode != root.Ino {
+			return "", ErrRecoveryRequired
+		}
+		// Pin the complete journal before the first issuer or journal
+		// callback, including replacements that preserve every byte.
+		before, err := scanUpgradeJournal(data, &terminal)
+		if err != nil || upgradeReviewExpired(ctx) {
 			return "", ErrRecoveryRequired
 		}
 		var receipt string
@@ -45,7 +67,7 @@ func (w upgradeIssuerWitness) compareFirstReport(ctx context.Context, data *os.F
 		// Both witness refreshes run after the scanner's own second walk.
 		// Recheck file identities and bytes through the last callback.
 		final, err := scanUpgradeJournal(data, &terminal)
-		if err != nil || delivery.snapshot == nil || !reflect.DeepEqual(delivery.snapshot, final) || upgradeReviewExpired(ctx) {
+		if err != nil || !reflect.DeepEqual(before, delivery.snapshot) || !reflect.DeepEqual(before, final) || upgradeReviewExpired(ctx) {
 			return "", ErrRecoveryRequired
 		}
 		return receipt, nil

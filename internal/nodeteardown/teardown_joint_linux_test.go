@@ -806,8 +806,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 				next.compare(t, ctx)
 				// Creation, contention, six locked substitutions, success, authority outage
 				// and pre-apply comparison with fixture restoration. The last lock
-				// covers four builds, three history walks and two repeat walks.
-				if locks != 11 || builds != 18 || drains != 31 {
+				// adds two local builds and drains for wrong confirmation and
+				// rehashed plan before the four successful comparison builds.
+				if locks != 11 || builds != 20 || drains != 33 {
 					t.Fatal("incomplete service identity review", locks, builds, drains)
 				}
 				unlocked()

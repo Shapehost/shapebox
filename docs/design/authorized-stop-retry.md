@@ -661,3 +661,17 @@ verification. Absence alone cannot establish release.
 The three source checks for journal barriers, route indexes and pool
 readers passed on Linux ARM64. The disk and joint approval fixtures
 also passed again. Production retry remains disabled.
+
+## Ownership during ordinary stop publication
+
+A verified guest shutdown alone cannot release the workspace lock. The
+ordinary authorized stop must create its own lifecycle intent, complete
+backend cleanup and sync the terminal record before replacing the active
+observation. An existing intent or terminal, a cleanup error or a failed
+directory sync leaves the session fenced. A visible file after a failed
+sync cannot establish durability. Closing the manager can retry physical
+cleanup but cannot repeat the guest request or settle the operation.
+
+The [Linux regression cases](../../internal/hostruntime/persistent_terminal_linux_test.go)
+exercise that boundary in one manager. They grant no restart repair or
+automatic retry and do not establish installed recovery after power loss.

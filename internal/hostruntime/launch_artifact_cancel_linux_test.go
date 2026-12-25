@@ -55,6 +55,13 @@ func TestLaunchArtifactCancelClone(t *testing.T) {
 				}
 				err := reflinkPinnedTimed(ctx, Artifact{Path: src, SHA256: generationDigest(data)}, dst, uint32(os.Geteuid()), uint32(os.Getegid()), clone, launch, step)
 				launch.beforeCleanup()
+				want := itemRoot
+				if step == artifactDataVerify {
+					want = itemData
+				}
+				if launch.item != want || launch.longest != (artifactInterval{artifactClone, want, time.Second}) {
+					t.Fatalf("wrong interrupted disk or longest interval: %v %+v", launch.item, launch.longest)
+				}
 				if !errors.Is(err, context.DeadlineExceeded) || launch.artifactPart != artifactClone || launch.artifactTime[artifactClone] != time.Second {
 					t.Fatalf("clone deadline reported as %s after %s: %v", artifactStepNames[launch.artifactPart], launch.artifactTime[artifactClone], err)
 				}

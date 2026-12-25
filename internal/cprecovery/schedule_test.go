@@ -564,7 +564,7 @@ func TestSealRoundTripAndRefusals(t *testing.T) {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			dir, dump := bigBackup(t, size)
 			v, _ := VerifyBackup(dir)
-			digest, keyID, err := SealBackup(dir, key)
+			digest, keyID, err := SealBackup(dir, key, v.ManifestSHA256)
 			if err != nil || keyID == "" || digest.Bytes == 0 {
 				t.Fatal(err)
 			}
@@ -1348,5 +1348,38 @@ func TestPruneIncompleteEntryWithMultipleFiles(t *testing.T) {
 	}
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 		t.Fatal("incomplete directory remained", err)
+	}
+}
+
+func TestSealRejectsAnotherValidSealOfSameBackup(t *testing.T) {
+	dir, _ := bigBackup(t, 100)
+	v, err := VerifyBackup(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(privateDir(t), "backup.key")
+	if err := GenerateWrappingKey(key); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := SealBackup(dir, key, v.ManifestSHA256); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, sealedFile)
+	prior, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	saved := sealWritten
+	defer func() { sealWritten = saved }()
+	sealWritten = func(path string) {
+		if err := os.WriteFile(path, prior, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := SealBackup(dir, key, v.ManifestSHA256); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "sealed bytes changed") {
+		t.Fatal("accepted a different seal", err)
 	}
 }

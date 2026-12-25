@@ -158,6 +158,9 @@ func TestScheduledTakeoverAcrossClusters(t *testing.T) {
 	opts.KeyBundle = stale
 	refuseUntouched("keys")
 	opts.KeyBundle = current
+	opts.BackupManifestSHA256 = strings.Repeat("0", 64)
+	refuseUntouched("verify_backup")
+	opts.BackupManifestSHA256 = status.ManifestSHA256
 	r, err := Restore(t.Context(), opts)
 	if err != nil || !r.Completed || r.CleanupSyncUnconfirmed {
 		t.Fatal("restore", err)

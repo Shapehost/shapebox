@@ -42,8 +42,12 @@ originals separately if a setting uses unsupported syntax.
 For each installed Shapebox service, use a separate authorized export of
 these seven properties. Substitute `shapebox-control-plane.service`,
 `shapebox-helper.service` or `shapebox-network.service` for the node
-unit as appropriate. Keep the original in restricted storage and check
-the command's exit status. The `--all` flag preserves empty values.
+unit as appropriate. If the [backup schedule](control-plane-backup-schedule.md)
+is installed, also collect a separate export for
+`shapebox-control-plane-backup.service`. The timer only triggers the job.
+Review the service for its output and error routes. Keep each original
+in restricted storage and check the command's exit status. The `--all`
+flag preserves empty values.
 
 ```sh
 LC_ALL=C systemctl show --no-pager --all \
