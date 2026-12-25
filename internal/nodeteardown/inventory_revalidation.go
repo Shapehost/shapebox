@@ -26,6 +26,7 @@ type inventoryRevalidation struct {
 // A reopened review has only the plan-specific callback. The commitment
 // must come from custody independent of the candidate and response.
 type assignmentPlanRefresh struct {
+	preApply   bool
 	plan       teardownproof.AssignmentPlan
 	commitment [32]byte
 	fetch      func(context.Context, [32]byte, teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error)
@@ -81,7 +82,11 @@ func (r inventoryRevalidation) refresh(ctx context.Context, current inventoryAut
 	var err error
 	if r.bound != nil {
 		b := *r.bound
-		message, err = e.PlanMessage(b.plan, nonce)
+		if b.preApply {
+			message, err = e.PreApplyMessage(b.plan, nonce)
+		} else {
+			message, err = e.PlanMessage(b.plan, nonce)
+		}
 		fetch = func(ctx context.Context, nonce [32]byte) (teardownproof.Revalidation, []byte, error) {
 			return b.fetch(ctx, nonce, b.plan)
 		}

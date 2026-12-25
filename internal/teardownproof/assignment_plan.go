@@ -17,6 +17,16 @@ type AssignmentPlan struct {
 // PlanMessage binds a fresh observation to all ten fixed-width pins in
 // declaration order. It cannot extend the approved window or authorize apply.
 func (r Revalidation) PlanMessage(plan AssignmentPlan, nonce [32]byte) ([]byte, error) {
+	return r.assignmentMessage("shapebox/teardown-assignment-plan/v1\x00", plan, nonce)
+}
+
+// PreApplyMessage binds a fresh observation of the same retained plan to
+// a distinct purpose. It never grants authority to change the installation.
+func (r Revalidation) PreApplyMessage(plan AssignmentPlan, nonce [32]byte) ([]byte, error) {
+	return r.assignmentMessage("shapebox/teardown-assignment-pre-apply/v1\x00", plan, nonce)
+}
+
+func (r Revalidation) assignmentMessage(domain string, plan AssignmentPlan, nonce [32]byte) ([]byte, error) {
 	pins, err := r.planPins(plan)
 	if err != nil {
 		return nil, err
@@ -25,7 +35,7 @@ func (r Revalidation) PlanMessage(plan AssignmentPlan, nonce [32]byte) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	msg := append([]byte("shapebox/teardown-assignment-plan/v1\x00"), pins...)
+	msg := append([]byte(domain), pins...)
 	return append(msg, observation...), nil
 }
 

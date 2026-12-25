@@ -1055,6 +1055,16 @@ requests or database access. The responder retains the selector and
 original files through the last witness comparison. These private checks
 do not create a durable authorization or enable mutation.
 
+For ordinary assignments, the [private pre-apply observation](../../internal/nodeteardown/inventory_assignment_plan_linux.go)
+requires a caller-held exclusive DATA lock. It reopens the saved record
+and checks its digest, the installer plan and the local workspace graph.
+The issuer checks both administrator accounts and compares the witnessed
+history and retained files before and after signing. The [assignment
+message](../../internal/teardownproof/assignment_plan.go) uses a separate
+purpose from plan confirmation. The fixture selects that purpose independently
+of the node request. This path returns only a comparison result. It cannot
+turn a saved plan into permission to apply or modify any archive.
+
 The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
 checks the candidate against the blocked plan, request and workspace graph.
 The current v1 plan does not bind the exact signed export. The
