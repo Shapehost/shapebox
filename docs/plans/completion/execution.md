@@ -6253,6 +6253,43 @@ passed under the race detector. HTTP integration vet passed and the
 loopback PostgreSQL 16.16 server stopped. L17 remains held for public
 DNS, certificate trust, installed authority, browser and guest evidence.
 
+At `3e654ecb3` Chromium selected the project and opened Web preview
+from the machine row. It entered port 8080, retried the fixture's
+route through Prepare preview, opened the new tab and dismissed the
+panel after ticket cleanup. All twelve shuffled executions passed
+under the race detector. HTTP integration vet passed and the disposable
+PostgreSQL 16.16 server stopped. The fixture still supplies the login
+session and pending route key. L17 remains open.
+
+## Customer relay in Chromium on 17 December
+
+At `823314642` Chromium 151.0.7922.34 loaded the
+[loopback guest through the gateway and relay](../../design/customer-preview-domains.md#customer-relay-in-chromium-on-17-december-2026).
+The test checked attachment release and refused the same browser cookie
+after withdrawal, before route revocation. All twelve shuffled browser,
+management and handshake executions passed under the race detector.
+HTTP integration vet passed and the disposable PostgreSQL 16.16 server
+stopped. L17 remains open for installed and public evidence.
+
+At `2b1bb16a4` the loopback node presented its registered test
+certificate on the control and data WebSockets. The server verified
+both TLS 1.3 handshakes and refused a client without a certificate
+before HTTP. The browser, management, handshake and terminal reconnect
+tests passed 15 executions across three shuffled race runs. HTTP
+integration vet passed. The PostgreSQL 16.16 fixture stopped. L17
+still requires installed identities and public browser evidence.
+
+## Customer stream interruption on 17 December
+
+At `f1043c5ef` both [withdrawal cases](../../design/customer-preview-domains.md#withdrawal-during-an-active-response-on-17-december-2026)
+passed three shuffled race runs. The six loopback intervals from starting
+the withdrawal checks to confirming client truncation were 228–238 ms
+rounded to milliseconds. The guest disconnected and the gateway released
+the attachment before expiry in each case. All 18 top-level executions
+passed, including Chromium, handshake, management and terminal reconnect.
+Integration vet passed for HTTP and machines. The disposable PostgreSQL
+16.16 server stopped. L17 still requires installed and public evidence.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6507,6 +6544,21 @@ selection while a second project continued to work.
 The browser used loopback, test certificate pins and a simulated guest.
 Public DNS, trusted TLS, installed operator and gateway behavior and
 withdrawal during real guest traffic still need independent evidence.
+
+## Active preview relay on 24 December
+
+At the first listener cancellation the stream ended before the test
+observed the node close. After synchronizing on handler return, all
+[three interruptions](../../design/customer-preview-domains.md#listener-cancellation-during-an-active-response-on-24-december)
+passed three consecutive runs under the race detector. Each run checked
+the unexpired attachment, live route and session after release.
+
+All fifteen selected tests passed without skips with PostgreSQL 16.16
+and the race detector. Chromium 151.0.7922.34 submitted the panel ticket
+through the dashboard and reached the loopback guest via the relay.
+A separate HTTP client exercised active interruption. The node and guest
+were simulated. Installed enrollment, public trust, real guest traffic
+and public browser isolation remain open.
 
 ## Qualified identity and joint evidence on 24 December
 
@@ -7030,3 +7082,40 @@ and shuffling. Integration vet passed for all four packages. The
 database servers stopped. This browser used the existing route and
 a simulated guest page. Idle monitoring, public routing and installed
 shutdown still require separate evidence.
+
+## Fresh preview admission from Chromium on 24 December
+
+The [browser driver](../../../internal/httpapi/testdata/customer_preview.mjs)
+now runs fresh creation and replay separately. The fresh run leaves
+the request key to the shipped dashboard. The stored key matched the
+key from the browser's POST body. Replay submitted the original fixture
+key. PostgreSQL showed one bound
+route with the host derived from that key, one consumed ticket and one
+released attachment. The simulated node observed one discovery. Both
+cases checked the exact submitted ticket and delivered the guest page
+through the loopback relay in Chromium 151.0.7922.34.
+
+All eight selected HTTP tests and four gateway tests passed with race
+detection. Separate HTTP clients verified interruption during listener
+cancellation, SQL withdrawal and operator withdrawal. Integration vet
+passed for HTTP, machines and gateway. PostgreSQL 16.16 stopped.
+The node and guest were simulated. Public DNS, trusted deployment TLS
+and installed withdrawal during guest traffic remain open.
+
+## Browser withdrawal and hosted restore evidence on 25 December
+
+In the [fresh browser case](../../../internal/httpapi/preview_customer_browser_integration_test.go)
+Chromium sent its original cookie on a second navigation. SQL withdrawal
+before gateway authorization produced a non-cacheable 409 without a
+redirect, new cookie or second guest request. The route and session
+were still live and the node remained connected. Six HTTP tests passed
+under race detection with PostgreSQL 16.16, including fresh and replay
+browser cases and all three stream interruption cases. Integration vet
+passed. The guest and operator were fixtures. Public routing remains open.
+
+The [separate-cluster restore job](https://github.com/Shapehost/shapebox/actions/runs/51690815469/job/159788516466)
+on `ae0d84847` reported all 54 results required by that revision's
+runner. This included split roles, scheduled startup and takeover,
+customer route and access fencing and the full disaster recovery case.
+No temporary databases or roles remained and both servers stopped.
+This run predates the additional customer record reload assertions.

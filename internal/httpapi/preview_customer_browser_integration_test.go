@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,17 +34,14 @@ func TestCustomerPreviewBrowser(t *testing.T) {
 	if err != nil || !oidcBrowserDatabaseAllowed(cfg) {
 		t.Fatal("isolated loopback database required")
 	}
-	testPreviewManagement(t, true, true)
+	t.Run("fresh", func(t *testing.T) { runPreviewScenario(t, customerFreshBrowser) })
+	t.Run("replay", func(t *testing.T) { runPreviewScenario(t, customerBrowser) })
 }
 
-func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *previewgateway.Gateway, token, project, machine, host string) {
+func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *previewgateway.Gateway, token, project, machine, replayHost string, routeHost func() string, withdraw func()) (*http.Cookie, string) {
 	t.Helper()
 	material, leaf, dashboardKey := customerBrowserCertificates(t)
 	defer clear(material.KeyPEM)
-	config, err := gateway.CustomerTLSConfig(ctx, material)
-	if err != nil || config == nil {
-		t.Fatal("customer gateway TLS configuration failed")
-	}
 	pin := func(der []byte) string {
 		t.Helper()
 		cert, err := x509.ParseCertificate(der)
@@ -53,28 +51,42 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 		hash := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 		return base64.StdEncoding.EncodeToString(hash[:])
 	}
-	start := func(handler http.Handler, cfg *tls.Config) *httptest.Server {
+	newServer := func(handler http.Handler) *httptest.Server {
 		server := httptest.NewUnstartedServer(handler)
 		server.Config.ReadHeaderTimeout = 5 * time.Second
 		server.Config.ErrorLog = log.New(io.Discard, "", 0)
-		// StartTLS would add a default certificate to the customer gateway.
-		server.Listener = tls.NewListener(server.Listener, cfg)
-		server.Start()
 		return server
 	}
-	dashboard := start(h, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: material.Dashboard, PrivateKey: dashboardKey}}})
+	dashboard := newServer(h)
+	dashboard.Listener = tls.NewListener(dashboard.Listener, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: material.Dashboard, PrivateKey: dashboardKey}}})
+	dashboard.Start()
 	defer dashboard.Close()
 
-	// Only the guest page is a stub. Match its request to the exact secure
-	// cookie issued by the real gateway before acknowledging the navigation.
+	// Match the browser's request to the exact secure cookie issued by
+	// bootstrap before letting the gateway relay the navigation.
 	var issued atomic.Pointer[[32]byte]
-	var visited, unsafeRequest atomic.Bool
-	preview := start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var visited atomic.Pointer[http.Cookie]
+	var unsafeRequest atomic.Bool
+	// Hold the next navigation after the signed-in tab sends its cookie,
+	// then withdraw on the test goroutine before gateway authorization.
+	landed := make(chan struct{})
+	recheck := make(chan struct{})
+	resume := make(chan struct{})
+	var handlers sync.RWMutex
+	var draining bool
+	preview := newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlers.RLock()
+		defer handlers.RUnlock()
+		if draining {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		reject := func() {
 			unsafeRequest.Store(true)
 			w.WriteHeader(http.StatusForbidden)
 		}
-		if r.TLS == nil || r.TLS.ServerName != host || r.Host != host+":8443" || r.Header.Get("Authorization") != "" {
+		host := routeHost()
+		if host == "" || r.TLS == nil || r.TLS.ServerName != host || r.Host != host+":8443" || r.Header.Get("Authorization") != "" {
 			reject()
 			return
 		}
@@ -108,52 +120,119 @@ func runCustomerBrowser(t *testing.T, ctx context.Context, h *Handler, gateway *
 			}
 			w.WriteHeader(resp.StatusCode)
 			io.Copy(w, resp.Body)
-		case r.Method == http.MethodGet && r.RequestURI == "/":
+		case r.Method == http.MethodGet && (r.RequestURI == "/" || r.RequestURI == "/after-withdrawal"):
 			cookies := r.Cookies()
 			digest := issued.Load()
 			if digest == nil || len(r.Header.Values("Referer")) != 0 || len(r.Header.Values("Cookie")) != 1 || len(cookies) != 1 || cookies[0].Name != previewgateway.CookieName || sha256.Sum256([]byte(cookies[0].Value)) != *digest {
 				reject()
 				return
 			}
-			visited.Store(true)
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			io.WriteString(w, `<!doctype html><title>Preview fixture</title><link rel="icon" href="data:,">`)
+			if r.RequestURI == "/after-withdrawal" {
+				if withdraw == nil || r.Header.Get("Sec-Fetch-Dest") != "document" {
+					reject()
+					return
+				}
+				select {
+				case <-landed:
+				case <-r.Context().Done():
+					return
+				case <-resume:
+					reject()
+					return
+				}
+				select {
+				case recheck <- struct{}{}:
+				case <-r.Context().Done():
+					return
+				case <-resume:
+					reject()
+					return
+				}
+				<-resume
+				gateway.ServeHTTP(w, r)
+				return
+			}
+			gateway.ServeHTTP(w, r)
+			if visited.CompareAndSwap(nil, cookies[0]) {
+				close(landed)
+			} else {
+				unsafeRequest.Store(true)
+			}
 		case r.Method == http.MethodGet && r.RequestURI == "/favicon.ico":
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			reject()
 		}
-	}), config)
+	}))
+	listener, err := gateway.CustomerListener(ctx, preview.Listener, material)
+	if err != nil || listener == nil {
+		preview.Listener.Close()
+		t.Fatal("customer gateway TLS listener failed")
+	}
+	preview.Listener = listener
+	preview.Start()
 	defer preview.Close()
 
 	input, err := json.Marshal(map[string]any{
 		"dashboardAddr": dashboard.Listener.Addr().String(), "gatewayAddr": preview.Listener.Addr().String(),
 		"pins":  []string{pin(material.Dashboard[0]), pin(leaf)},
-		"token": token, "project": project, "machine": machine, "host": host,
+		"token": token, "project": project, "machine": machine, "host": replayHost,
 	})
 	if err != nil {
 		t.Fatal("browser input encoding failed")
 	}
 	defer clear(input)
-	cmd := exec.CommandContext(ctx, "node", "testdata/customer_preview.mjs")
+	child, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(child, "node", "testdata/customer_preview.mjs")
 	for _, key := range []string{"PATH", "HOME", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH", "SHAPEBOX_PLAYWRIGHT_MODULE"} {
 		if value, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
 	cmd.Stdin = bytes.NewReader(input)
-	out, err := cmd.Output()
-	var report struct {
-		Passed         bool
-		Stage, Version string
+	var out []byte
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		out, err = cmd.Output()
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	select {
+	case <-recheck:
+		func() {
+			defer close(resume)
+			withdraw()
+		}()
+		<-done
+	case <-done:
+		close(resume)
+		if withdraw != nil {
+			t.Error("missing live browser withdrawal check")
+		}
 	}
-	if json.Unmarshal(out, &report) != nil || err != nil || !report.Passed || !visited.Load() || unsafeRequest.Load() || !regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,4}$`).MatchString(report.Version) {
+	// Chromium can finish reading before the gateway releases the attachment.
+	// CustomerListener.Close also disconnects accepted sockets, so wait for
+	// active handlers and prevent new gateway work before closing it.
+	handlers.Lock()
+	draining = true
+	handlers.Unlock()
+	preview.Close()
+	cookie := visited.Load()
+	var report struct {
+		Passed                     bool
+		Stage, Version, RequestKey string
+	}
+	if json.Unmarshal(out, &report) != nil || err != nil || !report.Passed || cookie == nil || unsafeRequest.Load() || !regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,4}$`).MatchString(report.Version) {
 		switch report.Stage {
-		case "startup", "dashboard", "prepare", "submit", "headers", "form", "response", "preview", "cookies", "ticket cleanup":
+		case "startup", "dashboard", "project", "machine", "prepare", "submit", "headers", "form", "response", "preview", "cookies", "ticket cleanup", "dismiss", "withdrawal":
 		default:
 			report.Stage = "unknown"
 		}
-		t.Fatalf("customer browser failed at %s (bootstrap=%t navigation=%t unsafe=%t)", report.Stage, issued.Load() != nil, visited.Load(), unsafeRequest.Load())
+		t.Fatalf("customer browser failed at %s (bootstrap=%t navigation=%t unsafe=%t)", report.Stage, issued.Load() != nil, cookie != nil, unsafeRequest.Load())
 	}
 	t.Log("customer bootstrap and preview cookie verified in Chromium", report.Version)
+	return cookie, report.RequestKey
 }

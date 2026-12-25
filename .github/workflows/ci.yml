@@ -549,6 +549,21 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
+        env:
+          POSTGRES_PASSWORD: postgres # fixed test value, see the postgres job
+          POSTGRES_DB: shapebox_test
+          POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=off
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql/data:size=900m
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d shapebox_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -561,11 +576,24 @@ jobs:
         with:
           node-version: "22.22.3"
           package-manager-cache: false
+      - name: Compile the customer preview browser fixture
+        run: |
+          mkdir -p "$RUNNER_TEMP/preview"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOPATH=/tmp/go -e CGO_ENABLED=0 -e GOTOOLCHAIN=local \
+            -v "$GITHUB_WORKSPACE:/src:ro" -w /src -v "$RUNNER_TEMP/preview:/out" \
+            mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
+            go test -buildvcs=false -mod=readonly -tags integration -c -o /out/httpapi.test ./internal/httpapi
       - name: Install Chromium for workflow tests
         working-directory: scripts/lab
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Require fresh and replay customer previews in Chromium
+        env:
+          TMPDIR: ${{ runner.temp }}
+          SHAPEBOX_PLAYWRIGHT_MODULE: ${{ github.workspace }}/scripts/lab/node_modules/playwright/index.mjs
+          SHAPEBOX_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/shapebox_test?sslmode=disable
+        run: bash scripts/ci/customer-preview-browser.sh "$RUNNER_TEMP/preview/httpapi.test"
       - name: node:test on every Node test file
         env:
           TMPDIR: ${{ runner.temp }}

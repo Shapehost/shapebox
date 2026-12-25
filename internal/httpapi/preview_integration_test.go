@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -294,11 +295,11 @@ func TestPreviewDataExactAcknowledgementAndCancellation(t *testing.T) {
 }
 
 func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
-	testPreviewManagement(t, false, false)
+	runPreviewScenario(t, sharedManagement)
 }
 
 func TestCustomerPreviewManagement(t *testing.T) {
-	testPreviewManagement(t, true, false)
+	runPreviewScenario(t, customerManagement)
 }
 
 // Use the configured HTTPS dashboard origin and host-only session cookie.
@@ -375,9 +376,32 @@ func customerPreviewDashboard(t *testing.T, f *eventFixture, ctx context.Context
 	return h
 }
 
-func testPreviewManagement(t *testing.T, customer, browser bool) {
+type previewScenario int
+
+const (
+	sharedManagement previewScenario = iota
+	customerManagement
+	customerBrowser
+	customerFreshBrowser
+	customerSQLWithdrawal
+	customerOperatorWithdrawal
+	customerListenerCancel
+)
+
+func TestCustomerPreviewStreamWithdrawal(t *testing.T) {
+	t.Run("listener cancel", func(t *testing.T) { runPreviewScenario(t, customerListenerCancel) })
+	t.Run("sql", func(t *testing.T) { runPreviewScenario(t, customerSQLWithdrawal) })
+	t.Run("operator", func(t *testing.T) { runPreviewScenario(t, customerOperatorWithdrawal) })
+}
+
+func runPreviewScenario(t *testing.T, scenario previewScenario) {
 	t.Helper()
-	f, machine, _ := terminalRunningFixture(t)
+	customer := scenario != sharedManagement
+	fresh := scenario == customerFreshBrowser
+	browser := scenario == customerBrowser || fresh
+	listenerOnly := scenario == customerListenerCancel
+	streaming := listenerOnly || scenario == customerSQLWithdrawal || scenario == customerOperatorWithdrawal
+	f, machine, _, identity := terminalRunningWithIdentity(t, newEventFixture(t))
 	timeout := 15 * time.Second
 	if browser {
 		timeout = time.Minute
@@ -396,7 +420,7 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		binding, withdraw = machines.CustomerHTTPFixture(t, f.handler.machines, p, ctx, f.project, dashboard, "https://apps.example.net:8443", baseOrigin)
+		binding, withdraw = machines.CustomerHTTPWithdrawalFixture(t, f.handler.machines, p, ctx, f.project, dashboard, "https://apps.example.net:8443", baseOrigin, scenario == customerOperatorWithdrawal)
 	}
 	policy, e := previeworigin.New(dashboard, baseOrigin)
 	if e != nil {
@@ -437,44 +461,107 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 		f.handler.previewPolicy = &policy
 		f.handler.previewManagementSlots = streamlimit.New(previewManagementCapacity, streamlimit.DefaultShares())
 	}
-	var der []byte
-	if e = f.db.QueryRowContext(ctx, `SELECT certificate_pem FROM node_certificates WHERE node_id='node-a' AND status='active'`).Scan(&der); e != nil {
-		t.Fatal(e)
-	}
-	cert, e := x509.ParseCertificate(der)
-	if e != nil {
-		t.Fatal(e)
-	}
-	// Simulated node transport supplies a real enrolled certificate to the store;
-	// this validates HTTP/store binding, not a real guest or mTLS handshake.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{previewrelay.ControlProtocol}})
-		if e == nil {
-			broker.ServeNode(r.Context(), "node-a", cert, c, func(context.Context) error { return nil })
+	// Use only the enrolled test leaf as the client trust anchor. The
+	// node client trusts only the temporary loopback server certificate.
+	roots := x509.NewCertPool()
+	roots.AddCert(identity.Leaf)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || len(r.TLS.VerifiedChains) == 0 || !r.TLS.VerifiedChains[0][0].Equal(identity.Leaf) {
+			t.Error("relay did not authenticate the enrolled leaf")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if customer {
+			customerHandler.ServeHTTP(w, r)
+			return
+		}
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{previewrelay.ControlProtocol}})
+		if err == nil {
+			broker.ServeNode(r.Context(), "node-a", r.TLS.PeerCertificates[0], c, func(context.Context) error { return nil })
 		}
 	}))
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}
+	server.StartTLS()
 	defer server.Close()
-	node, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{Subprotocols: []string{previewrelay.ControlProtocol}})
+	nodeURL := "wss" + strings.TrimPrefix(server.URL, "https")
+	transport := server.Client().Transport.(*http.Transport).Clone()
+	transport.TLSClientConfig.Certificates = []tls.Certificate{identity}
+	transport.Proxy = nil
+	client := &http.Client{Transport: transport}
+	defer client.CloseIdleConnections()
+	nodeHost := ""
+	if customer {
+		nodeHost = customerHandler.host
+		// Use the same trusted server without presenting the node identity.
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/nodes/preview-relay", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = nodeHost
+		resp, err := server.Client().Do(req)
+		if resp != nil {
+			resp.Body.Close()
+			t.Fatal("missing node certificate reached HTTP")
+		}
+		if err == nil || !strings.Contains(err.Error(), "certificate required") {
+			t.Fatal("expected a TLS certificate request refusal", err)
+		}
+
+	}
+	node, _, e := websocket.Dial(ctx, nodeURL+"/v1/nodes/preview-relay", &websocket.DialOptions{HTTPClient: client, Host: nodeHost, Subprotocols: []string{previewrelay.ControlProtocol}})
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer node.CloseNow()
+	expectedHost, err := policy.RouteHost(f.project, machine, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fresh admission uses the dashboard's own random request key. Check
+	// the host against the stored binding before accepting any browser traffic.
+	routeHost := func() string {
+		if !fresh {
+			return expectedHost
+		}
+		var key, host string
+		err := f.db.QueryRowContext(ctx, `SELECT request_key,expected_host FROM preview_routes
+    WHERE project_id=$1 AND machine_id=$2 AND customer_binding_id IS NOT NULL AND phase='ready'`, f.project, machine).Scan(&key, &host)
+		want, e := policy.RouteHost(f.project, machine, key)
+		if err != nil || e != nil || want != host || len(key) != 32 {
+			return ""
+		}
+		return host
+	}
+	var discoveries atomic.Int32
+	var guest *customerGuest
+	if browser || streaming {
+		guest = newCustomerGuest(t, ctx, client, nodeURL, nodeHost, routeHost, streaming)
+	}
 	done := make(chan struct{})
 	unexpectedOpen := make(chan struct{})
 	go func() {
 		defer close(done)
+		var result guestpreview.DiscoveryResult
 		for {
 			var q previewrelay.Request
 			if previewrelay.ReadJSON(ctx, node, &q) != nil {
 				return
 			}
 			_, hash, e := q.Binding()
-			if e != nil || q.Discovery == nil {
+			if e != nil {
 				close(unexpectedOpen)
 				return
 			}
-			result := guestpreview.DiscoveryResult{Version: 1, Discovery: *q.Discovery, RequestSHA256: hash, Epochs: guestpreview.Epochs{GuestBootID: "01234567-89ab-cdef-0123-456789abcdef", AgentEpoch: strings.Repeat("a", 32)}}
-			if previewrelay.WriteJSON(ctx, node, previewrelay.Response{ID: q.ID, RequestSHA256: hash, OK: true, Discovery: &result}) != nil {
+			response := previewrelay.Response{ID: q.ID, RequestSHA256: hash, OK: true}
+			if q.Discovery != nil {
+				discoveries.Add(1)
+				result = guestpreview.DiscoveryResult{Version: 1, Discovery: *q.Discovery, RequestSHA256: hash, Epochs: guestpreview.Epochs{GuestBootID: "01234567-89ab-cdef-0123-456789abcdef", AgentEpoch: strings.Repeat("a", 32)}}
+				response.Discovery = &result
+			} else if guest == nil || !guest.handle(q, hash, result) {
+				close(unexpectedOpen)
+				return
+			}
+			if previewrelay.WriteJSON(ctx, node, response) != nil {
 				return
 			}
 		}
@@ -488,6 +575,42 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 		}
 	}
 	base := "/v1/projects/" + f.project + "/machines/" + machine + "/previews"
+	if fresh {
+		gateway, err := previewgateway.NewCustomer(ctx, policy, binding, broker, streamlimit.DefaultShares(), config.DefaultRequestLimits().Preview)
+		if err != nil {
+			t.Fatal(err)
+		}
+		withdrawAfterRelease := func() {
+			var released bool
+			err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(a.revoked_at IS NOT NULL)
+ FROM preview_attachments a JOIN preview_routes r ON r.id=a.preview_id WHERE r.expected_host=$1`, routeHost()).Scan(&released)
+			if err != nil || !released {
+				t.Fatal("expected browser attachment release before withdrawal", err)
+			}
+			withdraw()
+		}
+		_, submitted := runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, "", routeHost, withdrawAfterRelease)
+		select {
+		case <-unexpectedOpen:
+			t.Fatal("withdrawn browser request reached the node")
+		default:
+		}
+		if live, _ := broker.Live("node-a"); !live {
+			t.Fatal("node disconnected during withdrawal")
+		}
+		guest.verify(t)
+		var ok bool
+		err = f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(r.expected_host=$3 AND r.request_key=$4 AND r.customer_binding_id IS NOT NULL
+      AND r.phase='ready' AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp()
+      AND (SELECT count(*)=1 AND bool_and(revoked_at IS NULL AND expires_at>clock_timestamp()) FROM preview_browser_sessions WHERE preview_id=r.id)
+      AND (SELECT count(*)=1 AND bool_and(consumed_at IS NOT NULL) FROM preview_tickets WHERE preview_id=r.id)
+      AND (SELECT count(*)=1 AND bool_and(revoked_at IS NOT NULL) FROM preview_attachments WHERE preview_id=r.id))
+      FROM preview_routes r WHERE project_id=$1 AND machine_id=$2`, f.project, machine, routeHost(), submitted).Scan(&ok)
+		if err != nil || !ok || discoveries.Load() != 1 {
+			t.Fatal("expected one bound browser route, discovery, consumed ticket and released attachment", discoveries.Load(), err)
+		}
+		return
+	}
 	var created struct {
 		Preview  machines.PreviewRoute `json:"preview"`
 		Origin   string                `json:"origin"`
@@ -495,8 +618,7 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 	}
 	post(base, `{"key":"first","port":8080}`, 202, &created)
 	route := created.Preview
-	expectedHost, err := policy.RouteHost(f.project, machine, "first")
-	if err != nil || created.Replayed || route.Result == nil || route.Phase != "ready" || route.ExpectedHost != expectedHost ||
+	if created.Replayed || route.Result == nil || route.Phase != "ready" || route.ExpectedHost != expectedHost ||
 		created.Origin != "https://"+route.ExpectedHost+":8443" ||
 		route.Discovery.RouteID != route.ID || route.Discovery.MachineID != machine ||
 		route.Discovery.ProjectID != f.project || route.Discovery.Port != 8080 ||
@@ -560,6 +682,9 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 		t.Fatal(e)
 	}
 	host, origin := route.ExpectedHost, policy.DashboardOrigin()
+	if scenario == customerManagement {
+		verifyCustomerCutoff(t, ctx, gateway, host)
+	}
 	other, e := policy.RouteHost(f.project, machine, "other")
 	if e != nil || other == host {
 		t.Fatal("invalid alternate route")
@@ -583,12 +708,20 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 			t.Fatalf("unsafe preview refusal, status %d want %d", w.Code, want)
 		}
 	}
-	wantSessions := 1
+	var browserCookie *http.Cookie
+	wantSessions, wantAttachments := 1, 1
 	if browser {
 		if customerHandler == nil {
 			t.Fatal("customer dashboard required")
 		}
-		runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, host)
+		browserCookie, _ = runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, host, routeHost, nil)
+		guest.verify(t)
+		// Inspect the browser attachment before withdrawal or revoke can release it.
+		var total, released int
+		if err := f.db.QueryRowContext(ctx, `SELECT count(*), count(revoked_at) FROM preview_attachments WHERE preview_id=$1`, route.ID).Scan(&total, &released); err != nil || total != 1 || released != 1 {
+			t.Fatal("browser attachment was not released after close", total, released, err)
+		}
+		wantAttachments++
 		wantSessions++
 	}
 	token := issue()
@@ -619,6 +752,50 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 		strings.Contains(winner.Body.String(), cookie.Value) || strings.Contains(winner.Body.String(), token) {
 		t.Fatal("unsafe preview cookie or response body")
 	}
+	denyPage := func(cookie *http.Cookie) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+		r.Host = host + ":8443"
+		r.TLS = &tls.ConnectionState{ServerName: host}
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		gateway.ServeHTTP(w, r)
+		refused(w, 409)
+		select {
+		case <-unexpectedOpen:
+			t.Fatal("refused preview reached the node")
+		default:
+		}
+	}
+	if streaming {
+		// Check the same attachment on both sides of withdrawal. Neither a
+		// route revoke nor an expired lease can explain the interruption.
+		var activeID string
+		customerStreamWithdrawal(t, ctx, gateway, host, cookie, listenerOnly, func() {
+			if err := f.db.QueryRowContext(ctx, `SELECT id FROM preview_attachments WHERE preview_id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()+interval '4 seconds'`, route.ID).Scan(&activeID); err != nil {
+				t.Fatal("missing live attachment", err)
+			}
+			if !listenerOnly {
+				withdraw()
+			}
+		})
+		guest.verify(t)
+		if listenerOnly {
+			// The same customer route must still pass both approval checks.
+			get(base+"/"+route.ID, 200)
+		} else {
+			denyPage(cookie)
+		}
+		var released bool
+		if err := f.db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(a.id=$2 AND a.revoked_at IS NOT NULL AND a.expires_at>clock_timestamp()
+ AND r.phase='ready' AND r.expires_at>clock_timestamp() AND b.revoked_at IS NULL AND b.expires_at>clock_timestamp())
+ FROM preview_attachments a JOIN preview_routes r ON r.id=a.preview_id
+ JOIN preview_browser_sessions b ON b.id=a.session_id WHERE r.id=$1`, route.ID, activeID).Scan(&released); err != nil || !released {
+			t.Fatal("expected release before expiry with a live route and session", err)
+		}
+		return
+	}
 	// Prove the returned cookie authorized this route before revocation.
 	attachment, e := attach(ctx, cookie.Value, host, nil)
 	if e != nil || attachment.Identity.RouteID != route.ID {
@@ -644,6 +821,10 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 			t.Fatal("second attachment", err)
 		}
 		withdraw()
+		denyPage(cookie)
+		if browser {
+			denyPage(browserCookie)
+		}
 		exchange(outstanding, host, http.StatusForbidden)
 		if err = binding.DiscardPreviewAttachment(ctx, cookie.Value, other, unsent.Identity.AttachmentID); !errors.Is(err, machines.ErrUnauthorized) {
 			t.Fatal("discard on different host", err)
@@ -686,26 +867,14 @@ func testPreviewManagement(t *testing.T, customer, browser bool) {
 	if _, err := check(ctx, cookie.Value, host, attachment.Identity.AttachmentID); !errors.Is(err, machines.ErrConflict) {
 		t.Fatal("expected revoked attachment", err)
 	}
-	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
-	r.Host = host + ":8443"
-	r.TLS = &tls.ConnectionState{ServerName: host}
-	r.Header.Set("Sec-Fetch-Site", "same-origin")
-	r.AddCookie(cookie)
-	w := httptest.NewRecorder()
-	gateway.ServeHTTP(w, r)
-	refused(w, 409)
-	select {
-	case <-unexpectedOpen:
-		t.Fatal("revoked preview reached the node")
-	default:
-	}
+	denyPage(cookie)
 	var sessions, attachments, revoked int
 	if e := f.db.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM preview_browser_sessions WHERE preview_id=$1),
 		count(*), count(revoked_at) FROM preview_attachments WHERE preview_id=$1`, route.ID).Scan(&sessions, &attachments, &revoked); e != nil {
 		t.Fatal(e)
 	}
-	if sessions != wantSessions || attachments != 1 || revoked != 1 {
+	if sessions != wantSessions || attachments != wantAttachments || revoked != wantAttachments {
 		t.Fatalf("sessions=%d attachments=%d revoked=%d", sessions, attachments, revoked)
 	}
 }

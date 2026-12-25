@@ -890,8 +890,11 @@ termination of an active guest stream.
 
 The [browser test](../../internal/httpapi/preview_customer_browser_integration_test.go)
 runs the HTTPS dashboard and customer gateway on separate loopback ports.
-Chromium maps exactly two fixture hostnames to those addresses and
-accepts the two temporary public keys by their SHA-256 SPKI pins.
+Chromium maps the dashboard and preview names to those addresses.
+For a fresh route the name is unknown at launch, so the resolver maps
+the fixture preview suffix to loopback. The browser allows requests
+only to the dashboard and the exact admitted preview origin. The test
+pins both temporary public keys by their SHA-256 SPKI hashes.
 The test requires Node, Playwright, Chromium and a disposable
 `shapebox_test` database on a literal loopback address. Set
 `SHAPEBOX_TEST_DATABASE_URL` to that database before running the test.
@@ -902,16 +905,85 @@ SHAPEBOX_CUSTOMER_BROWSER=1 go test -tags integration -count=1 -v \
 ```
 
 The [driver](../../internal/httpapi/testdata/customer_preview.mjs) supplies
-a fixture session and selects an existing machine and route key through
-the dashboard's preview component. It uses the shipped API client, CSRF
-handling and form. Chromium posts one ticket in a new tab. The gateway
+a fixture session, selects the project and clicks Web preview on the
+matching machine row. It enters port 8080. The fresh case leaves the
+dashboard to generate a request key. It requires a new admission and
+checks the host against the stored key, project and machine. The replay
+case supplies the existing key and requires a replay response. In both
+cases the dashboard handles CSRF and form submission.
+Chromium posts one ticket in a new tab. The gateway
 sees a cross-site POST with the dashboard Origin and no cookies. Its
 response sets one secure, HTTP-only, host-only Strict cookie. The next
 request carries that exact cookie and no Referer. The new tab has no
 opener and cannot read the cookie. The dashboard clears the ticket and
-form destination and disables the open button.
+form destination and disables the open button. Dismiss hides the panel.
 
-The guest page is a fixture. The test bypasses interactive login and
-machine selection, simulates DNS proof and operator approval, and uses
+The guest page is a fixture. The test bypasses interactive login,
+simulates DNS proof and operator approval, and uses
 temporary certificate pins. It cannot establish public trust or show
 what an installed guest serves.
+
+## Customer relay in Chromium on 17 December 2026
+
+The browser's GET passes through the customer gateway. A
+[simulated node](../../internal/httpapi/preview_customer_relay_integration_test.go)
+uses the HTTP control and data WebSocket endpoints. It checks the open
+against discovery, pairs the nonce and attachment with the request
+digest and checks the acknowledgement before copying bytes. A loopback
+HTTP server receives one GET with the preview Host and forwarded HTTPS
+scheme. It rejects cookies, Authorization and Referer. The node waits
+for both copy directions to finish before acknowledging the matching
+close. PostgreSQL shows the browser attachment released before the test
+withdraws the binding.
+
+In the fresh case the same Chromium tab navigates again with its
+original cookie. The fixture pauses the request before authorization,
+waits for the first attachment to be released and withdraws the binding.
+The gateway returns 409 with no redirect or new cookie. The route and
+browser session remain live, the node stays connected and the guest
+receives only the first request.
+
+In the replay case, after withdrawal, a request with the cookie Chromium sent
+returns 409 without a new cookie or another open. The test checks this
+before revoking the route. Both node sockets
+use TLS 1.3. The loopback server requires a client certificate and
+trusts only the test leaf registered in PostgreSQL. The node client
+trusts the temporary server certificate. The test checks the verified
+peer on each socket and confirms a client without a certificate fails
+during the handshake, before HTTP. This covers the test identities
+and loopback transport. Installed enrollment, the host helper and a VM remain unverified.
+
+## Withdrawal during an active response on 17 December 2026
+
+[Two cases](../../internal/httpapi/preview_integration_test.go) isolate
+the decisions that can end an active customer preview. One withdraws
+the SQL binding while the operator still approves it. The other
+withdraws the simulated operator's approval and verifies the SQL proof
+is still current.
+
+A [TLS client](../../internal/httpapi/preview_customer_connection_integration_test.go)
+receives a prefix over the customer gateway and waits 750 ms with a
+read pending. The guest holds the response open. Before withdrawal the
+test requires more than four seconds on the attachment lease. It then
+requires a truncated response within four seconds, with no further
+bytes. A successful response, a timeout or fixture cancellation fails
+the check. The guest sees its peer disconnect, the node joins both copy
+directions and acknowledges close, and the same attachment is released
+while the route, session and lease are still current. Reusing the cookie
+returns 409 without another open.
+
+This uses a loopback HTTP/1.1 client, a simulated node and guest, and
+the real control and data WebSockets. The four seconds bound the test.
+They do not define a production latency guarantee.
+
+## Listener cancellation during an active response on 24 December
+
+The [stream test](../../internal/httpapi/preview_customer_connection_integration_test.go)
+also cancels just the listener lifetime during a pending read. New dials
+must receive connection refusal. The client can observe truncation before
+the gateway finishes its close exchange, so the test waits for the handler
+to return before inspecting the guest disconnect, matching node close and
+release of the original attachment. A dashboard read must still succeed
+through both approval checks. In the separate SQL withdrawal case a fresh
+signed challenge confirms that the operator still approves the same
+assignment and receipt.

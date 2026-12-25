@@ -5,6 +5,7 @@ package machines
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"net/netip"
@@ -21,6 +22,13 @@ import (
 // bootstrap owner for the audited reservation, proof and withdrawal. Only
 // the DNS answer and independent operator are simulated.
 func CustomerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.Context, project, dashboard, shared, origin string) (*CustomerPreview, func()) {
+	t.Helper()
+	return CustomerHTTPWithdrawalFixture(t, s, p, ctx, project, dashboard, shared, origin, false)
+}
+
+// CustomerHTTPWithdrawalFixture can withdraw the simulated operator's
+// approval while keeping the audited SQL reservation and proof intact.
+func CustomerHTTPWithdrawalFixture(t *testing.T, s *Store, p auth.Principal, ctx context.Context, project, dashboard, shared, origin string, operatorOnly bool) (*CustomerPreview, func()) {
 	t.Helper()
 	ctx = audit.WithRequest(ctx, audit.Request{UserID: p.User.ID, AuthnMethod: audit.AuthnSession, AuthSessionID: p.SessionID})
 	registration, err := previeworigin.CustomerRegistration(dashboard, shared, origin)
@@ -87,15 +95,45 @@ func CustomerHTTPFixture(t *testing.T, s *Store, p auth.Principal, ctx context.C
 	if nonces[0] == [32]byte{} || nonces[1] == [32]byte{} || nonces[0] == nonces[1] {
 		t.Fatal("missing or reused approval challenge")
 	}
-	// Keep the operator decision current to exercise independent SQL withdrawal.
+	// Give the reload probe its own endpoint and counter. A stream can
+	// still be checking the same operator when withdrawal commits.
+	var probes atomic.Int64
+	probe := authority
+	probe.Fetch = func(check context.Context, nonce [32]byte) (customerApproval, []byte, error) {
+		probes.Add(1)
+		return authority.Fetch(check, nonce)
+	}
+	reload := customerHTTPRecordLoader(t, s, ctx, scope, dashboard, shared, probe, raw, pin)
+	if got, err := reload(); err != nil || got == nil || probes.Load() != 1 {
+		t.Fatal("customer reload probe did not obtain approval", err)
+	}
 	withdraw := func() {
 		t.Helper()
+		if operatorOnly {
+			source.withdraw()
+			if got, err := reload(); err == nil || got != nil || probes.Load() != 2 || ctx.Err() != nil {
+				t.Fatal("operator withdrawal must reject the record after lookup", err)
+			}
+			if !s.customerProofMatches(ctx, a, b, receipt, project, origin, b.Generation) {
+				t.Fatal("operator withdrawal lost the live SQL binding")
+			}
+			return
+		}
 		if err := s.withdrawCustomerPreview(ctx, p, installation, project, b, "revoked"); err != nil {
 			t.Fatal("customer withdrawal", err)
 		}
-		before := calls.Load()
-		if got, err := load(); err == nil || got != nil || calls.Load() != before || ctx.Err() != nil {
+		if got, err := reload(); err == nil || got != nil || probes.Load() != 1 || ctx.Err() != nil {
 			t.Fatal("withdrawn customer record must fail before operator lookup", err)
+		}
+		// Check the independent operator without consulting the withdrawn SQL row.
+		var nonce [32]byte
+		rand.Read(nonce[:])
+		decision, sig, err := authority.Fetch(ctx, nonce)
+		want := customerApproval{Installation: installation, Project: project, BindingID: b.BindingID,
+			Generation: b.Generation, Assignment: a.commitment(b.BindingID), Receipt: receipt}
+		msg, encodeErr := want.message(nonce)
+		if err != nil || encodeErr != nil || decision != want || !ed25519.Verify(public, msg, sig) || ctx.Err() != nil {
+			t.Fatal("SQL withdrawal lost independent approval", err, encodeErr)
 		}
 	}
 	return binding, withdraw
