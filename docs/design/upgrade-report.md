@@ -462,6 +462,28 @@ uses that result and its original start time. Enrollment, rotation and a
 duplicate post are skipped for that iteration. A failed exchange never falls
 through to ordinary startup.
 
+### Swapping the service files
+
+The private [swap writer](../../internal/serviceinstall/upgrade_swap_linux.go)
+requires the active attempt through `swap_intent`. It checks both release
+hashes, the original backups and the stopped services before changing any
+file. Every live file must still match its original. The writer refuses a
+partial swap, even when each file is individually recognizable.
+
+The [file writer](../../internal/serviceinstall/upgrade_swap_files_linux.go)
+uses the plan digest in each exclusive sibling name. It syncs and reads
+back the replacement before renaming it over the original. It replaces
+the helper unit, node unit, optional forwarding unit and preflight file
+in that order. The writer checks the directory locks and expected file
+identities around each change. It syncs the unit and configuration
+directories before [verifying the units](../../internal/serviceinstall/upgrade_swap_reload_linux.go)
+and reloading systemd once. Only a matching stopped observation with
+the expected fragments and no overrides allows the `swapped` record.
+
+Failure can leave a staged sibling, a partial live set or a manager
+that already loaded the replacement. Keep the original backups and
+journal for recovery. No forward retry is authorized by those files.
+
 ### Helper health before reopening
 
 The active installer enters the [dispatch step](../../internal/serviceinstall/upgrade_helper_dispatch_linux.go)
@@ -504,7 +526,7 @@ verification. A separate stopped-node design awaits an owner decision.
 
 The private Linux [start window](../../internal/serviceinstall/upgrade_start_window_linux.go)
 borrows the original DATA, unit and configuration locks after durable
-`swapped` and performs stage one. A separate authority must keep unrelated service
+`swap_intent` and performs the swap and stage one. A separate authority must keep unrelated service
 operations excluded throughout. Before reopening, the installer checks
 the stopped agent's existing lock, saved identity, certificate and trust.
 It keeps the identity file open across publication.
@@ -654,9 +676,9 @@ must explicitly acknowledge committed settlement before marker removal.
 Before dispatch the [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
 checks the protected backups and live replacements and reserves journal
 space for the remaining stages and the maximum 16 KiB receipt. The apply
-owner supplies the authenticated history and seven observed UTC stage
-times through the swap. The installer records the next five times after
-helper startup, helper verification, pending publication, node startup and node
+owner supplies the authenticated history and six observed UTC stage
+times through swap intent. The installer records the next six times after
+the swap, helper startup, helper verification, pending publication, node startup and node
 verification are durable. It samples
 the completion time after installer release. File timestamps cannot
 replace missing stage observations.

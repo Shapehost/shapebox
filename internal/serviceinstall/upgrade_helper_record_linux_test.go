@@ -11,18 +11,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestSwappedRecord(t *testing.T) {
+	testStoppedRecord(t, 6)
+}
+
 func TestHelperStartedRecord(t *testing.T) {
-	testHelperRecord(t, 7)
+	testStoppedRecord(t, 7)
 }
 
 func TestHelperVerifiedRecord(t *testing.T) {
-	testHelperRecord(t, 8)
+	testStoppedRecord(t, 8)
 }
 
-func testHelperRecord(t *testing.T, next int) {
+func testStoppedRecord(t *testing.T, next int) {
 	t.Helper()
 	write := recordHelperVerified
-	if next == 7 {
+	switch next {
+	case 6:
+		write = recordSwapped
+	case 7:
 		write = recordHelperStarted
 	}
 	stages := upgradegrant.CompletedStages()
@@ -136,7 +143,7 @@ func testHelperRecord(t *testing.T, next int) {
 					t.Fatal("incorrect successor")
 				}
 			} else if err != ErrRecoveryRequired || after != nil {
-				t.Fatal("uncertain helper record returned usable evidence", err)
+				t.Fatal("uncertain stage record returned usable evidence", err)
 			}
 			want := 0
 			switch name {
@@ -159,11 +166,11 @@ func testHelperRecord(t *testing.T, next int) {
 				body, err := os.ReadFile(destination)
 				journalOK(t, err)
 				if string(body) != records[fileName] {
-					t.Fatal("wrong helper record")
+					t.Fatal("wrong stage record")
 				}
 			} else if retain != destination {
 				if _, err := os.Lstat(destination); !os.IsNotExist(err) {
-					t.Fatal("unexpected helper record", err)
+					t.Fatal("unexpected stage record", err)
 				}
 			}
 			for _, path := range []string{c.j.pending, filepath.Join(dir, stages[next+1]+".json")} {

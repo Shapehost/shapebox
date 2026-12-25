@@ -5,6 +5,14 @@ import (
 	"os"
 )
 
+// Record the swap only after the replacement files are durable and the
+// reloaded units have been verified. Recheck both stopped services and
+// the exact replacement files across the journal append.
+func recordSwapped(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {
+	updated, _, err := advanceStoppedJournal(ctx, s, authenticated, proof, plan, 6, check, syncFile)
+	return updated, err
+}
+
 // Call only after a successful synchronous start, with the original
 // swapped prefix and dispatch deadline. The node stays stopped.
 func recordHelperStarted(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {

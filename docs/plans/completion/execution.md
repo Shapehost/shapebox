@@ -9852,3 +9852,19 @@ Hosted Linux execution is pending for [30 dispatch and six continuity cases](../
 and [15 startup journal cases](../../../internal/serviceinstall/upgrade_helper_record_linux_test.go).
 The swap writer, installed command, recovery and installed drill remain
 open. No installed services changed.
+
+### Service file swap on 25 December
+
+On `53b6ea3` the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51813857222/job/160184874294)
+passed reopening and all seven identity cases, including private and
+shared DATA. The [PostgreSQL job](https://github.com/Shapehost/shapebox/actions/runs/51813857222/job/160184874350)
+also passed.
+
+The [swap writer](../../design/upgrade-report.md#swapping-the-service-files)
+now connects the authenticated swap intent to replacement helper startup.
+Local Linux integration vet, shell syntax and six portable race tests
+passed. Hosted execution remains pending for [21 file cases](../../../internal/serviceinstall/upgrade_swap_files_linux_test.go),
+[22 manager cases](../../../internal/serviceinstall/upgrade_swap_reload_linux_test.go)
+and [15 swapped record cases](../../../internal/serviceinstall/upgrade_helper_record_linux_test.go).
+The earlier backup and intent writer, installed command, rollback and
+installed drill remain open. No installation changed.

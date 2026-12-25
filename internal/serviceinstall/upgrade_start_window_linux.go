@@ -34,7 +34,7 @@ type upgradeStartWindow struct {
 	live                                            runningReportReview
 }
 
-// Only the active writer may enter after durable swapped.
+// Only the active writer may enter after durable swap_intent.
 // Supply the original helper and protected release parent.
 // The caller retains the original roots and independently excludes service
 // changes throughout. The authenticated journal must be from this attempt. prepare
@@ -68,7 +68,6 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	if _, err := compareUpgradeFileRecords(proof, authenticated.records[last], in.initial, forms.files[0], forms.files[1], false); err != nil {
 		return zero, ErrRecoveryRequired
 	}
-	in.forms = forms
 	pins, err := startHealthPins(ctx, roots.data, proof, plan, nodeConfig, nodeCA, certificate)
 	if err != nil {
 		return zero, ErrRecoveryRequired
@@ -81,20 +80,20 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	scan := func(step context.Context, verify bool) (interruptedReleaseStamps, error) {
 		return releases.scanRecords(step, original.digest, last[5:], authenticated.records[last], verify)
 	}
-	var pinned interruptedReleaseStamps
+	pinned, err := scan(ctx, true)
+	if err != nil || !pinned.targetPresent || pinned.installed[1] != original.executable || pinned.target[1] != target {
+		return zero, ErrRecoveryRequired
+	}
 	identity, err := checkReopenIdentity(ctx, roots.data, pins)
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
 
-	protected := func(step context.Context) error {
+	owned := func(step context.Context) error {
 		if !roots.intact() || exclusive(step) != nil || !proof.CertificateExpires.After(time.Now()) || !rollbackRootMatches(opt, "/opt") {
 			return ErrRecoveryRequired
 		}
 		if live, err := scan(step, false); err != nil || live != pinned {
-			return ErrRecoveryRequired
-		}
-		if _, _, err := files.confirm(step, forms); err != nil {
 			return ErrRecoveryRequired
 		}
 		current, err := openUpgradeAgentRecord(roots.data, upgradeIdentityName)
@@ -107,13 +106,39 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		return nil
 	}
+	swapCheck := func(step context.Context) error {
+		if owned(step) != nil || !cleanUpgradeStart(identity.state) || !upgradeAgentRecordAbsent(identity.state, upgradeReportMarkerName) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	forms, authenticated, stopped, err := applyUpgradeSwap(ctx, roots, files, forms, in, proof, plan, installed, authenticated, swapCheck)
+	swappedAt := time.Now().UTC()
+	if err != nil || swappedAt.Before(in.prior[len(in.prior)-1]) {
+		identity.close()
+		return zero, ErrRecoveryRequired
+	}
+	in.forms = forms
+	in.prior = append(in.prior, swappedAt)
+	protected := func(step context.Context) error {
+		if owned(step) != nil {
+			return ErrRecoveryRequired
+		}
+		_, _, e := files.confirm(step, forms)
+		return e
+	}
 	var started *upgradeJournalSnapshot
 	dispatch := helperDispatch{
-		clock: nodeHealthUsec, observe: observeRollbackUnits,
+		clock: nodeHealthUsec, observe: func(step context.Context, p Plan) (rollbackUnits, error) {
+			current, e := observeRollbackUnits(step, p)
+			if e != nil || current != stopped {
+				return rollbackUnits{}, ErrRecoveryRequired
+			}
+			return current, nil
+		},
 		prepare: func(step context.Context) error {
-			var e error
-			pinned, e = scan(step, true)
-			if e != nil || !pinned.targetPresent || pinned.installed[1] != original.executable || pinned.target[1] != target {
+			live, e := scan(step, true)
+			if e != nil || live != pinned {
 				return ErrRecoveryRequired
 			}
 			_, raw, e := nextStartRecord(roots.data, authenticated, proof, plan, 7)
