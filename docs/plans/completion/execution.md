@@ -9025,6 +9025,15 @@ lock used six new custody processes and ten witness comparisons.
 The responder refused an unqualified client, missing or unknown purpose
 and a review signature over the same nonce. Installed checks remain open.
 
+## Original installation decisions on 25 December
+
+At `74fbc8a2d`, the [Linux service lock checks](https://github.com/Shapehost/shapebox/actions/runs/51749783820/job/159979779121)
+verified 417 required passes across 30 tests and 387 subtests. The
+locked witness refused a different decision and a longer history.
+The installation checks rejected missing, extra, reused and exchanged
+decisions. Even a whitespace change to the original decision failed.
+This fixture did not exercise installed teardown or change retained archives.
+
 ## Hosted heartbeat recovery on 25 December
 
 At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)
