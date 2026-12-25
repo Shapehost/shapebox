@@ -29,6 +29,7 @@ import (
 	"github.com/shapehost/shapebox/migrations"
 )
 
+const keyRefusal = "control plane failed: restored installation keys are missing, do not match the restored metadata, or are the source installation's keys\n"
 const scheduledReceiptRefusal = "control plane failed: restored installation receipt is missing, incomplete or does not match configuration\n"
 
 // Require the exact startup stage. A timeout or unrelated failure cannot
@@ -67,7 +68,7 @@ func refuseScheduledStartup(t *testing.T, binary string, cfg config.Config, refu
 // Start the actual restored control plane. Keep the receipt-bound origin,
 // but route the probe only to this fixture's loopback listener. A fresh
 // certificate per launch prevents a different listener from proving readiness.
-func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config) {
+func prepareScheduledStartup(t *testing.T, fresh restoreTarget) (config.Config, *x509.CertPool, time.Time) {
 	t.Helper()
 	cfg := fresh.cfg
 	origin, err := url.Parse(cfg.ExternalOrigin)
@@ -124,6 +125,12 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 	}
 	writeSecret(t, fresh.configPath, raw)
 
+	return cfg, roots, now
+}
+
+func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config) {
+	t.Helper()
+	cfg, roots, now := prepareScheduledStartup(t, fresh)
 	// Each point has a positive startup below. A previous receipt is valid
 	// for this origin and schema but belongs to a different recovery point.
 	t.Run("missing_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
@@ -191,7 +198,7 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		if err != nil || current.Keys.sharesKey(old.Keys) {
 			t.Fatal("expected independent restore authorities")
 		}
-		const keyRefusal = "control plane failed: restored installation keys are missing, do not match the restored metadata, or are the source installation's keys\n"
+
 		for _, name := range []string{"stale_ca_", "stale_execution_"} {
 			t.Run(name+strconv.Itoa(attempt), func(t *testing.T) {
 				mixed := cfg
@@ -217,6 +224,13 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		}
 	}
 
+	probeScheduledStartup(t, binary, fresh.configPath, cfg, roots, now, floor, func(ctx context.Context, client *http.Client, transport *http.Transport) {
+		scheduledEnrollment(t, ctx, db, prior, cfg, client, transport)
+	})
+}
+
+func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config, roots *x509.CertPool, now time.Time, floor int, probe func(context.Context, *http.Client, *http.Transport)) {
+	t.Helper()
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp4", cfg.Listen)
@@ -229,10 +243,10 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 	// The outer deadline also bounds shutdown if the child ignores Interrupt.
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "--config", fresh.configPath)
+	cmd := exec.CommandContext(ctx, binary, "--config", path)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err = cmd.Start(); err != nil {
+	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -291,7 +305,7 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 			if !restoredFloorMetrics(t, ctx, cfg.Metrics.Listen, floor, now) {
 				continue
 			}
-			scheduledEnrollment(t, ctx, db, prior, cfg, client, transport)
+			probe(ctx, client, transport)
 			return
 		}
 	}

@@ -506,10 +506,16 @@ The split-role round trip uses the source cluster. It requires refusal
 for the runtime role and a successful restore check with a non-superuser
 that can create databases. It also checks operation replay and retained
 outbox rows after pruning one of two synthetic runtime observations.
-Scheduled takeover and fenced startup use
-the second cluster after removing the source database. The startup test
-builds the control plane and opens TLS and metrics listeners on loopback.
-It restores the newer point, the older point and the newer point again,
+
+Scheduled takeover and fenced startup use the second cluster after
+removing the source database. Both start the control plane with TLS and
+metrics listeners on loopback. After signer rotation, takeover must refuse
+a missing receipt, a changed receipt under its original pin, a contradictory
+receipt under a matching pin and a different valid signer. The matching
+configuration must reach TLS readiness with the restored project marker
+and release floor intact.
+
+Fenced startup restores the newer point, the older point and the newer point again,
 checking enrollment, heartbeat and the release floor at each startup.
 Before each startup the binary must refuse a missing receipt. It must
 also refuse a valid list of four retired execution keys when the receipt
