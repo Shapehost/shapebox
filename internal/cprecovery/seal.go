@@ -185,10 +185,13 @@ func sealMemberHeader(name string, size int64) *tar.Header {
 // backup that VerifyBackup accepts, then re-reads the sealed file and checks
 // every member against the manifest. It returns the sealed file's digest and
 // the key identifier. The plaintext files are left for the caller to remove.
-func SealBackup(dir, keyPath string) (FileDigest, string, error) {
+func SealBackup(dir, keyPath, wantManifest string) (FileDigest, string, error) {
 	v, err := VerifyBackup(dir)
 	if err != nil {
 		return FileDigest{}, "", err
+	}
+	if v.ManifestSHA256 != wantManifest {
+		return FileDigest{}, "", refuse("seal", "manifest changed after scratch restore")
 	}
 	key, keyID, err := readWrappingKey(keyPath)
 	if err != nil {
@@ -206,7 +209,11 @@ func SealBackup(dir, keyPath string) (FileDigest, string, error) {
 	header, _ := json.Marshal(sealHeader{Format: sealedFormat, Cipher: sealedCipher, KeyID: keyID, NoncePrefix: hex.EncodeToString(prefix), CreatedAt: time.Now().UTC()})
 	aad := sha256.Sum256(header)
 	path := filepath.Join(dir, sealedFile)
+	// Bind the digest to this writer, even if a different valid seal of
+	// the same plaintext is substituted before the readback.
+	written := sha256.New()
 	err = writePrivateStream(path, func(w io.Writer) error {
+		w = io.MultiWriter(w, written)
 		if _, err := w.Write(append(header, '\n')); err != nil {
 			return err
 		}
@@ -245,6 +252,9 @@ func SealBackup(dir, keyPath string) (FileDigest, string, error) {
 	if err != nil {
 		return FileDigest{}, "", refuse("seal", err.Error())
 	}
+	if sum != hex.EncodeToString(written.Sum(nil)) {
+		return FileDigest{}, "", refuse("seal", "sealed bytes changed after writing")
+	}
 	return FileDigest{SHA256: sum, Bytes: n}, keyID, nil
 }
 
@@ -255,6 +265,9 @@ func SealBackup(dir, keyPath string) (FileDigest, string, error) {
 // directory holding the plaintext backup, usable by verify-backup, restore
 // and verify-restore. It returns the sealed manifest's SHA-256.
 func OpenSealed(path, keyPath, wantManifest, out string) (string, error) {
+	if wantManifest != "" && !hex64.MatchString(wantManifest) {
+		return "", refuse("unseal", "invalid backup manifest SHA-256")
+	}
 	key, keyID, err := readWrappingKey(keyPath)
 	if err != nil {
 		return "", refuse("unseal", "backup encryption key must be a protected file of 32 hex-encoded bytes")
@@ -288,11 +301,6 @@ func OpenSealed(path, keyPath, wantManifest, out string) (string, error) {
 	}
 	aad := sha256.Sum256(header)
 	sr := &sealReader{r: br, aead: aead, prefix: prefix, aad: aad[:]}
-	if out != "" {
-		if err = createPrivateDir(out); err != nil {
-			return "", refuse("unseal", err.Error())
-		}
-	}
 	tr := tar.NewReader(sr)
 	var manifest BackupManifest
 	var raw bytes.Buffer
@@ -328,9 +336,19 @@ func OpenSealed(path, keyPath, wantManifest, out string) (string, error) {
 		sum := hex.EncodeToString(h.Sum(nil))
 		got[name] = FileDigest{SHA256: sum, Bytes: hdr.Size}
 		if name == manifestFile {
+			// The manifest is the first member. Check the recovery point
+			// before creating output or writing any plaintext.
 			manifestSHA = sum
+			if wantManifest != "" && manifestSHA != wantManifest {
+				return "", refuse("unseal", "sealed backup holds a different manifest")
+			}
 			if strictJSON(raw.Bytes(), &manifest) != nil || manifest.Format != backupFormat {
 				return "", refuse("unseal", "sealed manifest is malformed")
+			}
+			if out != "" {
+				if err = createPrivateDir(out); err != nil {
+					return "", refuse("unseal", err.Error())
+				}
 			}
 		}
 	}
@@ -340,9 +358,6 @@ func OpenSealed(path, keyPath, wantManifest, out string) (string, error) {
 	// Drain the tar padding so the final frame and trailing data are checked.
 	if _, err = io.Copy(io.Discard, sr); err != nil || !sr.done {
 		return "", refuse("unseal", errSealed.Error())
-	}
-	if wantManifest != "" && manifestSHA != wantManifest {
-		return "", refuse("unseal", "sealed backup holds a different manifest")
 	}
 	for _, name := range []string{dumpFile, inventoryFile, artifactsFile} {
 		if want, ok := manifest.Files[name]; !ok || want != got[name] {

@@ -39,15 +39,16 @@ type Attestation struct {
 // fenced target. SourceExecutionKey is required for a fenced restore and has
 // no default (OPS-05 K5 Q5a): retained or compromised. Takeover refuses it.
 type RestoreOptions struct {
-	Backup             string
-	KeyBundle          string
-	WrappingKey        string
-	TargetConfigPath   string
-	PostgresBin        string
-	Mode               string
-	AttestationPath    string
-	SourceExecutionKey string
-	Backends           map[BackendKey]snapshotpublication.Backend
+	Backup               string
+	BackupManifestSHA256 string // Optional independently retained digest of the selected manifest.
+	KeyBundle            string
+	WrappingKey          string
+	TargetConfigPath     string
+	PostgresBin          string
+	Mode                 string
+	AttestationPath      string
+	SourceExecutionKey   string
+	Backends             map[BackendKey]snapshotpublication.Backend
 	// ArtifactVerify bounds artifact verification; the zero value means
 	// --artifact-concurrency DefaultArtifactVerifyConcurrency.
 	ArtifactVerify ArtifactVerifyOptions
@@ -80,13 +81,27 @@ func strictJSON(raw []byte, v any) error {
 // VerifyBackup checks directory protection, every sealed file digest and the
 // migration identity against this release. It reads no database.
 func VerifyBackup(dir string) (VerifiedBackup, error) {
+	return VerifyBackupPinned(dir, "")
+}
+
+// VerifyBackupPinned performs the same checks as VerifyBackup. A nonempty
+// wantManifest must be the independently retained lowercase SHA-256 of the
+// exact manifest bytes. Check it before trusting any fields or reading payloads.
+func VerifyBackupPinned(dir, wantManifest string) (VerifiedBackup, error) {
 	v := VerifiedBackup{Dir: dir}
+	if wantManifest != "" && !hex64.MatchString(wantManifest) {
+		return v, refuse("verify_backup", "invalid backup manifest SHA-256")
+	}
 	if err := guardProtectedDir(dir); err != nil {
 		return v, refuse("verify_backup", err.Error())
 	}
 	raw, err := readProtected(filepath.Join(dir, manifestFile), 1<<20)
 	if err != nil {
 		return v, refuse("verify_backup", "manifest missing or unprotected; backup is incomplete")
+	}
+	digest := sha256Hex(raw)
+	if wantManifest != "" && digest != wantManifest {
+		return v, refuse("verify_backup", "manifest changed from the expected digest")
 	}
 	// The CA key identity is checked as LoadReceipt checks it, so a fenced
 	// restore cannot complete into a receipt the control plane refuses.
@@ -98,7 +113,7 @@ func VerifyBackup(dir string) (VerifiedBackup, error) {
 	if v.Manifest.Source.ExternalOrigin == "" || !validRecoveryPoint(v.Manifest.SnapshotAt, time.Now()) {
 		return v, refuse("verify_backup", "backup source origin or snapshot time is invalid")
 	}
-	v.ManifestSHA256 = sha256Hex(raw)
+	v.ManifestSHA256 = digest
 	if len(v.Manifest.Files) != 3 {
 		return v, refuse("verify_backup", "manifest file set is malformed")
 	}
@@ -402,7 +417,7 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("verify_backup")
-	v, err := VerifyBackup(o.Backup)
+	v, err := VerifyBackupPinned(o.Backup, o.BackupManifestSHA256)
 	if err != nil {
 		return r, err
 	}

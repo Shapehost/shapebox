@@ -179,3 +179,76 @@ The object store stopped, database and role cleanup checks passed and
 both outer PostgreSQL servers stopped. This single hosted run used one
 machine and a fixture key. Independent storage, installed custody, guest
 boot and recovery objectives remain open.
+
+## Scheduled takeover with disk artifacts on 25 December
+
+At `80b133e93` the [PostgreSQL 16 recovery job](https://github.com/Shapehost/shapebox/actions/runs/51750636693/job/159982496544)
+logged 146 passes without skips. The fixture removed the source cluster,
+then restored the same encrypted backup into two databases on one target
+cluster. The fenced restore rotated authority. Takeover refused missing
+fencing evidence before writing the schema, keys or receipt. With the
+fixture attestation and separate wrapped keys, takeover preserved the
+source authority and node while revoking sessions and expiring bootstrap
+access.
+
+For each restore the test derived a receipt digest from the returned
+result. It rejected a copy missing only the final newline, checked the
+installed keys and database, then read the publication from that database
+and rehashed both 128 MiB scratch disks. The object store and both
+PostgreSQL servers stopped. Cleanup found no temporary databases or roles.
+Both restores ran on one disposable host. This does not establish
+independent custody, off-site durability, guest startup or recovery time.
+
+At `e5801a0a5` the [follow-up recovery job](https://github.com/Shapehost/shapebox/actions/runs/51755258893/job/159997404780)
+logged 150 passes without skips. The scheduler refused a different
+manifest, changed dump, changed sealed payload and canceled publication.
+Both disk restores passed again and cleanup found no leftover databases
+or roles. The [separate path inventory check](https://github.com/Shapehost/shapebox/actions/runs/51755263863/job/159997424126)
+flagged the optional sealing entry point and filenames drawn from a map.
+The follow-up requires the restored manifest digest on every seal and
+rechecks only the fixed backup filenames. The local path inventory test
+passed with the same guard rules.
+
+At `18e3b17b2`, the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51756757109/job/160002247535)
+passed the path inventory package and all six newest-backup retention
+cases. The broader job logged 26 skips. The [recovery job](https://github.com/Shapehost/shapebox/actions/runs/51756752199/job/160002231249)
+logged 150 passes without skips, including the changed dump and sealed
+payload refusals. The object store stopped and the database and role
+cleanup checks passed.
+
+At `732de7ca4`, the [Linux recovery job](https://github.com/Shapehost/shapebox/actions/runs/51759831172/job/160012196442)
+logged 151 passes without skips. The configured copy hook retained the
+sealed payload and verification record. After source removal, the test
+checked the record against its original digest and streamed the copied
+payload against that record. A copy missing the last byte failed before
+publication of a usable manifest. Both restores used the complete local
+copy. Database and role cleanup passed. This single-host test leaves
+independent custody, off-site durability and guest startup open.
+
+## Recovery database privileges and access checks
+
+The [scheduled disk fixture](../../internal/machines/recovery_scheduled_artifacts_integration_test.go)
+uses SCRAM logins in the two disposable clusters. The scratch verifier
+can create databases. Each restore uses its own database owner without
+that privilege. The test checks the login attributes and ownership of
+the database and recovered schema. The cluster administrator still
+creates the fixture roles and target databases. Each target database
+must be removed before its owner can be dropped.
+
+Before backup, the test identifies the node by its certificate fingerprint
+and checks that the operator session and the administrator bootstrap token are live.
+Both restores must revoke the operator session and expire the unconsumed
+bootstrap token. Fenced recovery must revoke the node and retire that
+certificate. Takeover must retain both as active. The fixture checks the
+database rows independently of the receipt counters. Its test certificate
+cannot establish that a node reconnected over TLS.
+
+At `2fb3b3128`, the [hosted PostgreSQL 16 recovery job](https://github.com/Shapehost/shapebox/actions/runs/51765610762/job/160030716161)
+recorded 151 passes without skips. The scratch check covered 132 tables
+and 187 rows. The restricted owners passed both restore modes, including
+the database access checks and readback of both 128 MiB disks after
+source removal. The truncated copy failed as expected. The object store
+and both outer servers stopped. The runner found no remaining restore
+target, temporary source database or test roles. All services ran on
+one disposable host. Independent storage custody, installed guest
+startup and a measured recovery objective remain open.

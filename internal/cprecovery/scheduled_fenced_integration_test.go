@@ -184,7 +184,13 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		name := target.database(owner)
 		dsn := target.url(name, owner, pw, "public")
 		fresh := newRestoreTarget(t, name, dsn)
-		result, err := Restore(t.Context(), RestoreOptions{Backup: opened, TargetConfigPath: fresh.configPath, PostgresBin: pg, Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, Timeout: 5 * time.Minute})
+		opts := RestoreOptions{Backup: opened, BackupManifestSHA256: points[1-i].ManifestSHA256, TargetConfigPath: fresh.configPath, PostgresBin: pg, Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, Timeout: 5 * time.Minute}
+		if refused, err := Restore(t.Context(), opts); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "manifest changed") || refused.Completed {
+			t.Fatal("expected refusal for another recovery point", err)
+		}
+		fresh.untouched(t, target, "public")
+		opts.BackupManifestSHA256 = p.ManifestSHA256
+		result, err := Restore(t.Context(), opts)
 		if err != nil || !result.Completed || result.CleanupSyncUnconfirmed {
 			t.Fatal("restore", err)
 		}
