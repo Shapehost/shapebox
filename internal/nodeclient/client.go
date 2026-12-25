@@ -807,6 +807,10 @@ func (c *Client) enroll(ctx context.Context) error {
 // helper probe, generation validation, control-plane call and qualification
 // all run without mu.
 func (c *Client) Heartbeat(ctx context.Context) error {
+	return c.heartbeat(ctx, nil)
+}
+
+func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error {
 	c.heartbeatMu.Lock()
 	defer c.heartbeatMu.Unlock()
 	start := time.Now()
@@ -833,6 +837,18 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	if c.state.Sequence == math.MaxInt64 {
 		c.mu.Unlock()
 		return errors.New("heartbeat sequence exhausted")
+	}
+	var identity upgradeHeartbeatIdentity
+	if upgrade != nil {
+		attempt := *upgrade
+		upgrade = &attempt
+		if ctx == nil || ctx.Err() != nil || upgrade.preflight == nil || upgrade.publish == nil || !upgrade.expected.Valid() ||
+			upgrade.expected.Node != c.state.NodeID || upgrade.expected.Sequence != c.state.Sequence+1 ||
+			!c.cfg.AutoQualification || c.cfg.HelperSocket == "" || c.generationProbe == nil || c.qualificationSmoke == nil {
+			c.mu.Unlock()
+			return errUpgradeHeartbeat
+		}
+		identity = c.upgradeHeartbeatIdentityLocked()
 	}
 	c.state.Sequence++
 	if err := c.save(); err != nil {
@@ -906,17 +922,30 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 		// stack, never a sanctioned one.
 		caps["host_stack"] = c.evaluateHostStack(observed)
 	}
-	var result struct {
-		LinuxSmokeCurrent bool   `json:"linux_smoke_current"`
-		ID                string `json:"id"`
-		State             string `json:"state"`
-		Sequence          int64  `json:"sequence"`
+	var result heartbeatResponse
+	var raw json.RawMessage
+	var reply any = &result
+	if upgrade != nil {
+		if generationErr != nil || generation != upgrade.expected.Generation || !upgrade.preflight(ctx) {
+			return errUpgradeHeartbeat
+		}
+		if err := c.checkUpgradeHeartbeat(ctx, identity, upgrade); err != nil {
+			return err
+		}
+		caps["service_upgrade"] = upgrade.expected.Pending
+		reply = &raw
 	}
-	// Each attempt carries a new, already persisted sequence, so a heartbeat
-	// whose reply was not read is repeated like a lost one.
+	// The sequence was persisted before posting. Ordinary heartbeats may
+	// advance after a lost reply. An upgrade requires this exact sequence.
 	post := time.Now()
-	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": sequence, "capabilities": caps}, &result, true); err != nil {
+	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": sequence, "capabilities": caps}, reply, true); err != nil {
+		if upgrade != nil && !errors.Is(err, ErrNodeRevoked) {
+			return errUpgradeHeartbeat
+		}
 		return oversizedRetry("heartbeat", err)
+	}
+	if upgrade != nil && !upgrade.decode(raw, &result) {
+		return errUpgradeHeartbeat
 	}
 	if result.ID != node || result.Sequence != sequence || (result.State != "Validating" && result.State != "Ready") {
 		return errors.New("unexpected heartbeat acknowledgement")
@@ -926,6 +955,16 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 		previous.logSpacing(start, post)
 		c.lastHeartbeat = heartbeatTiming{post: post, ack: ack, end: time.Now()}
 	}()
+	if upgrade != nil {
+		if err := c.checkUpgradeHeartbeat(ctx, identity, upgrade); err != nil {
+			return err
+		}
+		// Record only acceptance of the heartbeat. Qualification can
+		// independently defer, fail or require recovery after this point.
+		if err := upgrade.publish(ctx, upgrade.expected); err != nil {
+			return errUpgradeHeartbeat
+		}
+	}
 	if c.cfg.AutoQualification {
 		if generationErr != nil {
 			return qualificationHeartbeatError(&RequestError{Retryable: true})

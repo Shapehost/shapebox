@@ -2,6 +2,8 @@ package serviceinstall
 
 import (
 	"context"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"os"
 	"strings"
 	"testing"
 
@@ -9,7 +11,7 @@ import (
 )
 
 func TestUpgradeHealthStage(t *testing.T) {
-	for _, name := range []string{"stable", "plan", "previous_start", "different_invocation", "exit", "expired", "late", "process_drift", "canceled"} {
+	for _, name := range []string{"stable", "plan", "previous_start", "different_invocation", "exit", "expired", "late", "process_drift", "canceled", "ack_stable", "ack_sequence", "ack_node", "ack_plan", "ack_authorization", "ack_invocation", "ack_generation", "ack_lost_lock"} {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
 			var auth upgradeAuthorization
@@ -94,8 +96,44 @@ func TestUpgradeHealthStage(t *testing.T) {
 					return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: g, SHA256: g.SHA256()}, nil
 				},
 			}
-			result, err := b.review(ctx, proof, plan, target, reader, live)
-			if name == "stable" {
+			var result string
+			if strings.HasPrefix(name, "ack_") {
+				j := newUpgradeJournal(t, 0)
+				journalOK(t, os.Chmod(j.data.Name(), 0700))
+				ack := upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: w.invocation, Sequence: 17, Generation: g.SHA256(), Pending: upgradegrant.Pending{Plan: b.plan, Authorization: plan.Binding.AuthorizationSHA256}}
+				other := hash([]byte("other"))
+				switch name {
+				case "ack_sequence":
+					ack.Sequence++
+				case "ack_node":
+					ack.Node = strings.Repeat("c", 32)
+				case "ack_plan":
+					ack.Pending.Plan = other
+				case "ack_authorization":
+					ack.Pending.Authorization = other
+				case "ack_invocation":
+					ack.Invocation = strings.Repeat("c", 32)
+				case "ack_generation":
+					ack.Generation = other
+				case "ack_lost_lock":
+					observe := live.observe
+					live.observe = func(step context.Context, p Plan, id string) (runningUpgradeUnits, error) {
+						units, err := observe(step, p, id)
+						if observations == 2 {
+							journalOK(t, j.data.Close())
+						}
+						return units, err
+					}
+				}
+				for path, raw := range map[string][]byte{j.pending: upgradeJSON(t, ack.Pending), j.data.Name() + "/service-agent/" + nodeHealthAckName: upgradeJSON(t, ack)} {
+					journalOK(t, exclusive(path, raw, 0400))
+					journalOK(t, os.Chown(path, int(UID), int(GID)))
+				}
+				result, err = (nodeHealthAttempt{b, 16}).reviewAcknowledged(ctx, j.data, ack, proof, plan, target, reader, live)
+			} else {
+				result, err = b.review(ctx, proof, plan, target, reader, live)
+			}
+			if name == "stable" || name == "ack_stable" {
 				if err != nil || result != g.SHA256() || observations != 2 || reads != 1 {
 					t.Fatal("valid observation", observations, reads, err)
 				}
