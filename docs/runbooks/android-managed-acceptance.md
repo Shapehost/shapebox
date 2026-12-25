@@ -582,6 +582,13 @@ resume duration and the time available in its cycle. The final input and
 collection assertions must fall within one cycle duration of the suspend
 assertion. Reports missing individual frame times cannot pass this review.
 
+Both the driver and offline reviewer compare the recorded observations
+with the pass verdict. Each cycle must report suspension, warm resume,
+Binder and display readiness on the cold boot, a 720x1280 frame and
+no ADB exposure findings. The boot ID and container epoch must remain
+constant and the agent and profile comparisons must pass. From cycle
+two onward the previous checkpoint must be retired.
+
 The reviewer cannot replay the observer scan. A two-cycle pilot
 reports `m0_10_count_met=false`. Even a consistent 100-cycle report yields
 `installed_acceptance=false` because this check alone cannot establish

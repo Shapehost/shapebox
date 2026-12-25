@@ -123,6 +123,8 @@ func (r *Report) checkpointBaseline() (string, string, error) {
 	return direction, button, nil
 }
 
+var resumeIncarnation = regexp.MustCompile(`^boot ([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}) container_epoch [0-9a-f]{64} agent_match=true profile_match=true$`)
+
 // checkSequence checks the evidence shared by live and archived reports.
 func (r *Report) checkSequence(operations []string, frames []float64, minimumDwell float64) error {
 	if len(frames) != len(r.Cycles) {
@@ -151,11 +153,21 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 	// number, but a checkpoint step must never be skipped as setup or teardown.
 	duration := r.FinishedAt.Sub(r.StartedAt).Seconds()
 	elapsed := 0.0
+	var coldBoot string
 	for _, a := range r.Assertions {
 		if math.IsNaN(a.AtSecond) || a.AtSecond < elapsed || a.AtSecond > duration {
 			return fmt.Errorf("invalid assertion time for %s at cycle %d", a.ID, a.Cycle)
 		}
 		elapsed = a.AtSecond
+		if a.ID == "M0-10.cold_new_boot" {
+			if a.Cycle != 0 || !a.Passed || a.Observed == "" || coldBoot != "" {
+				return fmt.Errorf("invalid cold boot assertion")
+			}
+			coldBoot = a.Observed
+		}
+		if a.Cycle != 0 && coldBoot == "" {
+			return fmt.Errorf("missing cold boot before checkpoints")
+		}
 		if step, ok := strings.CutPrefix(a.ID, "M0-10."); ok && a.Cycle == 0 && slices.Contains(steps, step) {
 			return fmt.Errorf("missing cycle number for %s", a.ID)
 		}
@@ -167,6 +179,16 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 	finalSteps := []string{"teardown.checkpoint_delete", "teardown.deleted", "teardown.leaks"}
 	seen := map[string]bool{}
 	cursor := 0
+	// A warm resume preserves the cold boot and the first observed
+	// container epoch. Check the recorded observations even on a pass.
+	observations := map[string]string{
+		"suspend":              "suspended",
+		"resume":               "running warm=true",
+		"binder_display_ready": "ready " + coldBoot,
+		"adb_loopback_only":    "",
+		"display":              "720x1280",
+		"collect":              "retired",
+	}
 	cycleTime := 0.0
 	for i, c := range r.Cycles {
 		if c.Cycle != i+1 || c.CheckpointID == "" || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
@@ -216,6 +238,16 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				return fmt.Errorf("expected %s at cycle %d", step, c.Cycle)
 			}
 			a := r.Assertions[cursor]
+			if step == "same_incarnation" && i == 0 {
+				match := resumeIncarnation.FindStringSubmatch(a.Observed)
+				if match == nil || match[1] != coldBoot {
+					return fmt.Errorf("inconsistent first resume incarnation")
+				}
+				observations[step] = a.Observed
+			}
+			if want, ok := observations[step]; ok && (!a.Passed || a.Observed != want) {
+				return fmt.Errorf("inconsistent %s observation at cycle %d", step, c.Cycle)
+			}
 			if step == "input_after_resume" {
 				direction = oppositeSwipe(direction)
 			}

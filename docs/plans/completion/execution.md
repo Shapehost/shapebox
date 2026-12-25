@@ -8510,3 +8510,15 @@ test passed three shuffled runs with race detection on PostgreSQL 16.
 The disposable servers stopped. M4-02 still needs [installed evidence](../../runbooks/lw18-two-host-lab.md#m4-02-installed-restore-evidence)
 including an independent guest boot, both disk markers and distinct
 missing and corrupt object results.
+
+## Android cycle observation consistency on 25 December
+
+Before the change both review paths accepted passing assertions with
+contradictory observations in simulated two-cycle and 100-cycle reports.
+The [shared checker](../../../internal/androidacceptance/cycle_completion.go)
+now verifies the observed states and carries the cold boot ID and first
+resume container epoch through all cycles. The [regression tests](../../../internal/androidacceptance/clock_review_test.go)
+also reject a malformed epoch repeated identically in every cycle.
+Seven focused tests passed with race detection and shuffling. The expanded
+observation test passed again under race detection. M0-10 still needs
+100 installed cycles and investigation of every unexplained failure.

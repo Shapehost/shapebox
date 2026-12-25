@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,6 +137,78 @@ func TestClockReview(t *testing.T) {
 			check(true)
 			c.ClockSample.CurrentOperation = r.Cycles[0].ResumeOperationID
 			check(false)
+		})
+	}
+}
+
+func TestCheckpointObservationsMatchVerdict(t *testing.T) {
+	for _, n := range []int{2, 100} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			r := run(t, nil, n)
+			r.RunID = "android-accept-abcdef123456"
+			check := func(t *testing.T, want bool) {
+				t.Helper()
+				if ok := r.checkCycleEvidence() == nil; ok != want {
+					t.Errorf("live review accepted=%t, want %t", ok, want)
+				}
+				raw, err := json.MarshalIndent(r, "", "  ")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ok := ReviewClock(append(raw, '\n'), r.RunID, r.Identity["machine_id"], r.Identity["source_create_operation_id"], n, 0, 0); ok != want {
+					t.Errorf("archived review accepted=%t, want %t", ok, want)
+				}
+			}
+			check(t, true)
+			observations := make(map[string]*string)
+			for i, a := range r.Assertions {
+				if a.Cycle == 1 && a.ID == "M0-10.same_incarnation" {
+					observations["M0-10.first_incarnation"] = &r.Assertions[i].Observed
+				}
+				if a.Cycle == n || a.ID == "M0-10.cold_new_boot" {
+					observations[a.ID] = &r.Assertions[i].Observed
+				}
+			}
+			if observations["M0-10.same_incarnation"] == nil || observations["M0-10.cold_new_boot"] == nil {
+				t.Fatal("missing incarnation or cold boot in fixture")
+			}
+			t.Run("uniform_malformed_epoch", func(t *testing.T) {
+				// Equality across resumes alone would accept this malformed epoch.
+				saved := r.Assertions
+				defer func() { r.Assertions = saved }()
+				r.Assertions = append([]Assertion(nil), saved...)
+				for i, a := range r.Assertions {
+					if a.ID == "M0-10.same_incarnation" {
+						r.Assertions[i].Observed = "boot " + *observations["M0-10.cold_new_boot"] +
+							" container_epoch abc agent_match=true profile_match=true"
+					}
+				}
+				check(t, false)
+			})
+			const otherBoot = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+			for _, tc := range []struct{ step, bad string }{
+				{"cold_new_boot", otherBoot},
+				{"first_incarnation", strings.Replace(*observations["M0-10.same_incarnation"], *observations["M0-10.cold_new_boot"], otherBoot, 1)},
+				{"suspend", "running"},
+				{"resume", "running warm=false"},
+				{"binder_display_ready", "ready " + otherBoot},
+				{"same_incarnation", strings.Replace(*observations["M0-10.same_incarnation"], "agent_match=true", "agent_match=false", 1)},
+				{"same_incarnation", "boot " + *observations["M0-10.cold_new_boot"] + " container_epoch " + strings.Repeat("f", 64) + " agent_match=true profile_match=true"},
+				{"adb_loopback_only", "unexpected listener"},
+				{"display", "1280x720"},
+				{"collect", "running"},
+			} {
+				t.Run(tc.step, func(t *testing.T) {
+					value := observations["M0-10."+tc.step]
+					if value == nil || *value == tc.bad {
+						t.Fatal("missing or unchanged fixture observation")
+					}
+					saved := *value
+					defer func() { *value = saved }()
+					*value = tc.bad
+					check(t, false)
+				})
+			}
 		})
 	}
 }
