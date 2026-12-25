@@ -96,11 +96,5 @@ func (u upgradeHeartbeat) decode(raw []byte, result *heartbeatResponse) bool {
 	if !ok || jsonv2.Unmarshal(raw, result) != nil {
 		return false
 	}
-	caps, ok := upgradeHeartbeatFields(fields["capabilities"], "host_generation_sha256", "service_upgrade")
-	var generation string
-	if !ok || jsonv2.Unmarshal(caps["host_generation_sha256"], &generation) != nil || generation != u.expected.Generation {
-		return false
-	}
-	pending, ok := upgradegrant.ParsePending(caps["service_upgrade"])
-	return ok && pending == u.expected.Pending
+	return u.expected.Pending.MatchesCapabilities(fields["capabilities"], u.expected.Generation)
 }

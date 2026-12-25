@@ -153,6 +153,9 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 	for _, name := range []string{
 		"accepted", "marker_exchange", "wrong_invocation", "wrong_state", "existing",
 		"revoked_at_file_sync", "rotated_at_file_sync", "revoked_at_directory_sync", "rotated_at_directory_sync",
+		"lock_lost", "lock_shared", "lock_nonempty", "revocation_file",
+		"lock_lost_at_file_sync", "lock_lost_at_directory_sync",
+		"revocation_file_at_file_sync", "revocation_file_at_directory_sync",
 	} {
 		t.Run(name, func(t *testing.T) {
 			ack := upgradeAckFixture()
@@ -194,7 +197,32 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 				return testQualificationObservation(), nil
 			}, c.qualificationSmoke)
 			t.Setenv("INVOCATION_ID", ack.Invocation)
+			dropLock := func() {
+				t.Helper()
+				if err := unix.Flock(int(c.lock.Fd()), unix.LOCK_UN); err != nil {
+					t.Fatal(err)
+				}
+			}
+			markRevoked := func() {
+				t.Helper()
+				// Even a dangling entry must prevent a clean-state observation.
+				if err := os.Symlink("missing", filepath.Join(dir, revocationFile)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			switch name {
+			case "lock_lost":
+				dropLock()
+			case "lock_shared":
+				if err := unix.Flock(int(c.lock.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+					t.Fatal(err)
+				}
+			case "lock_nonempty":
+				if err := c.lock.Truncate(1); err != nil {
+					t.Fatal(err)
+				}
+			case "revocation_file":
+				markRevoked()
 			case "wrong_invocation":
 				t.Setenv("INVOCATION_ID", strings.Repeat("f", 32))
 			case "wrong_state":
@@ -226,9 +254,14 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 					}
 					defer c.mu.Unlock()
 					injected = true
-					if strings.HasPrefix(name, "revoked_") {
+					switch {
+					case strings.HasPrefix(name, "lock_lost_"):
+						dropLock()
+					case strings.HasPrefix(name, "revocation_file_"):
+						markRevoked()
+					case strings.HasPrefix(name, "revoked_"):
 						c.revoked = true
-					} else {
+					default:
 						c.state.CertificatePEM = []byte("changed certificate")
 					}
 					return nil
@@ -245,7 +278,7 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 					t.Fatalf("identity changed during publication, got %v", err)
 				}
 				// Retain the uncertain record at the name reached before
-				// the identity change. Never advance to qualification.
+				// the change. Never advance to qualification.
 				if d.absent(upgradeAckTemp) != atDirectory || d.absent(upgradeAckName) != atFile {
 					t.Fatal("wrong publication boundary after identity change")
 				}

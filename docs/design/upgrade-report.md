@@ -394,3 +394,26 @@ No installed command invokes this adapter yet. Its caller must authenticate
 the journal prefix, provide continuous service ownership, durably record
 the start and corroborate the accepted heartbeat independently. Returning
 a generation does not write `node_verified` or establish readiness.
+
+### Matching the first heartbeat at the control plane
+
+The private [acceptance path](../../internal/enrollment/upgrade_acceptance.go)
+takes an independently supplied attempt and the original authenticated
+request. The control plane and agent use the same pending capability
+comparison. Duplicate members and ambiguous spellings of the generation
+or upgrade fields fail before JSONB storage. Other capability keys remain
+available. The expected sequence comes from the stopped agent. It can
+exceed the last database sequence by more than one after failed attempts.
+
+Under the node lock the presenting certificate must be active and match
+the expected DER digest and expiry. The transaction checks the node,
+sequence, generation, timestamp and stored capabilities against the
+inventory response. Only a successful commit can return that observation.
+Ordinary heartbeats still allow an overlapping certificate. The existing
+generation invalidation and audit rules apply to both paths.
+
+The agent checks that its open descriptor holds the exclusive state lock
+and that no revocation record exists through acknowledgement publication.
+A pending marker alone cannot select this flow. The installed caller and
+authenticated delivery of the independent attempt and confirmation remain
+open. The local invocation ID stays with the installer.

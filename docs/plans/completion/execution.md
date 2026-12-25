@@ -9557,3 +9557,24 @@ publishing transitions, completing deletion or releasing resources. The
 restored admission completed and replayed. Running deletion with a new
 or existing stop, concurrent stop, disposed suspend, outbox rollback
 and lost acknowledgement cases also passed under the race detector.
+
+### Heartbeat acceptance and successor publication on 25 December
+
+At `5cd4a4d` the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51799605661/job/160139498685)
+passed the helper and controlled start cases. The [joint job](https://github.com/Shapehost/shapebox/actions/runs/51799605718/job/160139498250)
+passed all four retained-file cases. This predates the additional stage-one
+comparison and subprocess custody tests.
+
+For S08 local PostgreSQL 16.16 race tests passed 21 [acceptance cases](../../internal/enrollment/upgrade_acceptance_integration_test.go)
+and both generation invalidation cases. These covered a gap in persisted
+attempts, duplicate and aliased capabilities, a deferred commit failure,
+certificate overlap and revocation. Portable agent echo and pending record
+tests passed under race. Linux integration vet passed. The new lock-loss
+and revocation-file tests need hosted Linux execution.
+
+For S04 all 15 [publisher tests](../../internal/machines/teardown_installation_publish_test.go)
+and 14 PostgreSQL handoff cases passed under race. The restart case also
+checked missing approval, wrong successor, late witness failure, late
+administrator removal and exact publication. The issuer retained one
+committed export. The fixture simulates trust and custody. Neither this
+run nor the heartbeat comparison establishes installed authority.

@@ -11,6 +11,7 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
@@ -40,7 +41,7 @@ func (d upgradeAckTarget) ready(ctx context.Context, c *Client, ack upgradegrant
 		return false
 	}
 	st, err := journalStat(d.state)
-	if err != nil || st.Mode != unix.S_IFDIR|0700 || st.Uid != d.uid || st.Gid != d.gid || st.Nlink == 0 {
+	if err != nil || st.Mode != unix.S_IFDIR|0700 || st.Uid != d.uid || st.Gid != d.gid || st.Nlink == 0 || !d.absent(revocationFile) {
 		return false
 	}
 	if c == nil {
@@ -61,11 +62,14 @@ func (d upgradeAckTarget) ready(ctx context.Context, c *Client, ack upgradegrant
 		return false
 	}
 	held, err := journalStat(c.lock)
-	if err != nil || held.Mode != unix.S_IFREG|0600 || held.Nlink != 1 || held.Uid != d.uid || held.Gid != d.gid {
+	if err != nil || held.Mode != unix.S_IFREG|0600 || held.Nlink != 1 || held.Size != 0 || held.Uid != d.uid || held.Gid != d.gid {
 		return false
 	}
 	lock, err := lstatJournalAt(d.state, "lock")
-	return err == nil && lock.Dev == held.Dev && lock.Ino == held.Ino
+	// The same inode can remain named after an unlock or downgrade.
+	// Observe the original descriptor without trying to reacquire it.
+	return err == nil && lock.Dev == held.Dev && lock.Ino == held.Ino &&
+		fsidentity.ExclusiveFlockHeld(int(c.lock.Fd()), held.Ino)
 }
 
 func (d upgradeAckTarget) validFile(st unix.Stat_t) bool {

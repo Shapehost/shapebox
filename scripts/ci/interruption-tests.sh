@@ -43,6 +43,8 @@ case "${1:-}" in
       TestPublishUpgradeAck{,/publish,/replay,/temp,/canceled,/invalid,/wrong_owner,/state_mode,/missing}
       TestPublishUpgradeAck/{mode,hardlink,symlink,fifo,malformed,mismatch,replaced}
       TestFirstUpgradeHeartbeat{,/accepted,/marker_exchange,/wrong_invocation,/wrong_state,/existing}
+      TestFirstUpgradeHeartbeat/{lock_lost,lock_shared,lock_nonempty,revocation_file}
+      TestFirstUpgradeHeartbeat/{lock_lost,revocation_file}_at_{file,directory}_sync
       TestFirstUpgradeHeartbeat/{revoked,rotated}_at_{file,directory}_sync
       TestAuthorizedStopRequiresAssignmentBeforeSavingProof{,/network,/explicit_profile}
       TestCheckpointRuntimeObservationBinding{,/ordinary,/transition}

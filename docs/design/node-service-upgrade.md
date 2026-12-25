@@ -1194,7 +1194,7 @@ nor a new release.
 | The helper's main socket admits only the node agent's UID. The operator-recovery socket is owned by root, mode 0600, and admits only UID 0 | `internal/localhelper/server.go:431`; `internal/localhelper/operator_recovery.go:57`, `:61`, `:89` |
 | The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:65`, `:74-75`; `internal/serviceinstall/apply.go:419-420`, `:429-430`, `:522`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
 | No upgrade class exists in code. `service-apply` refuses any existing installation path | `internal/serviceinstall/apply.go:181-185` |
-| The CP strictly checks only `host_generation_sha256` and `host_stack` and stores the rest raw, within 16 KiB. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:330`, `:338-344`, `:347-351`, `:389` |
+| The ordinary CP heartbeat checks `host_generation_sha256`, `host_stack` and known node CA trust reports. It stores the capabilities as JSONB with a 16 KiB input bound. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:335`, `:343-349`, `:352-356`, `:362-366`, `:402` |
 | The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:868`, `:941` |
 
 ### 7.2 Two new no-drain classes
@@ -1441,7 +1441,7 @@ in-memory trust is unchanged until a commit succeeds.
 
 Both reports are heartbeat capabilities, next to `host_stack`
 (`internal/nodeclient/client.go:923`). The CP parses them strictly, as it does `host_stack`
-(`internal/enrollment/store.go:347-351`). A malformed report of a known `version` refuses
+(`internal/enrollment/store.go:352-366`). A malformed report of a known `version` refuses
 the heartbeat with `ErrInvalid`, and a missing report means "not staged". A report whose
 `version` the CP does not know is stored and also counts as "not staged". Otherwise a later
 agent that raises the report version would lose every heartbeat, and with it Ready, on a CP
@@ -1457,7 +1457,7 @@ reports unread, the K3 and K4 CP readers and agents can land in either order.
   from a new read-only `trust-status` view on the helper's main socket. It is relayed by the
   agent, so it is not evidence after a compromise. OPS-05 §5.1 step 5 uses the root socket's
   `trust-status` instead.
-- Both together stay far below the 16 KiB capability bound (`internal/enrollment/store.go:330`).
+- Both together stay far below the 16 KiB capability bound (`internal/enrollment/store.go:335`).
   A REV_S3 CP stores them unread.
 
 ### 7.6 Rollback, floors and the REL-05 security floor
