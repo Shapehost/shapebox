@@ -10841,6 +10841,14 @@ at `e4b772b4e` verified the earlier 221 issuer and 72 service enrollment
 challenges. Hosted Linux must still verify the expanded comparison with
 438 total enrollment challenges. Independent installed custody remains open.
 
+The detached comparator stopped at different review steps after 45.68 s
+on [849efc83f](https://github.com/Shapehost/shapebox/actions/runs/51860531951/job/160334212335)
+and 47.74 s on [cbda71618](https://github.com/Shapehost/shapebox/actions/runs/51861092967/job/160336038633).
+Both exceeded the 45 s comparator budget. Only the second cold comparison
+now has 90 s inside a 105 s child process limit. The enclosing SQL fixture
+retains its two-minute limit. Per-call deadlines, challenge counts and
+production checks are unchanged.
+
 S07 [enrollment job 160330312494](https://github.com/Shapehost/shapebox/actions/runs/51859303578/job/160330312494)
 at `2d0119eb1` passed the full PostgreSQL enrollment package in 245.616
 seconds. That job reports package results. The named confirmation and
