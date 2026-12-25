@@ -9194,3 +9194,14 @@ prior plan, wrong digest, changed confirmation, check request and resume
 request all failed before a fresh authority call. The exact request
 reached the second comparison. This read-only fixture neither applied a
 plan nor established custody for the retained archives.
+
+## First upgrade report on 25 December
+
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51768299512/job/160039401346)
+at `0292e221a` confirmed 509 distinct required passes. Both first-report
+groups passed, including changes to the journal path, device or inode,
+marker replacement during either refresh, and drift in the second
+observation. The responder refused planning signatures and mismatched
+authorization, issuer and witness inputs. The wider unit run logged
+26 skips. The fixture did not acknowledge a report or establish
+exclusive service ownership on an installed host.
