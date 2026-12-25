@@ -6174,7 +6174,7 @@ message tests passed. INS-46 remains open. No retained archive was used.
 
 ## Customer assignment reload on 17 December
 
-At `f1bac8832` the [record loader](../../internal/machines/preview_customer_record.go)
+At `f1bac8832` the [record loader](../../../internal/machines/preview_customer_record.go)
 refused a withdrawn generation in a restored database. A reconciled
 assignment loaded with a new approval challenge. A stale withdrawal
 floor, replayed signature, unavailable authority, cancellation after
