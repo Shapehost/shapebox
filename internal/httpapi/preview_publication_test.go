@@ -45,6 +45,13 @@ type publicationTestListener struct{ net.Listener }
 func (publicationTestListener) Close() error { return nil }
 
 func TestCustomerPublicationCancellation(t *testing.T) {
+	// Go chooses randomly when both select cases are ready.
+	for range 20 {
+		testCustomerPublicationCancellation(t)
+	}
+}
+
+func testCustomerPublicationCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		parent, stop := context.WithCancel(t.Context())
 		defer stop()
@@ -55,7 +62,9 @@ func TestCustomerPublicationCancellation(t *testing.T) {
 		p := &CustomerPublication{ctx: ctx, cancel: func() { retire(nil) }, listener: publicationTestListener{}, monitorDone: make(chan struct{})}
 		var checks atomic.Int32
 		go p.monitor(func(check context.Context) bool {
-			checks.Add(1)
+			if checks.Add(1) != 1 {
+				return false
+			}
 			<-check.Done()
 			close(canceled)
 			<-release
@@ -71,6 +80,9 @@ func TestCustomerPublicationCancellation(t *testing.T) {
 		<-canceled
 		closed := make(chan error, 1)
 		go func() { closed <- p.Close() }()
+		// Hold the canceled check past the next tick. Both select cases
+		// can be ready when the monitor regains control.
+		time.Sleep(1500 * time.Millisecond)
 		synctest.Wait()
 		select {
 		case <-closed:
