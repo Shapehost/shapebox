@@ -8685,3 +8685,33 @@ All four publication cases passed under race detection. Integration vet
 passed, both disposable servers stopped and no temporary database or test
 roles remained. This checks local pool exhaustion. A network outage and
 withdrawal across deployed replicas remain open for L17.
+
+## Hosted release repeat and issuer restart on 25 December
+
+The [first attempt](https://github.com/Shapehost/shapebox/actions/runs/51715400882/job/159869152688)
+at `4e8d6196d` stopped before building because module verification needed
+transitive metadata after Go lookups had been disabled. Verification now
+precedes that cutoff and requires unchanged module files.
+
+At `02ca46614ee0bbdd2e22592c5f09583f8343ad1f`, the
+[Linux AMD64 job](https://github.com/Shapehost/shapebox/actions/runs/51716453056/job/159872578122)
+verified the modules and built twice with separate empty Go build caches.
+All four outputs matched byte for byte. The README extraction test passed.
+
+| CI output | SHA-256 |
+| --- | --- |
+| Companion | `822054709dd5c227e2bf4b68edad8bd5edd9d10e513cc9c898f1db2e48f4a396` |
+| Archive | `9454ffa5d4b2ea90abd4fcff78155c50cf611d8738fe7921fe2e4b2ffaa075a0` |
+| Manifest | `e6420adaad63431cd19c3ca80a2795a3458d16c8168fdc8f28378818512b17a0` |
+| Signature | `5aadae4b67b96fcba4ca30d4e57fea40eebad754418933def3c0d8d8e45051d3` |
+
+Both builds shared one runner, checkout, module cache and disposable
+signing key. These digests identify this CI run only. Independent
+reproduction, production signing and installed verification remain open.
+
+The [joint Linux job](https://github.com/Shapehost/shapebox/actions/runs/51716446458/job/159872557208)
+on the same revision logged 549 Go passes including subtests and no
+skips. Nine fresh issuers checked one export. After signing, changes to
+either command, either administrator or a reservation withheld the reply.
+A changed custody digest also blocked the response. All five stop cases
+passed. This used synthetic custody and disposable records.
