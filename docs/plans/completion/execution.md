@@ -9183,3 +9183,14 @@ the same payload digests.
 This result covers the test merge and the CI compatibility declaration.
 It provides no production signature, distribution artifact or installed
 verification. Recheck a release candidate at its own commit.
+
+## Selection before a locked inventory review on 25 December
+
+At `0292e221a` the [joint test](https://github.com/Shapehost/shapebox/actions/runs/51766869904/job/160034824645)
+logged 732 passes and no skips. With disposable installation records,
+the caller had to hold an exclusive DATA lock. A descriptor without a
+lock and a shared lock both failed. Under the exclusive lock, a rehashed
+prior plan, wrong digest, changed confirmation, check request and resume
+request all failed before a fresh authority call. The exact request
+reached the second comparison. This read-only fixture neither applied a
+plan nor established custody for the retained archives.
