@@ -10969,3 +10969,14 @@ export, including no removal, a second cut and an empty suffix. Conflicting
 ages or a future event withheld the strict report. Unit tests also
 verified a missing final newline, changed input digest and conflicting
 review flags. The commands leave deletion disabled and holds unknown.
+
+### Mixed publication decoder comparison on 26 December
+
+The [M4-02 interoperability test](../../compressed-publications-design.md#decoder-evidence-interoperability-on-26-december-2026)
+passed under the race detector. The Go engine reconstructed a mixed
+gzip and raw pair in memory. The Python reviewer accepted the Go evidence
+with simulated telemetry and rejected a one-byte short acknowledgement.
+Five Python tests, Go vet and runner shell syntax passed. The helper
+responses were constructed from fixture records. Installed memory use,
+source-independent recovery and provider qualification remain open.
+Compressed admission stays disabled.

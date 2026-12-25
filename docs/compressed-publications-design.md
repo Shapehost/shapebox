@@ -223,3 +223,19 @@ The reported peak covers the whole node service. The fixture cannot isolate
 decoder usage, authenticate samples or prove a real import. An installed
 collector and a witnessed run with validated inputs are still required.
 Compressed admission remains disabled.
+
+
+### Decoder evidence interoperability on 26 December 2026
+
+The [nodeclient contract test](../internal/nodeclient/publication_decoder_evidence_test.go)
+publishes a gzip root extent and a raw data extent in memory. It reconstructs
+both from the pinned manifest and checks the decoded bytes. The offline
+Python comparison receives Go serialization of the export completion,
+v4 command, policy, helper statuses, write acknowledgement and terminal
+journal. It rejects an acknowledgement one byte short of the observed write.
+
+Run `go test -count=1 -v -run '^TestPublicationDecoderEvidenceContract$' ./internal/nodeclient`
+with Python 3 available. The nodeclient CI job requires an explicit pass.
+The test constructs the helper replies and uses simulated service memory
+samples. It provides no installed measurement or second-host evidence.
+Compressed admission remains disabled.
