@@ -39,6 +39,17 @@ func (a nodeHealthAttempt) reviewAcknowledged(ctx context.Context, data *os.File
 	if upgradeReviewExpired(ctx) || reader.clock == nil || live.observe == nil || !expected.Valid() || expected.Sequence-1 != a.beforeSequence || expected.Node != proof.NodeID || expected.Pending.Plan != a.plan || expected.Pending.Authorization != plan.Binding.AuthorizationSHA256 {
 		return "", ErrRecoveryRequired
 	}
+	// Keep a single high-water mark across the nested process and journal
+	// samples, including the final clock read after directory sync.
+	clock, last := reader.clock, a.from
+	reader.clock = func() (uint64, error) {
+		now, err := clock()
+		if err != nil || now < last {
+			return 0, ErrRecoveryRequired
+		}
+		last = now
+		return now, nil
+	}
 	start, err := reader.clock()
 	if err != nil || a.remaining(start) == 0 {
 		return "", ErrRecoveryRequired
@@ -53,7 +64,7 @@ func (a nodeHealthAttempt) reviewAcknowledged(ctx context.Context, data *os.File
 		}
 		return units, nil
 	}
-	err = verifyNodeHealthAck(ctx, data, expected, func(step context.Context) error {
+	err = verifyNodeHealthAck(ctx, data, expected, (*os.File).Sync, func(step context.Context) error {
 		generation, err := a.review(step, proof, plan, target, reader, live)
 		if err != nil || generation != expected.Generation {
 			return ErrRecoveryRequired

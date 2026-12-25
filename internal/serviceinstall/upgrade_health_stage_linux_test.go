@@ -2,16 +2,16 @@ package serviceinstall
 
 import (
 	"context"
-	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 func TestUpgradeHealthStage(t *testing.T) {
-	for _, name := range []string{"stable", "plan", "previous_start", "different_invocation", "exit", "expired", "late", "process_drift", "canceled", "ack_stable", "ack_sequence", "ack_node", "ack_plan", "ack_authorization", "ack_invocation", "ack_generation", "ack_lost_lock"} {
+	for _, name := range []string{"stable", "plan", "previous_start", "different_invocation", "exit", "expired", "late", "process_drift", "canceled", "ack_stable", "ack_sequence", "ack_node", "ack_plan", "ack_authorization", "ack_invocation", "ack_generation", "ack_lost_lock", "ack_clock_back"} {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
 			var auth upgradeAuthorization
@@ -115,6 +115,17 @@ func TestUpgradeHealthStage(t *testing.T) {
 					ack.Invocation = strings.Repeat("c", 32)
 				case "ack_generation":
 					ack.Generation = other
+				case "ack_clock_back":
+					finalSample := false
+					reader.clock = func() (uint64, error) {
+						if observations == 2 {
+							if !finalSample {
+								finalSample = true
+								return now + 1, nil
+							}
+						}
+						return now, nil
+					}
 				case "ack_lost_lock":
 					observe := live.observe
 					live.observe = func(step context.Context, p Plan, id string) (runningUpgradeUnits, error) {
@@ -143,7 +154,7 @@ func TestUpgradeHealthStage(t *testing.T) {
 			if (name == "expired" || name == "plan") && observations != 0 {
 				t.Fatal("stale admission")
 			}
-			if (name == "process_drift" || name == "late") && observations != 2 {
+			if (name == "process_drift" || name == "late" || name == "ack_clock_back") && observations != 2 {
 				t.Fatal("missed final observation")
 			}
 		})

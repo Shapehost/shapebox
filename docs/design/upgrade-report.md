@@ -341,3 +341,12 @@ the DATA lock, file identity, contents and original 180-second deadline
 again before returning the generation. This agent-owned record alone
 cannot establish independent control-plane acceptance. No installed
 command selects this path, clears the marker or writes a terminal receipt.
+
+The agent rechecks the original identity before rename and after directory
+sync. A change during sync stops qualification and can leave a temporary
+or final file. The installer syncs the pinned directory itself before its
+last comparison because rename can expose the file before the agent's sync
+returns. All clock reads during the comparison must be nondecreasing.
+Planning and interruption review refuse an orphan acknowledgement or
+temporary file, including a dangling link. No reader deletes evidence.
+A visible record cannot prove the agent completed its final identity check.

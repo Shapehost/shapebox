@@ -12,6 +12,15 @@ import (
 
 const nodeHealthAckName = "service-upgrade-ack.json"
 
+// Only ENOENT proves absence. Even a dangling link can indicate a torn
+// publication, and a prior acknowledgement would prevent a fresh start.
+func upgradeAgentRecordAbsent(state *os.File, name string) bool {
+	var st unix.Stat_t
+	err := unix.Fstatat(int(state.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	runtime.KeepAlive(state)
+	return err == unix.ENOENT
+}
+
 type nodeHealthFiles struct {
 	marker, ack *upgradeReportMarker
 }
@@ -37,10 +46,7 @@ func openNodeHealthFiles(data *os.File, expected upgradegrant.HeartbeatAck) (nod
 	pair := nodeHealthFiles{marker, ack}
 	pending, ok := upgradegrant.ParsePending(marker.raw)
 	got, complete := upgradegrant.ParseHeartbeatAck(ack.raw)
-	var temp unix.Stat_t
-	err = unix.Fstatat(int(ack.state.Fd()), nodeHealthAckName+".tmp", &temp, unix.AT_SYMLINK_NOFOLLOW)
-	runtime.KeepAlive(ack.state)
-	if !ok || pending != expected.Pending || !complete || got != expected || ack.stateStamp != marker.stateStamp || err != unix.ENOENT {
+	if !ok || pending != expected.Pending || !complete || got != expected || ack.stateStamp != marker.stateStamp || !upgradeAgentRecordAbsent(ack.state, nodeHealthAckName+".tmp") {
 		pair.close()
 		return zero, ErrRecoveryRequired
 	}
@@ -49,8 +55,8 @@ func openNodeHealthFiles(data *os.File, expected upgradegrant.HeartbeatAck) (nod
 
 // The caller supplies the first expected sequence independently of the
 // agent files. Pin both descriptors across the entire live observation.
-func verifyNodeHealthAck(ctx context.Context, data *os.File, expected upgradegrant.HeartbeatAck, inspect func(context.Context) error) error {
-	if upgradeReviewExpired(ctx) || data == nil || !expected.Valid() || inspect == nil {
+func verifyNodeHealthAck(ctx context.Context, data *os.File, expected upgradegrant.HeartbeatAck, syncState func(*os.File) error, inspect func(context.Context) error) error {
+	if upgradeReviewExpired(ctx) || data == nil || !expected.Valid() || syncState == nil || inspect == nil {
 		return ErrRecoveryRequired
 	}
 	root, err := lockedUpgradeDataStamp(data)
@@ -63,6 +69,11 @@ func verifyNodeHealthAck(ctx context.Context, data *os.File, expected upgradegra
 	}
 	defer before.close()
 	if upgradeReviewExpired(ctx) || inspect(ctx) != nil || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	// A rename can be visible before the publishing agent has synced its
+	// directory. Establish durability here, then recheck the original names.
+	if syncState(before.ack.state) != nil || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
 	after, err := openNodeHealthFiles(data, expected)

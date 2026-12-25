@@ -9444,3 +9444,17 @@ generation checks. Linux vet passed with integration tags. The client
 fixture needs Linux openat2 and could not run on macOS. Hosted client and
 root-owned filesystem tests for this change remain pending. The installed
 caller, independent acceptance evidence and interruption recovery remain open.
+
+### Locked installation and acknowledgement review on 25 December
+
+The [machines integration job](https://github.com/Shapehost/shapebox/actions/runs/51790437787/job/160110298850)
+at `a326a61` passed the package against PostgreSQL 16. The job did not
+print individual case results. It predates the new local observer.
+
+Linux vet with integration tags passed for the [cold installation observer](../../design/teardown-freshness.md#local-installation-during-cold-disclosure)
+and [heartbeat checks](../../design/upgrade-report.md#first-heartbeat-during-node-startup).
+Local race tests passed the portable service comparisons, interruption
+cases, response decoding and timing checks. Hosted Linux still needs to
+exercise the real DATA lock, installer plan replacement, changed workspace,
+directory sync, clock regression and rotation or revocation during sync.
+No installed teardown, admission change or release gate is authorized.

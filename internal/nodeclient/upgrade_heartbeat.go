@@ -16,7 +16,7 @@ import (
 type upgradeHeartbeat struct {
 	expected  upgradegrant.HeartbeatAck
 	preflight func(context.Context) bool
-	publish   func(context.Context, upgradegrant.HeartbeatAck) error
+	publish   func(context.Context, upgradegrant.HeartbeatAck, func() error) error
 }
 
 var errUpgradeHeartbeat = errors.New("first upgrade heartbeat could not be confirmed")
@@ -37,7 +37,8 @@ func (c *Client) upgradeHeartbeatIdentityLocked() upgradeHeartbeatIdentity {
 }
 
 // heartbeatMu serializes sequence use but does not prevent revocation or
-// rotation. Recheck the identity after the probe and again after the POST.
+// rotation. Recheck after the probe and POST, then on both sides of
+// acknowledgement publication using the same pre-request identity.
 // Neither the network call nor publication runs under mu.
 func (c *Client) checkUpgradeHeartbeat(ctx context.Context, identity upgradeHeartbeatIdentity, upgrade *upgradeHeartbeat) error {
 	c.mu.Lock()
@@ -47,6 +48,21 @@ func (c *Client) checkUpgradeHeartbeat(ctx context.Context, identity upgradeHear
 	}
 	if ctx.Err() != nil || c.lock == nil || c.unconfirmed != nil || c.state.NodeID != upgrade.expected.Node ||
 		c.state.Sequence != upgrade.expected.Sequence || c.upgradeHeartbeatIdentityLocked() != identity {
+		return errUpgradeHeartbeat
+	}
+	return nil
+}
+
+// Preserve revocation even when the publisher also reports an uncertain write.
+func (u upgradeHeartbeat) publishChecked(ctx context.Context, checkIdentity func() error) error {
+	if err := checkIdentity(); err != nil {
+		return err
+	}
+	publishErr := u.publish(ctx, u.expected, checkIdentity)
+	if err := checkIdentity(); err != nil {
+		return err
+	}
+	if publishErr != nil {
 		return errUpgradeHeartbeat
 	}
 	return nil

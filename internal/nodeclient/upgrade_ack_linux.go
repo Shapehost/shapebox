@@ -121,11 +121,16 @@ func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegr
 		current, ok := d.read(ServiceUpgradePendingFile, marker, stamp)
 		return ok && bytes.Equal(first, current) && d.ready(ctx, c, expected)
 	}
-	publish := func(ctx context.Context, ack upgradegrant.HeartbeatAck) error {
-		if ack != expected || !unchanged(ctx) || !d.absent(upgradeAckName) {
+	publish := func(ctx context.Context, ack upgradegrant.HeartbeatAck, checkIdentity func() error) error {
+		// File and directory sync can block while another request rotates
+		// or revokes the identity. Never hold the client mutex across I/O.
+		current := func(ctx context.Context) bool {
+			return unchanged(ctx) && checkIdentity() == nil
+		}
+		if ack != expected || checkIdentity == nil || !current(ctx) || !d.absent(upgradeAckName) {
 			return errUpgradeAck
 		}
-		return d.write(ctx, ack, unchanged)
+		return d.write(ctx, ack, current)
 	}
 	preflight := func(ctx context.Context) bool {
 		return unchanged(ctx) && d.absent(upgradeAckName) && d.absent(upgradeAckTemp)

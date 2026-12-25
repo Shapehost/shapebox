@@ -145,8 +145,9 @@ require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{tra
 require_pass TestNodeHealthJournalReader TestNodeHealthJournalReader/{anchor,inclusive,invalid_cursor,canceled,exact_limit,overflow,stderr,failed,empty,clock}
 require_pass TestUpgradeHealthJournal{,Attribution,Failure,Encoding,ManagerMetadata,Anchor,RepeatedStart} TestUpgradeHealthWindow
 require_pass TestUpgradeHealthStage TestUpgradeHealthStage/{stable,plan,previous_start,different_invocation,exit,expired,late,process_drift,canceled}
-require_pass TestUpgradeHealthStage/{ack_stable,ack_sequence,ack_node,ack_plan,ack_authorization,ack_invocation,ack_generation,ack_lost_lock}
-require_pass TestUpgradeNodeHealthAck TestUpgradeNodeHealthAck/{stable,missing,torn,whitespace,duplicate,node,invocation,generation,sequence,authorization,plan,invalid_expected,missing_pending,changed_pending,terminal_pending,ack_mode,pending_mode,wrong_owner,wrong_group,hard_link,symlink,fifo,temporary,state_mode,shared_lock,replaced_ack,replaced_pending,replaced_state,late_temporary,changed_bytes,mode_drift,lock_lost,inspection_error,canceled}
+require_pass TestUpgradeHealthStage/{ack_stable,ack_sequence,ack_node,ack_plan,ack_authorization,ack_invocation,ack_generation,ack_lost_lock,ack_clock_back}
+require_pass TestUpgradeOrphanAcknowledgement TestUpgradeOrphanAcknowledgement/{final,temporary,dangling}
+require_pass TestUpgradeNodeHealthAck TestUpgradeNodeHealthAck/{stable,missing,torn,whitespace,duplicate,node,invocation,generation,sequence,authorization,plan,invalid_expected,missing_pending,changed_pending,terminal_pending,ack_mode,pending_mode,wrong_owner,wrong_group,hard_link,symlink,fifo,temporary,state_mode,shared_lock,replaced_ack,replaced_pending,replaced_state,late_temporary,changed_bytes,mode_drift,lock_lost,inspection_error,canceled,sync_error,sync_exchange}
 require_pass TestUpgradeNodeStart TestRunningUpgradeUnits TestUpgradeReportGeneration
 require_pass TestRunningUpgradeUnits/{start_equal,restarted,restart_format,restart_missing,restart_duplicate,invocation_zero,invocation_upper,invocation_short,invocation_nonhex,invocation_missing,invocation_duplicate,start_zero,start_format,start_late,start_overflow,start_missing,start_duplicate,late_restart,invocation_drift,start_drift}
 require_pass TestRunningUpgradeUnits/{stable,disabled,forwarding,node_stopped,no_node_group,shared_pid,node_transition,helper_transition,forwarding_transition,pending_job,boot_change,health_pid,wrong_digest,wrong_executable,canceled,cgroup_change}
@@ -184,6 +185,8 @@ require_pass TestUpgradeStoppedResourceContinuity/{stage5,stage10}/forwarding_{s
 require_pass TestUpgradeForwardObservations/authority_before_{inventory,probe,host}
 require_pass TestUpgradeForwardWorkspace/{runtime_cleared_during_check,runtime_became_checkpoint,stable_runtime,stable_checkpoint}
 require_pass TestUpgradeForwardWorkspace/grant_expired_{during_check,in_revalidate}
+
+require_pass TestColdInstallationObserver TestColdInstallationObserver/{stable,wrong_installation,missing_plan,plan_replaced,lock_lost,lock_replaced,failed_observation,no_observation,review_error,late_journal,late_workspace,late_cancel}
 
 # Keep the evidence visible in the hosted log tail.
 printf '%s\n' "${verified[@]}" | LC_ALL=C sort -u | awk '
