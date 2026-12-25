@@ -8998,7 +8998,8 @@ locally under race detection. Both servers stopped with no temporary
 databases or test roles left. The artifact backend was in memory.
 Public routing and installed takeover remain unverified.
 
-#
+## Installer profile and upgrade checks on 25 December
+
 At `aedbd02fd` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51745070739/job/159964723714)
 logged 609 passes without skips. Both ordinary and mixed histories
 refused profile drift and passed again after restoration. The separate
