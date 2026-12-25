@@ -25,7 +25,7 @@ CHECKS = frozenset(('upload_64m', 'download_64m_hash', 'zero_upload_download',
 
 def validate_receipt(receipt, binding, required):
     _require(isinstance(receipt, dict) and set(receipt) == set(binding) | {'checks'}
-             and type(binding.get('generation')) is int
+             and type(binding.get('generation')) is int and binding['generation'] > 0
              and type(receipt.get('generation')) is int
              and all(receipt.get(k) == v for k, v in binding.items())
              and isinstance(receipt['checks'], dict)
