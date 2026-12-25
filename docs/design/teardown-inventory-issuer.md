@@ -462,6 +462,17 @@ older records. If any record is unassigned or ambiguous, preserve it and
 block teardown. Separate reviews cannot be combined into an authorization
 to clear mixed history. This decision permits no archive changes.
 
+The [retained history comparison](../../internal/nodeteardown/retained_review_linux.go)
+requires the original workload decision for each receipt in witness order.
+Under the DATA lock it checks the exact compact decision bytes, host,
+machine identity, enrollment, node and installation digest before asking
+the witness. Missing or exchanged decisions block comparison. A signed
+head with more entries requires a new complete set of evidence. A lab
+decision accepting loss cannot establish workload completion. The
+[single-installation reader](../../internal/nodeteardown/retained_readback_linux.go)
+also checks the saved installation plan and refuses additional journals.
+Neither comparison supplies the separate two-admin approvals.
+
 The [export verifier](../../internal/machines/teardown_inventory_approval.go)
 requires deletion and reservation release for every machine. It checks
 project, machine and operation identifiers and both stop and delete
@@ -996,6 +1007,23 @@ approval. Exercise loss of either administrator, a changed history,
 an expired or replayed response, an unreachable authority and loss of
 the original lock. Each case must stop before any mutation. A response
 from plan or check cannot be reused at apply.
+
+The private [retained record check](../../internal/nodeteardown/inventory_retained_linux.go)
+requires the caller to hold DATA continuously. It repeats the history review
+and challenges the [issuer](../../internal/machines/teardown_inventory_paired_revalidation.go)
+with a fresh nonce. The final [signed message](../../internal/teardownproof/qualified_client.go)
+uses a distinct pre-apply purpose over the same qualified commitment.
+Even identical nonces and record bytes cannot make a plan response valid
+for that purpose. The issuer checks both administrators and custody on
+each side of signing.
+
+The [separate responder fixture](../../internal/machines/teardown_inventory_paired_process_integration_test.go)
+takes its purpose from the supervisor through a separate pipe. The node
+request cannot select it. Only a qualified client can use the pre-apply
+purpose. A missing or unknown purpose stops the exchange before custody
+requests or database access. The responder retains the selector and
+original files through the last witness comparison. These private checks
+do not create a durable authorization or enable mutation.
 
 The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
 checks the candidate against the blocked plan, request and workspace graph.

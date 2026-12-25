@@ -1,6 +1,7 @@
 package nodeteardown
 
 import (
+	"encoding/json"
 	"fmt"
 	"path"
 	"sort"
@@ -12,6 +13,13 @@ import (
 
 func retainedFixture(t *testing.T, change func(*Plan, *Receipt)) (Host, []retainedPin, retainedObservation) {
 	t.Helper()
+	h, pins, o, _ := retainedDecisionFixture(t, change)
+	return h, pins, o
+}
+
+func retainedDecisionFixture(t *testing.T, change func(*Plan, *Receipt)) (Host, []retainedPin, retainedObservation, [][]byte) {
+	t.Helper()
+	var decisions [][]byte
 	digest := func(n int) string { return fmt.Sprintf("%064x", n) }
 	h := Host{MachineIDHash: digest(1), Hostname: "example", DataDir: "/var/lib/lab", BootID: "11111111-1111-1111-1111-111111111111", FilesystemUUID: "22222222-2222-2222-2222-222222222222", DataDevice: 2, DataInode: 1, MountID: "9"}
 	var pins []retainedPin
@@ -19,7 +27,17 @@ func retainedFixture(t *testing.T, change func(*Plan, *Receipt)) (Host, []retain
 	for i := 1; i <= 2; i++ {
 		p := Plan{Version: PlanVersion, Kind: PlanKind, Scope: PlanScope, Applicable: true, Host: h,
 			Install: Install{Shape: ShapeComplete, PlanDigest: digest(i + 10), InstallPlanFileSHA256: digest(i + 20), IntentSHA256: digest(i + 30), CompleteSHA256: digest(i + 40)},
-			CP:      CP{Enrollment: EnrollmentEnrolled, NodeID: fmt.Sprintf("node-%d", i), Binding: BindingDecisionRecord, Verification: VerificationCPUnverified, Use: UseLabDrill, DecisionSHA256: digest(i + 50)}}
+			CP:      CP{Enrollment: EnrollmentEnrolled, NodeID: fmt.Sprintf("node-%d", i), Binding: BindingDecisionRecord, Verification: VerificationCPUnverified, Use: UseLabDrill}}
+		raw, err := json.Marshal(Decision{
+			Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: h.Hostname, MachineIDHash: h.MachineIDHash,
+			InstallPlanDigest: p.Install.PlanDigest, Enrollment: EnrollmentEnrolled, NodeID: p.CP.NodeID,
+			WorkloadTeardown: WorkloadTeardownCompleted, Reason: "fixture", DecidedBy: "operator", Reference: p.CP.NodeID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.CP.DecisionSHA256 = FileSHA256(raw)
+		decisions = append(decisions, raw)
 		p.Units = []Unit{{Name: serviceinstall.HelperUnitName, Planned: true, LoadState: "not-found"}, {Name: serviceinstall.NetworkUnitName, LoadState: "not-found"}, {Name: serviceinstall.NodeUnitName, Planned: true, LoadState: "not-found"}}
 		p.Actions = append(p.Actions, Action{Step: 1, Kind: ActionVerifyStopped, Object: "cgroup:" + serviceinstall.HelperUnitName, Class: ClassPlan, Disposition: DispositionStop})
 		roots := []string{"/etc", "/opt", "/var/lib", h.DataDir}
@@ -69,7 +87,7 @@ func retainedFixture(t *testing.T, change func(*Plan, *Receipt)) (Host, []retain
 			}
 		}
 		r.Digest = r.digest()
-		raw, err := EncodeReceipt(r)
+		raw, err = EncodeReceipt(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,11 +98,11 @@ func retainedFixture(t *testing.T, change func(*Plan, *Receipt)) (Host, []retain
 		}
 		pins = append(pins, retainedPin{sha, FileSHA256(raw)})
 	}
-	return h, pins, o
+	return h, pins, o, decisions
 }
 
 func TestRetainedChainProjection(t *testing.T) {
-	h, pins, o := retainedFixture(t, nil)
+	h, pins, o, decisions := retainedDecisionFixture(t, nil)
 	if !retainedChainMatches(h, pins, o) {
 		t.Fatal("two completed projections with reusable original names")
 	}
@@ -120,7 +138,7 @@ func TestRetainedChainProjection(t *testing.T) {
 		})
 	}
 	for name, change := range map[string]func(*Plan, *Receipt){
-		"repeated decision":   func(p *Plan, r *Receipt) { p.CP.DecisionSHA256 = fmt.Sprintf("%064x", 51); r.CP = p.CP },
+		"repeated decision":   func(p *Plan, r *Receipt) { p.CP.DecisionSHA256 = FileSHA256(decisions[0]); r.CP = p.CP },
 		"repeated install":    func(p *Plan, r *Receipt) { p.Install.PlanDigest = fmt.Sprintf("%064x", 11); r.Install = p.Install },
 		"repeated enrollment": func(p *Plan, r *Receipt) { p.CP.NodeID = "node-1"; r.CP = p.CP },
 		"reused inode":        func(_ *Plan, r *Receipt) { r.Anchors[0].Inode = 30 },

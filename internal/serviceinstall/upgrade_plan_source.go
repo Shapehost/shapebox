@@ -63,6 +63,20 @@ func (r upgradeCurrentReply) digest() string {
 	return hash(b)
 }
 
+func (r upgradeCurrentReply) bounded() bool {
+	if len(r.Envelope) == 0 || len(r.Envelope) > maxJSON || r.Proofs == nil || len(r.Proofs) > 1024 {
+		return false
+	}
+	remaining := 16 << 20
+	for _, raw := range r.Proofs {
+		if len(raw) == 0 || len(raw) > 128<<10 || len(raw) > remaining {
+			return false
+		}
+		remaining -= len(raw)
+	}
+	return true
+}
+
 // A timer callback can lag the deadline during a busy history scan.
 func upgradeReviewExpired(ctx context.Context) bool {
 	if ctx == nil || ctx.Err() != nil {
@@ -80,19 +94,12 @@ func (s upgradeCurrentSource) current(ctx context.Context) (upgradeCurrentReply,
 	var challenge [32]byte
 	rand.Read(challenge[:])
 	r, err := s.Fetch(ctx, s.NodeID, challenge)
-	if err != nil || upgradeReviewExpired(ctx) || len(r.Envelope) > maxJSON || r.Proofs == nil || len(r.Proofs) > 1024 {
+	if err != nil || upgradeReviewExpired(ctx) || !r.bounded() {
 		return zero, "", ErrRecoveryRequired
 	}
 	// Own the ordered proof references through the scan. The fetcher may
 	// reuse its slice after returning.
 	r.Proofs = slices.Clone(r.Proofs)
-	remaining := 16 << 20
-	for _, raw := range r.Proofs {
-		if len(raw) == 0 || len(raw) > 128<<10 || len(raw) > remaining {
-			return zero, "", ErrRecoveryRequired
-		}
-		remaining -= len(raw)
-	}
 	digest := r.digest()
 	msg := append([]byte(upgradeCurrentDomain), challenge[:]...)
 	if !ed25519.Verify(s.Witness, append(msg, digest...), r.Signature) || upgradeReviewExpired(ctx) {
@@ -311,12 +318,10 @@ func (s upgradeCurrentSource) verifyHistoryAfterPin(ctx context.Context, scan up
 	if (next != nil && next.Review != "") || upgradeReviewExpired(ctx) || s.Fetch == nil || scan == nil || !upgradeID.MatchString(s.NodeID) || len(s.Witness) != ed25519.PublicKeySize {
 		return nil, ErrRecoveryRequired
 	}
-	s.Witness = slices.Clone(s.Witness)
-	s.Releases = maps.Clone(s.Releases)
-	for digest, archive := range s.Releases {
-		archive.Key = slices.Clone(archive.Key)
-		s.Releases[digest] = archive
+	if !s.boundedPins() {
+		return nil, ErrRecoveryRequired
 	}
+	s = s.clonePins()
 	if afterPin != nil && !afterPin() {
 		return nil, ErrRecoveryRequired
 	}
@@ -324,60 +329,11 @@ func (s upgradeCurrentSource) verifyHistoryAfterPin(ctx context.Context, scan up
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	inv := upgradeInventory{NodeID: s.NodeID, Witness: s.Witness, LatestSHA256: hash([]byte(r.Envelope))}
-	snapshot, err := inv.authenticate([]byte(r.Envelope))
+	history, err := s.verifySnapshotHistory(ctx, r, scan)
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	used := make(upgradeConsumption)
-	pins, err := s.initialPins(ctx, snapshot)
-	if err != nil || upgradeReviewExpired(ctx) {
-		return nil, ErrRecoveryRequired
-	}
-	// Bind the challenged head to the receipts actually verified here,
-	// including when an empty scan supplies no receipt at all.
-	head := snapshot.InstallReceiptSHA256
-	// A scanner may discard a callback error and still return the expected
-	// consumption map. Only a fully verified record can clear its own flag.
-	failed := false
-	verify := func(records map[string]string) (upgradeReplayAttempt, error) {
-		if failed {
-			return upgradeReplayAttempt{}, ErrRecoveryRequired
-		}
-		failed = true
-		var proof upgradeHistoricalProof
-		if upgradeReviewExpired(ctx) || len(used) >= len(r.Proofs) {
-			return upgradeReplayAttempt{}, ErrRecoveryRequired
-		}
-		raw := r.Proofs[len(used)]
-		if decode([]byte(raw), &proof) != nil || proof.HeadReceiptSHA256 != head {
-			return upgradeReplayAttempt{}, ErrRecoveryRequired
-		}
-		canonical, err := json.Marshal(proof)
-		if err != nil || string(canonical) != raw || proof.Consumed == nil || !maps.Equal(proof.Consumed, used) {
-			return upgradeReplayAttempt{}, ErrRecoveryRequired
-		}
-		inv.History = map[string]upgradeHistoricalProof{proof.HeadReceiptSHA256: proof}
-		a, err := inv.verifyRecords(records)
-		if err != nil {
-			return upgradeReplayAttempt{}, ErrRecoveryRequired
-		}
-		// verifyRecords has bound the canonical manifest digest to the CP
-		// authorization. Require the exact independently authenticated outputs.
-		manifest, err := release.Canonical(proof.Manifest)
-		archive := s.Releases[hash(manifest)]
-		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advance(proof, a, s.Initial) {
-			return upgradeReplayAttempt{}, ErrRecoveryRequired
-		}
-		used[a.Intent.AuthorizationSHA256] = a.AuthorizationID
-		head = hash([]byte(records["receipt.json"]))
-		failed = false
-		return a, nil
-	}
-	got, err := scan(snapshot, verify)
-	if err != nil || failed || upgradeReviewExpired(ctx) || got == nil || head != snapshot.HeadSHA256 || len(used) != len(r.Proofs) || !maps.Equal(got, used) {
-		return nil, ErrRecoveryRequired
-	}
+	snapshot, pins, used := history.snapshot, history.pins, history.used
 	var plan upgradeJournalPlan
 	var observed upgradePlanEvidence
 	var auth []byte
@@ -423,5 +379,94 @@ func (s upgradeCurrentSource) verifyHistoryAfterPin(ctx context.Context, scan up
 			return nil, ErrRecoveryRequired
 		}
 	}
-	return got, nil
+	return used, nil
+}
+
+func (s upgradeCurrentSource) boundedPins() bool {
+	if len(s.Witness) != ed25519.PublicKeySize || len(s.Releases) > maxUpgradeCatalogEntries {
+		return false
+	}
+	for _, archive := range s.Releases {
+		if len(archive.Key) != ed25519.PublicKeySize {
+			return false
+		}
+	}
+	return true
+}
+
+func (s upgradeCurrentSource) clonePins() upgradeCurrentSource {
+	s.Witness = slices.Clone(s.Witness)
+	s.Releases = maps.Clone(s.Releases)
+	for digest, archive := range s.Releases {
+		archive.Key = slices.Clone(archive.Key)
+		s.Releases[digest] = archive
+	}
+	return s
+}
+
+type verifiedUpgradeHistory struct {
+	snapshot upgradeSnapshot
+	pins     upgradeHistoryPins
+	used     upgradeConsumption
+}
+
+// The reader and responder independently check the bounded history against
+// their own installation pins, release archives and exhaustive scanners.
+func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgradeCurrentReply, scan upgradeScanner) (verifiedUpgradeHistory, error) {
+	var zero verifiedUpgradeHistory
+	inv := upgradeInventory{NodeID: s.NodeID, Witness: s.Witness, LatestSHA256: hash([]byte(r.Envelope))}
+	snapshot, err := inv.authenticate([]byte(r.Envelope))
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	used := make(upgradeConsumption)
+	pins, err := s.initialPins(ctx, snapshot)
+	if err != nil || upgradeReviewExpired(ctx) {
+		return zero, ErrRecoveryRequired
+	}
+	// Bind the challenged head to the receipts actually verified here,
+	// including when an empty scan supplies no receipt at all.
+	head := snapshot.InstallReceiptSHA256
+	// A scanner may discard a callback error and still return the expected
+	// consumption map. Only a fully verified record can clear its own flag.
+	failed := false
+	verify := func(records map[string]string) (upgradeReplayAttempt, error) {
+		if failed {
+			return upgradeReplayAttempt{}, ErrRecoveryRequired
+		}
+		failed = true
+		var proof upgradeHistoricalProof
+		if upgradeReviewExpired(ctx) || len(used) >= len(r.Proofs) {
+			return upgradeReplayAttempt{}, ErrRecoveryRequired
+		}
+		raw := r.Proofs[len(used)]
+		if decode([]byte(raw), &proof) != nil || proof.HeadReceiptSHA256 != head {
+			return upgradeReplayAttempt{}, ErrRecoveryRequired
+		}
+		canonical, err := json.Marshal(proof)
+		if err != nil || string(canonical) != raw || proof.Consumed == nil || !maps.Equal(proof.Consumed, used) {
+			return upgradeReplayAttempt{}, ErrRecoveryRequired
+		}
+		inv.History = map[string]upgradeHistoricalProof{proof.HeadReceiptSHA256: proof}
+		a, err := inv.verifyRecords(records)
+		if err != nil {
+			return upgradeReplayAttempt{}, ErrRecoveryRequired
+		}
+		// verifyRecords has bound the canonical manifest digest to the CP
+		// authorization. Require the exact independently authenticated outputs.
+		manifest, err := release.Canonical(proof.Manifest)
+		archive := s.Releases[hash(manifest)]
+		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advance(proof, a, s.Initial) {
+			return upgradeReplayAttempt{}, ErrRecoveryRequired
+		}
+		used[a.Intent.AuthorizationSHA256] = a.AuthorizationID
+		head = hash([]byte(records["receipt.json"]))
+		failed = false
+		return a, nil
+	}
+	got, err := scan(snapshot, verify)
+	if err != nil || failed || upgradeReviewExpired(ctx) || got == nil || head != snapshot.HeadSHA256 || len(used) != len(r.Proofs) || !maps.Equal(got, used) {
+		return zero, ErrRecoveryRequired
+	}
+	return verifiedUpgradeHistory{snapshot, pins, used}, nil
 }

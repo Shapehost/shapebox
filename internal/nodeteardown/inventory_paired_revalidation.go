@@ -15,6 +15,7 @@ import (
 // assignment head or assignment digest exists for this owner set.
 type pairedInventoryRevalidation struct {
 	qualified *teardownproof.QualifiedClient
+	preApply  bool
 	expected  teardownproof.PairedRevalidation
 	key       ed25519.PublicKey
 	fetch     func(context.Context, [32]byte) (teardownproof.PairedRevalidation, []byte, error)
@@ -39,7 +40,7 @@ func (r pairedInventoryRevalidation) refresh(ctx context.Context, current invent
 
 func (r pairedInventoryRevalidation) refreshBound(ctx context.Context, current inventoryAuthority, plan *teardownproof.PairedPlan) (inventoryAuthority, error) {
 	var zero inventoryAuthority
-	if ctx == nil || !inventoryKeyPresent(r.key) || r.fetch == nil {
+	if ctx == nil || !inventoryKeyPresent(r.key) || r.fetch == nil || r.preApply && (plan == nil || r.qualified == nil) {
 		return zero, errInventoryPreview
 	}
 	r.key = bytes.Clone(r.key)
@@ -67,7 +68,9 @@ func (r pairedInventoryRevalidation) refreshBound(ctx context.Context, current i
 		if plan.ResponseKey != [32]byte(r.key) {
 			return zero, errInventoryPreview
 		}
-		if r.qualified != nil {
+		if r.preApply {
+			message, err = e.QualifiedPreApplyMessage(*plan, *r.qualified, nonce)
+		} else if r.qualified != nil {
 			message, err = e.QualifiedPlanMessage(*plan, *r.qualified, nonce)
 		} else {
 			message, err = e.PlanMessage(*plan, nonce)
