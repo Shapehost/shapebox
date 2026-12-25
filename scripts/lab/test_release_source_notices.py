@@ -9,7 +9,7 @@ LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 sys.path.insert(0, str(LAB))
 import release_source_notices as check  # noqa: E402
-from test_release_source_go import creation  # noqa: E402
+from test_release_source_go import creation, invalid_dependency_metadata  # noqa: E402
 
 COMMIT = 'abcde12345' * 4
 LINK = f'https://github.com/Shapehost/shapebox/blob/{COMMIT}/internal/httpapi/vendor/novnc/core/rfb.js'
@@ -49,6 +49,7 @@ class SourceNotices(unittest.TestCase):
             owners[name] = 'SPDXRef-Package-' + str(len(packages))
             packages.append({'name': name, 'versionInfo': version, 'SPDXID': owners[name],
                              'downloadLocation': locations[name],
+                             'filesAnalyzed': False, 'copyrightText': 'NOASSERTION',
                              'externalRefs': [{'referenceCategory': 'PACKAGE-MANAGER',
                                                'referenceType': 'purl', 'referenceLocator': purl}],
                              'licenseDeclared': licence if name == 'noVNC' else 'NOASSERTION',
@@ -79,7 +80,7 @@ class SourceNotices(unittest.TestCase):
         relationships.append(dict(spdxElementId='SPDXRef-DOCUMENT', relationshipType='DESCRIBES',
                                   relatedSpdxElement=root))
         self.spdx = {'creationInfo': creation(COMMIT), 'spdxVersion': 'SPDX-2.3', 'SPDXID': 'SPDXRef-DOCUMENT',
-                     'packages': packages, 'files': files, 'relationships': relationships}
+                     'dataLicense': 'CC0-1.0', 'packages': packages, 'files': files, 'relationships': relationships}
 
     def verify(self, **changes):
         args = dict(commit=COMMIT, public=self.public, notices=self.notices, spdx=encoded(self.spdx))
@@ -89,6 +90,23 @@ class SourceNotices(unittest.TestCase):
         self.assertEqual(self.verify(), {
             'source_url': LINK, 'browser_licences': 4,
             'rfb_sha256': self.provenance['files']['core/rfb.js']})
+
+    def test_browser_producer_metadata(self):
+        for field, value in [('created', '2026-01-01T00:00:00Z'), ('creators', ['Tool: other'])]:
+            creation_info = dict(self.spdx['creationInfo'], **{field: value})
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'SPDX producer metadata'):
+                self.verify(spdx=encoded(dict(self.spdx, creationInfo=creation_info)))
+        with self.assertRaisesRegex(ValueError, 'SPDX producer metadata'):
+            self.verify(spdx=encoded(dict(self.spdx, dataLicense='MIT')))
+
+    def test_browser_dependency_metadata(self):
+        for i, package in enumerate(self.spdx['packages'][1:], 1):
+            for field, value, bad in invalid_dependency_metadata(package):
+                self.spdx['packages'][i] = bad
+                with self.subTest(component=package['name'], field=field, value=value):
+                    with self.assertRaisesRegex(ValueError, 'SPDX dependency metadata'):
+                        self.verify()
+            self.spdx['packages'][i] = package
 
     def test_exact_input_set(self):
         for path in check.PUBLIC_PATHS:
