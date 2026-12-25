@@ -200,6 +200,11 @@ func TestPairedReviewWindow(t *testing.T) {
 }
 
 func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
+	checkQualifiedResponse(t, false)
+	t.Run("pre apply", func(t *testing.T) { checkQualifiedResponse(t, true) })
+}
+
+func checkQualifiedResponse(t *testing.T, preApply bool) {
 	key := func(seed byte) ed25519.PrivateKey {
 		return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, ed25519.SeedSize))
 	}
@@ -235,15 +240,22 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	for _, name := range []string{
-		"fresh", "replayed response", "v1 response", "different certificate", "different sequence",
+	names := []string{
+		"fresh", "replayed response", "wrong purpose", "v1 response", "different certificate", "different sequence",
 		"different challenge", "non-plan refresh", "signed error",
 		"different plan", "different signature", "different plan file", "different intent", "different complete",
 		"different data identity", "different request", "different graph", "different response key",
-	} {
+	}
+	if preApply {
+		names = append(names, "unqualified")
+	}
+	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			pin := client
-			r := pairedInventoryRevalidation{expected: expected, key: public, qualified: &pin}
+			r := pairedInventoryRevalidation{expected: expected, key: public, qualified: &pin, preApply: preApply}
+			if name == "unqualified" {
+				r.qualified = nil
+			}
 			var first [32]byte
 			var saved []byte
 			replayed := false
@@ -251,7 +263,7 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 				if request != ctx || nonce == [32]byte{} || nonce == first {
 					t.Fatal("expected a fresh plan challenge")
 				}
-				if name == "non-plan refresh" || name == "different challenge" {
+				if name == "non-plan refresh" || name == "different challenge" || name == "unqualified" {
 					t.Fatal("unbound client reached responder")
 				}
 				if saved != nil {
@@ -287,7 +299,11 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 				case "different response key":
 					signedPlan.ResponseKey = [32]byte(key(4).Public().(ed25519.PublicKey))
 				}
-				msg, err := expected.QualifiedPlanMessage(signedPlan, other, nonce)
+				message := expected.QualifiedPlanMessage
+				if preApply != (name == "wrong purpose") {
+					message = expected.QualifiedPreApplyMessage
+				}
+				msg, err := message(signedPlan, other, nonce)
 				if name == "v1 response" {
 					msg, err = expected.PlanMessage(plan, nonce)
 				}
@@ -309,7 +325,7 @@ func TestPairedInventoryQualifiedPlanResponse(t *testing.T) {
 				got, err = r.refresh(ctx, current)
 			} else {
 				got, err = r.refreshBound(ctx, current, &plan)
-				if name != "different challenge" && saved == nil {
+				if name != "different challenge" && name != "unqualified" && saved == nil {
 					t.Fatal("missing response")
 				}
 			}

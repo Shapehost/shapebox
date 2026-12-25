@@ -38,10 +38,13 @@ go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWo
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedReviewWindow (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
-for name in fresh replayed_response v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error \
+for name in fresh replayed_response wrong_purpose v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error \
   different_{plan,signature,plan_file,intent,complete,data_identity,request,graph,response_key}; do
-  grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/$name [(]" "$tmp/identity"
+  for prefix in '' pre_apply/; do
+    grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/$prefix$name [(]" "$tmp/identity"
+  done
 done
+grep -Eq '^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/pre_apply/unqualified [(]' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryRevalidation (' "$tmp/identity"
 for name in valid changed_admin changed_approval changed_audit_tip demotion final_authority_outage final_signed_error; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryRevalidation/$name [(]" "$tmp/identity"
@@ -229,6 +232,9 @@ grep -q 'another installation refused before authority$' "$tmp/result"
 grep -q 'same DATA with changed installation intent or completion refused before authority$' "$tmp/result"
 grep -q 'reopened challenge and execution key substitutions refused before authority$' "$tmp/result"
 grep -q 'wrong receipt and changed decision bytes refused before authority$' "$tmp/result"
+grep -q "qualified pre-apply check repeated the retained review under the caller's DATA lock$" "$tmp/result"
+grep -q 'fresh qualified pre-apply response after three new walks and eight witness comparisons$' "$tmp/result"
+grep -q 'pre-apply issuer refused plan signatures, replay and loss of either administrator during signing$' "$tmp/result"
 grep -q 'retained review refused busy DATA before authority and preserved the competing lock$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"
 grep -q 'retained review reacquired DATA independently after record creation and released it after every attempt$' "$tmp/result"

@@ -26,12 +26,24 @@ type qualifiedPlanFetch func(context.Context, [32]byte, teardownproof.PairedPlan
 // Reconstruct the blocked plan and its history without carrying a planner,
 // candidate or descriptor from record creation into the new comparison.
 func reviewRetainedPairedRecord(ctx context.Context, env Environment, in Input, record retainedPairedRecord, signed inventoryExport, review inventoryReview, fetch qualifiedPlanFetch) error {
+	return compareRetainedPairedRecord(ctx, env, in, record, signed, review, fetch, false)
+}
+
+// Only the caller holding the original DATA lock may request this fresh
+// comparison. It must keep that lock. The result is neither a reusable
+// receipt nor permission to apply the plan.
+func checkRetainedPairedBeforeApply(ctx context.Context, env Environment, in Input, record retainedPairedRecord, signed inventoryExport, review inventoryReview, fetch qualifiedPlanFetch) error {
+	return compareRetainedPairedRecord(ctx, env, in, record, signed, review, fetch, true)
+}
+
+func compareRetainedPairedRecord(ctx context.Context, env Environment, in Input, record retainedPairedRecord, signed inventoryExport, review inventoryReview, fetch qualifiedPlanFetch, preApply bool) error {
 	if !checkpointLive(ctx) || os.Geteuid() != 0 || in.ownJournal != "" || in.Decision == nil ||
 		env.InventoryRequest != nil || env.InventoryRequestSHA256 != "" || (env.Lock == nil) == (env.heldData == nil) ||
-		record.pin == [32]byte{} || record.installPath == "" || record.recordPath == "" || record.installPath == record.recordPath ||
+		preApply && env.heldData == nil || record.pin == [32]byte{} || record.installPath == "" || record.recordPath == "" || record.installPath == record.recordPath ||
 		!record.qualification.valid() || !hexDigest.MatchString(record.receipt) || len(record.decision) > MaxDecisionBytes ||
 		record.original.PlanDigest != in.InstallPlan.Digest || record.original.PlanFile != in.InstallPlanFileSHA256 ||
-		review.observe == nil || review.pairedRefresh == nil || !inventoryKeyPresent(review.pairedRefresh.key) || fetch == nil {
+		review.observe == nil || review.pairedRefresh == nil || review.pairedRefresh.preApply ||
+		!inventoryKeyPresent(review.pairedRefresh.key) || fetch == nil {
 		return errInventoryPreview
 	}
 	record.decision = bytes.Clone(record.decision)
@@ -63,7 +75,9 @@ func reviewRetainedPairedRecord(ctx context.Context, env Environment, in Input, 
 		}
 		// Confirmation reopens both files and repeats the blocked build and
 		// history walk on each side of the plan-specific challenge.
-		if p.confirmQualifiedPairedPlan(ctx, h, record.installPath, record.recordPath, record.pin, record.original, refresh, current, fetch) != nil || !p.installationLockMatches(h) {
+		final := refresh
+		final.preApply = preApply
+		if p.confirmQualifiedPairedPlan(ctx, h, record.installPath, record.recordPath, record.pin, record.original, final, current, fetch) != nil || !p.installationLockMatches(h) {
 			return errInventoryPreview
 		}
 		return nil

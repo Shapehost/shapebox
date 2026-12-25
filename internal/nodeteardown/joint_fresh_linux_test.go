@@ -115,7 +115,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	}
 	r.refresh.fetch = func(step context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
 		walks++
-		if walks > 6 || step.Err() != nil {
+		if walks > 9 || step.Err() != nil {
 			t.Fatal("unexpected service identity refresh")
 		}
 		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true})
@@ -129,7 +129,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	var want teardownproof.PairedPlan
 	fetch := func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
 		answers++
-		if step.Err() != nil || binding != want || client != r.client || answers != 1 || reads != 6 || walks != 6 {
+		if step.Err() != nil || binding != want || client != r.client || answers > 2 || reads != 3+3*answers || walks != reads {
 			t.Fatal("unexpected fresh plan challenge")
 		}
 		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &client})
@@ -319,4 +319,24 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		t.Fatal("retained review reused authority", err, attempts, walks, answers)
 	}
 	t.Log("retained review refused after authority outage")
+
+	// Never acquire and release a lock internally for a pre-apply check.
+	// Keep the caller's lock through this final read-only comparison.
+	before := r.lockCount()
+	if checkRetainedPairedBeforeApply(ctx, r.env, r.in, record, r.signed, review, fetch) != errInventoryPreview ||
+		r.lockCount() != before || reads != 6 || walks != 6 || answers != 1 {
+		t.Fatal("pre-apply comparison accepted without a caller-held lock")
+	}
+	lock, err = r.env.Lock(host.DataDir)
+	must(err)
+	final := r.env
+	final.Lock = nil
+	final.heldData = lock.(*os.File)
+	r.locked()
+	must(checkRetainedPairedBeforeApply(ctx, final, r.in, record, r.signed, review, fetch))
+	r.locked()
+	if r.lockCount() != before+1 || reads != 9 || walks != 9 || answers != 2 || ctx.Err() != nil {
+		t.Fatal("incomplete pre-apply comparison", reads, walks, answers)
+	}
+	t.Log("qualified pre-apply check repeated the retained review under the caller's DATA lock")
 }

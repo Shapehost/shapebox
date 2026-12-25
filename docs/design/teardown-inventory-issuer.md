@@ -997,6 +997,17 @@ an expired or replayed response, an unreachable authority and loss of
 the original lock. Each case must stop before any mutation. A response
 from plan or check cannot be reused at apply.
 
+The private [retained record check](../../internal/nodeteardown/inventory_retained_linux.go)
+requires the caller to hold DATA continuously. It repeats the history review
+and challenges the [issuer](../../internal/machines/teardown_inventory_paired_revalidation.go)
+with a fresh nonce. The final [signed message](../../internal/teardownproof/qualified_client.go)
+uses a distinct pre-apply purpose over the same qualified commitment.
+Even identical nonces and record bytes cannot make a plan response valid
+for that purpose. The issuer checks both administrators and custody on
+each side of signing. Only the private in-process fixture uses this path.
+The separate responder remains limited to review. A successful comparison
+does not create a durable authorization or enable mutation.
+
 The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
 checks the candidate against the blocked plan, request and workspace graph.
 The current v1 plan does not bind the exact signed export. The

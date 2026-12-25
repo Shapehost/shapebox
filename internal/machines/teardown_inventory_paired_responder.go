@@ -202,7 +202,7 @@ func (r pairedRevalidation) answerHeldObservation(ctx context.Context, issuer, r
 		}
 		return sign(ctx, message)
 	}
-	got, sig, err := r.answerObservation(ctx, issuer, reader, authority, source, key, guarded, nonce, &plan, files.read, qualified)
+	got, sig, err := r.answerObservation(ctx, issuer, reader, authority, source, key, guarded, nonce, &plan, files.read, qualified, false)
 	if err != nil || got != r.expected || !live(ctx) {
 		return zero, nil, ErrConflict
 	}

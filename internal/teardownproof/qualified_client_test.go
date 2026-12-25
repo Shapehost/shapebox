@@ -101,6 +101,21 @@ func TestQualifiedPlanMessage(t *testing.T) {
 		t.Fatal("missing qualified commitment", err)
 	}
 	sig := ed25519.Sign(private, msg)
+	pre, err := r.QualifiedPreApplyMessage(p, c, nonce)
+	wantPre := append([]byte("shapebox/teardown-qualified-pre-apply/v1\x00"), commit[:]...)
+	if err != nil || !bytes.Equal(pre, append(wantPre, nonce[:]...)) {
+		t.Fatal("wrong pre-apply message", err)
+	}
+	preSig := ed25519.Sign(private, pre)
+	if ed25519.Verify(public, pre, sig) || ed25519.Verify(public, msg, preSig) {
+		t.Fatal("review and pre-apply signatures were interchangeable")
+	}
+	if b, err := r.QualifiedPreApplyMessage(p, c, [32]byte{}); err == nil || b != nil {
+		t.Fatal("accepted empty pre-apply nonce")
+	}
+	if b, err := r.QualifiedPreApplyMessage(p, c, [32]byte{10}); err != nil || ed25519.Verify(public, b, preSig) {
+		t.Fatal("replayed pre-apply nonce", err)
+	}
 	v1, err := r.PlanMessage(p, nonce)
 	if err != nil || ed25519.Verify(public, v1, sig) || ed25519.Verify(public, msg, ed25519.Sign(private, v1)) {
 		t.Fatal("v1 signature crossed domains", err)
@@ -136,6 +151,9 @@ func TestQualifiedPlanMessage(t *testing.T) {
 
 	refuse := func(t *testing.T, obs PairedRevalidation, plan PairedPlan, client QualifiedClient) {
 		t.Helper()
+		if b, err := obs.QualifiedPreApplyMessage(plan, client, nonce); err == nil || b != nil {
+			t.Fatal("invalid input emitted pre-apply signing bytes")
+		}
 		if b, err := obs.QualifiedPlanMessage(plan, client, nonce); err == nil || b != nil {
 			t.Fatal("invalid input emitted signing bytes")
 		}
@@ -145,6 +163,9 @@ func TestQualifiedPlanMessage(t *testing.T) {
 	}
 	distinct := func(t *testing.T, obs PairedRevalidation, plan PairedPlan, client QualifiedClient) {
 		t.Helper()
+		if b, err := obs.QualifiedPreApplyMessage(plan, client, nonce); err != nil || len(b) == 0 || ed25519.Verify(public, b, preSig) {
+			t.Fatal("changed input retained pre-apply signature", err)
+		}
 		if b, err := obs.QualifiedPlanMessage(plan, client, nonce); err != nil || len(b) == 0 || ed25519.Verify(public, b, sig) {
 			t.Fatal("changed input did not produce distinct signing bytes", err)
 		}

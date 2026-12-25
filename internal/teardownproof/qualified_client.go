@@ -48,6 +48,17 @@ func (r PairedRevalidation) QualifiedPlanCommitment(plan PairedPlan, c Qualified
 // QualifiedPlanMessage challenges the complete qualified commitment.
 // It confers no authority to modify the installation or its archives.
 func (r PairedRevalidation) QualifiedPlanMessage(plan PairedPlan, c QualifiedClient, nonce [32]byte) ([]byte, error) {
+	return r.qualifiedMessage("shapebox/teardown-qualified-plan/v1\x00", plan, c, nonce)
+}
+
+// QualifiedPreApplyMessage requires a distinct response even if a review
+// challenged the same record and client with the same nonce. This is a
+// freshness observation only. It cannot authorize a teardown.
+func (r PairedRevalidation) QualifiedPreApplyMessage(plan PairedPlan, c QualifiedClient, nonce [32]byte) ([]byte, error) {
+	return r.qualifiedMessage("shapebox/teardown-qualified-pre-apply/v1\x00", plan, c, nonce)
+}
+
+func (r PairedRevalidation) qualifiedMessage(domain string, plan PairedPlan, c QualifiedClient, nonce [32]byte) ([]byte, error) {
 	commitment, err := r.QualifiedPlanCommitment(plan, c)
 	if err != nil {
 		return nil, err
@@ -55,6 +66,6 @@ func (r PairedRevalidation) QualifiedPlanMessage(plan PairedPlan, c QualifiedCli
 	if nonce == [32]byte{} {
 		return nil, errors.New("missing qualified plan challenge")
 	}
-	prefix := append([]byte("shapebox/teardown-qualified-plan/v1\x00"), commitment[:]...)
+	prefix := append([]byte(domain), commitment[:]...)
 	return append(prefix, nonce[:]...), nil
 }
