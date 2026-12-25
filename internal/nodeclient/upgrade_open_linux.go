@@ -3,7 +3,7 @@ package nodeclient
 import (
 	"bytes"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
+
 	"os"
 
 	"github.com/shapehost/shapebox/internal/fsidentity"
@@ -41,6 +41,7 @@ func openService(cfg Config, uid, gid uint32, open func(Config, bool, *os.File, 
 		return nil, false, errUpgradeAck
 	}
 	var pending bool
+	var source *terminalSource
 	markerOK := func() bool { return d.absent(ServiceUpgradePendingFile) }
 	if !d.absent(ServiceUpgradePendingFile) {
 		marker, stamp := d.openRecord(ServiceUpgradePendingFile)
@@ -52,9 +53,13 @@ func openService(cfg Config, uid, gid uint32, open func(Config, bool, *os.File, 
 		if !ok {
 			return nil, false, errUpgradeAck
 		}
-		_, pending = upgradegrant.ParsePending(raw)
-		if !pending && !completedServiceMarker(raw) {
-			return nil, false, errUpgradeAck
+		source = &terminalSource{root: initial, marker: stamp}
+		source.pair, pending = upgradegrant.ParsePending(raw)
+		if !pending {
+			source.report, ok = upgradegrant.ParseTerminal(raw)
+			if !ok {
+				return nil, false, errUpgradeAck
+			}
 		}
 		markerOK = func() bool {
 			current, ok := d.read(ServiceUpgradePendingFile, marker, stamp)
@@ -111,18 +116,10 @@ func openService(cfg Config, uid, gid uint32, open func(Config, bool, *os.File, 
 		client.Close()
 		return nil, false, err
 	}
+	if source != nil && client.state.NodeID != "" && len(client.state.CertificatePEM) > 0 {
+		source.node = client.state.NodeID
+		client.terminalSource = source
+	}
 	client.serviceUpgradePending = pending
 	return client, pending, nil
-}
-
-// A terminal record belongs to ordinary report delivery. It is not a
-// startup grant or evidence of control-plane receipt.
-func completedServiceMarker(raw []byte) bool {
-	var m struct {
-		Authorization string `json:"authorization_sha256"`
-		Plan          string `json:"plan_sha256"`
-		Receipt       string `json:"receipt_sha256"`
-		Outcome       string `json:"outcome"`
-	}
-	return jsonv2.Unmarshal(raw, &m, jsonv2.RejectUnknownMembers(true)) == nil && m.Outcome == "completed" && qualificationHex64.MatchString(m.Receipt) && (upgradegrant.Pending{Authorization: m.Authorization, Plan: m.Plan}).Valid()
 }

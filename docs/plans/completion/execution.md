@@ -9716,3 +9716,20 @@ The [issuer check](../../design/upgrade-report.md#checking-the-grant-used-at-int
 still needs an independently authenticated installer review. The fixture
 supplies that input. Hosted installer tests and an installed exercise
 remain separate. No release gate changed.
+
+### Repeated terminal capability on 25 December
+
+At `b793d2e` the [PostgreSQL 16 migration suite](https://github.com/Shapehost/shapebox/actions/runs/51807163793/job/160163665668)
+passed after the version 40 fixture correction. The [Linux installer job](https://github.com/Shapehost/shapebox/actions/runs/51807163793/job/160163665420)
+passed the stable startup, missing certificate, eight registration
+refusals and nine control-plane error or mismatch cases.
+
+The [agent report](../../design/upgrade-report.md#repeating-the-completed-report)
+now distinguishes an accepted heartbeat with deferred qualification
+from a failed startup. Independent review identified that distinction.
+The strict pending and completed parser tests and heartbeat echo test
+passed locally under the race detector. Linux integration vet passed.
+The [Linux fixtures](../../../internal/nodeclient/upgrade_terminal_linux_test.go)
+still need hosted execution. Terminal publication, independent comparison
+during delivery, explicit settlement acknowledgement and installed recovery
+remain open. No marker was removed on an installed system.

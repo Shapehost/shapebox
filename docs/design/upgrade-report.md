@@ -551,3 +551,26 @@ still needs an owner decision on how the independent installer review
 reaches this private operation. A node certificate authenticates the
 heartbeat sender only. The grant cannot independently attest to a plan
 created after issuance. No new credential or network route is enabled.
+
+### Repeating the completed report
+
+The installed Linux service selects a [completed marker](../../internal/upgradegrant/terminal.go)
+at open or follows its pending pair after the installer releases the
+first heartbeat. A deferred qualification preserves that release. A
+failed startup does not enable reporting. Clients opened outside the
+installed service ignore the marker.
+
+On each ordinary heartbeat the [agent](../../internal/nodeclient/upgrade_terminal_linux.go)
+checks the state directory, exclusive lock, ownership and marker identity.
+The transition from pending requires a replacement file with the same
+plan and authorization. A retained startup acknowledgement must match
+the released invocation. The first completed file fixes the receipt
+and file identity for retries. A missing, malformed or replaced file
+or an oversized request omits the optional comparison and leaves the
+ordinary heartbeat available.
+
+The agent preserves the file across inventory replies. Reporting the
+four fields only requests comparison. An installed writer still needs
+to publish the terminal record after the durable receipt and safely
+retire the startup acknowledgement before restart. The control plane
+must explicitly acknowledge committed settlement before marker removal.

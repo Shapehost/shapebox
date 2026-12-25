@@ -26,7 +26,17 @@ func (c *Client) startUpgrade(ctx context.Context) error {
 		return errUpgradeAck
 	}
 	defer root.Close()
-	return (upgradeAckTarget{root, 61002, 61002}).start(ctx, c, upgradegrant.DialStart, c.firstUpgradeHeartbeat)
+	dial := func(step context.Context, p upgradegrant.Pending) (*net.UnixConn, upgradegrant.HeartbeatAck, error) {
+		c.mu.Lock()
+		source := c.terminalSource
+		c.mu.Unlock()
+		st, e := journalStat(root)
+		if source == nil || p != source.pair || e != nil || st.Dev != source.root.Dev || st.Ino != source.root.Ino {
+			return nil, upgradegrant.HeartbeatAck{}, errUpgradeAck
+		}
+		return upgradegrant.DialStart(step, p)
+	}
+	return (upgradeAckTarget{root, 61002, 61002}).start(ctx, c, dial, c.firstUpgradeHeartbeat)
 }
 
 func (d upgradeAckTarget) start(ctx context.Context, c *Client,

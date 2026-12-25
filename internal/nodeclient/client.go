@@ -97,7 +97,8 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
-	serviceUpgradePending         bool // guarded by mu, consumed before the startup exchange
+	terminalSource                *terminalSource // guarded by mu, installed service only
+	serviceUpgradePending         bool            // guarded by mu, consumed before the startup exchange
 	qualificationProvenanceLookup QualificationProvenanceLookup
 	qualificationProvenanceBind   QualificationProvenanceBind
 
@@ -167,7 +168,6 @@ type Client struct {
 	qualificationFence      QualificationFence
 	qualificationAllowRetry QualificationAllowRetryObserver
 	helperProbe             HelperProbe
-
 	// vmmExits remembers each operation's last dead-VMM report (INS-40),
 	// guarded by lifecycleMu; it only suppresses repeats.
 	vmmExits       map[string]vmmExitAttempt
@@ -954,6 +954,8 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 		}
 		caps["service_upgrade"] = upgrade.expected.Pending
 		reply = &raw
+	} else {
+		c.addTerminalReport(ctx, node, sequence, caps)
 	}
 	// The sequence was persisted before posting. Ordinary heartbeats may
 	// advance after a lost reply. An upgrade requires this exact sequence.

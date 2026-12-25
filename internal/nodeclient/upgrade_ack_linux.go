@@ -36,11 +36,24 @@ func (c *Client) firstUpgradeHeartbeat(ctx context.Context, state *os.File, expe
 	if _, ok := ctx.Deadline(); !ok {
 		return errUpgradeAck
 	}
-	return (upgradeAckTarget{state, 61002, 61002}).run(ctx, c, expected, c.heartbeat,
+	err := (upgradeAckTarget{state, 61002, 61002}).run(ctx, c, expected, c.heartbeat,
 		func(step context.Context, p upgradegrant.Publication) error { return p.Send(step, conn) },
 		func(step context.Context, p upgradegrant.Publication) error {
 			return upgradegrant.AwaitRelease(step, conn, p)
 		})
+	return c.finishUpgradeHeartbeat(expected, err)
+}
+
+// Qualification can be deferred after the installer has already released
+// the agent. Preserve the cadence result and enable subsequent reporting.
+func (c *Client) finishUpgradeHeartbeat(expected upgradegrant.HeartbeatAck, err error) error {
+	if err != nil && !HeartbeatAccepted(err) {
+		return err
+	}
+	if !c.releaseTerminal(expected) {
+		return errUpgradeAck
+	}
+	return err
 }
 
 func (d upgradeAckTarget) ready(ctx context.Context, c *Client, ack upgradegrant.HeartbeatAck) bool {
@@ -48,6 +61,10 @@ func (d upgradeAckTarget) ready(ctx context.Context, c *Client, ack upgradegrant
 		os.Geteuid() != int(d.uid) || os.Getegid() != int(d.gid) {
 		return false
 	}
+	return d.locked(c, ack.Invocation)
+}
+
+func (d upgradeAckTarget) locked(c *Client, invocation string) bool {
 	st, err := journalStat(d.state)
 	if err != nil || st.Mode != unix.S_IFDIR|0700 || st.Uid != d.uid || st.Gid != d.gid || st.Nlink == 0 || !d.absent(revocationFile) {
 		return false
@@ -57,7 +74,7 @@ func (d upgradeAckTarget) ready(ctx context.Context, c *Client, ack upgradegrant
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.lock == nil || os.Getenv("INVOCATION_ID") != ack.Invocation {
+	if c.lock == nil || invocation != "" && os.Getenv("INVOCATION_ID") != invocation {
 		return false
 	}
 	root, err := openStateRoot(c.cfg.StateDirectory)
