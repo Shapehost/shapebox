@@ -1200,3 +1200,19 @@ issuer's revalidation state. The disclosure remains consumed. A new
 append cannot recover it. The caller must independently retain the
 evidence, maintain the original DATA lock and authenticate the reader.
 This path grants no permission to apply a plan.
+
+### Local installation during cold disclosure
+
+The [local observer](../../internal/nodeteardown/inventory_cold_linux.go)
+runs within one blocked planner review. It pins the canonical installer
+plan and requires the original open DATA descriptor and exclusive lock.
+It checks the installation journal and rebuilds the blocked plan before
+the review, on each request and after the callback returns. Losing the
+lock, replacing the plan with identical bytes or changing the workspace
+invalidates the review. The callback cannot reuse the observer later.
+
+The caller must maintain exclusive ownership between samples and withhold
+any disclosure result until the final check succeeds. These local checks
+cannot authenticate a remote custodian. The PostgreSQL handoff fixture
+still supplies a simulated observation. Connecting both sides on an
+installed host and verifying independent custody remain open.

@@ -81,6 +81,13 @@ func (m *upgradeReportMarker) close() {
 }
 
 func openUpgradeReportMarker(data *os.File) (*upgradeReportMarker, error) {
+	return openUpgradeAgentRecord(data, upgradeReportMarkerName)
+}
+
+func openUpgradeAgentRecord(data *os.File, name string) (*upgradeReportMarker, error) {
+	if name != upgradeReportMarkerName && name != nodeHealthAckName {
+		return nil, ErrRecoveryRequired
+	}
 	defer runtime.KeepAlive(data)
 	var root unix.Stat_t
 	if unix.Fstat(int(data.Fd()), &root) != nil || root.Mode != unix.S_IFDIR|0700 || root.Uid != 0 || root.Gid != 0 {
@@ -106,17 +113,17 @@ func openUpgradeReportMarker(data *os.File) (*upgradeReportMarker, error) {
 	}
 	parent := int(state.Fd())
 	var listed, opened unix.Stat_t
-	if unix.Fstatat(parent, upgradeReportMarkerName, &listed, unix.AT_SYMLINK_NOFOLLOW) != nil || !valid(listed) {
+	if unix.Fstatat(parent, name, &listed, unix.AT_SYMLINK_NOFOLLOW) != nil || !valid(listed) {
 		return fail()
 	}
-	fd, err := unix.Openat2(parent, upgradeReportMarkerName, &unix.OpenHow{
+	fd, err := unix.Openat2(parent, name, &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC | unix.O_NOATIME,
 		Resolve: drainResolve | unix.RESOLVE_NO_XDEV,
 	})
 	if err != nil {
 		return fail()
 	}
-	m.file = os.NewFile(uintptr(fd), upgradeReportMarkerName)
+	m.file = os.NewFile(uintptr(fd), name)
 	m.fileStamp = stamp(listed)
 	if unix.Fstat(fd, &opened) != nil || !valid(opened) || stamp(opened) != m.fileStamp {
 		return fail()
@@ -124,7 +131,7 @@ func openUpgradeReportMarker(data *os.File) (*upgradeReportMarker, error) {
 	m.raw, err = io.ReadAll(io.LimitReader(m.file, listed.Size+1))
 	if err != nil || int64(len(m.raw)) != listed.Size ||
 		unix.Fstat(fd, &opened) != nil || !valid(opened) || stamp(opened) != m.fileStamp ||
-		unix.Fstatat(parent, upgradeReportMarkerName, &listed, unix.AT_SYMLINK_NOFOLLOW) != nil || !valid(listed) || stamp(listed) != m.fileStamp ||
+		unix.Fstatat(parent, name, &listed, unix.AT_SYMLINK_NOFOLLOW) != nil || !valid(listed) || stamp(listed) != m.fileStamp ||
 		unix.Fstatat(int(data.Fd()), "service-agent", &listed, unix.AT_SYMLINK_NOFOLLOW) != nil ||
 		listed.Mode != unix.S_IFDIR|0700 || listed.Uid != UID || listed.Gid != GID || stamp(listed) != m.stateStamp {
 		return fail()
