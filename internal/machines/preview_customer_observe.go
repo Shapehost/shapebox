@@ -30,6 +30,9 @@ type customerAuthoritySet struct {
 type customerReviewSource struct {
 	mu     sync.RWMutex
 	active *customerAuthoritySet
+	// File-backed sources recheck their pinned input under the same lock
+	// before lookup, after observation and before committing the proof.
+	intact func() bool
 }
 
 type customerDNSReview struct {
@@ -57,7 +60,7 @@ func (r customerDNSReview) acquire() bool {
 	if r.source == nil || r.set == nil || !r.source.mu.TryRLock() {
 		return false
 	}
-	if r.source.active != r.set {
+	if r.source.active != r.set || (r.source.intact != nil && !r.source.intact()) {
 		r.release()
 		return false
 	}

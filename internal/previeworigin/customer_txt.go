@@ -49,6 +49,23 @@ func customerDNSAddress(ip netip.Addr) bool {
 	return true
 }
 
+// ValidCustomerDNSServers applies the direct TXT reader's address policy
+// without making a network request. The operator must independently verify
+// the delegation and completeness of the reviewed set.
+func ValidCustomerDNSServers(servers []netip.Addr) bool {
+	if len(servers) == 0 || len(servers) > 8 {
+		return false
+	}
+	seen := make(map[netip.Addr]bool, len(servers))
+	for _, ip := range servers {
+		if !customerDNSAddress(ip) || seen[ip] {
+			return false
+		}
+		seen[ip] = true
+	}
+	return true
+}
+
 // CustomerTXTName returns the canonical control owner without a trailing dot.
 // A custom HTTPS port is bound in the challenge value, never in the owner.
 func CustomerTXTName(origin string) (string, error) {
@@ -70,7 +87,7 @@ func ReadCustomerTXT(ctx context.Context, origin string, servers []netip.Addr) (
 }
 
 func readCustomerTXT(ctx context.Context, origin string, servers []netip.Addr, dial func(context.Context, string, string) (net.Conn, error)) (string, error) {
-	if ctx == nil || dial == nil || len(servers) == 0 || len(servers) > 8 {
+	if ctx == nil || dial == nil || !ValidCustomerDNSServers(servers) {
 		return "", ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -83,13 +100,8 @@ func readCustomerTXT(ctx context.Context, origin string, servers []netip.Addr, d
 	if err != nil {
 		return "", ErrInvalid
 	}
-	seen := make(map[netip.Addr]bool, len(servers))
 	endpoints := make([]string, 0, len(servers))
 	for _, ip := range servers {
-		if !customerDNSAddress(ip) || seen[ip] {
-			return "", ErrInvalid
-		}
-		seen[ip] = true
 		endpoints = append(endpoints, netip.AddrPortFrom(ip, 53).String())
 	}
 	var value string
