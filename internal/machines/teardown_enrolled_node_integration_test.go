@@ -124,6 +124,8 @@ func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, sc
 	local := teardownproof.Installation{NodeID: n.pin.NodeID, PlanDigest: n.pin.InstallPlanSHA256, PlanFile: hex.EncodeToString(pins.PlanFile[:]), Intent: hex.EncodeToString(pins.Intent[:]), Complete: hex.EncodeToString(pins.Complete[:]), DataIdentity: pins.DataIdentity}
 	var candidate teardownAssignmentReview
 	var approved *approvedTeardownExport
+	var retainedApprovals [2][]byte
+	matched, refused := 0, 0
 	before, after := 0, 0
 	revision := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 	observe := func(ctx context.Context, expected teardownReviewScope) (teardownproof.Installation, *teardownInventoryEvidence, error) {
@@ -185,10 +187,25 @@ func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, sc
 		if err != nil || again != head {
 			t.Fatal("unstable history", err)
 		}
+		observed := local
 		if directory != nil {
-			return directory.observe(), e, nil
+			observed = directory.observe()
 		}
-		return local, e, nil
+		// Verify the exact historic disclosure independently of the live
+		// refresh. Even a valid audit successor cannot replace a fresh
+		// observation under the Linux child's original DATA lock.
+		if successor != nil {
+			enrollment, err := n.pin.enrollmentDigest(ctx, n.nodes, n.want, expected, e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.matchesRetainedExport(ctx, observed, enrollment, head, candidate, retainedApprovals, rows) {
+				matched++
+			} else {
+				refused++
+			}
+		}
+		return observed, e, nil
 	}
 	source := n.pin.installationSource(n.nodes, n.want, scope, revision, observe)
 	sign := func(_ context.Context, b []byte) ([]byte, error) {
@@ -200,6 +217,7 @@ func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, sc
 		if err != nil || approved != nil {
 			t.Fatal("approval", err)
 		}
+		retainedApprovals = [2][]byte{bytes.Clone(signatures[0]), bytes.Clone(signatures[1])}
 		approved, err = p.verify(candidate, signatures)
 		if err != nil {
 			t.Fatal("review statement", err)
@@ -267,12 +285,23 @@ func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, sc
 	if sig, err := refresh(signRefresh, [32]byte{1}); err != nil || len(sig) != ed25519.SignatureSize || calls != 1 {
 		t.Fatal("stable refresh", err)
 	}
+	if refused != 0 || matched != after || matched == 0 {
+		t.Fatal("stable historical disclosure rejected", matched, refused, after)
+	}
 	if sig, err := refresh(signRefresh, [32]byte{2}); err == nil || sig != nil || calls != 2 {
 		t.Fatal("signed across DATA change")
 	}
+	if refused == 0 {
+		t.Fatal("missing historical refusal during DATA change")
+	}
+	prior := refused
 	if sig, err := refresh(signRefresh, [32]byte{3}); err == nil || sig != nil || calls != 2 {
 		t.Fatal("reused old directory after handoff")
 	}
+	if matched == 0 || refused <= prior || matched+refused != after {
+		t.Fatal("missing historical disclosure comparison", matched, refused, after)
+	}
+	t.Logf("historical disclosure verified before directory drift and rejected after drift (paired=%t)", paired)
 	var exports int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&exports); err != nil || exports != 1 {
 		t.Fatal("unexpected export count", exports, err)
