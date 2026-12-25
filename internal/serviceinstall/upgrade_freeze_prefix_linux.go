@@ -2,7 +2,9 @@ package serviceinstall
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
 )
 
@@ -98,9 +100,9 @@ func (s *upgradeJournalSnapshot) readyForFreeze(e upgradePlanEvidence, b upgrade
 	seen := make(map[string]bool)
 	for _, dir := range s.attempts {
 		records := s.records[dir]
-		var receipt upgradeJournalReceipt
+		receipt, _, ok := decodeSettledReceipt(records["receipt.json"])
 		var plan upgradeJournalPlan
-		if !canonicalUpgradeRecord(records["receipt.json"], &receipt) || !canonicalUpgradeRecord(records["plan.json"], &plan) {
+		if !ok || !canonicalUpgradeRecord(records["plan.json"], &plan) {
 			return false
 		}
 		digest := plan.Binding.AuthorizationSHA256
@@ -128,4 +130,22 @@ func (p *freezePrefix) extends(before *upgradeJournalSnapshot) bool {
 		}
 	}
 	return true
+}
+
+// The running node can update service-agent during staging. Permit a
+// changed stamp only for the same directory, keeping the settled pins intact.
+func (p *freezePrefix) extendsLive(before *upgradeJournalSnapshot) bool {
+	if p == nil || p.data == nil || p.journal == nil || before == nil {
+		return false
+	}
+	path := filepath.Join(p.data.Name(), "service-agent")
+	old, pinned := before.stamps[path]
+	current, present := p.journal.stamps[path]
+	if !pinned || !present || old.Dev != current.Dev || old.Ino != current.Ino {
+		return false
+	}
+	adjusted := *before
+	adjusted.stamps = maps.Clone(before.stamps)
+	adjusted.stamps[path] = current
+	return p.extends(&adjusted)
 }
