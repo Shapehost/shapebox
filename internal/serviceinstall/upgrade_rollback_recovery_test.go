@@ -19,7 +19,7 @@ func testRollbackRecovery(t *testing.T, original rollbackSnapshotSigner, signed 
 	if err != nil || prior.digest() != previous {
 		t.Fatal("missing predecessor", err)
 	}
-	for _, fault := range []string{"lost_reply", "stale_latest", "wrong_predecessor", "intervening", "missing_previous", "missing_next", "uncommitted", "competing_head", "observer", "no_approval", "no_issuer", "health", "late_health", "late_issuer", "late_previous", "late_next", "late_pin", "late_cancel", "pin_sync", "archive_sync", "compete"} {
+	for _, fault := range []string{"lost_reply", "pin_exit_written", "pin_exit_file_sync", "pin_exit_directory_sync", "stale_latest", "wrong_predecessor", "intervening", "missing_previous", "missing_next", "uncommitted", "competing_head", "observer", "no_approval", "no_issuer", "health", "late_health", "late_issuer", "late_previous", "late_next", "late_pin", "late_cancel", "pin_sync", "archive_sync", "compete"} {
 		t.Run("recover_"+fault, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -57,11 +57,15 @@ func testRollbackRecovery(t *testing.T, original rollbackSnapshotSigner, signed 
 				must(pins.advance(ctx, other, next))
 			case "uncommitted":
 				wantHead = previous
-			case "lost_reply":
+			case "lost_reply", "pin_exit_written", "pin_exit_file_sync", "pin_exit_directory_sync":
 				advances := 0
 				lost := func(c context.Context, from, to string) error {
 					advances++
-					must(pins.advance(c, from, to))
+					if fault == "lost_reply" {
+						must(pins.advance(c, from, to))
+					} else {
+						exitDuringPinAdvance(t, c, pins, from, to, strings.TrimPrefix(fault, "pin_exit_"))
+					}
 					return ErrRecoveryRequired
 				}
 				got, err := original.promoteRollback(ctx, func(c context.Context) (upgradeCurrentReply, error) { return a.load(c, next) }, pins.current, lost)
@@ -163,8 +167,24 @@ func testRollbackRecovery(t *testing.T, original rollbackSnapshotSigner, signed 
 				}
 				return h, sig, nil
 			}
+			committed := fault == "lost_reply" || strings.HasPrefix(fault, "pin_exit_")
+			var stamp retirementStamp
+			resynced := 0
+			if committed {
+				stamp = checkPromotionRow(t, pins, previous, next)
+				pins.syncFile = func(f *os.File) error {
+					if resynced >= 2 || f.Name() != [2]string{"0002.pin", "inventory"}[resynced] || calls != 0 || reads != 0 {
+						t.Fatal("expected current row and directory sync before review")
+					}
+					resynced++
+					return f.Sync()
+				}
+			}
 			got, err := signer.recoverPromotion(ctx, pins, a, latest)
-			if fault == "lost_reply" {
+			if committed {
+				if resynced != 2 || checkPromotionRow(t, pins, previous, next) != stamp {
+					t.Fatal("promotion row changed during recovery")
+				}
 				if err != nil || got != next || calls != 2 || reads != 2 {
 					t.Fatal("missing committed promotion", got, err, calls, reads)
 				}

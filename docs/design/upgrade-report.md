@@ -1266,6 +1266,15 @@ identities and complete digest prefix must remain stable through the
 last challenge. Success returns the confirmed digest. Failure returns
 no digest. Neither outcome signs a snapshot or appends a row.
 
+The [digest writer fixture](../../internal/serviceinstall/upgrade_pin_exit_test.go)
+exits after writing the successor row, after syncing that file or after
+syncing the directory. It sends no confirmation. The reader reopens
+the stores and checks that the exact original row survives recovery.
+It must sync the row and directory before the first health or issuer
+check. The test supplies the expected current digest separately. This
+covers process exit while the kernel remains running. Power loss and
+independent custody need separate evidence.
+
 The [Linux replay fixture](../../internal/serviceinstall/upgrade_rollback_reopen_linux_test.go)
 releases the original DATA lock after a lost append reply. A new process
 locks DATA and reopens the signed archive, digest directory and restart
