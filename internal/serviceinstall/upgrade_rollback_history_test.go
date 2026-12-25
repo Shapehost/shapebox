@@ -383,6 +383,7 @@ func testRollbackSnapshotSigner(t *testing.T, s upgradeCurrentSource, key ed2551
 // can leave the new pin committed, so never try to undo or repeat it.
 func testRollbackPromotion(t *testing.T, original rollbackSnapshotSigner, signed upgradeCurrentReply, snapshot upgradeSnapshot) {
 	t.Helper()
+	testRollbackStorage(t, original, signed)
 	testRollbackRecovery(t, original, signed)
 	previous, next := original.prior.latest, signed.digest()
 	for _, fault := range []string{

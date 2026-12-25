@@ -259,9 +259,20 @@ func TestReviewLegacyNode(t *testing.T) {
 						return nil
 					},
 				}
+				var reopen func(context.Context) (rollbackWitnessEvidence, error)
 				var observation func() rollbackWitnessEvidence
 				if name == "receipt_swap" || name == "receipt_candidate" || strings.HasPrefix(fault, "watch_") {
 					restart.observer, observation = watchLegacyRestart(t, fault, r, in, proof, verified, units, w, rows, &starts, marker, cancel)
+				}
+				if name == "receipt_swap" || name == "receipt_candidate" {
+					retain := restart.observer.retain
+					restart.observer.retain = func(step context.Context, e rollbackWitnessEvidence) error {
+						if err := retain(step, e); err != nil {
+							return err
+						}
+						reopen = coldRollbackObserver(t, step, f.e.NodeID, e)
+						return nil
+					}
 				}
 				run := func() (string, error) { return r.restartLegacy(ctx, in, proof, plan, verified, generation, restart) }
 				got, e := run()
@@ -300,11 +311,11 @@ func TestReviewLegacyNode(t *testing.T) {
 						}
 						expected = retained
 					}
-					expected = testRestoredReceipt(t, strings.TrimPrefix(name, "receipt_"), r, in, proof, plan, dir, live, expected)
+					expected = testRestoredReceipt(t, strings.TrimPrefix(name, "receipt_"), r, in, proof, plan, dir, live, expected, reopen)
 					if name == "receipt_swap" || name == "receipt_candidate" {
 						t.Run("signed_replay", func(t *testing.T) {
 
-							testCapturedRollback(t, data, f, catalog, expected)
+							testCapturedRollback(t, data, f, catalog, expected, reopen)
 						})
 					}
 				}

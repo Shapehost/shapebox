@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 
@@ -107,21 +108,8 @@ func (a inventoryArchive) store(ctx context.Context, r upgradeCurrentReply) (str
 	a.witness = slices.Clone(a.witness)
 	r.Proofs = slices.Clone(r.Proofs)
 	digest := r.digest()
-	parent, err := retirementOpened(a.dir, true)
-	if err != nil || upgradeReviewExpired(ctx) {
-		return "", ErrRecoveryRequired
-	}
-	name := digest + ".snapshot"
-	fd, err := unix.Openat(int(a.dir.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
-	runtime.KeepAlive(a.dir)
+	stamp, err := publishPrivateObservation(ctx, a.dir, digest+".snapshot", int64(inventoryLimit), a.syncFile, func(f *os.File) error { return writeInventory(f, r) })
 	if err != nil {
-		return "", ErrRecoveryRequired
-	}
-	f := os.NewFile(uintptr(fd), name)
-	err = writeInventory(f, r)
-	stamp, statErr := privateEntryOpened(f, false, int64(inventoryLimit))
-	ok := err == nil && statErr == nil && stamp.dev == parent.dev && a.syncFile(f) == nil && a.syncFile(a.dir) == nil
-	if f.Close() != nil || !ok {
 		return "", ErrRecoveryRequired
 	}
 	_, got, err := a.read(ctx, digest, false)
@@ -163,4 +151,30 @@ func (a inventoryArchive) read(ctx context.Context, digest string, resync bool) 
 		return zero, retirementStamp{}, ErrRecoveryRequired
 	}
 	return result, stamp, nil
+}
+
+// Callers derive one basename from a verified digest and re-open the file
+// to validate its identity and contents. An uncertain write reserves the name.
+func publishPrivateObservation(ctx context.Context, dir *os.File, name string, limit int64, syncFile func(*os.File) error, write func(*os.File) error) (retirementStamp, error) {
+	var zero retirementStamp
+	if dir == nil || syncFile == nil || write == nil || filepath.Base(name) != name || upgradeReviewExpired(ctx) {
+		return zero, ErrRecoveryRequired
+	}
+	parent, err := retirementOpened(dir, true)
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	runtime.KeepAlive(dir)
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	f := os.NewFile(uintptr(fd), name)
+	err = write(f)
+	stamp, statErr := privateEntryOpened(f, false, limit)
+	ok := err == nil && statErr == nil && stamp.dev == parent.dev && syncFile(f) == nil && syncFile(dir) == nil
+	if f.Close() != nil || !ok || upgradeReviewExpired(ctx) {
+		return zero, ErrRecoveryRequired
+	}
+	return stamp, nil
 }

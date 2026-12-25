@@ -37,7 +37,7 @@ func prepareRestoredReceipt(t *testing.T, r *restoredSwap, in *upgradeCompletion
 
 // Continue from the same writer that checked the restored helper, node and
 // heartbeats. No journal read can manufacture the successful health review.
-func testRestoredReceipt(t *testing.T, fault string, r *restoredSwap, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, dir string, live runningReportReview, retained rollbackWitnessEvidence) rollbackWitnessEvidence {
+func testRestoredReceipt(t *testing.T, fault string, r *restoredSwap, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, dir string, live runningReportReview, retained rollbackWitnessEvidence, reopen func(context.Context) (rollbackWitnessEvidence, error)) rollbackWitnessEvidence {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -107,8 +107,16 @@ func testRestoredReceipt(t *testing.T, fault string, r *restoredSwap, in upgrade
 	}
 	syncs := 0
 	before, after := false, false
-	observe := func(context.Context) (rollbackWitnessEvidence, error) {
+	observe := func(step context.Context) (rollbackWitnessEvidence, error) {
 		got := retained
+		if fault == "swap" || fault == "candidate" {
+			if reopen == nil {
+				t.Fatal("missing cold observer")
+			}
+			var err error
+			got, err = reopen(step)
+			journalOK(t, err)
+		}
 		if syncs == 0 {
 			before = true
 		}

@@ -41,13 +41,29 @@ type rollbackSnapshotSigner struct {
 }
 
 func (e rollbackWitnessEvidence) matches(p rollbackSnapshotProposal, previous upgradeSnapshot) bool {
-	if len(e.receipt) > 16<<10 || len(e.journal) > nodeJournalMaxBytes || e.historical != p.proofs[len(p.proofs)-1] || hash([]byte(e.receipt)) != p.snapshot.HeadSHA256 {
+	return len(p.proofs) > 0 && e.historical == p.proofs[len(p.proofs)-1] && len(e.receipt) <= 16<<10 &&
+		hash([]byte(e.receipt)) == p.snapshot.HeadSHA256 && e.validObservation(previous.NodeID, previous.HeadSHA256)
+}
+
+// Validate the links within a single observation before storage and again
+// during witness review. Only signed history establishes the predecessor.
+func (e rollbackWitnessEvidence) validObservation(node, previous string) bool {
+	if len(e.historical) > 128<<10 || len(e.receipt) > 16<<10 || len(e.journal) > nodeJournalMaxBytes || !upgradeID.MatchString(node) {
 		return false
 	}
 	var receipt upgradegrant.RollbackReceipt
 	var proof upgradeHistoricalProof
-	if !canonicalUpgradeRecord(e.receipt, &receipt) || !receipt.Valid() || receipt.Binding.FromReceiptSHA256 != previous.HeadSHA256 ||
-		receipt.Evidence.ToGenerationSHA256 != e.generation || decode([]byte(e.historical), &proof) != nil || proof.HeadReceiptSHA256 != previous.HeadSHA256 {
+	if !canonicalUpgradeRecord(e.receipt, &receipt) || !receipt.Valid() || receipt.Binding.FromReceiptSHA256 != previous ||
+		receipt.Evidence.ToGenerationSHA256 != e.generation || decode([]byte(e.historical), &proof) != nil || proof.NodeID != node || proof.HeadReceiptSHA256 != previous {
+		return false
+	}
+	canonical, err := json.Marshal(proof)
+	if err != nil || string(canonical) != e.historical || !proof.IntentTime.Equal(receipt.Evidence.StageTimes[0]) || proof.Generation.SHA256() != receipt.Evidence.FromGenerationSHA256 || proof.Generation.CgroupInode == receipt.RestoredCgroupInode {
+		return false
+	}
+	restored := proof.Generation
+	restored.CgroupInode = receipt.RestoredCgroupInode
+	if restored.SHA256() != e.generation {
 		return false
 	}
 	b, w := e.baseline, e.window

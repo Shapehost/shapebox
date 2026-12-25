@@ -8,3 +8,7 @@ import "testing"
 func testRollbackRecovery(t *testing.T, _ rollbackSnapshotSigner, _ upgradeCurrentReply) {
 	t.Run("recover", func(t *testing.T) { t.Skip("requires protected inventory directories") })
 }
+
+func testRollbackStorage(t *testing.T, _ rollbackSnapshotSigner, _ upgradeCurrentReply) {
+	t.Run("store", func(t *testing.T) { t.Skip("requires protected observation directory") })
+}

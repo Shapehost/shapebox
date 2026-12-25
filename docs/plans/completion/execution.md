@@ -10361,3 +10361,19 @@ tests, Linux integration vet, owner lock and host path guards and shell
 syntax. Two ownership cases skipped locally. The fixture shares a process
 and simulated service inputs. Independent custody and installed recovery
 remain open.
+
+### Rollback observation storage on 25 December
+
+S08 verified nine issuer reviews in the [Linux job at 004b1e3fb](https://github.com/Shapehost/shapebox/actions/runs/51838953539/job/160264994280).
+All 21 promotion recovery cases and both signed rollback replays passed
+in the [Linux job at 480b481af](https://github.com/Shapehost/shapebox/actions/runs/51840122109/job/160268738546).
+
+The [observation store](../../design/upgrade-report.md#retaining-restart-observations-across-process-exit)
+passed 28 local cases including writer exit, stale evidence, sync failures
+and changed identities. The run passed 53 top-level race tests, owner
+lock and host path guards, Linux integration vet and shell syntax. Three
+foreign-owner cases skipped locally. Hosted Linux CI requires all 29
+storage cases and both published rollback paths using fresh reads before
+and after receipt publication, during signing and during recovery. Those
+checks remain pending. The tests use synthetic journal data under one
+account. Independent custody and installed recovery remain open.

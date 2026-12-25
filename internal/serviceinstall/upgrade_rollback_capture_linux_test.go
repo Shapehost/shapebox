@@ -12,9 +12,12 @@ import (
 // Exercise the actual published journal under its original lock. Only the
 // predecessor is empty. The signer and fresh reader both scan the full DATA
 // directory and must agree about the single consumed authorization.
-func testCapturedRollback(t *testing.T, data *os.File, f *upgradeFixture, catalog map[string]upgradeReleaseArchive, evidence rollbackWitnessEvidence) {
+func testCapturedRollback(t *testing.T, data *os.File, f *upgradeFixture, catalog map[string]upgradeReleaseArchive, evidence rollbackWitnessEvidence, observe func(context.Context) (rollbackWitnessEvidence, error)) {
 	t.Helper()
 	ctx := t.Context()
+	if observe == nil {
+		t.Fatal("missing retained observation")
+	}
 	witness, key, err := ed25519.GenerateKey(nil)
 	journalOK(t, err)
 	issuer, issuerKey, err := ed25519.GenerateKey(nil)
@@ -57,7 +60,7 @@ func testCapturedRollback(t *testing.T, data *os.File, f *upgradeFixture, catalo
 	row := string(upgradeJSON(t, upgradeIssuerEntry{1, prefix.SHA256, strings.Repeat("c", 32), hash([]byte("request")), f.sign(t)}))
 	signer := rollbackSnapshotSigner{
 		prior: prior, scan: upgradeJournalScanner(data), issuerPrefix: prefix, rows: []string{row},
-		observe: func(context.Context) (rollbackWitnessEvidence, error) { return evidence, nil },
+		observe: observe,
 		fetchIssuer: func(_ context.Context, node, installation string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
 			head := upgradeIssuerHead{1, hash([]byte(row))}
 			statement := upgradeIssuerStatement{node, installation, hash([]byte(f.initial.RuntimeTrust)), head.Count, head.SHA256}

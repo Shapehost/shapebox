@@ -220,6 +220,8 @@ action or installed evidence.
    compares the original observations with a separate retained record.
    A [second observer](execution.md#separate-restart-observation-on-25-december)
    reads the journal and samples the live services independently.
+   [Observation storage](execution.md#rollback-observation-storage-on-25-december)
+   preserved the exact fixture record across writer exit.
    [Conditional promotion](execution.md#conditional-rollback-promotion-on-25-december)
    and [archive reopen](execution.md#signed-inventory-archive-on-25-december)
    passed in disposable storage. The [reopened witness](execution.md#reopened-inventory-challenges-on-25-december)

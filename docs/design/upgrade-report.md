@@ -1200,6 +1200,30 @@ retry. The fixtures use separate readers in one process. Independent
 provisioning, durable external custody, protected signing keys and an
 installed recovery drill remain open.
 
+## Retaining restart observations across process exit
+
+The [observation store](../../internal/serviceinstall/upgrade_rollback_storage.go)
+uses a private directory outside DATA and the signed inventory archive.
+It creates one 0600 file per plan in a 0700 directory. The bounded record
+preserves the historical proof, receipt and original journal bytes.
+Treat the file as sensitive. The byte encoding provides no encryption.
+Keep it out of operator reports and installation journals.
+
+The writer syncs the file and directory, then checks the original file
+identity and reads back the bytes before returning a digest. A failed
+write can reserve the name. Never overwrite it. A reader needs the
+expected node, plan and separately retained digest. It checks canonical
+encoding, the receipt chain link, source and restored generations, anchor
+and heartbeat window. The signed inventory review still verifies the
+complete history and release authority.
+
+The [process test](../../internal/serviceinstall/upgrade_rollback_cold_test.go)
+sends synthetic evidence to a writer through a pipe. The writer returns
+only a digest and exits. The parent compares that digest with the original
+bytes and opens a fresh directory handle for each read. Both processes
+share an account. Independent provisioning and protection of the digest
+remain operator responsibilities.
+
 ## Conditional rollback inventory promotion
 
 The [witness](../../internal/serviceinstall/upgrade_rollback_witness.go)
