@@ -49,33 +49,10 @@ func (e upgradeCompletionEvidence) build(records map[string]string) (completed, 
 	if err != nil {
 		return nil, nil, ErrRecoveryRequired
 	}
-	c := &upgradegrant.Completion{
-		Version: 1, Class: "ii", Ready: "not_claimed",
-		FromManifestSHA256: e.pins.manifestSHA256, ToManifestSHA256: b.ManifestSHA256,
-		FromGenerationSHA256: b.GenerationSHA256, ToGenerationSHA256: e.generation,
-		StageTimes: slices.Clone(e.times),
-	}
-	live := e.forms.files[1]
-	if _, err := compareUpgradeFileRecords(e.proof, records, e.initial, e.forms.files[0], live, false); err != nil {
+	c, err := e.replacementEvidence(records, b)
+	if err != nil {
 		return nil, nil, ErrRecoveryRequired
 	}
-	if len(live) != 3 && len(live) != 4 {
-		return nil, nil, ErrRecoveryRequired
-	}
-	for _, path := range slices.Sorted(maps.Keys(live)) {
-		file, stamp := live[path], e.forms.stamps[1][path]
-		if len(file.body) == 0 || len(file.body) > maxJSON {
-			return nil, nil, ErrRecoveryRequired
-		}
-		c.Files = append(c.Files, upgradegrant.ReceiptFile{
-			Path: path, SHA256: hash([]byte(file.body)), Device: stamp.Dev, Inode: stamp.Ino,
-			Mode: file.mode, UID: file.uid, GID: file.gid,
-		})
-	}
-	c.Files = append(c.Files, upgradegrant.ReceiptFile{
-		Path: releaseRoot + "/releases/" + b.TargetAgentSHA256 + "/node-agent", SHA256: b.TargetAgentSHA256,
-		Device: e.target.Dev, Inode: e.target.Ino, Mode: 0555,
-	})
 	r := upgradeJournalReceipt{
 		Binding: binding, Stages: stages, LastStageSHA256: hash(completed),
 		Outcome: "completed", Completion: c,
@@ -98,4 +75,37 @@ func (e upgradeCompletionEvidence) build(records map[string]string) (completed, 
 		return nil, nil, ErrRecoveryRequired
 	}
 	return completed, receipt, nil
+}
+
+// Both verified and unverified outcomes describe the same installed
+// replacements. Only the completed path can advance the source history.
+func (e upgradeCompletionEvidence) replacementEvidence(records map[string]string, b upgradePlanBinding) (*upgradegrant.Completion, error) {
+	c := &upgradegrant.Completion{
+		Version: 1, Class: "ii", Ready: "not_claimed",
+		FromManifestSHA256: e.pins.manifestSHA256, ToManifestSHA256: b.ManifestSHA256,
+		FromGenerationSHA256: b.GenerationSHA256, ToGenerationSHA256: e.generation,
+		StageTimes: slices.Clone(e.times),
+	}
+	live := e.forms.files[1]
+	if _, err := compareUpgradeFileRecords(e.proof, records, e.initial, e.forms.files[0], live, false); err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	if len(live) != 3 && len(live) != 4 {
+		return nil, ErrRecoveryRequired
+	}
+	for _, path := range slices.Sorted(maps.Keys(live)) {
+		file, stamp := live[path], e.forms.stamps[1][path]
+		if len(file.body) == 0 || len(file.body) > maxJSON {
+			return nil, ErrRecoveryRequired
+		}
+		c.Files = append(c.Files, upgradegrant.ReceiptFile{
+			Path: path, SHA256: hash([]byte(file.body)), Device: stamp.Dev, Inode: stamp.Ino,
+			Mode: file.mode, UID: file.uid, GID: file.gid,
+		})
+	}
+	c.Files = append(c.Files, upgradegrant.ReceiptFile{
+		Path: releaseRoot + "/releases/" + b.TargetAgentSHA256 + "/node-agent", SHA256: b.TargetAgentSHA256,
+		Device: e.target.Dev, Inode: e.target.Ino, Mode: 0555,
+	})
+	return c, nil
 }

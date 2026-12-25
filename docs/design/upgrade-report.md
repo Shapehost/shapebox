@@ -948,3 +948,22 @@ After a confirmed stop, the empty helper group may disappear or retain
 the candidate inode. Restoration and reload use this new stopped sample.
 The source helper must start in a group distinct from both previous
 groups. The node stays stopped and the result remains recovery required.
+
+## Node startup failure after reopening
+
+Once the installer dispatches node startup, a failed start or health
+review leaves admission uncertain. The [failure writer](../../internal/serviceinstall/upgrade_unverified_linux.go)
+can sync one `receipt.json` with outcome `node_unverified` while it still
+holds the exact journal, marker and service locks. It checks both release
+trees and the installed files around publication. It leaves the pending
+marker and any acknowledgement in place. It performs no service action.
+
+The [receipt](../../internal/upgradegrant/receipt.go) ends at
+`admission_reopen_intent` or the durable `node_started` record. Its
+`evidence` field carries the actual stage times, replacement identities,
+source and target manifests, source generation and the helper generation
+verified before dispatch. Ready remains `not_claimed`. The receipt cannot
+settle history or publish a completed marker. An uncertain stage append,
+a lost lock, a changed marker or an expired apply context stops publication.
+A failed sync leaves any created bytes for operator review. The installer
+returns recovery required even when both receipt syncs succeed.

@@ -10063,3 +10063,17 @@ passed the stopped swap, source dispatch and helper health tests on
 passed the helper invocation, journal and legacy node checks on `9bae06b`.
 Node restart, independent heartbeat evidence and a terminal outcome
 remain open. No installed drill ran.
+
+### Unverified node startup on 25 December
+
+The private S08 writer now retains [failure evidence](../../design/upgrade-report.md#node-startup-failure-after-reopening)
+when node dispatch or stage 2 fails with the original journal still held.
+It keeps admission uncertain. Operator reconciliation, rollback outcomes,
+independent confirmation transport and installed rehearsals remain open.
+
+All 18 selected portable race suites passed, including the compact receipt
+byte check, completion validation and the two permitted unverified prefixes.
+Linux integration vet, shell syntax and the host path guard passed. CI
+requires 17 Linux failure receipt cases. The earlier [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51825369935/job/160221605322)
+passed both catalog suites and the source policy tests on `a80843a`.
+No installed action ran.

@@ -21,6 +21,18 @@ type JournalReceipt struct {
 	Completion      *Completion `json:"completion,omitempty"`
 }
 
+// UnverifiedReceipt records the observed forward stages when admission may
+// have reopened but node health remains unverified. ToGenerationSHA256
+// identifies the helper generation from stage 1. This receipt cannot
+// establish completion or authorize replay.
+type UnverifiedReceipt struct {
+	Binding         ReplayBinding
+	Stages          []string
+	LastStageSHA256 string
+	Outcome         string
+	Evidence        Completion `json:"evidence"`
+}
+
 // CompletedStages returns a fresh slice in journal order.
 func CompletedStages() []string {
 	return []string{"intent", "staged", "admission_closed", "helper_quiescent",
@@ -28,8 +40,8 @@ func CompletedStages() []string {
 		"admission_reopen_intent", "node_started", "node_verified", "completed"}
 }
 
-// Completion extends the compact journal only for completed class (ii)
-// attempts. StageTimes corresponds positionally to CompletedStages.
+// Completion holds class (ii) evidence. StageTimes corresponds positionally
+// to the enclosing receipt's stages.
 type Completion struct {
 	Version              int           `json:"version"`
 	Class                string        `json:"class"`
@@ -59,15 +71,27 @@ var receiptDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // authenticate the history and compare the manifest, generations, stage
 // times and exact changed files (including forwarding) with its evidence.
 func (r JournalReceipt) ValidCompletion() bool {
-	c := r.Completion
+	return r.Outcome == "completed" && slices.Equal(r.Stages, CompletedStages()) &&
+		r.Completion.validEvidence(r.Binding, r.LastStageSHA256, len(r.Stages))
+}
+
+// Valid accepts only the exact prefix through admission_reopen_intent or
+// node_started. The caller must independently verify the journal and evidence.
+func (r UnverifiedReceipt) Valid() bool {
+	n := len(r.Stages)
+	return r.Outcome == "node_unverified" && (n == 10 || n == 11) &&
+		slices.Equal(r.Stages, CompletedStages()[:n]) &&
+		r.Evidence.validEvidence(r.Binding, r.LastStageSHA256, n)
+}
+
+func (c *Completion) validEvidence(binding ReplayBinding, lastStage string, stages int) bool {
 	if c == nil || c.Version != 1 || c.Class != "ii" || c.Ready != "not_claimed" ||
-		r.Outcome != "completed" || !slices.Equal(r.Stages, CompletedStages()) ||
-		len(c.StageTimes) != len(r.Stages) || c.FromManifestSHA256 == c.ToManifestSHA256 ||
+		len(c.StageTimes) != stages || c.FromManifestSHA256 == c.ToManifestSHA256 ||
 		c.FromGenerationSHA256 == c.ToGenerationSHA256 {
 		return false
 	}
-	for _, digest := range []string{r.Binding.FromReceiptSHA256, r.Binding.PlanSHA256,
-		r.Binding.AuthorizationSHA256, r.LastStageSHA256, c.FromManifestSHA256,
+	for _, digest := range []string{binding.FromReceiptSHA256, binding.PlanSHA256,
+		binding.AuthorizationSHA256, lastStage, c.FromManifestSHA256,
 		c.ToManifestSHA256, c.FromGenerationSHA256, c.ToGenerationSHA256} {
 		if !receiptDigest.MatchString(digest) {
 			return false

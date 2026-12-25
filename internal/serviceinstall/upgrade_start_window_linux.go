@@ -333,12 +333,17 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	times := slices.Clone(in.prior)
 	var released upgradegrant.Publication
 	var selected runningUpgradeUnits
-	record := func(write func(context.Context, func(*os.File) error) error) func(context.Context) error {
+	// Only a dispatched node start can yield node_unverified. Never
+	// branch into a failure receipt across an uncertain journal append.
+	mayRecordFailure := false
+	record := func(write func(context.Context, func(*os.File) error) error, started bool) func(context.Context) error {
 		return func(step context.Context) error {
+			mayRecordFailure = false
 			if err := write(step, (*os.File).Sync); err != nil {
 				return err
 			}
 			times = append(times, time.Now().UTC())
+			mayRecordFailure = started
 			return nil
 		}
 	}
@@ -361,18 +366,22 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return upgradegrant.ReceivePublication(step, peer)
 		},
 		exclusive: func(step context.Context) error {
-			if exclusive(step) != nil {
+			if exclusive(step) != nil || pin.verify(step) != nil {
+				mayRecordFailure = false
 				return ErrRecoveryRequired
 			}
-			return pin.verify(step)
+			return nil
 		},
-		recordStarted:  record(pin.record),
-		recordVerified: record(pin.recordVerified),
+		recordStarted:  record(pin.record, true),
+		recordVerified: record(pin.recordVerified, false),
 		stopped:        observeStoppedUpgrade,
 		capture: func(step context.Context) (nodeHealthAttempt, error) {
 			return captureNodeHealth(step, roots.data, proof, plan, nodeConfig, nodeCA, certificate)
 		},
-		start:  func(step context.Context) error { return runSystemctl(step, "start", nodeUnitName) },
+		start: func(step context.Context) error {
+			mayRecordFailure = true
+			return runSystemctl(step, "start", nodeUnitName)
+		},
 		reader: nodeHealthReader{readNodeHealthJournal, nodeHealthUsec},
 		live: runningReportReview{func(step context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
 			sample, err := observeRunningUpgrade(step, installed, digest)
@@ -386,6 +395,24 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	var terminal upgradegrant.Terminal
 	if err == nil {
 		terminal, err = in.finish(ctx, pin, roots, w, proof, plan, target, selected, generation, released, times)
+	} else if mayRecordFailure {
+		evidence := upgradeCompletionEvidence{proof: proof, pins: in.pins, initial: in.initial, target: target, forms: forms, generation: verifiedGeneration, times: times, observed: time.Now().UTC()}
+		checkFailure := func(step context.Context) error {
+			if !roots.intact() || !in.stage.intact() || exclusive(step) != nil || !rollbackRootMatches(opt, "/opt") {
+				return ErrRecoveryRequired
+			}
+			live, e := scan(step, true)
+			if e != nil || live != pinned {
+				return ErrRecoveryRequired
+			}
+			_, _, e = files.confirm(step, forms)
+			return e
+		}
+		// Even a durable failure receipt leaves admission uncertain.
+		if pin.recordUnverified(ctx, evidence, checkFailure, (*os.File).Sync) != nil {
+			pin.close()
+			return zero, ErrRecoveryRequired
+		}
 	}
 	if pin.close() != nil || err != nil || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired

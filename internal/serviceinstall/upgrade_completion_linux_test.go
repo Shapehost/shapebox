@@ -17,6 +17,14 @@ import (
 // provides the running generation and the independently observed times.
 func completionFixture(t *testing.T) (*nodeStartRecord, upgradeCompletionEvidence) {
 	t.Helper()
+	return completionFixtureAt(t, len(upgradegrant.CompletedStages()))
+}
+
+func completionFixtureAt(t *testing.T, stages int) (*nodeStartRecord, upgradeCompletionEvidence) {
+	t.Helper()
+	if stages != 10 && stages != 11 && stages != 13 {
+		t.Fatal("unsupported fixture stage count", stages)
+	}
 	c := newLockedCatalogFixture(t, "initial")
 	f, data := c.f, c.j.data
 	proof := upgradeHistoricalProof{f.e, f.now}
@@ -53,8 +61,12 @@ func completionFixture(t *testing.T) (*nodeStartRecord, upgradeCompletionEvidenc
 			journalOK(t, r.close())
 		}
 	})
-	journalOK(t, r.record(t.Context(), (*os.File).Sync))
-	journalOK(t, r.recordVerified(t.Context(), (*os.File).Sync))
+	if stages >= 11 {
+		journalOK(t, r.record(t.Context(), (*os.File).Sync))
+	}
+	if stages >= 12 {
+		journalOK(t, r.recordVerified(t.Context(), (*os.File).Sync))
+	}
 
 	forms, err := firstReportForms(t, "stable", proof, f.initial).scan(t.Context())
 	journalOK(t, err)
@@ -66,7 +78,7 @@ func completionFixture(t *testing.T) (*nodeStartRecord, upgradeCompletionEvidenc
 		proof: proof, pins: pins, initial: f.initial, target: interruptedStamp(st),
 		forms: forms, generation: hash([]byte("running replacement")),
 	}
-	for i := range upgradegrant.CompletedStages() {
+	for i := range stages {
 		e.times = append(e.times, f.now.Add(time.Duration(i)*time.Second))
 	}
 	e.observed = e.times[len(e.times)-1]
