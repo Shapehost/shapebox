@@ -166,7 +166,7 @@ createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
-go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
 for name in AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
@@ -199,6 +199,9 @@ for name in TestTeardownJointColdPairedHandoff{,/exact,/drift_after_commit}; do
 done
 [[ $(grep -Fc -- '--- PASS: TestTeardownColdDirectoryChild (' "$tmp/result") == 2 ]]
 for name in TestTeardownColdPairedHandoff{,/exact,/missing_successor,/invalid_successor,/cancelled_after_commit,/replayed_custody,/late_custody_change,/recovery_custody_change}; do
+  grep -Fq -- "--- PASS: $name (" "$tmp/result"
+done
+for name in TestTeardownColdRetainedHandoff{,/restart,/replaced_during_sign,/missing_at_recovery,/changed_at_recovery}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
 for name in TestTeardownColdInstallationSource{,/predecessor,/successor,/stale_predecessor,/missing_approval,/rollback,/wrong_successor,/changed_local,/authority_refusal,/admin_demoted,/restored}; do

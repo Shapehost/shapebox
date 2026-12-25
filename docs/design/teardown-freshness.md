@@ -1252,3 +1252,18 @@ withholds the result while preserving the committed event. The operator
 must still supply an independently retained record, signer and key.
 The PostgreSQL test simulates retention from its own committed audit row.
 It cannot establish independent storage or authorize teardown.
+
+The private Unix [retained successor reader](../../internal/machines/teardown_installation_retained.go)
+can answer a new challenge without querying the issuer database. The
+custodian must provision the file path, digest, signing key and witness
+identity independently. The file begins with the NUL-terminated domain
+`shapebox/teardown-cold-successor-record/v1` followed by compact Go JSON
+of the pins, paired observation and both public keys in declaration order.
+The digest covers the complete file, at most 16 KiB.
+
+The reader holds the private directory and single-link file open through
+signing. It checks the original names, canonical bytes and digest before
+and after signing. The [database fixture](../../internal/machines/teardown_cold_retained_integration_test.go)
+seeds a file from the committed observation and constructs a fresh reader
+for each challenge. This tests reader reconstruction within one process.
+It leaves independent retention and process restart to be demonstrated.

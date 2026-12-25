@@ -17,12 +17,12 @@ import (
 // Use a real redeemed ticket, cold source and fork, and the single approved
 // audit append. Only the locked local observation and witness are simulated.
 func TestTeardownColdInstallationSource(t *testing.T) {
-	checkColdInstallation(t, "", "")
+	checkColdInstallation(t, "", "", nil)
 }
 
 func TestTeardownColdPairedHandoff(t *testing.T) {
 	for _, name := range []string{"exact", "missing_successor", "invalid_successor", "cancelled_after_commit", "replayed_custody", "late_custody_change", "recovery_custody_change"} {
-		t.Run(name, func(t *testing.T) { checkColdInstallation(t, name, "") })
+		t.Run(name, func(t *testing.T) { checkColdInstallation(t, name, "", nil) })
 	}
 }
 
@@ -31,11 +31,16 @@ func TestTeardownColdPairedHandoff(t *testing.T) {
 func TestTeardownJointColdPairedHandoff(t *testing.T) {
 	child := jointInventoryChild(t)
 	for _, name := range []string{"exact", "drift_after_commit"} {
-		t.Run(name, func(t *testing.T) { checkColdInstallation(t, name, child) })
+		t.Run(name, func(t *testing.T) { checkColdInstallation(t, name, child, nil) })
 	}
 }
 
-func checkColdInstallation(t *testing.T, handoff, child string) {
+// Retain the approved observation once at commit. Only challenges may
+// cross to the reader thereafter, including on issuer recovery.
+type coldRetentionFixture func(teardownExportPins, teardownproof.PairedRevalidation, [32]byte, [32]byte, teardownReviewSigner) coldRetentionReply
+type coldRetentionReply func(context.Context, [32]byte) (teardownAssignmentAnchor, []byte, error)
+
+func checkColdInstallation(t *testing.T, handoff, child string, retain coldRetentionFixture) {
 	t.Helper()
 	f, _, pool := assignmentReaderFixture(t)
 	var node enrolledTeardownNode
@@ -64,7 +69,7 @@ func checkColdInstallation(t *testing.T, handoff, child string) {
 			PlanFile: hex.EncodeToString(pins.PlanFile[:]), Intent: hex.EncodeToString(pins.Intent[:]), Complete: hex.EncodeToString(pins.Complete[:]),
 		}
 		if handoff != "" {
-			checkColdPairedHandoff(t, handoff, ctx, s, NewStore(pool), node, scope, key, local)
+			checkColdPairedHandoff(t, handoff, ctx, s, NewStore(pool), node, scope, key, local, retain)
 			return
 		}
 		issuer, tip, _ := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
@@ -202,7 +207,7 @@ func checkColdInstallation(t *testing.T, handoff, child string) {
 	}
 }
 
-func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation) {
+func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation, retain coldRetentionFixture) {
 	t.Helper()
 	issuer, tip, nonces := testAssignmentAuthority(t, s.db, reader.db, ctx, scope)
 	issuer.Retained = tip
@@ -295,6 +300,7 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 			return ed25519.Sign(secret, msg), nil
 		},
 	}
+	reply := custodian.reply
 	handoff.custody = coldSuccessorCustody{key: [32]byte(public), fetch: func(step context.Context, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 		idle(step)
 		if nonce == [32]byte{} || custodyNonces[nonce] {
@@ -311,6 +317,10 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 				t.Fatal(err)
 			}
 			saved = checked.pairedObservation(committed())
+			if retain != nil {
+				reply = retain(export, saved, custodian.key, custodian.witness, custodian.sign)
+				saved = teardownproof.PairedRevalidation{}
+			}
 			switch name {
 			case "drift_after_commit":
 				node.directory.drift()
@@ -329,7 +339,7 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 				return saved.Successor, firstSig, nil
 			}
 		}
-		head, sig, err := custodian.reply(step, nonce)
+		head, sig, err := reply(step, nonce)
 		if calls == 1 {
 			firstSig = bytes.Clone(sig)
 		}
@@ -344,14 +354,16 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	}
 	out, state, err := release(request)
 	wantCalls := 1
-	if name == "exact" || name == "replayed_custody" || name == "late_custody_change" || name == "recovery_custody_change" {
+	releaseOK := name == "exact" || name == "recovery_custody_change" || name == "restart" ||
+		name == "missing_at_recovery" || name == "changed_at_recovery"
+	if releaseOK || name == "replayed_custody" || name == "late_custody_change" || name == "replaced_during_sign" {
 		wantCalls = 2
 	}
 	if calls != wantCalls {
 		t.Fatal("postcommit observations", calls, wantCalls, err)
 	}
 	head := committed()
-	if name == "exact" || name == "recovery_custody_change" {
+	if releaseOK {
 		if err != nil || out == nil || state == nil || state.expected.Successor != head ||
 			!bytes.Equal(out.Body, signed.Body) || !bytes.Equal(out.Signature, signed.Signature) || reads != 8 || len(nonces) != 13 {
 			t.Fatal("incomplete successor review", reads, len(nonces), err)
@@ -375,7 +387,12 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	recovering = true
 	beforeRecovery := reads
 	recovered, err := s.recoverColdTeardownPairs(ctx, reader, issuer, export, handoff, *signed, retained)
-	if name == "drift_after_commit" || name == "recovery_custody_change" {
+	earlyRefusal := name == "missing_at_recovery" || name == "changed_at_recovery"
+	if earlyRefusal {
+		if err != ErrConflict || recovered != nil || reads != beforeRecovery {
+			t.Fatal("invalid retention reached installation review or released state", err, reads)
+		}
+	} else if name == "drift_after_commit" || name == "recovery_custody_change" {
 		if err != ErrConflict || recovered != nil || reads <= beforeRecovery {
 			t.Fatal("failed recovery disclosed state or missed recheck", err, reads)
 		}
@@ -383,7 +400,7 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 		t.Fatal("recovery from retained issuer evidence", err)
 	}
 	wantCalls += 2
-	if name == "drift_after_commit" {
+	if earlyRefusal || name == "drift_after_commit" {
 		wantCalls--
 	}
 	if calls != wantCalls || committed() != head || approvals != 1 {
