@@ -8783,3 +8783,47 @@ the same output. Locally, 22 bootstrap tests and a signed synthetic
 format-4 fixture passed. The runner accepted both verbose unittest formats
 and rejected a missing pass, skip, failure and nonzero exit. Native Linux
 verification of this change remains pending.
+
+## Hosted takeover, release and disclosure checks on 25 December
+
+On `5544aabc7b195a5fe2e02b957c505ef787e8ea53` the
+[separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51725110048/job/159900786384)
+reported 93 passes without skips. All four takeover startup refusals
+passed. TLS readiness, the release floor and the restored project marker
+were verified 2.109 seconds after confirmed source loss, including the
+refusal probes. Both clusters stopped without leftover temporary databases
+or test roles. They shared one runner.
+
+The [Linux inventory job](https://github.com/Shapehost/shapebox/actions/runs/51725114143/job/159900798748)
+reported 552 passes without skips, including rollback and lost commit
+acknowledgement during two-admin export. Nine fresh issuers checked one
+retained fixture export. No installed review or teardown was performed.
+
+The [Linux AMD64 release job](https://github.com/Shapehost/shapebox/actions/runs/51725118599/job/159900812763)
+passed both format isolation and README extraction on the same release.
+Two builds with fresh caches on one runner and one disposable signing key
+matched byte for byte. This establishes repeatability within the job.
+Independent reproduction and production signing custody remain open.
+
+| Output | SHA-256 |
+| --- | --- |
+| Companion | `822054709dd5c227e2bf4b68edad8bd5edd9d10e513cc9c898f1db2e48f4a396` |
+| Archive | `be2bfc1cc4f0d5976cb92ba97ccf2dcdfec9a14b887685898ef7eaee8ba958a2` |
+| Manifest | `00a93087b4e37a0900e1e83221ccaa9b86cc453446262ecf528a3772d18c5eff` |
+| Signature | `9adbe7f1c39b545c4abd48a76e506d4760c9eba31d3d08e517064602d9eba5df` |
+
+At `eb8d87416` the [hosted Chromium job](https://github.com/Shapehost/shapebox/actions/runs/51724237606/job/159897940242)
+passed fresh admission and replay. It used loopback with simulated
+services. Public browser isolation remains open.
+
+## Offline review and upgrade phase checks on 25 December
+
+At `5f02bc817` all 22 offline executor review tests passed. Both runbooks
+retained their publication holds. The reviewer refused both current
+sections and parsed the prior tables when the notices were removed in
+memory. No package was published or used for a drill.
+
+At `de61a0f79` Linux ARM64 compilation and vet passed for service
+installation. The CI runner rejected each of 72 individual omissions
+from a synthetic log covering the forward journal, issuance and rollback.
+Execution of these checks on Linux remains pending.
