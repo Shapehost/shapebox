@@ -29,7 +29,7 @@ type ordinaryAssignmentReview struct {
 }
 
 func (r ordinaryAssignmentReview) preview(ctx context.Context, env Environment, in Input) (ordinaryAssignmentEvidence, error) {
-	return r.compare(ctx, env, in, nil, false)
+	return r.compare(ctx, env, in, nil, nil)
 }
 
 // A second locked comparison opens the record itself. The caller supplies
@@ -41,18 +41,23 @@ type ordinaryAssignmentRecord struct {
 }
 
 func (r ordinaryAssignmentReview) confirm(ctx context.Context, env Environment, in Input, record ordinaryAssignmentRecord) error {
-	_, err := r.compare(ctx, env, in, &record, false)
+	_, err := r.compare(ctx, env, in, &record, nil)
 	return err
 }
 
 // checkBeforeApply only observes. The caller must retain its exclusive DATA
 // lock and supply a fresh pre-apply responder for the reopened record.
-func (r ordinaryAssignmentReview) checkBeforeApply(ctx context.Context, env Environment, in Input, record ordinaryAssignmentRecord) error {
-	_, err := r.compare(ctx, env, in, &record, true)
+func (r ordinaryAssignmentReview) checkBeforeApply(ctx context.Context, env Environment, in ApplyInput, record ordinaryAssignmentRecord) error {
+	request, err := freezeInventoryApplyRequest(in)
+	if err != nil {
+		return err
+	}
+	_, err = r.compare(ctx, env, request.Input, &record, &request)
 	return err
 }
 
-func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, in Input, record *ordinaryAssignmentRecord, preApply bool) (ordinaryAssignmentEvidence, error) {
+func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, in Input, record *ordinaryAssignmentRecord, request *ApplyInput) (ordinaryAssignmentEvidence, error) {
+	preApply := request != nil
 	var zero, result ordinaryAssignmentEvidence
 	if preApply && (record == nil || env.heldData == nil || env.Lock != nil) {
 		return zero, errInventoryPreview
@@ -67,6 +72,11 @@ func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, 
 	refresh := *r.review.revalidation
 	r.review.revalidation = &refresh
 	inspect := func(p *planner, host Host, rebuild func() bool) error {
+		// The locked planner hashes the canonical encoding. The reopened
+		// record must independently match that same digest in matchesOriginal.
+		if preApply && (request.Confirm != host.Hostname || request.PlanSHA256 != hex.EncodeToString(p.ordinaryPlan[:])) {
+			return errInventoryPreview
+		}
 		file, err := pinInventoryInput(ctx, p.fs, r.installPath, maxConfigFile)
 		if err != nil {
 			return errInventoryPreview
