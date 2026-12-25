@@ -216,6 +216,7 @@ require_pass TestUpgradeHealthJournalLegacy TestUpgradeHealthJournalLegacy/{stab
 require_pass TestActiveHelperPin TestActiveHelperPin/{stable,pid,invocation,changed,failure,restart}
 require_pass TestLegacyNodeSource TestLegacyNodeSource/{stable,unknown,modern,wrong_agent,wrong_manifest,wrong_release,changed_history,changed_plan,changed_preflight,missing_target,retained_target,generation,envelope,floor,authorization}
 require_pass TestReviewLegacyNode TestReviewLegacyNode/{stable,unknown_source,modern_source,other_archive,plan,previous_start,invocation,plain,short,exit,anchor,expired,late,helper,helper_invocation,forwarding,node_executable,process_drift,generation,cgroup,canceled}
+require_pass TestReviewLegacyNode/restart_watch_{anchor,dispatch,process,generation,journal,expired,receipt,prefix,form,times,retain,late_marker,late_cancel,late_clock}
 require_pass TestReviewLegacyNode/restart_{swap,candidate,modern,marker,ack,revoked,lock,unlock,clock_regression,chain,early_start,dispatch,helper_drift,authority,late_marker,wait,timeout,cancel,late_authority,late_journal,late_clock}
 require_pass TestReviewLegacyNode/receipt_{swap,candidate,missing_health,inode,generation,target,verified_at,marker,ack,journal,prior_plan,intent_time,altered_form,lost_before,lost_after,receipt_sync,receipt_dir,late_marker,late_cancel,receipt_exchange,process_drift}
 require_pass TestReviewLegacyNode/receipt_{swap,candidate}/signed_replay

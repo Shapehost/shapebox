@@ -10346,3 +10346,18 @@ original pin file. Hosted execution of those changes remains pending.
 Owner lock and host path guards, Linux integration vet and shell syntax
 passed. Two ownership cases skipped locally. Independent confirmation,
 protected custody and installed recovery remain open.
+
+### Separate restart observation on 25 December
+
+S08 verified nine stored issuer reviews, 17 signed retirement cases and
+20 existing retirement cases in the [Linux job at 0fad543da](https://github.com/Shapehost/shapebox/actions/runs/51839610002/job/160267085056).
+
+The [restart observer](../../design/upgrade-report.md#separate-restart-observation)
+checks a separately read journal, live generation and service identities.
+Both successful rollback fixtures now use the collected record through
+signed replay. Hosted CI must also pass 14 refusal cases. Linux execution
+of these changes remains pending. Local checks passed 53 top-level race
+tests, Linux integration vet, owner lock and host path guards and shell
+syntax. Two ownership cases skipped locally. The fixture shares a process
+and simulated service inputs. Independent custody and installed recovery
+remain open.

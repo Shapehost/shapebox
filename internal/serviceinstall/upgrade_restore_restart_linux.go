@@ -11,6 +11,7 @@ import (
 // files, releases, identity and external authority. await only waits for
 // evidence to arrive. It cannot certify health or dispatch a second start.
 type legacyNodeRestart struct {
+	observer            *legacyRestartObserver
 	source              legacyNodeSource
 	verifiedAt          func() time.Time
 	reader              nodeHealthReader
@@ -62,22 +63,29 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 	if !protected(ctx, true) {
 		return "", ErrRecoveryRequired
 	}
-	// All samples, including the final authority check, share one clock.
-	clock := w.reader.clock
-	var last uint64
-	w.reader.clock = func() (uint64, error) {
-		now, err := clock()
-		if err != nil || now < last {
-			return 0, ErrRecoveryRequired
+	w.reader.clock = restartClock(w.reader.clock)
+	var observation *legacyObservation
+	if w.observer != nil {
+		observation, err = w.observer.begin(ctx)
+		if err != nil || observation.record.historical != string(historical) || observation.record.generation != generation ||
+			!observation.matchesAttempt(r, in, dir) || !observation.helper.sameStoppedStart(helper, proof.Host.MemoryTotalBytes) || !protected(ctx, true) {
+			return "", ErrRecoveryRequired
 		}
-		last = now
-		return now, nil
 	}
 	b, err := w.reader.capture(ctx, proof.Generation.BootID, dir[5:])
 	if err != nil || !b.matchesRestoredHelper(proof, helper, generation) {
 		return "", ErrRecoveryRequired
 	}
-	step, cancel := context.WithTimeout(ctx, time.Duration(nodeHealthLimit)*time.Microsecond)
+	budget := time.Duration(nodeHealthLimit) * time.Microsecond
+	if observation != nil {
+		anchor := observation.record.baseline
+		budget = anchor.remaining(b.from)
+		anchor.from = b.from
+		if budget == 0 || anchor != b {
+			return "", ErrRecoveryRequired
+		}
+	}
+	step, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	current, err := w.stopped(step, helper.process.digest, proof.Installed)
 	if err != nil || !helper.sameStoppedStart(current, proof.Host.MemoryTotalBytes) || !protected(step, true) {
@@ -99,6 +107,9 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 	}
 	dispatch, done := context.WithTimeout(step, b.remaining(from))
 	defer done()
+	if observation != nil && (!observation.beforeStart(dispatch, from) || !protected(dispatch, true)) {
+		return "", ErrRecoveryRequired
+	}
 	if w.start(dispatch) != nil || !protected(dispatch, false) || w.await(dispatch) != nil || !protected(dispatch, false) {
 		return "", ErrRecoveryRequired
 	}
@@ -107,16 +118,22 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 	if err != nil || got != generation || !protected(dispatch, false) {
 		return "", ErrRecoveryRequired
 	}
+	if observation != nil && (observation.review(dispatch) != nil || !protected(dispatch, false)) {
+		return "", ErrRecoveryRequired
+	}
 	health := &restoredHealth{units: observed, generation: got, verifiedAt: w.verifiedAt(), stage: in.stage, agent: original, source: w.source}
 	health.raw, err = r.rollbackBytes(in, proof, health)
 	if err != nil || !protected(dispatch, false) {
+		return "", ErrRecoveryRequired
+	}
+	capture.receipt = string(health.raw)
+	if observation != nil && (observation.finish(dispatch, health.verifiedAt, capture, observed) != nil || !protected(dispatch, false)) {
 		return "", ErrRecoveryRequired
 	}
 	end, err := w.reader.clock()
 	if err != nil || end < from || b.remaining(end) == 0 || upgradeReviewExpired(dispatch) {
 		return "", ErrRecoveryRequired
 	}
-	capture.receipt = string(health.raw)
 	health.evidence = capture
 	r.verified = health
 	return got, nil

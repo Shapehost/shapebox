@@ -217,7 +217,9 @@ action or installed evidence.
    check continuity after a simulated restart. The [inventory proposal](execution.md#rollback-inventory-proposal-on-25-december)
    passed a [signing review](execution.md#rollback-inventory-witness-on-25-december)
    with fixture keys. The [receipt writer](execution.md#rollback-evidence-capture-on-25-december)
-   now compares the original observations with a separate retained record.
+   compares the original observations with a separate retained record.
+   A [second observer](execution.md#separate-restart-observation-on-25-december)
+   reads the journal and samples the live services independently.
    [Conditional promotion](execution.md#conditional-rollback-promotion-on-25-december)
    and [archive reopen](execution.md#signed-inventory-archive-on-25-december)
    passed in disposable storage. The [reopened witness](execution.md#reopened-inventory-challenges-on-25-december)

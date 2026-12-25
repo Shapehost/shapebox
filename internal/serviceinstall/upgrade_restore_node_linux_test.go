@@ -19,6 +19,7 @@ func TestReviewLegacyNode(t *testing.T) {
 		"expired", "late", "helper", "helper_invocation", "forwarding", "node_executable", "process_drift", "generation", "cgroup", "canceled",
 		"receipt_observer_missing", "receipt_observer_error", "receipt_observer_historical", "receipt_observer_receipt", "receipt_observer_journal", "receipt_observer_dispatch", "receipt_observer_window", "receipt_observer_baseline", "receipt_observer_generation", "receipt_observer_late",
 		"receipt_swap", "receipt_candidate", "receipt_missing_health", "receipt_inode", "receipt_generation", "receipt_target", "receipt_verified_at", "receipt_marker", "receipt_ack", "receipt_journal", "receipt_prior_plan", "receipt_intent_time", "receipt_altered_form", "receipt_lost_before", "receipt_lost_after", "receipt_receipt_sync", "receipt_receipt_dir", "receipt_late_marker", "receipt_late_cancel", "receipt_receipt_exchange", "receipt_process_drift",
+		"restart_watch_anchor", "restart_watch_dispatch", "restart_watch_process", "restart_watch_generation", "restart_watch_journal", "restart_watch_expired", "restart_watch_receipt", "restart_watch_prefix", "restart_watch_form", "restart_watch_times", "restart_watch_retain", "restart_watch_late_marker", "restart_watch_late_cancel", "restart_watch_late_clock",
 		"restart_swap", "restart_candidate", "restart_modern", "restart_marker", "restart_ack", "restart_revoked", "restart_lock", "restart_unlock", "restart_clock_regression", "restart_chain", "restart_early_start", "restart_dispatch", "restart_helper_drift", "restart_authority", "restart_late_marker", "restart_wait", "restart_timeout", "restart_cancel", "restart_late_authority", "restart_late_journal", "restart_late_clock",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -258,8 +259,19 @@ func TestReviewLegacyNode(t *testing.T) {
 						return nil
 					},
 				}
+				var observation func() rollbackWitnessEvidence
+				if name == "receipt_swap" || name == "receipt_candidate" || strings.HasPrefix(fault, "watch_") {
+					restart.observer, observation = watchLegacyRestart(t, fault, r, in, proof, verified, units, w, rows, &starts, marker, cancel)
+				}
 				run := func() (string, error) { return r.restartLegacy(ctx, in, proof, plan, verified, generation, restart) }
 				got, e := run()
+				var retained rollbackWitnessEvidence
+				if observation != nil {
+					retained = observation()
+					if e != nil && r.verified != nil {
+						t.Fatal("uncertain observer released health")
+					}
+				}
 				if fault == "swap" || fault == "candidate" {
 					if e != nil || got != generation || observations != 2 || reads != 1 || probes != 1 {
 						t.Fatal("missing source health", e, checks, starts, observations)
@@ -278,6 +290,16 @@ func TestReviewLegacyNode(t *testing.T) {
 						generation: generation, journal: string(encodeHealthJournal(t, rows)),
 						window: window, baseline: b,
 					}
+					if observation != nil {
+						if r.verified == nil || retained.receipt == "" || retained != r.verified.evidence {
+							t.Fatal("independent observation disagrees with writer")
+						}
+						expected.receipt = retained.receipt
+						if expected != retained {
+							t.Fatal("observer lost original restart events")
+						}
+						expected = retained
+					}
 					expected = testRestoredReceipt(t, strings.TrimPrefix(name, "receipt_"), r, in, proof, plan, dir, live, expected)
 					if name == "receipt_swap" || name == "receipt_candidate" {
 						t.Run("signed_replay", func(t *testing.T) {
@@ -288,7 +310,7 @@ func TestReviewLegacyNode(t *testing.T) {
 				}
 				want := 1
 				switch fault {
-				case "modern", "marker", "ack", "revoked", "lock", "unlock", "chain", "helper_drift", "authority":
+				case "watch_anchor", "watch_dispatch", "watch_receipt", "watch_prefix", "watch_form", "watch_times", "modern", "marker", "ack", "revoked", "lock", "unlock", "chain", "helper_drift", "authority":
 					want = 0
 				}
 				if got, e := run(); e != ErrRecoveryRequired || got != "" || starts != want || !r.nodeAttempted {

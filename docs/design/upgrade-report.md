@@ -1176,9 +1176,29 @@ receiving expected values. It compares all fields between process samples
 before and after publication. A late mismatch can leave a receipt on
 disk and requires recovery. The writer cannot retry or replace it.
 
-The fixture supplies both observations. Independent collection and
-durable custody outside the process, protected signing keys, conditional
-promotion and an installed recovery drill remain open.
+## Separate restart observation
+
+The [observer](../../internal/serviceinstall/upgrade_restore_observer_linux.go)
+takes its own pre-start journal anchor before the writer samples the
+same cursor. It checks the original attempt, approved legacy source,
+stopped helper, file identities and stage times before dispatch. It
+then samples the running services and generation around a second read
+of the journal. Both clocks must advance monotonically within the
+original three-minute budget.
+
+The observer starts its window no later than the writer and ends it no
+earlier. Its dispatch sample must fall between the writer's dispatch
+sample and node startup. After checking those bounds, it uses the
+writer's event times and the common UTC verification time to reproduce
+the exact report from independently supplied inputs. The process samples,
+journal bytes and reconstructed receipt must match. Additional journal
+rows or a change in JSON member order can therefore cause refusal.
+
+The retention callback runs before the last authority and deadline
+checks. A retained observation alone cannot authorize publication or
+retry. The fixtures use separate readers in one process. Independent
+provisioning, durable external custody, protected signing keys and an
+installed recovery drill remain open.
 
 ## Conditional rollback inventory promotion
 
