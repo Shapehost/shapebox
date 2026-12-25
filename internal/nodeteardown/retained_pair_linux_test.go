@@ -23,6 +23,18 @@ import (
 // read-only review of a complete pair. The real planner must still refuse
 // the second teardown while the first fixture's records are present.
 func TestRetainedPairLocked(t *testing.T) {
+	runRetainedPairLocked(t, nil)
+}
+
+type retainedPairHooks struct {
+	node    func() string
+	handoff func(teardownproof.Installation)
+	record  func(teardownproof.RetainedRequest)
+	review  func(*testing.T, teardownproof.RetainedRequest) bool
+}
+
+func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
+	t.Helper()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -50,7 +62,11 @@ func TestRetainedPairLocked(t *testing.T) {
 	saved := retainedWitnessSnapshot{Committed: true, History: retainedObservation{Targets: map[string]Identity{}}}
 	journals := f.host(fxData + "/" + JournalDirName)
 	stage := t.TempDir()
-	for i, node := range []string{fxNodeID, "node-second"} {
+	const count = 2
+	for i, node := range [count]string{fxNodeID, "node-second"} {
+		if hooks != nil {
+			node = hooks.node()
+		}
 		f.ip.CreatedAt = f.ip.CreatedAt.Add(time.Minute)
 		f.ip.Snapshot.ObservedAt = f.ip.CreatedAt
 		f.ip = serviceinstall.SealPlan(f.ip)
@@ -96,6 +112,9 @@ func TestRetainedPairLocked(t *testing.T) {
 			expected: installationObservation{NodeID: node, Journal: plan.Install, DataIdentity: identity},
 			plan:     raw, decision: decision,
 		})
+		if hooks != nil {
+			hooks.handoff(originals[i].expected.localInstallation())
+		}
 		planned, err := Encode(plan)
 		must(err)
 		digest := FileSHA256(planned)
@@ -131,6 +150,12 @@ func TestRetainedPairLocked(t *testing.T) {
 			t.Fatal("original verification failed", node)
 		}
 		saved.Originals = append(saved.Originals, retainedOriginalFixture(t, statement, verifierKey))
+		if hooks != nil {
+			hooks.record(teardownproof.RetainedRequest{
+				Index: i, Count: count, PlanSHA256: saved.Pins[i].PlanSHA256, ReceiptSHA256: saved.Pins[i].ReceiptSHA256,
+				Installation: originals[i].expected.localInstallation(),
+			})
+		}
 	}
 
 	snapshotFiles := func(t *testing.T) ([]retainedJournalStamp, map[string]retainedArchiveStamp) {
@@ -199,14 +224,25 @@ func TestRetainedPairLocked(t *testing.T) {
 					return ed25519.Sign(witnessKey, msg), nil
 				},
 			}
-			check := func(step context.Context, pin retainedPin, observed teardownproof.Installation) bool {
+			check := func(step context.Context, request teardownproof.RetainedRequest) bool {
 				assertLocked()
 				if step.Err() != nil || signatures != 1 || reviews >= len(originals) ||
-					pin != saved.Pins[reviews] || observed != originals[reviews].expected.localInstallation() {
+					request.Index != reviews || request.Count != len(originals) ||
+					request.PlanSHA256 != saved.Pins[reviews].PlanSHA256 || request.ReceiptSHA256 != saved.Pins[reviews].ReceiptSHA256 ||
+					request.Installation != originals[reviews].expected.localInstallation() {
 					t.Fatal("wrong disclosure order or identity")
 				}
 				reviews++
-				return !(reviews == 1 && tc.name == "first refused" || reviews == 2 && tc.name == "second refused")
+				want := !(reviews == 1 && tc.name == "first refused" || reviews == 2 && tc.name == "second refused")
+				if hooks == nil {
+					return want
+				}
+				accepted := hooks.review(t, request)
+				assertLocked()
+				if accepted != want {
+					t.Fatalf("unexpected disclosure result for position %d: %v", request.Index, accepted)
+				}
+				return accepted
 			}
 			client := retainedWitness{key: witnessPub, fetch: w.reply}
 			got := client.reviewLocked(t.Context(), f.env, root, host, saved.Pins, saved.History, inputs, check)

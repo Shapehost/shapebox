@@ -105,6 +105,7 @@ require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{bac
 require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{transition,displaced_group,lock_lost,cancel,unit_read_error,group_read_error}
 
 # A successful parent alone does not establish that the root-owned fixture ran.
+require_pass TestUpgradeCurrentResponderJournal TestUpgradeCurrentResponderJournal/{initial,after_rollback,between_challenges,second_challenge_drift}
 require_pass TestUpgradeCurrentResponderLocked TestUpgradeCurrentResponderLocked/{initial,after_rollback,unlocked,shared,other_DATA,custom_scanner}
 require_pass TestUpgradeCurrentResponderLocked/{first_replacement,last_replacement,sign_replacement,sign_pending,sign_rename,first_unlock,sign_unlock,last_unlock}
 require_pass TestUpgradeFreezer{Pin,Control,Binding}

@@ -16,14 +16,18 @@ import (
 )
 
 func TestTeardownPairedEnrollmentHistory(t *testing.T) {
-	pairedEnrollmentHistory(t, "")
+	pairedEnrollmentHistory(t, "", false)
 }
 
 func TestTeardownJointEnrolledPairedHandoff(t *testing.T) {
-	pairedEnrollmentHistory(t, jointInventoryChild(t))
+	pairedEnrollmentHistory(t, jointInventoryChild(t), false)
 }
 
-func pairedEnrollmentHistory(t *testing.T, child string) {
+func TestTeardownJointEnrolledPairedRetained(t *testing.T) {
+	pairedEnrollmentHistory(t, jointInventoryChild(t), true)
+}
+
+func pairedEnrollmentHistory(t *testing.T, child string, retain bool) {
 	f, _, reader := assignmentReaderFixture(t)
 	node := newEnrolledTeardownNode(t, t.Context(), f.Owner, child)
 	inspect := func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, _ Command) {
@@ -245,7 +249,7 @@ func pairedEnrollmentHistory(t *testing.T, child string) {
 				}
 			})
 		}
-		checkEnrolledHandoff(t, node, reader, scope, key, true)
+		checkEnrolledHandoff(t, node, reader, scope, key, true, retain)
 	}
 	checkMixedSnapshotOwnersOnNode(t, "authorized", inspect, node.store, t.Context(), node.template, node.receipt, node.cert)
 	if node.directory != nil {

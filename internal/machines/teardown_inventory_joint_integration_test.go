@@ -1015,11 +1015,35 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			check(noSign, true, false)
 			check(sign, false, true)
+			// Keep the administrator role intact so only account status changes.
+			setDisabled := func(actor string, disabled bool) {
+				t.Helper()
+				result, err := db.ExecContext(ctx, `UPDATE auth_users
+SET disabled_at=CASE WHEN $2::boolean THEN now() ELSE NULL END
+WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := result.RowsAffected(); err != nil || n != 1 {
+					t.Fatal("expected one administrator account status transition", err)
+				}
+			}
 			// Even a valid plan signature over this precise nonce must
 			// fail the issuer's pre-apply check. A previous pre-apply
 			// signature must fail the next challenge for the same record.
 			var priorSignature []byte
-			for _, scenario := range []string{"current", "plan", "replay", "actor", "second admin", "restored"} {
+			for _, tc := range []struct {
+				name, disable string
+				before        bool
+			}{
+				{name: "current"}, {name: "plan"}, {name: "replay"}, {name: "actor"}, {name: "second admin"},
+				{name: "actor disabled before request", disable: pins.Scope.Actor, before: true},
+				{name: "second admin disabled before request", disable: pins.SecondAdmin, before: true},
+				{name: "actor disabled during signing", disable: pins.Scope.Actor},
+				{name: "second admin disabled during signing", disable: pins.SecondAdmin},
+				{name: "restored"},
+			} {
+				scenario := tc.name
 				var nonce [32]byte
 				rand.Read(nonce[:])
 				if seen[nonce] || nonce == [32]byte{} {
@@ -1030,12 +1054,19 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				calls := 0
+				calls, wantCalls := 0, 1
+				if tc.before {
+					setDisabled(tc.disable, true)
+					wantCalls = 0
+				}
 				var revoked string
 				signer := func(step context.Context, msg []byte) ([]byte, error) {
 					calls++
 					if !bytes.Equal(msg, expected) {
 						t.Fatal("wrong pre-apply message")
+					}
+					if tc.disable != "" && !tc.before {
+						setDisabled(tc.disable, true)
 					}
 					switch scenario {
 					case "plan":
@@ -1057,8 +1088,11 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				}
 				got, sig, err := refresh.answerQualifiedPreApply(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer,
 					nonce, reviewed, qualifiedCustody, qualifiedPlanReview{pin: enrolled.pin, client: client})
-				if calls != 1 || ctx.Err() != nil {
-					t.Fatal("missed pre-apply signer", scenario, calls, err)
+				if tc.disable != "" {
+					setDisabled(tc.disable, false)
+				}
+				if calls != wantCalls || ctx.Err() != nil {
+					t.Fatal("unexpected pre-apply signer calls", scenario, calls, wantCalls, err)
 				}
 				if revoked != "" {
 					setRole(revoked, true)
@@ -1073,6 +1107,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				}
 			}
 			t.Log("pre-apply issuer refused plan signatures, replay and loss of either administrator during signing")
+			t.Log("pre-apply issuer refused either disabled administrator before request and during signing")
 			var advanced int64
 			check(func(step context.Context, msg []byte) ([]byte, error) {
 				n, err := enrolled.nodes.Heartbeat(step, cert, client.Sequence+1, savedQualification.heartbeat.Capabilities)
@@ -1153,7 +1188,8 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			// to the retained plan, and C checks the completed comparison.
 			const comparisons = "RWRWRWC" + "PWPWPWC"
 			// One more signed response races a byte-identical record replacement.
-			const sequence = comparisons + "P" + "RWRWRW" + "R" + "RW" + "RWR"
+			// A requests a fresh pre-apply observation under caller-held DATA.
+			const sequence = comparisons + "AWAWAWC" + "P" + "RWRWRW" + "R" + "RW" + "RWR"
 			for i, kind := range sequence {
 				switch kind {
 				case 'C':
@@ -1165,19 +1201,28 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					if i == len("RWRWRWC")-1 {
 						send(recordPin)
 					}
+					if i == len(comparisons+"AWAWAWC")-1 {
+						t.Logf("ordinary pre-apply verified three fresh responses under caller-held DATA restart=%t", starts[0].Restart)
+					}
 					if i == len(comparisons)-1 {
 						t.Logf("ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=%t", starts[0].Restart)
 					}
 					continue
-				case 'P':
+				case 'P', 'A':
 					var request jointtest.OrdinaryChallenge
 					receive(&request)
 					if request.Nonce == [32]byte{} || seen[request.Nonce] || request.Plan != retained {
 						t.Fatal("unexpected ordinary plan challenge", i)
 					}
 					seen[request.Nonce] = true
-					observation, sig, err := p.revalidateReopenedPlan(ctx, request.Nonce, request.Plan, anchorPin, anchorPath, issuerPath, planPath)
+					observation, sig, err := p.revalidateReopenedPlan(ctx, request.Nonce, request.Plan, anchorPin, anchorPath, issuerPath, planPath, kind == 'A')
 					msg, messageErr := p.Revalidation.PlanMessage(retained, request.Nonce)
+					if kind == 'A' {
+						if messageErr != nil || ed25519.Verify(refreshKey, msg, sig) {
+							t.Fatal("ordinary review signature reused before apply")
+						}
+						msg, messageErr = p.Revalidation.PreApplyMessage(retained, request.Nonce)
+					}
 					if err != nil || messageErr != nil || observation != p.Revalidation || !ed25519.Verify(refreshKey, msg, sig) {
 						t.Fatal("held plan refresh failed", i, err, messageErr)
 					}

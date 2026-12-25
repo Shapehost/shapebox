@@ -106,6 +106,7 @@ case "${1-}" in
   paired) fixture=TestTeardownJointPairedFixture;;
   warm) fixture=TestTeardownJointWarmFixture;;
   four) fixture=TestTeardownJointFourOwnerFixture;;
+  retained-pair) binary=./nodeteardown.test; fixture=TestTeardownRetainedPairChild;;
   enrolled-directory) binary=./nodeteardown.test; fixture=TestTeardownEnrolledDirectoryChild;;
   *) exit 2;;
 esac
@@ -163,7 +164,7 @@ createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
-go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)Handoff)))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner)Inventory|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
 for name in AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
@@ -187,7 +188,13 @@ grep -Fq 'restarted issuers withheld signed replies after original and restart c
 grep -Fq 'nine fresh assignment issuers checked one retained export' "$tmp/result"
 grep -Fq 'restarted issuers withheld signed replies after either administrator demotion and reservation drift' "$tmp/result"
 
-for name in TestTeardownExportSuccessor{,/retained_export,/retained_export/{node,plan,file,intent,completion,DATA,enrollment,first_approval,second_approval,body,signature,other_pair,successor,earlier_event,disclosure,short,extra,canceled}}; do
+# The parent requires the child to pass after both locked SQL comparisons
+# and the two position-specific refusals. A skipped parent cannot qualify.
+grep -Eq '^--- PASS: TestTeardownEnrolledRetainedPair [(]' "$tmp/result"
+for name in TestTeardownRetainedDisclosurePair{,/originals,/swapped_records,/swapped_approvals,/swapped_enrollment,/swapped_history,/swapped_requests}; do
+  grep -Fq -- "--- PASS: $name (" "$tmp/result"
+done
+for name in TestTeardownExportSuccessor{,/retained_export,/retained_export/{node,plan,file,intent,completion,DATA,enrollment,first_approval,second_approval,body,signature,other_pair,successor,earlier_event,disclosure,short,extra,canceled},/retained_export/reviewer_{failed_source,canceled,duplicate_pins,count,negative_index,extra_index,plan_hash,receipt_hash,installation,changed_evidence}}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
 grep -q '^--- PASS: TestTeardownExportCommit (' "$tmp/result"
@@ -198,6 +205,9 @@ for scenario in separate_installation_approvals enrollment-only_rollback prior_p
   not_deleted reservation_held duplicate_row duplicate_machine reused_owner reused_head \
   missing_project missing_machine missing_owner missing_head missing_stop_digest missing_delete_digest; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownExportTwoAdministrators/$scenario [(]" "$tmp/result"
+done
+for scenario in stable first_admin_before first_admin_during second_admin_before second_admin_during custody_before custody_during; do
+  grep -Fq -- "--- PASS: TestTeardownInventoryRevalidation/assignment_plan/pre_apply/$scenario (" "$tmp/result"
 done
 grep -Eq '^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_plan [(]' "$tmp/result"
 for scenario in stale_record different_request replace_at_witness_4 replace_at_witness_8 stable; do
@@ -222,6 +232,7 @@ for scenario in single restart; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointOrdinaryInventory/$scenario [(]" "$tmp/result"
 done
 for restart in false true; do
+  grep -q "ordinary pre-apply verified three fresh responses under caller-held DATA restart=$restart$" "$tmp/result"
   grep -q "ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=$restart$" "$tmp/result"
 done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
@@ -239,6 +250,7 @@ grep -q 'wrong receipt and changed decision bytes refused before authority$' "$t
 grep -q "qualified pre-apply check repeated the retained review under the caller's DATA lock$" "$tmp/result"
 grep -q 'issuer refused unqualified or unknown purpose and a same-nonce review signature$' "$tmp/result"
 grep -q 'fresh pre-apply issuer completed six custody processes and ten witness comparisons$' "$tmp/result"
+grep -q 'pre-apply issuer refused either disabled administrator before request and during signing$' "$tmp/result"
 grep -q 'pre-apply issuer refused plan signatures, replay and loss of either administrator during signing$' "$tmp/result"
 grep -q 'retained review refused busy DATA before authority and preserved the competing lock$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"
@@ -254,6 +266,9 @@ grep -q '^--- PASS: TestTeardownJointWarmInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointFourOwnerInventory (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointEnrolledOrdinaryHandoff (' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointEnrolledPairedHandoff (' "$tmp/result"
+grep -q '^--- PASS: TestTeardownJointEnrolledOrdinaryRetained (' "$tmp/result"
+grep -q '^--- PASS: TestTeardownJointEnrolledPairedRetained (' "$tmp/result"
 for paired in true false; do
+  grep -Fq -- "locked fixture receipt matched enrolled disclosure (paired=$paired)" "$tmp/result"
   grep -Fq -- "historical disclosure verified before directory drift and rejected after drift (paired=$paired)" "$tmp/result"
 done

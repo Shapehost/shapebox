@@ -478,9 +478,32 @@ uses the same plan checks and refuses additional journals.
 Between two witnessed heads the locked reviewer requires an independent
 disclosure check for each original installation in order. It rechecks
 the lock around each call and compares the archives and journals again.
-A missing check or any refusal stops the review. The Linux fixture uses
-a stand-in for the reviewer. Connecting it to a separate control plane
-across multiple retained installations remains open.
+A missing check or any refusal stops the review. The [control-plane comparison](../../internal/machines/teardown_retained_disclosure.go)
+selects an independently retained record by its position in the complete
+history. It checks the count, teardown plan and receipt digests and the
+local installation before reading the approval evidence for that position.
+The installer plan and qualification receipt cannot substitute for these
+two teardown digests.
+
+The enrolled Linux fixture sends its verified teardown journal digests
+before the locked comparison. The PostgreSQL fixture holds the original
+signed inventory, both approvals, enrollment evidence and witnessed
+history. These tests use synthetic local workspaces and fixture custody.
+The [two-installation test](../../internal/machines/teardown_retained_disclosure_integration_test.go)
+uses a single [Linux child](../../internal/nodeteardown/retained_pair_joint_linux_test.go)
+and two disposable PostgreSQL databases. Each reserved node ID binds
+its original installer files before ticket redemption. The parent keeps
+the signed disclosures and records the child’s original teardown digests
+before the locked traversal. It compares both positions in order and
+then exchanges only the audit rows at the second and first positions in
+separate trials. Each exchange must stop the review at that position.
+
+The child generates both journals in temporary storage. It first checks
+that the earlier records block a second teardown, then isolates those
+fixture files to construct the second example. It restores the pair
+before review and checks that the review leaves the records unchanged.
+The pipe between test processes does not establish independent custody
+or a deployed transport. Installed histories remain unverified.
 
 The [historical disclosure check](../../internal/machines/teardown_inventory_successor.go)
 compares one independently pinned installation and enrollment with
@@ -1044,6 +1067,16 @@ purpose. A missing or unknown purpose stops the exchange before custody
 requests or database access. The responder retains the selector and
 original files through the last witness comparison. These private checks
 do not create a durable authorization or enable mutation.
+
+For ordinary assignments, the [private pre-apply observation](../../internal/nodeteardown/inventory_assignment_plan_linux.go)
+requires a caller-held exclusive DATA lock. It reopens the saved record
+and checks its digest, the installer plan and the local workspace graph.
+The issuer checks both administrator accounts and compares the witnessed
+history and retained files before and after signing. The [assignment
+message](../../internal/teardownproof/assignment_plan.go) uses a separate
+purpose from plan confirmation. The fixture selects that purpose independently
+of the node request. This path returns only a comparison result. It cannot
+turn a saved plan into permission to apply or modify any archive.
 
 The [private comparison](../../internal/nodeteardown/inventory_plan_binding.go)
 checks the candidate against the blocked plan, request and workspace graph.
