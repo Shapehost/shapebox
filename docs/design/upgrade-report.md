@@ -529,3 +529,25 @@ additional history and can be replaced. The private registration and
 reader still need an authenticated installer transport. No agent route
 can create a registration. This observation neither establishes readiness
 nor acknowledges a terminal receipt.
+
+### Checking the grant used at intent
+
+The [registration reviewer](../../internal/machines/upgrade_registration.go)
+requires a separate authenticated observation of the installation, issuer
+head, journal intent, plan and target generation. A fresh review has at
+most 30 seconds to register. The waiter retains the original startup
+budget. The control plane checks the schema and locks the node before
+checking the pinned issuer head, signed history, exact envelope digest
+and unreported outcome in the registration transaction.
+
+The grant binds the source generation, target manifest and helper. Its
+validity window applies at the original intent. A void at or before that
+intent refuses registration. A later void can accompany a legitimate
+change of generation. Confirmation cannot authorize another apply or
+mark the upgrade complete.
+
+The [offline apply design](node-service-upgrade.md#42-two-step-where-destructive)
+still needs an owner decision on how the independent installer review
+reaches this private operation. A node certificate authenticates the
+heartbeat sender only. The grant cannot independently attest to a plan
+created after issuance. No new credential or network route is enabled.

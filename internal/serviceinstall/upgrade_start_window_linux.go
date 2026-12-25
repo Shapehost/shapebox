@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-type prepareUpgradeHeartbeat func(context.Context, upgradegrant.HeartbeatAttempt) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error)
+type prepareUpgradeHeartbeat func(context.Context, upgradegrant.HeartbeatRegistration) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error)
 
 type upgradeStartWindow struct {
 	release                                         func(context.Context, int, upgradegrant.Publication) error
@@ -257,6 +257,14 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 		Node: expected.Node, Certificate: w.certificate, Expires: proof.CertificateExpires,
 		Sequence: expected.Sequence, Generation: expected.Generation, Pending: expected.Pending,
 	}
+	// The signed source generation predates the helper swap. Only the
+	// observed target generation belongs in the live heartbeat.
+	registration := upgradegrant.HeartbeatRegistration{
+		HeartbeatAttempt: attempt, Intent: proof.IntentTime,
+		SourceGeneration: plan.Binding.GenerationSHA256,
+		TargetManifest:   plan.Binding.ManifestSHA256,
+		TargetHelper:     digest,
+	}
 	// The registration may block. Bracket it with the original identity,
 	// directory, ownership and deadline checks. Never retry a grant.
 	readyToGrant := func() bool {
@@ -265,10 +273,10 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 		return err == nil && saved == identity && unix.Fstat(int(marker.state.Fd()), &state) == nil &&
 			interruptedStamp(state) == marker.stateStamp && cleanUpgradeStart(marker.state) && valid()
 	}
-	if !expected.Valid() || !attempt.Valid() || !readyToGrant() {
+	if !expected.Valid() || !registration.Valid() || !readyToGrant() {
 		return "", ErrRecoveryRequired
 	}
-	wait, err := w.prepare(ctx, attempt)
+	wait, err := w.prepare(ctx, registration)
 	if err != nil || wait == nil || !readyToGrant() {
 		return "", ErrRecoveryRequired
 	}

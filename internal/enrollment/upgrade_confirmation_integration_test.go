@@ -5,6 +5,7 @@ package enrollment
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -37,9 +38,12 @@ func TestUpgradeHeartbeatConfirmation(t *testing.T) {
 		}
 		return n
 	}
+	// This fixture isolates the storage boundary. The machines tests
+	// exercise real signed issuer history.
+	reviewed := func(context.Context, *sql.Tx) error { return nil }
 	prepare := func(t *testing.T) func(context.Context) (upgradegrant.HeartbeatConfirmation, error) {
 		t.Helper()
-		wait, err := s.prepareUpgradeHeartbeat(ctx, a)
+		wait, err := s.PrepareUpgradeHeartbeat(ctx, a, reviewed)
 		if err != nil || wait == nil {
 			t.Fatal("registration failed", err)
 		}
@@ -47,11 +51,17 @@ func TestUpgradeHeartbeatConfirmation(t *testing.T) {
 	}
 	refuse := func(step context.Context, attempt upgradegrant.HeartbeatAttempt) {
 		t.Helper()
-		if wait, err := s.prepareUpgradeHeartbeat(step, attempt); err == nil || wait != nil {
+		if wait, err := s.PrepareUpgradeHeartbeat(step, attempt, reviewed); err == nil || wait != nil {
 			t.Fatal("unexpected registration")
 		}
 	}
 	post(t, 1, caps)
+	if w, err := s.PrepareUpgradeHeartbeat(ctx, a, nil); err == nil || w != nil {
+		t.Fatal("missing reviewer")
+	}
+	if w, err := s.PrepareUpgradeHeartbeat(ctx, a, func(context.Context, *sql.Tx) error { return ErrUnauthorized }); !errors.Is(err, ErrUnauthorized) || w != nil {
+		t.Fatal("failed review armed registration", err)
+	}
 	stale := a
 	stale.Sequence = 1
 	refuse(ctx, stale)

@@ -327,8 +327,14 @@ func TestUpgradeStartWindow(t *testing.T) {
 					}
 					return publication, pid, nil
 				},
-				prepare: func(step context.Context, expected upgradegrant.HeartbeatAttempt) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error) {
+				prepare: func(step context.Context, registration upgradegrant.HeartbeatRegistration) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error) {
 					prepares++
+					expected := registration.HeartbeatAttempt
+					if !registration.Valid() || !registration.Intent.Equal(f.now) ||
+						registration.SourceGeneration != proof.Generation.SHA256() || registration.SourceGeneration == g.SHA256() ||
+						registration.TargetManifest != auth.Payload.ManifestSHA256 || registration.TargetHelper != g.HelperSHA256 {
+						t.Fatal("wrong upgrade registration authority")
+					}
 					want := upgradegrant.HeartbeatAttempt{Node: proof.NodeID, Certificate: cert, Expires: proof.CertificateExpires, Sequence: 17, Generation: g.SHA256(), Pending: pending}
 					if _, ok := step.Deadline(); !ok || step.Err() != nil || prepares != 1 || accepted != 1 || records != 1 || samples != 2 || grants != 0 || expected != want {
 						t.Fatal("unbound control-plane registration")

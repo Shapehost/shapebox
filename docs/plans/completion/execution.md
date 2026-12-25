@@ -9688,3 +9688,31 @@ and four history preservation tests passed, along with release declaration
 checks and Linux integration vet. The disposable cluster was removed.
 Hosted Linux still needs to exercise the installer cases. Authenticated
 delivery, installed apply and terminal receipt handling remain open.
+
+### Issuer checks during startup on 25 December
+
+At `16e433a` the [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51805566645/job/160158445194)
+passed the release exchange, separate-account peer, installer release,
+bucket protection, verified revocation and transient retry cases.
+The [agent job](https://github.com/Shapehost/shapebox/actions/runs/51805566645/job/160158445203)
+passed the service opening and release wait tests.
+
+The [version 40 migration failure](https://github.com/Shapehost/shapebox/actions/runs/51806666888/job/160161948651)
+at `c243987` came from the new column in the whole-row comparison.
+At `b793d2e` the fixture requires an empty registration while preserving
+identity and rotation history. That test and the schema 110 fixture
+passed on local PostgreSQL 16.
+
+The [issuer fixture](../../../internal/machines/upgrade_registration_integration_test.go)
+and enrollment confirmation passed locally on PostgreSQL 16 with the
+race detector. The fixture used two signed grants, refused the stale
+issuer head and selected the original envelope after a fresh review.
+The replacement generation voided the grant while the confirmation
+remained readable once. All 15 named registration subtests passed.
+Independent review added a deadline check after registration commit.
+Linux integration vet passed. The local cluster was removed.
+
+The [issuer check](../../design/upgrade-report.md#checking-the-grant-used-at-intent)
+still needs an independently authenticated installer review. The fixture
+supplies that input. Hosted installer tests and an installed exercise
+remain separate. No release gate changed.

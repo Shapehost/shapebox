@@ -32,3 +32,19 @@ func (c HeartbeatConfirmation) Matches(a HeartbeatAttempt) bool {
 		b.Node == a.Node && b.Certificate == a.Certificate && b.Expires.Equal(a.Expires) &&
 		b.Sequence == a.Sequence && b.Generation == a.Generation && b.Pending == a.Pending
 }
+
+// HeartbeatRegistration binds startup to the original reviewed intent.
+// The signed authorization names the source generation. The expected
+// heartbeat instead carries the generation observed after restart.
+// These values alone do not authenticate the installer or its journal.
+type HeartbeatRegistration struct {
+	HeartbeatAttempt
+	Intent                                         time.Time
+	SourceGeneration, TargetManifest, TargetHelper string
+}
+
+func (r HeartbeatRegistration) Valid() bool {
+	return r.HeartbeatAttempt.Valid() && !r.Intent.IsZero() && r.Intent.Before(r.Expires) &&
+		receiptDigest.MatchString(r.SourceGeneration) && receiptDigest.MatchString(r.TargetManifest) &&
+		receiptDigest.MatchString(r.TargetHelper)
+}

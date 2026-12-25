@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"github.com/shapehost/shapebox/migrations"
 )
 
 // One bounded slot per node. The deadline and previous sequence are set
@@ -68,21 +69,25 @@ func confirmPost(slot []byte, previous int64, status string, fingerprint []byte,
 	return heartbeatSlot(committedPost, deadline, previous, a)
 }
 
-// Private until an authorized installer transport supplies the pins. No
-// agent-controlled field registers an attempt. Database time bounds orphaned
-// registrations independently of the installer's shorter remaining budget.
-func (s *Store) prepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.HeartbeatAttempt) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error) {
-	if ctx == nil || !a.Valid() {
+// PrepareUpgradeHeartbeat is an internal transaction boundary for the
+// trusted issuer reviewer. The reviewer must bind this exact attempt to
+// independent installer evidence and issuer history under the supplied
+// locks. Never select the reviewer or its evidence from an agent request.
+func (s *Store) PrepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.HeartbeatAttempt, review func(context.Context, *sql.Tx) error) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error) {
+	if ctx == nil || !a.Valid() || review == nil {
 		return nil, ErrInvalid
 	}
 	limit := time.Now().Add(180 * time.Second)
 	ctx, cancel := context.WithDeadline(ctx, limit)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	if err := migrations.LockUpgradeSchema(ctx, tx); err != nil {
+		return nil, err
+	}
 	var baseline int64
 	var prior []byte
 	err = tx.QueryRowContext(ctx, "SELECT last_sequence,upgrade_heartbeat FROM nodes WHERE id=$1 FOR UPDATE", a.Node).Scan(&baseline, &prior)
@@ -90,6 +95,12 @@ func (s *Store) prepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 		return nil, ErrConflict
 	}
 	if err != nil {
+		return nil, err
+	}
+	if baseline >= a.Sequence {
+		return nil, ErrConflict
+	}
+	if err := review(ctx, tx); err != nil {
 		return nil, err
 	}
 	var now time.Time
@@ -102,7 +113,7 @@ func (s *Store) prepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 	if err != nil {
 		return nil, err
 	}
-	if baseline >= a.Sequence || prior != nil && (len(prior) != slotSize || int64(binary.BigEndian.Uint64(prior[1:])) > now.UnixMicro()) {
+	if prior != nil && (len(prior) != slotSize || int64(binary.BigEndian.Uint64(prior[1:])) > now.UnixMicro()) {
 		return nil, ErrConflict
 	}
 	deadline := now.Add(180 * time.Second).UnixMicro()
@@ -112,6 +123,11 @@ func (s *Store) prepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	// A late commit can leave an orphaned slot. Never grant startup
+	// after losing the independently bounded review during commit.
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return func(step context.Context) (upgradegrant.HeartbeatConfirmation, error) {
