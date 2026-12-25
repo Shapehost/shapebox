@@ -432,6 +432,8 @@ class BuildTests(unittest.TestCase):
         wrong = '\tbuild\tvcs.revision=' + 'f' * 40
         dirty = '\tbuild\tvcs.modified=true'
         for change, reason in (
+                (dict(extra=VERIFIER_BUILD.splitlines(keepends=True)[0]), 'unexpected Mac verifier package'),
+                (dict(extra='\tbuild\tGOOS=darwin\n'), 'expected exactly one GOOS='),
                 (dict(build=VERIFIER_BUILD.replace('cmd/shapebox', 'cmd/other')), 'unexpected Mac verifier package'),
                 (dict(build=VERIFIER_BUILD.replace('vcs=git', 'vcs=hg')), 'expected exactly one vcs='),
                 (dict(build=VERIFIER_BUILD.replace('darwin', 'linux')), 'expected exactly one GOOS='),
@@ -466,6 +468,7 @@ class BuildTests(unittest.TestCase):
             verifier.parent.mkdir(parents=True)
             info = (f'{verifier}: go1.27.3\n{VERIFIER_BUILD}'
                     f'\tbuild\tvcs.revision={REV}\n\tbuild\tvcs.modified=false\n')
+            info += '\tbuild\tflags=vcs.modified=true\n'
             self.assertEqual(tool.mac_shapebox(cfg, FakeHost(cfg, shapebox_info=info)), sha(b'mac-shapebox'))
 
     def test_build_requires_both_release_build_results(self):

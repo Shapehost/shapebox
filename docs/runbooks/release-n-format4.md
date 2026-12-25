@@ -23,8 +23,8 @@ can replace the candidate must be unable to change the retained digest.
 The two local verifier builds must match byte for byte. The helper checks
 the exact path and Go version in the build report, the Shapebox command
 package, Darwin ARM64 with cgo disabled, and one clean Git revision equal
-to `REV`. Duplicate settings or matching text inside unrelated flags cause
-refusal before Docker starts.
+to `REV`. The helper refuses a missing or repeated required field before
+Docker starts. Text inside unrelated flags cannot supply a missing field.
 
 From the checkout root in zsh, review the plan before running the build.
 
