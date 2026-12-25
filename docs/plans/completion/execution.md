@@ -9966,3 +9966,20 @@ handoff cases, 22 directory cases, six journal transitions and 17 file
 and configuration cases. The [staging guard](https://github.com/Shapehost/shapebox/actions/runs/51819457312/job/160202750457)
 and [publication guard](https://github.com/Shapehost/shapebox/actions/runs/51820272614/job/160205368166)
 passed. Those jobs alone do not establish installed behavior.
+
+### Stopped upgrade rollback intent on 25 December
+
+The private [rollback intent path](../../design/upgrade-report.md#rollback-intent-during-a-stopped-swap)
+rechecks stopped services, release files, live forms and immutable
+backups before appending to the held swap prefix. A failed or uncertain
+append requires recovery. S08 remains open for restoration, service
+health, terminal evidence and installed drills. Installed apply remains
+disabled.
+
+Linux integration vet, shell syntax, path inventory and portable race
+tests passed locally, including interruption and backup comparisons.
+Hosted Linux execution is pending for 35 journal cases and five file
+reviews. Linux unit logs confirmed the staged record and release tests
+on [94e43c5](https://github.com/Shapehost/shapebox/actions/runs/51819457312/job/160202750533)
+and the plan, backups, intent and publication chain tests on
+[1b68050](https://github.com/Shapehost/shapebox/actions/runs/51820272614/job/160205368228).

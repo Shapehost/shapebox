@@ -20,6 +20,22 @@ func recordUpgradeReopen(ctx context.Context, s *terminalStage, authenticated *u
 // Each step from intent through reopening appends exclusively
 // to the same authenticated attempt. Only reopening may publish a marker.
 func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
+	return appendStoppedJournal(ctx, s, authenticated, proof, plan, next, false, check, syncFile)
+}
+
+// The active caller must establish rollback safety under the original
+// locks. Recording intent alone never authorizes recovery or a restart.
+func recordRollbackIntent(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {
+	if authenticated == nil || len(authenticated.attempts) == 0 {
+		return nil, ErrRecoveryRequired
+	}
+	last := authenticated.attempts[len(authenticated.attempts)-1]
+	count := len(authenticated.records[last]) - 1 // exclude plan.json
+	updated, _, err := appendStoppedJournal(ctx, s, authenticated, proof, plan, count, true, check, syncFile)
+	return updated, err
+}
+
+func appendStoppedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, rollback bool, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
 	if (next < 0 || next > 9) || upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
 		return nil, nil, ErrRecoveryRequired
 	}
@@ -30,6 +46,21 @@ func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated 
 	var intent upgradeJournalStage
 	if !canonicalUpgradeRecord(string(raw), &intent) {
 		return nil, nil, ErrRecoveryRequired
+	}
+	if rollback {
+		// Reuse the exact binding and link from the authenticated forward
+		// prefix. Only the stage changes at the rollback branch.
+		prev := upgradeRollbackPredecessor(next)
+		disposition, err := rollbackDisposition(proof, next)
+		if prev == "" || err != nil || disposition != upgradeInspectBackups ||
+			intent.PreviousSHA256 != hash([]byte(authenticated.records[name][prev+".json"])) {
+			return nil, nil, ErrRecoveryRequired
+		}
+		intent.Stage = "rollback_intent"
+		raw, err = json.Marshal(intent)
+		if err != nil {
+			return nil, nil, ErrRecoveryRequired
+		}
 	}
 	expected, err := scanUpgradeRecords(s.data)
 	if err != nil || !reflect.DeepEqual(expected, authenticated) || !roomForStart(expected.remaining, raw, intent, next) {
@@ -103,7 +134,7 @@ func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated 
 	if appendStartFile(dir, expected, name, intent.Stage+".json", raw, &held, syncFile) != nil || !absent() {
 		return nil, nil, ErrRecoveryRequired
 	}
-	if next != 9 {
+	if rollback || next != 9 {
 		err = held.Close()
 		held = nil
 		if err != nil || upgradeReviewExpired(ctx) {
@@ -129,6 +160,10 @@ func roomForStart(remaining int64, raw []byte, intent upgradeJournalStage, next 
 	// Reserve every remaining stage and the largest eligible receipt before
 	// making the first irreversible change.
 	need := int64(len(raw) + 16<<10)
+	if intent.Stage == "rollback_intent" {
+		// Only the terminal receipt can follow a successful rollback.
+		return remaining >= need
+	}
 	prev := hash(raw)
 	for _, stage := range upgradegrant.CompletedStages()[next+1:] {
 		b, err := json.Marshal(upgradeJournalStage{stage, intent.Binding, prev})

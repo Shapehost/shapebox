@@ -133,7 +133,13 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		return nil
 	}
-	forms, authenticated, stopped, err := applyUpgradeSwap(ctx, roots, files, forms, in, proof, plan, installed, authenticated, stillStopped)
+	forms, authenticated, stopped, err := applyUpgradeSwap(ctx, roots, files, forms, in, proof, plan, installed, authenticated, stillStopped, func(step context.Context) error {
+		live, e := scan(step, true)
+		if e != nil || live != pinned {
+			return ErrRecoveryRequired
+		}
+		return stillStopped(step)
+	})
 	swappedAt := time.Now().UTC()
 	if err != nil || swappedAt.Before(in.prior[len(in.prior)-1]) {
 		identity.close()

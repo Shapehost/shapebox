@@ -202,7 +202,7 @@ func (r *nodeStartRecord) close() error {
 // checks the complete journal again before using it and closes the slot.
 func appendStartFile(attemptDir *os.File, snapshot *upgradeJournalSnapshot, attempt, name string, raw []byte, slot **os.File, syncFile func(*os.File) error) error {
 	switch name {
-	case "plan.json", "intent.json", "staged.json", "admission_closed.json", "helper_quiescent.json", "helper_stopped.json", "swap_intent.json", "swapped.json", "helper_started.json", "helper_verified.json", "admission_reopen_intent.json", nodeStartedName, nodeVerifiedName, "completed.json", "receipt.json":
+	case "plan.json", "intent.json", "staged.json", "admission_closed.json", "helper_quiescent.json", "helper_stopped.json", "swap_intent.json", "swapped.json", "helper_started.json", "helper_verified.json", "rollback_intent.json", "admission_reopen_intent.json", nodeStartedName, nodeVerifiedName, "completed.json", "receipt.json":
 	default:
 		return ErrRecoveryRequired
 	}

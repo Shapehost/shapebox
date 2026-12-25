@@ -861,3 +861,24 @@ rename the marker may already be in staging, and after the final unlink
 only the journal may remain. No automatic replay follows either failure.
 The operation has no installed caller pending approved delivery of the
 authenticated result. No agent heartbeat directly deletes the marker.
+
+## Rollback intent during a stopped swap
+
+The [swap writer](../../internal/serviceinstall/upgrade_swap_linux.go)
+can attempt one rollback intent after a failed file replacement or reload.
+It still holds the authenticated `swap_intent` snapshot. It compares both
+release digests, the stopped services and groups, and the original backup
+identities and contents. Each live file must match its original or target
+form. A remaining temporary sibling for this plan blocks the append.
+
+The [journal writer](../../internal/serviceinstall/upgrade_reopen_linux.go)
+checks the same state-write declaration and rollback floors as the
+interruption reader. It links the intent to the exact forward prefix and
+syncs the file and attempt directory. It never publishes a pending marker.
+The writer also understands the three later prefixes through
+`helper_verified`. Those require separate service evidence before use.
+
+The active path stops with recovery required even after a durable intent.
+It never retries an uncertain journal append or assumes a dispatched
+helper failed to start. Restoration, restart, source health verification
+and a terminal rollback outcome remain outstanding.
