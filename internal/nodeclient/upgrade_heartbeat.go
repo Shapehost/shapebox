@@ -1,0 +1,90 @@
+package nodeclient
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"strings"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+)
+
+// Only the private first-heartbeat path supplies a pending upgrade. Neither
+// the invocation nor any publication path comes from the control plane.
+type upgradeHeartbeat struct {
+	expected  upgradegrant.HeartbeatAck
+	preflight func(context.Context) bool
+	publish   func(context.Context, upgradegrant.HeartbeatAck) error
+}
+
+var errUpgradeHeartbeat = errors.New("first upgrade heartbeat could not be confirmed")
+
+type heartbeatResponse struct {
+	LinuxSmokeCurrent bool   `json:"linux_smoke_current"`
+	ID                string `json:"id"`
+	State             string `json:"state"`
+	Sequence          int64  `json:"sequence"`
+}
+
+type upgradeHeartbeatIdentity struct {
+	certificate, key [32]byte
+}
+
+func (c *Client) upgradeHeartbeatIdentityLocked() upgradeHeartbeatIdentity {
+	return upgradeHeartbeatIdentity{sha256.Sum256(c.state.CertificatePEM), sha256.Sum256(c.state.KeyPEM)}
+}
+
+// heartbeatMu serializes sequence use but does not prevent revocation or
+// rotation. Recheck the identity after the probe and again after the POST.
+// Neither the network call nor publication runs under mu.
+func (c *Client) checkUpgradeHeartbeat(ctx context.Context, identity upgradeHeartbeatIdentity, upgrade *upgradeHeartbeat) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.revoked {
+		return ErrNodeRevoked
+	}
+	if ctx.Err() != nil || c.lock == nil || c.unconfirmed != nil || c.state.NodeID != upgrade.expected.Node ||
+		c.state.Sequence != upgrade.expected.Sequence || c.upgradeHeartbeatIdentityLocked() != identity {
+		return errUpgradeHeartbeat
+	}
+	return nil
+}
+
+// Allow unrelated inventory and capability fields, but never a second
+// spelling of a field used for acceptance, even beside its canonical name.
+func upgradeHeartbeatFields(raw []byte, names ...string) (map[string]jsontext.Value, bool) {
+	var fields map[string]jsontext.Value
+	if jsonv2.Unmarshal(raw, &fields) != nil || fields == nil {
+		return nil, false
+	}
+	normalize := strings.NewReplacer("_", "", "-", "")
+	for k := range fields {
+		for _, name := range names {
+			if k != name && strings.EqualFold(normalize.Replace(k), normalize.Replace(name)) {
+				return nil, false
+			}
+		}
+	}
+	return fields, true
+}
+
+// The control plane returns the committed node inventory. Check the
+// generation and pending pair that came back, not just what we sent.
+func (u upgradeHeartbeat) decode(raw []byte, result *heartbeatResponse) bool {
+	if !jsontext.Value(raw).IsValid() {
+		return false
+	}
+	fields, ok := upgradeHeartbeatFields(raw, "id", "state", "sequence", "linux_smoke_current", "capabilities")
+	if !ok || jsonv2.Unmarshal(raw, result) != nil {
+		return false
+	}
+	caps, ok := upgradeHeartbeatFields(fields["capabilities"], "host_generation_sha256", "service_upgrade")
+	var generation string
+	if !ok || jsonv2.Unmarshal(caps["host_generation_sha256"], &generation) != nil || generation != u.expected.Generation {
+		return false
+	}
+	pending, ok := upgradegrant.ParsePending(caps["service_upgrade"])
+	return ok && pending == u.expected.Pending
+}

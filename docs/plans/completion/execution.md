@@ -9415,3 +9415,32 @@ passed under race detection. Single and combined synthetic runs accepted
 an explained failure within tolerance and rejected missing errors or
 partial readings. Linux canary scripts were skipped locally. The required
 uninterrupted 72-hour observation remains open.
+
+### Node startup journal comparison on 25 December
+
+Local race tests passed the [journal](../../../internal/serviceinstall/upgrade_health_journal_test.go),
+[time window](../../../internal/serviceinstall/upgrade_health_window_test.go)
+and upgrade generation cases. The synthetic rows covered a retained stop,
+a changed anchor, repeated starts, process exit, revocation, dropped and
+malformed records. A changed clock or a read reaching the 180-second
+deadline returned no observation. Linux vet passed with integration tags.
+
+The [Linux reader and process comparison](../../design/upgrade-report.md#journal-evidence-at-node-startup)
+still await hosted tests. Installed systemd execution, independent proof
+of heartbeat acceptance and recovery after interruption remain open.
+
+### Hosted verification and first heartbeat on 25 December
+
+The [hosted Python job](https://github.com/Shapehost/shapebox/actions/runs/51792501412/job/160116930472)
+at `b00ae67` passed all 60 LW12 disaster recovery tests and three pin
+checks without skips. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51793562493/job/160120282787)
+at `5e7967a` passed TestNodeHealthJournalReader, TestUpgradeHealthStage
+and TestUpgradeHealthWindow. These verify fixtures and process comparisons.
+They do not establish an installed recovery or upgrade.
+
+For the [first heartbeat](../../design/upgrade-report.md#first-heartbeat-during-node-startup),
+local race tests passed the record, echo, heartbeat timing, journal and
+generation checks. Linux vet passed with integration tags. The client
+fixture needs Linux openat2 and could not run on macOS. Hosted client and
+root-owned filesystem tests for this change remain pending. The installed
+caller, independent acceptance evidence and interruption recovery remain open.

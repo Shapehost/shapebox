@@ -1,0 +1,103 @@
+package serviceinstall
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"os"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+)
+
+type nodeHealthAttempt struct {
+	nodeHealthBaseline
+	beforeSequence int64
+}
+
+// Called with the node still stopped and the approved plan already pinned.
+// Hold DATA and exclude unit changes other than the planned start until
+// the final observation returns. A baseline is local to this attempt.
+func captureNodeHealth(ctx context.Context, planSHA256 string, beforeSequence int64) (nodeHealthAttempt, error) {
+	boot, err := smallText("/proc/sys/kernel/random/boot_id")
+	if err != nil || beforeSequence < 0 || beforeSequence == math.MaxInt64 {
+		return nodeHealthAttempt{}, ErrRecoveryRequired
+	}
+	b, err := (nodeHealthReader{readNodeHealthJournal, nodeHealthUsec}).capture(ctx, boot, planSHA256)
+	if err != nil {
+		return nodeHealthAttempt{}, ErrRecoveryRequired
+	}
+	return nodeHealthAttempt{b, beforeSequence}, nil
+}
+
+// The local acknowledgement corroborates the observed invocation. It does
+// not authorize node_verified or replace independent control-plane evidence.
+func (a nodeHealthAttempt) reviewRunningNode(ctx context.Context, data *os.File, expected upgradegrant.HeartbeatAck, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp) (string, error) {
+	return a.reviewAcknowledged(ctx, data, expected, proof, plan, target, nodeHealthReader{readNodeHealthJournal, nodeHealthUsec}, runningReportReview{observeRunningUpgrade, runningHelperGeneration})
+}
+
+func (a nodeHealthAttempt) reviewAcknowledged(ctx context.Context, data *os.File, expected upgradegrant.HeartbeatAck, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, reader nodeHealthReader, live runningReportReview) (string, error) {
+	if upgradeReviewExpired(ctx) || reader.clock == nil || live.observe == nil || !expected.Valid() || expected.Sequence-1 != a.beforeSequence || expected.Node != proof.NodeID || expected.Pending.Plan != a.plan || expected.Pending.Authorization != plan.Binding.AuthorizationSHA256 {
+		return "", ErrRecoveryRequired
+	}
+	start, err := reader.clock()
+	if err != nil || a.remaining(start) == 0 {
+		return "", ErrRecoveryRequired
+	}
+	ctx, cancel := context.WithTimeout(ctx, a.remaining(start))
+	defer cancel()
+	observe := live.observe
+	live.observe = func(step context.Context, p Plan, id string) (runningUpgradeUnits, error) {
+		units, err := observe(step, p, id)
+		if err != nil || units.node.invocation != expected.Invocation {
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		return units, nil
+	}
+	err = verifyNodeHealthAck(ctx, data, expected, func(step context.Context) error {
+		generation, err := a.review(step, proof, plan, target, reader, live)
+		if err != nil || generation != expected.Generation {
+			return ErrRecoveryRequired
+		}
+		return nil
+	})
+	if err != nil {
+		return "", ErrRecoveryRequired
+	}
+	end, err := reader.clock()
+	if err != nil || end < start || a.remaining(end) == 0 || upgradeReviewExpired(ctx) {
+		return "", ErrRecoveryRequired
+	}
+	return expected.Generation, nil
+}
+
+func (b nodeHealthBaseline) review(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, reader nodeHealthReader, live runningReportReview) (string, error) {
+	raw, err := json.Marshal(plan)
+	if err != nil || upgradeReviewExpired(ctx) || reader.clock == nil || reader.read == nil || hash(raw) != b.plan || proof.Generation.BootID != b.bootID || !validHash(b.digest) || !validNodeJournalCursor(b.cursor) {
+		return "", ErrRecoveryRequired
+	}
+	start, err := reader.clock()
+	remaining := b.remaining(start)
+	if err != nil || remaining == 0 {
+		return "", ErrRecoveryRequired
+	}
+	ctx, cancel := context.WithTimeout(ctx, remaining)
+	defer cancel()
+	var checked uint64
+	generation, err := live.compareDuring(ctx, proof, plan, target, func(o runningUpgradeUnits) error {
+		now, err := reader.clock()
+		if err != nil || now < start || o.node.changed > start {
+			return ErrRecoveryRequired
+		}
+		window := nodeJournalWindow{bootID: o.bootID, invocation: o.node.invocation, cursor: b.cursor, pid: o.node.MainPID, from: b.from, started: o.node.started, until: now}
+		checked, err = reader.check(ctx, b, window)
+		return err
+	})
+	if err != nil || checked == 0 {
+		return "", ErrRecoveryRequired
+	}
+	end, err := reader.clock()
+	if err != nil || end < checked || b.remaining(end) == 0 || upgradeReviewExpired(ctx) {
+		return "", ErrRecoveryRequired
+	}
+	return generation, nil
+}
