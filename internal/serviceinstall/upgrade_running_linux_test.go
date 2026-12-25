@@ -8,7 +8,36 @@ import (
 )
 
 func TestRunningUpgradeUnits(t *testing.T) {
-	for _, name := range []string{"stable", "disabled", "forwarding", "node_stopped", "no_node_group", "shared_pid", "node_transition", "helper_transition", "forwarding_transition", "pending_job", "boot_change", "health_pid", "wrong_digest", "wrong_executable", "canceled", "cgroup_change"} {
+	const invocation = "0123456789abcdef0123456789abcdef"
+	const properties = "NRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
+	invalid := map[string][2]string{
+		"restarted":            {"NRestarts=0", "NRestarts=1"},
+		"restart_format":       {"NRestarts=0", "NRestarts=00"},
+		"restart_missing":      {"NRestarts=0\n", ""},
+		"restart_duplicate":    {"NRestarts=0", "NRestarts=0\nNRestarts=0"},
+		"invocation_zero":      {invocation, strings.Repeat("0", 32)},
+		"invocation_upper":     {invocation, strings.ToUpper(invocation)},
+		"invocation_short":     {invocation, invocation[:31]},
+		"invocation_nonhex":    {invocation, strings.Repeat("g", 32)},
+		"invocation_missing":   {"InvocationID=" + invocation + "\n", ""},
+		"invocation_duplicate": {invocation, invocation + "\nInvocationID=" + invocation},
+		"start_zero":           {"=90\n", "=0\n"},
+		"start_format":         {"=90\n", "=090\n"},
+		"start_late":           {"=90\n", "=101\n"},
+		"start_overflow":       {"=90\n", "=18446744073709551616\n"},
+		"start_missing":        {"ExecMainStartTimestampMonotonic=90\n", ""},
+		"start_duplicate":      {"=90\n", "=90\nExecMainStartTimestampMonotonic=90\n"},
+	}
+	cases := []string{
+		"stable", "disabled", "forwarding", "node_stopped", "no_node_group", "shared_pid",
+		"node_transition", "helper_transition", "forwarding_transition", "pending_job", "boot_change",
+		"health_pid", "wrong_digest", "wrong_executable", "canceled", "cgroup_change",
+		"start_equal", "late_restart", "invocation_drift", "start_drift",
+	}
+	for name := range invalid {
+		cases = append(cases, name)
+	}
+	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -28,8 +57,26 @@ func TestRunningUpgradeUnits(t *testing.T) {
 				o, err := readRunningUpgradeUnits(ctx, installed, boot, func(_ context.Context, unit string) ([]byte, error) {
 					pid, sub, enabled, group := 123, "running", state, "/system.slice/"+unit
 					active, changed, job := "active", 100, ""
+					extra := ""
 					switch unit {
 					case nodeUnitName:
+						extra = properties
+						if bad, ok := invalid[name]; ok {
+							extra = strings.Replace(extra, bad[0], bad[1], 1)
+						}
+						if name == "start_equal" {
+							extra = strings.Replace(extra, "=90\n", "=100\n", 1)
+						}
+						if calls == 2 {
+							switch name {
+							case "late_restart":
+								extra = strings.Replace(extra, "NRestarts=0", "NRestarts=1", 1)
+							case "invocation_drift":
+								extra = strings.Replace(extra, invocation, strings.Repeat("a", 32), 1)
+							case "start_drift":
+								extra = strings.Replace(extra, "=90\n", "=91\n", 1)
+							}
+						}
 						if name == "node_stopped" {
 							pid, active, sub = 0, "inactive", "dead"
 						}
@@ -60,7 +107,7 @@ func TestRunningUpgradeUnits(t *testing.T) {
 					default:
 						t.Fatal("unexpected service", unit)
 					}
-					return fmt.Appendf(nil, "Id=%s\nLoadState=loaded\nActiveState=%s\nSubState=%s\nFragmentPath=%s\nDropInPaths=\nMainPID=%d\nUnitFileState=%s\nControlPID=0\nJob=%s\nTriggeredBy=\nControlGroup=%s\nStateChangeTimestampMonotonic=%d\n", unit, active, sub, unitPath(unit), pid, enabled, job, group, changed), nil
+					return fmt.Appendf(nil, "Id=%s\nLoadState=loaded\nActiveState=%s\nSubState=%s\nFragmentPath=%s\nDropInPaths=\nMainPID=%d\n%sUnitFileState=%s\nControlPID=0\nJob=%s\nTriggeredBy=\nControlGroup=%s\nStateChangeTimestampMonotonic=%d\n", unit, active, sub, unitPath(unit), pid, extra, enabled, job, group, changed), nil
 				})
 				if err != nil {
 					return o, err
@@ -75,7 +122,7 @@ func TestRunningUpgradeUnits(t *testing.T) {
 				return o, nil
 			}
 			first, err := read()
-			if name == "node_stopped" || name == "no_node_group" || name == "shared_pid" {
+			if _, bad := invalid[name]; bad || name == "node_stopped" || name == "no_node_group" || name == "shared_pid" {
 				if err != ErrRecoveryRequired || first != (runningUpgradeUnits{}) {
 					t.Fatal("accepted invalid units", first, err)
 				}
@@ -100,11 +147,13 @@ func TestRunningUpgradeUnits(t *testing.T) {
 				node.executable.Ino++
 			}
 			got, err := confirmRunningUpgrade(ctx, first, digest, health, helper, node, read)
-			if name == "stable" || name == "disabled" || name == "forwarding" {
+			if name == "stable" || name == "disabled" || name == "forwarding" || name == "start_equal" {
 				first.process, first.nodeProcess = helper, node
 				if err != nil || got != first || calls != 2 || (got.forwarding.changed != 0) != (installed.Forwarding != nil) {
 					t.Fatal("lost running service observation", got, err)
 				}
+			} else if (name == "late_restart" || name == "invocation_drift" || name == "start_drift") && calls != 2 {
+				t.Fatal("did not reach second observation")
 			} else if err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) {
 				t.Fatal("released changed observation", got, err)
 			}

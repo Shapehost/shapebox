@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -16,6 +17,17 @@ import (
 // Use a real redeemed ticket, cold source and fork, and the single approved
 // audit append. Only the locked local observation and witness are simulated.
 func TestTeardownColdInstallationSource(t *testing.T) {
+	checkColdInstallation(t, "")
+}
+
+func TestTeardownColdPairedHandoff(t *testing.T) {
+	for _, name := range []string{"exact", "missing_successor", "invalid_successor", "cancelled_after_commit"} {
+		t.Run(name, func(t *testing.T) { checkColdInstallation(t, name) })
+	}
+}
+
+func checkColdInstallation(t *testing.T, handoff string) {
+	t.Helper()
 	f, _, pool := assignmentReaderFixture(t)
 	node := newEnrolledTeardownNode(t, t.Context(), f.Owner, "")
 	inspect := func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, _ Command) {
@@ -34,6 +46,10 @@ func TestTeardownColdInstallationSource(t *testing.T) {
 		local := teardownproof.Installation{
 			NodeID: scope.NodeID, PlanDigest: scope.InstallPlanSHA256, DataIdentity: pins.DataIdentity,
 			PlanFile: hex.EncodeToString(pins.PlanFile[:]), Intent: hex.EncodeToString(pins.Intent[:]), Complete: hex.EncodeToString(pins.Complete[:]),
+		}
+		if handoff != "" {
+			checkColdPairedHandoff(t, handoff, ctx, s, NewStore(pool), node, scope, key, local)
+			return
 		}
 		issuer, tip, _ := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
 		export, approve := testExportApprovals(t, f.Owner, scope, tip)
@@ -165,4 +181,117 @@ func TestTeardownColdInstallationSource(t *testing.T) {
 		check("restored", head, approved, true)
 	}
 	checkMixedSnapshotOwnersOnNode(t, "authorized", inspect, node.store, t.Context(), node.template, node.receipt, node.cert)
+}
+
+func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation) {
+	t.Helper()
+	issuer, tip, nonces := testAssignmentAuthority(t, s.db, reader.db, ctx, scope)
+	issuer.Retained = tip
+	export, approve := testExportApprovals(t, s.db, scope, tip)
+	idle := func(step context.Context) {
+		t.Helper()
+		if step.Err() != nil || reader.db.Stats().InUse != 0 || s.db.Stats().InUse != 0 {
+			t.Fatal("external observation expired or holding a SQL connection")
+		}
+	}
+	revision := func(step context.Context) (teardownReviewScope, error) {
+		idle(step)
+		return scope, nil
+	}
+	signed, err := s.reviewTeardownJournal(ctx, revision, func(_ context.Context, b []byte) ([]byte, error) {
+		return ed25519.Sign(key, b), nil
+	}, time.Now)
+	if err != nil || signed == nil {
+		t.Fatal("paired review", err)
+	}
+
+	// Simulate custody observing the committed export separately from
+	// the challenge responder. Neither callback receives a proposed hash.
+	committed := func() teardownAssignmentAnchor {
+		t.Helper()
+		var hash []byte
+		head := tip
+		err := s.db.QueryRowContext(ctx, `SELECT a.seq,a.row_hash FROM audit_events a
+ JOIN audit_chain_head h ON h.seq=a.seq AND h.row_hash=a.row_hash
+ WHERE a.action='node.inventory.export' AND a.target_id=$1 AND a.operation_id=$2
+ AND (SELECT count(*) FROM audit_events WHERE action='node.inventory.export')=1`, scope.NodeID, scope.Challenge).Scan(&head.Seq, &hash)
+		if err != nil || head.Seq != tip.Seq+1 || len(hash) != 32 || bytes.Equal(hash, tip.Hash[:]) {
+			t.Fatal("expected exactly one committed disclosure at the successor", err)
+		}
+		head.Hash = [32]byte(hash)
+		return head
+	}
+	reads, calls, approvals := 0, 0, 0
+	locked := func(step context.Context) (teardownproof.Installation, error) {
+		idle(step)
+		reads++
+		return local, nil
+	}
+	handoff := coldTeardownHandoff{pin: node.pin, nodes: node.nodes, want: node.want, revision: revision, locked: locked}
+	var retained [2][]byte
+	authorize := func(step context.Context, b []byte) ([2][]byte, error) {
+		idle(step)
+		approvals++
+		sigs, err := approve(step, b)
+		retained = [2][]byte{bytes.Clone(sigs[0]), bytes.Clone(sigs[1])}
+		return sigs, err
+	}
+	release := func(step context.Context) (*teardownSignedReview, *pairedRevalidation, error) {
+		return s.releaseColdTeardownPairs(step, reader, issuer, export, handoff, *signed, authorize)
+	}
+	if out, state, err := release(ctx); err != ErrConflict || out != nil || state != nil || approvals != 0 || reads != 0 {
+		t.Fatal("missing custody reader reached release", err)
+	}
+	request, cancel := context.WithCancel(ctx)
+	defer cancel()
+	handoff.successor = func(step context.Context) (teardownAssignmentAnchor, error) {
+		idle(step)
+		calls++
+		if calls != 1 || reads != 6 || len(nonces) != 9 || approvals != 1 {
+			t.Fatal("incomplete predecessor checks", calls, reads, len(nonces), approvals)
+		}
+		head := committed()
+		switch name {
+		case "missing_successor":
+			return teardownAssignmentAnchor{}, ErrConflict
+		case "invalid_successor":
+			// Preserve the exact sequence and installation, substitute only the hash.
+			head.Hash[0] ^= 1
+		case "cancelled_after_commit":
+			cancel()
+		}
+		return head, nil
+	}
+	out, state, err := release(request)
+	if calls != 1 {
+		t.Fatal("missing postcommit observation", err)
+	}
+	head := committed()
+	if name == "exact" {
+		if err != nil || out == nil || state == nil || state.expected.Successor != head ||
+			!bytes.Equal(out.Body, signed.Body) || !bytes.Equal(out.Signature, signed.Signature) || reads != 8 || len(nonces) != 13 {
+			t.Fatal("incomplete successor review", reads, len(nonces), err)
+		}
+	} else if err != ErrConflict || out != nil || state != nil {
+		t.Fatal("failed handoff exposed review or issuer state", err)
+	}
+	if out, state, err := release(ctx); err == nil || out != nil || state != nil || calls != 1 || approvals != 1 {
+		t.Fatal("consumed predecessor reached a second disclosure", err)
+	}
+
+	// Retry observation using the original signed bytes and approvals.
+	// Even after a withheld response this must not append another event.
+	checked, err := export.verify(teardownAssignmentReview{inventory: *signed}, retained)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := issuer
+	after.Retained = head
+	source := node.pin.coldInstallationSource(node.nodes, node.want, scope, revision, s, reader.db, after, checked, locked)
+	expected := checked.pairedObservation(head)
+	recovered, err := s.recoverPairedRevalidation(ctx, reader, issuer, source, export, [32]byte(issuer.Witness), expected, *signed, retained)
+	if err != nil || recovered == nil || recovered.expected != expected || committed() != head {
+		t.Fatal("recovery from retained issuer evidence", err)
+	}
+	auditChainVerifies(t, ctx, s.db)
 }

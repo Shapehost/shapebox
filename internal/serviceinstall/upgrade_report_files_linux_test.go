@@ -17,7 +17,7 @@ import (
 
 func TestUpgradeFirstReportFiles(t *testing.T) {
 	for _, name := range []string{
-		"live stable", "live compact", "live receipt inode", "live receipt generation", "live refusal", "live capability", "live rows", "live process", "live cgroup", "live digest", "live unit", "live target", "live stale",
+		"live stable", "live compact", "live receipt inode", "live receipt generation", "live refusal", "live capability", "live rows", "live process", "live invocation", "live start", "live cgroup", "live digest", "live unit", "live target", "live stale",
 		"stable", "bad backup", "old live unit", "bad preflight", "bad target", "changed proof",
 		"early old replacement", "late target replacement", "late backup replacement",
 		"late unit replacement", "late preflight rewrite",
@@ -187,6 +187,7 @@ func checkFirstReportFiles(t *testing.T, name string) {
 		journalOK(t, unix.Stat(agent("new"), &st))
 		pin := upgradeHelperProcess{pid: 42, start: 10, digest: g.HelperSHA256, executable: interruptedStamp(st)}
 		sample := runningUpgradeUnits{process: pin, nodeProcess: pin, bootID: g.BootID, cgroupDevice: g.CgroupDevice, cgroupInode: g.CgroupInode}
+		sample.node.invocation, sample.node.started, sample.node.changed = strings.Repeat("a", 32), 10, 20
 		sample.nodeProcess.pid++
 		sample.helper.MainPID, sample.node.MainPID = pin.pid, sample.nodeProcess.pid
 		observations, probes := 0, 0
@@ -200,6 +201,14 @@ func checkFirstReportFiles(t *testing.T, name string) {
 				observations++
 				if name == "live process" && observations == 2 {
 					sample.nodeProcess.start++
+				}
+				if observations == 2 {
+					switch name {
+					case "live invocation":
+						sample.node.invocation = strings.Repeat("b", 32)
+					case "live start":
+						sample.node.started++
+					}
 				}
 				if name == "live cgroup" {
 					sample.cgroupInode++
@@ -266,7 +275,7 @@ func checkFirstReportFiles(t *testing.T, name string) {
 		if inspections != want {
 			t.Fatal("inspection count", inspections)
 		}
-		if probes != 1 || ((name == "live stable" || name == "live process" || injected) && observations != 2) {
+		if probes != 1 || ((name == "live stable" || name == "live process" || name == "live invocation" || name == "live start" || injected) && observations != 2) {
 			t.Fatal("observation count", observations, probes)
 		}
 	} else {

@@ -23,7 +23,7 @@ func (r runningReportReview) compare(ctx context.Context, proof upgradeHistorica
 		return "", ErrRecoveryRequired
 	}
 	before, err := r.observe(ctx, installed, digest)
-	if err != nil || upgradeReviewExpired(ctx) || before.bootID != proof.Generation.BootID ||
+	if err != nil || upgradeReviewExpired(ctx) || before.bootID != proof.Generation.BootID || !before.node.validInvocation() ||
 		before.process.pid != before.helper.MainPID || before.nodeProcess.pid != before.node.MainPID ||
 		before.process.pid == before.nodeProcess.pid {
 		return "", ErrRecoveryRequired

@@ -8,6 +8,22 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const runningNodeProperties = upgradeUnitProperties + ",NRestarts,InvocationID,ExecMainStartTimestampMonotonic"
+
+// A manual start can reset NRestarts. Pin the invocation and start time
+// across both samples even if systemd reports zero automatic restarts.
+func (u upgradeUnitObservation) validInvocation() bool {
+	return upgradeID.MatchString(u.invocation) && u.invocation != "00000000000000000000000000000000" &&
+		u.started > 0 && u.started <= u.changed
+}
+
+func showRunningUpgradeUnit(ctx context.Context, unit string) ([]byte, error) {
+	if unit != nodeUnitName {
+		return showUpgradeUnit(ctx, unit)
+	}
+	return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+runningNodeProperties)
+}
+
 // Preserve both process identities across a generation GET. The caller
 // holds DATA and excludes service and namespace changes throughout.
 type runningUpgradeUnits struct {
@@ -36,7 +52,7 @@ func observeRunningUpgrade(ctx context.Context, installed Plan, digest string) (
 		if err != nil {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
-		o, err := readRunningUpgradeUnits(ctx, installed, boot, showUpgradeUnit)
+		o, err := readRunningUpgradeUnits(ctx, installed, boot, showRunningUpgradeUnit)
 		if err != nil {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
@@ -131,7 +147,7 @@ func readRunningUpgradeUnits(ctx context.Context, installed Plan, boot string, s
 		if err != nil || upgradeReviewExpired(ctx) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
-		got, err := parseUpgradeUnit(raw, unit.name)
+		got, err := parseUpgradeUnitState(raw, unit.name, unit.name == nodeUnitName)
 		if err != nil {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
@@ -153,7 +169,7 @@ func readRunningUpgradeUnits(ctx context.Context, installed Plan, boot string, s
 }
 
 func confirmRunningUpgrade(ctx context.Context, first runningUpgradeUnits, digest string, health Result, helper, node upgradeHelperProcess, read func() (runningUpgradeUnits, error)) (runningUpgradeUnits, error) {
-	if upgradeReviewExpired(ctx) || read == nil || first.cgroupDevice == 0 || first.cgroupInode == 0 ||
+	if upgradeReviewExpired(ctx) || read == nil || !first.node.validInvocation() || first.cgroupDevice == 0 || first.cgroupInode == 0 ||
 		health.Node != first.node.ServiceState || health.Helper != first.helper.ServiceState ||
 		!helper.pinned() || !node.pinned() || helper.pid != first.helper.MainPID || node.pid != first.node.MainPID ||
 		helper.digest != digest || node.digest != digest || node.executable != helper.executable {

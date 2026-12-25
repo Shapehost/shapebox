@@ -9369,3 +9369,24 @@ The new locked file comparisons await hosted Linux execution. Fixtures
 supply receipt contents and observations. Installed receipt creation,
 independent service health checks, authenticated delivery and an approved
 handoff remain open. No readiness or milestone decision changed.
+
+### Post-disclosure review and node restarts on 25 December
+
+At `f38c8f309`, [hosted Linux CI](https://github.com/Shapehost/shapebox/actions/runs/51789040272/job/160105835604)
+passed all four `TestUpgradeReportIssuerEvidence` cases and ten live
+`TestUpgradeFirstReportFiles` cases. That run predates the extended
+receipt and [node invocation checks](../../design/upgrade-report.md#running-node-continuity).
+
+Local PostgreSQL 16 race tests passed the four
+[cold handoff cases](../../design/teardown-freshness.md#independent-handoff-after-cold-disclosure),
+the cold installation source and paired revalidation tests. The exact
+successor released the signed inventory. A missing successor, substituted
+hash or cancellation after commit withheld the inventory and issuer
+state. All four cases recovered from retained signed evidence and
+approvals with one disclosure. The fixture simulated custody using the
+test database and supplied the installation observation. Independent
+custody and continuous ownership of the original DATA lock remain open.
+
+Audit tests and Linux vet with integration tags passed locally. Hosted
+Linux verification of restart counts, invocation IDs and main process
+start times remains pending. No installed role or gate changed.

@@ -1182,3 +1182,21 @@ identity and second administrator demotion. The local observation is
 simulated. The caller must still provide a trusted observer holding the
 original DATA lock throughout and an independent handoff between phases.
 This adapter does not authorize apply or cover warm or mixed histories.
+
+### Independent handoff after cold disclosure
+
+The [cold release path](../../internal/machines/teardown_installation_handoff.go)
+requires an exact predecessor before seeking two signatures. Only after
+the disclosure commits does it ask a separate reader for the retained
+successor. The reader receives no proposed audit hash. Only the next
+sequence with a different hash and unchanged installation scope can
+proceed. The reviewer keeps the original witness key and enrollment
+evidence. It rechecks the approved event and successor against the
+restricted audit history, fresh witness responses and locked installation.
+The issuer still verifies the original audit prefix.
+
+A failed comparison after commit withholds both the export and the
+issuer's revalidation state. The disclosure remains consumed. A new
+append cannot recover it. The caller must independently retain the
+evidence, maintain the original DATA lock and authenticate the reader.
+This path grants no permission to apply a plan.

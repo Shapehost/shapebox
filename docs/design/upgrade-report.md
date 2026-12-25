@@ -272,3 +272,18 @@ Historical compact receipts remain usable for replay and matching a
 previously recorded outcome. These comparisons establish consistency.
 Independent observations must still establish when the files changed
 and whether the services ran successfully.
+
+### Running node continuity
+
+The [running node reader](../../internal/serviceinstall/upgrade_running_linux.go)
+requests the restart count, invocation ID and monotonic main process
+start time in the same systemd query as the PID and unit state. It requires
+zero automatic restarts, a nonzero invocation ID and a positive start time
+no later than the state transition. The invocation and start time must
+stay unchanged across local health checks and the generation probe.
+The helper, forwarding and stopped unit queries keep their existing fields.
+
+Manual starts can reset the restart count. Matching samples cover the
+review interval only. They cannot establish uninterrupted service since
+the recorded start, a clean journal, the first accepted heartbeat or the
+stage deadlines in [§3.5](node-service-upgrade.md#35-health-check).
