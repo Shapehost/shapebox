@@ -8229,3 +8229,18 @@ synthetic passes and rejected each individual skip. Root-only execution
 remains pending. Independent custody of the original pins and a separate
 two-admin review for each installed instance are still required.
 Unassigned history blocks teardown. The reader grants no apply authority.
+
+## Managed forwarding during rollback on 25 December
+
+The rollback reviewer previously recorded the forwarding unit path
+without checking its cgroup. The [group reader](../../../internal/serviceinstall/upgrade_rollback_groups_linux.go)
+now compares its presence, state and directory identity with the service
+observation when the installation manages forwarding. Fourteen synthetic
+cases cover that scope and the unmanaged boundary. A separate backup
+fixture injects an unexpected fifth identity on the fourth observation
+of an unmanaged installation and requires refusal with no file results.
+
+Linux AMD64 integration test compilation and vet passed. The runner
+accepted all 16 new synthetic results and rejected each individual skip.
+The root-only tests and updated host checks still require Linux execution.
+No live unit, forwarding rule or cgroup was changed.

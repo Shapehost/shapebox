@@ -833,6 +833,14 @@ read the real unified root and system slice twice. Neither Shapebox
 group existed. A different device and each claim of a present group
 were rejected. No cgroup was created, frozen or removed.
 
+On 25 December the [rollback review](../../internal/serviceinstall/upgrade_rollback_services_linux.go)
+extended all four observations to the managed forwarding cgroup. The
+oneshot stays active and exited. Its group must be empty and thawed if
+reported, or absent when systemd reports no path. Unmanaged forwarding
+is excluded. The earlier host run covered only the node and helper.
+The revised host test also requires the group for
+`shapebox-network.service` to be absent on the disposable host.
+
 To repeat on a compatible Ubuntu test host, check the three expected
 unit states in the test first. Do not change service state to match
 the fixture.

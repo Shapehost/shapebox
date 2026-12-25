@@ -3,19 +3,31 @@ package serviceinstall
 import (
 	"os"
 	"runtime"
-	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
-// rollbackGroups samples the unified root, system.slice, node and helper in
-// that order. The caller verifies the root mount and independently excludes
-// competing service operations. Zero in a service slot means verified absence.
-func rollbackGroups(root *os.File, device uint64, nodeControl, helperControl string) ([4]uint64, error) {
-	var zero, ids [4]uint64
-	if root == nil || device == 0 || nodeControl != "" && nodeControl != nodeMemoryCgroup ||
-		helperControl != "" && helperControl != helperMemoryCgroup {
+// rollbackGroups samples the unified root, system.slice, node, helper and
+// managed forwarding in that order. The caller verifies the root mount and
+// independently excludes competing service operations. Zero in a managed
+// service slot means verified absence. Unmanaged forwarding stays out of scope.
+func rollbackGroups(root *os.File, device uint64, units rollbackUnits, managed bool) ([5]uint64, error) {
+	var zero, ids [5]uint64
+	if root == nil || device == 0 {
 		return zero, ErrRecoveryRequired
+	}
+	names := []string{nodeUnitName, helperUnitName, networkUnitName}
+	controls := [...]string{units.nodeControl, units.helperControl, units.forwardingControl}
+	if !managed {
+		if units.forwardingControl != "" || units.forwardingChanged != 0 {
+			return zero, ErrRecoveryRequired
+		}
+		names = names[:2]
+	}
+	for i, name := range names {
+		if controls[i] != "" && controls[i] != "/system.slice/"+name {
+			return zero, ErrRecoveryRequired
+		}
 	}
 	defer runtime.KeepAlive(root)
 	base := int(root.Fd())
@@ -40,7 +52,7 @@ func rollbackGroups(root *os.File, device uint64, nodeControl, helperControl str
 	}
 	ids[1] = st.Ino
 	// Other services may be running in this slice. An inherited freeze
-	// or a pending request still disqualifies both service observations.
+	// or a pending request still disqualifies all service observations.
 	thawed := func() bool {
 		if !stoppedGroupValue(slice, "cgroup.type", "domain\n") ||
 			!stoppedGroupValue(slice, "cgroup.freeze", "0\n") {
@@ -63,8 +75,6 @@ func rollbackGroups(root *os.File, device uint64, nodeControl, helperControl str
 	if !thawed() {
 		return zero, ErrRecoveryRequired
 	}
-	names := [...]string{strings.TrimPrefix(nodeMemoryCgroup, "/system.slice/"), strings.TrimPrefix(helperMemoryCgroup, "/system.slice/")}
-	controls := [...]string{nodeControl, helperControl}
 	for i, name := range names {
 		fd, err := interruptedOpen(slice, name, unix.O_DIRECTORY)
 		if controls[i] == "" && err == unix.ENOENT {
@@ -92,8 +102,15 @@ func rollbackGroups(root *os.File, device uint64, nodeControl, helperControl str
 		}
 		return err == nil && st.Ino == inode && stoppedGroupDir(st, device) && st.Gid == 0
 	}
-	if !thawed() || !same(slice, names[0], ids[2]) || !same(slice, names[1], ids[3]) ||
-		!same(base, "system.slice", ids[1]) || !same(base, ".", ids[0]) {
+	if !thawed() {
+		return zero, ErrRecoveryRequired
+	}
+	for i, name := range names {
+		if !same(slice, name, ids[2+i]) {
+			return zero, ErrRecoveryRequired
+		}
+	}
+	if !same(base, "system.slice", ids[1]) || !same(base, ".", ids[0]) {
 		return zero, ErrRecoveryRequired
 	}
 	return ids, nil

@@ -46,6 +46,7 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 		{"rollback files after confirmation preflight rewrite", "swapped", true, false},
 		{"rollback files after confirmation transition", "swapped", true, false},
 		{"rollback files after confirmation displaced group", "swapped", true, false},
+		{"rollback files after confirmation fifth group changed", "swapped", true, false},
 		{"rollback files after confirmation unit read error", "swapped", true, false},
 		{"rollback files after confirmation group read error", "swapped", true, false},
 		{"rollback files after confirmation lock lost", "swapped", true, false},
@@ -286,12 +287,12 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 						}
 						return unit, nil
 					},
-					groups: func(device uint64, node, helper string) ([4]uint64, error) {
+					groups: func(device uint64, units rollbackUnits, managed bool) ([5]uint64, error) {
 						groups++
-						if device != tail.Proof.Generation.CgroupDevice || node != "" || helper != "" || groups != calls {
+						if device != tail.Proof.Generation.CgroupDevice || units.nodeControl != "" || units.helperControl != "" || units.forwardingControl != "" || managed || groups != calls {
 							t.Fatal("unexpected group observation", groups, calls)
 						}
-						ids := [4]uint64{1, 2}
+						ids := [5]uint64{1, 2}
 						if tc.name == "rollback files final group read error" && calls == 3 {
 							return ids, ErrRecoveryRequired
 						}
@@ -313,6 +314,10 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 								journalOK(t, os.WriteFile(path, []byte(live[preflight].body+"\n"), 0600))
 							case "rollback files after confirmation group read error":
 								return ids, ErrRecoveryRequired
+							case "rollback files after confirmation fifth group changed":
+								// The fixture has no forwarding unit. A last-minute
+								// claim in its absent slot must also invalidate the scan.
+								ids[4] = 3
 							case "rollback files after confirmation displaced group":
 								ids[1]++
 							case "rollback files after confirmation lock lost":

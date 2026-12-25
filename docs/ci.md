@@ -303,9 +303,13 @@ identical replacement during the second response. The
 checks late changes to the agent after a rollback and leaves changed
 bytes untouched.
 
-The runner also requires four rollback suites and 91 individual passes.
-These include 11 service state cases, eight cgroup cases and all 72
-backup comparisons. A skipped case cannot satisfy a required pass.
+The runner also requires five rollback suites and 106 individual passes.
+These include 11 service state cases, 22 cgroup cases and all 73
+backup comparisons. The forwarding oneshot can remain active after its
+empty group disappears. The reported path and directory must agree.
+A populated, frozen or subdivided forwarding group blocks rollback
+review when the installation manages forwarding. The fourth sample
+must also reject a change in the fifth cgroup identity slot. A skipped case cannot satisfy a required pass.
 Six cases check local and target rollback floors at swap intent and
 after swap, including equal versions with different build metadata.
 Replacing a backup with identical content or rewriting a live unit
