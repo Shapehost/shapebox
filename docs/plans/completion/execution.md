@@ -10498,3 +10498,17 @@ vet, cross-compilation and shell syntax passed.
 Hosted verification of the stream with separate Linux accounts remains
 pending. The operator still needs independent current evidence and an
 installed comparison under the original lock.
+
+### Release source metadata on 25 December
+
+S09 tightened the [source comparison](../../../scripts/lab/release_source_notices.py)
+for the five shipped programs. It now checks the SPDX data licence,
+fixed timestamp and exact creator list against the builder. It rejects
+incorrect file analysis and copyright declarations on Go modules, the
+standard library and vendored browser dependencies. Numeric zero cannot
+replace the required boolean.
+
+All 81 release source tests passed locally, along with
+`TestSBOMAndNoticesAreSignedManifestEntriesAndDeterministic`. These
+use fixtures. REL-11 still needs evidence for the remaining release
+contents. Production signing and independent verification remain open.
