@@ -8196,3 +8196,18 @@ a certificate with exactly 30 minutes remaining at the original intent.
 Nine portable tests with 183 subtests passed under race detection and
 shuffling. Linux AMD64 compilation and vet passed. The root-only
 interruption fixture still needs Linux execution. No grant was consumed.
+
+## Independent DATA locks on 25 December
+
+The [retained review fixture](../../../internal/nodeteardown/joint_fresh_linux_test.go)
+now releases DATA after record creation. A separate descriptor must
+obtain an exclusive lock between attempts. Six substitutions, a valid
+comparison and an authority outage each require one new lock. Changed
+decision bytes must fail without taking a lock. Creation and restoration
+bring the expected total to ten locks, fourteen builds and 22 drain checks.
+
+Linux AMD64 integration compilation and vet passed for node teardown.
+The runner accepted the new log line and rejected its omission in a
+synthetic check. Root-only execution remains pending. Installed review
+still requires fresh authorization from both administrators for each
+installation and unchanged history under DATA immediately before apply.

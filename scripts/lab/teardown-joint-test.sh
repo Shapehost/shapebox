@@ -184,6 +184,7 @@ grep -q 'same DATA with changed installation intent or completion refused before
 grep -q 'reopened challenge and execution key substitutions refused before authority$' "$tmp/result"
 grep -q 'wrong receipt and changed decision bytes refused before authority$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"
+grep -q 'retained review reacquired DATA independently after record creation and released it after every attempt$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownQualifiedClient (' "$tmp/result"
 for name in overlapping_anchor older_selection_with_newer_acceptance; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownQualifiedClient/$name [(]" "$tmp/result"
