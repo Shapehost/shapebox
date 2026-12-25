@@ -221,3 +221,31 @@ ambiguous records even when their supplied digest matches.
 This build used disposable credentials. No distribution or production
 signing was authorized. The result does not establish bare-metal
 performance or heartbeat freshness through an installed renewal.
+
+## Candidate review on 25 December
+
+The [first build](https://github.com/Shapehost/shapebox/actions/runs/51770136995/job/160045267585)
+and [second build](https://github.com/Shapehost/shapebox/actions/runs/51770136995/job/160045267045)
+checked out the same test merge
+`b7135ae9d79e343191b6d2fda1a9174911063abc` for `27be35ae1`.
+Both verified and extracted the Linux AMD64 test release.
+The [comparison](https://github.com/Shapehost/shapebox/actions/runs/51770136995/job/160046478981)
+required distinct disposable publisher IDs and matching payloads.
+Both build logs also recorded these digests.
+
+| Payload | SHA-256 |
+| --- | --- |
+| Archive | `bdf40db27892f8b18e5f8f44a30119bc62f04f4a00bdbc80e1cf872d08200fea` |
+| Companion | `1377431ecd0ce0bac8a236240d0d9c64cb09123c0a7f0d87ba0238aa2f8c9c38` |
+
+Separately, at `867406891` the local release producer and CLI race
+tests passed. The [producer fixture](../../internal/releasebuild/build_test.go)
+used simulated binaries and verified a signature with all three reviewed
+inputs. It rejected a different commit, an archive mismatch before opening
+the key and a different valid publisher. No rejected output directory
+remained. The opt-in offline binary build test skipped locally.
+
+Use [reviewed candidate signing](../signed-release-archives.md#signing-a-reviewed-candidate)
+with the actual candidate and an independently authenticated publisher ID.
+The CI digests above apply only to the test merge. Production signing,
+sealed backup custody and independent key distribution remain open.
