@@ -242,3 +242,13 @@ bootstrap token. Fenced recovery must revoke the node and retire that
 certificate. Takeover must retain both as active. The fixture checks the
 database rows independently of the receipt counters. Its test certificate
 cannot establish that a node reconnected over TLS.
+
+At `2fb3b3128`, the [hosted PostgreSQL 16 recovery job](https://github.com/Shapehost/shapebox/actions/runs/51765610762/job/160030716161)
+recorded 151 passes without skips. The scratch check covered 132 tables
+and 187 rows. The restricted owners passed both restore modes, including
+the database access checks and readback of both 128 MiB disks after
+source removal. The truncated copy failed as expected. The object store
+and both outer servers stopped. The runner found no remaining restore
+target, temporary source database or test roles. All services ran on
+one disposable host. Independent storage custody, installed guest
+startup and a measured recovery objective remain open.
