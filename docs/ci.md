@@ -303,12 +303,18 @@ the service is published on the runner's loopback only (`127.0.0.1:5432:5432`),
 and the tests run in the pinned `golang:1.27.3` image with `--network host`, as
 root without `--privileged` and with the same tmpfs `/tmp`. The guard is
 unchanged. The job requires a recorded pass for each of those four tests
-and for `TestAuditCheckRetentionPostgreSQL`. The latter creates disposable
+and for `TestDBMigrateCommand`, the checksum and future-version cases of
+`TestInstallPreflightRefusesIncompatibleBootstrap`, and
+`TestAuditCheckRetentionPostgreSQL`. The latter creates disposable
 roles and a database on the test server. It can skip without a superuser,
 so a successful package exit alone cannot establish that it ran.
 
 The job also runs `TestLocalRecoveryDatabaseGuardRejectsOverrides`,
 which is integration-tagged and needs no database.
+
+The Linux unit job requires the two ownership handoff cases of
+`TestInitializationCanceledWithRealOwnership`. They transfer temporary
+volume ownership, cancel initialization and check cleanup and retry.
 
 The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
