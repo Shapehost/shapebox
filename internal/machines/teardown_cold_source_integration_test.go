@@ -17,19 +17,52 @@ import (
 // Use a real redeemed ticket, cold source and fork, and the single approved
 // audit append. Only the locked local observation and witness are simulated.
 func TestTeardownColdInstallationSource(t *testing.T) {
-	checkColdInstallation(t, "")
+	checkColdInstallation(t, "", "", nil)
 }
 
 func TestTeardownColdPairedHandoff(t *testing.T) {
-	for _, name := range []string{"exact", "missing_successor", "invalid_successor", "cancelled_after_commit"} {
-		t.Run(name, func(t *testing.T) { checkColdInstallation(t, name) })
+	for _, name := range []string{"exact", "missing_successor", "invalid_successor", "cancelled_after_commit", "replayed_custody", "late_custody_change", "recovery_custody_change"} {
+		t.Run(name, func(t *testing.T) { checkColdInstallation(t, name, "", nil) })
 	}
 }
 
-func checkColdInstallation(t *testing.T, handoff string) {
+// The isolated child holds the same DATA lock from the first enrolled
+// comparison through the committed audit successor and recovery read.
+func TestTeardownJointColdPairedHandoff(t *testing.T) {
+	child := jointInventoryChild(t)
+	for _, name := range []string{"exact", "drift_after_commit"} {
+		t.Run(name, func(t *testing.T) { checkColdInstallation(t, name, child, nil) })
+	}
+}
+
+// Retain the approved observation once at commit. Only challenges may
+// cross to the reader thereafter, including on issuer recovery.
+type coldPublicationFixture struct {
+	owner, reader *Store
+	authority     teardownAssignmentAuthority
+	pins          teardownExportPins
+	inventory     teardownSignedReview
+	approvals     [2][]byte
+}
+
+type coldRetentionFixture struct {
+	publish func(context.Context, coldPublicationFixture) coldRetentionReply
+	public  [32]byte
+	retain  func(teardownExportPins, teardownproof.PairedRevalidation, [32]byte, [32]byte, teardownReviewSigner) coldRetentionReply
+}
+type coldRetentionReply func(context.Context, [32]byte) (teardownAssignmentAnchor, []byte, error)
+
+func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRetentionFixture) {
 	t.Helper()
 	f, _, pool := assignmentReaderFixture(t)
-	node := newEnrolledTeardownNode(t, t.Context(), f.Owner, "")
+	var node enrolledTeardownNode
+	if child == "" {
+		node = newEnrolledTeardownNode(t, t.Context(), f.Owner, "")
+	} else {
+		node = newEnrolledTeardownNodeWithPins(t, t.Context(), f.Owner, func(nodeID string) (*enrolledDirectory, teardownInstallationPins, string) {
+			return openInstallationDirectory(t, child, nodeID, "TestTeardownColdDirectoryChild", "cold-directory")
+		})
+	}
 	inspect := func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, _ Command) {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
@@ -48,7 +81,7 @@ func checkColdInstallation(t *testing.T, handoff string) {
 			PlanFile: hex.EncodeToString(pins.PlanFile[:]), Intent: hex.EncodeToString(pins.Intent[:]), Complete: hex.EncodeToString(pins.Complete[:]),
 		}
 		if handoff != "" {
-			checkColdPairedHandoff(t, handoff, ctx, s, NewStore(pool), node, scope, key, local)
+			checkColdPairedHandoff(t, handoff, ctx, s, NewStore(pool), node, scope, key, local, fixture)
 			return
 		}
 		issuer, tip, _ := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
@@ -181,11 +214,23 @@ func checkColdInstallation(t *testing.T, handoff string) {
 		check("restored", head, approved, true)
 	}
 	checkMixedSnapshotOwnersOnNode(t, "authorized", inspect, node.store, t.Context(), node.template, node.receipt, node.cert)
+	if node.directory != nil {
+		node.directory.finish()
+	}
 }
 
-func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation) {
+func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation, fixture *coldRetentionFixture) {
 	t.Helper()
-	issuer, tip, nonces := testAssignmentAuthority(t, s.db, reader.db, ctx, scope)
+	issuer, tip, allNonces := testAssignmentAuthority(t, s.db, reader.db, ctx, scope)
+	// Count issuer challenges separately from the publisher's. Both use the
+	// same witness, which independently rejects reuse across both callers.
+	publisher := issuer
+	fetch := issuer.Fetch
+	nonces := map[[32]byte]bool{}
+	issuer.Fetch = func(step context.Context, id string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+		nonces[nonce] = true
+		return fetch(step, id, nonce)
+	}
 	issuer.Retained = tip
 	export, approve := testExportApprovals(t, s.db, scope, tip)
 	idle := func(step context.Context) {
@@ -225,6 +270,13 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	locked := func(step context.Context) (teardownproof.Installation, error) {
 		idle(step)
 		reads++
+		if node.directory != nil {
+			got := node.directory.observe()
+			if got != local || step.Err() != nil {
+				return teardownproof.Installation{}, ErrConflict
+			}
+			return got, nil
+		}
 		return local, nil
 	}
 	handoff := coldTeardownHandoff{pin: node.pin, nodes: node.nodes, want: node.want, revision: revision, locked: locked}
@@ -244,30 +296,114 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	}
 	request, cancel := context.WithCancel(ctx)
 	defer cancel()
-	handoff.successor = func(step context.Context) (teardownAssignmentAnchor, error) {
+	// Simulate custody by retaining the independently observed committed
+	// row and original approvals. No proposed head crosses the challenge.
+	var public [32]byte
+	var secret ed25519.PrivateKey
+	if fixture != nil && fixture.public != [32]byte{} {
+		public = fixture.public
+	} else {
+		pub, priv, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		public, secret = [32]byte(pub), priv
+		defer clear(secret)
+	}
+	var saved teardownproof.PairedRevalidation
+	var firstSig []byte
+	recovering := false
+	custodyNonces := map[[32]byte]bool{}
+	custodian := coldSuccessorCustodian{key: [32]byte(public), witness: [32]byte(issuer.Witness),
+		observe: func(step context.Context) (teardownExportPins, teardownproof.PairedRevalidation, error) {
+			idle(step)
+			current := saved
+			if !recovering && (name == "invalid_successor" || name == "late_custody_change" && calls == 2) ||
+				recovering && name == "recovery_custody_change" && calls == 4 {
+				current.Successor.Hash[0] ^= 1
+			}
+			return export, current, nil
+		},
+		sign: func(step context.Context, msg []byte) ([]byte, error) {
+			idle(step)
+			return ed25519.Sign(secret, msg), nil
+		},
+	}
+	reply := custodian.reply
+	handoff.custody = coldSuccessorCustody{key: [32]byte(public), fetch: func(step context.Context, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 		idle(step)
+		if nonce == [32]byte{} || custodyNonces[nonce] {
+			t.Fatal("repeated custody challenge")
+		}
+		custodyNonces[nonce] = true
 		calls++
-		if calls != 1 || reads != 6 || len(nonces) != 9 || approvals != 1 {
-			t.Fatal("incomplete predecessor checks", calls, reads, len(nonces), approvals)
+		if calls == 1 {
+			if reads != 6 || len(nonces) != 9 || approvals != 1 {
+				t.Fatal("incomplete predecessor checks", calls, reads, len(nonces), approvals)
+			}
+			checked, err := export.verify(teardownAssignmentReview{inventory: *signed}, retained)
+			if err != nil {
+				t.Fatal(err)
+			}
+			head := committed()
+			if fixture != nil && fixture.publish != nil {
+				// Simulate a separately retained commit observation. Never adopt the
+				// response to a publisher challenge as the retained successor.
+				publisher.Retained = head
+				reply = fixture.publish(step, coldPublicationFixture{owner: s, reader: reader, authority: publisher, pins: export, inventory: *signed, approvals: retained})
+				if reply == nil || len(allNonces) < len(nonces)+2 {
+					t.Fatal("missing publication checks")
+				}
+			} else {
+				saved = checked.pairedObservation(head)
+				if fixture != nil {
+					reply = fixture.retain(export, saved, custodian.key, custodian.witness, custodian.sign)
+					saved = teardownproof.PairedRevalidation{}
+				}
+			}
+			switch name {
+			case "drift_after_commit":
+				node.directory.drift()
+			case "missing_successor":
+				return teardownAssignmentAnchor{}, nil, ErrConflict
+			case "cancelled_after_commit":
+				cancel()
+				return teardownAssignmentAnchor{}, nil, ErrConflict
+			}
 		}
-		head := committed()
-		switch name {
-		case "missing_successor":
-			return teardownAssignmentAnchor{}, ErrConflict
-		case "invalid_successor":
-			// Preserve the exact sequence and installation, substitute only the hash.
-			head.Hash[0] ^= 1
-		case "cancelled_after_commit":
-			cancel()
+		if !recovering && calls == 2 {
+			if reads != 8 || len(nonces) != 13 {
+				t.Fatal("custody refreshed before successor comparison")
+			}
+			if name == "replayed_custody" {
+				return saved.Successor, firstSig, nil
+			}
 		}
-		return head, nil
+		head, sig, err := reply(step, nonce)
+		if calls == 1 {
+			firstSig = bytes.Clone(sig)
+		}
+		return head, sig, err
+	}}
+	for _, key := range [][32]byte{[32]byte(issuer.Witness), export.Keys[0], export.Keys[1], scope.Key} {
+		bad := handoff
+		bad.custody.key = key
+		if out, state, err := s.releaseColdTeardownPairs(ctx, reader, issuer, export, bad, *signed, authorize); err != ErrConflict || out != nil || state != nil || reads != 0 || approvals != 0 || calls != 0 {
+			t.Fatal("shared key reached release")
+		}
 	}
 	out, state, err := release(request)
-	if calls != 1 {
-		t.Fatal("missing postcommit observation", err)
+	wantCalls := 1
+	releaseOK := name == "exact" || name == "recovery_custody_change" || name == "restart" || name == "process_restart" || name == "pin_drift" || name == "seed_drift" ||
+		name == "missing_at_recovery" || name == "changed_at_recovery"
+	if releaseOK || name == "replayed_custody" || name == "late_custody_change" || name == "replaced_during_sign" || name == "lost_reply" {
+		wantCalls = 2
+	}
+	if calls != wantCalls {
+		t.Fatal("postcommit observations", calls, wantCalls, err)
 	}
 	head := committed()
-	if name == "exact" {
+	if releaseOK {
 		if err != nil || out == nil || state == nil || state.expected.Successor != head ||
 			!bytes.Equal(out.Body, signed.Body) || !bytes.Equal(out.Signature, signed.Signature) || reads != 8 || len(nonces) != 13 {
 			t.Fatal("incomplete successor review", reads, len(nonces), err)
@@ -275,7 +411,10 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	} else if err != ErrConflict || out != nil || state != nil {
 		t.Fatal("failed handoff exposed review or issuer state", err)
 	}
-	if out, state, err := release(ctx); err == nil || out != nil || state != nil || calls != 1 || approvals != 1 {
+	if name == "drift_after_commit" && reads != 7 {
+		t.Fatal("missing failed successor read", reads)
+	}
+	if out, state, err := release(ctx); err == nil || out != nil || state != nil || calls != wantCalls || approvals != 1 {
 		t.Fatal("consumed predecessor reached a second disclosure", err)
 	}
 
@@ -285,13 +424,27 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	if err != nil {
 		t.Fatal(err)
 	}
-	after := issuer
-	after.Retained = head
-	source := node.pin.coldInstallationSource(node.nodes, node.want, scope, revision, s, reader.db, after, checked, locked)
-	expected := checked.pairedObservation(head)
-	recovered, err := s.recoverPairedRevalidation(ctx, reader, issuer, source, export, [32]byte(issuer.Witness), expected, *signed, retained)
-	if err != nil || recovered == nil || recovered.expected != expected || committed() != head {
+	recovering = true
+	beforeRecovery := reads
+	recovered, err := s.recoverColdTeardownPairs(ctx, reader, issuer, export, handoff, *signed, retained)
+	earlyRefusal := name == "pin_drift" || name == "seed_drift" || name == "missing_at_recovery" || name == "changed_at_recovery"
+	if earlyRefusal {
+		if err != ErrConflict || recovered != nil || reads != beforeRecovery {
+			t.Fatal("invalid retention reached installation review or released state", err, reads)
+		}
+	} else if name == "drift_after_commit" || name == "recovery_custody_change" {
+		if err != ErrConflict || recovered != nil || reads <= beforeRecovery {
+			t.Fatal("failed recovery disclosed state or missed recheck", err, reads)
+		}
+	} else if err != nil || recovered == nil || recovered.expected != checked.pairedObservation(head) {
 		t.Fatal("recovery from retained issuer evidence", err)
+	}
+	wantCalls += 2
+	if earlyRefusal || name == "drift_after_commit" {
+		wantCalls--
+	}
+	if calls != wantCalls || committed() != head || approvals != 1 {
+		t.Fatal("incomplete recovery or repeated disclosure", calls, approvals)
 	}
 	auditChainVerifies(t, ctx, s.db)
 }
