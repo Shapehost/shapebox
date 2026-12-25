@@ -60,7 +60,7 @@ This design proposes:
 The store has two verifiers:
 
 - `verifyLocked` (`internal/checkpoint/store.go:390-488`) is the ordinary, strict one.
-  Its callers are `Verify` (`checkpoint/store.go:510`), `ClaimResume`
+  Its callers are `Verify` (`checkpoint/store.go:519`), `ClaimResume`
   (`internal/checkpoint/ownership.go:278`), `Retire` (`ownership.go:406`) and `Collect`
   without integrity evidence (`internal/checkpoint/collection.go:273-274`). It refuses an export hold with
   `ErrBusy` and reports storage errors without assigning a damage class. Since

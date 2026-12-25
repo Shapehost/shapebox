@@ -110,6 +110,64 @@ func (r readerMustNotRun) Read([]byte) (int, error) {
 	return 0, nil
 }
 
+type blockedCheckpointReader struct {
+	entered, release chan struct{}
+	data             string
+	err              error
+}
+
+func (r *blockedCheckpointReader) Read(p []byte) (int, error) {
+	close(r.entered)
+	<-r.release
+	return copy(p, r.data), r.err
+}
+
+type checkpointWriteCounter struct{ calls int }
+
+func (w *checkpointWriteCounter) Write(p []byte) (int, error) {
+	w.calls++
+	return len(p), nil
+}
+
+func TestCheckpointContextReaderAfterBlockedRead(t *testing.T) {
+	failure := errors.New("source read failed")
+	for _, tc := range []struct {
+		name, data       string
+		readErr, wantErr error
+		live             bool
+	}{
+		{"data", "late", nil, context.Canceled, false},
+		{"data and EOF", "late", io.EOF, context.Canceled, false},
+		{"EOF", "", io.EOF, context.Canceled, false},
+		{"read error", "", failure, failure, false},
+		{"data and read error", "late", failure, failure, false},
+		{"live data and EOF", "live", io.EOF, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			src := &blockedCheckpointReader{make(chan struct{}), make(chan struct{}), tc.data, tc.readErr}
+			go func() {
+				<-src.entered
+				if !tc.live {
+					cancel()
+				}
+				close(src.release)
+			}()
+			var dst checkpointWriteCounter
+			n, err := io.CopyBuffer(&dst, &checkpointContextReader{ctx, src}, make([]byte, 16))
+			var wantBytes int64
+			var wantWrites int
+			if tc.live {
+				wantBytes, wantWrites = int64(len(tc.data)), 1
+			}
+			if err != tc.wantErr || n != wantBytes || dst.calls != wantWrites {
+				t.Fatalf("copied %d bytes in %d writes, error %v", n, dst.calls, err)
+			}
+		})
+	}
+}
+
 type checkpointLoaderFake struct {
 	calls *[]string
 	fail  bool

@@ -263,6 +263,28 @@ The general M3 stop conditions, and:
 - a K-gate's writer probe digest mismatch (record it; it is the finding);
 - free space under 10 GiB on the checkpoint filesystem.
 
+### Blocked checkpoint I/O (CKP-24)
+
+Stop the gate if a checkpoint request times out while a read, clone or
+sync may still be pending. [Cancellation checks](../reports/checkpoint-exit-proof-2026-12-14.md#late-reads-and-artifact-syncs)
+take effect after control returns to the helper. A timeout gives no proof
+of process exit, publication or cleanup.
+
+1. Pause new injections and retries. Preserve the affected machine, its
+   holds, intent and staging files. Skip teardown for that machine. Do
+   not restart the helper, kill the VMM or remove files to clear the wait.
+2. Record the operation and checkpoint IDs, command digest, host boot ID,
+   last observed stage, deadline and elapsed time. Use available journal
+   and control-plane observations. If a probe would wait on the same
+   filesystem or lock, record the state as unknown and escalate to the
+   storage operator.
+3. When I/O resumes, reconcile the original operation with its durable
+   receipt, ownership and holds. For an unsettled suspend, use the
+   [residue classification](../design/checkpoint-post-pause-recovery.md#2-residue-classes)
+   to identify the applicable recovery procedure. If the evidence is
+   missing or inconsistent, keep the machine held and escalate. Record
+   the final outcome even if the request returned after the deadline.
+
 ## Teardown
 
 Stop each writer through exec (`systemctl stop agents-cloud-checkpoint-io` in
