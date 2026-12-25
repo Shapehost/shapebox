@@ -289,6 +289,12 @@ func TestUpgradePlanCurrentSourceHistoryOrder(t *testing.T) {
 		if got, err := source.verifyScan(t.Context(), scan); err != nil || got == nil || !maps.Equal(got, f.e.Consumed) {
 			t.Fatalf("history length %d returned %v %v", len(journal), got, err)
 		}
+		responder := fixtureCurrentResponder(source, key, &reply, scan)
+		reader := source
+		reader.Fetch = responder.reply
+		if got, err := reader.verifyScan(t.Context(), scan); err != nil || got == nil || !maps.Equal(got, f.e.Consumed) {
+			t.Fatalf("responder history length %d returned %v %v", len(journal), got, err)
+		}
 	}
 	check()
 	for i, attempt := range upgradeRetryFixture() {
@@ -305,6 +311,13 @@ func TestUpgradePlanCurrentSourceHistoryOrder(t *testing.T) {
 	if got, err := source.verifyScan(t.Context(), scan); got != nil || !errors.Is(err, ErrRecoveryRequired) {
 		t.Fatalf("accepted reordered proofs %v %v", got, err)
 	}
+	// Even a matching external digest cannot legitimize reordered proofs.
+	responder := fixtureCurrentResponder(source, key, &reply, scan)
+	responder.sign = func(context.Context, []byte) ([]byte, error) {
+		t.Fatal("signed reordered proofs")
+		return nil, ErrRecoveryRequired
+	}
+	requireCurrentRefusal(t, t.Context(), responder, source.NodeID, [32]byte{1})
 }
 
 func TestUpgradePlanCurrentSourceBounds(t *testing.T) {
