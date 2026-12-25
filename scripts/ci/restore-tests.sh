@@ -3,6 +3,9 @@
 set -euo pipefail
 umask 077
 cd "$(git rev-parse --show-toplevel)"
+if (( $# )); then
+  [[ $# == 1 && $1 == --hosted-disks && ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+fi
 for name in $(compgen -e); do
   case "$name" in PG*|SHAPEBOX_TEST_*) unset "$name";; esac
 done
@@ -116,6 +119,73 @@ run_cases ./internal/machines ControlPlaneDisasterRecovery \
   ControlPlaneDisasterRecovery/restore_reconciles_artifact_list_with_restored_publications \
   ControlPlaneDisasterRecovery/{post-restore_mismatch_fences_and_blocks_startup,fenced_restore_after_a_key_compromise} \
   ControlPlaneDisasterRecovery/interrupted_restore_requires_a_fresh_target/{pg_restore,receipt}
+# Keep the server, its credentials and the disposable bucket within this
+# one hosted test. The outer cleanup removes its files after the server exits.
+if [[ ${1-} == --hosted-disks ]]; then
+  (
+    store=$tmp/seaweed
+    mkdir -p "$store/data"
+    curl --fail --silent --show-error --location --retry 3 \
+      https://github.com/seaweedfs/seaweedfs/releases/download/4.53/linux_amd64.tar.gz -o "$store/weed.tar.gz"
+    echo "d1a7dec9f48d8b33895a0ea8951971defc2dc5312906dcc76fa5a5f74a6ee90d  $store/weed.tar.gz" | sha256sum --check
+    tar -xzf "$store/weed.tar.gz" -C "$store" weed
+    echo "fa936e61bfb11f33c1f823045c4007e7da4b8b38bb6adc3b970f132d832e805b  $store/weed" | sha256sum --check
+    bucket=sb-dr-$(openssl rand -hex 8)
+    access=$(openssl rand -hex 16)
+    secret=$(openssl rand -hex 32)
+    endpoint=http://127.0.0.1:8333
+    (
+      cd "$store"
+      # Start with a private environment and keep credentials out of argv.
+      for name in $(compgen -e); do export -n "$name"; done
+      export HOME="$store" TMPDIR="$store" PATH=/usr/bin:/bin
+      export AWS_ACCESS_KEY_ID="$access" AWS_SECRET_ACCESS_KEY="$secret" S3_BUCKET="$bucket"
+      exec ./weed mini -dir="$store/data" -bucket="$bucket" -ip=127.0.0.1 -ip.bind=127.0.0.1 \
+        -webdav=false -admin.ui=false -admin.port=12535 -admin.port.grpc=22535 -admin.port.legacy=0 \
+        -metricsPort=0 -master.port=9333 -master.port.grpc=19333 -volume.port=9340 -volume.port.grpc=19340 \
+        -volume.port.public=0 -filer.port=8888 -filer.port.grpc=18888 -filer.port.public=0 \
+        -s3.port=8333 -s3.port.grpc=18333 -s3.port.https=0 -s3.port.iceberg=0 -s3.port.lance=0 -debug=false
+    ) >"$store/server.log" 2>&1 &
+    server=$!
+    stop_store() {
+      local rc=$?
+      kill "$server" || rc=1
+      wait "$server" || [[ $? == 143 ]] || rc=1
+      echo 'Disposable object store stopped'
+      exit "$rc"
+    }
+    trap stop_store EXIT
+    trap 'exit 1' INT TERM HUP
+    # Only send credentials once our own loopback listener rejects anonymous reads.
+    ready=false
+    anonymous=none
+    signed=none
+    for attempt in {1..45}; do
+      kill -0 "$server"
+      listener=$(ss -Hltnp | awk -v pid="pid=$server," '
+        index($0, pid) && $4 !~ /^(127[.]0[.]0[.]1|\[::1\]):/ { bad=1 }
+        index($0, pid) && $4 == "127.0.0.1:8333" { found=1 }
+        END { print bad ? "unexpected" : found ? "ready" : "pending" }')
+      [[ $listener != unexpected ]] || { echo 'Unexpected object store listener' >&2; exit 1; }
+      if [[ $listener == ready ]]; then
+        anonymous=$(curl -q --noproxy '*' -s --max-time 2 -o /dev/null -w '%{http_code}' "$endpoint/") || anonymous=error
+        if [[ $anonymous == 403 ]]; then
+          signed=$(curl -q --noproxy '*' -s --max-time 2 -o /dev/null -w '%{http_code}' --head \
+            --aws-sigv4 aws:amz:us-east-1:s3 --config - "$endpoint/$bucket" <<<"user = \"$access:$secret\"") || signed=error
+          if [[ $signed == 200 ]]; then
+            ready=true
+            break
+          fi
+        fi
+      fi
+      sleep 1
+    done
+    [[ $ready == true ]] || { echo "Bucket readiness failed ($listener, GET $anonymous, HEAD $signed)" >&2; exit 1; }
+    SHAPEBOX_TEST_RECOVERY_DISKS=1 SHAPEBOX_TEST_S3_ENDPOINT="$endpoint" SHAPEBOX_TEST_S3_BUCKET="$bucket" \
+      SHAPEBOX_TEST_S3_ACCESS_KEY="$access" SHAPEBOX_TEST_S3_SECRET_KEY="$secret" \
+      run_cases ./internal/machines ScheduledFencedDiskRecovery ScheduledFencedDiskRecovery{,/schedule}
+  )
+fi
 remaining=$(sql "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" "SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'")
 [[ $remaining == 0 ]]
 echo 'No restore target database left'
