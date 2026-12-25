@@ -236,11 +236,10 @@ func jointHistoryFixture(t *testing.T, q RecoveryInventoryRequest, history joint
 		t.Fatal("invalid admission")
 	}
 	q.Owners = []RecoveryOwnerClaim{start.Owner}
-	prepared := add(id, id, uid, start.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
-	if start.Restart || paired {
-		// Match the clean filesystem sizes reported by teardownShutdown.
-		prepared = resizeInventoryDisks(t, q, id, id, teardownDiskBytes)
-	}
+	add(id, id, uid, start.CommandSHA256, time.Now().UTC().Add(-2*time.Second))
+	// Every source, including the standalone assignment, must match
+	// the clean filesystem sizes reported by teardownShutdown.
+	prepared := resizeInventoryDisks(t, q, id, id, teardownDiskBytes)
 	m := teardownMachine(t, q, id)
 	run := func(m *PersistentManager, head, digest string) {
 		t.Helper()

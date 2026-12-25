@@ -982,16 +982,25 @@ func jointComparator(t *testing.T, history jointHistory) {
 		must(err)
 		request := ApplyInput{Input: in, PlanBytes: selected, PlanSHA256: FileSHA256(selected), Confirm: candidatePlan.Host.Hostname}
 		comparison := mixedApplyReview{review: req, record: record}
+		// The witness and both SQL responders must remain idle when
+		// the independently retained record pin differs.
+		wrong := comparison
+		wrong.record.pin[0] ^= 1
+		if compareSelectedInventoryBeforeApply(ctx, env, request, nil, nil, &wrong) != errInventoryPreview ||
+			locks != 3 || reads != 6 || checkpoints != 8 || refreshes != 3 || bound != 3 || len(challenges) != 6 {
+			t.Fatal("mixed record substitution reached authority")
+		}
+		released()
 		must(compareSelectedInventoryBeforeApply(ctx, env, request, nil, nil, &comparison))
 		released()
-		if locks != 3 || reads != 9 || checkpoints != 12 || refreshes != 3 || bound != 6 || len(challenges) != 9 {
+		if locks != 4 || reads != 9 || checkpoints != 12 || refreshes != 3 || bound != 6 || len(challenges) != 9 {
 			t.Fatal("incomplete mixed pre-apply comparison", locks, reads, checkpoints, refreshes, bound, len(challenges))
 		}
 		send(first.commitment)
 		// After one more complete walk SQL demotes the second administrator.
 		// Refuse before contacting the witness again, even with intact files.
 		if compareSelectedInventoryBeforeApply(ctx, env, request, nil, nil, &comparison) != errInventoryPreview || ctx.Err() != nil ||
-			locks != 4 || reads != 11 || checkpoints != 14 || refreshes != 3 || bound != 8 || len(challenges) != 10 {
+			locks != 5 || reads != 11 || checkpoints != 14 || refreshes != 3 || bound != 8 || len(challenges) != 10 {
 			t.Fatal("mixed authority change failed to stop review", locks, reads, checkpoints, refreshes, bound, len(challenges))
 		}
 		released()
