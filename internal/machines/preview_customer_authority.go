@@ -2,6 +2,9 @@ package machines
 
 import "encoding/binary"
 
+const customerApprovalDomain = "shapebox/customer-preview-approval/v1\x00"
+const customerApprovalSize = len(customerApprovalDomain) + 6*32 + 2*8
+
 // The operator retains InvalidThrough independently of the project database.
 // A restore invalidates every generation through that floor, inclusively.
 // Before the first restore the floor is zero.
@@ -20,9 +23,8 @@ func (p customerApproval) message(nonce [32]byte) ([]byte, error) {
 		return nil, ErrInvalid
 	}
 	// Both IDs are exactly 32 lowercase hexadecimal ASCII bytes.
-	const domain = "shapebox/customer-preview-approval/v1\x00"
-	b := make([]byte, 0, len(domain)+6*32+2*8)
-	b = append(b, domain...)
+	b := make([]byte, 0, customerApprovalSize)
+	b = append(b, customerApprovalDomain...)
 	b = append(b, nonce[:]...)
 	b = append(b, p.Installation[:]...)
 	b = append(b, p.Assignment[:]...)

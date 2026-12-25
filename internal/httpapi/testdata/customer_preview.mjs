@@ -1,0 +1,102 @@
+// Exercise the shipped dashboard's native cross-site form submission. The
+// fixture supplies only loopback listeners and the two ephemeral TLS pins.
+import assert from 'node:assert/strict';
+import {loadBrowser} from '../../../scripts/lab/snapshot_recovery_browser.mjs';
+
+let browser, stage='startup', passed=false;
+try {
+  let input='';
+  process.stdin.setEncoding('utf8');
+  for await (const part of process.stdin) input+=part;
+  const {dashboardAddr,gatewayAddr,pins,token,project,machine,host}=JSON.parse(input);
+  for (const address of [dashboardAddr,gatewayAddr]) {
+    assert.match(address,/^127\.0\.0\.1:[1-9]\d{0,4}$/);
+    assert.ok(Number(address.split(':')[1])<=65535);
+  }
+  assert.match(host,/^[a-f0-9]{32}\.apps\.example\.org$/);
+  assert.ok(Array.isArray(pins) && pins.length===2 && pins[0]!==pins[1]);
+  for (const pin of pins) {
+    assert.match(pin,/^[A-Za-z0-9+/]{43}=$/);
+    assert.equal(Buffer.from(pin,'base64').toString('base64'),pin);
+  }
+  const dashboard='https://console.example.com', preview='https://'+host+':8443';
+  const bootstrap=preview+'/_agents/bootstrap';
+  const {chromium}=await loadBrowser(process.env.SHAPEBOX_PLAYWRIGHT_MODULE);
+  browser=await chromium.launch({headless:true,args:[
+    '--no-proxy-server',
+    '--host-resolver-rules=MAP console.example.com '+dashboardAddr+', MAP '+host+' '+gatewayAddr+', MAP * ~NOTFOUND',
+    '--ignore-certificate-errors-spki-list='+pins.join(','),
+  ]});
+  const context=await browser.newContext({serviceWorkers:'block'});
+  context.setDefaultTimeout(10000);
+  await context.route('**/*',route=>{
+    const {origin}=new URL(route.request().url());
+    return origin===dashboard || origin===preview ? route.continue() : route.abort();
+  });
+  await context.routeWebSocket('**/*',socket=>socket.close());
+  await context.addCookies([{name:'__Host-shapebox',value:token,url:dashboard+'/',
+    secure:true,httpOnly:true,sameSite:'Lax'}]);
+  stage='dashboard';
+  const page=await context.newPage();
+  await page.goto(dashboard+'/');
+  await page.waitForFunction(()=>csrf && previewEnabled && window.AgentsPreviewUI && !el('workspace').hidden);
+
+  stage='prepare';
+  // Reuse the route already bound to this fixture. The dashboard's api()
+  // sends the real session CSRF header for both admission and ticket issue.
+  const panel=await page.evaluateHandle(async ({project,machine})=>{
+    const ui=new window.AgentsPreviewUI({element:el,api,project,machine,onDismiss:()=>ui.dispose()});
+    el('machine-area').hidden=false;
+    el('preview-panel').hidden=false;
+    ui.pending={key:'first',port:8080};
+    await ui.prepare();
+    return ui;
+  },{project,machine});
+  assert.equal(await page.locator('#preview-open-form').getAttribute('action'),bootstrap);
+  const ticket=await panel.evaluate(ui=>ui.ticket===el('preview-ticket').value ? ui.ticket : null);
+  assert.ok(ticket);
+
+  stage='submit';
+  const [popup,post]=await Promise.all([
+    context.waitForEvent('page'),
+    context.waitForEvent('request',req=>req.url()===bootstrap && req.isNavigationRequest()),
+    page.locator('#preview-open').click(),
+  ]);
+  assert.equal(post.method(),'POST');
+  assert.equal(await post.headerValue('origin'),dashboard);
+  stage='headers';
+  assert.equal(await post.headerValue('content-type'),'application/x-www-form-urlencoded');
+  assert.equal(await post.headerValue('cookie'),null);
+  stage='form';
+  const fields=new URLSearchParams(post.postData());
+  assert.deepEqual([...fields.keys()],['token']);
+  assert.ok(fields.get('token')===ticket);
+  stage='response';
+  assert.equal((await post.response())?.status(),200);
+
+  stage='preview';
+  await popup.waitForURL(preview+'/');
+  assert.equal(await popup.title(),'Preview fixture');
+  assert.ok(await popup.evaluate(()=>window.opener===null && document.cookie===''));
+  assert.equal(page.url(),dashboard+'/');
+  stage='cookies';
+  const [session]=await context.cookies(preview);
+  assert.equal(session.name,'__Host-shapebox-preview');
+  assert.ok(session.secure && session.httpOnly && session.sameSite==='Strict');
+  assert.equal(session.domain,host);
+  assert.equal(session.path,'/');
+  assert.ok(session.value && session.value!==token && session.value!==fields.get('token'));
+  assert.deepEqual((await context.cookies(preview)).map(c=>c.name),[session.name]);
+  assert.deepEqual((await context.cookies(dashboard)).map(c=>c.name),['__Host-shapebox']);
+  stage='ticket cleanup';
+  await page.waitForFunction(ui=>ui.ticket===null && !el('preview-ticket').value &&
+    !el('preview-open-form').hasAttribute('action') && el('preview-open').disabled,panel);
+  await panel.dispose();
+  passed=true;
+} catch {
+  process.exitCode=1;
+} finally {
+  const version=browser?.version() ?? '';
+  try { await browser?.close(); } catch { passed=false; process.exitCode=1; }
+  console.log(JSON.stringify({passed,stage,version}));
+}

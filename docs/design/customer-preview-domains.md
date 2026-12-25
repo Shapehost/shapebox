@@ -796,3 +796,122 @@ The operator still has to protect higher directories and supply the
 expected scope, policy, authority and withdrawal floor independently.
 The descriptors close on return. Later requests still require live
 checks. The installed gateway does not yet select this reader.
+
+## Local operator approval on 17 December 2026
+
+The [Unix client](../../internal/machines/preview_customer_operator.go)
+loads one assignment from a private file. The installer must independently
+supply the expected scope, dashboard and shared origin, record digest,
+absolute socket path, Ed25519 public key and minimum invalidated generation.
+Use a dedicated socket for each assignment. Protect the socket and its
+parent directories from other users. The signature authenticates the
+decision. The protocol provides no client authentication or encryption.
+
+For each check the client opens a Unix stream, writes the ASCII prefix
+`shapebox/customer-preview-query/v1`, one zero byte and a fresh 32-byte
+nonce, then closes the write half. The operator returns the exact
+[approval message](../../internal/machines/preview_customer_authority.go)
+for that nonce followed by its 64-byte Ed25519 signature and EOF.
+The operator independently selects the current assignment and withdrawal
+floor. No request field chooses a decision. Cancellation, extra bytes,
+missing EOF, an invalid signature or a floor below the configured minimum
+blocks approval. The exchange shares the two-second budget of the
+database checks around it.
+
+The Unix HTTP fixture uses a temporary socket and a simulated signer.
+It exercises the file loader, dashboard and gateway together. Deployment
+still requires an independently maintained operator, protected installation
+inputs, certificate selection and fresh authorization during TLS handling.
+The control-plane command continues to use its existing shared listener.
+
+A supervisor can sample [PublicationCurrent](../../internal/machines/preview_customer_current.go)
+on a loaded assignment without opening a browser session. It checks the
+stored proof before and after a fresh operator challenge. Cancellation
+or withdrawal before the first check prevents an operator call. A
+successful sample grants no authority for a later handshake or request.
+
+## Customer TLS approval on 17 December 2026
+
+A [loaded assignment](../../internal/machines/preview_customer_tls.go)
+can now supply a TLS configuration for one customer base. The dashboard
+and preview origins must match exactly, including ports. The operator
+supplies the reviewed browser site, an independent assertion of dedicated
+use of the registration, the dashboard chain, wildcard certificate and
+key, trust anchors and time window. The window cannot extend past the
+assignment expiry.
+
+The [selector](../../internal/previeworigin/customer_listener.go)
+checks current control before reviewing the site and again before
+publishing the validated certificate. Each new handshake uses its own
+context for checks at ClientHello selection, certificate retrieval and
+connection verification. Each check requires a fresh signed decision
+between database reads. There is no default certificate and session
+tickets are disabled. A route-shaped server name selects a certificate.
+It grants no access to the application.
+
+The [integration test](../../internal/httpapi/preview_customer_tls_integration_test.go)
+uses a temporary CA, an in-memory stream and a disposable database.
+Two handshakes used the reviewed wildcard after setup ended. An invalid
+route label failed even though the wildcard covered it. Withdrawal
+blocked the next handshake on the existing configuration and prevented
+a new publication. This does not drain an established connection.
+Listener installation, certificate renewal, admission limits before
+external lookups and public browser tests remain separate work.
+
+## Gateway handshake limits on 17 December 2026
+
+The [customer gateway](../../internal/previewgateway/customer_handshake.go)
+uses its own policy and assignment to construct the TLS configuration.
+Before a route-shaped ClientHello invokes an external check, the gateway
+charges the direct peer and then the anonymous global rate. The peer key
+groups IPv4 addresses across ports and IPv6 addresses by /64. Handshakes
+use separate buckets from HTTP requests. All certificate publications
+on the same gateway share those handshake buckets and a limit of 32
+concurrent approved or pending handshakes. A full pool refuses work
+without waiting. The handshake context releases its slot on completion
+or failure. The server still needs deadlines for reading the ClientHello
+and finishing TLS.
+
+Gateway shutdown can occur after configuration selection while the
+handshake context is still live. The gateway checks its lifetime before
+and after certificate lookup and connection verification. A shutdown
+during either operator check invalidates the callback result.
+
+The [loopback test](../../internal/httpapi/preview_customer_connection_integration_test.go)
+kept one verified TLS 1.3 connection open for four HTTP/1.1 requests.
+A different Host returned 421. The correct Host redeemed the same
+ticket and received one secure host-only cookie. Replay returned 403.
+After withdrawal a second outstanding ticket returned 403 on the
+existing connection. None of the refusals set a cookie. This checks
+bootstrap authorization on an open connection. It does not demonstrate
+termination of an active guest stream.
+
+## Chromium form submission on 17 December 2026
+
+The [browser test](../../internal/httpapi/preview_customer_browser_integration_test.go)
+runs the HTTPS dashboard and customer gateway on separate loopback ports.
+Chromium maps exactly two fixture hostnames to those addresses and
+accepts the two temporary public keys by their SHA-256 SPKI pins.
+The test requires Node, Playwright, Chromium and a disposable
+`shapebox_test` database on a literal loopback address. Set
+`SHAPEBOX_TEST_DATABASE_URL` to that database before running the test.
+
+```sh
+SHAPEBOX_CUSTOMER_BROWSER=1 go test -tags integration -count=1 -v \
+  -run '^TestCustomerPreviewBrowser$' ./internal/httpapi
+```
+
+The [driver](../../internal/httpapi/testdata/customer_preview.mjs) supplies
+a fixture session and selects an existing machine and route key through
+the dashboard's preview component. It uses the shipped API client, CSRF
+handling and form. Chromium posts one ticket in a new tab. The gateway
+sees a cross-site POST with the dashboard Origin and no cookies. Its
+response sets one secure, HTTP-only, host-only Strict cookie. The next
+request carries that exact cookie and no Referer. The new tab has no
+opener and cannot read the cookie. The dashboard clears the ticket and
+form destination and disables the open button.
+
+The guest page is a fixture. The test bypasses interactive login and
+machine selection, simulates DNS proof and operator approval, and uses
+temporary certificate pins. It cannot establish public trust or show
+what an installed guest serves.

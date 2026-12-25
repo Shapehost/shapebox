@@ -294,11 +294,11 @@ func TestPreviewDataExactAcknowledgementAndCancellation(t *testing.T) {
 }
 
 func TestPreviewManagementDiscoveryBootstrapAndRevoke(t *testing.T) {
-	testPreviewManagement(t, false)
+	testPreviewManagement(t, false, false)
 }
 
 func TestCustomerPreviewManagement(t *testing.T) {
-	testPreviewManagement(t, true)
+	testPreviewManagement(t, true, false)
 }
 
 // Use the configured HTTPS dashboard origin and host-only session cookie.
@@ -375,15 +375,20 @@ func customerPreviewDashboard(t *testing.T, f *eventFixture, ctx context.Context
 	return h
 }
 
-func testPreviewManagement(t *testing.T, customer bool) {
+func testPreviewManagement(t *testing.T, customer, browser bool) {
 	t.Helper()
 	f, machine, _ := terminalRunningFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	timeout := 15 * time.Second
+	if browser {
+		timeout = time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	broker := previewrelay.New(ctx)
 	dashboard, baseOrigin := "https://console.control.test", "https://apps.preview.test:8443"
 	var withdraw func()
 	var binding *machines.CustomerPreview
+	var customerHandler *Handler
 	if customer {
 		// Customer registration needs known ICANN suffixes on all three sites.
 		dashboard, baseOrigin = "https://console.example.com", "https://apps.example.org:8443"
@@ -404,6 +409,7 @@ func testPreviewManagement(t *testing.T, customer bool) {
 	get := compatibilityGet(t, f)
 	if customer {
 		h := customerPreviewDashboard(t, f, ctx, broker, policy, binding)
+		customerHandler = h
 		// compatibilityGet uses only the URL to construct an in-process
 		// request. Both verbs use synthetic TLS metadata for the same host.
 		get = compatibilityGet(t, &eventFixture{handler: h, token: f.token, server: &httptest.Server{URL: dashboard}})
@@ -577,6 +583,14 @@ func testPreviewManagement(t *testing.T, customer bool) {
 			t.Fatalf("unsafe preview refusal, status %d want %d", w.Code, want)
 		}
 	}
+	wantSessions := 1
+	if browser {
+		if customerHandler == nil {
+			t.Fatal("customer dashboard required")
+		}
+		runCustomerBrowser(t, ctx, customerHandler, gateway, f.token, f.project, machine, host)
+		wantSessions++
+	}
 	token := issue()
 	refused(redeem(token, host, host), 403)
 	refused(redeem(token, host, host, "https://other.control.test"), 403)
@@ -615,11 +629,22 @@ func testPreviewManagement(t *testing.T, customer bool) {
 		t.Fatal("reissued consumed ticket")
 	}
 	if customer {
+		exchange := customerBootstrapConnection(t, ctx, gateway, host, origin)
+		extra := issue()
+		if extra == outstanding || extra == token {
+			t.Fatal("duplicate TLS bootstrap ticket")
+		}
+		exchange(extra, other, http.StatusMisdirectedRequest)
+		exchange(extra, host, http.StatusOK)
+		exchange(extra, host, http.StatusForbidden)
+		wantSessions++
+
 		unsent, err := attach(ctx, cookie.Value, host, nil)
 		if err != nil {
 			t.Fatal("second attachment", err)
 		}
 		withdraw()
+		exchange(outstanding, host, http.StatusForbidden)
 		if err = binding.DiscardPreviewAttachment(ctx, cookie.Value, other, unsent.Identity.AttachmentID); !errors.Is(err, machines.ErrUnauthorized) {
 			t.Fatal("discard on different host", err)
 		}
@@ -680,7 +705,7 @@ func testPreviewManagement(t *testing.T, customer bool) {
 		count(*), count(revoked_at) FROM preview_attachments WHERE preview_id=$1`, route.ID).Scan(&sessions, &attachments, &revoked); e != nil {
 		t.Fatal(e)
 	}
-	if sessions != 1 || attachments != 1 || revoked != 1 {
+	if sessions != wantSessions || attachments != 1 || revoked != 1 {
 		t.Fatalf("sessions=%d attachments=%d revoked=%d", sessions, attachments, revoked)
 	}
 }
