@@ -9415,3 +9415,16 @@ passed under race detection. Single and combined synthetic runs accepted
 an explained failure within tolerance and rejected missing errors or
 partial readings. Linux canary scripts were skipped locally. The required
 uninterrupted 72-hour observation remains open.
+
+### Node startup journal comparison on 25 December
+
+Local race tests passed the [journal](../../../internal/serviceinstall/upgrade_health_journal_test.go),
+[time window](../../../internal/serviceinstall/upgrade_health_window_test.go)
+and upgrade generation cases. The synthetic rows covered a retained stop,
+a changed anchor, repeated starts, process exit, revocation, dropped and
+malformed records. A changed clock or a read reaching the 180-second
+deadline returned no observation. Linux vet passed with integration tags.
+
+The [Linux reader and process comparison](../../design/upgrade-report.md#journal-evidence-at-node-startup)
+still await hosted tests. Installed systemd execution, independent proof
+of heartbeat acceptance and recovery after interruption remain open.
