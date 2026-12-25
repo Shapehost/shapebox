@@ -19,19 +19,48 @@ import (
 )
 
 func EnablePreviewRelay(handler http.Handler, b *previewrelay.Broker, ctx context.Context, policy *previeworigin.Policy) error {
+	return enablePreviewRelay(handler, b, ctx, policy, nil)
+}
+
+// EnableCustomerPreviewRelay binds one reviewed assignment before serving.
+// A missing customer must never select the shared preview store.
+func EnableCustomerPreviewRelay(handler http.Handler, b *previewrelay.Broker, ctx context.Context, policy *previeworigin.Policy, customer *machines.CustomerPreview) error {
+	if customer == nil {
+		return errors.New("customer preview assignment required")
+	}
+	return enablePreviewRelay(handler, b, ctx, policy, customer)
+}
+
+func enablePreviewRelay(handler http.Handler, b *previewrelay.Broker, ctx context.Context, policy *previeworigin.Policy, customer *machines.CustomerPreview) error {
 	h, ok := handler.(*Handler)
-	if !ok || b == nil || ctx == nil || policy == nil || h.machines == nil || !h.secure || policy.DashboardOrigin() != h.origin {
+	if !ok || h == nil || b == nil || ctx == nil || ctx.Err() != nil || policy == nil || h.machines == nil || !h.secure || policy.BaseOrigin() == "" || policy.DashboardOrigin() != h.origin {
 		return errors.New("preview requires TLS stores and matching policy")
+	}
+	if h.previewBroker != nil || h.previewPolicy != nil || h.customerPreview != nil {
+		return errors.New("preview relay already configured")
+	}
+	pinned := *policy
+	if customer != nil && (!customer.UsesStore(h.machines) || !customer.MatchesPolicy(pinned)) {
+		return errors.New("customer preview requires matching store and origin policy")
 	}
 	h.previewBroker = b
 	h.previewContext = ctx
-	h.previewPolicy = policy
+	h.previewPolicy = &pinned
+	h.customerPreview = customer
 	h.previewControlSlots = make(chan struct{}, relayControlCapacity)
 	h.previewDataSlots = make(chan struct{}, previewrelay.DataCapacity)
 	h.previewManagementSlots = streamlimit.New(previewManagementCapacity, h.shares)
 	h.startNodeRevocations(ctx)
 	return nil
 }
+
+// Keep startup bindings immutable. A stopped customer relay must not
+// expose management or node routes, or fall back to the shared store.
+func (h *Handler) previewEnabled() bool {
+	return h.previewBroker != nil && (h.customerPreview == nil ||
+		h.previewContext != nil && h.previewContext.Err() == nil)
+}
+
 func previewPath(path string) ([]string, bool) {
 	p := strings.Split(strings.TrimPrefix(path, "/v1/projects/"), "/")
 	return p, strings.HasPrefix(path, "/v1/projects/") && len(p) >= 4 && len(p) <= 6 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "previews"
@@ -70,7 +99,7 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 	if !ok {
 		return false
 	}
-	if h.previewBroker == nil {
+	if !h.previewEnabled() {
 		failure(w, 404, "not_found")
 		return true
 	}
@@ -90,6 +119,18 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 			failure(w, 503, "preview_unavailable")
 			return true
 		}
+		// Keep request credentials and cancellation, and bound database and
+		// relay work by the customer publication even for a slow upload.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stop := context.AfterFunc(h.previewContext, cancel)
+		defer stop()
+		if end, ok := h.previewContext.Deadline(); ok {
+			bounded, finish := context.WithDeadline(ctx, end)
+			defer finish()
+			ctx = bounded
+		}
+		r = r.WithContext(ctx)
 		management = h.customerPreview
 	}
 	project, machine := parts[0], parts[2]
@@ -99,6 +140,10 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 			Port uint16 `json:"port"`
 		}
 		if !decode(w, r, &in) {
+			return true
+		}
+		if !h.previewEnabled() {
+			failure(w, 404, "not_found")
 			return true
 		}
 		var wake machines.WakeResult
@@ -164,6 +209,10 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 		if !decode(w, r, &in) {
 			return true
 		}
+		if !h.previewEnabled() {
+			failure(w, 404, "not_found")
+			return true
+		}
 		switch parts[5] {
 		case "revoke":
 			rec, e := management.RevokePreview(r.Context(), p, project, machine, parts[4])
@@ -211,7 +260,7 @@ func (h *Handler) previewSocket(w http.ResponseWriter, r *http.Request) bool {
 	if !node && !data {
 		return false
 	}
-	if h.previewBroker == nil {
+	if !h.previewEnabled() {
 		failure(w, 404, "not_found")
 		return true
 	}

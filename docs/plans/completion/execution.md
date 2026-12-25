@@ -6112,6 +6112,56 @@ Both packages passed ordinary and integration vet. The isolated rollback
 entry test passed with no service manager. S08 remains open for external
 service control and installed verification.
 
+## Browser recovery after a malformed duplicate on 17 December
+
+At `6fb95c14d` the [dashboard replay fixture](../../../internal/httpapi/testdata/operation_dashboard_replay.mjs)
+passed three times with Chromium 151.0.7922.34 and disposable loopback
+PostgreSQL 16.16. Playwright supplied the first event stream with a
+valid leap-day timestamp and a duplicate cursor dated 30 February.
+The dashboard closed the native EventSource after two frames, showed
+the history warning and obtained a new pending snapshot after rejecting
+the duplicate. Manual refresh cleared the warning and reopened the
+stream against the Go server. Chromium then resumed from revision zero
+through a replacement handler and displayed success only after the
+operation GET confirmed revision two. Both handlers released their
+stream slots. The database stopped cleanly.
+
+The catalog and machine row were synthetic. The replacement handler ran
+in the same process. M2-05 still needs installed recovery evidence.
+
+## Customer preview cancellation and withdrawal on 17 December
+
+At `2d2faaab6` two [TLS fixture cases](../../../internal/previeworigin/customer_tls_test.go)
+reproduced a cancellation during the final clock read after proof lookup.
+Before the fix, selection returned a TLS configuration and the request
+check accepted the route. Both now reject the cancelled context. The
+preview origin suite passed three shuffled runs with the race detector.
+
+At `1f0519502` the [observation test](../../../internal/machines/preview_customer_observe_integration_test.go)
+blocked the audit write in PostgreSQL and confirmed that local withdrawal
+queued behind verification. Rejecting the audit left no proof, event or
+receipt. Reusing the challenge committed one matching proof and audit
+event. Withdrawal finished in both cases. Both outcomes passed three
+race runs on disposable PostgreSQL 16.16. The server stopped.
+
+The reader supplied a synthetic DNS answer and one process held the
+review. L17 still requires provider, replica, gateway and browser evidence.
+
+## Dashboard startup for customer previews on 17 December
+
+At `27569378e` the [HTTP fixture](../../design/customer-preview-domains.md#customer-http-management-and-bootstrap)
+used the customer relay initializer with a synthetic HTTPS dashboard.
+It refused a different store, mismatched origins and ports, missing
+bindings and attempts to replace an active relay. Only the reviewed
+wildcard and port were added to the dashboard form destinations.
+
+Six HTTP checks passed with the race detector on disposable PostgreSQL
+16.16. The startup and customer management tests then passed three
+shuffled runs. Both databases stopped. The HTTP preview unit tests,
+gateway race suite and integration vet passed. L17 remains open.
+The binding came from the fixture. The installed control plane still
+needs an independent assignment source and live approval service.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6320,6 +6370,21 @@ AMD64 integration build and both Linux vet configurations passed.
 Execution of these cases on hosted Linux remains pending. The fixture
 stops before freezing and cannot verify control of independent service
 writers or an installed rollback.
+
+## Browser replay and relay shutdown on 24 December
+
+Both [browser replay tests](../../../internal/httpapi/operation_events_integration_test.go)
+passed under the race detector with Chromium 151.0.7922.34 and PostgreSQL
+16.16. Native EventSource and the dashboard reconnected through a replacement
+handler, observed revisions 0, 1 and 2 and confirmed terminal state by GET.
+The handlers shared a process. Installed recovery remains open.
+
+The [HTTP tests](../../../internal/httpapi/preview_integration_test.go)
+cover cancelled startup with a valid binding and relay cancellation during
+create and revoke uploads. Before the second lifecycle check these returned
+503 and 403 respectively. Both now return 404. Eleven HTTP tests and the
+proof observation and TLS handshake tests passed under the race detector.
+These fixtures do not establish public DNS, TLS or customer browser isolation.
 
 ## Qualified identity and joint evidence on 24 December
 
@@ -6724,3 +6789,40 @@ the nine skipped cases after file confirmation. The macOS service suite
 passed. The Linux AMD64 integration binary contained the backup forms
 and isolated entry tests. Both Linux vet configurations passed. Hosted
 Linux execution and installed rollback qualification remain open.
+
+## Replacement event stream and ticket shutdown on 24 December
+
+The [dashboard replay](../../../internal/httpapi/testdata/operation_dashboard_replay.mjs)
+now waits for revision zero and one received frame on the replacement
+stream. A notification and snapshot left by the rejected stream can no
+longer satisfy that wait. Chromium 151.0.7922.34 passed both dashboard
+and native EventSource replay through revisions 0, 1 and 2 and confirmed
+terminal state by GET. Both browser tests required the same session
+cookie on both streams and on the lookup after reconnect. The dashboard
+test also checked the returned project, operation, status and revision
+before accepting the rendered result.
+
+The relay returned 404 when shutdown interrupted bootstrap ticket,
+creation and revocation uploads. Seven HTTP tests, proof observation
+and the TLS handshake test passed with race detection. Integration
+vet passed for all three packages. PostgreSQL 16.16 stopped cleanly.
+These loopback runs used replacement handlers in one process. Public
+gateway qualification and installed failover remain open.
+
+## Preview replay and TLS cancellation on 25 December
+
+The [TLS fixture](../../../internal/previeworigin/customer_tls_test.go)
+cancelled the context during the final validity check after a successful
+binding lookup. Selection, certificate retrieval, connection verification
+and request admission all refused. The two TLS callbacks each had to
+repeat the lookup after successful configuration selection. The preview
+origin package passed with race detection and shuffling.
+
+Both HTTP management cases checked the revoke response against the
+persisted row, including the customer dashboard origin and host-only
+cookie path. Shutdown during upload and customer proof observation
+passed. The native EventSource and dashboard replay tests passed in
+loopback Chromium with race detection and PostgreSQL 16.16. Both
+temporary database runs stopped cleanly. The tests used simulated
+origins and replacement handlers in one process. Public routing and
+installed failover remain open.

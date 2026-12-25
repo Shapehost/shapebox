@@ -1,6 +1,6 @@
-// Use the shipped dashboard and native EventSource. Only the catalog and machine row
-// are synthetic. Hold snapshot requests during the gap so polling cannot
-// finish this watch before the browser actually replays the events.
+// Use the shipped dashboard and native EventSource. The catalog, machine row
+// and initial malformed replay are synthetic. Hold snapshot requests during
+// the gap so polling cannot finish before the browser replays the events.
 import assert from 'node:assert/strict';
 import {loadBrowser} from '../../../scripts/lab/snapshot_recovery_browser.mjs';
 
@@ -33,14 +33,50 @@ try {
   stage='project';
   await page.goto(origin+'/');
   await page.locator('#project-select').selectOption(project);
+  // The server emits valid timestamps. Supply a duplicate over the native
+  // EventSource transport that Date.parse could normalize into March.
+  const cursor='v1:'+Buffer.from(project).toString('base64url')+':'+Buffer.from(operation).toString('base64url')+':0';
+  const frame=created_at=>'event: operation\nid: '+cursor+'\ndata: '+JSON.stringify({
+    operation_id:operation,revision:0,type:'operation.requested',created_at
+  })+'\n\n';
+  let initial;
+  await page.route(projectURL+'/operations/'+operation+'/events',async route=>{
+    initial=await page.evaluateHandle(()=>{
+      const sample={watch:operationEvents};
+      // Run after the dashboard handler but before its asynchronous GET
+      // can settle. A snapshot from the first valid event cannot suffice.
+      sample.watch.source.addEventListener('operation',()=>{
+        if(sample.watch.count===2)sample.atDuplicate=operationSnapshot;
+      });
+      return sample;
+    });
+    await route.fulfill({contentType:'text/event-stream',body:
+      frame('2024-02-29T12:00:00.123456Z')+frame('2026-02-30T12:00:00Z')});
+  },{times:1});
   stage='machine';
   await page.getByRole('button',{name:'View operation',exact:true}).click();
+  stage='invalid duplicate';
+  await page.waitForFunction(()=>operationEvents===null &&
+    eventNotice.includes('history could not be verified'));
+  await page.waitForFunction(({watch,atDuplicate})=>watch.source.readyState===EventSource.CLOSED &&
+    atDuplicate?.revision===0 && operationSnapshot!==atDuplicate &&
+    operationSnapshot?.id===watch.operation && operationSnapshot.revision===0 &&
+    operationSnapshot.state==='pending' && operationNotification?.revision===0,initial);
+  assert.deepEqual(await initial.evaluate(({watch})=>[watch.revision,watch.count]),[0,2]);
+  assert.match(await page.locator('#machine-message').innerText(),/history could not be verified/);
+  await initial.dispose();
+  stage='manual refresh';
+  await page.locator('#refresh-machines').click();
   stage='first notification';
+  // The old notification and snapshot can still show revision zero.
+  // Wait for the replacement stream itself to receive its first frame.
   await page.waitForFunction(id=>operationNotification?.id===id &&
     operationNotification.revision===0 && operationSnapshot?.revision===0 &&
-    operationEvents?.refreshing===false,operation);
+    operationEvents?.operation===id && operationEvents.revision===0 &&
+    operationEvents.count===1 && operationEvents.refreshing===false,operation);
   const status=page.locator('#machine-operation');
   assert.match(await status.innerText(),/: pending/);
+  assert.equal(await page.evaluate(()=>eventNotice),'');
   const watch=await page.evaluateHandle(()=>operationEvents);
   assert.deepEqual(await watch.evaluate(w=>[w.revision,w.count,w.errors]),[0,1,0]);
   hold=true;
@@ -61,7 +97,13 @@ try {
   }
   assert.match(await status.innerText(),/: pending/);
   stage='confirmed snapshot';
+  const terminal=page.waitForResponse(response=>
+    response.url()===projectURL+'/operations/'+operation && response.request().method()==='GET');
   release();
+  const response=await terminal;
+  assert.equal(response.status(),200);
+  const {ID,ProjectID,Status,Revision}=await response.json();
+  assert.deepEqual([ID,ProjectID,Status,Revision],[operation,project,'succeeded',2]);
   await page.waitForFunction(id=>operationSnapshot?.id===id && operationSnapshot.revision===2 &&
     operationSnapshot.state==='succeeded' && operationEvents===null,operation);
   assert.ok((await status.innerText()).startsWith('Lifecycle operation '+operation+': succeeded'));

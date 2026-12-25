@@ -301,6 +301,57 @@ func TestCustomerTLSHandshakes(t *testing.T) {
 	testCustomerIdle(t, start, a, openIdle)
 	testCustomerDeadline(t, start, a, openIdle)
 	left, _, leftHost := open(a, 11, "", false)
+	for _, stage := range []string{"selection", "certificate", "verification", "request"} {
+		t.Run("cancel_after_binding_"+stage, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			armed := stage == "selection" || stage == "request"
+			verified := false
+			// Cancel during the validity check after a successful proof lookup.
+			local := &customerTLS{
+				current: func(ctx context.Context, project, origin string, generation int64) bool {
+					verified = listener.current(ctx, project, origin, generation)
+					return verified
+				},
+				now: func() time.Time {
+					if armed && verified {
+						cancel()
+					}
+					return listener.now()
+				},
+			}
+			local.active.Store(listener.active.Load())
+			switch stage {
+			case "selection":
+				if cfg, err := local.selectConfig(ctx, leftHost); cfg != nil || err != ErrInvalid {
+					t.Fatal("returned TLS configuration after cancellation")
+				}
+			case "certificate", "verification":
+				cfg, err := local.selectConfig(ctx, leftHost)
+				if err != nil || cfg == nil || !verified || ctx.Err() != nil {
+					t.Fatal("expected live TLS selection", err)
+				}
+				// Require a new successful lookup in the callback itself.
+				verified, armed = false, true
+				if stage == "certificate" {
+					cert, err := cfg.GetCertificate(&tls.ClientHelloInfo{ServerName: leftHost})
+					if cert != nil || err != ErrInvalid {
+						t.Fatal("returned certificate after cancellation")
+					}
+				} else if err := cfg.VerifyConnection(tls.ConnectionState{ServerName: leftHost}); err != ErrInvalid {
+					t.Fatal("verified connection after cancellation")
+				}
+			case "request":
+				c := customerConnection{listener: local, conn: left.conn, revision: left.revision}
+				if err := c.checkRoute(ctx, a, a, "app", 11, leftHost); err != ErrInvalid {
+					t.Fatal("accepted request after cancellation")
+				}
+			}
+			if !verified || ctx.Err() != context.Canceled {
+				t.Fatal("did not reach cancellation after proof lookup")
+			}
+		})
+	}
 	right, _, rightHost := open(b, 22, ":8443", false)
 	for _, err := range []error{
 		left.checkRoute(t.Context(), b, a, "app", 22, rightHost),
