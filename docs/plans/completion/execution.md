@@ -9009,3 +9009,15 @@ recorded 134 passes without skips, including the new future heartbeat
 case during takeover. Both runs passed three Android capture replays,
 reported no leftover test databases or roles and stopped both servers.
 The general workflow preceded the preview stream regression test.
+
+## Managed PostgreSQL restore and scheduled copy
+
+The non-root [restore runner](../../../scripts/ci/restore-tests.sh)
+now requires nine additional passes across four tests. A focused local
+PostgreSQL 16 run with the race detector passed all nine without skips.
+Both clusters passed the database and role cleanup checks and stopped.
+Public and named schema restores matched the superuser baseline. The
+tests also exercised missing privileges, a grant and retry, a non-superuser
+restore check and recovery from a local copy after pruning. Other client
+major versions were simulated. Off-site durability and installed recovery
+remain unverified by these fixtures.

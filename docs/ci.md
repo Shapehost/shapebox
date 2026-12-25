@@ -526,6 +526,12 @@ the race detector. A skipped case, a missing required pass, a leftover
 temporary database, a leftover test role or a failed server shutdown fails
 the job. The source keeps its original empty test database until shutdown.
 
+The managed-role tests compare public and named schema restores with a
+superuser baseline, check refusal before writes and retry after a grant.
+Client preflight uses PostgreSQL 16 binaries and simulated version
+mismatches. The scheduled copy test restores from another local directory
+after retention removes the original. It cannot establish off-site durability.
+
 Three Android qualification replays use separate synthetic records
 and real psql reads. Each must reject stale and future heartbeats.
 The retained publisher test checks recovery after a lost acknowledgement
