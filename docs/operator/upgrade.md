@@ -1151,3 +1151,22 @@ prove a running machine stopped or release its reservation.
 A schema 108 binary refuses the upgraded ledger. Roll back by restoring
 the verified backup into a fresh matching installation. Reconcile live
 node state before resuming placement.
+
+## Upgrade heartbeat observation (0110)
+
+[Migration 0110](../../migrations/0110_upgrade_heartbeat.sql) adds one
+nullable 49-byte field per node for the first heartbeat during a service
+upgrade. Existing nodes start with no observation. This field cannot
+qualify a node or establish upgrade completion. Installed service upgrades
+remain unsupported.
+
+Follow the [control plane procedure](#control-plane) with a signed release
+declaring a minimum schema of at least 110. Verify a backup and stop
+control plane writers before migrating as owner. Allow time for the
+exclusive lock and constraint scan on the nodes table. Verify existing
+runtime grants after migration. No additional grants are required.
+
+A schema 109 binary refuses the upgraded ledger. Restore the verified
+backup into a fresh matching installation for rollback. Reconcile node
+state before resuming placement. Never use a restored observation as
+confirmation of a live attempt.
