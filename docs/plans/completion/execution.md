@@ -9144,3 +9144,42 @@ The [hosted disk recovery](../../reports/scheduled-fenced-2026-12-16.md#hosted-d
 at `e5c18ec72` passed after correcting the target fixture locale. The
 restore job recorded 145 passes without skips. M7-01 still needs a
 separate installation, independent key custody and measured objectives.
+
+## Two disclosures under one DATA lock on 25 December
+
+At `c89a15634`, the [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/51764856642/job/160028296865)
+logged 732 passes without skips. The isolated Linux child bound both
+installer records to their reserved node IDs. The PostgreSQL parent
+kept separate approvals and audit histories. The locked review accepted
+the original pair and refused the other installation’s audit rows at
+either position. The child checked exclusive DATA ownership around each
+response and verified the journals and archives after review. These were
+temporary files. The child supplied the initial journal digests, so this
+does not establish custody of any retained installation.
+
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51764856591/job/160028297389)
+verified 495 required passes, including all four upgrade journal cases.
+The initial and post-rollback histories passed two challenges. A file
+replacement between challenges and drift during the second response
+both required recovery. The broader job reported 26 skips. The journal
+tests did not deliver a report or acknowledge a running service.
+
+## Independent Linux AMD64 payload builds on 25 December
+
+The [reproduction run](https://github.com/Shapehost/shapebox/actions/runs/51765848121)
+tested merge `357063b5a226f63b2aa1c7615b6de84dee1bd34e` for head
+`eec89a4b63df76c8f7c6f32ce260ed3272d6d072`. Two GitHub-hosted VMs
+fetched and verified modules in fresh caches and ran the format 4 build,
+verification and extraction checks with the pinned Go 1.27.3 image.
+The [comparison](https://github.com/Shapehost/shapebox/actions/runs/51765848121/job/160032278539)
+required distinct key IDs. The manifests differed and both jobs recorded
+the same payload digests.
+
+| CI payload | SHA-256 |
+| --- | --- |
+| Linux AMD64 archive | `a9b1b232463b67548296548a7d7352134dbe4effd6016f76a7d22d28116b996d` |
+| Shapebox companion | `17c11970a1395ad10759637131b8f50d2e377f22b1e5ff835cc2eccb9b5cf0ae` |
+
+This result covers the test merge and the CI compatibility declaration.
+It provides no production signature, distribution artifact or installed
+verification. Recheck a release candidate at its own commit.
