@@ -9815,8 +9815,10 @@ The later sequence capture still runs under the agent lock.
 
 Five local race tests passed for pending parsing, snapshot verification,
 canonical records, retained rollback intent and completion bindings.
-Linux integration vet and shell syntax checks passed. The
-[16 reopening and six identity cases](../../../internal/serviceinstall/upgrade_reopen_linux_test.go)
+Linux integration vet and shell syntax checks passed. Both unit and
+PostgreSQL jobs on `361e526` rejected the stable identity fixture.
+It now sets DATA to 0700 and separately checks rejection of 0755. The
+[16 reopening and seven identity cases](../../../internal/serviceinstall/upgrade_reopen_linux_test.go)
 await hosted Linux execution. The earlier stage writer, installed apply
 command, independent confirmation channel and installed drill remain
 open. No service was started on an installation.
