@@ -211,6 +211,42 @@ func TestCustomerOperatorConfigRefusals(t *testing.T) {
 
 func TestCustomerOperatorConfigDrift(t *testing.T) {
 	for _, name := range []string{"review", "assignment", "seed"} {
+		t.Run(name+"_ancestor", func(t *testing.T) {
+			path, _, c, _ := customerOperatorFixture(t, customerOperatorTestPeer())
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			ancestor := filepath.Join(root, "inputs")
+			private := filepath.Join(ancestor, "private")
+			if err := os.MkdirAll(private, 0700); err != nil {
+				t.Fatal(err)
+			}
+			target := map[string]*string{"review": &path, "assignment": &c.AssignmentFile, "seed": &c.SeedFile}[name]
+			moved := filepath.Join(private, name)
+			if err := os.Rename(*target, moved); err != nil {
+				t.Fatal(err)
+			}
+			*target = moved
+			pin := writeCustomerOperatorJSON(t, path, c)
+			f, err := loadCustomerOperator(t.Context(), path, pin, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.close()
+			if err := os.Rename(ancestor, ancestor+".original"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(ancestor+".original", ancestor); err != nil {
+				t.Fatal(err)
+			}
+			if !f.config.intact() || !f.assignment.intact() || !f.seed.intact() {
+				t.Fatal("fixture changed a pinned parent or file")
+			}
+			if f.intact() {
+				t.Fatal("new symlink in an ancestor went unnoticed")
+			}
+		})
 		t.Run(name, func(t *testing.T) {
 			path, pin, c, _ := customerOperatorFixture(t, customerOperatorTestPeer())
 			f, err := loadCustomerOperator(t.Context(), path, pin, 0)
