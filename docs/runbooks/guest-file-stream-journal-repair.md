@@ -22,10 +22,17 @@ released. These states hold it:
 | --- | --- | --- |
 | A live transfer (reserved, staged, prepared, releasing) | the machine's allowance | commit, release, or the sweep after `expires_at` + 15 min |
 | A held fault (`held_pending`, `held_payload`, `damaged`, `torn_entry`) | the machine's allowance | release of that transfer or the sweep; no operator action |
-| An uncertain PUT whose payload is still in staging (the publish rename never happened, for example the name already existed) | the machine's allowance | nothing yet ([BRW-37](../security/findings-register.md#brw-37)) |
+| An uncertain PUT whose payload is still in staging (for example, the guest exited before recording a refusal) | the machine's allowance | nothing yet ([BRW-37](../security/findings-register.md#brw-37)) |
 | An uncertain PUT whose payload has left staging (published, or the publish may have happened) | **only its own transfer** | nothing: every operation on that transfer stays refused |
 | A repair-kind fault (`unknown_entry`, `unsafe_entry`, `unreadable_record`, `foreign_record`, `missing_intent`, `inconsistent`) | every Prepare on the machine | **this procedure** |
 | `quarantine_full` | recovery of that transfer | the prune, when the evidence ages |
+
+If a PUT encounters an existing name, the engine verifies the staged
+payload identity before recording a [`target_exists` refusal](../security/findings-register.md#brw-83).
+A later lookup or Prepare can finish releasing that staging space after a
+crash. The existing workspace entry stays untouched. An existing name
+alone cannot establish what happened to a transfer without a recorded
+refusal. Preserve its journal and payload.
 
 Since BRW-80's scoped hold, an uncertain PUT whose payload has left staging no
 longer blocks other transfers. A torn `commit.json` after a publish is reported

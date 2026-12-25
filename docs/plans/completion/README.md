@@ -101,6 +101,12 @@ remains outstanding.
 
 ## Local verification through 25 December
 
+The [terminal reconnect test](../../reports/s18-early-reconnect-2026-12-14.md#uncertain-open-after-a-busy-reconnect-on-25-december)
+recovered the same session after a busy reconnect and an uncertain open.
+Hosted Linux checks covered [inventory review under DATA](../../design/teardown-inventory-issuer.md#comparison-at-the-apply-boundary)
+and [upgrade file comparison](../../design/upgrade-report.md#file-review-of-a-completed-attempt).
+Installed verification remains open.
+
 The [two-installation fixture](execution.md#two-disclosures-under-one-data-lock-on-25-december)
 checked both enrolled disclosures during one locked review. Independent
 [Linux AMD64 builds](execution.md#independent-linux-amd64-payload-builds-on-25-december)

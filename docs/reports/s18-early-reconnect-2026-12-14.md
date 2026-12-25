@@ -85,3 +85,21 @@ Record elapsed times, ticket HTTP status, socket close code, attachment
 release, guest idle expiry, verified environment continuity and eventual
 process cleanup. Exclude ticket values and terminal contents from shared
 evidence. The local results leave BRW-03 and BRW-07 open.
+
+## Uncertain open after a busy reconnect on 25 December
+
+Both cases passed three times with PostgreSQL 16.16 and the race
+detector, with no skips.
+
+```sh
+go test -race -count=3 -tags integration -v \
+  -run '^TestTerminalGatewayEarlyReconnect(DuringRead|UnknownOpen)$' ./internal/httpapi
+```
+
+The new case leaves ticket times unchanged. A reconnect during the held
+read closed with 4409 without another guest exchange. After detachment,
+an uncertain open closed with 4422 before any terminal frame. PostgreSQL
+showed a detached, uncertain session. An explicit retry reopened and
+attached the same session with the original request digest, agent epoch
+and next sequence. The response exposed no writer lease. This simulated
+guest response does not establish what caused the installed failure.

@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/executiongrant"
@@ -236,7 +237,7 @@ func terminalGatewayWithGate(t *testing.T, op string, gate func(context.Context)
 			}
 			exchanges.Add(1)
 			r := terminalrelay.Response{Version: 1, ID: q.ID}
-			if q.PTY != nil && q.PTY.Op == "input" && unknownNext.Swap(false) {
+			if q.PTY != nil && (q.PTY.Op == "input" || q.PTY.Op == "open") && unknownNext.Swap(false) {
 				hash, _ := q.PTY.SHA256()
 				r.PTY = &guestpty.Result{Version: 1, SessionID: q.PTY.Identity.SessionID, AgentEpoch: q.PTY.Identity.AgentEpoch, RequestSHA256: hash, Status: "unknown", ErrorCode: "outcome_unknown"}
 				if terminalrelay.WriteResponse(ctx, node, r) != nil {
@@ -654,8 +655,19 @@ func terminalNaturalEndDrain(t *testing.T, first uint64) {
 // gateway is still waiting for its in-flight read. Two busy responses keep
 // both tickets live, even when the previous attachment then goes away.
 func TestTerminalGatewayEarlyReconnectDuringRead(t *testing.T) {
+	earlyReconnectDuringRead(t, false)
+}
+
+// One busy ticket leaves room to reattach. An unknown original-open
+// response must allow explicit recovery without replacing the shell.
+func TestTerminalGatewayEarlyReconnectUnknownOpen(t *testing.T) {
+	earlyReconnectDuringRead(t, true)
+}
+
+func earlyReconnectDuringRead(t *testing.T, unknownOpen bool) {
+	t.Helper()
 	reading, release := make(chan struct{}), make(chan struct{})
-	f, machine, ctx, exchanges, _ := terminalGatewayWithGate(t, "read", func(ctx context.Context) {
+	f, machine, ctx, exchanges, unknownNext := terminalGatewayWithGate(t, "read", func(ctx context.Context) {
 		close(reading)
 		select {
 		case <-release:
@@ -693,7 +705,11 @@ func TestTerminalGatewayEarlyReconnectDuringRead(t *testing.T) {
 	}
 	before := exchanges.Load()
 	first.CloseNow()
-	for attempt := 0; attempt < 2; attempt++ {
+	attempts := 2
+	if unknownOpen {
+		attempts = 1
+	}
+	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt == 1 {
 			time.Sleep(3 * time.Second)
 		} // dashboard's one automatic retry
@@ -705,39 +721,68 @@ func TestTerminalGatewayEarlyReconnectDuringRead(t *testing.T) {
 	if exchanges.Load() != before {
 		t.Fatal("busy reconnect dispatched guest work")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		var detached bool
-		if err := f.db.QueryRowContext(ctx, `SELECT attachment_id IS NULL FROM terminal_sessions WHERE id=$1`, id).Scan(&detached); err != nil {
+	waitDetached := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			var detached bool
+			var phase string
+			if err := f.db.QueryRowContext(ctx, `SELECT attachment_id IS NULL,phase FROM terminal_sessions WHERE id=$1`, id).Scan(&detached, &phase); err != nil {
+				t.Fatal(err)
+			}
+			if detached {
+				if phase != want {
+					t.Fatalf("detached terminal phase %s, want %s", phase, want)
+				}
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("terminal retained attachment", phase)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitDetached("open")
+	if unknownOpen {
+		unknownNext.Store(true)
+		uncertain := attach()
+		// An unknown open must close before exposing any PTY frame.
+		var closed websocket.CloseError
+		if _, _, err := uncertain.Read(ctx); !errors.As(err, &closed) {
+			t.Fatal("expected a close as the first response to an unknown open", err)
+		}
+		wantClose(t, closed, closeSessionUnavailable)
+		uncertain.CloseNow()
+		waitDetached("uncertain")
+		if unknownNext.Load() || exchanges.Load() != before+1 {
+			t.Fatal("expected one uncertain open and no automatic replay")
+		}
+		before++
+	} else {
+		var refusal struct {
+			Error string `json:"error"`
+		}
+		terminalPOST(t, f, path+"/tickets", f.token, `{"mode":"control"}`, 409, &refusal)
+		if refusal.Error != "quota_exceeded" {
+			t.Fatal("ticket limit", refusal.Error)
+		}
+		// Age the two outstanding tickets without advancing the guest clock.
+		result, err := f.db.ExecContext(ctx, `UPDATE terminal_tickets SET issued_at=issued_at-interval '2 minutes',expires_at=expires_at-interval '2 minutes' WHERE terminal_id=$1 AND consumed_at IS NULL`, id)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if detached {
-			break
+		if n, err := result.RowsAffected(); err != nil || n != 2 {
+			t.Fatal("unused tickets", n, err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("late read retained attachment")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	var refusal struct {
-		Error string `json:"error"`
-	}
-	terminalPOST(t, f, path+"/tickets", f.token, `{"mode":"control"}`, 409, &refusal)
-	if refusal.Error != "quota_exceeded" {
-		t.Fatal("ticket limit", refusal.Error)
-	}
-	// Age the two outstanding tickets without advancing the guest clock.
-	result, err := f.db.ExecContext(ctx, `UPDATE terminal_tickets SET issued_at=issued_at-interval '2 minutes',expires_at=expires_at-interval '2 minutes' WHERE terminal_id=$1 AND consumed_at IS NULL`, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, err := result.RowsAffected(); err != nil || n != 2 {
-		t.Fatal("unused tickets", n, err)
 	}
 	retry := attach()
 	defer retry.CloseNow()
 	var resumed guestpty.Result
-	if err = terminalRead(ctx, retry, &resumed); err != nil || resumed.Status != "running" || resumed.RequestSHA256 != opened.RequestSHA256 || resumed.SessionID != id || resumed.AgentEpoch != opened.AgentEpoch || resumed.NextSequence != opened.NextSequence || exchanges.Load() != before+1 {
+	if err := terminalRead(ctx, retry, &resumed); err != nil || resumed.Status != "running" || resumed.WriterLease != "" || resumed.RequestSHA256 != opened.RequestSHA256 || resumed.SessionID != id || resumed.AgentEpoch != opened.AgentEpoch || resumed.NextSequence != opened.NextSequence || exchanges.Load() != before+1 {
 		t.Fatal("original open retry", err)
+	}
+	var attached bool
+	if err := f.db.QueryRowContext(ctx, `SELECT phase='open' AND attachment_id IS NOT NULL FROM terminal_sessions WHERE id=$1`, id).Scan(&attached); err != nil || !attached {
+		t.Fatal("recovered terminal not attached and open", err)
 	}
 }

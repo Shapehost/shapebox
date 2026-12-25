@@ -169,3 +169,10 @@ replacement and all backup forms must match the predecessor. The caller
 retains DATA and must exclude concurrent service and namespace changes.
 This comparison cannot prove inode identity at receipt creation, process
 health or post-upgrade generation. It leaves the report pending.
+
+On 25 December, [hosted Linux CI](https://github.com/Shapehost/shapebox/actions/runs/51780778634/job/160079498875)
+at `ddaaa99db` passed `TestUpgradeFirstReportFiles` and all 11 subtests.
+The [owner lock checks](https://github.com/Shapehost/shapebox/actions/runs/51780778634/job/160079498927)
+also passed `TestOwnerLocksApplyRebootRecoveryFence` and
+`TestOwnerLockGuardRejectsUnfencedPrimitives`. An installed upgrade and
+first-report acknowledgement still require separate evidence.

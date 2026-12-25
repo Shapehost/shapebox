@@ -84,11 +84,28 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	defer cancel()
 	completed, routeReads, routeSyncs := 0, 0, 0
 	allowIO, injected := false, false
+	metrics := new(GenerationMetrics)
+	requireSourcesAndFence := func() {
+		t.Helper()
+		checks := metrics.Snapshot().Artifacts[generationOperationIndex("stop")]
+		for _, role := range []int{rootDiskRole, dataDiskRole} {
+			if c := checks[role]; c.Count != 1 || c.Outcomes[0] != 1 || c.Bytes != 4 {
+				t.Fatalf("expected one successful source check for role %d: %+v", role, c)
+			}
+		}
+		if guest.calls != 1 || !a.spent || a.request != request || s.verification != a ||
+			!s.verificationOwner(m) || !m.unfinishedShutdown || m.active.State != "running" || m.active.Shutdown != nil || s.stopped {
+			t.Fatal("verification changed the original shutdown fence")
+		}
+	}
 	prev := durableHook
 	defer func() { durableHook = prev }()
 	durableHook = func(op durableOp) error {
 		if !allowIO || !a.spent || (op.Kind != "fsync" && op.Kind != "dirfsync") {
 			t.Fatal("unexpected verification I/O", op)
+		}
+		if completed > 0 && completed < len(barriers) && op.Kind == "dirfsync" && op.FD == int(f.lock.Fd()) {
+			t.Fatal("fleet sync before workspace barrier")
 		}
 		// The final route scan syncs the entry and directory once during
 		// enumeration and once again when confirming the exact route.
@@ -122,6 +139,18 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		if op.Done {
 			ownershipMust(t, op.Err)
 			completed++
+			if start.Scenario == "exit_after_work" && op.Label == "stop-verification-work" {
+				// Stop inside the completed sync hook. Do not return through
+				// verification, cancellation, deferred closes or test cleanup.
+				if completed != 3 || attempt.Err() != nil {
+					t.Fatal("wrong process exit boundary")
+				}
+				requireSourcesAndFence()
+				ownershipMust(t, executiongrant.VerifyStopVerification(start.Public, approval, request, time.Now()))
+				_, err := fmt.Println("EXIT_AFTER_WORK")
+				ownershipMust(t, err)
+				os.Exit(83)
+			}
 			if start.Scenario == "interrupted_work" && op.Label == "stop-verification-work" {
 				// Both disk checks and the work directory sync completed.
 				// No further route or workspace barrier is permitted.
@@ -141,7 +170,6 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		}
 		return nil
 	}
-	metrics := new(GenerationMetrics)
 	verify := func(parent context.Context, reply executiongrant.StopVerificationApproval) error {
 		_, err := metrics.Measure(parent, "stop", func(ctx context.Context) (GenerationObservation, error) {
 			return GenerationObservation{}, f.verifyStopStorageLocked(ctx, m, start.Public, reply)
@@ -185,16 +213,7 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	if !a.spent || verify(t.Context(), approval) != ErrRecoveryRequired {
 		t.Fatal("unspent challenge or replayed approval")
 	}
-	checks := metrics.Snapshot().Artifacts[generationOperationIndex("stop")]
-	for _, role := range []int{rootDiskRole, dataDiskRole} {
-		if c := checks[role]; c.Count != 1 || c.Outcomes[0] != 1 || c.Bytes != 4 {
-			t.Fatalf("expected one successful source check for role %d: %+v", role, c)
-		}
-	}
-	if guest.calls != 1 || !a.spent || a.request != request || s.verification != a ||
-		!s.verificationOwner(m) || !m.unfinishedShutdown || m.active.State != "running" || m.active.Shutdown != nil || s.stopped {
-		t.Fatal("verification changed the original shutdown fence")
-	}
+	requireSourcesAndFence()
 	_, err = fmt.Println(marker)
 	ownershipMust(t, err)
 }

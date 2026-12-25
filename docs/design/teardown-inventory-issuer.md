@@ -1436,3 +1436,9 @@ overrides. It checks the lock, host identity and absence of an active
 journal before and after fresh review. The comparator cannot start a
 service action, commit a journal or produce a reusable authorization.
 Version 1 still refuses inventory-backed apply.
+
+On 25 December, the [hosted joint test](https://github.com/Shapehost/shapebox/actions/runs/51780774096/job/160079483877)
+at `ddaaa99db` passed the ordinary single and restart cases with three
+fresh responses under DATA. The paired inventory, qualified comparison
+and stale journal checks also passed. These fixtures do not establish
+custody of the retained installations or authorize teardown.
