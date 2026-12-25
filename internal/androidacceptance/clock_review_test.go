@@ -162,6 +162,31 @@ func TestCheckpointObservationsMatchVerdict(t *testing.T) {
 			r := run(t, nil, n)
 			r.RunID = "android-accept-abcdef123456"
 			checkReportEvidence(t, r, true)
+			t.Run("verification_interval", func(t *testing.T) {
+				var ready, input float64
+				for _, a := range r.Assertions {
+					if a.Cycle != n {
+						continue
+					}
+					switch a.ID {
+					case "M0-10.binder_display_ready":
+						ready = a.AtSecond
+					case "M0-10.input_after_resume":
+						input = a.AtSecond
+					}
+				}
+				span := input - ready
+				if ready <= 0 || span <= 2e-9 {
+					t.Fatal("expected measurable readiness-to-input interval")
+				}
+				c := &r.Cycles[n-1]
+				saved := c.VerifySeconds
+				defer func() { c.VerifySeconds = saved }()
+				c.VerifySeconds = span
+				checkReportEvidence(t, r, true)
+				c.VerifySeconds = span - 2e-9
+				checkReportEvidence(t, r, false)
+			})
 			observations := make(map[string]*string)
 			for i, a := range r.Assertions {
 				if a.Cycle == 1 && a.ID == "M0-10.same_incarnation" {

@@ -146,3 +146,17 @@ package and 1.305 seconds for the command package.
 ```sh
 GOPROXY=off GOMAXPROCS=3 go test -race -p 1 -count=1 ./internal/androidacceptance ./cmd/android-acceptance
 ```
+
+## Verification timing on 25 December
+
+The driver starts the verification timer before Binder and display
+readiness and stops it after the post-resume input check. Collection
+runs separately. The [report reader](../../internal/androidacceptance/cycle_completion.go)
+requires verification time to cover the interval between those assertions,
+allowing one nanosecond for rounding.
+
+The [two-cycle and 100-cycle simulations](../../internal/androidacceptance/clock_review_test.go)
+accepted the exact interval and rejected a duration two nanoseconds
+short in both live and serialized reports. The full acceptance package
+passed locally with Go 1.27.3. These simulations do not establish an
+installed Android lifecycle result.

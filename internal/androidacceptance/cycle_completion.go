@@ -228,7 +228,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 			cycleTime > duration+float64(i+1)*1e-9 {
 			return fmt.Errorf("inconsistent total duration at cycle %d", i+1)
 		}
-		var suspendedAt float64
+		var suspendedAt, readyAt float64
 		for _, step := range steps {
 			if step == "collect" && i == 0 {
 				continue
@@ -272,11 +272,18 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				if gap <= 0 || gap+1e-9 < c.DwellSeconds || gap+c.VerifySeconds+c.CollectSeconds > c.TotalSeconds+1e-9 {
 					return fmt.Errorf("inconsistent suspend-to-resume interval at cycle %d", c.Cycle)
 				}
+			case "binder_display_ready":
+				readyAt = a.AtSecond
 			case "app_state":
 				if a.AtSecond-suspendedAt+1e-9 < c.DwellSeconds+frames[i] {
 					return fmt.Errorf("frame after app state assertion at cycle %d", c.Cycle)
 				}
 			case "input_after_resume", "collect":
+				// The verification timer starts before readiness and ends
+				// after input. Collection runs outside that timer.
+				if step == "input_after_resume" && a.AtSecond-readyAt > c.VerifySeconds+1e-9 {
+					return fmt.Errorf("verification shorter than readiness-to-input interval at cycle %d", c.Cycle)
+				}
 				if a.AtSecond-suspendedAt > c.TotalSeconds+1e-9 {
 					return fmt.Errorf("%s outside cycle %d", step, c.Cycle)
 				}
