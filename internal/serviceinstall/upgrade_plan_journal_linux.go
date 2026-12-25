@@ -54,7 +54,19 @@ func (s upgradeCurrentSource) verifyJournal(ctx context.Context, data *os.File, 
 	if err != nil || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}
-	used, err := s.verifyHistory(ctx, upgradeJournalScanner(data), next)
+	// Include both witness reads even if the supplied wall clock stalls.
+	// Recheck the DATA lock after the callback and before witness contact.
+	start := func() bool {
+		if next == nil {
+			return true
+		}
+		if next.Clock == nil || next.Clock().IsZero() || upgradeReviewExpired(ctx) {
+			return false
+		}
+		stamp, err := lockedUpgradeDataStamp(data)
+		return err == nil && stamp == root
+	}
+	used, err := s.verifyHistoryAfterPin(ctx, upgradeJournalScanner(data), next, start)
 	if err != nil {
 		return nil, err
 	}

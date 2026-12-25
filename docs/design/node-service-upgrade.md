@@ -2084,6 +2084,12 @@ evaluate the recorded intent time and cannot return a current checkpoint.
 The issuer chain records issuance only. It cannot establish delivery or
 rule out a subsequent invalidation.
 
+The [journal proposal check](../../internal/serviceinstall/upgrade_plan_journal_linux.go)
+copies the witness and release keys before sampling the clock. It
+rechecks the DATA lock before contacting the witness. Elapsed time
+includes both replies, the final clock sample and the closing journal
+scan, even when the supplied wall clock stalls.
+
 The [Linux rehearsal](../../internal/serviceinstall/upgrade_issuer_next_linux.go)
 locks a separately selected DATA directory and matches its identity to
 the supplied observation. It compares all journal bytes and file stamps

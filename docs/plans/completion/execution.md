@@ -8409,3 +8409,24 @@ expects eleven lock attempts, fourteen builds and 22 drains.
 Linux AMD64 integration compilation and vet passed. The runner accepted
 a simulated contention marker and rejected its omission. Hosted execution
 of this case and installed review remain open. No teardown is authorized.
+
+## Upgrade journal witness deadlines on 25 December
+
+The [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51704192338/job/159832553765)
+at `477f57e16` passed the units, config and available cases of
+`TestRollbackEntryUnavailable`. It also confirmed refusal after an
+authority outage and rejection of both plans after administrator
+demotion. That run predates the new journal timing cases.
+
+The [journal check](../../../internal/serviceinstall/upgrade_plan_journal_linux.go)
+now starts timing after cloning the witness and publisher keys and
+before either witness request. A stalled wall clock cannot hide the
+second response delay. The [fixture](../../../internal/serviceinstall/upgrade_plan_journal_linux_test.go)
+checks the exact grant and certificate boundaries as well as loss of
+the DATA lock, substituted pins and clock rollback.
+
+The portable upgrade suite reported 1,233 passes including subtests
+with race detection and shuffling. Linux AMD64 compilation and vet
+passed. The runner accepted 15 synthetic journal results and rejected
+each individual skip. Linux execution and installed upgrade verification
+remain open.

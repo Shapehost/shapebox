@@ -301,6 +301,10 @@ The runner checks six [deadline boundaries](../internal/serviceinstall/upgrade_r
 four delayed issuer replies and the historical certificate margin under
 the installation lock. A fixed proposal clock cannot extend a fresh
 grant or reduce the required certificate margin.
+The [journal tests](../internal/serviceinstall/upgrade_plan_journal_linux_test.go)
+delay either the second witness reply or the final clock sample at
+four deadline boundaries. They also check pin isolation, lock loss,
+clock rollback and a pending marker written during the last sample.
 
 The runner requires both locked proposal suites and 14 selected subtests.
 The [issuer review](../internal/serviceinstall/upgrade_issuer_next_linux_test.go)
