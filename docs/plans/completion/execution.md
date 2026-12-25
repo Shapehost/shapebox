@@ -9999,3 +9999,16 @@ file cases and nine restoration sequences with a simulated manager.
 The [preflight unit job](https://github.com/Shapehost/shapebox/actions/runs/51821454998/job/160209132086)
 on `9065789` passed the original file, configuration, handoff, journal
 and directory preparation suites.
+
+### Restored helper health on 25 December
+
+The private [rollback path](../../design/upgrade-report.md#restored-helper-health)
+can start and verify the original helper after a verified restoration.
+It checks the source executable, generation, stopped node and forwarding
+continuity. The node stays drained. Installed apply remains disabled.
+S08 still needs node restart and heartbeat evidence, later failure handling,
+terminal receipts and installed recovery drills.
+
+Local Linux integration vet, host path inventory, shell syntax and nine
+portable race tests passed. Hosted Linux execution is pending for 33
+restored health cases and 12 start sequences. No installed service ran.

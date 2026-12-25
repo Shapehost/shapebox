@@ -889,5 +889,21 @@ checks the stopped services again afterward.
 
 The active path stops with recovery required. It never retries an
 uncertain journal append, races a dispatched manager reload or assumes
-a dispatched helper failed to start. Later failure paths, restart, source
-health verification and a terminal rollback outcome remain outstanding.
+a dispatched helper failed to start.
+
+## Restored helper health
+
+After a verified source reload the [active writer](../../internal/serviceinstall/upgrade_start_window_linux.go)
+holds the restored file inventory and the journal containing rollback
+intent. It rechecks release bytes and both stopped service groups before
+one [source helper start](../../internal/serviceinstall/upgrade_restore_helper_linux.go).
+The start and socket probe share a 60-second monotonic budget. The node
+must stay stopped and the forwarding service must retain its prior state.
+
+The new helper process must run the pinned original executable. Its
+generation must match the source generation in every field except for
+a fresh delegated cgroup inode. The installer checks the same process,
+memory total and cgroup around the probe. It appends no forward record.
+A missing reply permits no retry. Even success leaves the node drained.
+Later failure paths, node restart, source heartbeat verification and a
+terminal rollback outcome remain outstanding.

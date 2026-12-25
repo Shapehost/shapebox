@@ -7,6 +7,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"time"
@@ -133,13 +134,47 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		return nil
 	}
+	restart := func(step context.Context, restored *restoredSwap, stopped rollbackUnits) error {
+		protected := func(current context.Context) error {
+			if swapCheck(current) != nil || !in.stage.intact() {
+				return ErrRecoveryRequired
+			}
+			live, e := scanUpgradeRecords(roots.data)
+			if e != nil || !reflect.DeepEqual(live, restored.journal) {
+				return ErrRecoveryRequired
+			}
+			_, _, e = files.confirm(current, restored.forms)
+			return e
+		}
+		dispatch := helperDispatch{
+			clock: nodeHealthUsec,
+			observe: func(current context.Context, _ Plan) (rollbackUnits, error) {
+				now, e := observeStoppedGroups(current, freezer.root, proof)
+				if e != nil || now != halted {
+					return rollbackUnits{}, ErrRecoveryRequired
+				}
+				return now.units, nil
+			},
+			prepare: func(current context.Context) error {
+				live, e := scan(current, true)
+				if e != nil || live != pinned {
+					return ErrRecoveryRequired
+				}
+				return protected(current)
+			},
+			start: func(current context.Context) error { return runSystemctl(current, "start", helperUnitName) },
+		}
+		health := helperHealthReview{clock: nodeHealthUsec, observe: observeStoppedUpgrade, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
+		_, _, e := startRestoredHelper(step, proof, plan, original, stopped, dispatch, health, protected)
+		return e
+	}
 	forms, authenticated, stopped, err := applyUpgradeSwap(ctx, roots, files, forms, in, proof, plan, installed, authenticated, stillStopped, func(step context.Context) error {
 		live, e := scan(step, true)
 		if e != nil || live != pinned {
 			return ErrRecoveryRequired
 		}
 		return stillStopped(step)
-	})
+	}, restart)
 	swappedAt := time.Now().UTC()
 	if err != nil || swappedAt.Before(in.prior[len(in.prior)-1]) {
 		identity.close()

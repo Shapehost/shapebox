@@ -10,7 +10,7 @@ import (
 
 // Only the active writer can enter from swap_intent. Reconstruction of
 // an interrupted prefix belongs to recovery, even when all live bytes match.
-func applyUpgradeSwap(ctx context.Context, roots *upgradeServiceRoots, files upgradeFormFiles, before upgradeFormScan, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, installed Plan, authenticated *upgradeJournalSnapshot, check, revalidate func(context.Context) error) (upgradeFormScan, *upgradeJournalSnapshot, rollbackUnits, error) {
+func applyUpgradeSwap(ctx context.Context, roots *upgradeServiceRoots, files upgradeFormFiles, before upgradeFormScan, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, installed Plan, authenticated *upgradeJournalSnapshot, check, revalidate func(context.Context) error, restart func(context.Context, *restoredSwap, rollbackUnits) error) (upgradeFormScan, *upgradeJournalSnapshot, rollbackUnits, error) {
 	var zero upgradeFormScan
 	_, raw, err := nextStartRecord(roots.data, authenticated, proof, plan, 6)
 	var intent upgradeJournalStage
@@ -57,9 +57,12 @@ func applyUpgradeSwap(ctx context.Context, roots *upgradeServiceRoots, files upg
 	// Only failures before attempting the swapped append can take this
 	// branch. Never reconstruct authority from a newly observed journal.
 	failedSwap := func() (upgradeFormScan, *upgradeJournalSnapshot, rollbackUnits, error) {
-		// Restoration cannot report a successful upgrade. Even a verified
-		// reload leaves both services stopped until source health is proven.
-		_, _ = restoreStoppedSwap(ctx, roots, files, before, in, proof, plan, authenticated, stopped, stable, revalidate, installedSwapReload())
+		// Even a healthy source helper leaves the node drained. A rollback
+		// never returns a forward snapshot or authorizes another dispatch.
+		restored, restoreErr := restoreStoppedSwap(ctx, roots, files, before, in, proof, plan, authenticated, stopped, stable, revalidate, installedSwapReload())
+		if restoreErr == nil && restart != nil {
+			_ = restart(ctx, restored, stopped)
+		}
 		return zero, nil, rollbackUnits{}, ErrRecoveryRequired
 	}
 	after, err := swapUpgradeFiles(ctx, roots, files, before, replacements, intent.Binding.PlanSHA256, prefix, (*os.File).Sync)

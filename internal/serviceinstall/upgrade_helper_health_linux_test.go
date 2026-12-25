@@ -9,13 +9,28 @@ import (
 )
 
 func TestUpgradeHelperHealth(t *testing.T) {
-	for _, name := range []string{
+	testHelperHealth(t, false)
+}
+
+func TestRestoredHelperHealth(t *testing.T) {
+	testHelperHealth(t, true)
+}
+
+func testHelperHealth(t *testing.T, restored bool) {
+	t.Helper()
+	cases := []string{
 		"stable", "envelope", "grant", "original", "helper_early", "helper_future", "restart",
 		"executable", "boot", "active_node", "late_node", "late_forwarding", "forwarding", "observation_error", "process_drift", "memory_drift",
 		"generation_error", "generation_digest", "preflight", "stack", "cgroup", "cgroup_drift",
 		"clock_error", "clock_backwards", "deadline", "probe_timeout", "authority", "late_authority",
-		"record_error", "record_timeout", "canceled",
-	} {
+		"canceled",
+	}
+	if restored {
+		cases = append(cases, "reused_cgroup", "changed_device", "target_digest", "target_generation")
+	} else {
+		cases = append(cases, "record_error", "record_timeout")
+	}
+	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
 			if name != "envelope" {
@@ -37,10 +52,12 @@ func TestUpgradeHelperHealth(t *testing.T) {
 				t.Fatal("invalid fixture generation")
 			}
 			g.CgroupInode++
-			g.HelperSHA256 = f.a.Artifacts.Helper
-			*g.Artifacts = f.a.Artifacts
-			if g.ResourceEnvelope != nil {
-				g.ResourceEnvelope.NodeExecutableSHA256 = g.HelperSHA256
+			if !restored {
+				g.HelperSHA256 = f.a.Artifacts.Helper
+				*g.Artifacts = f.a.Artifacts
+				if g.ResourceEnvelope != nil {
+					g.ResourceEnvelope.NodeExecutableSHA256 = g.HelperSHA256
+				}
 			}
 
 			const from uint64 = 10_000_000
@@ -49,6 +66,9 @@ func TestUpgradeHelperHealth(t *testing.T) {
 			target := upgradeJournalStamp{Dev: 1, Ino: 3, Size: f.b.TargetAgentSize}
 			original := upgradeHelperProcess{pid: 41, start: 8, executable: upgradeJournalStamp{Dev: 1, Ino: 2, Size: 3}, digest: proof.Generation.HelperSHA256}
 			proc := upgradeHelperProcess{pid: 42, start: 9, executable: target, digest: g.HelperSHA256}
+			if restored {
+				proc.executable = original.executable
+			}
 			node, helper, forwarding := expectedStoppedUnits(proof.Installed)
 			helper.MainPID = proc.pid
 			sample := stoppedUpgradeUnits{
@@ -67,7 +87,16 @@ func TestUpgradeHelperHealth(t *testing.T) {
 			case "grant":
 				plan.Authorization.Signature = ""
 			case "original":
-				original.digest = g.HelperSHA256
+				original.digest = f.a.Artifacts.Helper
+			case "reused_cgroup":
+				g.CgroupInode = proof.Generation.CgroupInode
+			case "changed_device":
+				g.CgroupDevice++
+			case "target_digest":
+				sample.process.digest = f.a.Artifacts.Helper
+			case "target_generation":
+				g.HelperSHA256 = f.a.Artifacts.Helper
+				*g.Artifacts = f.a.Artifacts
 			case "helper_early":
 				sample.helper.changed = from - 1
 			case "helper_future":
@@ -103,8 +132,8 @@ func TestUpgradeHelperHealth(t *testing.T) {
 					}
 					return now, nil
 				},
-				observe: func(_ context.Context, digest string, _ Plan) (stoppedUpgradeUnits, error) {
-					if digest != proc.digest {
+				observe: func(_ context.Context, digest string, installed Plan) (stoppedUpgradeUnits, error) {
+					if digest != proc.digest || restored && installed.Digest != proof.Installed.Digest {
 						t.Fatal("observing wrong helper")
 					}
 					observations++
@@ -171,9 +200,18 @@ func TestUpgradeHelperHealth(t *testing.T) {
 				}
 				return nil
 			}
-			got, digest, err := h.verify(ctx, proof, plan, target, original, from, check, record)
+			var got stoppedUpgradeUnits
+			var digest string
+			var err error
+			wantWrites := 1
+			if restored {
+				got, digest, err = h.verifyRestored(ctx, proof, plan, original, from, check)
+				wantWrites = 0
+			} else {
+				got, digest, err = h.verify(ctx, proof, plan, target, original, from, check, record)
+			}
 			if name == "stable" {
-				if err != nil || got != sample || digest != g.SHA256() || writes != 1 {
+				if err != nil || got != sample || digest != g.SHA256() || writes != wantWrites || probes != 1 || observations < 2 || groups < 2 {
 					t.Fatal("lost verified helper observation", err, writes)
 				}
 				return

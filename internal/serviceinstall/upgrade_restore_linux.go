@@ -7,9 +7,14 @@ import (
 	"reflect"
 )
 
+type restoredSwap struct {
+	journal *upgradeJournalSnapshot
+	forms   upgradeFormScan
+}
+
 // Enter only from the active writer before a manager reload or helper
 // start could be in flight. No journal observation grants a retry.
-func restoreStoppedSwap(ctx context.Context, roots *upgradeServiceRoots, files upgradeFormFiles, before upgradeFormScan, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, authenticated *upgradeJournalSnapshot, stopped rollbackUnits, stable, revalidate func(context.Context) error, manager upgradeSwapReload) (*upgradeJournalSnapshot, error) {
+func restoreStoppedSwap(ctx context.Context, roots *upgradeServiceRoots, files upgradeFormFiles, before upgradeFormScan, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, authenticated *upgradeJournalSnapshot, stopped rollbackUnits, stable, revalidate func(context.Context) error, manager upgradeSwapReload) (*restoredSwap, error) {
 	if roots == nil || in.stage == nil || in.stage.data != roots.data || files.backups != in.backups || authenticated == nil || len(authenticated.attempts) == 0 || stable == nil || revalidate == nil || stopped.bootID != proof.Generation.BootID || upgradeReviewExpired(ctx) || !roots.intact() {
 		return nil, ErrRecoveryRequired
 	}
@@ -64,5 +69,5 @@ func restoreStoppedSwap(ctx context.Context, roots *upgradeServiceRoots, files u
 	if manager.run(ctx, proof.Installed, stopped, confirm) != nil || revalidate(ctx) != nil || confirm(ctx) != nil {
 		return nil, ErrRecoveryRequired
 	}
-	return held, nil
+	return &restoredSwap{held, restored}, nil
 }

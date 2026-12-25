@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
@@ -15,13 +16,23 @@ type helperHealthReview struct {
 	generation func(context.Context, int) (hostruntime.GenerationObservation, error)
 }
 
+func (h helperHealthReview) verify(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, from uint64, check func(context.Context) error, record func(context.Context, func(context.Context) error) error) (stoppedUpgradeUnits, string, error) {
+	return h.verifyStart(ctx, proof, plan, target, false, original, from, check, record)
+}
+
+// The rollback branch retains rollback_intent and never appends a forward
+// helper_verified record. Only the delegated cgroup inode may change.
+func (h helperHealthReview) verifyRestored(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, original upgradeHelperProcess, from uint64, check func(context.Context) error) (stoppedUpgradeUnits, string, error) {
+	return h.verifyStart(ctx, proof, plan, original.executable, true, original, from, check, nil)
+}
+
 // from is CLOCK_MONOTONIC in microseconds immediately before the installer
 // dispatched the helper start. Never reset that budget on journal writes.
 // The resource envelope needs a live node. A stopped resource diagnostic
 // cannot stand in for the required generation.
-func (h helperHealthReview) verify(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, from uint64, check func(context.Context) error, record func(context.Context, func(context.Context) error) error) (stoppedUpgradeUnits, string, error) {
+func (h helperHealthReview) verifyStart(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, restored bool, original upgradeHelperProcess, from uint64, check func(context.Context) error, record func(context.Context, func(context.Context) error) error) (stoppedUpgradeUnits, string, error) {
 	var zero stoppedUpgradeUnits
-	if upgradeReviewExpired(ctx) || h.clock == nil || h.observe == nil || h.cgroup == nil || h.generation == nil || from == 0 || check == nil || record == nil ||
+	if upgradeReviewExpired(ctx) || h.clock == nil || h.observe == nil || h.cgroup == nil || h.generation == nil || from == 0 || check == nil || restored != (record == nil) ||
 		!original.pinned() || original.digest != proof.Generation.HelperSHA256 || proof.Generation.ResourceEnvelope != nil || proof.Installed.Config.ResourceEnvelope {
 		return zero, "", ErrRecoveryRequired
 	}
@@ -49,7 +60,18 @@ func (h helperHealthReview) verify(ctx context.Context, proof upgradeHistoricalP
 	}
 	installed, ok := upgradedPlan(proof.Installed, proof.Manifest)
 	digest := plan.Binding.TargetAgentSHA256
-	if !ok || installed.Agent.SHA256 != digest || target.Size != plan.Binding.TargetAgentSize || !owned() {
+	if !ok || installed.Agent.SHA256 != digest {
+		return zero, "", ErrRecoveryRequired
+	}
+	if restored {
+		installed, digest = proof.Installed, original.digest
+		if installed.Agent.SHA256 != digest || target != original.executable {
+			return zero, "", ErrRecoveryRequired
+		}
+	} else if target.Size != plan.Binding.TargetAgentSize {
+		return zero, "", ErrRecoveryRequired
+	}
+	if !owned() {
 		return zero, "", ErrRecoveryRequired
 	}
 	first, err := h.observe(ctx, digest, installed)
@@ -63,10 +85,22 @@ func (h helperHealthReview) verify(ctx context.Context, proof upgradeHistoricalP
 		return zero, "", ErrRecoveryRequired
 	}
 	got, err := h.generation(ctx, first.process.pid)
-	if err != nil || !owned() || !got.Valid() || got.Generation.CgroupDevice != dev || got.Generation.CgroupInode != ino || compareUpgradeReportGeneration(plan, proof, got.Generation) != nil {
+	if err != nil || !owned() || !got.Valid() || got.Generation.CgroupDevice != dev || got.Generation.CgroupInode != ino {
 		return zero, "", ErrRecoveryRequired
 	}
-	// Bracket the probe and the durable append with the same helper and
+	if restored {
+		want := proof.Generation
+		if !got.Generation.ValidQualificationGeneration() || ino == want.CgroupInode {
+			return zero, "", ErrRecoveryRequired
+		}
+		want.CgroupInode = ino
+		if !reflect.DeepEqual(got.Generation, want) {
+			return zero, "", ErrRecoveryRequired
+		}
+	} else if compareUpgradeReportGeneration(plan, proof, got.Generation) != nil {
+		return zero, "", ErrRecoveryRequired
+	}
+	// Bracket the probe and any durable append with the same helper and
 	// delegated cgroup. The memory counters may legitimately fluctuate.
 	stable := func(step context.Context) error {
 		if upgradeReviewExpired(step) || !owned() {
@@ -82,7 +116,7 @@ func (h helperHealthReview) verify(ctx context.Context, proof upgradeHistoricalP
 		}
 		return nil
 	}
-	if stable(ctx) != nil || record(ctx, stable) != nil || stable(ctx) != nil {
+	if stable(ctx) != nil || (!restored && record(ctx, stable) != nil) || stable(ctx) != nil {
 		return zero, "", ErrRecoveryRequired
 	}
 	return first, got.SHA256, nil

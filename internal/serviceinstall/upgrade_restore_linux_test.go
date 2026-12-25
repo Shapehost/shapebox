@@ -116,7 +116,7 @@ func TestRestoreStoppedSwap(t *testing.T) {
 				journalOK(t, err)
 				current, e := scanUpgradeRecords(data)
 				journalOK(t, e)
-				if !reflect.DeepEqual(current, after) {
+				if !reflect.DeepEqual(current, after.journal) {
 					t.Fatal("journal")
 				}
 				tail.Records = current.records[tail.Directory]
