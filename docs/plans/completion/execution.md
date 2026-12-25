@@ -8733,3 +8733,25 @@ disposable PostgreSQL servers stopped with no temporary database or
 test roles left. The handlers shared one process on loopback. L17 still
 needs deployed replicas, including active guest traffic, outage and
 restart checks.
+
+## Customer preview restart after withdrawal on 25 December
+
+The [control-plane test](../../../cmd/control-plane/customer_command_integration_test.go)
+started a child with the renewed certificate and a fresh review window.
+After a successful TLS request, the fixture withdrew the SQL reservation
+and verified that the simulated operator still approved it. The idle
+connection closed, the preview port refused a new dial and the dashboard
+remained available without the preview destination. The served certificate
+gauge cleared without a listener failure.
+
+A fresh child received the same command arguments, review file and digest.
+It returned the customer startup refusal before readiness, while the
+review was still valid. That error covers several startup failures. The
+positive start and independent assignment reload check establish the
+withdrawal sequence in this fixture.
+
+Two runs passed with race detection and shuffle enabled. Integration vet
+passed for the control plane and machines. Both disposable PostgreSQL
+servers stopped and no temporary database or test roles remained. This
+covers one loopback process at a time with fixture trust. L17 still needs
+installed restart and withdrawal across deployed gateways.
