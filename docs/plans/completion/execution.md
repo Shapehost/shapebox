@@ -10030,3 +10030,19 @@ on `98c4de1` failed all nine sequences at service lock acquisition.
 The fixture used a writable ancestor. Revision `e0be42a` moved the
 fixture under the protected test root and `bc08e8b` carries the fix
 into helper recovery. The production lock checks remain unchanged.
+
+### Initial source compatibility on 25 December
+
+The [class II reader](../../design/node-service-upgrade.md#independent-historical-release-verification)
+accepts a signed initial Shapebox format 4 archive without compatibility
+metadata only for source use. The proposal and replay paths compare the
+authorized generation with the reconstructed v2 preflight policy. The
+installed version bounds downgrades when its data floor is unspecified.
+The rename still requires reinstall. Protocol selection, rollback startup,
+terminal receipts and installed evidence remain open for S08.
+
+The local race run passed 15 selected suites, including five catalog and
+nine source policy cases. Linux integration vet, path guard and shell
+syntax passed. The [corrected restoration tests](https://github.com/Shapehost/shapebox/actions/runs/51823764288/job/160216621215)
+and [PostgreSQL integration](https://github.com/Shapehost/shapebox/actions/runs/51823764288/job/160216621165)
+passed on `e0be42a`. No installed drill ran.

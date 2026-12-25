@@ -924,8 +924,9 @@ source, validates the node invocation and scans through the end for
 failures. A generic heartbeat line cannot substitute for either message.
 
 This review cannot select a source or authorize a start. The catalog
-and original installation reader currently require compatibility metadata.
-Supporting an older source requires authenticating its archive and binding
-the target-supplied compatibility facts and floors. Missing startup
+allows an initial format 4 source without a compatibility record under
+the [source policy checks](node-service-upgrade.md#independent-historical-release-verification).
+That absence cannot establish which protocol the binary implements.
+The pre-rename REV_S3 installation requires reinstall. Missing startup
 acknowledgement never selects the legacy comparison. A modern rollback
 also needs heartbeat evidence without a pending upgrade marker.
