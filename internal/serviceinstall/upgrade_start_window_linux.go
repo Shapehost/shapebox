@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
@@ -32,7 +33,7 @@ type upgradeStartWindow struct {
 	live                                            runningReportReview
 }
 
-// Only after stage one, durable admission_reopen_intent and pending publication.
+// Only the active writer may enter after durable helper_verified.
 // verified must be the final stopped observation from helper verification.
 // The caller retains the original roots and independently excludes service
 // changes throughout. The authenticated journal must be from this attempt. prepare
@@ -44,18 +45,74 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	if roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return zero, ErrRecoveryRequired
 	}
-	pin, err := pinNodeStart(ctx, roots.data, authenticated, proof, plan)
+	if upgradeReviewExpired(ctx) || prepare == nil || certificate == [32]byte{} || !proof.CertificateExpires.After(time.Now()) ||
+		len(nodeConfig) > maxJSON || hash(nodeConfig) != proof.Installed.NodeConfig.SHA256 || len(nodeCA) > nodepki.MaxPEMBytes || hash(nodeCA) != proof.Installed.NodeCA.SHA256 ||
+		authenticated == nil || len(authenticated.attempts) == 0 || proof.IntentTime.Before(plan.Authorization.Payload.IssuedAt) || in.pins.manifestSHA256 == plan.Binding.ManifestSHA256 {
+		return zero, ErrRecoveryRequired
+	}
+	in.prior = slices.Clone(in.prior)
+	nodeConfig, nodeCA = bytes.Clone(nodeConfig), bytes.Clone(nodeCA)
+	installed, ok := upgradedPlan(proof.Installed, proof.Manifest)
+	digest := plan.Binding.TargetAgentSHA256
+	if !ok || installed.Agent.SHA256 != digest || target.Size != plan.Binding.TargetAgentSize {
+		return zero, ErrRecoveryRequired
+	}
+	// Check protected originals before the point of no automatic rollback.
+	files := upgradeFormFiles{backups: in.backups, units: roots.units.pin, config: roots.config.pin, forwarding: proof.Installed.Forwarding != nil}
+	forms, err := files.scan(ctx)
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
-	// Reject unusable originals before dispatch. The same protected
-	// observations must survive startup and both completion appends.
-	files := upgradeFormFiles{backups: in.backups, units: roots.units.pin, config: roots.config.pin, forwarding: proof.Installed.Forwarding != nil}
-	in.forms, err = files.scan(ctx)
-	if err == nil {
-		_, err = compareUpgradeFileRecords(proof, pin.journal.records[pin.attempt], in.initial, in.forms.files[0], in.forms.files[1], false)
+	last := authenticated.attempts[len(authenticated.attempts)-1]
+	if _, err := compareUpgradeFileRecords(proof, authenticated.records[last], in.initial, forms.files[0], forms.files[1], false); err != nil {
+		return zero, ErrRecoveryRequired
 	}
-	if err != nil || proof.IntentTime.Before(plan.Authorization.Payload.IssuedAt) || in.pins.manifestSHA256 == plan.Binding.ManifestSHA256 {
+	in.forms = forms
+	pins, err := startHealthPins(ctx, roots.data, proof, plan, nodeConfig, nodeCA, certificate)
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	identity, err := checkReopenIdentity(ctx, roots.data, pins)
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+
+	check := func(step context.Context) error {
+		if !roots.intact() || exclusive(step) != nil || !proof.CertificateExpires.After(time.Now()) {
+			return ErrRecoveryRequired
+		}
+		if _, _, err := files.confirm(step, forms); err != nil {
+			return ErrRecoveryRequired
+		}
+		sample, err := observeStoppedUpgrade(step, digest, installed)
+		if err != nil || !sample.sameStoppedStart(verified, proof.Host.MemoryTotalBytes) || !sample.validServices(installed, sample.process.pid) || !sample.process.pinned() || sample.process.digest != digest || sample.process.executable != target || sample.bootID != proof.Generation.BootID || exclusive(step) != nil || !roots.intact() {
+			return ErrRecoveryRequired
+		}
+		current, err := openUpgradeAgentRecord(roots.data, upgradeIdentityName)
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		defer current.close()
+		if current.fileStamp != identity.fileStamp || current.stateStamp.Dev != identity.stateStamp.Dev || current.stateStamp.Ino != identity.stateStamp.Ino || !bytes.Equal(current.raw, identity.raw) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	advanced, marker, err := recordUpgradeReopen(ctx, in.stage, authenticated, proof, plan, check, (*os.File).Sync)
+	identity.close()
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	defer marker.close()
+	in.prior = append(in.prior, time.Now().UTC())
+	if in.prior[len(in.prior)-1].Before(in.prior[len(in.prior)-2]) {
+		return zero, ErrRecoveryRequired
+	}
+	pin, err := pinNodeStart(ctx, roots.data, advanced, proof, plan)
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	if marker.fileStamp != pin.marker.fileStamp || marker.stateStamp != pin.marker.stateStamp || !bytes.Equal(marker.raw, pin.marker.raw) {
 		pin.close()
 		return zero, ErrRecoveryRequired
 	}

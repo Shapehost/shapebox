@@ -86,10 +86,18 @@ func (s *terminalStage) intact(names ...string) bool {
 	return err == nil && end == root
 }
 
-// Leave every uncertain creation in place for recovery. The caller owns
-// the returned file and keeps it pinned across the subsequent exchange.
 func (s *terminalStage) create(raw []byte, syncFile func(*os.File) error) (*os.File, error) {
-	if _, ok := upgradegrant.ParseTerminal(raw); !ok || syncFile == nil || !s.intact() {
+	if _, ok := upgradegrant.ParseTerminal(raw); !ok {
+		return nil, ErrRecoveryRequired
+	}
+	return s.stageMarker(raw, syncFile)
+}
+
+// The caller supplies a validated pending or completed marker and keeps
+// the returned file pinned across publication. Leave uncertain creations
+// in place for recovery.
+func (s *terminalStage) stageMarker(raw []byte, syncFile func(*os.File) error) (*os.File, error) {
+	if len(raw) == 0 || len(raw) > 16<<10 || syncFile == nil || !s.intact() {
 		return nil, ErrRecoveryRequired
 	}
 	raw = bytes.Clone(raw)

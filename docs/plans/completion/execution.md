@@ -9803,3 +9803,20 @@ Linux integration vet and shell syntax checks passed. The
 [20 retirement cases](../../../internal/serviceinstall/upgrade_terminal_retire_linux_test.go)
 await hosted Linux execution. The acknowledgement source remains a
 fixture. No installed marker was removed or recovery drill performed.
+
+### Reopening intent and pending publication on 25 December
+
+The private [controlled start](../../design/upgrade-report.md#controlled-node-start)
+now takes the verified helper observation and nine earlier stage times.
+It syncs reopening intent before publishing the pending pair and keeps
+the marker open through startup. Independent review moved the first
+agent lock and identity check ahead of the point of no automatic rollback.
+The later sequence capture still runs under the agent lock.
+
+Five local race tests passed for pending parsing, snapshot verification,
+canonical records, retained rollback intent and completion bindings.
+Linux integration vet and shell syntax checks passed. The
+[16 reopening and six identity cases](../../../internal/serviceinstall/upgrade_reopen_linux_test.go)
+await hosted Linux execution. The earlier stage writer, installed apply
+command, independent confirmation channel and installed drill remain
+open. No service was started on an installation.

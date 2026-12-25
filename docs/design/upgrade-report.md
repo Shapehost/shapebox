@@ -465,9 +465,23 @@ through to ordinary startup.
 ### Controlled node start
 
 The private Linux [start window](../../internal/serviceinstall/upgrade_start_window_linux.go)
-borrows the original DATA, unit and configuration locks after stage one,
-durable `admission_reopen_intent` and pending publication. A separate
-authority must keep unrelated service operations excluded throughout.
+borrows the original DATA, unit and configuration locks after durable
+`helper_verified`. A separate authority must keep unrelated service
+operations excluded throughout. Before reopening, the installer checks
+the stopped agent's existing lock, saved identity, certificate and trust.
+It keeps the identity file open across publication.
+
+The [reopening writer](../../internal/serviceinstall/upgrade_reopen_linux.go)
+checks the signed plan and journal prefix, reserves the remaining journal
+space and exclusively creates `admission_reopen_intent.json`. It syncs the
+record and attempt directory before [publishing the pending pair](../../internal/serviceinstall/upgrade_pending_publish_linux.go).
+The installer syncs the new file and protected staging directory, moves
+the file without replacing an existing entry and syncs the agent and
+staging directories. It checks the helper, files, service ownership and
+journal across these changes. Any reopening record, even a torn one,
+rules out automatic rollback. Only the successful writer hands its new
+journal snapshot and original marker descriptor to the startup checks.
+
 The installer compares both stopped samples around sequence capture with
 the final stage-one observation. The helper process and executable, boot,
 unit transitions, forwarding state, node memory properties and host memory
@@ -602,9 +616,10 @@ must explicitly acknowledge committed settlement before marker removal.
 Before dispatch the [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
 checks the protected backups and live replacements and reserves journal
 space for the remaining stages and the maximum 16 KiB receipt. The apply
-owner supplies the authenticated history and ten observed UTC stage
-times through admission reopening. The installer records the next two
-times after the startup and verification records are durable. It samples
+owner supplies the authenticated history and nine observed UTC stage
+times through helper verification. The installer records the next three
+times after pending publication and the durable startup and verification
+records. It samples
 the completion time after installer release. File timestamps cannot
 replace missing stage observations.
 

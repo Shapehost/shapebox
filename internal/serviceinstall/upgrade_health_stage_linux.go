@@ -18,30 +18,38 @@ type nodeHealthAttempt struct {
 // Called with the node still stopped and the approved plan already pinned.
 // Hold DATA and exclude unit changes other than the planned start until
 // the final observation returns. A baseline is local to this attempt.
-func captureNodeHealth(ctx context.Context, data *os.File, proof upgradeHistoricalProof, plan upgradeJournalPlan, nodeConfig, nodeCA []byte, certificate [32]byte) (nodeHealthAttempt, error) {
+func startHealthPins(ctx context.Context, data *os.File, proof upgradeHistoricalProof, plan upgradeJournalPlan, nodeConfig, nodeCA []byte, certificate [32]byte) (upgradeStartPins, error) {
 	installed := proof.Installed
 	var cfg nodeclient.Config
 	if upgradeReviewExpired(ctx) || data == nil || data.Name() != proof.Host.DataDir || len(nodeConfig) > maxJSON || hash(nodeConfig) != installed.NodeConfig.SHA256 ||
 		decode(nodeConfig, &cfg) != nil || cfg.ExpectedNodeID != proof.NodeID ||
 		installed.Config.Installer.DataDir != data.Name() || cfg.ServerCAFile != installed.ServerCA.Path || cfg.NodeCAFile != installed.NodeCA.Path ||
 		installed.Digest != plan.Binding.FromPlanSHA256 || ValidatePlan(installed) != nil {
-		return nodeHealthAttempt{}, ErrRecoveryRequired
+		return upgradeStartPins{}, ErrRecoveryRequired
 	}
 	root, err := lockedUpgradeDataStamp(data)
 	if err != nil || root.Dev != proof.Host.DataDevice || root.Ino != proof.Host.DataInode ||
 		root.Dev != installed.Snapshot.DataDevice || root.Ino != installed.Snapshot.DataInode {
-		return nodeHealthAttempt{}, ErrRecoveryRequired
+		return upgradeStartPins{}, ErrRecoveryRequired
 	}
 	auth, err := json.Marshal(plan.Authorization)
 	if err != nil || plan.Version != 1 || hash(auth) != plan.Binding.AuthorizationSHA256 || plan.Authorization.Payload.NodeID != proof.NodeID {
-		return nodeHealthAttempt{}, ErrRecoveryRequired
+		return upgradeStartPins{}, ErrRecoveryRequired
 	}
 	raw, err := json.Marshal(plan)
 	if err != nil {
-		return nodeHealthAttempt{}, ErrRecoveryRequired
+		return upgradeStartPins{}, ErrRecoveryRequired
 	}
 	pins := upgradeStartPins{node: proof.NodeID, serverURL: cfg.ServerURL, serverCAHash: installed.ServerCA.SHA256, nodeCAHash: installed.NodeCA.SHA256, nodeCA: nodeCA, certificate: certificate, expires: proof.CertificateExpires,
 		pending: upgradegrant.Pending{Authorization: plan.Binding.AuthorizationSHA256, Plan: hash(raw)}}
+	return pins, nil
+}
+
+func captureNodeHealth(ctx context.Context, data *os.File, proof upgradeHistoricalProof, plan upgradeJournalPlan, nodeConfig, nodeCA []byte, certificate [32]byte) (nodeHealthAttempt, error) {
+	pins, err := startHealthPins(ctx, data, proof, plan, nodeConfig, nodeCA, certificate)
+	if err != nil {
+		return nodeHealthAttempt{}, ErrRecoveryRequired
+	}
 	return captureUpgradeStart(ctx, data, pins, func(step context.Context) (nodeHealthBaseline, error) {
 		boot, err := smallText("/proc/sys/kernel/random/boot_id")
 		if err != nil || boot != proof.Generation.BootID {

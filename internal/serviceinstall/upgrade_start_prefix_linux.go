@@ -12,6 +12,10 @@ import (
 // holds DATA throughout the active attempt. This check only prepares bytes
 // for publication after the controlled start. It cannot authorize a restart.
 func nodeStartedRecord(data *os.File, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan) (string, []byte, error) {
+	return nextStartRecord(data, authenticated, proof, plan, 10)
+}
+
+func nextStartRecord(data *os.File, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int) (string, []byte, error) {
 	installed := proof.Installed
 	if data == nil || authenticated == nil || data.Name() != proof.Host.DataDir || data.Name() != installed.Config.Installer.DataDir {
 		return "", nil, ErrRecoveryRequired
@@ -53,8 +57,8 @@ func nodeStartedRecord(data *os.File, authenticated *upgradeJournalSnapshot, pro
 	}
 
 	stages := upgradegrant.CompletedStages()
-	const next = 10
-	if len(stages) <= next || stages[next-1] != "admission_reopen_intent" || stages[next] != "node_started" || len(records) != next+1 {
+
+	if (next != 9 && next != 10) || len(stages) != 13 || stages[8] != "helper_verified" || stages[9] != "admission_reopen_intent" || stages[10] != "node_started" || len(records) != next+1 {
 		return "", nil, ErrRecoveryRequired
 	}
 	binding := upgradeReplayBinding{FromReceiptSHA256: b.FromReceiptSHA256, PlanSHA256: reviewed, AuthorizationSHA256: b.AuthorizationSHA256}
@@ -67,7 +71,7 @@ func nodeStartedRecord(data *os.File, authenticated *upgradeJournalSnapshot, pro
 		}
 		prev = hash([]byte(record))
 	}
-	raw, err = json.Marshal(upgradeJournalStage{"node_started", binding, prev})
+	raw, err = json.Marshal(upgradeJournalStage{stages[next], binding, prev})
 	if err != nil || int64(len(raw)) > current.remaining {
 		return "", nil, ErrRecoveryRequired
 	}

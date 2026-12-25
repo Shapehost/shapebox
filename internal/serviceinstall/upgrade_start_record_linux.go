@@ -177,31 +177,9 @@ func (r *nodeStartRecord) appendRecord(ctx context.Context, name string, raw []b
 		r.verified != nil && r.journal.records[r.attempt][nodeVerifiedName] != string(r.verifiedRaw) {
 		return ErrRecoveryRequired
 	}
-	raw = bytes.Clone(raw)
-	fd, err := unix.Openat2(int(r.dir.Fd()), name, &unix.OpenHow{
-		Flags: unix.O_WRONLY | unix.O_CREAT | unix.O_EXCL | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_NOCTTY,
-		Mode:  0600, Resolve: drainResolve | unix.RESOLVE_NO_XDEV,
-	})
-	if err != nil {
+	if appendStartFile(r.dir, r.journal, r.attempt, name, raw, slot, syncFile) != nil {
 		return ErrRecoveryRequired
 	}
-	held := os.NewFile(uintptr(fd), r.dir.Name()+"/"+name)
-	*slot = held
-	n, err := held.Write(raw)
-	var file, dir unix.Stat_t
-	if err != nil || n != len(raw) || unix.Fstat(fd, &file) != nil || unix.Fstat(int(r.dir.Fd()), &dir) != nil ||
-		file.Mode != unix.S_IFREG|0600 || file.Uid != 0 || file.Gid != 0 || file.Nlink != 1 || file.Size != int64(n) {
-		return ErrRecoveryRequired
-	}
-	before := r.journal.stamps[r.dir.Name()]
-	if before.Dev != uint64(dir.Dev) || before.Ino != dir.Ino || syncFile(held) != nil || syncFile(r.dir) != nil {
-		return ErrRecoveryRequired
-	}
-	// Only the new record and its immediate parent's metadata may change.
-	r.journal.stamps[r.dir.Name()] = interruptedStamp(dir)
-	r.journal.stamps[held.Name()] = interruptedStamp(file)
-	r.journal.records[r.attempt][name] = string(raw)
-	r.journal.remaining -= int64(n)
 	r.failed = false
 	return r.verify(ctx)
 }
@@ -218,4 +196,40 @@ func (r *nodeStartRecord) close() error {
 		}
 	}
 	return err
+}
+
+// Only the active writer may advance its private snapshot. The caller
+// checks the complete journal again before using it and closes the slot.
+func appendStartFile(attemptDir *os.File, snapshot *upgradeJournalSnapshot, attempt, name string, raw []byte, slot **os.File, syncFile func(*os.File) error) error {
+	switch name {
+	case "admission_reopen_intent.json", nodeStartedName, nodeVerifiedName, "completed.json", "receipt.json":
+	default:
+		return ErrRecoveryRequired
+	}
+	raw = bytes.Clone(raw)
+	fd, err := unix.Openat2(int(attemptDir.Fd()), name, &unix.OpenHow{
+		Flags: unix.O_WRONLY | unix.O_CREAT | unix.O_EXCL | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_NOCTTY,
+		Mode:  0600, Resolve: drainResolve | unix.RESOLVE_NO_XDEV,
+	})
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	held := os.NewFile(uintptr(fd), attemptDir.Name()+"/"+name)
+	*slot = held
+	n, err := held.Write(raw)
+	var file, dir unix.Stat_t
+	if err != nil || n != len(raw) || unix.Fstat(fd, &file) != nil || unix.Fstat(int(attemptDir.Fd()), &dir) != nil ||
+		file.Mode != unix.S_IFREG|0600 || file.Uid != 0 || file.Gid != 0 || file.Nlink != 1 || file.Size != int64(n) {
+		return ErrRecoveryRequired
+	}
+	before := snapshot.stamps[attemptDir.Name()]
+	if before.Dev != uint64(dir.Dev) || before.Ino != dir.Ino || syncFile(held) != nil || syncFile(attemptDir) != nil {
+		return ErrRecoveryRequired
+	}
+	// Only the new record and its immediate parent's metadata may change.
+	snapshot.stamps[attemptDir.Name()] = interruptedStamp(dir)
+	snapshot.stamps[held.Name()] = interruptedStamp(file)
+	snapshot.records[attempt][name] = string(raw)
+	snapshot.remaining -= int64(n)
+	return nil
 }
