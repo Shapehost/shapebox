@@ -17,19 +17,35 @@ import (
 // Use a real redeemed ticket, cold source and fork, and the single approved
 // audit append. Only the locked local observation and witness are simulated.
 func TestTeardownColdInstallationSource(t *testing.T) {
-	checkColdInstallation(t, "")
+	checkColdInstallation(t, "", "")
 }
 
 func TestTeardownColdPairedHandoff(t *testing.T) {
 	for _, name := range []string{"exact", "missing_successor", "invalid_successor", "cancelled_after_commit"} {
-		t.Run(name, func(t *testing.T) { checkColdInstallation(t, name) })
+		t.Run(name, func(t *testing.T) { checkColdInstallation(t, name, "") })
 	}
 }
 
-func checkColdInstallation(t *testing.T, handoff string) {
+// The isolated child holds the same DATA lock from the first enrolled
+// comparison through the committed audit successor and recovery read.
+func TestTeardownJointColdPairedHandoff(t *testing.T) {
+	child := jointInventoryChild(t)
+	for _, name := range []string{"exact", "drift_after_commit"} {
+		t.Run(name, func(t *testing.T) { checkColdInstallation(t, name, child) })
+	}
+}
+
+func checkColdInstallation(t *testing.T, handoff, child string) {
 	t.Helper()
 	f, _, pool := assignmentReaderFixture(t)
-	node := newEnrolledTeardownNode(t, t.Context(), f.Owner, "")
+	var node enrolledTeardownNode
+	if child == "" {
+		node = newEnrolledTeardownNode(t, t.Context(), f.Owner, "")
+	} else {
+		node = newEnrolledTeardownNodeWithPins(t, t.Context(), f.Owner, func(nodeID string) (*enrolledDirectory, teardownInstallationPins, string) {
+			return openInstallationDirectory(t, child, nodeID, "TestTeardownColdDirectoryChild", "cold-directory")
+		})
+	}
 	inspect := func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, _ Command) {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
@@ -181,6 +197,9 @@ func checkColdInstallation(t *testing.T, handoff string) {
 		check("restored", head, approved, true)
 	}
 	checkMixedSnapshotOwnersOnNode(t, "authorized", inspect, node.store, t.Context(), node.template, node.receipt, node.cert)
+	if node.directory != nil {
+		node.directory.finish()
+	}
 }
 
 func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation) {
@@ -225,6 +244,13 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	locked := func(step context.Context) (teardownproof.Installation, error) {
 		idle(step)
 		reads++
+		if node.directory != nil {
+			got := node.directory.observe()
+			if got != local || step.Err() != nil {
+				return teardownproof.Installation{}, ErrConflict
+			}
+			return got, nil
+		}
 		return local, nil
 	}
 	handoff := coldTeardownHandoff{pin: node.pin, nodes: node.nodes, want: node.want, revision: revision, locked: locked}
@@ -252,6 +278,10 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 		}
 		head := committed()
 		switch name {
+		case "drift_after_commit":
+			// The child replaces the installer plan with byte-identical contents
+			// only after an independent SQL read found the committed disclosure.
+			node.directory.drift()
 		case "missing_successor":
 			return teardownAssignmentAnchor{}, ErrConflict
 		case "invalid_successor":
@@ -275,6 +305,9 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	} else if err != ErrConflict || out != nil || state != nil {
 		t.Fatal("failed handoff exposed review or issuer state", err)
 	}
+	if name == "drift_after_commit" && reads != 7 {
+		t.Fatal("missing failed successor read", reads)
+	}
 	if out, state, err := release(ctx); err == nil || out != nil || state != nil || calls != 1 || approvals != 1 {
 		t.Fatal("consumed predecessor reached a second disclosure", err)
 	}
@@ -289,8 +322,13 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	after.Retained = head
 	source := node.pin.coldInstallationSource(node.nodes, node.want, scope, revision, s, reader.db, after, checked, locked)
 	expected := checked.pairedObservation(head)
+	beforeRecovery := reads
 	recovered, err := s.recoverPairedRevalidation(ctx, reader, issuer, source, export, [32]byte(issuer.Witness), expected, *signed, retained)
-	if err != nil || recovered == nil || recovered.expected != expected || committed() != head {
+	if name == "drift_after_commit" {
+		if err != ErrConflict || recovered != nil || reads <= beforeRecovery || committed() != head {
+			t.Fatal("changed installation recovered issuer state or missed recheck", err, reads)
+		}
+	} else if err != nil || recovered == nil || recovered.expected != expected || committed() != head {
 		t.Fatal("recovery from retained issuer evidence", err)
 	}
 	auditChainVerifies(t, ctx, s.db)
