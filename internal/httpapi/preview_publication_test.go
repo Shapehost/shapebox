@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"net"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -35,6 +36,59 @@ func TestCustomerPublicationRecovery(t *testing.T) {
 			}
 		default:
 			t.Fatal("monitor survived three consecutive misses")
+		}
+	})
+}
+
+type publicationTestListener struct{ net.Listener }
+
+func (publicationTestListener) Close() error { return nil }
+
+func TestCustomerPublicationCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		parent, stop := context.WithCancel(t.Context())
+		defer stop()
+		ctx, retire := context.WithCancelCause(parent)
+		release := make(chan struct{})
+		canceled := make(chan struct{})
+		defer retire(nil)
+		p := &CustomerPublication{ctx: ctx, cancel: func() { retire(nil) }, listener: publicationTestListener{}, monitorDone: make(chan struct{})}
+		var checks atomic.Int32
+		go p.monitor(func(check context.Context) bool {
+			checks.Add(1)
+			<-check.Done()
+			close(canceled)
+			<-release
+			return false
+		}, retire)
+		synctest.Wait()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if checks.Load() != 1 {
+			t.Fatal("expected an in-flight approval check")
+		}
+		stop()
+		<-canceled
+		closed := make(chan error, 1)
+		go func() { closed <- p.Close() }()
+		synctest.Wait()
+		select {
+		case <-closed:
+			close(release)
+			t.Fatal("Close returned before the approval check finished")
+		default:
+		}
+		close(release)
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-p.monitorDone:
+			if p.ApprovalLost() || checks.Load() != 1 {
+				t.Fatal("parent cancellation misclassified or retried")
+			}
+		default:
+			t.Fatal("approval check survived parent cancellation")
 		}
 	})
 }

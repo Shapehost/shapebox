@@ -132,6 +132,14 @@ func testCustomerPublication(t *testing.T, mode string) {
 	case <-ctx.Done():
 		t.Fatal("publication outlived its deadline")
 	}
+	select {
+	case <-pub.monitorDone:
+		if pub.ctx.Err() == nil || pub.ApprovalLost() != (mode != "expiry") {
+			t.Fatal("unexpected publication shutdown cause", context.Cause(pub.ctx))
+		}
+	default:
+		t.Fatal("Serve returned before the approval monitor stopped")
+	}
 	checkDashboard(false)
 	if _, err := io.WriteString(writer, `{"key":"late","port":8080}`); err != nil {
 		t.Fatal(err)

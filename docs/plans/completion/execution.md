@@ -8096,3 +8096,19 @@ runner. This included split roles, scheduled startup and takeover,
 customer route and access fencing and the full disaster recovery case.
 No temporary databases or roles remained and both servers stopped.
 This run predates the additional customer record reload assertions.
+
+## Combined publication shutdown checks on 25 December
+
+The [listener integration test](../../../internal/httpapi/preview_publication_integration_test.go)
+passed under race detection against PostgreSQL 16.16. Database and operator
+withdrawal reported approval loss. Scheduled expiry did not. The monitor
+had exited when serving returned in all three cases. The
+[cancellation test](../../../internal/httpapi/preview_publication_test.go)
+passed three times with race detection. Close waited for an in-flight
+check to return after parent cancellation without reporting approval loss.
+
+The combined branch also passed the six HTTP tests above, including both
+Chromium cases on loopback. Expanding the service runner produced 91
+distinct rollback subtest names across service units (11), groups (8)
+and backup forms (72). Linux execution remains a CI check. These fixtures
+do not establish public routing or installed recovery.
