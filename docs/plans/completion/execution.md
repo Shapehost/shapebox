@@ -9512,3 +9512,24 @@ Local race tests passed the initial, qualified and upgrade identity cases.
 Linux vet passed with integration tags. Hosted Linux still needs to exercise
 the new lock and capture cases. The installed caller, continuous service
 ownership and independent control-plane evidence remain open.
+
+### Retained successor and controlled start on 25 December
+
+At `f4f55d8` the [joint Linux and PostgreSQL job](https://github.com/Shapehost/shapebox/actions/runs/51797482951/job/160132749579)
+passed all seven signed cold handoff cases, both joint cases and both
+child observations. The custodian still used the simulated audit source.
+
+For S04 the [file reader](../../internal/machines/teardown_installation_retained.go)
+passed local race tests. PostgreSQL 16.16 passed the seven handoff cases
+and four more under the race detector with a fresh reader, replacement
+during signing, missing evidence and changed evidence. Recovery preserved
+a single export. The fixture simulated initial retention and signing.
+Independent custody and a real process restart remain open.
+
+For S08 the [controlled start](../../design/upgrade-report.md#controlled-node-start)
+now connects stopped sequence capture and running review under one deadline.
+The owner lock guard checks the agent lock acquisition and rejects a
+changed descriptor, duplicate call or blocking mode. Local guard tests and
+Linux integration vet passed. The root-only startup fixtures need hosted
+verification. Installed startup, independent authority and control-plane
+corroboration remain open.

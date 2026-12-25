@@ -368,3 +368,25 @@ returns. All clock reads during the comparison must be nondecreasing.
 Planning and interruption review refuse an orphan acknowledgement or
 temporary file, including a dangling link. No reader deletes evidence.
 A visible record cannot prove the agent completed its final identity check.
+
+### Controlled node start
+
+The private Linux [start window](../../internal/serviceinstall/upgrade_start_window_linux.go)
+borrows the original DATA, unit and configuration locks after stage one,
+durable `admission_reopen_intent` and pending publication. A separate
+authority must keep unrelated service operations excluded throughout.
+The installer samples the stopped node and running helper on either side
+of sequence capture. It rechecks the agent lock and identity before
+issuing a single start. The original pending file stays open.
+
+The same 180-second budget covers the second stopped sample, start,
+durable `node_started` callback, acknowledgement wait and running review.
+Both running samples must preserve the helper process, executable, boot
+and forwarding observation. The acknowledgement stays pinned through the
+last ownership check. An uncertain result requires recovery. The window
+never retries the start or rolls back automatically.
+
+No installed command invokes this adapter yet. Its caller must authenticate
+the journal prefix, provide continuous service ownership, durably record
+the start and corroborate the accepted heartbeat independently. Returning
+a generation does not write `node_verified` or establish readiness.
