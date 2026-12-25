@@ -261,7 +261,17 @@ def check_binary_source(doc, binary, commit):
     if (doc.get('spdxVersion') != 'SPDX-2.3' or binary.get('sourceInfo') != expected
             or not isinstance(creation, dict) or creation.get('comment') != comment):
         raise ValueError('SPDX source mismatch')
+    if (doc.get('dataLicense') != 'CC0-1.0' or creation.get('created') != '1970-01-01T00:00:00Z'
+            or creation.get('creators') != ['Tool: shapebox-release-build']):
+        raise ValueError('unexpected SPDX producer metadata')
     _check_subject(doc, binary)
+    # Go modules, the standard library and vendored packages all use
+    # the same declarations, even when individual files are inventoried.
+    for package in doc['packages']:
+        if package['SPDXID'] == binary['SPDXID']:
+            continue
+        if package.get('filesAnalyzed') is not False or package.get('copyrightText') != 'NOASSERTION':
+            raise ValueError('unexpected SPDX dependency metadata')
 
 
 def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: bytes) -> dict:

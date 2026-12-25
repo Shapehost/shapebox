@@ -10,6 +10,12 @@ on:
       - scripts/ci/release_reproduction.py
       - scripts/ci/test_release_reproduction.py
       - scripts/ci/check_release_extract.py
+      - scripts/ci/test_check_release_extract.py
+      - scripts/lab/release_source_*.py
+      - scripts/lab/test_release_source_*.py
+      - internal/httpapi/vendor/**
+      - LICENSE
+      - NOTICE
       - scripts/ci/testdata/compat.json
       - cmd/release-build/**
       - internal/release/**

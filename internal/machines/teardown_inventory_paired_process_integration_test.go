@@ -85,11 +85,10 @@ func (in *restartInput) retainAnchor(t *testing.T) {
 }
 
 type restartFrame struct {
-	Proof      pairedCustodyProof
-	Kind, Node string
-	Nonce      [32]byte
-	Tip        teardownAssignmentAnchor
-	Data       []byte
+	Proof pairedCustodyProof
+	Kind  string
+	Nonce [32]byte
+	Data  []byte
 }
 
 // Keep fault synchronization on the test pipe, outside the file reader.
@@ -457,6 +456,8 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 		}
 		cmd.ExtraFiles = append(cmd.ExtraFiles, pins)
 	}
+	streams := restartWitnessStreams(t, cmd, 10)
+	defer streams.close()
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -469,6 +470,7 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 	if err = cmd.Start(); err != nil {
 		t.Fatal("starting reviewer")
 	}
+	streams.started()
 	defer func() {
 		if cmd.ProcessState == nil {
 			cancel()
@@ -511,6 +513,9 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 			if send.Encode(proof) != nil {
 				t.Fatal("sending current scope")
 			}
+			if kind == "scope" {
+				return m
+			}
 		}
 	}
 	// An enrolled supervisor checks both administrators while observing
@@ -533,17 +538,15 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 	} else if scenario == "demoted" || scenario == "altered approval" {
 		read("refused")
 	} else {
-		answerWitness := func(m restartFrame) {
-			t.Helper()
-			tip, sig, err := authority.Fetch(ctx, m.Node, m.Nonce)
-			if err != nil || send.Encode(restartFrame{Tip: tip, Data: sig}) != nil {
-				t.Fatal("witness observation")
-			}
-		}
+		// Opening the anchor needs a scope reply before the first witness
+		// stream. Later scope requests precede the next control frame.
+		read("scope")
 		witness := func() {
 			t.Helper()
-			answerWitness(read("witness"))
+			streams.serve(t, ctx, authority.Fetch, nil)
 		}
+		restore := func() {}
+		defer func() { restore() }()
 		// Recovery checks the witness twice. Each plan check then
 		// alternates a custody read with two fresh witness challenges.
 		witness()
@@ -572,13 +575,13 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 			witness()
 			custody("read")
 			witness()
-			last := read("witness")
 			change := "replaced reference"
 			if scenario == "pre-sign selector" {
 				change = "replaced selector"
 			}
-			defer disturbRestartRecord(t, input, change)()
-			answerWitness(last)
+			streams.serve(t, ctx, authority.Fetch, func() {
+				restore = disturbRestartRecord(t, input, change)
+			})
 			if len(read("plan refused").Data) != 0 {
 				t.Fatal("released response after pre-sign substitution")
 			}
@@ -617,29 +620,29 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 				witness()
 				custody("read")
 				witness()
-				last := read("witness")
-				switch scenario {
-				case "late scope": // The sixth custody reply changes below.
-				case "late selector":
-					defer disturbRestartRecord(t, input, "replaced selector")()
-				case "late anchor":
-					defer disturbRestartRecord(t, input, "replaced anchor")()
-				case "late record":
-					defer disturbRestartRecord(t, input, "replaced record")()
-				case "late reference":
-					defer disturbRestartRecord(t, input, "replaced reference")()
-				case "late envelope":
-					path := input.Custody.Path
-					if err := os.Rename(path, path+".held"); err != nil {
-						t.Fatal(err)
-					}
-					defer func() {
-						if err := os.Rename(path+".held", path); err != nil {
-							t.Error(err)
+				streams.serve(t, ctx, authority.Fetch, func() {
+					switch scenario {
+					case "late scope": // The sixth custody reply changes below.
+					case "late selector":
+						restore = disturbRestartRecord(t, input, "replaced selector")
+					case "late anchor":
+						restore = disturbRestartRecord(t, input, "replaced anchor")
+					case "late record":
+						restore = disturbRestartRecord(t, input, "replaced record")
+					case "late reference":
+						restore = disturbRestartRecord(t, input, "replaced reference")
+					case "late envelope":
+						path := input.Custody.Path
+						if err := os.Rename(path, path+".held"); err != nil {
+							t.Fatal(err)
 						}
-					}()
-				}
-				answerWitness(last)
+						restore = func() {
+							if err := os.Rename(path+".held", path); err != nil {
+								t.Error(err)
+							}
+						}
+					}
+				})
 				if len(read("plan refused").Data) != 0 {
 					t.Fatal("signature released after file change", scenario)
 				}
@@ -795,11 +798,11 @@ func runPairedResponder(t *testing.T) {
 		return db
 	}
 	owner, reader = open(in.OwnerURL, in.Owner), open(in.ReaderURL, in.Reader)
-	authority := teardownAssignmentAuthority{Retained: a.Pins.Tip, Witness: a.Witness[:],
-		Fetch: func(_ context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
-			reply := call(restartFrame{Kind: "witness", Node: node, Nonce: nonce})
-			return reply.Tip, reply.Data, nil
-		}}
+	firstFD := 4
+	if qualified {
+		firstFD++ // Descriptor 4 supplied the selector digest.
+	}
+	authority := restartWitnessAuthority(t, a.Pins.Tip, a.Witness, firstFD, 10, owner, reader)
 	issuer, restricted := NewStore(owner), NewStore(reader)
 	record, err := openPairedRecord(ctx, in.RecordPath, a.RecordPin, a.Expected)
 	files := &pairedChallengeFiles{selector: retained, record: record, source: pairedCustodyFiles{Path: in.Envelope, Reference: in.Reference, Pin: a.ReferencePin, Observation: a.Expected}, anchor: held}

@@ -47,7 +47,7 @@ The producer accepts `--repository`, `--output`, `--version`, `--signing-key-fil
 Slice U1 of the [node service upgrade design](design/node-service-upgrade.md) (§3.2, INS-01) adds an optional compatibility record, `share/shapebox/compat.json` in format 4 (`share/agents-cloud/compat.json` in formats 1 to 3). It is an ordinary signed-manifest entry (mode 0644), so it is signed by the same release key and domain as every other file. No new key, signing domain or trust input is introduced; release-key custody stays the open D-04 / REL-02 decision (design Q7).
 
 - **Producer.** `release-build --compat <path>` names a tracked, repository-relative declaration. It holds every record field except `source_commit`, which the build fills from the clean revision it builds. The build refuses a missing, unknown, case-variant or duplicate key, a null, trailing data, a `release` other than `--version`, any out-of-bounds value, and a path that is absolute, unclean, outside the checkout or linked. It writes the one canonical encoding: compact JSON in field order, followed by one LF. Without `--compat` no record ships, and the archive is byte-identical to one built before U1.
-- **Record (version 1).** `version` (1), `release` and `source_commit` (both must equal the manifest), `cp_min_schema_version` (1–9999, the newest migration number the release needs), `node_rollback_floor` (a release version no newer than `release`), `helper_start_writes_state` (no default), `preflight_digest_version` (1 or 2), `snapshot_format` (`[a-z0-9][a-z0-9._-]{0,63}`) and `transition_from` (sorted, unique SHA-256 hex values, at most 64, never null). The record is at most 8 KiB. For [publication key ID reports](operator/upgrade.md#publication-key-id-reports-0103), declare a minimum schema of at least 103. Earlier control planes reject the extra field. Releases that require [customer reservations](operator/upgrade.md#customer-preview-reservations-0104) need at least 104. Those that require [customer proof history](operator/upgrade.md#customer-preview-proofs-0105) need at least 105. Releases that use [assignment commitments](operator/upgrade.md#customer-preview-assignments-0106) need at least 106. The [withdrawal ledger](operator/upgrade.md#customer-preview-withdrawals-0107) requires at least 107. [Customer route bindings](operator/upgrade.md#customer-preview-route-bindings-0108) require at least 108. Releases using [inventory freshness checks](operator/upgrade.md#inventory-freshness-0109) require at least 109. Archive verification alone cannot establish which schema is running.
+- **Record (version 1).** `version` (1), `release` and `source_commit` (both must equal the manifest), `cp_min_schema_version` (1–9999, the newest migration number the release needs), `node_rollback_floor` (a release version no newer than `release`), `helper_start_writes_state` (no default), `preflight_digest_version` (1 or 2), `snapshot_format` (`[a-z0-9][a-z0-9._-]{0,63}`) and `transition_from` (sorted, unique SHA-256 hex values, at most 64, never null). The record is at most 8 KiB. For [publication key ID reports](operator/upgrade.md#publication-key-id-reports-0103), declare a minimum schema of at least 103. Earlier control planes reject the extra field. Releases that require [customer reservations](operator/upgrade.md#customer-preview-reservations-0104) need at least 104. Those that require [customer proof history](operator/upgrade.md#customer-preview-proofs-0105) need at least 105. Releases that use [assignment commitments](operator/upgrade.md#customer-preview-assignments-0106) need at least 106. The [withdrawal ledger](operator/upgrade.md#customer-preview-withdrawals-0107) requires at least 107. [Customer route bindings](operator/upgrade.md#customer-preview-route-bindings-0108) require at least 108. Releases using [inventory freshness checks](operator/upgrade.md#inventory-freshness-0109) require at least 109. The [upgrade heartbeat observation](operator/upgrade.md#upgrade-heartbeat-observation-0110) requires at least 110. Archive verification alone cannot establish which schema is running.
 - **Verifier.** `shapebox release verify|extract` checks the record with the strict reader when the manifest lists it. A record that is not byte-equal to its canonical encoding fails verification, and extraction then publishes nothing. The receipt gains a `compat` object (`sha256` of the signed bytes and the decoded `record`) only when the release carries one. A release without the record still verifies, with an unchanged receipt. Per the design, such a release can be an upgrade source but never an upgrade target.
 - **Record version 2 (REL-05 A1).** Version 2 is version 1 plus `security_epoch` (an integer 0–65535) after `node_rollback_floor`, as the [release anti-rollback design](design/release-anti-rollback.md) §3.1 describes. A version 2 record always carries the field, even at 0, and a version 1 record never does, so version 1 records keep their exact bytes. A version 1 record, and a release without `compat.json`, have epoch 0. The strict reader accepts the canonical bytes of either version and refuses any other form (a missing, null, negative, out-of-range, non-integer, moved or duplicated epoch). A verifier from before A1 refuses a version 2 record, which is acceptable because each release is verified with its own authenticated `shapebox`.
 - **Compiled epoch (REL-05 A1).** `internal/securityepoch` holds `Current`, the epoch every binary of a source tree carries, and the tracked epoch history (baseline 0, each later entry one higher with a first release and an advisory, ending at `Current`; a source test checks the form). `Current` is 0. `release-build` reads `Current` from the clean source it builds and refuses a declaration whose `security_epoch` differs, and a version 2 declaration from a source tree without the constant. A version 1 declaration builds unchanged while `Current` is 0. Who may bump an epoch is open (design §6 Q1).
@@ -218,8 +218,16 @@ local Go module cache. Use an intact trusted Go installation with
 recomputes each module's Go checksum from the cached ZIP and compares
 root licence and notice files and the toolchain licence with the combined
 notices. It requires the ZIPs even if the unpacked modules are present.
-It never downloads modules. Use the separate browser source comparison
-for vendored browser libraries.
+It never downloads modules.
+
+Add `--browser` in either archive or extracted mode from a Git checkout
+containing the authenticated manifest commit. The checker reads that
+commit's blobs, compares LICENSE and NOTICE, and verifies browser licence
+texts and vendor hashes against the notices, provenance and SPDX inventory.
+The JSON `browser_checks` object reports `browser_licences` and
+`vendor_payloads`. Both Linux AMD64 reproduction builders require this
+comparison. Use the public source checker below to establish publication
+on main separately.
 
 ### Automated comparison for a release on main
 
@@ -253,6 +261,12 @@ Go and browser checks require exactly one `DESCRIBES` relationship from
 `SPDXRef-DOCUMENT` to the shipped binary. Any `documentDescribes` list
 or inverse `DESCRIBED_BY` relationship for the document must agree.
 Packages, files, snippets and the document must have distinct IDs.
+The source comparison requires the producer's SPDX data licence
+`CC0-1.0`, fixed timestamp `1970-01-01T00:00:00Z` and sole creator
+`Tool: shapebox-release-build`. Go and browser dependencies must set
+`filesAnalyzed` to the JSON boolean `false` and `copyrightText` to
+`NOASSERTION`. These checks apply to the current release source comparison.
+
 Each document must match the current producer's source statements in both
 `creationInfo.comment` and the binary package's `sourceInfo`. A second
 revision in either statement fails comparison. The checker also compares

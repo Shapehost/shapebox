@@ -1200,3 +1200,297 @@ issuer's revalidation state. The disclosure remains consumed. A new
 append cannot recover it. The caller must independently retain the
 evidence, maintain the original DATA lock and authenticate the reader.
 This path grants no permission to apply a plan.
+
+### Local installation during cold disclosure
+
+The [local observer](../../internal/nodeteardown/inventory_cold_linux.go)
+runs within one blocked planner review. It pins the canonical installer
+plan and requires the original open DATA descriptor and exclusive lock.
+It checks the installation journal and rebuilds the blocked plan before
+the review, on each request and after the callback returns. Losing the
+lock, replacing the plan with identical bytes or changing the workspace
+invalidates the review. The callback cannot reuse the observer later.
+
+The caller must maintain exclusive ownership between samples and withhold
+any disclosure result until the final check succeeds. These local checks
+cannot authenticate a remote custodian. The standalone PostgreSQL cases
+use a simulated observation. In the [joint handoff](../../internal/machines/teardown_cold_source_integration_test.go),
+an [isolated Linux child](../../internal/nodeteardown/teardown_enrolled_joint_linux_test.go)
+captures the installer plan and completion journal before ticket redemption.
+After enrollment it holds the blocked planner's DATA lock through the
+predecessor checks, disclosure commit, successor checks and recovery read.
+The child receives no database credentials.
+
+One case replaces the plan with identical bytes after the parent verifies
+the single committed export. Both the issuer response and recovery must be
+withheld. The original audit event must remain the only export. The stable
+case requires recovery from the retained approvals and the same successor.
+Both cases use disposable evidence and a simulated witness. Installed
+review and independent custody remain open.
+
+### Authenticating the cold disclosure successor
+
+The [cold handoff](../../internal/machines/teardown_installation_handoff.go)
+requires a separate custody key before seeking approval. It must differ
+from both administrator keys, the inventory key and the assignment witness.
+The [custodian](../../internal/machines/teardown_installation_custody.go)
+receives only a fresh nonce and must supply its own retained observation.
+It compares the observation before and after signing.
+
+The signed message starts with the NUL-terminated domain
+`shapebox/teardown-cold-successor-custody/v1`. It includes the custodian
+and witness public keys, the SHA-256 digest of the Go JSON encoding of
+the export pins and the paired revalidation message for that nonce.
+The pins bind the installation, enrollment, ordered approvers and prior
+audit head. The message binds the next audit head, export, approval,
+qualification and original validity window.
+
+After commit, two fresh custody responses must agree across the locked
+installation and database checks. Recovery repeats both challenges with
+the original approvals and cannot append another export. A failure
+withholds the result while preserving the committed event. The operator
+must still supply an independently retained record, signer and key.
+The PostgreSQL test simulates retention from its own committed audit row.
+It cannot establish independent storage or authorize teardown.
+
+The private Unix [retained successor reader](../../internal/machines/teardown_installation_retained.go)
+can answer a new challenge without querying the issuer database. The
+custodian must provision the file path, digest, signing key and witness
+identity independently. The file begins with the NUL-terminated domain
+`shapebox/teardown-cold-successor-record/v1` followed by compact Go JSON
+of the pins, paired observation and both public keys in declaration order.
+The digest covers the complete file, at most 16 KiB.
+
+The reader holds the private directory and single-link file open through
+signing. It checks the original names, canonical bytes and digest before
+and after signing. The [database fixture](../../internal/machines/teardown_cold_retained_integration_test.go)
+seeds a file from the committed observation and constructs a fresh reader
+for each challenge. This tests reader reconstruction within one process.
+The process test below exercises the same record after exit.
+
+### Cold successor custody across process exit
+
+The private [Unix transport](../../internal/machines/teardown_installation_stream.go)
+uses a connected stream for one challenge. The issuer sends 32 random
+bytes and closes its write side. The custodian requires a nonzero nonce
+and EOF before signing. It returns compact Go JSON containing the successor
+and signature and closes the stream. The issuer limits the reply to 1,024
+bytes, checks its canonical encoding and verifies the signature against the
+approved export and fresh nonce. Each side caps the exchange at two seconds
+and honors earlier caller deadlines.
+
+The [PostgreSQL process test](../../internal/machines/teardown_cold_process_integration_test.go)
+creates an ephemeral key in a child before disclosure. Each new reader
+inherits one socket and opens the retained files without database settings.
+The issuer waits for the reader to exit before accepting the response.
+If the second reader exits after signing but before replying, disclosure
+fails. Fresh readers can recover the single committed successor using
+the original approvals. Changing the digest before recovery stops review
+before any installation check.
+
+The processes share a test account. The supervisor still supplies the initial successor
+from the committed database observation. Independent storage, key custody,
+transport provisioning and administrator approval remain operator inputs.
+
+### Publishing the retained cold successor
+
+The private Unix [publisher](../../internal/machines/teardown_installation_publish.go)
+requires the original signed export, both approvals, an independently
+retained successor and separate custodian and witness keys. It challenges
+the witness and checks the restricted audit history, current administrator
+roles and maintenance state before and after the exclusive file write.
+It syncs the file and directory and compares the published bytes before
+returning the digest for separate retention.
+
+A late refusal can leave a file. Its presence does not authorize digest
+reconstruction or replacement. The process fixture obtains its digest
+from this publisher. The fixture derives both the initial successor and
+the simulated witness observation from the same database. Installed
+custody still requires independent provisioning and operator review.
+
+### Retained inputs across signing on 25 December
+
+The private Unix [custodian input reader](../../internal/machines/teardown_cold_inputs.go)
+holds separate descriptors for the successor digest and witness public
+key. Each file has exactly 32 bytes and one link, mode 0600 and a private
+0700 parent. The reader compares the names, identities and contents across
+signing and again before sending the response. A same-byte replacement
+or parent exchange invalidates the challenge. The caller supplies the
+signer separately.
+
+The [process fixture](../../internal/machines/teardown_cold_process_integration_test.go)
+also holds and rechecks its ephemeral signing seed. Changing that file
+after signing prevented the recovery process from releasing a response.
+The committed successor and approval count stayed unchanged. The fixture
+uses one account and a simulated independent observation. Installed key
+custody, independent provisioning and L14 review remain open.
+
+### Detached assignment history on 25 December
+
+The private Unix [witness reader](../../internal/machines/teardown_assignment_snapshot.go)
+requires a retained checkpoint, a separate current head and the digest
+of a complete snapshot. The snapshot contains cross-project data and
+must stay with the custodian. A version line precedes the canonical JSON
+head and one JSON line per audit row. The reader rejects histories above
+16,384 rows or 4 MiB. Never trim older rows to fit.
+
+For each publisher challenge the witness holds the file and its parent
+open. Before and after signing it verifies the digest, replays the chain
+from genesis, checks the retained row and compares the final position
+with the supplied head. File replacement invalidates the response even
+when the bytes match. No checkpoint advances automatically.
+
+### Witness process restart on 25 December
+
+The [process fixture](../../internal/machines/teardown_cold_process_integration_test.go)
+takes two complete snapshots through the restricted PostgreSQL reader.
+The first pins the history before disclosure. The second keeps that
+checkpoint and adds the single committed export as its current head.
+The supervisor supplies the second snapshot only after checking both
+original approvals and the committed event.
+
+A [fresh witness process](../../internal/machines/teardown_assignment_child_integration_test.go)
+answers each issuer and publisher challenge. Its setup process creates
+the ephemeral key and returns only the public key. The request contains
+the nonce and node ID. The child receives no database settings and reads
+its seed, pins and snapshot from private files. Both callers share a
+nonce check in the test supervisor. The witness also checks its own
+[reservation directory](#reserving-witness-challenges-across-restarts).
+
+The supervisor and children share one account. The same database still
+supplies the history and both positions. Independent provisioning, key
+custody and a current operator observation remain necessary.
+
+### Restoring a witness directory on 25 December
+
+A consistent snapshot and its matching pins can both be old. The private
+[assignment reader](../../internal/machines/teardown_assignment_inputs.go)
+requires a separate current digest over the canonical pins. These bind
+the retained checkpoint, latest head, snapshot digest and distinct
+inventory, execution and witness public keys. The reader keeps the pins
+file and parent open and verifies the bytes before reading history,
+immediately before signing and again before returning the response.
+
+The fixture supervisor reopens the retained digest and sends
+exactly 32 bytes over a dedicated pipe to each new witness. Restoring
+the entire earlier directory cannot select that digest. The request
+still contains only a nonce and node ID. This protects the fixture
+against directory rollback while the supervisor remains current.
+A restarted supervisor needs independently authenticated current state.
+The fixture does not establish that custody or review all installed
+execution keys.
+
+### Retaining witness digests after writer exit
+
+A separate fixture writer [retains the reviewed digest](../../internal/machines/teardown_assignment_retention.go)
+in a private directory for one disclosure. It creates the predecessor
+exclusively and syncs the file and directory. Once the approved export
+commits, a second writer checks the predecessor against the original pin
+and creates a distinct successor the same way. Either failure requires
+review of any occupied destination. Never retry by overwriting it.
+
+The supervisor chooses the phase independently of the snapshot directory.
+It waits for the writer to exit, opens the required files for each new
+challenge and holds their descriptors through witness exit. It compares
+the identities and bytes again before releasing a buffered response. Any
+occupied successor blocks the earlier phase. The later phase requires
+both files. Missing evidence cannot select a different phase.
+
+The separately checked audit chain and approvals establish the connection
+between the two observations. The stored digests alone cannot prove it.
+The fixture still trusts the supervisor for the current phase and uses
+one account. It cannot detect a coordinated rollback of all storage and
+the supervisor. Independent custody and installed review remain open.
+
+### Reserving witness challenges across restarts
+
+The private [one-use responder](../../internal/machines/teardown_assignment_replay.go)
+requires one protected directory per witness key across both disclosure
+phases. Setup binds the empty directory to that key. The responder
+verifies the supplied key against the reviewed pins, checks the snapshot
+and exclusively creates a record named by the SHA-256 digest of the nonce.
+It syncs the record and directory before signing and checks the record,
+key and directory again after signing. Cancellation, signer failure and
+lost responses consume the nonce. Recovery needs a fresh challenge.
+
+The offline fixture limits reservations to 256 per key to bound storage.
+A full directory stops signing. Never remove individual entries or reuse
+a key with a fresh directory. The fixture assumes exclusive custody and
+intact storage. An operator who can delete or roll back the directory
+can defeat this check. Independent retention and installed recovery
+remain open.
+
+### Separate Linux witness accounts
+
+The [isolated comparison](../../internal/machines/teardown_assignment_isolation_linux_test.go)
+runs before the fixture database starts. The container has no network
+and uses a private temporary filesystem. Three unprivileged user IDs
+represent the issuer, witness and digest custodian. The [access checks](../../internal/machines/teardown_assignment_roles_linux_test.go)
+require each role to open its own evidence and receive permission errors
+when opening the other roles' files for reading or writing. The checks
+also verify group membership, capabilities and the child environment.
+
+The issuer chooses a fresh challenge. The custodian holds its predecessor
+record open and sends the digest directly to the witness through a pipe.
+The witness generates its own key during setup and reopens its private
+seed and reservation directory for each challenge. The coordinator waits
+for the custodian's final check before forwarding the signed reply. A
+second exchange starts all three processes again with the same files.
+
+The privileged test coordinator provisions a synthetic history and can
+access every directory. This comparison covers one predecessor under
+separate accounts. The PostgreSQL handoff still runs under one account.
+Independent operators, installed keys and live approval checks remain open.
+
+### Private assignment witness stream
+
+The [one-shot Unix adapter](../../internal/machines/teardown_assignment_stream.go)
+consumes a preconnected stream. The operator supplies the snapshot path,
+pins, replay directory, witness public key, signer and current digest.
+The request carries only a 32-byte nonce followed by a validated node ID
+of up to 128 bytes. The sender closes its write side. Both directions
+require EOF and honor the earlier of the caller deadline and two seconds.
+
+The witness verifies the history and reserves the nonce before signing.
+The reply contains a 64-byte signature followed by the canonical JSON
+head, with a combined limit of 1,024 bytes. The client verifies the
+signature against the requested nonce and pinned key. The issuer still
+checks the installation scope and current position. The process fixtures
+keep the digest on a separate pipe and wait for custody to succeed before
+releasing the response. No listener or apply authority is enabled.
+
+### Ordinary issuer restart for both purposes
+
+The [PostgreSQL fixture](../../internal/machines/teardown_inventory_assignment_process_integration_test.go)
+runs nine fresh issuer processes for review and another nine for pre-apply.
+The supervisor supplies the purpose through descriptor 3, separately from
+the challenge. The issuer rejects unknown purposes. The supervisor checks
+the signing request and verifies that the reply fails verification for
+the other purpose with the same nonce and plan.
+
+Both runs passed locally under the race detector on 25 December. Each
+withheld replies on administrator demotion, reservation drift, original
+or restart command changes and custody substitution. The supervisor still
+provides the witness response. This exercise neither authorizes an
+installed issuer nor applies a teardown.
+
+### Private streams across SQL issuer restart
+
+The [stream authority](../../internal/machines/teardown_assignment_stream.go)
+takes the retained installation anchor and witness public key from the
+issuer. The operator must synchronously supply exactly one fresh Unix
+connection per challenge and return only after peer completion and
+any custody checks. It has two seconds or the remaining review time,
+whichever is shorter. A failed exchange discards even a verified reply.
+
+The [restart fixture](../../internal/machines/teardown_restart_stream_integration_test.go)
+passes eight single-use connections to an ordinary issuer and ten to a
+paired issuer. The qualified selector digest keeps its own descriptor.
+Only node ID and nonce travel to the witness. Neither SQL pool can have
+a checked-out connection at that point. The paired fixture still replaces
+files during challenges six and ten, before and after signing.
+
+The supervisor still signs witness replies in these SQL fixtures. The
+separate witness process and account tests cover different boundaries.
+An installed operator must still establish independent custody, current
+history and peer completion for each installation.
