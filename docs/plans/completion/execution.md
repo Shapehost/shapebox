@@ -10689,3 +10689,22 @@ Removing approval after the witnessed append withheld the enrollment
 result. Restoring it allowed two fresh challenges. Integration vet passed
 natively and for Linux AMD64. Hosted Linux must verify the exact counts
 for cold, warm and four-owner review. Installed teardown remains held.
+
+### Inventory and recovery checks on 26 December
+
+S04 [Linux inventory job 160312145082](https://github.com/Shapehost/shapebox/actions/runs/51853669163/job/160312145082)
+at `04133b960` reported 76 witness processes through pre-apply for ordinary,
+restarted ordinary and mixed assignment review. Both cold lost-reply
+cases reported nine before and eleven after. Independent installed
+retention still needs evidence.
+
+S32 [recovery verification](../../runbooks/disaster-recovery.md) now checks
+inventory totals and artifact exclusions even with a matching manifest
+pin. Targeted Go race tests covered ambiguous JSON, inconsistent summaries,
+pinned v1 and v2 startup receipts and incomplete retention records. The
+recovery CLI race suite and native and Linux AMD64 vet passed. PostgreSQL
+16 race tests for the scheduled cycle and interrupted retention passed.
+The plaintext scratch restore compared 132 tables and 118 rows and dropped
+its database. Recomputing both the inventory digest and summary after
+altering a row count still failed the real restore comparison and cleaned
+up. L12, independent custody and installed recovery timings remain open.
