@@ -16,6 +16,7 @@ import (
 // callbacks model service control, the baseline and live host observations.
 func TestUpgradeStartWindow(t *testing.T) {
 	for _, name := range []string{
+		"publication_missing", "publication_error", "publication_pid", "publication_ack", "publication_exchange", "publication_ctime", "publication_deadline",
 		"verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority", "verify_missing",
 		"stable", "invalid_grant", "other_data", "lost_units", "lost_config", "lost_data", "authority",
 		"late_authority", "deadline", "stopped_drift", "helper_drift", "start_error",
@@ -134,7 +135,8 @@ func TestUpgradeStartWindow(t *testing.T) {
 			defer cancel()
 			now := window.from
 			stops, captures, starts, records, waits, observations := 0, 0, 0, 0, 0, 0
-			verifications := 0
+			verifications, received := 0, 0
+			var publication upgradegrant.Publication
 			reader := nodeHealthReader{
 				clock: func() (uint64, error) { return now, nil },
 				read: func(_ context.Context, cursor string) ([]byte, error) {
@@ -226,7 +228,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 				},
 				recordVerified: func(step context.Context) error {
 					verifications++
-					if _, ok := step.Deadline(); !ok || verifications != 1 || observations != 2 || waits != 1 || records != 1 || starts != 1 {
+					if _, ok := step.Deadline(); !ok || received != 1 || verifications != 1 || observations != 2 || waits != 1 || records != 1 || starts != 1 {
 						t.Fatal("unbound verification")
 					}
 					switch name {
@@ -244,6 +246,28 @@ func TestUpgradeStartWindow(t *testing.T) {
 					}
 					return nil
 				},
+				publication: func(step context.Context) (upgradegrant.Publication, int, error) {
+					received++
+					if _, ok := step.Deadline(); !ok || received != 1 || waits != 1 || observations != 0 {
+						t.Fatal("unbound publication")
+					}
+					pid := window.pid
+					switch name {
+					case "publication_error":
+						return publication, pid, ErrRecoveryRequired
+					case "publication_ack":
+						publication.Ack.Sequence++
+					case "publication_pid":
+						pid++
+					case "publication_ctime":
+						publication.ChangedSec++
+					case "publication_exchange":
+						exchange(state+nodeHealthAckName, upgradeJSON(t, publication.Ack), 0400)
+					case "publication_deadline":
+						now = window.from + nodeHealthLimit
+					}
+					return publication, pid, nil
+				},
 				await: func(step context.Context, pair upgradegrant.Pending, seq int64) (upgradegrant.HeartbeatAck, error) {
 					waits++
 					if _, ok := step.Deadline(); !ok || records != 1 || waits != 1 || pair != pending || seq != 17 {
@@ -253,6 +277,12 @@ func TestUpgradeStartWindow(t *testing.T) {
 					ack := upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: window.invocation, Sequence: seq, Generation: g.SHA256(), Pending: pair}
 					if name != "missing_ack" {
 						write(state+nodeHealthAckName, upgradeJSON(t, ack), 0400)
+						var st unix.Stat_t
+						journalOK(t, unix.Lstat(state+nodeHealthAckName, &st))
+						publication = upgradegrant.Publication{Ack: ack, Device: uint64(st.Dev), Inode: st.Ino, ChangedSec: int64(st.Ctim.Sec), ChangedNsec: int64(st.Ctim.Nsec), Size: st.Size}
+					} else {
+						// Model a completed publication whose named file has disappeared.
+						publication = upgradegrant.Publication{Ack: ack, Device: 1, Inode: 1, ChangedSec: 1, Size: int64(len(upgradeJSON(t, ack)))}
 					}
 					switch name {
 					case "late_exchange":
@@ -295,6 +325,9 @@ func TestUpgradeStartWindow(t *testing.T) {
 					return writer.recordVerified(step, (*os.File).Sync)
 				}
 			}
+			if name == "publication_missing" {
+				w.publication = nil
+			}
 			if name == "verify_missing" {
 				w.recordVerified = nil
 			}
@@ -324,6 +357,14 @@ func TestUpgradeStartWindow(t *testing.T) {
 			}
 			switch name {
 			case "verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority":
+			case "publication_error", "publication_ack", "publication_ctime", "publication_exchange", "publication_deadline":
+				if received != 1 || observations != 0 {
+					t.Fatal("continued after uncertain publication")
+				}
+			case "publication_pid":
+				if received != 1 || observations != 1 {
+					t.Fatal("did not compare publisher with first process")
+				}
 			case "start_error", "lost_config":
 				if starts != 1 || records != 0 || waits != 0 {
 					t.Fatal("recorded uncertain start")

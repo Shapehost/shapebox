@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"runtime"
 
@@ -28,11 +29,14 @@ type upgradeAckTarget struct {
 
 // firstUpgradeHeartbeat is private to the staged service path. The ordinary
 // heartbeat never opts in based on marker presence or environment alone.
-func (c *Client) firstUpgradeHeartbeat(ctx context.Context, state *os.File, expected upgradegrant.HeartbeatAck) error {
-	if c == nil {
+func (c *Client) firstUpgradeHeartbeat(ctx context.Context, state *os.File, expected upgradegrant.HeartbeatAck, conn *net.UnixConn) error {
+	if c == nil || ctx == nil || ctx.Err() != nil || conn == nil || !upgradegrant.PublicationReceiver(conn) {
 		return errUpgradeAck
 	}
-	return (upgradeAckTarget{state, 61002, 61002}).run(ctx, c, expected, c.heartbeat)
+	if _, ok := ctx.Deadline(); !ok {
+		return errUpgradeAck
+	}
+	return (upgradeAckTarget{state, 61002, 61002}).run(ctx, c, expected, c.heartbeat, func(step context.Context, p upgradegrant.Publication) error { return p.Send(step, conn) })
 }
 
 func (d upgradeAckTarget) ready(ctx context.Context, c *Client, ack upgradegrant.HeartbeatAck) bool {
@@ -118,8 +122,8 @@ func (d upgradeAckTarget) absent(name string) bool {
 	return errors.Is(err, unix.ENOENT)
 }
 
-func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegrant.HeartbeatAck, send func(context.Context, *upgradeHeartbeat) error) error {
-	if !d.ready(ctx, c, expected) || !d.absent(upgradeAckName) || !d.absent(upgradeAckTemp) {
+func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegrant.HeartbeatAck, send func(context.Context, *upgradeHeartbeat) error, notify func(context.Context, upgradegrant.Publication) error) error {
+	if send == nil || notify == nil || !d.ready(ctx, c, expected) || !d.absent(upgradeAckName) || !d.absent(upgradeAckTemp) {
 		return errUpgradeAck
 	}
 	defer runtime.KeepAlive(d.state)
@@ -164,6 +168,12 @@ func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegr
 		current, ok := d.read(ServiceUpgradePendingFile, marker, stamp)
 		return ok && bytes.Equal(first, current) && matchesSaved() && d.ready(ctx, c, expected)
 	}
+	var published publishedUpgradeAck
+	defer func() {
+		if published.file != nil {
+			published.file.Close()
+		}
+	}()
 	publish := func(ctx context.Context, ack upgradegrant.HeartbeatAck, checkIdentity func() error) error {
 		// File and directory sync can block while another request rotates
 		// or revokes the identity. Never hold the client mutex across I/O.
@@ -173,7 +183,7 @@ func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegr
 		if ack != expected || checkIdentity == nil || !current(ctx) || !d.absent(upgradeAckName) {
 			return errUpgradeAck
 		}
-		return d.write(ctx, ack, current)
+		return d.write(ctx, ack, current, &published)
 	}
 	preflight := func(ctx context.Context) bool {
 		if c != nil && identity == nil {
@@ -181,12 +191,33 @@ func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegr
 		}
 		return unchanged(ctx) && d.absent(upgradeAckName) && d.absent(upgradeAckTemp)
 	}
-	return send(ctx, &upgradeHeartbeat{expected: expected, preflight: preflight, publish: publish})
+	confirm := func(step context.Context, checkIdentity func() error) error {
+		if published.file == nil || notify == nil || checkIdentity == nil {
+			return errUpgradeAck
+		}
+		// Compare against the descriptor and stamp retained at the successful
+		// rename. Reopening by name could accept a byte-identical replacement.
+		st := published.stamp
+		raw, ok := d.read(upgradeAckName, published.file, st)
+		got, valid := upgradegrant.ParseHeartbeatAck(raw)
+		if !ok || !valid || got != expected || !d.absent(upgradeAckTemp) || !unchanged(step) || checkIdentity() != nil {
+			return errUpgradeAck
+		}
+		once := notify
+		notify = nil
+		return once(step, upgradegrant.Publication{Ack: expected, Device: uint64(st.Dev), Inode: st.Ino, ChangedSec: int64(st.Ctim.Sec), ChangedNsec: int64(st.Ctim.Nsec), Size: st.Size})
+	}
+	return send(ctx, &upgradeHeartbeat{expected: expected, preflight: preflight, publish: publish, confirm: confirm})
+}
+
+type publishedUpgradeAck struct {
+	file  *os.File
+	stamp unix.Stat_t
 }
 
 // On uncertainty retain the named evidence. A subsequent attempt refuses
 // either name, including a partial write or an unconfirmed directory sync.
-func (d upgradeAckTarget) write(ctx context.Context, ack upgradegrant.HeartbeatAck, unchanged func(context.Context) bool) error {
+func (d upgradeAckTarget) write(ctx context.Context, ack upgradegrant.HeartbeatAck, unchanged func(context.Context) bool, published *publishedUpgradeAck) error {
 	raw, err := json.Marshal(ack)
 	if err != nil {
 		return errUpgradeAck
@@ -195,7 +226,7 @@ func (d upgradeAckTarget) write(ctx context.Context, ack upgradegrant.HeartbeatA
 	if err != nil {
 		return errUpgradeAck
 	}
-	defer tmp.Close()
+	published.file = tmp
 	if n, err := tmp.Write(raw); err != nil || n != len(raw) || syncJournal(tmp) != nil {
 		return errUpgradeAck
 	}
@@ -220,5 +251,6 @@ func (d upgradeAckTarget) write(ctx context.Context, ack upgradegrant.HeartbeatA
 	if !ok || !bytes.Equal(current, raw) || !d.absent(upgradeAckTemp) || !unchanged(ctx) {
 		return errUpgradeAck
 	}
+	published.stamp = final
 	return nil
 }

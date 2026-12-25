@@ -17,6 +17,10 @@ case "${1:-}" in
       TestPruneIncompleteEntryWithMultipleFiles
     )
     ;;
+  upgradegrant)
+    pattern='^TestPublication$'
+    required=(TestPublication TestPublication/{round_trip,wrong_uid,wrong_gid,stream,datagram,canceled,unbounded,timeout,duplicate,oversize,noncanonical,invalid_file,closed})
+    ;;
   fsidentity)
     pattern='^TestExclusiveFlockHeld$'
     required=(TestExclusiveFlockHeld{,/exclusive,/duplicate,/missing,/shared,/other_holder,/released,/closed,/wrong_inode})
@@ -46,6 +50,7 @@ case "${1:-}" in
       TestFirstUpgradeHeartbeat/{lock_lost,lock_shared,lock_nonempty,revocation_file}
       TestFirstUpgradeHeartbeat/{lock_lost,revocation_file}_at_{file,directory}_sync
       TestFirstUpgradeHeartbeat/{revoked,rotated}_at_{file,directory}_sync
+      TestFirstUpgradeHeartbeat/{exchange_before_send,send_error,sync_error_at_file_sync,sync_error_at_directory_sync,missing_sender}
       TestFirstUpgradeHeartbeat/{identity_before_post,identity_after_post}
       TestFirstUpgradeHeartbeat/{identity_changed,identity_missing,identity_replaced}_at_{file,directory}_sync
       TestAuthorizedStopRequiresAssignmentBeforeSavingProof{,/network,/explicit_profile}

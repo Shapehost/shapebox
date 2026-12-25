@@ -9618,3 +9618,19 @@ Linux integration vet and shell syntax checks passed locally. The
 hosted execution. The installer still needs one-time startup authority,
 an independent control-plane expectation and evidence of agent publication
 before installed use. No completion receipt or readiness claim follows.
+
+### Publication confirmation on 25 December
+
+At `e88d685` the [Linux agent job](https://github.com/Shapehost/shapebox/actions/runs/51802548769/job/160148875221)
+passed all eight saved identity checks, including identical replacements
+at file and directory sync.
+
+S08 now compares [publication confirmation](../../design/upgrade-report.md#publication-confirmation)
+with the control-plane result, the acknowledgement file and both process
+samples. Portable echo, pending and acknowledgement parsing tests passed
+under race. Linux integration vet and both CI shell syntax checks passed.
+Thirteen packet cases, five agent cases, seven startup cases and the
+[separate-account probe](../../../internal/serviceinstall/upgrade_publication_linux_test.go)
+await hosted Linux execution. A fresh installer-owned listener, single-use
+startup authorization and independent control-plane delivery remain open.
+No installed service ran.

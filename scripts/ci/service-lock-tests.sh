@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run both complete packages. A root-only subtest can skip under a passing parent.
 set -euo pipefail
+bash scripts/ci/interruption-tests.sh upgradegrant
 results=$(mktemp)
 trap 'rm -f "$results"' EXIT
 go test -count=1 -timeout 45m -v ./internal/serviceinstall ./internal/nodeteardown 2>&1 | tee "$results"
@@ -32,7 +33,7 @@ go test -count=1 -timeout 45m -v ./internal/serviceinstall ./internal/nodeteardo
   rm -- "$stage/shapebox"
   env -i HOME=/root TMPDIR="$private" SHAPEBOX_TEST_NODE_PROBE=1 \
     "$stage/serviceinstall.test" -test.v -test.timeout=90s \
-    -test.run='^Test(HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess)$' 2>&1 | tee "$private/probes.log"
+    -test.run='^Test(HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess|UpgradePublicationPeer)$' 2>&1 | tee "$private/probes.log"
   if grep -F -- '--- SKIP:' "$private/probes.log"; then exit 1; fi
   cat "$private/probes.log" >> "$results"
 )
@@ -49,7 +50,7 @@ require_pass() {
   done
 }
 
-require_pass TestUpgradeHelperProcess TestUpgradeNodeProcess
+require_pass TestUpgradeHelperProcess TestUpgradeNodeProcess TestUpgradePublicationPeer
 require_pass TestHelperNodeProbe TestUpgradeGenerationNodeProbe TestUpgradeGenerationProbeOutput
 require_pass TestUpgradeCurrentResponder TestUpgradePlanCurrentSourceHistoryOrder
 require_pass TestUpgradeCurrentResponder/{issuer_witness,issuer_execution,issuer_length,unused_witness,unused_issuer,unused_execution,oversized_key,excess_entries}
@@ -148,6 +149,7 @@ require_pass TestUpgradeHealthStage TestUpgradeHealthStage/{stable,plan,previous
 require_pass TestUpgradeHealthStage/{ack_stable,ack_sequence,ack_node,ack_plan,ack_authorization,ack_invocation,ack_generation,ack_lost_lock,ack_clock_back,ack_marker_exchange,ack_revoked}
 require_pass TestUpgradeStartHelper TestUpgradeStartHelper/{stable,forwarding,boot,invalid_boot,pid,start,digest,executable,unpinned,helper_pid,helper_transition,helper_group,forwarding_transition,forwarding_missing,forwarding_added}
 require_pass TestUpgradeStartWindow TestUpgradeStartWindow/{stable,stage_one_missing,stage_one_restart,stage_one_forwarding,stopped_memory,host_memory,before_dispatch,after_dispatch,invalid_grant,other_data,lost_units,lost_config,lost_data,authority,late_authority,deadline,stopped_drift,helper_drift,start_error,record_error,missing_ack,marker_exchange,identity_exchange,late_exchange,canceled,late_deadline}
+require_pass TestUpgradeStartWindow/{publication_missing,publication_error,publication_pid,publication_ack,publication_exchange,publication_ctime,publication_deadline}
 require_pass TestUpgradeStartWindow/{verify_error,verify_deadline,verify_cancel,verify_ack_exchange,verify_authority,verify_missing}
 require_pass TestNodeVerifiedRecord TestNodeVerifiedRecord/{stable,after_rollback,before_started,started_sync,started_exchange,pending_exchange,journal_exchange,lost_lock,canceled,race_create,file_sync,directory_sync,late_cancel,late_pending,late_journal,late_started,late_record,late_lock,post_started,post_exchange}
 require_pass TestNodeStartRecord TestNodeStartRecord/{stable,after_rollback,preexisting,missing_reopen,broken_chain,unauthorized,wrong_root,wrong_plan,missing_pending,wrong_pending,stale_snapshot,pending_exchange,journal_exchange,lost_lock,canceled,race_create,file_sync,directory_sync,late_cancel,late_pending,late_journal,late_record,late_lock,post_exchange}

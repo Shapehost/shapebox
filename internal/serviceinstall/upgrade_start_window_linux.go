@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"net"
 	"os"
 	"runtime"
 
@@ -14,6 +15,7 @@ import (
 
 type upgradeStartWindow struct {
 	verified                                        stoppedUpgradeUnits
+	publication                                     func(context.Context) (upgradegrant.Publication, int, error)
 	exclusive, start, recordStarted, recordVerified func(context.Context) error
 	stopped                                         func(context.Context, string, Plan) (stoppedUpgradeUnits, error)
 	capture                                         func(context.Context) (nodeHealthAttempt, error)
@@ -28,8 +30,8 @@ type upgradeStartWindow struct {
 // changes throughout. The authenticated journal must be from this attempt. await
 // must corroborate the first accepted heartbeat independently of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, await func(context.Context, upgradegrant.Pending, int64) (upgradegrant.HeartbeatAck, error)) (string, error) {
-	if roots == nil || exclusive == nil || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, accept func(context.Context) (*net.UnixConn, error), await func(context.Context, upgradegrant.Pending, int64) (upgradegrant.HeartbeatAck, error)) (string, error) {
+	if roots == nil || accept == nil || exclusive == nil || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return "", ErrRecoveryRequired
 	}
 	pin, err := pinNodeStart(ctx, roots.data, authenticated, proof, plan)
@@ -38,6 +40,18 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	}
 	w := upgradeStartWindow{
 		verified: verified, await: await,
+		// The startup authority owns the listener. It hands over only the
+		// dedicated connection from this attempt and never retries acceptance.
+		publication: func(step context.Context) (upgradegrant.Publication, int, error) {
+			conn, err := accept(step)
+			if conn != nil {
+				defer conn.Close()
+			}
+			if err != nil || conn == nil {
+				return upgradegrant.Publication{}, 0, ErrRecoveryRequired
+			}
+			return upgradegrant.ReceivePublication(step, conn)
+		},
 		exclusive: func(step context.Context) error {
 			if exclusive(step) != nil {
 				return ErrRecoveryRequired
@@ -88,7 +102,7 @@ func (s stoppedUpgradeUnits) sameStoppedStart(other stoppedUpgradeUnits, expecte
 }
 
 func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp) (string, error) {
-	if roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.recordVerified == nil || w.stopped == nil || w.capture == nil || w.await == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
+	if roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.recordVerified == nil || w.stopped == nil || w.capture == nil || w.await == nil || w.publication == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
 		return "", ErrRecoveryRequired
 	}
 	auth, err := json.Marshal(plan.Authorization)
@@ -185,13 +199,19 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	if err != nil || !valid() {
 		return "", ErrRecoveryRequired
 	}
+	// A renamed file can be visible even when the agent fails its final
+	// sync. Require the agent's post-sync message independently of CP acceptance.
+	published, pid, err := w.publication(ctx)
+	if err != nil || pid <= 1 || !published.Valid() || published.Ack != ack || !valid() {
+		return "", ErrRecoveryRequired
+	}
 	observe := w.live.observe
 	w.live.observe = func(step context.Context, p Plan, id string) (runningUpgradeUnits, error) {
 		if !owned(step) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
 		r, err := observe(step, p, id)
-		if err != nil || r.node.started < dispatch || r.node.started > returned || !first.sameStartHelper(r) || !owned(step) {
+		if err != nil || r.node.MainPID != pid || r.nodeProcess.pid != pid || r.node.started < dispatch || r.node.started > returned || !first.sameStartHelper(r) || !owned(step) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
 		return r, nil
@@ -202,6 +222,10 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 		return "", ErrRecoveryRequired
 	}
 	defer held.close()
+	stamp := held.ack.fileStamp
+	if stamp.Dev != published.Device || stamp.Ino != published.Inode || int64(stamp.Changed.Sec) != published.ChangedSec || int64(stamp.Changed.Nsec) != published.ChangedNsec || stamp.Size != published.Size {
+		return "", ErrRecoveryRequired
+	}
 	generation, err := a.reviewAcknowledged(ctx, roots.data, ack, proof, plan, target, w.reader, w.live)
 	if err != nil || !valid() {
 		return "", ErrRecoveryRequired

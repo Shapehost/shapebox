@@ -369,6 +369,28 @@ Planning and interruption review refuse an orphan acknowledgement or
 temporary file, including a dangling link. No reader deletes evidence.
 A visible record cannot prove the agent completed its final identity check.
 
+### Publication confirmation
+
+The private [publication protocol](../../internal/upgradegrant/publication_linux.go)
+uses a dedicated Linux Unix-domain sequenced packet connection for one
+attempt. The agent checks the root peer before posting. After both syncs
+and the final identity check it sends the canonical acknowledgement and
+its open file’s device, inode, change time and size. This happens before
+qualification. A failed send leaves the file for recovery.
+
+The installer requires a single canonical packet of at most 2,048 bytes
+within the original startup deadline. It compares the acknowledgement
+with independently corroborated control-plane acceptance, the file stamp
+with the original open file and the connecting PID with both live node
+samples. The peer must have UID and GID 61002. A missing or mismatched
+packet stops verification even if the file is visible.
+
+Linux `SO_PEERCRED` identifies the process at connection time. Neither end
+may pass the connection to another process. The startup authority must
+supply a fresh listener for this attempt, bind the expected invocation
+before worker startup and close the channel on every outcome. No installed
+listener or single-use startup authorization is enabled by this protocol.
+
 ### Controlled node start
 
 The private Linux [start window](../../internal/serviceinstall/upgrade_start_window_linux.go)

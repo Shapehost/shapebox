@@ -103,7 +103,7 @@ func TestPublishUpgradeAck(t *testing.T) {
 			defer func() { journalSyncHook = nil }()
 			err = d.run(ctx, nil, ack, func(ctx context.Context, u *upgradeHeartbeat) error {
 				return u.publish(ctx, ack, func() error { return nil })
-			})
+			}, func(context.Context, upgradegrant.Publication) error { t.Fatal("unexpected confirmation"); return nil })
 			if name == "publish" {
 				must(err)
 				if len(barriers) != 2 || barriers[0] != tmp || barriers[1] != dir {
@@ -151,6 +151,7 @@ func TestPublishUpgradeAck(t *testing.T) {
 
 func TestFirstUpgradeHeartbeat(t *testing.T) {
 	for _, name := range []string{
+		"exchange_before_send", "send_error", "sync_error_at_file_sync", "sync_error_at_directory_sync", "missing_sender",
 		"accepted", "marker_exchange", "wrong_invocation", "wrong_state", "existing",
 		"revoked_at_file_sync", "rotated_at_file_sync", "revoked_at_directory_sync", "rotated_at_directory_sync",
 		"identity_before_post", "identity_after_post",
@@ -167,11 +168,11 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var posts atomic.Int32
+			var posts, notifications atomic.Int32
 			markers := make(chan string, 1)
 			open, dir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v1/nodes/qualification/challenge" {
-					if name != "accepted" {
+					if name != "accepted" || notifications.Load() != 1 {
 						t.Error("qualification started despite failed publication")
 					}
 					http.Error(w, "deferred", http.StatusServiceUnavailable)
@@ -270,6 +271,8 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 					injected = true
 					identity := filepath.Join(dir, upgradeIdentityName)
 					switch {
+					case strings.HasPrefix(name, "sync_error_"):
+						return unix.EIO
 					case strings.HasPrefix(name, "identity_changed_"):
 						if err := os.WriteFile(identity, []byte("{}"), 0600); err != nil {
 							t.Fatal(err)
@@ -297,7 +300,54 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 				}
 				defer func() { journalSyncHook = nil }()
 			}
-			err = d.run(t.Context(), c, ack, c.heartbeat)
+			notify := func(ctx context.Context, p upgradegrant.Publication) error {
+				if notifications.Add(1) != 1 || posts.Load() != 1 || !c.mu.TryLock() {
+					t.Fatal("invalid confirmation order or mutex held")
+				}
+				c.mu.Unlock()
+				st, e := lstatJournalAt(d.state, upgradeAckName)
+				if e != nil || p.Ack != ack || p.Device != uint64(st.Dev) || p.Inode != st.Ino || p.ChangedSec != int64(st.Ctim.Sec) || p.ChangedNsec != int64(st.Ctim.Nsec) || p.Size != st.Size || !p.Valid() {
+					t.Fatal("incorrect publication stamp")
+				}
+				if name == "send_error" {
+					return unix.EPIPE
+				}
+				return nil
+			}
+			if name == "missing_sender" {
+				notify = nil
+			}
+			send := c.heartbeat
+			if name == "exchange_before_send" {
+				send = func(ctx context.Context, u *upgradeHeartbeat) error {
+					confirm := u.confirm
+					u.confirm = func(step context.Context, check func() error) error {
+						path := filepath.Join(dir, upgradeAckName)
+						raw, e := os.ReadFile(path)
+						if e != nil || os.Rename(path, path+".old") != nil || os.WriteFile(path, raw, 0400) != nil {
+							t.Fatal("exchange failed")
+						}
+						return confirm(step, check)
+					}
+					return c.heartbeat(ctx, u)
+				}
+			}
+			err = d.run(t.Context(), c, ack, send, notify)
+			if name == "exchange_before_send" {
+				if notifications.Load() != 0 || posts.Load() != 1 || !errors.Is(err, errUpgradeHeartbeat) || d.absent(upgradeAckName) {
+					t.Fatal("confirmed replacement or failed before publication")
+				}
+				return
+			}
+			if name == "send_error" {
+				if notifications.Load() != 1 || !errors.Is(err, errUpgradeHeartbeat) || HeartbeatAccepted(err) || d.absent(upgradeAckName) || !d.absent(upgradeAckTemp) {
+					t.Fatal("lost publication evidence or retried confirmation")
+				}
+				return
+			}
+			if (notifications.Load() == 1) != (name == "accepted") {
+				t.Fatal("unexpected publication confirmation count")
+			}
 			if atFile || atDirectory {
 				want := errUpgradeHeartbeat
 				if strings.HasPrefix(name, "revoked_") {

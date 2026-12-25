@@ -17,6 +17,7 @@ type upgradeHeartbeat struct {
 	expected  upgradegrant.HeartbeatAck
 	preflight func(context.Context) bool
 	publish   func(context.Context, upgradegrant.HeartbeatAck, func() error) error
+	confirm   func(context.Context, func() error) error
 }
 
 var errUpgradeHeartbeat = errors.New("first upgrade heartbeat could not be confirmed")
@@ -64,6 +65,16 @@ func (u upgradeHeartbeat) publishChecked(ctx context.Context, checkIdentity func
 	}
 	if publishErr != nil {
 		return errUpgradeHeartbeat
+	}
+	// Report the completed publication before independent qualification.
+	// No identity lock spans the send, and a lost reply is never retried.
+	if u.confirm != nil {
+		if err := u.confirm(ctx, checkIdentity); err != nil {
+			if identityErr := checkIdentity(); identityErr != nil {
+				return identityErr
+			}
+			return errUpgradeHeartbeat
+		}
 	}
 	return nil
 }
