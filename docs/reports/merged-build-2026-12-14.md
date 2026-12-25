@@ -249,3 +249,32 @@ Use [reviewed candidate signing](../signed-release-archives.md#signing-a-reviewe
 with the actual candidate and an independently authenticated publisher ID.
 The CI digests above apply only to the test merge. Production signing,
 sealed backup custody and independent key distribution remain open.
+
+### Reviewed signing rehearsal
+
+The [hosted Linux AMD64 job](https://github.com/Shapehost/shapebox/actions/runs/51771028895/job/160048183899)
+checked out `86740689147835cc65bd18a2dae8789ee53ba691` on 25 December.
+With `SHAPEBOX_REPEAT_RELEASE=true`, the [round trip](../../scripts/ci/release-roundtrip.sh)
+built format 4 version `v0.0.0-ci` twice with fresh Go caches. The second
+build required the checked-out commit, the first archive's digest and the
+public key ID of the disposable publisher. The companion, archive, manifest
+and signature matched byte for byte. The job supplied its own review inputs,
+so independent publisher approval remains untested.
+
+| Output | SHA-256 |
+| --- | --- |
+| Companion | `1377431ecd0ce0bac8a236240d0d9c64cb09123c0a7f0d87ba0238aa2f8c9c38` |
+| Archive | `53ab813bf5327262d6f906f826f6c5b53af66ca39406e142b8a6d1f92de6672a` |
+| Manifest | `574dc9e2e14941a842f74a5d54c1d7c52872326a51462ce18fcfcd5a5cb7139b` |
+| Signature | `3a3d3465c7fa68ed141e2b2cb206afc87fc4d629a6ba4812125caef8ccfd2ad5` |
+| Verify receipt | `66dc647dbb325b0d96ab7c406b7f2f4fb1c4132b7bb11cabe2af2f1a9c2d630d` |
+| Extract receipt | `b1d37f711d74781f43a77c320633ab46b3265ad44ff6a07c399869829b577c20` |
+| Verify-metadata receipt | `523ec44530b097a6bedf698f2f1bf5b5a20cffcc261153ce53e4baf37014b78c` |
+
+Both bootstrap tests passed. The job rejected the wrong version, an
+unmet security floor and a same-size NOTICE substitution. The
+[extraction check](../../scripts/ci/check_release_extract.py) verified
+all 18 files in the 58,651,648-byte archive and all three receipts.
+The source comparison checked five binaries and 24 Go modules. It
+matched 28 attributions and 12 distinct notice texts against 24 module
+archives. These digests belong to this rehearsal only.
