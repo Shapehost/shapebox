@@ -17,6 +17,11 @@ require_pass() {
   done
 }
 
+require_pass TestUpgradeIssuerLockedNext TestUpgradeCatalogLockedReview
+require_pass TestUpgradeIssuerLockedNext/{stable,installed_and_retained,missing_installed_agent,wrong_installed_bytes,wrong_installed_size}
+require_pass TestUpgradeIssuerLockedNext/{installed_agent_replaced,late_staging,short_grant,short_certificate}
+require_pass TestUpgradeCatalogLockedReview/{initial,after_rollback,installed_and_retained,late_installed_agent_drift,replaced_releases}
+
 require_pass TestServiceInstallUpgradeJournal
 require_pass TestServiceInstallUpgradeJournal/{absent,empty,populated,file,symlink,dangling,lookup_failure}
 require_pass TestServiceInstallSharedUnitDirectory TestApplyUnitDirectoryLock TestApplyConfigurationDirectoryLock \

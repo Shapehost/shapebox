@@ -8166,3 +8166,18 @@ Mac Go path also refuses before planning or building.
 The builder, extraction, received release, Android and installation
 fixture suites passed 132 tests in total. The opt-in real two-build test
 was skipped. No release was built or signed.
+
+## Installed rollback agent review on 25 December
+
+At `0cdc94b0a` the locked proposal checked target absence without
+opening the installed agent. The [destination walk](../../../internal/serviceinstall/upgrade_destination_linux.go)
+now verifies the installed size, digest and file identity across both
+witness challenges. The new Linux cases cover a missing agent, wrong
+bytes, a mismatched size, identical replacement and a late rewrite.
+
+Five portable tests covering original installation, initial observation,
+plan authority, interrupted replay and issuer review passed with race
+detection and shuffling, including 101 subtests. Linux AMD64 test
+compilation and vet passed. The runner rejected each of 16 individual
+omissions in synthetic results. Root-only execution remains pending.
+The review writes no upgrade intent and grants no apply authority.

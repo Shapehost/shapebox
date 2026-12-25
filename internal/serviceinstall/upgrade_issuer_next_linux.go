@@ -54,8 +54,20 @@ func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path stri
 	if err != nil || root.Dev != evidence.Host.DataDevice || root.Ino != evidence.Host.DataInode {
 		return ErrRecoveryRequired
 	}
-	destination, err := upgradeDestination(opt, plan.Binding.TargetAgentSHA256)
+	// Stream the rollback binary before and after the callbacks. Reopen
+	// the named path after each hash to catch a detached release tree.
+	destination := func(verify bool) (upgradeDestinationStamps, error) {
+		return upgradeDestination(ctx, opt, evidence.Installed, plan.Binding.TargetAgentSHA256, verify)
+	}
+	expected, err := destination(true)
 	if err != nil {
+		return ErrRecoveryRequired
+	}
+	intact := func(verify bool) bool {
+		current, err := destination(verify)
+		return err == nil && current == expected
+	}
+	if !intact(false) {
 		return ErrRecoveryRequired
 	}
 	before, err := scanUpgradeJournal(data, nil)
@@ -95,14 +107,13 @@ func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path stri
 	} else {
 		_, err = w.verifyProjectedNext(ctx, s, scan, prior, rows, next, approval.Release, approval.Acknowledgements, reviewed, approval.DocumentSHA256)
 	}
-	if err != nil {
+	if err != nil || !intact(true) {
 		return ErrRecoveryRequired
 	}
 	// The issuer, journal and clock callbacks span more than the scanner's
 	// own double read. Compare identities as well as file contents.
 	after, err := scanUpgradeJournal(data, nil)
-	current, destErr := upgradeDestination(opt, plan.Binding.TargetAgentSHA256)
-	if destErr != nil || current != destination {
+	if !intact(false) {
 		return ErrRecoveryRequired
 	}
 	final, statErr := lockedUpgradeDataStamp(data)

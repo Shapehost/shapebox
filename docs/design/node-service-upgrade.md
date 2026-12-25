@@ -2051,8 +2051,14 @@ the DATA lock, the proposal reviewer opens both root-owned release parents
 without crossing mounts or following links. It requires the target agent
 digest entry to be absent before and after the callbacks and compares parent
 identities and metadata. Even an empty directory or dangling symlink requires
-recovery. This read-only check reserves no path. Live staging still needs
-exclusive creation under lock.
+recovery. The same walk requires the installed rollback agent under its
+own digest directory. Before the first challenge and after the callbacks,
+the reviewer hashes the root-owned, single-link, mode 0555 executable and
+compares its size with the installed plan. It reopens the path after each
+hash and compares directory and file identities and metadata. Replacing
+the executable with identical bytes still requires recovery. Other
+retained versions may coexist. This read-only check reserves no path.
+Live staging still needs exclusive creation under lock.
 
 The [combined verifier](../../internal/serviceinstall/upgrade_projected_review.go)
 requires independent approval of both the private journal SHA-256 and the

@@ -191,7 +191,7 @@ func newConfiguredLockedCatalogFixture(t *testing.T, name string, configure func
 }
 
 func TestUpgradeCatalogLockedReview(t *testing.T) {
-	for _, name := range []string{"initial", "after rollback", "installed and retained", "leftover directory", "leftover file", "dangling target", "missing releases", "linked releases", "unsafe releases", "detached opt", "replaced releases", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "omitted consumption", "missing issuance"} {
+	for _, name := range []string{"initial", "after rollback", "installed and retained", "leftover directory", "leftover file", "dangling target", "missing releases", "linked releases", "unsafe releases", "detached opt", "replaced releases", "retry staged release", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only", "archive drift", "rollback receipt drift", "late pending", "late installed agent drift", "omitted consumption", "missing issuance"} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newLockedCatalogFixture(t, name)
 			j, f, s, pin, prior, rows, w, raw := fixture.j, fixture.f, fixture.s, fixture.pin, fixture.prior, fixture.rows, fixture.w, fixture.raw
@@ -212,9 +212,26 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 			opt := upgradeFixtureOpt(t)
 			releases := filepath.Join(opt.Name(), filepath.Base(releaseRoot), "releases")
 			target := filepath.Join(releases, f.b.TargetAgentSHA256)
-			switch name {
-			case "installed and retained":
+			var agent string
+			if name == "installed and retained" {
 				fixtureRetainedReleases(t, opt, f)
+			} else if name != "missing releases" {
+				agent = fixtureInstalledAgent(t, opt, f)
+			}
+			switch name {
+			case "late installed agent drift":
+				fetch := w.Fetch
+				w.Fetch = func(ctx context.Context, node, install string, challenge [32]byte) (upgradeIssuerHead, []byte, error) {
+					head, sig, err := fetch(ctx, node, install, challenge)
+					journalOK(t, err)
+					if *fixture.reads == 4 {
+						if probes != 1 || len(sig) != ed25519.SignatureSize {
+							t.Fatal("expected signed response after probe")
+						}
+						journalOK(t, os.WriteFile(agent, []byte("bad"), 0555))
+					}
+					return head, sig, err
+				}
 			case "leftover directory":
 				journalOK(t, os.Mkdir(target, 0755))
 			case "leftover file":
@@ -229,6 +246,7 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 			case "detached opt":
 				journalOK(t, os.Rename(opt.Name(), opt.Name()+".detached"))
 				journalOK(t, os.MkdirAll(releases, 0755))
+				fixtureInstalledAgent(t, opt, f)
 			case "unsafe releases":
 				journalOK(t, os.Chmod(releases, 0777))
 			case "changed approval":
@@ -247,6 +265,7 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 				if name == "replaced releases" {
 					journalOK(t, os.Rename(releases, releases+".old"))
 					upgradeFixtureReleaseDir(t, releases)
+					fixtureInstalledAgent(t, opt, f)
 				}
 				if *fixture.reads != 2 {
 					t.Fatal("probe outside challenges")
@@ -274,6 +293,12 @@ func TestUpgradeCatalogLockedReview(t *testing.T) {
 					}
 				case "missing releases", "linked releases", "unsafe releases", "detached opt", "changed approval", "changed document pin", "changed release pin", "changed acknowledgement", "missing document", "journal only":
 					wantReads, wantProbes = 0, 0
+				case "late installed agent drift":
+					got, err := os.ReadFile(agent)
+					journalOK(t, err)
+					if string(got) != "bad" {
+						t.Fatal("expected changed installed bytes to remain untouched")
+					}
 				case "archive drift":
 					wantReads, wantProbes = 2, 0
 				case "omitted consumption", "missing issuance", "retry staged release":

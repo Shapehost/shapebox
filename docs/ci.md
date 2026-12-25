@@ -284,6 +284,14 @@ with verified ownership and block the subsequent workspace scan.
 Five additional cases require fresh authority before inventory, the helper
 probe, the host observation and repeated workspace scans. A parent test
 can pass with skipped subtests.
+The runner requires both locked proposal suites and 14 selected subtests.
+The [issuer review](../internal/serviceinstall/upgrade_issuer_next_linux_test.go)
+checks the installed agent before any witness request and rejects an
+identical replacement during the second response. The
+[catalog review](../internal/serviceinstall/upgrade_catalog_review_linux_test.go)
+checks late changes to the agent after a rollback and leaves changed
+bytes untouched.
+
 The runner also requires four rollback suites and 91 individual passes.
 These include 11 service state cases, eight cgroup cases and all 72
 backup comparisons. A skipped case cannot satisfy a required pass.
