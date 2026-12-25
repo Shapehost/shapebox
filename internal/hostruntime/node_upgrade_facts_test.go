@@ -156,7 +156,8 @@ func TestUpgradeFactEnvelopeRefusesForeignNodeExecutable(t *testing.T) {
 	}
 	body := bodies["resourceNodeIdentity"]
 	for _, want := range []string{
-		`expected := "/opt/shapebox-services/releases/" + helperSHA + "/node-agent"`,
+		`if !digestPattern.MatchString(helperSHA) {`,
+		`expected, e := hostpath.Join("/opt/shapebox-services/releases", helperSHA, "node-agent")`,
 		`installed, e := os.Stat(expected)`,
 		`self, e := os.Stat(helperExe)`,
 		`if e != nil || !os.SameFile(installed, self) {`,
