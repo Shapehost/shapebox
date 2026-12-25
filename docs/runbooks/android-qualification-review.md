@@ -64,8 +64,11 @@ clock. Before writing, it checks that the current qualification ID and
 generation match both the challenge and the receipt. The two database
 epochs must agree and be positive. These are the same checks performed
 during offline review. A mismatch stops capture without writing a file.
-The collector saves the exact query output in a new 0600 file and prints only
-a JSON object containing `capture_sha256`. On failure retain any partial
+The collector checks the request bytes and the identity of both private
+directories again after the query. It creates a new 0600 file exclusively,
+syncs the file and its directory and reads back the exact query output.
+Only after those checks does it print a JSON object containing
+`capture_sha256`. On failure retain any partial
 file privately and do not use it as evidence. This step cannot independently
 establish the identity of the database or verify the receipt contents.
 

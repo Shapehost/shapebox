@@ -10901,3 +10901,14 @@ tests verified deterministic signed manifest entries for SBOMs and
 notices and the repository licence and noVNC notice. These fixtures
 leave the candidate build comparison, independent verification and
 offline signing custody open.
+
+### Android qualification capture on 26 December
+
+The [M0-10 collector](../../runbooks/android-qualification-review.md#obtain-one-private-observation)
+now reads back the private observation before reporting its digest.
+Fifteen collector and eight reviewer tests passed. A changed request,
+replaced directory, short write, file substitution, truncation or failed
+directory sync withheld the digest. A larger valid row survived readback.
+The Go race suite passed with PostgreSQL 16.16 and the Python collector
+and reviewer. Integration vet passed. The synthetic observation leaves
+effective initrd comparison on an approved host and all 100 cycles open.
