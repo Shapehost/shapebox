@@ -209,6 +209,46 @@ func TestForgetUserDropsEveryHintOfTheUser(t *testing.T) {
 	}
 }
 
+// Revocation in one process does not invalidate another process's hints.
+// Public traffic there must never extend the minute since authentication.
+func TestDashboardHintExpiryAfterRemoteRevocation(t *testing.T) {
+	local, _, clock := limitedHandler(t, smallLimits(), loopbackConfig())
+	remote, _, _ := limitedHandler(t, smallLimits(), loopbackConfig())
+	remote.limits.now = clock.now
+	local.limits.learn("old", "user")
+	remote.limits.learn("old", "user")
+	local.forgetUserSessions("user")
+
+	admit := func(l *requestLimiter, path, token, wantUser string) *http.Request {
+		t.Helper()
+		r, scope, _, ok := l.admitBrowser(browserRequest("GET", path, "192.0.2.1:1", token), "shapebox-dev")
+		if !ok || requestAdmission(r).user != wantUser {
+			t.Fatalf("unexpected admission for %s at %v: scope=%q user=%q", token, clock.now(), scope, requestAdmission(r).user)
+		}
+		return r
+	}
+	admit(local.limits, "/app.js", "old", "")
+	l := remote.limits
+	clock.advance(time.Minute - time.Nanosecond)
+	admit(l, "/app.js", "old", "user")
+	clock.advance(time.Nanosecond)
+	before := l.users.Tokens("user", clock.now())
+	admit(l, "/app.js", "old", "")
+	if l.users.Tokens("user", clock.now()) != before {
+		t.Fatal("expired hint charged the user bucket")
+	}
+
+	fresh := admit(l, "/v1/session", "new", "")
+	if _, ok := l.admitPrincipal(fresh, "new", "user"); !ok {
+		t.Fatal("fresh session refused")
+	}
+	admit(l, "/app.js", "new", "user")
+	admit(l, "/app.js", "old", "")
+	if l.users.Tokens("user", clock.now()) != before-2 {
+		t.Fatal("expected only the two fresh session requests to charge the user")
+	}
+}
+
 // A recognized session is charged to its user and the authenticated ceiling,
 // so a distributed anonymous flood cannot refuse it; one user is capped across
 // all of its addresses; an unknown cookie is never recognized.
