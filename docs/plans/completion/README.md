@@ -135,9 +135,10 @@ S04 still needs independent provisioning and installed verification.
 S08 Linux fixtures passed [candidate stop and restoration](https://github.com/Shapehost/shapebox/actions/runs/51826256147/job/160224424789)
 on `9a5333ef7` and [unverified node startup receipts](https://github.com/Shapehost/shapebox/actions/runs/51826880914/job/160226434684)
 on `c0495d331`. The [rollback failure writer](https://github.com/Shapehost/shapebox/actions/runs/51827455158/job/160228271277)
-passed on `cfebc25eb`. The expanded manager failure tests and
-[retained receipt review](execution.md#retained-failure-review-on-25-december)
-in #1332 and #1333 await hosted verification.
+passed on `cfebc25eb`. The [Linux job on ac6898664](https://github.com/Shapehost/shapebox/actions/runs/51828567376/job/160231820388)
+passed the expanded manager failure and retained receipt tests.
+[Legacy source selection](execution.md#legacy-source-selection-on-25-december)
+still needs independent release evidence.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery

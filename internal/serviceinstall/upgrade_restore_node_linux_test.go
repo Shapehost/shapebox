@@ -11,7 +11,7 @@ import (
 
 func TestReviewLegacyNode(t *testing.T) {
 	for _, name := range []string{
-		"stable", "plan", "previous_start", "invocation", "plain", "short", "exit", "anchor",
+		"stable", "unknown_source", "modern_source", "other_archive", "plan", "previous_start", "invocation", "plain", "short", "exit", "anchor",
 		"expired", "late", "helper", "helper_invocation", "forwarding", "node_executable", "process_drift", "generation", "cgroup", "canceled",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -22,6 +22,8 @@ func TestReviewLegacyNode(t *testing.T) {
 			f.e.Generation.ResourceEnvelope = nil
 			f.b.GenerationSHA256 = f.e.Generation.SHA256()
 			f.a.GenerationSHA256 = f.b.GenerationSHA256
+			pins := legacyRestoreSource(t, f)
+			source := legacyNodeSource{f.initial.ManifestSHA256, f.e.Installed.Agent.SHA256}
 			var auth upgradeAuthorization
 			if !canonicalUpgradeRecord(string(f.sign(t)), &auth) {
 				t.Fatal("invalid fixture authorization")
@@ -82,6 +84,12 @@ func TestReviewLegacyNode(t *testing.T) {
 			}
 			now = w.until
 			switch name {
+			case "unknown_source":
+				source = legacyNodeSource{}
+			case "modern_source":
+				pins.sourceWithoutCompat = false
+			case "other_archive":
+				source.manifest = plan.Binding.ManifestSHA256
 			case "plan":
 				b.plan = hash([]byte("other plan"))
 			case "previous_start":
@@ -135,7 +143,10 @@ func TestReviewLegacyNode(t *testing.T) {
 					return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: g, SHA256: g.SHA256()}, nil
 				},
 			}
-			got, err := b.reviewLegacy(ctx, proof, plan, verified, generation, reader, live)
+			got, err := b.reviewLegacy(ctx, source, pins, f.initial, proof, plan, verified, generation, reader, live)
+			if (name == "unknown_source" || name == "modern_source" || name == "other_archive") && (observations != 0 || probes != 0 || reads != 0) {
+				t.Fatal("unapproved source reached process or heartbeat review")
+			}
 			if name == "stable" {
 				if err != nil || got != generation || observations != 2 || probes != 1 || reads != 1 {
 					t.Fatal("lost verified generation", err, observations, probes, reads)

@@ -10143,3 +10143,21 @@ for the host path inventory, Linux integration vet, shell syntax and 23
 portable race tests covering interruption, receipts, helper timeouts,
 release policy and plan records. The root-only process tests await Linux
 execution. Installed interruption drills and independent review remain open.
+
+### Legacy source selection on 25 December
+
+S08 now [checks the source identity](../../design/upgrade-report.md#legacy-source-node-health)
+before the legacy rollback health comparison. The portable fixture
+verifies a signed initial archive and a receipt-derived preflight policy.
+All 15 selection cases passed within 24 local race tests. Linux integration
+vet, the host path guard and shell syntax passed. Hosted Linux tests
+must also show that missing approval, a modern source or a different
+manifest stops review before process and journal observations.
+The fixture supplies both identity pins. Independent evidence of a
+specific installed release's protocol remains outstanding.
+
+The [Linux unit log on ac6898664](https://github.com/Shapehost/shapebox/actions/runs/51828567376/job/160231820388)
+records passes for TestRecoverStartedCandidate, TestRestoreStoppedSwap,
+TestReviewUnverifiedLocked and TestReviewRollbackFailureLocked. Those
+fixtures cover recovery and failure review. No installed restart,
+modern rollback heartbeat or successful rollback receipt was verified.

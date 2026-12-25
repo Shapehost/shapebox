@@ -923,7 +923,14 @@ The comparison requires the complete deferred message emitted by the
 source, validates the node invocation and scans through the end for
 failures. A generic heartbeat line cannot substitute for either message.
 
-This review cannot select a source or authorize a start. The catalog
+The [source check](../../internal/serviceinstall/upgrade_restore_source.go)
+requires an independently identified acknowledgement-free manifest
+and agent digest. It compares both to the authenticated installation
+history and rechecks the proposal, source policy and rollback floors
+before examining the live processes. It conservatively applies the
+candidate startup floor even if the exact startup point is uncertain.
+No installed release has been designated and no start is authorized.
+The catalog
 allows an initial format 4 source without a compatibility record under
 the [source policy checks](node-service-upgrade.md#independent-historical-release-verification).
 That absence cannot establish which protocol the binary implements.
