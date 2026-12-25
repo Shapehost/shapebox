@@ -360,7 +360,6 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 			r.scrapeAll(samplerCtx)
 		}
 	}()
-
 	r.recorded(r.writeInfo())
 	steady, stopSteady := context.WithTimeout(ctx, r.Cfg.Duration.Duration)
 	r.keepMu.Lock()
