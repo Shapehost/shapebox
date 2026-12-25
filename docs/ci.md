@@ -323,10 +323,13 @@ with `SHAPEBOX_REGISTER_COUNTS_STRICT=1`, also fails on stale counters
 
 The Linux unit job runs [preview operator checks](../scripts/ci/preview-operator.sh)
 in its disposable container. It requires 35 configuration passes under
-an unprivileged UID and the service test with all eight cases. The
+an unprivileged UID and the service test with all nine cases. The
 fixture passes a connected Unix stream to the compiled CLI and checks
 the signature, stale floor, peer identity, changed assignment and key,
-and exclusive custody. It rejects a shared UID. The withdrawal case
+and exclusive custody. It rejects a shared UID. A complete challenge without
+a write half-close must receive no reply before the operator closes
+the stream. The fixture then acquires the exclusive review lock and
+checks a fresh signed reply under the same review. The withdrawal case
 advances the independent floor, replaces the binding and restores
 the original files and pin. The old review must stay silent. The
 fixture uses synthetic files and requires no live preview domain.

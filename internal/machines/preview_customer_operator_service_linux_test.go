@@ -30,6 +30,7 @@ type operatorGatewayCase struct {
 	UID      uint32
 	Approve  bool
 	Silent   bool
+	KeepOpen bool
 }
 
 func checkOperatorGateway(t *testing.T) {
@@ -47,14 +48,16 @@ func checkOperatorGateway(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer conn.Close()
-		if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := conn.Write(append([]byte(customerQueryDomain), nonce[:]...)); err != nil {
 			t.Fatal(err)
 		}
-		if err := conn.CloseWrite(); err != nil {
-			t.Fatal(err)
+		if !c.KeepOpen {
+			if err := conn.CloseWrite(); err != nil {
+				t.Fatal(err)
+			}
 		}
 		var one [1]byte
 		if n, err := conn.Read(one[:]); n != 0 || err != io.EOF && !errors.Is(err, unix.ECONNRESET) {
@@ -98,7 +101,7 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 	// stream as stdin, just like a service manager with per-connection activation.
 	const operator, gateway = 61021, 61022
 	t.Setenv("TMPDIR", "/tmp")
-	for _, name := range []string{"valid", "floor", "peer", "same_uid", "assignment", "key", "custody", "withdrawal"} {
+	for _, name := range []string{"valid", "floor", "peer", "same_uid", "assignment", "key", "custody", "missing_eof", "withdrawal"} {
 		t.Run(name, func(t *testing.T) {
 			must := func(err error) {
 				t.Helper()
@@ -164,7 +167,7 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 					cmd.Env = []string{"GORACE=atexit_sleep_ms=0"}
 					return cmd
 				}
-				raw, err := json.Marshal(operatorGatewayCase{Client: client, Want: want, Previous: previous, UID: uid, Approve: approve, Silent: silent})
+				raw, err := json.Marshal(operatorGatewayCase{Client: client, Want: want, Previous: previous, UID: uid, Approve: approve, Silent: silent, KeepOpen: silent && name == "missing_eof"})
 				must(err)
 				gw := command(uid, exe, "-test.run=^TestCustomerPreviewOperatorService$")
 				gw.Env = append(gw.Env, "SHAPEBOX_TEST_OPERATOR_GATEWAY=1")
@@ -186,11 +189,15 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 					"--review-sha256", hex.EncodeToString(pin[:]), "--minimum-invalid-through", strconv.FormatInt(floor, 10))
 				var output bytes.Buffer
 				server.Stdin, server.Stdout, server.Stderr = stream, &output, &output
+				started := time.Now()
 				err = server.Start()
 				must(stream.Close())
 				must(err)
 				err = server.Wait()
 				must(ctx.Err())
+				if name == "missing_eof" && silent && time.Since(started) < 2*time.Second {
+					t.Fatal("operator refused a complete challenge before the read deadline")
+				}
 				if approve {
 					must(err)
 				} else if server.ProcessState.ExitCode() != 1 || output.String() != "customer preview operator request refused\n" {
@@ -203,6 +210,13 @@ func TestCustomerPreviewOperatorService(t *testing.T) {
 			acquire := func() { must(unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)) }
 			release := func() { must(unix.Flock(int(lock.Fd()), unix.LOCK_UN)) }
 			switch name {
+			case "missing_eof":
+				// Leave a complete challenge open through the operator deadline.
+				// The same review must still work on a fresh stream.
+				request(false, true)
+				acquire()
+				release()
+				request(true, false)
 			case "custody":
 				acquire()
 				request(false, true)

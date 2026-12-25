@@ -8112,3 +8112,14 @@ Chromium cases on loopback. Expanding the service runner produced 91
 distinct rollback subtest names across service units (11), groups (8)
 and backup forms (72). Linux execution remains a CI check. These fixtures
 do not establish public routing or installed recovery.
+
+## Operator stream deadline on 25 December
+
+The [Linux CLI fixture](../../../internal/machines/preview_customer_operator_service_linux_test.go)
+now keeps a complete challenge open through the command's two-second
+deadline. It requires a silent refusal, exclusive review lock acquisition
+and a signed reply to a new challenge under the unchanged review.
+The [container runner](../../../scripts/ci/preview-operator.sh) requires
+this case explicitly. Linux AMD64 compilation, vet and Bash syntax checks
+passed. The responder unit test passed with race detection, including
+its missing EOF case. The separate Linux process case awaits CI.
