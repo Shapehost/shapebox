@@ -8110,6 +8110,20 @@ had exited when serving returned in all three cases. The
 passed three times with race detection. Close waited for an in-flight
 check to return after parent cancellation without reporting approval loss.
 
+Holding that check through another timer tick exposed a retry after
+cancellation at `0256f73b4`. After the monitor checked the context on
+receipt of the tick, recovery and cancellation passed 100 shuffled runs
+with the race detector. Each cancellation run exercised 20 schedules.
+
+The [restore workflow](../../../.github/workflows/restore.yml) now includes
+snapshot and publication changes. A local path check matched tracked
+files for each of the five added patterns. The disaster recovery test
+passed with race detection on two independent PostgreSQL 16 clusters,
+including reconciliation of restored publications with the artifact list.
+The backend was in memory. Cleanup confirmed no temporary databases or
+roles remained and stopped both servers. Hosted path selection and live
+object storage still need separate verification.
+
 The combined branch also passed the six HTTP tests above, including both
 Chromium cases on loopback. Expanding the service runner produced 91
 distinct rollback subtest names across service units (11), groups (8)

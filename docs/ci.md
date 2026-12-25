@@ -474,6 +474,11 @@ records the isolated setup, compiler memory limits and privileged test skip.
 
 The [restore workflow](../.github/workflows/restore.yml) runs on demand
 and on same-repository pull requests to main that touch its paths.
+Changes to snapshot creation, publication, persistent snapshot types,
+export or artifact verification also trigger the workflow. The disaster
+recovery test creates a snapshot, publishes it to an in-memory backend
+and checks the restored artifact list. Live object storage requires
+separate evidence.
 The [runner](../scripts/ci/restore-tests.sh) starts two disposable
 PostgreSQL 16 clusters on private Unix sockets. It clears inherited
 test settings, verifies distinct cluster identifiers and runs with
