@@ -9035,6 +9035,22 @@ The installation checks rejected missing, extra, reused and exchanged
 decisions. Even a whitespace change to the original decision failed.
 This fixture did not exercise installed teardown or change retained archives.
 
+## Retained files and upgrade journal witness on 25 December
+
+At `188e7db5d` the [Linux service lock checks](https://github.com/Shapehost/shapebox/actions/runs/51751697634/job/159985876336)
+verified 445 required passes across 32 tests and 413 subtests. The
+broader unit job logged 26 skips. The locked review detected replacement
+of the journal receipt or archive owner with identical bytes during
+either witness exchange.
+
+The [offline journal responder](../../../internal/serviceinstall/upgrade_current_responder.go)
+checked the externally supplied digest and replayed the ordered history
+against its own scan before signing and again before answering. Tests
+covered changed proofs, stale pins, a failed second scan and conflicting
+key roles, including unused publishers. An installed independent witness,
+authenticated head publication and operational custody remain open.
+Neither fixture authorizes teardown or upgrade.
+
 ## Hosted heartbeat recovery on 25 December
 
 At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)
