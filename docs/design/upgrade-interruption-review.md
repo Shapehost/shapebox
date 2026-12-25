@@ -1018,7 +1018,7 @@ creation, after the write, after file sync or after directory sync. The
 supervisor checks that a second installer cannot take the lock, kills the
 writer with SIGKILL and reacquires the lock after exit.
 
-The Linux runner requires 92 cases. Each row below runs at all four
+The Linux runner requires 92 journal append cases. Each row below runs at all four
 boundaries. Each restart checks the visible bytes, pending marker,
 interruption diagnosis, ordinary replay refusal and unchanged journal
 after review.
@@ -1034,6 +1034,21 @@ append, the reader must verify the rollback intent chain. Once the receipt
 is visible, the reader must reject an intent-only interpretation. A failure
 cannot settle the attempt. A valid success receipt still lacks the new
 witnessed head required for ordinary replay.
+
+Six additional cases exercise the [reopen writer](../../internal/serviceinstall/upgrade_reopen_linux.go)
+through [pending marker publication](../../internal/serviceinstall/upgrade_pending_publish_linux.go).
+Each starts after helper verification. The writer appends and syncs the
+reopen intent before staging the marker. The supervisor kills it at one
+of the following points and checks the named files again after review.
+
+| Last operation before process death | Expected marker location |
+| --- | --- |
+| Write, file sync or staging directory sync | Staging only |
+| Rename, agent directory sync or final staging directory sync | Agent state only |
+
+All six require the exact reopen intent and marker bytes. Even when the
+agent has no marker yet, recovery must retain the reopened attempt for
+operator review. Ordinary replay and automatic rollback remain unavailable.
 
 A separate [observation writer](../../internal/serviceinstall/upgrade_rollback_cold_test.go)
 exits without publishing its digest after writing, syncing the file or

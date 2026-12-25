@@ -10912,3 +10912,23 @@ directory sync withheld the digest. A larger valid row survived readback.
 The Go race suite passed with PostgreSQL 16.16 and the Python collector
 and reviewer. Integration vet passed. The synthetic observation leaves
 effective initrd comparison on an approved host and all 100 cycles open.
+
+### Detached Linux comparison on 26 December
+
+[Linux inventory job 160340886145](https://github.com/Shapehost/shapebox/actions/runs/51862619068/job/160340886145)
+at `ba2af7216` passed both paired histories. The detached case took
+58.53 seconds and the extended case took 40.92 seconds. The log confirmed
+221 issuer witness processes and 438 enrollment challenges across the
+direct read (78), first and second custody reads (144 each) and service
+review (72). The detached comparison reached pre-apply. These supervised
+processes leave independent installed custody open.
+
+### Pending marker process death on 26 December
+
+S08 now requires six [publication interruptions](../../design/upgrade-interruption-review.md#process-death-during-a-journal-append)
+in addition to 92 journal append cases. The Linux AMD64 test binary
+compiled. Native and Linux vet, shell syntax and all four portable
+interruption suites under the race detector passed. The runner requires
+98 distinct subtests plus the parent. Linux still needs to demonstrate
+the staged and renamed marker states after process death. This leaves
+power loss and installed service recovery unverified.
