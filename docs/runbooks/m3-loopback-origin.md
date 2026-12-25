@@ -838,44 +838,10 @@ PR #1174 merge `667b6e2347c19117119a3347dd42d25f7c3d1917`.
 | `scripts/lab/m3_browser_executor/memory_probe.py` | `a75c10e4945109ea076fb1752b3ef6d0f3f5749a0f1e1c1e31282bb70df0a2d9` |
 | `scripts/lab/m3_browser_executor/memory_probe_fake.mjs` | `54613085aa649d66b6c8f22f64467a33aba7aa31b61f6169b18e7479cbdaeffe` |
 
-### Current executor pins
+### Historical executor pins for PR 1188
 
-> **25 December publication hold.** The updated snapshot adapter checks
-> disabled restore controls on both viewports. Its shared browser loader
-> is unchanged. Two fresh offline packages matched byte for byte with
-> manifest SHA-256
-> `62d19cfc5f39f0d5617fea4ca965d94b99b85b45b0fbdf7283001f38a6bba853`.
-> Keep the published table below with its original revision. Do not mix
-> it with this checkout or use the new package for a drill until its
-> source merge and generated files have been verified and published.
-
-For the next drill, use these files from PR #1188 merge
-`b955ba9fb7aad05b7f89e3e72fa9395034b72480`. Check all source hashes before staging.
-Compare the seven staged files with the manifest, then repeat validation
-in a fresh directory. The staging script and memory probe run from source.
-These pins establish file identity only. They do not qualify a live session.
-
-Run the [offline review](../../scripts/lab/m3_executor_review.py)
-from the clean reviewed checkout. Git must already have the reviewed merge
-and source blobs locally. The reviewer disables lazy fetching and refuses
-missing history. Check all ten source files before running the staging
-script. After staging, repeat
-the review against the new package **before** running its validator or
-adding any configuration. Use the canonical absolute path for `STAGE_DIR`.
-Stop if any command fails.
-
-```sh
-merge=b955ba9fb7aad05b7f89e3e72fa9395034b72480
-python3 -IB scripts/lab/m3_executor_review.py --merge "$merge"
-python3 -IB scripts/lab/m3_browser_executor/stage.py --output "$STAGE_DIR"
-python3 -IB scripts/lab/m3_executor_review.py --merge "$merge" --stage "$STAGE_DIR"
-```
-
-The last command requires the seven reviewed payloads, the template and
-the manifest in a private directory with no other entries. It checks
-the files at review time. Keep the directory private and repeat the
-review on each fresh package. The runner publication check and live
-drill prerequisites still apply.
+PR #1188 merge `b955ba9fb7aad05b7f89e3e72fa9395034b72480`. These hashes apply only to the
+earlier W1 package.
 
 | File | SHA-256 |
 | --- | --- |
@@ -890,13 +856,63 @@ drill prerequisites still apply.
 | `scripts/lab/m3_browser_executor/memory_probe.py` | `a75c10e4945109ea076fb1752b3ef6d0f3f5749a0f1e1c1e31282bb70df0a2d9` |
 | `scripts/lab/m3_browser_executor/memory_probe_fake.mjs` | `3cb89ac21c52a57cfd7992c7d58437fbdf990ffa1a9c81182d9e7bf31d4e68c7` |
 
-Two offline W1 packages matched byte for byte. Check the template and
-manifest against these SHA-256 values before creating a live configuration.
+Two offline W1 packages matched byte for byte.
 
 | Generated file | SHA-256 |
 | --- | --- |
 | `config.template.json` | `6e1d2ac12175fa6db46fd7886ba2f5cae37839c224271665477cc5bc883035e1` |
 | `staging-manifest.json` | `c7376df032b38763524ee66bb373f3f94ed2f4f3f36514b96e729531529b0114` |
+
+### Current executor pins
+
+For the next drill, use these files from PR #1264 merge
+`8e128dd4278543c2ade6931c96e0cae32364c23a`. Check all source hashes before staging.
+Compare the seven staged files with the manifest, then repeat validation
+in a fresh directory. The staging script and memory probe run from source.
+These pins establish file identity only. They do not qualify a live session.
+
+Run the [offline review](../../scripts/lab/m3_executor_review.py)
+from the clean reviewed checkout. Git must already have the reviewed merge
+and source blobs locally. The reviewer disables lazy fetching and refuses
+missing history. Check all ten source files before running the staging
+script. After staging, repeat
+the review against the new package **before** running its validator or
+adding any configuration. Use the canonical absolute path for `STAGE_DIR`.
+Stop if any command fails.
+
+```sh
+merge=8e128dd4278543c2ade6931c96e0cae32364c23a
+python3 -IB scripts/lab/m3_executor_review.py --merge "$merge"
+python3 -IB scripts/lab/m3_browser_executor/stage.py --output "$STAGE_DIR"
+python3 -IB scripts/lab/m3_executor_review.py --merge "$merge" --stage "$STAGE_DIR"
+```
+
+The last command requires the seven reviewed payloads, the template and
+the manifest in a private directory with no other entries. It checks
+the files at review time. Keep the directory private and repeat the
+review on each fresh package. The runner publication check and live
+drill prerequisites still apply.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/m3_browser_executor/stage.py` | `4a4e66d65e6628e30e493737757fa558ef4d7ae3095cd34de4d24e7fc84cace6` |
+| `scripts/lab/m3_browser_executor/executor.py` | `2b8dbde3efc1c257afce42518a82467d199c3407b1550deecad1730064918a99` |
+| `scripts/lab/m3_browser_executor/guardian.py` | `77faf7c5b3852b430f82fbe9673f03ed63fb29a15a035521eaa8f06168709d27` |
+| `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
+| `scripts/lab/m3_browser_executor/validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` |
+| `scripts/lab/m3_browser_executor/README.md` | `55a3d8908c6fd2534b07ba6ad05cdde0ad876cb76a88852c797a2619697f7097` |
+| `scripts/lab/persistent_workflow_browser.mjs` | `f2ff145c7b22cc8683924d1f38866113f1bbb32e29bb5fef86b63b07ae79aae8` |
+| `scripts/lab/snapshot_recovery_browser.mjs` | `0a089b59b1710a73b1d3077c11d6e65cbee5974494068d7d947d525a62282ff3` |
+| `scripts/lab/m3_browser_executor/memory_probe.py` | `a75c10e4945109ea076fb1752b3ef6d0f3f5749a0f1e1c1e31282bb70df0a2d9` |
+| `scripts/lab/m3_browser_executor/memory_probe_fake.mjs` | `3cb89ac21c52a57cfd7992c7d58437fbdf990ffa1a9c81182d9e7bf31d4e68c7` |
+
+Two offline W1 packages matched byte for byte. Check the template and
+manifest against these SHA-256 values before creating a live configuration.
+
+| Generated file | SHA-256 |
+| --- | --- |
+| `config.template.json` | `814ab1d20f40ef32aa093bb39fb060ed840ab63128b91dd359635e7969b87b28` |
+| `staging-manifest.json` | `62d19cfc5f39f0d5617fea4ca965d94b99b85b45b0fbdf7283001f38a6bba853` |
 
 ### Current runner pins
 
