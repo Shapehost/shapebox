@@ -249,7 +249,7 @@ func scanUpgradeJournal(data *os.File, terminal *upgradeReport) (*upgradeJournal
 		}
 		defer m.close()
 		r, err := parseUpgradeReport(m.raw)
-		if err != nil || r != *terminal {
+		if err != nil || r != *terminal || !upgradeAgentRecordAbsent(m.state, nodeHealthAckName+".tmp") {
 			return nil, ErrRecoveryRequired
 		}
 		s.stamps[m.state.Name()] = m.stateStamp
@@ -261,10 +261,8 @@ func scanUpgradeJournal(data *os.File, terminal *upgradeReport) (*upgradeJournal
 		return nil, err
 	}
 	defer state.Close()
-	var st unix.Stat_t
-	// A dangling symlink or torn file counts as pending. Never decode it.
-	err = unix.Fstatat(int(state.Fd()), "service-upgrade-pending.json", &st, unix.AT_SYMLINK_NOFOLLOW)
-	if err != unix.ENOENT {
+	if !upgradeAgentRecordAbsent(state, upgradeReportMarkerName) ||
+		!upgradeAgentRecordAbsent(state, nodeHealthAckName) || !upgradeAgentRecordAbsent(state, nodeHealthAckName+".tmp") {
 		return nil, ErrRecoveryRequired
 	}
 	return s, nil
