@@ -6,6 +6,9 @@ results=$(mktemp)
 trap 'rm -f "$results"' EXIT
 go test -count=1 -timeout 45m -v ./internal/serviceinstall ./internal/nodeteardown 2>&1 | tee "$results"
 
+# These startup regressions depend on Linux journal support.
+go test -count=1 -timeout 3m -v -run '^Test(ControlledHeartbeat|RunRefusesStartWhenBucketVersioningRequiredAndUnmet|RunStopsOnVerifiedRevocationAndStaysStopped|RunRetriesTransientUnavailability)$' ./cmd/node-agent 2>&1 | tee -a "$results"
+
 # Run the opt-in probes sequentially in the disposable unit container. The
 # node needs to execute the test binary, but only root may read helper DATA.
 (
@@ -149,6 +152,9 @@ require_pass TestUpgradeHealthStage TestUpgradeHealthStage/{stable,plan,previous
 require_pass TestUpgradeHealthStage/{ack_stable,ack_sequence,ack_node,ack_plan,ack_authorization,ack_invocation,ack_generation,ack_lost_lock,ack_clock_back,ack_marker_exchange,ack_revoked}
 require_pass TestUpgradeStartHelper TestUpgradeStartHelper/{stable,forwarding,boot,invalid_boot,pid,start,digest,executable,unpinned,helper_pid,helper_transition,helper_group,forwarding_transition,forwarding_missing,forwarding_added}
 require_pass TestUpgradeStartWindow TestUpgradeStartWindow/{stable,stage_one_missing,stage_one_restart,stage_one_forwarding,stopped_memory,host_memory,before_dispatch,after_dispatch,invalid_grant,other_data,lost_units,lost_config,lost_data,authority,late_authority,deadline,stopped_drift,helper_drift,start_error,record_error,missing_ack,marker_exchange,identity_exchange,late_exchange,canceled,late_deadline}
+require_pass TestControlledHeartbeat TestControlledHeartbeat/{accepted,deferred,revoked,uncertain,canceled}
+require_pass TestRunRefusesStartWhenBucketVersioningRequiredAndUnmet TestRunStopsOnVerifiedRevocationAndStaysStopped TestRunRetriesTransientUnavailability
+require_pass TestUpgradeStartWindow/{release_missing,release_error,release_deadline,release_cancel,release_authority,release_ack_exchange,release_marker_exchange,release_progress}
 require_pass TestUpgradeStartWindow/{accept_error,accept_pid,grant_error,grant_deadline,grant_identity,grant_state,grant_drift,grant_generation,grant_missing,cp_mismatch,post_grant_restart}
 require_pass TestUpgradeStartWindow/{publication_missing,publication_error,publication_pid,publication_ack,publication_exchange,publication_ctime,publication_deadline}
 require_pass TestUpgradeStartWindow/{verify_error,verify_deadline,verify_cancel,verify_ack_exchange,verify_authority,verify_missing}

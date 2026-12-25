@@ -97,6 +97,7 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
+	serviceUpgradePending         bool // guarded by mu, consumed before the startup exchange
 	qualificationProvenanceLookup QualificationProvenanceLookup
 	qualificationProvenanceBind   QualificationProvenanceBind
 
@@ -336,38 +337,48 @@ func (c Config) Validate() error {
 	}
 	return nil
 }
-func Open(c Config) (*Client, error) { return openClient(c, false) }
+func Open(c Config) (*Client, error) { return openClient(c, false, nil, false) }
 
 // OpenHistoricalRecovery never generates a new identity or redeems a ticket.
 // The installed identity and all ordinary configuration remain unchanged.
-func OpenHistoricalRecovery(c Config) (*Client, error) { return openClient(c, true) }
+func OpenHistoricalRecovery(c Config) (*Client, error) { return openClient(c, true, nil, false) }
 
-func openClient(c Config, existingOnly bool) (*Client, error) {
+func openClient(c Config, existingOnly bool, root *os.File, controlled bool) (*Client, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	if existingOnly {
-		if _, err := os.Lstat(c.StateDirectory); err != nil {
-			return nil, errors.New("existing node state directory required")
+	if root == nil {
+		var err error
+		if existingOnly {
+			if _, err := os.Lstat(c.StateDirectory); err != nil {
+				return nil, errors.New("existing node state directory required")
+			}
 		}
+		if err := os.MkdirAll(c.StateDirectory, 0700); err != nil {
+			return nil, err
+		}
+		// SEC-90 slice 3: the state directory is pinned once and checked on
+		// its descriptor; the lock, the identity and the revocation marker are
+		// opened, read and written below it.
+		root, err = pinStateRoot(c.StateDirectory)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
 	}
-	if err := os.MkdirAll(c.StateDirectory, 0700); err != nil {
-		return nil, err
-	}
-	// SEC-90 slice 3: the state directory is pinned once and checked on
-	// its descriptor; the lock, the identity and the revocation marker are
-	// opened, read and written below it.
-	root, err := pinStateRoot(c.StateDirectory)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
 	if st, err := journalStat(root); err != nil {
 		return nil, err
 	} else if st.Mode&0o077 != 0 {
 		return nil, errUnsafeStateDirectory
 	}
-	lock, err := openJournalAt(root, "lock", syscall.O_CREAT|syscall.O_RDWR|syscall.O_NONBLOCK, 0600)
+	flags := syscall.O_RDWR | syscall.O_NONBLOCK
+	// openat2 requires mode zero when opening an existing lock without O_CREAT.
+	var mode uint32
+	if !controlled {
+		flags |= syscall.O_CREAT
+		mode = 0600
+	}
+	lock, err := openJournalAt(root, "lock", flags, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -406,6 +417,12 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 	serverHash := sha256.Sum256(client.rootPEM)
 	nodeHash := sha256.Sum256(client.nodeCA)
 	data, err := readStateSecretAt(root, "identity.json")
+	if controlled {
+		defer clear(data)
+		if err != nil {
+			return nil, errors.New("installed identity required for upgrade")
+		}
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		if existingOnly {
 			return nil, errors.New("installed identity required for historical recovery")
@@ -439,7 +456,7 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 		}
 		// OPS-05 K3: a changed node CA file is accepted only through the
 		// rebind record of shapebox node trust-stage (node_trust.go).
-		if client.state.NodeCAHash != hex.EncodeToString(nodeHash[:]) && client.rebindNodeTrust(root, nodeHash) != nil {
+		if client.state.NodeCAHash != hex.EncodeToString(nodeHash[:]) && (controlled || client.rebindNodeTrust(root, nodeHash) != nil) {
 			return nil, errors.New("node state trust mismatch")
 		}
 	}
@@ -480,8 +497,11 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 	if err = client.validatePending(); err != nil {
 		return nil, err
 	}
-	if existingOnly {
+	if existingOnly || controlled {
 		if len(client.state.NodeID) != 32 || len(client.state.CertificatePEM) == 0 {
+			if controlled {
+				return nil, errors.New("installed certificate required for upgrade")
+			}
 			return nil, errors.New("installed certificate required for historical recovery")
 		}
 		if err = client.validateIssued(client.installedIdentity(client.state.NodeID), client.state.KeyPEM); err != nil {

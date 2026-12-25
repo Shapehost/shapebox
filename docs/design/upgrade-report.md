@@ -357,8 +357,8 @@ The [installer](../../internal/serviceinstall/upgrade_health_ack_linux.go)
 holds both files open across the journal and process review. It checks
 the DATA lock, file identity, contents and original 180-second deadline
 again before returning the generation. This agent-owned record alone
-cannot establish independent control-plane acceptance. No installed
-command selects this path, clears the marker or writes a terminal receipt.
+cannot establish independent control-plane acceptance. The installer still lacks an apply command that
+starts the exchange, clears the marker and writes a terminal receipt.
 
 The agent rechecks the original identity before rename and after directory
 sync. A change during sync stops qualification and can leave a temporary
@@ -402,7 +402,7 @@ After durable `node_started` the installer compares the connecting PID
 with two observations of the service around the helper generation check.
 It checks both executables, the boot, invocation, dispatch interval and
 stopped identity. It sends the process ID and exact expected heartbeat
-once and closes the write direction. Both later health samples must
+once and keeps the connection open for release. Both later health samples must
 still match the original processes. The installer separately requires
 the control plane to corroborate that heartbeat.
 
@@ -410,9 +410,33 @@ The [agent](../../internal/nodeclient/upgrade_start_linux.go) checks the
 root peer and its own PID, invocation, node, saved identity, lock, pending
 pair and next sequence before the heartbeat. It uses the same connection
 for publication confirmation. Failure requires recovery. Neither a marker
-nor an environment variable grants authority. The installed command has
-yet to select this path before rotation and worker startup. Qualification
-must also preserve the observed state until verification finishes.
+nor an environment variable grants authority. The [installed run command](../../cmd/node-agent/upgrade.go)
+uses the systemd credential path and checks the installed helper, trust,
+ticket and state paths. [Service opening](../../internal/nodeclient/upgrade_open_linux.go)
+requires an existing enrolled identity and lock for a pending attempt.
+It refuses to repair missing state or rebind trust. It also refuses
+malformed records and existing acknowledgement or temporary files.
+A completed four-field marker without those files selects ordinary startup.
+Terminal report delivery remains separate.
+
+### Releasing the agent after verification
+
+The initial bucket protection check precedes the controlled heartbeat.
+The agent emits a fixed startup journal line and consumes its one grant.
+Version 2 of the socket protocol keeps qualification waiting after the agent
+confirms publication. Only after durable `node_verified` and the final
+identity checks does the installer send the [release](../../internal/upgradegrant/release_linux.go)
+with the exact publication and peer PID and close its write direction.
+The agent requires that packet and end of stream. It checks the original
+files, lock and identity again before qualification. A disconnect alone
+cannot release the node. If the installer loses evidence after sending,
+the agent may have proceeded. Recovery must account for both possibilities.
+
+Reconciliation workers start after the controlled call succeeds or returns
+an accepted heartbeat with deferred qualification. The first loop iteration
+uses that result and its original start time. Enrollment, rotation and a
+duplicate post are skipped for that iteration. A failed exchange never falls
+through to ordinary startup.
 
 ### Controlled node start
 
@@ -448,7 +472,7 @@ the record in place for recovery. The agent checks its saved identity
 against the incremented state before posting and through both acknowledgement
 syncs. Even a byte-identical replacement after preflight fails the check.
 
-No installed command invokes this adapter yet. Its caller must authenticate
+No installer apply command invokes this adapter yet. Its caller must authenticate
 the journal prefix, provide continuous service ownership and corroborate
 the accepted heartbeat independently. A visible acknowledgement alone
 cannot prove the agent finished publication. Returning a generation

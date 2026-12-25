@@ -36,7 +36,11 @@ func (c *Client) firstUpgradeHeartbeat(ctx context.Context, state *os.File, expe
 	if _, ok := ctx.Deadline(); !ok {
 		return errUpgradeAck
 	}
-	return (upgradeAckTarget{state, 61002, 61002}).run(ctx, c, expected, c.heartbeat, func(step context.Context, p upgradegrant.Publication) error { return p.Send(step, conn) })
+	return (upgradeAckTarget{state, 61002, 61002}).run(ctx, c, expected, c.heartbeat,
+		func(step context.Context, p upgradegrant.Publication) error { return p.Send(step, conn) },
+		func(step context.Context, p upgradegrant.Publication) error {
+			return upgradegrant.AwaitRelease(step, conn, p)
+		})
 }
 
 func (d upgradeAckTarget) ready(ctx context.Context, c *Client, ack upgradegrant.HeartbeatAck) bool {
@@ -122,8 +126,8 @@ func (d upgradeAckTarget) absent(name string) bool {
 	return errors.Is(err, unix.ENOENT)
 }
 
-func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegrant.HeartbeatAck, send func(context.Context, *upgradeHeartbeat) error, notify func(context.Context, upgradegrant.Publication) error) error {
-	if send == nil || notify == nil || !d.ready(ctx, c, expected) || !d.absent(upgradeAckName) || !d.absent(upgradeAckTemp) {
+func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegrant.HeartbeatAck, send func(context.Context, *upgradeHeartbeat) error, notify, await func(context.Context, upgradegrant.Publication) error) error {
+	if send == nil || notify == nil || await == nil || !d.ready(ctx, c, expected) || !d.absent(upgradeAckName) || !d.absent(upgradeAckTemp) {
 		return errUpgradeAck
 	}
 	defer runtime.KeepAlive(d.state)
@@ -198,14 +202,31 @@ func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegr
 		// Compare against the descriptor and stamp retained at the successful
 		// rename. Reopening by name could accept a byte-identical replacement.
 		st := published.stamp
-		raw, ok := d.read(upgradeAckName, published.file, st)
-		got, valid := upgradegrant.ParseHeartbeatAck(raw)
-		if !ok || !valid || got != expected || !d.absent(upgradeAckTemp) || !unchanged(step) || checkIdentity() != nil {
+		before, err := journalStat(d.state)
+		if err != nil {
+			return errUpgradeAck
+		}
+		intact := func() bool {
+			raw, ok := d.read(upgradeAckName, published.file, st)
+			got, valid := upgradegrant.ParseHeartbeatAck(raw)
+			if !ok || !valid || got != expected || !d.absent(upgradeAckTemp) || !unchanged(step) {
+				return false
+			}
+			after, err := journalStat(d.state)
+			return err == nil && after.Ctim == before.Ctim && checkIdentity() == nil
+		}
+		if !intact() {
 			return errUpgradeAck
 		}
 		once := notify
 		notify = nil
-		return once(step, upgradegrant.Publication{Ack: expected, Device: uint64(st.Dev), Inode: st.Ino, ChangedSec: int64(st.Ctim.Sec), ChangedNsec: int64(st.Ctim.Nsec), Size: st.Size})
+		p := upgradegrant.Publication{Ack: expected, Device: uint64(st.Dev), Inode: st.Ino, ChangedSec: int64(st.Ctim.Sec), ChangedNsec: int64(st.Ctim.Nsec), Size: st.Size}
+		// Keep the original pins through the installer's durable verification.
+		// Neither a successful send nor a closed channel releases qualification.
+		if once(step, p) != nil || !intact() || await(step, p) != nil || !intact() {
+			return errUpgradeAck
+		}
+		return nil
 	}
 	return send(ctx, &upgradeHeartbeat{expected: expected, preflight: preflight, publish: publish, confirm: confirm})
 }

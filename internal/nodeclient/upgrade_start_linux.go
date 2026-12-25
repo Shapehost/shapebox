@@ -101,3 +101,19 @@ func (d upgradeAckTarget) start(ctx context.Context, c *Client,
 	}
 	return heartbeat(ctx, d.state, ack, conn)
 }
+
+// StartServiceUpgrade consumes the pending startup selected by OpenService.
+// Even a failed exchange requires recovery, never a second heartbeat.
+func (c *Client) StartServiceUpgrade(ctx context.Context) error {
+	if c == nil {
+		return errUpgradeAck
+	}
+	c.mu.Lock()
+	pending := c.serviceUpgradePending
+	c.serviceUpgradePending = false
+	c.mu.Unlock()
+	if !pending {
+		return errUpgradeAck
+	}
+	return c.startUpgrade(ctx)
+}

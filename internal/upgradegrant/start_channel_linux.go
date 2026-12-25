@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"sync"
@@ -24,7 +23,7 @@ func serviceAccounts() startAccounts { return startAccounts{0, 0, 61002, 61002} 
 // The abstract name is public. It selects a rendezvous in the host network
 // namespace, never a credential. Both roles check kernel peer credentials.
 func startAddress(p Pending) string {
-	return fmt.Sprintf("@shapebox-start-v1-%x", sha256.Sum256([]byte(p.Authorization+":"+p.Plan)))
+	return fmt.Sprintf("@shapebox-start-v2-%x", sha256.Sum256([]byte(p.Authorization+":"+p.Plan)))
 }
 
 // StartChannel owns the single connection attempt. Even an unexpected
@@ -33,6 +32,7 @@ type StartChannel struct {
 	listener  *net.UnixListener
 	accounts  startAccounts
 	taken     atomic.Bool
+	grant     atomic.Pointer[net.UnixConn]
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -102,6 +102,7 @@ func (s *StartChannel) Accept(ctx context.Context) (*net.UnixConn, int, error) {
 		conn.Close()
 		return nil, 0, errStartChannel
 	}
+	s.grant.Store(conn)
 	return conn, pid, nil
 }
 
@@ -111,13 +112,13 @@ type startPacket struct {
 	Expected HeartbeatAck `json:"expected"`
 }
 
-// SendStart transmits one grant after durable node_started and live
-// process verification. Keep the read direction for ReceivePublication.
-func SendStart(ctx context.Context, conn *net.UnixConn, pid int, ack HeartbeatAck) error {
-	return serviceAccounts().send(ctx, conn, pid, ack)
-}
-
-func (a startAccounts) send(ctx context.Context, conn *net.UnixConn, pid int, ack HeartbeatAck) error {
+// SendStart consumes the accepted connection's one grant even on failure.
+// Keep the write direction open for the final release after verification.
+func (s *StartChannel) SendStart(ctx context.Context, conn *net.UnixConn, pid int, ack HeartbeatAck) error {
+	if s == nil || s.grant.Swap(nil) != conn || conn == nil {
+		return errStartChannel
+	}
+	a := s.accounts
 	if !ack.Valid() || os.Geteuid() != int(a.installerUID) || os.Getegid() != int(a.installerGID) {
 		return errStartChannel
 	}
@@ -129,12 +130,12 @@ func (a startAccounts) send(ctx context.Context, conn *net.UnixConn, pid int, ac
 	if peer != pid || conn.LocalAddr() == nil || conn.LocalAddr().String() != startAddress(ack.Pending) {
 		return errStartChannel
 	}
-	raw, err := json.Marshal(startPacket{1, pid, ack})
+	raw, err := json.Marshal(startPacket{2, pid, ack})
 	if err != nil || len(raw) > publicationLimit || ctx.Err() != nil {
 		return errStartChannel
 	}
 	n, err := conn.Write(raw)
-	if err != nil || n != len(raw) || conn.CloseWrite() != nil || ctx.Err() != nil {
+	if err != nil || n != len(raw) || ctx.Err() != nil {
 		return errStartChannel
 	}
 	return nil
@@ -183,14 +184,11 @@ func (a startAccounts) read(ctx context.Context, conn *net.UnixConn, p Pending) 
 	var raw [publicationLimit + 1]byte
 	n, err := conn.Read(raw[:])
 	var packet startPacket
-	if err != nil || n == 0 || n > publicationLimit || json.Unmarshal(raw[:n], &packet) != nil || packet.Version != 1 || packet.PID != os.Getpid() || !packet.Expected.Valid() || packet.Expected.Pending != p {
+	if err != nil || n == 0 || n > publicationLimit || json.Unmarshal(raw[:n], &packet) != nil || packet.Version != 2 || packet.PID != os.Getpid() || !packet.Expected.Valid() || packet.Expected.Pending != p {
 		return HeartbeatAck{}, errStartChannel
 	}
 	canonical, err := json.Marshal(packet)
-	if err != nil || !bytes.Equal(canonical, raw[:n]) {
-		return HeartbeatAck{}, errStartChannel
-	}
-	if n, err := conn.Read(raw[:]); n != 0 || err != io.EOF || ctx.Err() != nil {
+	if err != nil || !bytes.Equal(canonical, raw[:n]) || ctx.Err() != nil {
 		return HeartbeatAck{}, errStartChannel
 	}
 	return packet.Expected, nil

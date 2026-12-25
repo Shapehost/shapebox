@@ -9649,3 +9649,22 @@ separate-account exchange await hosted Linux execution. The ordinary
 agent entry point has not changed. Installed command selection, coordination
 with qualification, independent control-plane delivery and installed
 acceptance remain open.
+
+### Coordinated node startup on 25 December
+
+At `6109e32` the [service job](https://github.com/Shapehost/shapebox/actions/runs/51802990719/job/160150290395)
+passed all 20 verification record cases, six verification failure cases
+and the combined stable window. At `a755ea0` the [Linux probe](https://github.com/Shapehost/shapebox/actions/runs/51803679244/job/160152477072)
+passed the separate-account publication exchange and seven installer
+publication cases. The [agent job](https://github.com/Shapehost/shapebox/actions/runs/51803679244/job/160152477121)
+passed both sync failures, a missing sender, failed send and file exchange.
+These jobs predate the final release handshake.
+
+The installed agent now [waits for installer release](../../design/upgrade-report.md#releasing-the-agent-after-verification)
+before qualification. Five controlled heartbeat cases, six cadence cases,
+two owner lock checks, Linux integration vet and both CI shell syntax
+checks passed locally. The bucket protection, revocation and transient
+retry tests skipped on macOS. Hosted Linux must pass them along with the
+new service opening, release and separate-account checks. No installed
+upgrade ran. The installer apply command, independent control-plane
+corroboration and terminal receipt delivery remain open.

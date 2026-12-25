@@ -14,6 +14,7 @@ import (
 )
 
 type upgradeStartWindow struct {
+	release                                         func(context.Context, int, upgradegrant.Publication) error
 	accept                                          func(context.Context) (int, error)
 	grant                                           func(context.Context, int, upgradegrant.HeartbeatAck) error
 	verified                                        stoppedUpgradeUnits
@@ -66,7 +67,10 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return pid, err
 		},
 		grant: func(step context.Context, pid int, ack upgradegrant.HeartbeatAck) error {
-			return upgradegrant.SendStart(step, peer, pid, ack)
+			return channel.SendStart(step, peer, pid, ack)
+		},
+		release: func(step context.Context, pid int, p upgradegrant.Publication) error {
+			return upgradegrant.SendRelease(step, peer, pid, p)
 		},
 		publication: func(step context.Context) (upgradegrant.Publication, int, error) {
 			return upgradegrant.ReceivePublication(step, peer)
@@ -121,7 +125,7 @@ func (s stoppedUpgradeUnits) sameStoppedStart(other stoppedUpgradeUnits, expecte
 }
 
 func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp) (string, error) {
-	if roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.recordVerified == nil || w.stopped == nil || w.capture == nil || w.accept == nil || w.grant == nil || w.await == nil || w.publication == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
+	if roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.recordVerified == nil || w.stopped == nil || w.capture == nil || w.accept == nil || w.grant == nil || w.await == nil || w.publication == nil || w.release == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
 		return "", ErrRecoveryRequired
 	}
 	auth, err := json.Marshal(plan.Authorization)
@@ -280,7 +284,7 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	}
 	// Keep the original acknowledgement pinned across both syncs. A
 	// failure after creation leaves an uncertain prefix for recovery.
-	unchanged := func() bool {
+	unchanged := func(released bool) bool {
 		end, err := openNodeHealthFiles(roots.data, ack)
 		if err != nil {
 			return false
@@ -288,10 +292,17 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 		defer end.close()
 		_, err = w.reader.clock()
 		return err == nil && a.origin.matches(roots.stamp, end.marker, proof.NodeID) &&
-			end.ack.fileStamp == held.ack.fileStamp && end.ack.stateStamp == held.ack.stateStamp &&
+			end.ack.fileStamp == held.ack.fileStamp && (released || end.ack.stateStamp == held.ack.stateStamp) &&
 			bytes.Equal(held.ack.raw, end.ack.raw) && roots.intact() && !upgradeReviewExpired(ctx)
 	}
-	if !unchanged() || w.recordVerified(ctx) != nil || !valid() || !unchanged() {
+	if !unchanged(false) || w.recordVerified(ctx) != nil || !valid() || !unchanged(false) {
+		return "", ErrRecoveryRequired
+	}
+	// Release only after durable verification and the last checks of the
+	// original files, ownership and deadline. Qualification can now change
+	// the parent directory stamp. A failed send or subsequent uncertainty
+	// requires recovery even if the agent may already have resumed.
+	if w.release(ctx, pid, published) != nil || !valid() || !unchanged(true) {
 		return "", ErrRecoveryRequired
 	}
 	return generation, nil

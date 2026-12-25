@@ -16,6 +16,7 @@ import (
 // callbacks model service control, the baseline and live host observations.
 func TestUpgradeStartWindow(t *testing.T) {
 	for _, name := range []string{
+		"release_missing", "release_error", "release_deadline", "release_cancel", "release_authority", "release_ack_exchange", "release_marker_exchange", "release_progress",
 		"accept_error", "accept_pid", "grant_error", "grant_deadline", "grant_identity", "grant_state", "grant_drift", "grant_generation", "grant_missing", "cp_mismatch", "post_grant_restart",
 		"publication_missing", "publication_error", "publication_pid", "publication_ack", "publication_exchange", "publication_ctime", "publication_deadline",
 		"verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority", "verify_missing",
@@ -136,7 +137,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 			defer cancel()
 			now := window.from
 			stops, captures, starts, records, waits, observations := 0, 0, 0, 0, 0, 0
-			verifications, received := 0, 0
+			verifications, received, releases := 0, 0, 0
 			accepted, grants, samples := 0, 0, 0
 			var publication upgradegrant.Publication
 			reader := nodeHealthReader{
@@ -186,7 +187,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 					return nil
 				},
 				exclusive: func(context.Context) error {
-					if name == "verify_authority" && verifications != 0 || name == "authority" || name == "late_authority" && observations == 2 {
+					if name == "release_authority" && releases != 0 || name == "verify_authority" && verifications != 0 || name == "authority" || name == "late_authority" && observations == 2 {
 						return ErrRecoveryRequired
 					}
 					return nil
@@ -277,6 +278,27 @@ func TestUpgradeStartWindow(t *testing.T) {
 						raw, err := os.ReadFile(path)
 						journalOK(t, err)
 						exchange(path, raw, 0400)
+					}
+					return nil
+				},
+				release: func(step context.Context, pid int, p upgradegrant.Publication) error {
+					releases++
+					if _, ok := step.Deadline(); !ok || step.Err() != nil || releases != 1 || verifications != 1 || pid != window.pid || p != publication {
+						t.Fatal("unbound release")
+					}
+					switch name {
+					case "release_error":
+						return ErrRecoveryRequired
+					case "release_deadline":
+						now = window.from + nodeHealthLimit
+					case "release_cancel":
+						cancel()
+					case "release_ack_exchange":
+						exchange(state+nodeHealthAckName, upgradeJSON(t, p.Ack), 0400)
+					case "release_marker_exchange":
+						exchange(j.pending, marker, 0400)
+					case "release_progress":
+						write(state+"qualification-progress", []byte("progress"), 0600)
 					}
 					return nil
 				},
@@ -375,6 +397,9 @@ func TestUpgradeStartWindow(t *testing.T) {
 					return writer.recordVerified(step, (*os.File).Sync)
 				}
 			}
+			if name == "release_missing" {
+				w.release = nil
+			}
 			if name == "grant_missing" {
 				w.grant = nil
 			}
@@ -385,7 +410,11 @@ func TestUpgradeStartWindow(t *testing.T) {
 				w.recordVerified = nil
 			}
 			got, err := w.run(ctx, roots, proof, plan, target)
-			if name == "stable" || strings.HasPrefix(name, "verify_") && name != "verify_missing" {
+			wantRelease := name == "stable" || strings.HasPrefix(name, "release_") && name != "release_missing"
+			if releases > 1 || (releases == 1) != wantRelease {
+				t.Fatal("incorrect release count", releases)
+			}
+			if wantRelease || strings.HasPrefix(name, "verify_") && name != "verify_missing" {
 				if verifications != 1 {
 					t.Fatal("missing verification")
 				}
@@ -405,10 +434,17 @@ func TestUpgradeStartWindow(t *testing.T) {
 				}
 				return
 			}
+			if name == "release_progress" {
+				if err != nil || got != g.SHA256() {
+					t.Fatal("rejected qualification progress", err)
+				}
+				return
+			}
 			if err != ErrRecoveryRequired || got != "" {
 				t.Fatal("released incomplete start evidence", err)
 			}
 			switch name {
+			case "release_error", "release_deadline", "release_cancel", "release_authority", "release_ack_exchange", "release_marker_exchange":
 			case "verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority":
 			case "publication_error", "publication_ack", "publication_ctime", "publication_exchange", "publication_deadline":
 				if received != 1 || observations != 0 {

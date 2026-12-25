@@ -103,7 +103,7 @@ func TestPublishUpgradeAck(t *testing.T) {
 			defer func() { journalSyncHook = nil }()
 			err = d.run(ctx, nil, ack, func(ctx context.Context, u *upgradeHeartbeat) error {
 				return u.publish(ctx, ack, func() error { return nil })
-			}, func(context.Context, upgradegrant.Publication) error { t.Fatal("unexpected confirmation"); return nil })
+			}, func(context.Context, upgradegrant.Publication) error { t.Fatal("unexpected confirmation"); return nil }, func(context.Context, upgradegrant.Publication) error { t.Fatal("unexpected release"); return nil })
 			if name == "publish" {
 				must(err)
 				if len(barriers) != 2 || barriers[0] != tmp || barriers[1] != dir {
@@ -151,6 +151,8 @@ func TestPublishUpgradeAck(t *testing.T) {
 
 func TestFirstUpgradeHeartbeat(t *testing.T) {
 	for _, name := range []string{
+		"missing_wait", "release_closed", "release_denied", "release_canceled", "release_ack", "release_marker", "release_identity",
+		"release_lock", "release_revoked", "release_revocation_file", "release_rotation", "release_temp",
 		"exchange_before_send", "send_error", "sync_error_at_file_sync", "sync_error_at_directory_sync", "missing_sender",
 		"accepted", "marker_exchange", "wrong_invocation", "wrong_state", "existing",
 		"revoked_at_file_sync", "rotated_at_file_sync", "revoked_at_directory_sync", "rotated_at_directory_sync",
@@ -168,11 +170,11 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var posts, notifications atomic.Int32
+			var posts, notifications, waits atomic.Int32
 			markers := make(chan string, 1)
 			open, dir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v1/nodes/qualification/challenge" {
-					if name != "accepted" || notifications.Load() != 1 {
+					if name != "accepted" || notifications.Load() != 1 || waits.Load() != 1 {
 						t.Error("qualification started despite failed publication")
 					}
 					http.Error(w, "deferred", http.StatusServiceUnavailable)
@@ -300,7 +302,9 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 				}
 				defer func() { journalSyncHook = nil }()
 			}
+			var sent upgradegrant.Publication
 			notify := func(ctx context.Context, p upgradegrant.Publication) error {
+				sent = p
 				if notifications.Add(1) != 1 || posts.Load() != 1 || !c.mu.TryLock() {
 					t.Fatal("invalid confirmation order or mutex held")
 				}
@@ -332,7 +336,65 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 					return c.heartbeat(ctx, u)
 				}
 			}
-			err = d.run(t.Context(), c, ack, send, notify)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			await := func(step context.Context, p upgradegrant.Publication) error {
+				if step != ctx || waits.Add(1) != 1 || notifications.Load() != 1 || p != sent || !c.mu.TryLock() {
+					t.Fatal("unexpected release wait")
+				}
+				defer c.mu.Unlock()
+				switch name {
+				case "release_closed":
+					return unix.EPIPE
+				case "release_denied":
+					return unix.EACCES
+				case "release_canceled":
+					cancel()
+				case "release_ack", "release_marker", "release_identity":
+					file := map[string]string{"release_ack": upgradeAckName, "release_marker": ServiceUpgradePendingFile, "release_identity": upgradeIdentityName}[name]
+					path := filepath.Join(dir, file)
+					mode := os.FileMode(0400)
+					if file == upgradeIdentityName {
+						mode = 0600
+					}
+					b, e := os.ReadFile(path)
+					defer clear(b)
+					if e != nil || os.Rename(path, path+".old") != nil || os.WriteFile(path, b, mode) != nil {
+						t.Fatal("exchange failed")
+					}
+				case "release_lock":
+					dropLock()
+				case "release_revoked":
+					c.revoked = true
+					return unix.EPIPE
+				case "release_revocation_file":
+					markRevoked()
+				case "release_rotation":
+					c.state.CertificatePEM = []byte("changed certificate")
+				case "release_temp":
+					if err := os.WriteFile(filepath.Join(dir, upgradeAckTemp), nil, 0400); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return nil
+			}
+			if name == "missing_wait" {
+				await = nil
+			}
+			err = d.run(ctx, c, ack, send, notify, await)
+			if strings.HasPrefix(name, "release_") {
+				want := errUpgradeHeartbeat
+				if name == "release_revoked" {
+					want = ErrNodeRevoked
+				}
+				if !errors.Is(err, want) || HeartbeatAccepted(err) || posts.Load() != 1 || notifications.Load() != 1 || waits.Load() != 1 || d.absent(upgradeAckName) {
+					t.Fatalf("unexpected release result: %v", err)
+				}
+				return
+			}
+			if (waits.Load() == 1) != (name == "accepted") {
+				t.Fatal("unexpected wait count")
+			}
 			if name == "exchange_before_send" {
 				if notifications.Load() != 0 || posts.Load() != 1 || !errors.Is(err, errUpgradeHeartbeat) || d.absent(upgradeAckName) {
 					t.Fatal("confirmed replacement or failed before publication")

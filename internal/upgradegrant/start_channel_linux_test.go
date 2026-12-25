@@ -12,7 +12,7 @@ import (
 )
 
 func TestStartChannel(t *testing.T) {
-	for _, name := range []string{"round_trip", "occupied", "wrong_node", "wrong_root", "wrong_pid", "wrong_plan", "invalid", "canceled", "unbounded", "timeout", "closed", "duplicate", "oversize", "noncanonical", "wrong_version", "wrong_pending"} {
+	for _, name := range []string{"wrong_conn", "release_missing", "release_duplicate", "release_mismatch", "release_pid", "release_address", "release_noncanonical", "release_oversize", "release_timeout", "release_canceled", "release_wrong_kind", "round_trip", "occupied", "wrong_node", "wrong_root", "wrong_pid", "wrong_plan", "invalid", "canceled", "unbounded", "timeout", "closed", "duplicate", "oversize", "noncanonical", "wrong_version", "wrong_pending"} {
 		t.Run(name, func(t *testing.T) {
 			uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
 			a := startAccounts{uid, gid, uid, gid}
@@ -36,6 +36,7 @@ func TestStartChannel(t *testing.T) {
 			if name == "wrong_root" {
 				client.installerGID++
 			}
+			release := strings.HasPrefix(name, "release_")
 			listener, err := a.listen(ctx, p)
 			if err != nil {
 				t.Fatal(err)
@@ -88,28 +89,33 @@ func TestStartChannel(t *testing.T) {
 					t.Fatal("accept", err, pid)
 				}
 				defer conn.Close()
-				switch name {
-				case "wrong_root":
-				case "round_trip":
-					if err := a.send(ctx, conn, pid, ack); err != nil {
+				switch {
+				case name == "wrong_root":
+				case name == "wrong_conn":
+					if listener.SendStart(ctx, &net.UnixConn{}, pid, ack) == nil || listener.SendStart(ctx, conn, pid, ack) == nil {
+						t.Fatal("granted after wrong connection")
+					}
+					conn.Close()
+				case name == "round_trip" || release:
+					if err := listener.SendStart(ctx, conn, pid, ack); err != nil {
 						t.Fatal(err)
 					}
-					if a.send(ctx, conn, pid, ack) == nil {
+					if listener.SendStart(ctx, conn, pid, ack) == nil {
 						t.Fatal("sent grant twice")
 					}
-				case "wrong_pid", "wrong_plan":
+				case name == "wrong_pid" || name == "wrong_plan":
 					altered := ack
 					if name == "wrong_pid" {
 						pid++
 					} else {
 						altered.Pending.Plan = strings.Repeat("f", 64)
 					}
-					if a.send(ctx, conn, pid, altered) == nil {
+					if listener.SendStart(ctx, conn, pid, altered) == nil {
 						t.Fatal("incorrect binding")
 					}
 					conn.Close()
 				default:
-					packet := startPacket{1, pid, ack}
+					packet := startPacket{2, pid, ack}
 					if name == "wrong_version" {
 						packet.Version++
 					}
@@ -143,7 +149,7 @@ func TestStartChannel(t *testing.T) {
 			if r.conn != nil {
 				defer r.conn.Close()
 			}
-			if name != "round_trip" {
+			if name != "round_trip" && !release {
 				if r.conn != nil || r.got != (HeartbeatAck{}) || r.err == nil {
 					t.Fatal("unexpected grant")
 				}
@@ -163,6 +169,78 @@ func TestStartChannel(t *testing.T) {
 			got, id, err := receivePublication(ctx, conn, uid, gid)
 			if err != nil || id != pid || got != pub {
 				t.Fatal("publication mismatch", err)
+			}
+			switch name {
+			case "round_trip":
+				if err := a.sendRelease(ctx, conn, pid, pub); err != nil {
+					t.Fatal(err)
+				}
+				if err := a.awaitRelease(ctx, r.conn, pub); err != nil {
+					t.Fatal(err)
+				}
+				return
+			case "release_missing":
+				if err := conn.CloseWrite(); err != nil {
+					t.Fatal(err)
+				}
+			case "release_timeout":
+				var stop context.CancelFunc
+				ctx, stop = context.WithTimeout(ctx, 10*time.Millisecond)
+				defer stop()
+			case "release_canceled":
+				cancel()
+			case "release_mismatch":
+				altered := pub
+				altered.Inode++
+				if err := a.sendRelease(ctx, conn, pid, altered); err != nil {
+					t.Fatal(err)
+				}
+			case "release_address":
+				altered := pub
+				altered.Ack.Pending.Plan = strings.Repeat("a", 64)
+				if a.sendRelease(ctx, conn, pid, altered) == nil {
+					t.Fatal("wrong address accepted")
+				}
+				if err := a.sendRelease(ctx, conn, pid, pub); err != nil {
+					t.Fatal(err)
+				}
+				pub = altered
+			default:
+				packet := releasePacket{2, pid, pub}
+				if name == "release_pid" {
+					if a.sendRelease(ctx, conn, pid+1, pub) == nil {
+						t.Fatal("wrong peer accepted")
+					}
+					packet.PID++
+				}
+				payload, err := json.Marshal(packet)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch name {
+				case "release_wrong_kind":
+					payload, err = json.Marshal(startPacket{2, pid, ack})
+					if err != nil {
+						t.Fatal(err)
+					}
+				case "release_noncanonical":
+					payload = append(payload, ' ')
+				case "release_oversize":
+					payload = append(payload, make([]byte, publicationLimit)...)
+				case "release_duplicate":
+					if _, err := conn.Write(payload); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := conn.Write(payload); err != nil {
+					t.Fatal(err)
+				}
+				if err := conn.CloseWrite(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if a.awaitRelease(ctx, r.conn, pub) == nil {
+				t.Fatal("released without exact confirmation")
 			}
 		})
 	}
