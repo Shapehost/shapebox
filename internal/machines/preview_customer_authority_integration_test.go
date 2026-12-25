@@ -316,12 +316,13 @@ func checkCustomerApprovalRestore(t *testing.T, backup func(context.Context, *sq
 		loaded.authority.MinimumInvalidThrough != floor || recorded == previous || recorded == ([32]byte{}) {
 		t.Fatal("reloaded preview lost its binding, receipt, floor or fresh challenge")
 	}
-	loadedCurrent := func() bool {
-		a, b := loaded.proof.assignment, loaded.proof.reservation
-		return loaded.store.customerProofCurrent(ctx, loaded.authority, a, b, loaded.proof.receipt, a.Project, a.Origin, b.Generation)
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if loaded.PublicationCurrent(stopped) || fetches != 1 {
+		t.Fatal("cancelled publication reached the operator", fetches)
 	}
 	previous = recorded
-	if !loadedCurrent() || fetches != 2 || recorded == previous || recorded == ([32]byte{}) {
+	if !loaded.PublicationCurrent(ctx) || fetches != 2 || recorded == previous || recorded == ([32]byte{}) {
 		t.Fatal("loaded preview did not obtain a new approval", fetches)
 	}
 	for _, failure := range []string{"stale_floor", "replay", "unavailable", "cancelled", "signed_error"} {
@@ -398,7 +399,7 @@ func checkCustomerApprovalRestore(t *testing.T, backup func(context.Context, *sq
 	}
 	// The previously loaded handle still has a working operator. SQL must
 	// reject its withdrawn proof before another challenge leaves the store.
-	if loadedCurrent() || fetches != 2 || ctx.Err() != nil {
+	if loaded.PublicationCurrent(ctx) || fetches != 2 || ctx.Err() != nil {
 		t.Fatal("loaded preview survived withdrawal or contacted the operator", fetches, ctx.Err())
 	}
 }

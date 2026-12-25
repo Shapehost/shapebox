@@ -7009,3 +7009,21 @@ Six HTTP tests, customer operator and approval restore tests, gateway
 handshake limits and TLS handshakes all passed with race detection.
 Integration vet passed for all four packages. The disposable loopback
 PostgreSQL 16.16 server stopped. Public DNS and deployed trust remain open.
+
+## Loaded customer publication on 25 December
+
+Both seeded and archive restore cases called the publication check
+directly. A cancelled call made no operator request. A live call
+required a distinct challenge. After withdrawal the loaded assignment
+failed without contacting the operator. The Unix client also refused
+a signed frame with the wrong protocol prefix and a complete frame
+written before cancellation while the socket remained open.
+
+Seven selected machines tests passed under race detection against
+two PostgreSQL 16.16 clusters. No temporary database or role remained.
+Five HTTP tests passed including loopback Chromium replay and TLS
+handshake checks. Five gateway and TLS tests passed with race detection
+and shuffling. Integration vet passed for all four packages. The
+database servers stopped. This browser used the existing route and
+a simulated guest page. Idle monitoring, public routing and installed
+shutdown still require separate evidence.

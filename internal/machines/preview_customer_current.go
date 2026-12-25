@@ -103,3 +103,13 @@ func customerProofWindow(ctx context.Context, tx *sql.Tx, a customerPreviewAssig
 		project, a.Installation[:], b.BindingID, b.Generation, a.Origin, a.Registration, commitment[:], receipt[:]).Scan(&verified, &expires)
 	return verified, expires, err
 }
+
+// PublicationCurrent revalidates the loaded binding even with no traffic.
+// A successful sample never authorizes a later handshake or request.
+func (c *CustomerPreview) PublicationCurrent(ctx context.Context) bool {
+	if c == nil || c.store == nil || c.store.db == nil {
+		return false
+	}
+	a, b := c.proof.assignment, c.proof.reservation
+	return c.store.customerProofCurrent(ctx, c.authority, a, b, c.proof.receipt, a.Project, a.Origin, b.Generation)
+}

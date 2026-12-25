@@ -40,7 +40,8 @@ func TestCustomerOperator(t *testing.T) {
 	}
 	nonce := [32]byte{5}
 	query := append([]byte("shapebox/customer-preview-query/v1\x00"), nonce[:]...)
-	for _, name := range []string{"valid", "invalid signature", "wrong nonce", "short", "trailing", "invalid floor", "floor rollback", "cancelled", "stalled"} {
+	for _, name := range []string{"valid", "invalid signature", "wrong response domain", "wrong nonce", "short", "trailing",
+		"invalid floor", "floor rollback", "cancelled", "cancelled after frame", "stalled"} {
 		t.Run(name, func(t *testing.T) {
 			op := CustomerPreviewOperator{Key: [32]byte(public), MinimumInvalidThrough: decision.InvalidThrough, Socket: socket}
 			n := nonce
@@ -54,7 +55,11 @@ func TestCustomerOperator(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if name == "invalid floor" {
+			switch name {
+			case "wrong response domain":
+				// Keep the frame length and sign the altered domain with the trusted key.
+				msg[0] ^= 1
+			case "invalid floor":
 				// A correctly signed response cannot approve an invalidated generation.
 				copy(msg[len(msg)-8:], msg[len(msg)-16:len(msg)-8])
 			}
@@ -101,18 +106,19 @@ func TestCustomerOperator(t *testing.T) {
 					t.Error("unexpected operator query or missing EOF", err)
 					return
 				}
-				if name == "cancelled" {
-					cancel()
-				} else if _, err := conn.Write(reply); err != nil {
-					t.Error("operator reply", err)
-					return
+				if name != "cancelled" {
+					if n, err := conn.Write(reply); err != nil || n != len(reply) {
+						t.Error("operator reply", n, err)
+						return
+					}
 				}
 				// A complete, signed response still requires EOF. Hold the socket
 				// open until fetch returns or the outer test bound is exceeded.
-				if name == "cancelled" || name == "stalled" {
+				if name == "cancelled" || name == "cancelled after frame" || name == "stalled" {
 					bound := 3 * time.Second
-					if name == "cancelled" {
+					if name != "stalled" {
 						// Cancellation must interrupt the read before the request deadline.
+						cancel()
 						bound = time.Second
 					}
 					select {
@@ -126,6 +132,9 @@ func TestCustomerOperator(t *testing.T) {
 			close(release)
 			listener.Close()
 			<-done
+			if name == "cancelled after frame" && ctx.Err() != context.Canceled {
+				t.Fatal("expected explicit cancellation before the deadline", ctx.Err())
+			}
 			if name == "valid" {
 				if err != nil || got != decision || !bytes.Equal(signature, sig) {
 					t.Fatal("valid operator response", err)

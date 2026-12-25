@@ -824,6 +824,12 @@ still requires an independently maintained operator, protected installation
 inputs, certificate selection and fresh authorization during TLS handling.
 The control-plane command continues to use its existing shared listener.
 
+A supervisor can sample [PublicationCurrent](../../internal/machines/preview_customer_current.go)
+on a loaded assignment without opening a browser session. It checks the
+stored proof before and after a fresh operator challenge. Cancellation
+or withdrawal before the first check prevents an operator call. A
+successful sample grants no authority for a later handshake or request.
+
 ## Customer TLS approval on 17 December 2026
 
 A [loaded assignment](../../internal/machines/preview_customer_tls.go)
