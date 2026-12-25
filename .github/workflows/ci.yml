@@ -361,6 +361,19 @@ jobs:
           fi
           go test -tags integration -count=1 -timeout 50m "${pkgs[@]}"
 
+      - name: Require issuer reconciliation after Python ticket staging
+        if: matrix.suite == 'other'
+        env:
+          SHAPEBOX_TEST_PYTHON: /usr/bin/python3
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestPendingRegistrationIssuerHandoff$' ./internal/serviceinstall 2>&1 | tee "$result"
+          for name in TestPendingRegistrationIssuerHandoff{,/inspect,/withdraw_unused}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
+
   # cmd/shapebox's PostgreSQL tests require SHAPEBOX_TEST_DATABASE_URL to name
   # shapebox_test on a literal loopback address (guardedRecoveryTestDSN),
   # which a container job cannot give: its 127.0.0.1 is the job container's

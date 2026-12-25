@@ -488,6 +488,15 @@ The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
 A skip or missing test fails the step even when `go test` exits successfully.
 The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
 
+The PostgreSQL `other` job also runs `TestPendingRegistrationIssuerHandoff`
+with the race detector and the pinned image's Python interpreter. It
+requires explicit passes for both `inspect` and `withdraw_unused`. The
+issuer uses a disposable schema. The Python producer hands the ticket
+to the Go writer through private pipes. One case redeems the ticket and
+checks heartbeat continuity and revocation. In the other, withdrawal
+after staging prevents redemption and retirement. Restart and reboot
+state are simulated. No installed ticket is read or removed.
+
 Run the selector on Linux for release evidence. At `6f46ae269`, macOS selected
 24 of the 63 Linux tests. A read-only container also needs a private writable
 `/run` for the network transaction lock. The [Linux guard report](reports/s39-linux-guards-2026-12-14.md)

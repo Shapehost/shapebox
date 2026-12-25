@@ -8827,3 +8827,23 @@ At `de61a0f79` Linux ARM64 compilation and vet passed for service
 installation. The CI runner rejected each of 72 individual omissions
 from a synthetic log covering the forward journal, issuance and rollback.
 Execution of these checks on Linux remains pending.
+
+## Hosted upgrade phases and issuer handoff on 25 December
+
+At `3d2d2f79e` the [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51726123123/job/159904069616)
+reported all 395 required passes and 30 distinct interruption checks.
+The forward sequence kept the DATA lock while reading torn and complete
+records for 13 stages. The other four checks covered the plan alone,
+the pending marker and two receipt states. The broader job reported 26
+skips outside the required set. Installed interruption and rollback
+remain open.
+
+The [ticket handoff](../../../internal/serviceinstall/pending_registration_integration_test.go)
+requires Python and PostgreSQL together. The ordinary integration job
+omits the interpreter setting and the offline staging job lacks the
+database. A separate step in the PostgreSQL job now requires both
+issuer outcomes. Its command passed locally under race detection with
+Python 3.12.13 and PostgreSQL 16. The selector rejected each missing
+pass and a nonzero exit. The servers stopped without leftover temporary
+databases or test roles. The fixture uses temporary files and simulated
+restart observations. Hosted execution of this step remains pending.
