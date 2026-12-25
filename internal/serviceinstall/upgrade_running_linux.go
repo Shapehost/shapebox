@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const runningNodeProperties = upgradeUnitProperties + ",NRestarts,InvocationID,ExecMainStartTimestampMonotonic"
+const activeServiceProperties = upgradeUnitProperties + ",Result,NRestarts,InvocationID,ExecMainStartTimestampMonotonic"
 
 // A manual start can reset NRestarts. Pin the invocation and start time
 // across both samples even if systemd reports zero automatic restarts.
@@ -17,11 +17,35 @@ func (u upgradeUnitObservation) validInvocation() bool {
 		u.started > 0 && u.started <= u.changed
 }
 
+// Pin the active helper invocation across stopped-node and running-node
+// observations. A matching PID alone cannot exclude a restart.
+func pinActiveHelper(ctx context.Context, helper *upgradeUnitObservation) error {
+	raw, err := command(ctx, "/usr/bin/systemctl", "show", helperUnitName, "--all", "--no-pager", "--property="+activeServiceProperties)
+	if err != nil || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	return bindActiveHelper(helper, raw)
+}
+
+func bindActiveHelper(helper *upgradeUnitObservation, raw []byte) error {
+	sample, err := parseUpgradeUnitState(raw, helperUnitName, true)
+	if err != nil || helper == nil || sample.MainPID <= 1 || sample.ActiveState != "active" || sample.SubState != "running" || sample.control != helperMemoryCgroup {
+		return ErrRecoveryRequired
+	}
+	prior := sample
+	prior.started, prior.invocation = 0, ""
+	if prior != *helper {
+		return ErrRecoveryRequired
+	}
+	*helper = sample
+	return nil
+}
+
 func showRunningUpgradeUnit(ctx context.Context, unit string) ([]byte, error) {
 	if unit != nodeUnitName {
 		return showUpgradeUnit(ctx, unit)
 	}
-	return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+runningNodeProperties)
+	return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+activeServiceProperties)
 }
 
 // Preserve both process identities across a generation GET. The caller
@@ -35,7 +59,7 @@ type runningUpgradeUnits struct {
 
 func observeRunningUpgrade(ctx context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
 	const path = releaseRoot + "/releases"
-	if upgradeReviewExpired(ctx) || os.Geteuid() != 0 || len(digest) != 64 || !validHash(digest) ||
+	if upgradeReviewExpired(ctx) || os.Geteuid() != 0 || !upgradeReleaseDigest.MatchString(digest) ||
 		installed.Agent.SHA256 != digest || rootPath(path, true) != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
@@ -93,7 +117,11 @@ func observeRunningUpgrade(ctx context.Context, installed Plan, digest string) (
 	if err != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
-	return confirmRunningUpgrade(ctx, first, digest, health, helper, node, read)
+	confirmed, err := confirmRunningUpgrade(ctx, first, digest, health, helper, node, read)
+	if err != nil || pinActiveHelper(ctx, &confirmed.helper) != nil {
+		return runningUpgradeUnits{}, ErrRecoveryRequired
+	}
+	return confirmed, nil
 }
 
 // Read the unit cgroup itself, not the helper's supervisor subgroup.

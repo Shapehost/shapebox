@@ -306,3 +306,96 @@ func checkFirstReportWitness(t *testing.T, name string) {
 	_, err = lockedUpgradeDataStamp(j.data)
 	journalOK(t, err)
 }
+
+// A cold witness must still bind the first delivery to the exact marker.
+// Neither planning nor a different capability may reuse its signature.
+func TestInventoryFirstReportLocked(t *testing.T) {
+	for _, name := range []string{"stable", "stale_latest", "wrong_capability", "marker_exchange", "archive_exchange", "planning"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newFirstReportFixture(t, "stable")
+			r := f.responder
+			writeMarker := func(path string) {
+				journalOK(t, os.WriteFile(path, f.raw, 0400))
+				journalOK(t, os.Chown(path, int(UID), int(GID)))
+			}
+			writeMarker(f.j.pending)
+			open := func(path string) *os.File {
+				journalOK(t, os.Chmod(path, 0700))
+				dir, err := os.Open(path)
+				journalOK(t, err)
+				return dir
+			}
+			archiveRoot, pinRoot := t.TempDir(), t.TempDir()
+			a := inventoryArchive{dir: open(archiveRoot), node: f.s.NodeID, witness: f.s.Witness, syncFile: (*os.File).Sync}
+			pins := inventoryPins{dir: open(pinRoot), anchor: hash([]byte("previous")), syncFile: (*os.File).Sync}
+			head, err := r.observe(ctx)
+			journalOK(t, err)
+			r.observe = nil
+			digest, err := a.store(ctx, head)
+			journalOK(t, err)
+			if digest != r.latest {
+				t.Fatal("unexpected archive digest")
+			}
+			journalOK(t, pins.advance(ctx, pins.anchor, digest))
+			journalOK(t, a.dir.Close())
+			journalOK(t, pins.dir.Close())
+			a.dir, pins.dir = open(archiveRoot), open(pinRoot)
+			defer a.dir.Close()
+			defer pins.dir.Close()
+
+			capability := bytes.Clone(f.raw)
+			switch name {
+			case "stale_latest":
+				r.latest = pins.anchor
+			case "wrong_capability":
+				marker, err := parseUpgradeReport(f.raw)
+				journalOK(t, err)
+				capability = bytes.Replace(capability, []byte(marker.Authorization), []byte(hash(nil)), 1)
+			}
+			sign, calls := r.sign, 0
+			r.sign = func(step context.Context, msg []byte) ([]byte, error) {
+				calls++
+				switch name {
+				case "marker_exchange":
+					writeMarker(f.j.pending + ".new")
+					journalOK(t, os.Rename(f.j.pending+".new", f.j.pending))
+				case "archive_exchange":
+					path := archiveRoot + "/" + digest + ".snapshot"
+					raw, err := os.ReadFile(path)
+					journalOK(t, err)
+					journalOK(t, os.WriteFile(path+".new", raw, 0600))
+					journalOK(t, os.Rename(path+".new", path))
+				}
+				return sign(step, msg)
+			}
+			nonce := [32]byte{7}
+			var reply upgradeCurrentReply
+			if name == "planning" {
+				reply, err = r.replyStoredLocked(ctx, f.j.data, pins, a, f.s.NodeID, nonce)
+			} else {
+				reply, err = r.replyStoredFirstReportLocked(ctx, f.j.data, pins, a, f.s.NodeID, nonce, capability)
+			}
+			if name == "stable" {
+				if err != nil || calls != 1 || reply.digest() != digest || !ed25519.Verify(f.s.Witness, upgradeCurrentMessage(nonce, hash(f.raw), digest), reply.Signature) || ed25519.Verify(f.s.Witness, upgradeCurrentMessage(nonce, "", digest), reply.Signature) {
+					t.Fatal("wrong stored first report transcript", err, calls)
+				}
+			} else {
+				if err != ErrRecoveryRequired || reply.Envelope != "" || reply.Proofs != nil || reply.Signature != nil {
+					t.Fatal("returned uncertain first report", err)
+				}
+				if name == "marker_exchange" || name == "archive_exchange" {
+					if calls != 1 {
+						t.Fatal("missed signing boundary", calls)
+					}
+				} else if calls != 0 {
+					t.Fatal("signed invalid first report", calls)
+				}
+			}
+			retained, err := os.ReadFile(f.j.pending)
+			if err != nil || !bytes.Equal(retained, f.raw) {
+				t.Fatal("lost original terminal marker", err)
+			}
+		})
+	}
+}
