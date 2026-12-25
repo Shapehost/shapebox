@@ -458,7 +458,7 @@ OPS-09,medium,fixed,G7,,G7,../../security/findings-register.md#ops-09,verify on 
 OPS-10,medium,open,S34,L04 L07,G7,../../security/findings-register.md#ops-10,Classified exit counter and dashboard verified locally - installed checks open,../../reports/node-exit-observations-2026-12-14.md
 OPS-11,medium,fixed,G7,,G7,../../security/findings-register.md#ops-11,verify on impact,
 OPS-12,medium,open,S36,L11,G7,../../security/findings-register.md#ops-12,Opt-in superseded runtime event pruning tested. D-06 and other growth remain open.,../../reports/outbox-retention-2026-12-14.md
-OPS-13,medium,open,S34,L11,G7,../../security/findings-register.md#ops-13,Offline host and service routing checks passed. Policy and installed retention and delivery pending.,../../reports/s34-journal-configuration-2026-12-14.md
+OPS-13,medium,open,S34,L11,G7,../../security/findings-register.md#ops-13,Nine offline tests passed including backup service routing. Policy and installed retention through rotation and forwarding remain pending.,../../reports/s34-journal-configuration-2026-12-14.md
 OPS-14,medium,open,S36,L11,G7,../../security/findings-register.md#ops-14,Full aggregate counted 32768 operations locally. Retention and installed measurements pending.,../../reports/operation-step-cutoff-2026-12-14.md
 OPS-15,low,fixed,G7,,G7,../../security/findings-register.md#ops-15,verify on impact,
 OPS-16,low,fixed,G7,,G7,../../security/findings-register.md#ops-16,verify on impact,

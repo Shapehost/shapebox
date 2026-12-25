@@ -22,7 +22,8 @@ func unitProperty(key, value string) (any, error) {
 	switch key {
 	case "Id":
 		switch value {
-		case "shapebox-control-plane.service", "shapebox-helper.service", "shapebox-network.service", "shapebox-node.service":
+		case "shapebox-control-plane.service", "shapebox-control-plane-backup.service",
+			"shapebox-helper.service", "shapebox-network.service", "shapebox-node.service":
 			return value, nil
 		}
 	case "LoadState":

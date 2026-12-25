@@ -25,6 +25,30 @@ func TestUnitProperties(t *testing.T) {
 	}
 }
 
+func TestBackupServiceJournalRouting(t *testing.T) {
+	const service = "shapebox-control-plane-backup.service"
+	export := strings.NewReplacer("shapebox-node.service", service, "LogNamespace=", "LogNamespace=private-backups").Replace(unitExport)
+	const want = `{"section":"Unit","reported_properties":{"Id":"shapebox-control-plane-backup.service","LoadState":"loaded","LogNamespace":"named","LogRateLimitBurst":100,"LogRateLimitIntervalUSec":"30s","StandardError":"inherit","StandardOutput":"journal"}}`
+	var out, diag bytes.Buffer
+	if run([]string{"Unit"}, strings.NewReader(export), &out, &diag) != 0 || out.String() != want+"\n" || diag.Len() != 0 {
+		t.Fatal("unexpected backup service summary")
+	}
+	for _, invalid := range []string{
+		"shapebox-control-plane-backup.timer",
+		"shapebox-control-plane-backup@private.service",
+		"shapebox-control-plane-backup-copy.service",
+		"/private/" + service,
+	} {
+		out.Reset()
+		diag.Reset()
+		input := strings.Replace(export, service, invalid, 1)
+		if run([]string{"Unit"}, strings.NewReader(input), &out, &diag) != 2 || out.Len() != 0 ||
+			diag.String() != "invalid or unsupported configuration export\n" {
+			t.Fatal("expected fixed refusal for unrelated backup unit")
+		}
+	}
+}
+
 func TestUnitRoutingRedaction(t *testing.T) {
 	for _, tc := range []struct{ unit, mode, interval string }{
 		{"control-plane", "file", "0"},
