@@ -43,7 +43,8 @@ func TestRestoreStoppedSwap(t *testing.T) {
 				unitPath(nodeUnitName):   {body: p.NodeUnit, mode: 0644},
 				preflight:                {body: string(body), mode: 0600},
 			}
-			files := pinnedUpgradeFormFixture(t, old, old)
+			// Service locks verify every ancestor, including the test parent.
+			files := pinnedUpgradeFormDirectories(t, old, old, func() string { return rootFixture(t) })
 			roots, err := lockUpgradeServiceRoots(data, files.units, files.config, files.units.Name(), files.config.Name())
 			journalOK(t, err)
 			defer roots.close()
