@@ -89,6 +89,11 @@ CREATE CONSTRAINT TRIGGER refuse_confirmation_commit AFTER UPDATE ON nodes
 	if _, err := db.ExecContext(ctx, "DROP TRIGGER refuse_confirmation_commit ON nodes"); err != nil {
 		t.Fatal(err)
 	}
+	// JSONB would collapse the repeated key to the expected value. Reject
+	// before storage and leave the attempt pending for the valid retry.
+	if _, err := replica.Heartbeat(ctx, cert, a.Sequence, []byte(`{"service_upgrade":null,`+caps[1:])); !errors.Is(err, ErrInvalid) {
+		t.Fatal("duplicate upgrade field", err)
+	}
 	short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer stop()
 	if got, err := wait(short); err == nil || short.Err() == nil || got != (upgradegrant.HeartbeatConfirmation{}) {
@@ -124,14 +129,13 @@ CREATE CONSTRAINT TRIGGER refuse_confirmation_commit AFTER UPDATE ON nodes
 		t.Fatal("consumed confirmation twice")
 	}
 
-	for _, name := range []string{"ambiguous", "intervening", "superseded", "overlap"} {
+	for _, name := range []string{"missing pending", "intervening", "superseded", "overlap"} {
 		t.Run(name, func(t *testing.T) {
 			a.Sequence += 3
 			wait := prepare(t)
 			switch name {
-			case "ambiguous":
-				// JSONB would collapse this to exactly the expected value.
-				post(t, a.Sequence, `{"service_upgrade":null,`+caps[1:])
+			case "missing pending":
+				post(t, a.Sequence, `{"host_generation_sha256":"`+a.Generation+`"}`)
 			case "intervening":
 				post(t, a.Sequence-1, caps)
 				post(t, a.Sequence, caps)
