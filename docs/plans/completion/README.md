@@ -390,7 +390,7 @@ Refill a slot as soon as it frees up. Pick the earliest eligible row by candidat
 
 ### Proposed blocker routing
 
-Of the 172 actionable findings, 9 have proposed blocker severity, 40 high, 89 medium and 34 low. The original 11 proposed blockers include SEC-03 under a beta exception and REL-01 marked fixed. Revalidate both at release review. Prioritize actual unresolved risk, using the full register descriptions.
+Of the 171 actionable findings, 9 have proposed blocker severity, 40 high, 89 medium and 33 low. The original 11 proposed blockers include SEC-03 under a beta exception and REL-01 marked fixed. Revalidate both at release review. Prioritize actual unresolved risk, using the full register descriptions.
 
 | Proposed blockers still requiring action | Primary work | Proof or decision |
 |---|---|---|
