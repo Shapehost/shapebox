@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"runtime"
 
@@ -16,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const upgradeIdentityName = "identity.json"
 const upgradeAckName = "service-upgrade-ack.json"
 const upgradeAckTemp = upgradeAckName + ".tmp"
 
@@ -72,23 +72,44 @@ func (d upgradeAckTarget) ready(ctx context.Context, c *Client, ack upgradegrant
 		fsidentity.ExclusiveFlockHeld(int(c.lock.Fd()), held.Ino)
 }
 
-func (d upgradeAckTarget) validFile(st unix.Stat_t) bool {
-	return st.Mode == unix.S_IFREG|0400 && st.Uid == d.uid && st.Gid == d.gid &&
+func (d upgradeAckTarget) validFile(name string, st unix.Stat_t) bool {
+	mode := uint32(unix.S_IFREG | 0400)
+	if name == upgradeIdentityName {
+		mode = unix.S_IFREG | 0600
+	}
+	return st.Mode == mode && st.Uid == d.uid && st.Gid == d.gid &&
 		st.Nlink == 1 && st.Size > 0 && st.Size <= 16<<10
+}
+
+func (d upgradeAckTarget) openRecord(name string) (*os.File, unix.Stat_t) {
+	stamp, err := lstatJournalAt(d.state, name)
+	if err != nil || !d.validFile(name, stamp) {
+		return nil, stamp
+	}
+	dir := int(d.state.Fd())
+	fd, err := unix.Openat2(dir, name, &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC | unix.O_NOATIME,
+		Resolve: journalResolve | unix.RESOLVE_NO_XDEV,
+	})
+	if err != nil {
+		return nil, stamp
+	}
+	return os.NewFile(uintptr(fd), name), stamp
 }
 
 // Verify both the held descriptor and the directory entry around every
 // bounded read. Keep the original marker open across the control-plane call.
 func (d upgradeAckTarget) read(name string, f *os.File, stamp unix.Stat_t) ([]byte, bool) {
 	matches := func(st unix.Stat_t, err error) bool {
-		return err == nil && d.validFile(st) && st.Dev == stamp.Dev && st.Ino == stamp.Ino &&
+		return err == nil && d.validFile(name, st) && st.Dev == stamp.Dev && st.Ino == stamp.Ino &&
 			st.Size == stamp.Size && st.Ctim == stamp.Ctim
 	}
 	if !matches(journalStat(f)) || !matches(lstatJournalAt(d.state, name)) {
 		return nil, false
 	}
-	raw, err := io.ReadAll(io.NewSectionReader(f, 0, stamp.Size+1))
-	return raw, err == nil && int64(len(raw)) == stamp.Size &&
+	raw := make([]byte, stamp.Size)
+	_, err := f.ReadAt(raw, 0)
+	return raw, err == nil &&
 		matches(journalStat(f)) && matches(lstatJournalAt(d.state, name))
 }
 
@@ -102,28 +123,46 @@ func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegr
 		return errUpgradeAck
 	}
 	defer runtime.KeepAlive(d.state)
-	stamp, err := lstatJournalAt(d.state, ServiceUpgradePendingFile)
-	if err != nil || !d.validFile(stamp) {
+	marker, stamp := d.openRecord(ServiceUpgradePendingFile)
+	if marker == nil {
 		return errUpgradeAck
 	}
-	dir := int(d.state.Fd())
-	fd, err := unix.Openat2(dir, ServiceUpgradePendingFile, &unix.OpenHow{
-		Flags:   unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC | unix.O_NOATIME,
-		Resolve: journalResolve | unix.RESOLVE_NO_XDEV,
-	})
-	if err != nil {
-		return errUpgradeAck
-	}
-	marker := os.NewFile(uintptr(fd), ServiceUpgradePendingFile)
 	defer marker.Close()
 	first, ok := d.read(ServiceUpgradePendingFile, marker, stamp)
 	pending, valid := upgradegrant.ParsePending(first)
 	if !ok || !valid || pending != expected.Pending || !d.ready(ctx, c, expected) {
 		return errUpgradeAck
 	}
+	// The heartbeat saves the incremented sequence before preflight. Pin that
+	// file through publication, even if a replacement has identical bytes.
+	var identity *os.File
+	var saved unix.Stat_t
+	defer func() {
+		if identity != nil {
+			identity.Close()
+		}
+	}()
+	matchesSaved := func() bool {
+		if c == nil {
+			return true
+		}
+		if identity == nil {
+			return false
+		}
+		raw, ok := d.read(upgradeIdentityName, identity, saved)
+		defer clear(raw)
+		if !ok {
+			return false
+		}
+		c.mu.Lock()
+		canonical, err := json.Marshal(c.state)
+		c.mu.Unlock()
+		defer clear(canonical)
+		return err == nil && bytes.Equal(raw, canonical)
+	}
 	unchanged := func(ctx context.Context) bool {
 		current, ok := d.read(ServiceUpgradePendingFile, marker, stamp)
-		return ok && bytes.Equal(first, current) && d.ready(ctx, c, expected)
+		return ok && bytes.Equal(first, current) && matchesSaved() && d.ready(ctx, c, expected)
 	}
 	publish := func(ctx context.Context, ack upgradegrant.HeartbeatAck, checkIdentity func() error) error {
 		// File and directory sync can block while another request rotates
@@ -137,6 +176,9 @@ func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegr
 		return d.write(ctx, ack, current)
 	}
 	preflight := func(ctx context.Context) bool {
+		if c != nil && identity == nil {
+			identity, saved = d.openRecord(upgradeIdentityName)
+		}
 		return unchanged(ctx) && d.absent(upgradeAckName) && d.absent(upgradeAckTemp)
 	}
 	return send(ctx, &upgradeHeartbeat{expected: expected, preflight: preflight, publish: publish})

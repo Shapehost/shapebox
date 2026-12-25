@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"os"
 	"runtime"
 
 	"github.com/shapehost/shapebox/internal/upgradegrant"
@@ -24,16 +25,27 @@ type upgradeStartWindow struct {
 // Only after stage one, durable admission_reopen_intent and pending publication.
 // verified must be the final stopped observation from helper verification.
 // The caller retains the original roots and independently excludes service
-// changes throughout. recordStarted must durably append node_started. await
+// changes throughout. The authenticated journal must be from this attempt. await
 // must corroborate the first accepted heartbeat independently of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, exclusive, recordStarted func(context.Context) error, await func(context.Context, upgradegrant.Pending, int64) (upgradegrant.HeartbeatAck, error)) (string, error) {
-	if roots == nil || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, await func(context.Context, upgradegrant.Pending, int64) (upgradegrant.HeartbeatAck, error)) (string, error) {
+	if roots == nil || exclusive == nil || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
+		return "", ErrRecoveryRequired
+	}
+	pin, err := pinNodeStart(ctx, roots.data, authenticated, proof, plan)
+	if err != nil {
 		return "", ErrRecoveryRequired
 	}
 	w := upgradeStartWindow{
-		verified: verified, exclusive: exclusive, recordStarted: recordStarted, await: await,
-		stopped: observeStoppedUpgrade,
+		verified: verified, await: await,
+		exclusive: func(step context.Context) error {
+			if exclusive(step) != nil {
+				return ErrRecoveryRequired
+			}
+			return pin.verify(step)
+		},
+		recordStarted: func(step context.Context) error { return pin.record(step, (*os.File).Sync) },
+		stopped:       observeStoppedUpgrade,
 		capture: func(step context.Context) (nodeHealthAttempt, error) {
 			return captureNodeHealth(step, roots.data, proof, plan, nodeConfig, nodeCA, certificate)
 		},
@@ -41,7 +53,11 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		reader: nodeHealthReader{readNodeHealthJournal, nodeHealthUsec},
 		live:   runningReportReview{observeRunningUpgrade, runningHelperGeneration},
 	}
-	return w.run(ctx, roots, proof, plan, target)
+	generation, err := w.run(ctx, roots, proof, plan, target)
+	if pin.close() != nil || err != nil || upgradeReviewExpired(ctx) {
+		return "", ErrRecoveryRequired
+	}
+	return generation, nil
 }
 
 // Observe metadata only outside the agent lock. The identity contents are

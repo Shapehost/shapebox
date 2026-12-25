@@ -46,6 +46,8 @@ case "${1:-}" in
       TestFirstUpgradeHeartbeat/{lock_lost,lock_shared,lock_nonempty,revocation_file}
       TestFirstUpgradeHeartbeat/{lock_lost,revocation_file}_at_{file,directory}_sync
       TestFirstUpgradeHeartbeat/{revoked,rotated}_at_{file,directory}_sync
+      TestFirstUpgradeHeartbeat/{identity_before_post,identity_after_post}
+      TestFirstUpgradeHeartbeat/{identity_changed,identity_missing,identity_replaced}_at_{file,directory}_sync
       TestAuthorizedStopRequiresAssignmentBeforeSavingProof{,/network,/explicit_profile}
       TestCheckpointRuntimeObservationBinding{,/ordinary,/transition}
       TestPublicationCollectionStopsFetchingAtFirstGap

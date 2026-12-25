@@ -382,7 +382,7 @@ total must agree. Other host memory counters may change. It rechecks the agent l
 issuing a single start. The original pending file stays open.
 
 The same 180-second budget covers the second stopped sample, start,
-durable `node_started` callback, acknowledgement wait and running review.
+durable [`node_started` write](../../internal/serviceinstall/upgrade_start_record_linux.go), acknowledgement wait and running review.
 The invocation must start between dispatch of the synchronous start
 command and its return, measured on the same monotonic clock.
 Both running samples must preserve the helper process, executable, boot
@@ -390,9 +390,19 @@ and forwarding observation. The acknowledgement stays pinned through the
 last ownership check. An uncertain result requires recovery. The window
 never retries the start or rolls back automatically.
 
+Before dispatch the installer compares the authenticated journal snapshot,
+settled receipt chain, signed plan and every stage through
+`admission_reopen_intent`. It keeps the attempt directory and pending
+marker open. After start it exclusively creates the root-owned 0600
+record, syncs the file and directory and checks the updated journal
+against the expected bytes and file identities. A failed sync leaves
+the record in place for recovery. The agent checks its saved identity
+against the incremented state before posting and through both acknowledgement
+syncs. Even a byte-identical replacement after preflight fails the check.
+
 No installed command invokes this adapter yet. Its caller must authenticate
-the journal prefix, provide continuous service ownership, durably record
-the start and corroborate the accepted heartbeat independently. Returning
+the journal prefix, provide continuous service ownership and corroborate
+the accepted heartbeat independently. Returning
 a generation does not write `node_verified` or establish readiness.
 
 ### Matching the first heartbeat at the control plane

@@ -114,7 +114,7 @@ func TestPublishUpgradeAck(t *testing.T) {
 				published, err := os.ReadFile(final)
 				must(err)
 				got, ok := upgradegrant.ParseHeartbeatAck(published)
-				if !d.validFile(st) || !ok || got != ack || !d.absent(upgradeAckTemp) {
+				if !d.validFile(upgradeAckName, st) || !ok || got != ack || !d.absent(upgradeAckTemp) {
 					t.Fatal("incorrect published acknowledgement")
 				}
 				unchanged, err := os.ReadFile(marker)
@@ -153,6 +153,10 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 	for _, name := range []string{
 		"accepted", "marker_exchange", "wrong_invocation", "wrong_state", "existing",
 		"revoked_at_file_sync", "rotated_at_file_sync", "revoked_at_directory_sync", "rotated_at_directory_sync",
+		"identity_before_post", "identity_after_post",
+		"identity_changed_at_file_sync", "identity_changed_at_directory_sync",
+		"identity_missing_at_file_sync", "identity_missing_at_directory_sync",
+		"identity_replaced_at_file_sync", "identity_replaced_at_directory_sync",
 		"lock_lost", "lock_shared", "lock_nonempty", "revocation_file",
 		"lock_lost_at_file_sync", "lock_lost_at_directory_sync",
 		"revocation_file_at_file_sync", "revocation_file_at_directory_sync",
@@ -178,6 +182,11 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 					http.Error(w, "unexpected", http.StatusBadRequest)
 					return
 				}
+				if name == "identity_after_post" {
+					if err := os.Remove(filepath.Join(filepath.Dir(<-markers), upgradeIdentityName)); err != nil {
+						t.Error(err)
+					}
+				}
 				if name == "marker_exchange" {
 					marker := <-markers
 					if os.Rename(marker, marker+".old") != nil || os.WriteFile(marker, raw, 0400) != nil {
@@ -194,6 +203,11 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 			c.cfg.HelperSocket, c.cfg.AutoQualification = "/fixture", true
 			c.SetHelperProbe(func(context.Context, string) (string, error) { return "PreflightPassed", nil })
 			c.SetQualificationHelpers(func(context.Context, string) (hostruntime.GenerationObservation, error) {
+				if name == "identity_before_post" {
+					if err := os.WriteFile(filepath.Join(dir, upgradeIdentityName), []byte("{}"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
 				return testQualificationObservation(), nil
 			}, c.qualificationSmoke)
 			t.Setenv("INVOCATION_ID", ack.Invocation)
@@ -254,7 +268,22 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 					}
 					defer c.mu.Unlock()
 					injected = true
+					identity := filepath.Join(dir, upgradeIdentityName)
 					switch {
+					case strings.HasPrefix(name, "identity_changed_"):
+						if err := os.WriteFile(identity, []byte("{}"), 0600); err != nil {
+							t.Fatal(err)
+						}
+					case strings.HasPrefix(name, "identity_missing_"):
+						if err := os.Remove(identity); err != nil {
+							t.Fatal(err)
+						}
+					case strings.HasPrefix(name, "identity_replaced_"):
+						data, err := os.ReadFile(identity)
+						defer clear(data)
+						if err != nil || os.Remove(identity) != nil || os.WriteFile(identity, data, 0600) != nil {
+							t.Fatal("could not exchange identity")
+						}
 					case strings.HasPrefix(name, "lock_lost_"):
 						dropLock()
 					case strings.HasPrefix(name, "revocation_file_"):
@@ -293,7 +322,7 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 				return
 			}
 			var wantPosts int32
-			if name == "marker_exchange" {
+			if name == "marker_exchange" || name == "identity_after_post" {
 				wantPosts = 1
 			}
 			if err == nil || posts.Load() != wantPosts || !d.absent(upgradeAckTemp) ||
