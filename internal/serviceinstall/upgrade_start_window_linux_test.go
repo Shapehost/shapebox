@@ -19,7 +19,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 		"certificate_missing", "prepare_missing", "prepare_error", "prepare_nil", "prepare_cancel", "prepare_deadline", "prepare_identity", "prepare_state", "prepare_authority",
 		"cp_error", "cp_certificate", "cp_expiry", "cp_late", "cp_generation", "cp_plan", "cp_authorization", "cp_node",
 		"release_missing", "release_error", "release_deadline", "release_cancel", "release_authority", "release_ack_exchange", "release_marker_exchange", "release_progress",
-		"accept_error", "accept_pid", "grant_error", "grant_deadline", "grant_identity", "grant_state", "grant_drift", "grant_generation", "grant_missing", "cp_mismatch", "post_grant_restart",
+		"accept_error", "accept_pid", "grant_error", "grant_deadline", "grant_identity", "grant_state", "grant_drift", "stage_one_generation", "grant_generation", "grant_missing", "cp_mismatch", "post_grant_restart",
 		"publication_missing", "publication_error", "publication_pid", "publication_ack", "publication_exchange", "publication_ctime", "publication_deadline",
 		"verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority", "verify_missing",
 		"stable", "invalid_grant", "other_data", "lost_units", "lost_config", "lost_data", "authority",
@@ -155,8 +155,13 @@ func TestUpgradeStartWindow(t *testing.T) {
 					return encodeHealthJournal(t, rows), nil
 				},
 			}
+			verifiedGeneration := g.SHA256()
+			if name == "stage_one_generation" {
+				verifiedGeneration = hash([]byte("other generation"))
+			}
 			w := upgradeStartWindow{
-				verified: verified, reader: reader, certificate: cert,
+				verifiedGeneration: verifiedGeneration,
+				verified:           verified, reader: reader, certificate: cert,
 				accept: func(step context.Context) (int, error) {
 					accepted++
 					if _, ok := step.Deadline(); !ok || records != 1 || accepted != 1 {
@@ -519,7 +524,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 				if captures != 0 || starts != 0 {
 					t.Fatal("continued after loss of stage-one continuity")
 				}
-			case "accept_error", "accept_pid", "grant_identity", "grant_state", "grant_drift", "grant_generation":
+			case "accept_error", "accept_pid", "grant_identity", "grant_state", "grant_drift", "grant_generation", "stage_one_generation":
 				if accepted != 1 || grants != 0 || waits != 0 {
 					t.Fatal("granted uncertain attempt")
 				}

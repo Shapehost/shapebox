@@ -9820,3 +9820,19 @@ Linux integration vet and shell syntax checks passed. The
 await hosted Linux execution. The earlier stage writer, installed apply
 command, independent confirmation channel and installed drill remain
 open. No service was started on an installation.
+
+### Helper verification before reopening on 25 December
+
+At `45ddb1d` the [Linux installer job](https://github.com/Shapehost/shapebox/actions/runs/51811863055/job/160178498533)
+passed the terminal retirement suite with the required individual cases.
+
+The [helper review](../../design/upgrade-report.md#helper-health-before-reopening)
+now checks the replacement process and generation before the durable
+verification record. Independent review added refusal of intervening
+node and forwarding transitions. Six local race tests passed for pending
+parsing, independent snapshots, canonical records, rollback intent,
+completion bindings and generation comparisons. Linux integration vet
+and shell syntax checks passed. Hosted Linux evidence remains pending
+for 31 helper health cases, 15 journal cases and a generation mismatch
+between stages. The stopped resource-envelope path remains blocked
+pending a design decision. No installed apply or rollback ran.

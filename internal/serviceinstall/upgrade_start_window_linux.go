@@ -19,6 +19,7 @@ import (
 type prepareUpgradeHeartbeat func(context.Context, upgradegrant.HeartbeatRegistration) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error)
 
 type upgradeStartWindow struct {
+	verifiedGeneration                              string
 	release                                         func(context.Context, int, upgradegrant.Publication) error
 	accept                                          func(context.Context) (int, error)
 	grant                                           func(context.Context, int, upgradegrant.HeartbeatAck) error
@@ -33,14 +34,14 @@ type upgradeStartWindow struct {
 	live                                            runningReportReview
 }
 
-// Only the active writer may enter after durable helper_verified.
-// verified must be the final stopped observation from helper verification.
+// Only the active writer may enter after durable helper_started.
+// Supply the original helper and sampled monotonic start dispatch time.
 // The caller retains the original roots and independently excludes service
 // changes throughout. The authenticated journal must be from this attempt. prepare
 // must register the attempt independently before the startup grant and return
 // a waiter for the committed control-plane observation, independent of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, in upgradeCompletionInput) (upgradegrant.Terminal, error) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, from uint64, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, in upgradeCompletionInput) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
 	if roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return zero, ErrRecoveryRequired
@@ -77,15 +78,11 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return zero, ErrRecoveryRequired
 	}
 
-	check := func(step context.Context) error {
+	protected := func(step context.Context) error {
 		if !roots.intact() || exclusive(step) != nil || !proof.CertificateExpires.After(time.Now()) {
 			return ErrRecoveryRequired
 		}
 		if _, _, err := files.confirm(step, forms); err != nil {
-			return ErrRecoveryRequired
-		}
-		sample, err := observeStoppedUpgrade(step, digest, installed)
-		if err != nil || !sample.sameStoppedStart(verified, proof.Host.MemoryTotalBytes) || !sample.validServices(installed, sample.process.pid) || !sample.process.pinned() || sample.process.digest != digest || sample.process.executable != target || sample.bootID != proof.Generation.BootID || exclusive(step) != nil || !roots.intact() {
 			return ErrRecoveryRequired
 		}
 		current, err := openUpgradeAgentRecord(roots.data, upgradeIdentityName)
@@ -98,7 +95,34 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		return nil
 	}
-	advanced, marker, err := recordUpgradeReopen(ctx, in.stage, authenticated, proof, plan, check, (*os.File).Sync)
+	health := helperHealthReview{clock: nodeHealthUsec, observe: observeStoppedUpgrade, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
+	var afterHelper *upgradeJournalSnapshot
+	recordHelper := func(step context.Context, stable func(context.Context) error) error {
+		var writeErr error
+		afterHelper, writeErr = recordHelperVerified(step, in.stage, authenticated, proof, plan, stable, (*os.File).Sync)
+		return writeErr
+	}
+	verified, verifiedGeneration, err := health.verify(ctx, proof, plan, target, original, from, protected, recordHelper)
+	if err != nil || afterHelper == nil {
+		identity.close()
+		return zero, ErrRecoveryRequired
+	}
+	in.prior = append(in.prior, time.Now().UTC())
+	if in.prior[len(in.prior)-1].Before(in.prior[len(in.prior)-2]) {
+		identity.close()
+		return zero, ErrRecoveryRequired
+	}
+	check := func(step context.Context) error {
+		if protected(step) != nil {
+			return ErrRecoveryRequired
+		}
+		sample, err := observeStoppedUpgrade(step, digest, installed)
+		if err != nil || !sample.sameStoppedStart(verified, proof.Host.MemoryTotalBytes) || !sample.validServices(installed, sample.process.pid) || !sample.process.pinned() || sample.process.digest != digest || sample.process.executable != target || sample.bootID != proof.Generation.BootID || exclusive(step) != nil || !roots.intact() {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	advanced, marker, err := recordUpgradeReopen(ctx, in.stage, afterHelper, proof, plan, check, (*os.File).Sync)
 	identity.close()
 	if err != nil {
 		return zero, ErrRecoveryRequired
@@ -146,7 +170,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 	}
 	w := upgradeStartWindow{
-		verified: verified, certificate: certificate, prepare: prepare,
+		verifiedGeneration: verifiedGeneration, verified: verified, certificate: certificate, prepare: prepare,
 		accept: func(step context.Context) (int, error) {
 			var pid int
 			var err error
@@ -223,7 +247,7 @@ func (s stoppedUpgradeUnits) sameStoppedStart(other stoppedUpgradeUnits, expecte
 }
 
 func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp) (string, error) {
-	if roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.recordVerified == nil || w.stopped == nil || w.capture == nil || w.accept == nil || w.grant == nil || w.prepare == nil || w.certificate == [32]byte{} || w.publication == nil || w.release == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
+	if !validHash(w.verifiedGeneration) || roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.recordVerified == nil || w.stopped == nil || w.capture == nil || w.accept == nil || w.grant == nil || w.prepare == nil || w.certificate == [32]byte{} || w.publication == nil || w.release == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
 		return "", ErrRecoveryRequired
 	}
 	auth, err := json.Marshal(plan.Authorization)
@@ -341,7 +365,7 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 		selected = sample
 		return nil
 	})
-	if err != nil || !valid() {
+	if err != nil || generation != w.verifiedGeneration || !valid() {
 		return "", ErrRecoveryRequired
 	}
 	expected := upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: selected.node.invocation, Sequence: a.beforeSequence + 1, Generation: generation, Pending: pair}

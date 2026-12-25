@@ -462,11 +462,34 @@ uses that result and its original start time. Enrollment, rotation and a
 duplicate post are skipped for that iteration. A failed exchange never falls
 through to ordinary startup.
 
+### Helper health before reopening
+
+The [stage one review](../../internal/serviceinstall/upgrade_helper_health_linux.go)
+takes the original helper identity and the monotonic time immediately
+before dispatch of its replacement. The 60-second budget includes time
+already spent starting the helper and recording that start. It covers the
+probe, repeated process and cgroup observations and durable verification.
+
+The node must remain stopped. The helper must have a later process start
+than its predecessor and run the pinned replacement. The node and forwarding
+unit must have no later transition than dispatch. The installer probes the
+observed helper PID as the node account. It checks the complete generation
+against the class (ii) plan, including the preflight policy and delegated
+cgroup identity. Only then can it append `helper_verified` and sync the
+attempt directory. The running generation must match again before the
+startup grant.
+
+This path currently requires an installation without a resource envelope.
+The [resource measurement](../../internal/hostruntime/resource_envelope_linux.go)
+requires a running node. The stopped continuity diagnostic cannot supply
+that measurement. The installer refuses this case before recording helper
+verification. A separate stopped-node design awaits an owner decision.
+
 ### Controlled node start
 
 The private Linux [start window](../../internal/serviceinstall/upgrade_start_window_linux.go)
 borrows the original DATA, unit and configuration locks after durable
-`helper_verified`. A separate authority must keep unrelated service
+`helper_started` and performs stage one. A separate authority must keep unrelated service
 operations excluded throughout. Before reopening, the installer checks
 the stopped agent's existing lock, saved identity, certificate and trust.
 It keeps the identity file open across publication.
@@ -616,10 +639,10 @@ must explicitly acknowledge committed settlement before marker removal.
 Before dispatch the [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
 checks the protected backups and live replacements and reserves journal
 space for the remaining stages and the maximum 16 KiB receipt. The apply
-owner supplies the authenticated history and nine observed UTC stage
-times through helper verification. The installer records the next three
-times after pending publication and the durable startup and verification
-records. It samples
+owner supplies the authenticated history and eight observed UTC stage
+times through helper startup. The installer records the next four times
+after helper verification, pending publication, node startup and node
+verification are durable. It samples
 the completion time after installer release. File timestamps cannot
 replace missing stage observations.
 

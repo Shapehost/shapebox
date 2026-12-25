@@ -14,10 +14,16 @@ import (
 // service operations from the verified helper through controlled startup.
 // Even a failed creation can leave reopening evidence. Never retry here.
 func recordUpgradeReopen(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
-	if upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
+	return advanceStoppedJournal(ctx, s, authenticated, proof, plan, 9, check, syncFile)
+}
+
+// Helper verification and reopening both require an exclusive append to
+// the same authenticated attempt. Only reopening may publish a marker.
+func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
+	if (next != 8 && next != 9) || upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
 		return nil, nil, ErrRecoveryRequired
 	}
-	name, raw, err := nextStartRecord(s.data, authenticated, proof, plan, 9)
+	name, raw, err := nextStartRecord(s.data, authenticated, proof, plan, next)
 	if err != nil {
 		return nil, nil, ErrRecoveryRequired
 	}
@@ -29,7 +35,7 @@ func recordUpgradeReopen(ctx context.Context, s *terminalStage, authenticated *u
 	// making the first irreversible change.
 	need := int64(len(raw) + 16<<10)
 	prev := hash(raw)
-	for _, stage := range upgradegrant.CompletedStages()[10:] {
+	for _, stage := range upgradegrant.CompletedStages()[next+1:] {
 		b, err := json.Marshal(upgradeJournalStage{stage, intent.Binding, prev})
 		if err != nil {
 			return nil, nil, ErrRecoveryRequired
@@ -103,8 +109,16 @@ func recordUpgradeReopen(ctx context.Context, s *terminalStage, authenticated *u
 			held.Close()
 		}
 	}()
-	if appendStartFile(dir, expected, name, "admission_reopen_intent.json", raw, &held, syncFile) != nil || !absent() {
+	if appendStartFile(dir, expected, name, intent.Stage+".json", raw, &held, syncFile) != nil || !absent() {
 		return nil, nil, ErrRecoveryRequired
+	}
+	if next == 8 {
+		err = held.Close()
+		held = nil
+		if err != nil || upgradeReviewExpired(ctx) {
+			return nil, nil, ErrRecoveryRequired
+		}
+		return expected, nil, nil
 	}
 	pair := upgradegrant.Pending{Authorization: intent.Binding.AuthorizationSHA256, Plan: intent.Binding.PlanSHA256}
 	marker, err := s.publishPending(ctx, pair, checked, syncFile)
