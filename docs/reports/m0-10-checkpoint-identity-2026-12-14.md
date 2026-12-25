@@ -196,3 +196,13 @@ Live and archived reports at 2 and 100 cycles accepted the exact
 minimum and rejected a latency two nanoseconds short. The Android
 acceptance package passed with the race detector. Installed checkpoint
 timing remains unverified.
+
+## Cold restart identity on 25 December
+
+The driver compares the node’s ready boot and container with the API
+description before adopting the restarted instance. In simulation,
+changing either identity stopped the run before the first checkpoint
+cycle and cleanup succeeded. Both live and archived reviews at 2 and
+100 cycles rejected a missing or malformed original binding and a cold
+restart that reused the original boot. The acceptance package passed
+under the race detector. No installed Android run was performed.

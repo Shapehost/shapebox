@@ -143,7 +143,10 @@ const (
 	requestedCheckpointCleanup = "retained checkpoint retired with artifacts removed"
 )
 
-var resumeIncarnation = regexp.MustCompile(`^boot ([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}) container_epoch [0-9a-f]{64} agent_match=true profile_match=true$`)
+const guestBootPattern = `[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}`
+
+var initialBinding = regexp.MustCompile(`^(` + guestBootPattern + `) [0-9a-f]{64}$`)
+var resumeIncarnation = regexp.MustCompile(`^boot (` + guestBootPattern + `) container_epoch [0-9a-f]{64} agent_match=true profile_match=true$`)
 
 // checkSequence checks the evidence shared by live and archived reports.
 func (r *Report) checkSequence(operations []string, frames []float64, minimumDwell float64) error {
@@ -173,14 +176,21 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 	// number, but a checkpoint step must never be skipped as setup or teardown.
 	duration := r.FinishedAt.Sub(r.StartedAt).Seconds()
 	elapsed := 0.0
-	var coldBoot string
+	var initialBoot, coldBoot string
 	for _, a := range r.Assertions {
 		if math.IsNaN(a.AtSecond) || a.AtSecond < elapsed || a.AtSecond > duration {
 			return fmt.Errorf("invalid assertion time for %s at cycle %d", a.ID, a.Cycle)
 		}
 		elapsed = a.AtSecond
-		if a.ID == "M0-10.cold_new_boot" {
-			if a.Cycle != 0 || !a.Passed || a.Observed == "" || coldBoot != "" {
+		switch a.ID {
+		case "M6-01.binding_matches_node":
+			match := initialBinding.FindStringSubmatch(a.Observed)
+			if a.Cycle != 0 || !a.Passed || match == nil || initialBoot != "" {
+				return fmt.Errorf("invalid initial boot assertion")
+			}
+			initialBoot = match[1]
+		case "M0-10.cold_new_boot":
+			if a.Cycle != 0 || !a.Passed || initialBoot == "" || a.Observed == "" || a.Observed == initialBoot || coldBoot != "" {
 				return fmt.Errorf("invalid cold boot assertion")
 			}
 			coldBoot = a.Observed

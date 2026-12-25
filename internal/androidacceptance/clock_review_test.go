@@ -304,6 +304,27 @@ func TestCheckpointObservationsMatchVerdict(t *testing.T) {
 			if observations["M0-10.same_incarnation"] == nil || observations["M0-10.cold_new_boot"] == nil {
 				t.Fatal("missing incarnation or cold boot in fixture")
 			}
+			t.Run("reused_initial_boot", func(t *testing.T) {
+				// Even a consistent series of warm resumes cannot establish
+				// a cold restart if the first boot never changed.
+				i := slices.IndexFunc(r.Assertions, func(a Assertion) bool { return a.ID == "M6-01.binding_matches_node" })
+				if i < 0 {
+					t.Fatal("missing initial binding")
+				}
+				a := &r.Assertions[i]
+				saved := *a
+				defer func() { *a = saved }()
+				_, container, ok := strings.Cut(saved.Observed, " ")
+				if !ok {
+					t.Fatal("missing initial container")
+				}
+				a.Observed = *observations["M0-10.cold_new_boot"] + " " + container
+				checkReportEvidence(t, r, false)
+				a.Observed = "invalid " + container
+				checkReportEvidence(t, r, false)
+				a.ID = "other"
+				checkReportEvidence(t, r, false)
+			})
 			t.Run("uniform_malformed_epoch", func(t *testing.T) {
 				// Equality across resumes alone would accept this malformed epoch.
 				saved := r.Assertions
