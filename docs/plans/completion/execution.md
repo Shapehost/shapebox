@@ -8787,6 +8787,16 @@ servers stopped and no temporary database or test roles remained. This
 covers one loopback process at a time with fixture trust. L17 still needs
 installed restart and withdrawal across deployed gateways.
 
+## Customer operator input paths on 25 December
+
+At `7363f1b52` the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51750484139/job/159982015980)
+logged 38 configuration passes and 11 service passes with no skips
+in those groups. For each of the review, assignment and seed, the test
+introduced a symlink above the private directory after loading the file.
+The operator refused the path even though the directory and file still
+matched their original descriptors. The service test used separate
+Linux accounts. It did not route traffic to a public gateway.
+
 ## Takeover startup and disclosure commit checks on 25 December
 
 The [takeover fixture](../../../internal/cprecovery/schedule_takeover_integration_test.go)
