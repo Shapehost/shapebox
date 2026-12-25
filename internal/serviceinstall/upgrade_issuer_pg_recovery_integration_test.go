@@ -27,10 +27,27 @@ func TestUpgradeIssuerPublicationAcrossClusters(t *testing.T) {
 	grant.a.ExpiresAt = grant.a.IssuedAt.Add(30 * time.Minute)
 	grant.a.CPSchemaVersion = len(migrations.Embedded())
 	f := publicationWithGrant(t, grant)
+	review, window, envelope := reservationInputs(t, f, grant.a)
 	s := issuerPG{t: t, checkpoint: checkpoint, history: history, f: f}
 	s.setup(ctx)
 	p := f.publisher(t)
 	p.checkpoint, p.history, p.reserve = s.retained, s.committed, s.reserve
+	// Retain the original review across outages. The diagnostic has no
+	// callbacks for signing, reserving or committing a successor.
+	reader := upgradeIssuerPublication{prior: f.Prior, trust: f.Trust, checkpoint: s.retained, history: s.committed}
+	compare := func(stage string, want upgradeReservationState) {
+		t.Helper()
+		t.Run("reservation_"+stage, func(t *testing.T) {
+			got, err := reader.compareReservation(ctx, review, envelope, window, time.Now)
+			var wantErr error
+			if want == upgradeReservationUnknown {
+				wantErr = ErrRecoveryRequired
+			}
+			if got != want || err != wantErr {
+				t.Fatalf("reservation state %v, error %v, want %v and %v", got, err, want, wantErr)
+			}
+		})
+	}
 	var commitErr error
 	attempts := 0
 	p.commit = func(c context.Context, prior upgradeIssuerStatement, row string) error {
@@ -79,6 +96,7 @@ func TestUpgradeIssuerPublicationAcrossClusters(t *testing.T) {
 			t.Fatal("expected database outage", stage, commitErr)
 		}
 		check(upgradeIssuerStatement{})
+		compare(stage+"_outage", upgradeReservationUnknown)
 		if publish() == nil || s.writes != writes || peer.Instance(t, ctx) != online {
 			t.Fatal("advanced or restarted peer during outage")
 		}
@@ -94,6 +112,7 @@ func TestUpgradeIssuerPublicationAcrossClusters(t *testing.T) {
 	check(f.Prior)
 	s.verifyRoles(ctx, 0)
 	interrupt("reserved", checkpoint, history, 1)
+	compare("reserved_restart", upgradeReservationPending)
 	check(empty)
 	if p.retained(ctx) != f.Next || p.committed(ctx) != f.Prior {
 		t.Fatal("lost reservation after restart")
@@ -110,12 +129,14 @@ func TestUpgradeIssuerPublicationAcrossClusters(t *testing.T) {
 	}
 	s.verifyRoles(ctx, 0)
 	interrupt("uncommitted", history, checkpoint, 1)
+	compare("uncommitted_restart", upgradeReservationPending)
 	s.verifyRoles(ctx, 0)
 	if p.committed(ctx) != f.Prior || p.retained(ctx) != f.Next {
 		t.Fatal("uncommitted history survived")
 	}
 	check(empty)
 	interrupt("committed", history, checkpoint, 2)
+	compare("committed_restart", upgradeReservationCommitted)
 	check(f.Next)
 	s.verifyRoles(ctx, 1)
 	if publish() != nil || s.writes != 2 {
@@ -136,12 +157,15 @@ func TestUpgradeIssuerPublicationAcrossClusters(t *testing.T) {
 	witness.Fetch = pinned.reply
 	check(empty)
 	witness.Fetch = p.reply
+	compare("restored_genesis", upgradeReservationUnknown)
 	checkpoint.Database = "publication"
 	check(empty)
+	compare("restored_history", upgradeReservationPending)
 	rejectFork(2)
 	if publish() != nil || s.writes != 3 {
 		t.Fatal("exact history reconciliation failed", commitErr)
 	}
+	compare("reconciled_history", upgradeReservationCommitted)
 	check(f.Next)
 	s.verifyRoles(ctx, 1)
 	checkpoint.Database = "earlier"
@@ -149,7 +173,9 @@ func TestUpgradeIssuerPublicationAcrossClusters(t *testing.T) {
 	if publish() == nil || s.writes != 3 {
 		t.Fatal("overwrote a stale checkpoint")
 	}
+	compare("stale_checkpoint", upgradeReservationUnknown)
 	checkpoint.Exec(t, ctx, "UPDATE publisher.reserved SET head=$1", upgradeJSON(t, alternate))
+	compare("divergent_checkpoint", upgradeReservationUnknown)
 	check(empty)
 	rejectFork(3)
 	if publish() == nil || s.writes != 3 {
@@ -178,9 +204,11 @@ func TestUpgradeIssuerPublicationAcrossClusters(t *testing.T) {
 	if publish() == nil || s.writes != 3 {
 		t.Fatal("busy checkpoint accepted")
 	}
+	compare("locked_checkpoint", upgradeReservationUnknown)
 	if err = tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
+	compare("unlocked_checkpoint", upgradeReservationCommitted)
 	check(f.Next)
 	s.verifyRoles(ctx, 1)
 	s.checkAdapter(ctx, grant)

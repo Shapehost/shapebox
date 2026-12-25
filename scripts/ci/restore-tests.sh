@@ -65,6 +65,12 @@ run_cases() {
     }
   done
 }
+run_cases ./internal/serviceinstall 'UpgradeIssuer(CheckpointRestoreDrift|PublicationAcrossClusters)' \
+  UpgradeIssuerCheckpointRestoreDrift{,/asynchronous_role,/filtered_table,/rewritten_update,/update_rule,/inherited_checkpoint} \
+  UpgradeIssuerPublicationAcrossClusters{,/role,/schema,/prefix,/ahead} \
+  UpgradeIssuerPublicationAcrossClusters/reservation_{reserved,uncommitted,committed}_{outage,restart} \
+  UpgradeIssuerPublicationAcrossClusters/reservation_{restored_genesis,restored_history,reconciled_history} \
+  UpgradeIssuerPublicationAcrossClusters/reservation_{stale,divergent,locked,unlocked}_checkpoint
 run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
   RoleSplitBackupRestoreRoundTrip{,/pruned_outbox_replay,/runtime_role_cannot_restore,/restore_check_as_a_CREATEDB_non-superuser}
 # Build the control plane only for the loopback startup drill. Both

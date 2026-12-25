@@ -119,6 +119,7 @@ func ordinaryComparator(t *testing.T, composed bool) {
 	if composed {
 		cases = []string{"stable", "unit drift", "final checkpoint"}
 	}
+	cases = append(cases, "late terminal", "late paired history")
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			must := func(err error) {
@@ -203,8 +204,29 @@ func ordinaryComparator(t *testing.T, composed bool) {
 					readCheckpoint: func(_ context.Context, b []byte) (int, error) {
 						assertLocked(t)
 						checkpointReads++
-						if name == "final checkpoint" && checkpointReads == 4 {
-							checkpoint[0] ^= 1
+						if checkpointReads == 4 {
+							switch name {
+							case "final checkpoint":
+								checkpoint[0] ^= 1
+							case "late terminal":
+								// Move only the disposable receipt. Keep the root,
+								// owner list and witnessed checkpoint unchanged.
+								r := terminals[0]
+								path := ws + "/" + hostruntime.RebootDeletedOwnerRecordPath(r.OwnerOperationID, r.HeadOperationID, "receipt")
+								must(unix.Renameat2(unix.AT_FDCWD, path, unix.AT_FDCWD, path+".held", unix.RENAME_NOREPLACE))
+								t.Cleanup(func() {
+									must(unix.Renameat2(unix.AT_FDCWD, path+".held", unix.AT_FDCWD, path, unix.RENAME_NOREPLACE))
+								})
+								must(hostruntime.VerifyNoPairedHistoryAt(ctx, root))
+							case "late paired history":
+								path := ws + "/paired-snapshots"
+								must(os.Mkdir(path, 0700))
+								t.Cleanup(func() { must(os.Remove(path)) })
+								unchanged, err := inventoryTerminals(ctx, root)
+								if err != nil || !slices.Equal(unchanged, terminals) {
+									t.Fatal("paired journal changed ordinary terminals", err)
+								}
+							}
 						}
 						return bytes.NewReader(checkpoint).ReadAt(b, 0)
 					},
@@ -295,7 +317,7 @@ func ordinaryComparator(t *testing.T, composed bool) {
 				wantReads, wantChecks, wantDrains, wantCheckpoint = 3, 1, 3, 3
 			case "failed rebuild", "unit drift":
 				wantReads, wantChecks, wantDrains, wantCheckpoint = 3, 1, 2, 3
-			case "final checkpoint":
+			case "final checkpoint", "late terminal", "late paired history":
 				wantReads, wantChecks, wantDrains, wantCheckpoint = 3, 1, 3, 4
 			}
 			if reads != wantReads || checks != wantChecks || drains != wantDrains || checkpointReads != wantCheckpoint {

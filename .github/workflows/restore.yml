@@ -16,6 +16,8 @@ on:
       - internal/executiongrant/**
       - internal/httpapi/**
       - internal/nodepki/**
+      - internal/serviceinstall/**
+      - internal/pgtestcluster/**
       - internal/securityepoch/**
       - internal/cprecovery/**
       - internal/audit/**

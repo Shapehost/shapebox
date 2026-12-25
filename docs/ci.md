@@ -180,7 +180,11 @@ without a routing expression: `runs-on: ubuntu-24.04`, so it can never go to a
 self-hosted runner. It uses no container, no secret, no `pip install` and no
 network after checkout and `actions/setup-python` (pinned by commit SHA; Python
 3.12 comes from the runner image). The tests use the standard library, `git`
-with the full history (`fetch-depth: 0`), `bash` and `openssl`.
+with the full history (`fetch-depth: 0`), `bash` and `openssl`. The job checks
+that both browser packages reference a two-parent merge in the checkout
+history and compares the source blobs at that merge to the published
+hashes. The separate publication test stages the checkout without a live
+configuration and works even in a shallow clone.
 
 [`scripts/ci/python-tests.sh`](../scripts/ci/README.md#python-testssh) starts
 each file and prints one line per file. Known failures are listed per test, not
@@ -522,6 +526,12 @@ the race detector. A skipped case, a missing required pass, a leftover
 temporary database, a leftover test role or a failed server shutdown fails
 the job. The source keeps its original empty test database until shutdown.
 
+The upgrade issuer tests start their own disposable clusters and require
+24 named passes. Thirteen comparisons use the same retained review to
+distinguish a pending reservation from a committed one across restarts
+and recovery. Outage, stale or divergent checkpoints and lock contention
+must leave the outcome unknown. The reader cannot sign or write.
+
 The split-role round trip uses the source cluster. It requires refusal
 for the runtime role and a successful restore check with a non-superuser
 that can create databases. It also checks operation replay and retained
@@ -663,7 +673,12 @@ non-root user for `initdb` and a local Docker socket. This job runs on
 GitHub-hosted Ubuntu 24.04 directly. It verifies the Go 1.27.3 archive,
 uses PostgreSQL 16 over a private Unix socket and pulls the pinned
 Alpine image before starting the tests. The Linux children have no
-network or host mounts. The parent runs with race detection and checks
+network or host mounts. Two additional containers exercise ordinary
+inventory review with a standalone configuration mount and with the
+installation planner's shared configuration filesystem. For both initial
+and restarted workspaces, the stable review must pass and the reviewer
+must refuse changes to a terminal receipt or paired history during the
+last checkpoint read. The parent runs with race detection and checks
 for explicit passes from all six joint tests, the ordinary `single`
 and `restart` subcases and the SQL qualification comparison. It requires
 evidence that the resumed client bound the original provenance and that

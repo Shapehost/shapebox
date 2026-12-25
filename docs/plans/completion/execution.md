@@ -8886,3 +8886,28 @@ and Python 3.12.13. Both clusters stopped with no temporary databases
 or roles left. The Linux AMD64 test binary compiled and the CI selector
 rejected each missing pass. The independent digest stayed in memory.
 This run did not remove an installed ticket or exercise a real reboot.
+
+At `22550687c` the [hosted issuer job](https://github.com/Shapehost/shapebox/actions/runs/51734547025/job/159931052269)
+passed the handoff parent, inspection, persisted history and unused
+withdrawal with race detection. The installation limits above still apply.
+
+## Final inventory read and upgrade recovery on 25 December
+
+The ordinary reviewer now compares terminal records and checks for
+paired history again through the pinned workspace after the final
+checkpoint read. The fixture changes each input separately on read
+four while keeping the checkpoint bytes fixed. Linux AMD64 compilation
+of both test binaries, node teardown vet and shell syntax checks passed.
+The isolated initial and restarted cases still require Linux execution.
+No installed review or archive change was performed.
+
+The restore runner's two upgrade issuer tests produced all 24 required
+passes locally under race detection against PostgreSQL 16. The retained
+review identified pending and committed reservations after interruption
+and refused to resolve outages, checkpoint drift and lock contention.
+These database comparisons do not verify an installed upgrade.
+
+The browser CI source check passed locally for both packages against
+the PR #1264 merge. The publication test also matched both fresh stages.
+The earlier VM report links to its historical tables. That VM run
+does not qualify the new packages.

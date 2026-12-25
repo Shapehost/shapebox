@@ -573,6 +573,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Verify browser package sources against the published merge
+        run: |
+          python3 -IB - <<'PY'
+          import sys
+          sys.path.insert(0, 'scripts/lab')
+          from test_m3_executor_publication import SOURCE_MERGE
+          from m3_executor_review import check_source
+          for cold in (False, True):
+              check_source(SOURCE_MERGE, cold=cold)
+          PY
       - name: Verify customer preview socket and service examples offline
         run: |
           units=$(mktemp -d "$RUNNER_TEMP/preview-units.XXXXXXXX")

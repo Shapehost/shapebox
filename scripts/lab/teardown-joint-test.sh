@@ -94,8 +94,11 @@ cat >> "$tmp/child" <<'CHILD'
 set -euo pipefail
 cd "$(dirname "$0")"
 binary=./hostruntime.test
+config_mount=/etc
 case "${1-}" in
   "") fixture=TestTeardownJointOrdinaryFixture;;
+  ordinary-review) config_mount=/etc/shapebox-services; fixture=TestTeardownOrdinaryFixture;;
+  composed-review) fixture=TestTeardownOrdinaryComposedFixture;;
   paired) fixture=TestTeardownJointPairedFixture;;
   warm) fixture=TestTeardownJointWarmFixture;;
   four) fixture=TestTeardownJointFourOwnerFixture;;
@@ -103,22 +106,44 @@ case "${1-}" in
   *) exit 2;;
 esac
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
-[[ $SHAPEBOX_TEST_REFRESH_KEY =~ ^[0-9a-f]{64}$ ]]
+case "${1-}" in
+  ordinary-review|composed-review) unset SHAPEBOX_TEST_REFRESH_KEY;;
+  *) [[ $SHAPEBOX_TEST_REFRESH_KEY =~ ^[0-9a-f]{64}$ ]];;
+esac
 cid=$(engine run -d --cidfile "$PWD/cid-$$" --rm --pull=never --network none --read-only \
   --memory 1g --cpus 2 --security-opt no-new-privileges \
   --tmpfs /root:exec,mode=0700,size=512m --tmpfs /tmp:exec,mode=1777,size=768m \
-  --tmpfs /etc:mode=0700,size=16m --tmpfs /opt:mode=0700,size=8m \
+  --tmpfs "$config_mount:mode=0700,size=16m" --tmpfs /opt:mode=0700,size=8m \
   --tmpfs /var/lib:mode=0700,size=512m \
   -e SHAPEBOX_TEST_REFRESH_KEY -e HOME=/root -e TMPDIR=/root -e SHAPEBOX_CHECKPOINT_TEST_PARENT=/root -e SHAPEBOX_TEST_ISOLATED_TEARDOWN=1 \
   "$image" sleep 180)
 trap 'engine rm -f "$cid" >/dev/null' EXIT
 COPYFILE_DISABLE=1 tar cf - hostruntime.test nodeteardown.test hostruntime nodeteardown |
   engine exec -i -w /tmp "$cid" tar xf -
-engine exec "$cid" sh -ec 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " " > /etc/machine-id'
+if [[ $config_mount == /etc ]]; then
+  engine exec "$cid" sh -ec 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " " > /etc/machine-id'
+fi
 engine exec -w /tmp "$cid" chmod 0755 nodeteardown.test
 engine exec -i -w /tmp "$cid" "$binary" -test.run="^${fixture}$" -test.v -test.timeout=150s
 CHILD
 chmod 700 "$tmp/child"
+# Each parent invokes its comparator once per initial and restarted workspace.
+for mode in ordinary composed; do
+  parent=TestTeardownOrdinaryFixture
+  child=TestTeardownOrdinaryComparator
+  if [[ $mode == composed ]]; then
+    parent=TestTeardownOrdinaryComposedFixture
+    child=TestTeardownOrdinaryComposed
+  fi
+  "$tmp/child" "$mode-review" | tee "$tmp/review"
+  if grep -Fq -- '--- SKIP:' "$tmp/review"; then exit 1; fi
+  for name in "$parent" "$parent/initial" "$parent/restarted"; do
+    grep -Fq -- "--- PASS: $name (" "$tmp/review"
+  done
+  for name in "$child" "$child/stable" "$child/late_terminal" "$child/late_paired_history"; do
+    [[ $(grep -Fc -- "--- PASS: $name (" "$tmp/review") == 2 ]]
+  done
+done
 initdb -U postgres --no-locale -E UTF8 --auth-local=trust --auth-host=reject -D "$tmp/db" > "$tmp/init.log"
 pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k '$tmp'" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
