@@ -16,11 +16,6 @@ import (
 	"time"
 )
 
-type assignmentChildPins struct {
-	Retained, Latest             teardownAssignmentAnchor
-	Inventory, Execution, Digest [32]byte
-}
-
 // The supervisor provisions two fixture phases under one account. It never
 // loads the signing seed. A fresh process sees only the node and nonce on
 // stdin, with no inherited database settings or connection.
@@ -48,19 +43,21 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 		t.Fatal("witness setup", err)
 	}
 
-	var phase, next string
+	var phase, previous, next string
+	var current [32]byte
 	provision := func(retained, latest teardownAssignmentAnchor, inventory, execution [32]byte, snapshot []byte) {
 		t.Helper()
 		dir, err := os.MkdirTemp(root, "phase-")
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, err := json.Marshal(assignmentChildPins{retained, latest, inventory, execution, sha256.Sum256(snapshot)})
+		raw, err := json.Marshal(assignmentWitnessPins{Retained: retained, Latest: latest, Inventory: inventory, Execution: execution, Witness: [32]byte(pub.Bytes()), Digest: sha256.Sum256(snapshot)})
 		if err != nil || os.WriteFile(filepath.Join(dir, "pins"), raw, 0600) != nil ||
 			os.WriteFile(filepath.Join(dir, "snapshot"), snapshot, 0600) != nil {
 			t.Fatal("provision witness phase")
 		}
-		phase = dir
+		previous, phase = phase, dir
+		current = sha256.Sum256(raw)
 	}
 	fetch := func(step context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 		t.Helper()
@@ -72,6 +69,24 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 		}
 		cmd := exec.CommandContext(step, exe, "-test.run=^TestAssignmentWitnessChild$")
 		cmd.Dir = phase
+		if mode == "stale_phase" {
+			if previous == "" || previous == phase {
+				t.Fatal("missing previous phase")
+			}
+			cmd.Dir = previous
+		}
+		// Supply the supervisor's current digest independently of the request
+		// and the selected directory, even when testing a restored directory.
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		n, err := w.Write(current[:])
+		if w.Close() != nil || err != nil || n != len(current) {
+			t.Fatal("send current pin")
+		}
+		cmd.ExtraFiles = []*os.File{r}
 		cmd.Env = []string{"SHAPEBOX_TEST_WITNESS_CHILD=serve", "GORACE=atexit_sleep_ms=0"}
 		if mode != "" {
 			cmd.Env[0] = "SHAPEBOX_TEST_WITNESS_CHILD=" + mode
@@ -79,9 +94,9 @@ func newAssignmentChild(t *testing.T, ctx context.Context) (
 		cmd.Stdin = bytes.NewReader(append(nonce[:], node...))
 		var result bytes.Buffer
 		cmd.Stderr = &result
-		err := cmd.Run()
+		err = cmd.Run()
 		if mode != "" {
-			want := map[string]int{"interrupt": 27, "late_snapshot": 28}[mode]
+			want := map[string]int{"interrupt": 27, "late_snapshot": 28, "stale_phase": 29}[mode]
 			if want == 0 || err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want || result.Len() != 0 {
 				t.Fatal("unexpected witness fault", mode, err)
 			}
@@ -132,25 +147,22 @@ func TestAssignmentWitnessChild(t *testing.T) {
 	}
 	key := ed25519.NewKeyFromSeed(seed[:])
 	defer clear(key)
-	file, err := openPairedPrivate(ctx, filepath.Join(dir, "pins"), 1, 4096)
-	if err != nil {
-		t.Fatal(err)
+	source := os.NewFile(3, "current")
+	if source == nil {
+		t.Fatal("missing current pin")
 	}
-	defer file.close()
-	var pins assignmentChildPins
-	raw := make([]byte, file.record.size)
-	if _, err := file.file.ReadAt(raw, 0); err != nil || json.Unmarshal(raw, &pins) != nil {
-		t.Fatal("invalid witness pins")
-	}
-	canonical, err := json.Marshal(pins)
-	if err != nil || !bytes.Equal(canonical, raw) || !file.intact() {
-		t.Fatal("noncanonical witness pins")
+	pin, err := io.ReadAll(io.LimitReader(source, 33))
+	if source.Close() != nil || err != nil || len(pin) != 32 {
+		t.Fatal("invalid current pin")
 	}
 	path := filepath.Join(dir, "snapshot")
-	w := teardownAssignmentWitness{retained: pins.Retained, inventory: pins.Inventory, execution: pins.Execution, witness: [32]byte(key.Public().(ed25519.PublicKey))}
-	exchanged := false
-	w.sign = func(step context.Context, message []byte) ([]byte, error) {
-		if !file.intact() || !coldInputMatches(step, seedFile, &seed) {
+	exchanged, called := false, false
+	sign := func(step context.Context, message []byte) ([]byte, error) {
+		called = true
+		if mode == "stale_phase" {
+			t.Fatal("stale phase reached signer")
+		}
+		if !coldInputMatches(step, seedFile, &seed) {
 			return nil, ErrConflict
 		}
 		sig := ed25519.Sign(key, message)
@@ -161,7 +173,7 @@ func TestAssignmentWitnessChild(t *testing.T) {
 		case "late_snapshot":
 			snapshot, err := os.ReadFile(path)
 			defer clear(snapshot)
-			if err != nil || sha256.Sum256(snapshot) != pins.Digest || os.WriteFile(path+".new", snapshot, 0600) != nil || os.Rename(path+".new", path) != nil {
+			if err != nil || os.WriteFile(path+".new", snapshot, 0600) != nil || os.Rename(path+".new", path) != nil {
 				t.Fatal("exchange witness snapshot")
 			}
 			exchanged = true
@@ -170,11 +182,16 @@ func TestAssignmentWitnessChild(t *testing.T) {
 		}
 		return sig, nil
 	}
-	head, sig, err := w.replySnapshot(ctx, path, pins.Digest, pins.Latest, string(req[32:]), [32]byte(req))
-	if exchanged && err == ErrConflict && head == (teardownAssignmentAnchor{}) && sig == nil && pairedCustodyLive(ctx) {
-		os.Exit(28)
+	head, sig, err := replyAssignmentInputs(ctx, path, filepath.Join(dir, "pins"), [32]byte(pin), sign, string(req[32:]), [32]byte(req))
+	if err == ErrConflict && head == (teardownAssignmentAnchor{}) && sig == nil && pairedCustodyLive(ctx) {
+		if exchanged {
+			os.Exit(28)
+		}
+		if mode == "stale_phase" && !called {
+			os.Exit(29)
+		}
 	}
-	if err != nil || mode != "serve" || !file.intact() || !coldInputMatches(ctx, seedFile, &seed) {
+	if err != nil || mode != "serve" || !coldInputMatches(ctx, seedFile, &seed) {
 		t.Fatal("witness refused challenge")
 	}
 	body, err := json.Marshal(head)

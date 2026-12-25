@@ -10411,3 +10411,22 @@ Owner lock and host path guards, Linux integration vet and shell syntax
 passed. Hosted joint verification remains pending. The supervisor still
 provisions both snapshots from fixture data under one account. This
 does not close independent retention or installed review.
+
+### Restored witness directory on 25 December
+
+S08 verified all 29 observation storage cases, including foreign ownership
+and process exit, plus both signed rollback replays in the
+[Linux job at d12b81425](https://github.com/Shapehost/shapebox/actions/runs/51841693195/job/160273717184).
+
+S04 passed all 21 [witness input cases](../../../internal/machines/teardown_assignment_inputs_test.go)
+under the race detector. Snapshot, witness, successor input, publisher
+and stream tests passed along with the owner lock and host path guards,
+Linux integration vet and shell syntax check. The disposable PostgreSQL
+16 run passed all eight restart cases plus lost reply and pin and seed
+drift. Selecting the complete predecessor directory on the second
+publisher challenge stopped the child before signing. It returned no
+bytes and the publisher withheld the digest.
+
+Hosted joint testing requires all 21 input and eight restart cases.
+The supervisor still holds the current digest in memory. Independent
+retention across supervisor exit and installed review remain open.

@@ -204,7 +204,9 @@ action or installed evidence.
    survived a signer exit after commit. The publisher fixture checks
    [detached assignment history](../../design/teardown-freshness.md#detached-assignment-history-on-25-december)
    across witness signing. A [fresh witness process](../../design/teardown-freshness.md#witness-process-restart-on-25-december)
-   answers issuer and publisher challenges across the export. Independent retention and direct
+   answers issuer and publisher challenges across the export. A separate
+   digest rejects a [restored witness directory](../../design/teardown-freshness.md#restoring-a-witness-directory-on-25-december)
+   before signing. Independent retention and direct
    review on an installed host remain open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)

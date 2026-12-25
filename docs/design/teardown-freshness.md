@@ -1360,3 +1360,22 @@ supervisor restart.
 The supervisor and children share one account. The same database still
 supplies the history and both positions. Independent provisioning, key
 custody and a current operator observation remain necessary.
+
+### Restoring a witness directory on 25 December
+
+A consistent snapshot and its matching pins can both be old. The private
+[assignment reader](../../internal/machines/teardown_assignment_inputs.go)
+requires a separate current digest over the canonical pins. These bind
+the retained checkpoint, latest head, snapshot digest and distinct
+inventory, execution and witness public keys. The reader keeps the pins
+file and parent open and verifies the bytes before reading history,
+immediately before signing and again before returning the response.
+
+The fixture supervisor keeps the current digest in memory and sends
+exactly 32 bytes over a dedicated pipe to each new witness. Restoring
+the entire earlier directory cannot select that digest. The request
+still contains only a nonce and node ID. This protects the fixture
+against directory rollback while the supervisor remains current.
+A restarted supervisor needs independently authenticated current state.
+The fixture does not establish that custody or review all installed
+execution keys.
