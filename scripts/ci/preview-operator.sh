@@ -21,6 +21,6 @@ for name in TestCustomerOperatorConfig{,Refusals,Drift} TestCustomerOperatorConf
     grep -Fq -- "--- PASS: $name (" "$dir/config"
 done
 test "$(grep -c -- '--- PASS: TestCustomerOperatorConfig' "$dir/config")" = 35
-for name in TestCustomerPreviewOperatorService{,/valid,/floor,/peer,/assignment,/key,/custody,/same_uid,/missing_eof,/withdrawal}; do
+for name in TestCustomerPreviewOperatorService{,/valid,/floor,/peer,/assignment,/key,/custody,/same_uid,/socket_group,/missing_eof,/withdrawal}; do
     grep -Fq -- "--- PASS: $name (" "$dir/service"
 done

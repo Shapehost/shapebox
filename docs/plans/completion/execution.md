@@ -8482,3 +8482,15 @@ packaged control-plane group. Both offline contract tests passed and
 the Python runner selected the file. The hosted systemd verification
 step still needs a Linux run. Live socket activation, independent custody,
 public DNS, TLS and browser isolation remain unverified for L17.
+
+## Preview socket group and peer identity on 25 December
+
+The [Linux operator fixture](../../../internal/machines/preview_customer_operator_service_linux_test.go)
+now requires an unrelated UID to encounter a permission error, then
+repeats the connection with only its group changed. Between two signed
+approvals for the pinned caller, the other UID must connect and receive
+zero bytes. Silent clients signal after queuing the challenge so an
+early refusal cannot race their write. Linux AMD64 compilation and vet
+passed for the CLI and machines. The service runner accepted eleven
+simulated passes and rejected each individual omission. Linux execution,
+live systemd activation and installed L17 approval remain open.

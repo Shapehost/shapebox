@@ -368,10 +368,14 @@ Neither check activates units or validates the installed accounts.
 
 The Linux unit job runs [preview operator checks](../scripts/ci/preview-operator.sh)
 in its disposable container. It requires 35 configuration passes under
-an unprivileged UID and the service test with all nine cases. The
+an unprivileged UID and the service test with all ten cases. The
 fixture passes a connected Unix stream to the compiled CLI and checks
 the signature, stale floor, peer identity, changed assignment and key,
-and exclusive custody. It rejects a shared UID. A complete challenge without
+and exclusive custody. It rejects a shared UID. The socket group case
+uses the example's directory and socket modes with numeric test accounts.
+An unrelated account must receive a permission error. A second account
+in the allowed group can connect but must receive no reply. Only the
+pinned caller gets a signed approval. A complete challenge without
 a write half-close must receive no reply before the operator closes
 the stream. The fixture then acquires the exclusive review lock and
 checks a fresh signed reply under the same review. The withdrawal case
