@@ -682,6 +682,20 @@ than the proposed cut, with the same encoding and signed head. An age
 conflict withholds both pins. A missing head signature also prevents
 publication. Keep the original `rows_pin` for the pre-cut comparison.
 
+To independently reproduce the prediction offline, add
+`--require-exact-age-cut --retained-rows-pin` to the original
+`review-retained` command for the **pre-cut** file. Keep the same
+observation time, previous boundary, proposed cut and signed head.
+Compare all three fields of `retained_rows_pin` with the database report.
+The input digest covers the exact supplied bytes. The predicted suffix
+uses one LF per retained row even if the input lacks its last newline.
+An age conflict or a failed input check produces no offline report.
+
+Use each retention option once. Supply boolean switches by name or
+with `=true`. Omit a switch to leave it off. Repeating the database
+path or timeout in `check-retention` or `verify-checkpoints` fails
+before the command reads the database.
+
 For a separate `review-retained` replay of the hypothetical suffix, use
 the retained pin's byte count, digest and head hash. Supply the original
 signed history, head sequence and observation time. Set both

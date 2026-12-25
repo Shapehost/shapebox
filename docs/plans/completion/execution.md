@@ -10958,3 +10958,14 @@ native and Linux vet and runner shell syntax passed. Hosted Linux must
 run the eleven new service cases and three writer exits. These samples
 leave exclusive service ownership, independent custody and installed
 interruption recovery open.
+
+### Independent offline retention prediction on 26 December
+
+The [offline reviewer](../../operator/audit.md#review-a-retained-suffix-offline)
+can now predict the retained byte count, SHA-256 and signed head from
+the pre-cut export. Nine PostgreSQL 16 scenarios passed under the race
+detector. Exact cuts matched the database prediction and independent
+export, including no removal, a second cut and an empty suffix. Conflicting
+ages or a future event withheld the strict report. Unit tests also
+verified a missing final newline, changed input digest and conflicting
+review flags. The commands leave deletion disabled and holds unknown.
