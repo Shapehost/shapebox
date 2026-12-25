@@ -122,7 +122,7 @@ go test -p 1 -race -count=3 -tags integration -timeout=5m -run '^Test(LocalRecov
 - [Rate-limit recognition](../operator/request-limits.md) cannot authorize
   operation reads. A refused 401 reconnect discards the session hint. A
   revocation elsewhere can still charge a user's budget on unauthenticated
-  routes for up to ten minutes (SEC-22). Matching login statuses and bodies
+  routes for up to one minute after authentication (SEC-22). Matching login statuses and bodies
   leave response-time equality unmeasured (SEC-20).
 - [Pending login across a process restart](../reports/oidc-process-restart-2026-12-15.md)
   passed five times with a synthetic issuer. INS-13 still needs a provider
