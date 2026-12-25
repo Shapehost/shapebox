@@ -302,9 +302,10 @@ start time in the same systemd query as the PID and unit state. It requires
 zero automatic restarts, a nonzero invocation ID and a positive start time
 no later than the state transition. The invocation and start time must
 stay unchanged across local health checks and the generation probe.
-Both running services require a successful systemd result. A separate
-helper sample binds its invocation and start time to the same PID, unit
-state and cgroup while the node is stopped and again while it runs.
+Both running services require a successful systemd result. Whether the
+node is stopped or running, the helper's invocation ID and start time
+must match before and after hashing its executable. A final helper query
+must still agree on those fields, PID, unit state and cgroup.
 Forwarding and inactive unit queries keep their existing fields.
 
 Manual starts can reset the restart count. Matching samples cover the

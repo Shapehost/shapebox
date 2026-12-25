@@ -121,7 +121,7 @@ require_pass TestRollbackRootMatches/{private,system,nil,closed,wrong_name,uncle
   TestRollbackRootMatches/{symlink,ancestor_symlink,ancestor_replacement,owner,group,writable,ancestor_owner,ancestor_writable}
 require_pass TestRollbackConfigLock/{config,units}/{stable,competing,unlock,downgrade,replacement,content_change,closed_pin,wrong_mode}
 
-require_pass TestRollbackUnits/forward_helper/{stable,late_job,node_transition,helper_transition,forwarding_transition}
+require_pass TestRollbackUnits/forward_helper/{stable,late_job,node_transition,helper_transition,forwarding_transition,helper_invocation_drift,helper_start_drift,helper_late_restart}
 require_pass TestRollbackUnits TestRollbackGroups TestUpgradeBackupFormsLocked TestUpgradeFormReplacement
 # Require the complete backup comparison table, including cases before swap.
 require_pass TestUpgradeBackupFormsLocked/{before,mixed,after,early,reopened,risk,unissued,no_observer,no_release_pin}
@@ -214,7 +214,8 @@ require_pass TestUpgradeNodeStart TestRunningUpgradeUnits TestUpgradeReportGener
 require_pass TestUpgradeLegacyReleaseCatalog TestUpgradeLegacyReleaseCatalog/{initial_absent,target_absent,initial_digest_v1,target_digest_v1,corrupt_initial}
 require_pass TestUpgradeSourcePolicy TestUpgradeSourcePolicy/{completed,rolled_back,lower_floor,policy,controllers,reboot,host_pin,missing_target,agent}
 require_pass TestUpgradeHealthJournalLegacy TestUpgradeHealthJournalLegacy/{stable,boundary,short,one,plain,prefix,suffix,manager,pid,invocation,duplicate,late_failure,lost_anchor}
-require_pass TestActiveHelperPin TestActiveHelperPin/{stable,pid,invocation,changed,failure,restart}
+require_pass TestActiveHelperPin TestActiveHelperPin/{stable,pid,invocation,changed,failure,restart,invocation_drift,start_drift}
+require_pass TestRunningUpgradeUnits/{helper_missing,helper_failed,helper_restarted,helper_invocation_drift,helper_start_drift,helper_late_restart}
 require_pass TestLegacyNodeSource TestLegacyNodeSource/{stable,unknown,modern,wrong_agent,wrong_manifest,wrong_release,changed_history,changed_plan,changed_preflight,missing_target,retained_target,generation,envelope,floor,authorization}
 require_pass TestReviewLegacyNode TestReviewLegacyNode/{stable,unknown_source,modern_source,other_archive,plan,previous_start,invocation,plain,short,exit,anchor,expired,late,helper,helper_invocation,forwarding,node_executable,process_drift,generation,cgroup,canceled}
 require_pass TestReviewLegacyNode/restart_watch_{anchor,dispatch,process,generation,journal,expired,receipt,prefix,form,times,retain,late_marker,late_cancel,late_clock}

@@ -10940,3 +10940,21 @@ interruption suites under the race detector passed. The runner requires
 98 distinct subtests plus the parent. Linux still needs to demonstrate
 the staged and renamed marker states after process death. This leaves
 power loss and installed service recovery unverified.
+
+### Rollback digest and helper continuity on 26 December
+
+S08 [lost reply recovery](../../design/upgrade-report.md#recovering-a-lost-promotion-reply)
+passed after a separate writer exited at the write, file sync and directory
+sync of the new digest row. The reader synced the row and directory before
+review, checked health and the issuer twice and retained the original row.
+The rollback history and intent suites passed under the race detector
+except for the foreign-owner check, which requires root in Linux CI.
+The fixture supplies the independently confirmed digest as a test input.
+
+The [active helper comparison](../../design/upgrade-report.md#running-node-continuity)
+now checks invocation and start time across executable hashing and the
+final query with the node stopped or running. Linux AMD64 compilation,
+native and Linux vet and runner shell syntax passed. Hosted Linux must
+run the eleven new service cases and three writer exits. These samples
+leave exclusive service ownership, independent custody and installed
+interruption recovery open.
