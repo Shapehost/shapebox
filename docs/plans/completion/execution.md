@@ -10571,3 +10571,19 @@ five minutes. The alternative requires at least 30 seconds of RST and
 an observed partial phase before the fault clears. Failed and aborted
 attempts can still record early termination. Race tests and vet passed
 for the validator and CLI. No installed drill or soak ran.
+
+### Detached SQL witness and release comparison on 25 December
+
+S04 [standalone restart tests](../../design/teardown-freshness.md#detached-witness-signing-across-sql-issuer-restart)
+passed locally with PostgreSQL 16 under the Go race detector with a fresh witness
+process per challenge. Ordinary review and pre-apply each ran nine issuers.
+Paired custody used 127 witness processes and paired signing used 161.
+Each of the four databases recorded exactly one disclosure. Linux AMD64
+integration vet and the owner lock and host path guards passed. Hosted
+verification of this change remains pending. Installed custody remains open.
+
+S09 [hosted comparison](https://github.com/Shapehost/shapebox/actions/runs/51847726620/job/160294588756)
+at PR head `86b6a77d2` confirmed matching archive and companion payloads
+from both builders. The companion SHA-256 was
+`c0d14e99bac834882aebd232a00cbb006971350574774eb5907eaa3bd7dced3f`.
+This covers the disposable Linux AMD64 build only.

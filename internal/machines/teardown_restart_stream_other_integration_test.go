@@ -24,3 +24,8 @@ func restartWitnessAuthority(t *testing.T, _ teardownAssignmentAnchor, _ [32]byt
 	t.Fatal("no Unix witness streams")
 	return teardownAssignmentAuthority{}
 }
+
+func restartExportWitness(t *testing.T, _, _ *sql.DB, _ context.Context, _ teardownReviewScope, _ func(teardownAssignmentAnchor) teardownAssignmentReview) (teardownAssignmentAuthority, teardownExportPins, teardownExportApprover, map[[32]byte]bool) {
+	t.Skip("restart witness requires Unix descriptor passing")
+	return teardownAssignmentAuthority{}, teardownExportPins{}, nil, nil
+}

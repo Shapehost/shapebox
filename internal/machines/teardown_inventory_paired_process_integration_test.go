@@ -25,7 +25,7 @@ import (
 )
 
 // Only synthetic data and disposable non-superuser logins cross the
-// private fixture pipe. The parent keeps the witness and signing keys.
+// private fixture pipe. The parent keeps the response key. A separate process signs witness replies.
 type restartInput struct {
 	SelectorPath                                 string
 	Enrollment                                   *teardownEnrollmentPin
@@ -198,6 +198,13 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		runPairedResponder(t)
 		return
 	}
+	// Keep each independent export within the per-key replay limit.
+	for _, group := range []string{"custody", "signing"} {
+		t.Run(group, func(t *testing.T) { checkPairedRestart(t, group) })
+	}
+}
+
+func checkPairedRestart(t *testing.T, group string) {
 	f, role, pool, login := assignmentReaderLogin(t)
 	if f.OwnerURL == "" || login == "" {
 		t.Skip("child pools require a disposable PostgreSQL URL")
@@ -206,13 +213,14 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, t.Context() }
 	defer func() { machinesDatabase = prior }()
 	checkMixedSnapshotOwners(t, "authorized", func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, _ Command) {
-		authority, tip, nonces := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
-		pins, approve := testExportApprovals(t, f.Owner, scope, tip)
 		source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 		signed, err := s.reviewTeardownJournal(ctx, source, func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }, time.Now)
 		if err != nil || signed == nil {
 			t.Fatal("paired review failed")
 		}
+		authority, pins, approve, nonces := restartExportWitness(t, f.Owner, pool, ctx, scope, func(teardownAssignmentAnchor) teardownAssignmentReview {
+			return teardownAssignmentReview{inventory: *signed}
+		})
 		out, state, err := s.releaseTeardownPairsWithRefresh(ctx, NewStore(pool), authority, pins, source, *signed, approve)
 		if err != nil || state == nil || out == nil {
 			t.Fatal("paired export failed")
@@ -274,105 +282,109 @@ func TestTeardownPairedIssuerRestart(t *testing.T) {
 		// Each helper has exited and closed both pools before its successor starts.
 		success()
 		success()
-		changed := input
-		changed.Scope.Installation.DataIdentity[0] ^= 1
-		challengeResponder(t, changed, authority, private, "foreign scope")
-		changed = input
-		changed.Scope.Schema += "other"
-		challengeResponder(t, changed, authority, private, "foreign scope")
-		changed = input
-		changed.AnchorPath = altered.AnchorPath // valid file, different retained commitment
-		challengeResponder(t, changed, authority, private, "wrong anchor pin")
-		changed = input
-		changed.RecordPin[0] ^= 1
-		changed.retainAnchor(t)
-		challengeResponder(t, changed, authority, private, "wrong record pin")
-		challengeResponder(t, altered, authority, private, "altered approval")
-		if err := os.Chmod(input.RecordPath, 0644); err != nil {
-			t.Fatal(err)
-		}
-		challengeResponder(t, input, authority, private, "public record")
-		if err := os.Chmod(input.RecordPath, 0600); err != nil {
-			t.Fatal(err)
-		}
-		changed = input
-		changed.Plan.Graph[0] ^= 1
-		challengeResponder(t, changed, authority, private, "changed graph")
-		changed = input
-		changed.Custody.Pin[0] ^= 1
-		changed.retainAnchor(t)
-		challengeResponder(t, changed, authority, private, "wrong reference")
-		// The envelope and its reference are valid for the same observation
-		// and plan, but the reviewed node record differs. Reject before signing.
-		changed = input
-		other := sha256.Sum256([]byte("different locked review"))
-		changed.Custody = writeJointCustody(t, ctx, input.Expected, other, commitment)
-		changed.retainAnchor(t)
-		challengeResponder(t, changed, authority, private, "different locked review")
-		changed = input
-		// Even a separately pinned file cannot omit the locked review.
-		missing := pairedIssuerAnchor{Pins: input.Pins, Expected: input.Expected, RecordPin: input.RecordPin, ReferencePin: input.Custody.Pin, Witness: input.Witness, ResponseKey: input.ResponseKey}
-		body, err := json.Marshal(missing)
-		if err != nil {
-			t.Fatal(err)
-		}
-		bad := append([]byte(pairedIssuerAnchorDomain), body...)
-		changed.AnchorPath, changed.AnchorPin = saveRestartRecord(t, bad), sha256.Sum256(bad)
-		// The separate custodian still supplies the original digest. Exercise
-		// the file reader directly with matching digests for both files.
-		validAnchor, err := openPairedAnchor(ctx, input.AnchorPath, input.AnchorPin)
-		if err != nil {
-			t.Fatal(err)
-		}
-		validAnchor.close()
-		if held, err := openPairedAnchor(ctx, changed.AnchorPath, changed.AnchorPin); held != nil || !errors.Is(err, ErrConflict) {
-			if held != nil {
-				held.close()
+		if group == "custody" {
+			changed := input
+			changed.Scope.Installation.DataIdentity[0] ^= 1
+			challengeResponder(t, changed, authority, private, "foreign scope")
+			changed = input
+			changed.Scope.Schema += "other"
+			challengeResponder(t, changed, authority, private, "foreign scope")
+			changed = input
+			changed.AnchorPath = altered.AnchorPath // valid file, different retained commitment
+			challengeResponder(t, changed, authority, private, "wrong anchor pin")
+			changed = input
+			changed.RecordPin[0] ^= 1
+			changed.retainAnchor(t)
+			challengeResponder(t, changed, authority, private, "wrong record pin")
+			challengeResponder(t, altered, authority, private, "altered approval")
+			if err := os.Chmod(input.RecordPath, 0644); err != nil {
+				t.Fatal(err)
 			}
-			t.Fatal("accepted a pinned anchor without the locked review", err)
-		}
-		challengeResponder(t, changed, authority, private, "missing locked review")
-		challengeResponder(t, input, authority, private, "changed commitment")
-		challengeResponder(t, input, authority, private, "lost custody")
-		success()
-		for _, scenario := range []string{"changed record", "lost record", "replaced record", "replaced reference"} {
-			before := len(nonces)
-			challengeResponder(t, input, authority, private, scenario)
-			if len(nonces) != before+8 {
-				t.Fatal("unexpected witness count at final custody check", scenario)
+			challengeResponder(t, input, authority, private, "public record")
+			if err := os.Chmod(input.RecordPath, 0600); err != nil {
+				t.Fatal(err)
 			}
-			success()
-		}
-		beforeSign := len(nonces)
-		challengeResponder(t, input, authority, private, "pre-sign reference")
-		if len(nonces) != beforeSign+6 {
-			t.Fatal("missing sixth witness observation")
-		}
-		success()
-		for _, late := range []string{"late reference", "late record", "late envelope", "late anchor", "late scope"} {
-			before := len(nonces)
-			challengeResponder(t, input, authority, private, late)
-			if len(nonces) != before+10 {
-				t.Fatal("missing final witness observation", late)
+			changed = input
+			changed.Plan.Graph[0] ^= 1
+			challengeResponder(t, changed, authority, private, "changed graph")
+			changed = input
+			changed.Custody.Pin[0] ^= 1
+			changed.retainAnchor(t)
+			challengeResponder(t, changed, authority, private, "wrong reference")
+			// The envelope and its reference are valid for the same observation
+			// and plan, but the reviewed node record differs. Reject before signing.
+			changed = input
+			other := sha256.Sum256([]byte("different locked review"))
+			changed.Custody = writeJointCustody(t, ctx, input.Expected, other, commitment)
+			changed.retainAnchor(t)
+			challengeResponder(t, changed, authority, private, "different locked review")
+			changed = input
+			// Even a separately pinned file cannot omit the locked review.
+			missing := pairedIssuerAnchor{Pins: input.Pins, Expected: input.Expected, RecordPin: input.RecordPin, ReferencePin: input.Custody.Pin, Witness: input.Witness, ResponseKey: input.ResponseKey}
+			body, err := json.Marshal(missing)
+			if err != nil {
+				t.Fatal(err)
 			}
-			success()
-		}
-		for _, admin := range []string{pins.Scope.Actor, pins.SecondAdmin} {
-			set := func(enabled bool) {
-				t.Helper()
-				res, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET platform_admin=$1 WHERE id=$2", enabled, admin)
-				if err != nil {
-					t.Fatal("changing fixture administrator")
+			bad := append([]byte(pairedIssuerAnchorDomain), body...)
+			changed.AnchorPath, changed.AnchorPin = saveRestartRecord(t, bad), sha256.Sum256(bad)
+			// The separate custodian still supplies the original digest. Exercise
+			// the file reader directly with matching digests for both files.
+			validAnchor, err := openPairedAnchor(ctx, input.AnchorPath, input.AnchorPin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			validAnchor.close()
+			if held, err := openPairedAnchor(ctx, changed.AnchorPath, changed.AnchorPin); held != nil || !errors.Is(err, ErrConflict) {
+				if held != nil {
+					held.close()
 				}
-				if n, err := res.RowsAffected(); err != nil || n != 1 {
-					t.Fatal("missing fixture administrator")
-				}
+				t.Fatal("accepted a pinned anchor without the locked review", err)
 			}
-			set(false)
-			challengeResponder(t, input, authority, private, "demoted")
-			set(true)
+			challengeResponder(t, changed, authority, private, "missing locked review")
+			challengeResponder(t, input, authority, private, "changed commitment")
+			challengeResponder(t, input, authority, private, "lost custody")
 			success()
+			for _, scenario := range []string{"changed record", "lost record", "replaced record", "replaced reference"} {
+				before := len(nonces)
+				challengeResponder(t, input, authority, private, scenario)
+				if len(nonces) != before+8 {
+					t.Fatal("unexpected witness count at final custody check", scenario)
+				}
+				success()
+			}
+		} else {
+			beforeSign := len(nonces)
+			challengeResponder(t, input, authority, private, "pre-sign reference")
+			if len(nonces) != beforeSign+6 {
+				t.Fatal("missing sixth witness observation")
+			}
+			success()
+			for _, late := range []string{"late reference", "late record", "late envelope", "late anchor", "late scope"} {
+				before := len(nonces)
+				challengeResponder(t, input, authority, private, late)
+				if len(nonces) != before+10 {
+					t.Fatal("missing final witness observation", late)
+				}
+				success()
+			}
+			for _, admin := range []string{pins.Scope.Actor, pins.SecondAdmin} {
+				set := func(enabled bool) {
+					t.Helper()
+					res, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET platform_admin=$1 WHERE id=$2", enabled, admin)
+					if err != nil {
+						t.Fatal("changing fixture administrator")
+					}
+					if n, err := res.RowsAffected(); err != nil || n != 1 {
+						t.Fatal("missing fixture administrator")
+					}
+				}
+				set(false)
+				challengeResponder(t, input, authority, private, "demoted")
+				set(true)
+				success()
+			}
 		}
+		t.Logf("%s used %d separate witness processes", group, len(nonces))
 		var count int
 		if err := f.Owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&count); err != nil || count != 1 {
 			t.Fatal("expected exactly one disclosure")

@@ -191,6 +191,9 @@ for purpose in review pre-apply; do
   grep -Fq -- "--- PASS: TestTeardownAssignmentIssuerRestart/$purpose (" "$tmp/result"
   grep -Fq -- "$purpose assignment issuer signatures rejected for the opposite purpose" "$tmp/result"
 done
+for group in custody signing; do
+  grep -Fq -- "--- PASS: TestTeardownPairedIssuerRestart/$group (" "$tmp/result"
+done
 for scenario in initial stale recovered; do
   grep -Eq "^[[:space:]]+--- PASS: TestAssignmentCustodyProcess/$scenario [(]" "$tmp/result"
 done

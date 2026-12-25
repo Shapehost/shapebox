@@ -1470,8 +1470,8 @@ the other purpose with the same nonce and plan.
 
 Both runs passed locally under the race detector on 25 December. Each
 withheld replies on administrator demotion, reservation drift, original
-or restart command changes and custody substitution. The supervisor still
-provides the witness response. This exercise neither authorizes an
+or restart command changes and custody substitution. The initial run used a supervisor
+for witness replies. This exercise neither authorizes an
 installed issuer nor applies a teardown.
 
 ### Private streams across SQL issuer restart
@@ -1490,7 +1490,23 @@ Only node ID and nonce travel to the witness. Neither SQL pool can have
 a checked-out connection at that point. The paired fixture still replaces
 files during challenges six and ten, before and after signing.
 
-The supervisor still signs witness replies in these SQL fixtures. The
-separate witness process and account tests cover different boundaries.
-An installed operator must still establish independent custody, current
-history and peer completion for each installation.
+### Detached witness signing across SQL issuer restart
+
+In the two standalone restart tests the [fixture coordinator](../../internal/machines/teardown_restart_witness_integration_test.go)
+reads the initial audit history through the restricted reader. It checks
+both approval signatures against the inventory and allows one transition
+to the exact approved export row. It publishes a detached snapshot for
+each phase. A separate writer retains the corresponding digest and exits.
+
+Each challenge starts a witness process with no SQL login. The coordinator
+waits for exit and checks the retained digest before relaying the signed
+reply to the issuer. The witness seed stays out of the coordinator's
+memory. The two ordinary purposes use separate exports. Paired custody
+and signing cases each start with a fresh database and key to stay within
+the 256-challenge replay limit. Each database must contain exactly one
+disclosure.
+
+These processes share an account. The coordinator still selects SQL
+snapshots and controls both approval keys. The joint comparator fixtures
+and the account isolation tests exercise separate boundaries. Independent
+installed retention and approval remain open.

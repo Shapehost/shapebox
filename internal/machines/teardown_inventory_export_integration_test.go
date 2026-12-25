@@ -133,10 +133,26 @@ func testAssignmentAuthority(t *testing.T, owner, pool *sql.DB, ctx context.Cont
 }
 
 func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, set teardownproof.Assignments, consume inventoryConsumer, revalidationKey ...ed25519.PrivateKey) {
+	inspectExportWithWitness(t, owner, pool, s, ctx, scope, key, set, consume, false, revalidationKey...)
+}
+
+func inspectExportWithWitness(t *testing.T, owner, pool *sql.DB, s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, set teardownproof.Assignments, consume inventoryConsumer, processWitness bool, revalidationKey ...ed25519.PrivateKey) {
 	t.Helper()
-	authority, tip, nonces := testAssignmentAuthority(t, owner, pool, ctx, scope)
-	pins, approve := testExportApprovals(t, owner, scope, tip)
 	var body, sig []byte
+	var authority teardownAssignmentAuthority
+	var pins teardownExportPins
+	var approve teardownExportApprover
+	var nonces map[[32]byte]bool
+	if processWitness {
+		authority, pins, approve, nonces = restartExportWitness(t, owner, pool, ctx, scope, func(tip teardownAssignmentAnchor) teardownAssignmentReview {
+			return teardownAssignmentReview{inventory: teardownSignedReview{Body: body, Signature: sig}, head: verifiedAssignmentHead{Anchor: tip, AssignmentsSHA256: set.SHA256()}}
+		})
+	} else {
+		var tip teardownAssignmentAnchor
+		authority, tip, nonces = testAssignmentAuthority(t, owner, pool, ctx, scope)
+		pins, approve = testExportApprovals(t, owner, scope, tip)
+	}
+	tip := pins.Tip
 	reads, signs := 0, 0
 	result, err := s.reviewAndReleaseTeardownAssignments(ctx, NewStore(pool), authority, pins, func(context.Context) (teardownReviewScope, error) { reads++; return scope, nil }, func(_ context.Context, b []byte) ([]byte, error) {
 		signs++

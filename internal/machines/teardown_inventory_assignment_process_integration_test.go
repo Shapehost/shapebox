@@ -83,7 +83,7 @@ func checkAssignmentIssuerRestart(t *testing.T, purpose string) {
 	var authority teardownAssignmentAuthority
 	var expected assignmentIssuerAnchor
 	var plan teardownproof.AssignmentPlan
-	inspectAssignmentExport(t, f.Owner, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
+	inspectExportWithWitness(t, f.Owner, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
 		checkpoint, err := json.Marshal(p.Head)
 		if err != nil {
 			t.Fatal(err)
@@ -181,7 +181,7 @@ func checkAssignmentIssuerRestart(t *testing.T, purpose string) {
 		}
 		setup.IssuerPath, setup.PlanPath = paths.Issuer, paths.Plan
 		authority = p.Authority
-	}, signer)
+	}, true, signer)
 
 	var previous []byte
 	seen := make(map[[32]byte]bool)
