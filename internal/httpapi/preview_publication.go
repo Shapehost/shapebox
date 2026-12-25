@@ -83,6 +83,10 @@ func (p *CustomerPublication) monitor(current func(context.Context) bool, retire
 		case <-p.ctx.Done():
 			return
 		case <-tick.C:
+			// A slow check can leave both the timer and cancellation ready.
+			if p.ctx.Err() != nil {
+				return
+			}
 			if current(p.ctx) {
 				misses = 0
 				continue

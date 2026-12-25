@@ -8347,3 +8347,17 @@ stopped. The runner rejected each of five simulated skips.
 
 This local run used the integration binary with CGO disabled. Hosted
 execution, installed failover and public routing remain unverified.
+
+## Preview shutdown with a pending tick on 25 December
+
+A canceled approval check held past the next tick reproduced a retry
+in the [publication monitor](../../../internal/httpapi/preview_publication.go).
+The monitor now checks cancellation after receiving the tick. Shutdown
+still waits for any check already in flight. The [test](../../../internal/httpapi/preview_publication_test.go)
+repeats the timing scenario 20 times because Go can select either
+ready case.
+
+Recovery and cancellation passed 100 shuffled runs with race detection.
+The disposable PostgreSQL 16.16 fixture passed expiry, database loss
+and operator withdrawal and the server stopped. This covers local
+publication shutdown. Public gateway behavior remains unverified.
