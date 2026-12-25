@@ -1213,3 +1213,22 @@ binds the ordered proofs. The responder must still replay the actual
 journal. Keep the archive independent from the current digest directory
 and installation. A successful reopen in a fixture cannot establish
 independent custody or authorize an installed upgrade.
+
+## Serving a reopened inventory
+
+The [Linux responder](../../internal/serviceinstall/upgrade_inventory_current_linux.go)
+needs the current digest from an independent custodian even after a
+restart. It refuses to derive that value from the archive or local
+digest history. An older installation journal, archive and digest prefix
+can agree with each other after the newest records disappear.
+
+The responder checks the existing installation lock and takes the digest
+directory lock for the entire challenge. It requires distinct directories
+for DATA, the archive and the digest history. It reads the archive and
+checks the digest history on each side of signing. Changed record
+identities, an unexpected head or a concurrent change during sync
+invalidate the response. First delivery also requires the exact retained
+terminal marker and binds the signature to the report capability.
+
+The operator must protect the directory names and supply the independent
+digest. The local reader cannot detect rollback of all copies together.

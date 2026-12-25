@@ -10284,3 +10284,15 @@ host paths. The two foreign-owner cases skipped locally and require Linux
 CI. Hosted verification also covers both rollback paths with the archive
 and digest directories reopened separately. Independent retention and
 installed recovery remain open.
+
+### Reopened inventory challenges on 25 December
+
+S08 verified ten observer refusals and both signed receipt replays in the
+[Linux job at b4cbbd62e](https://github.com/Shapehost/shapebox/actions/runs/51835982965/job/160255459712).
+The [stored responder](../../design/upgrade-report.md#serving-a-reopened-inventory)
+now checks the externally retained digest across both replays. Hosted CI
+requires 21 planning cases, including removal of a complete suffix, and
+six first-delivery cases. These Linux cases await execution. The local
+run passed 52 top-level race tests, owner lock and host path guards,
+shell syntax and Linux integration vet. Two ownership cases require root
+and skipped locally. Independent custody and installed recovery remain open.

@@ -100,11 +100,13 @@ func testCapturedRollback(t *testing.T, data *os.File, f *upgradeFixture, catalo
 	if err != nil || latest != digest || latest != signed.digest() {
 		t.Fatal("lost promoted successor", err)
 	}
-	current := fixtureCurrentResponder(s, key, &signed, upgradeJournalScanner(data))
-	current.latest = latest
+	current := fixtureCurrentResponder(s, key, &signed, nil)
+	current.latest = digest
 	current.issuer = issuer
-	current.observe = func(step context.Context) (upgradeCurrentReply, error) { return archive.load(step, latest) }
-	s.Fetch = current.reply
+	current.observe = nil
+	s.Fetch = func(step context.Context, node string, nonce [32]byte) (upgradeCurrentReply, error) {
+		return current.replyStoredLocked(step, data, pins, archive, node, nonce)
+	}
 	used, err := s.readJournal(ctx, data)
 	if err != nil || len(used) != 1 || used[f.b.AuthorizationSHA256] != f.a.ID {
 		t.Fatal("signed replay lost the rollback authorization", err)
@@ -119,7 +121,9 @@ func testCapturedRollback(t *testing.T, data *os.File, f *upgradeFixture, catalo
 		t.Fatal("proof change did not change digest")
 	}
 	journalOK(t, os.Rename(filepath.Join(archivePath, other+".snapshot"), filepath.Join(archivePath, latest+".snapshot")))
-	requireCurrentRefusal(t, ctx, current, s.NodeID, [32]byte{1})
+	if _, _, err := s.current(ctx); err != ErrRecoveryRequired {
+		t.Fatal("accepted substituted proof")
+	}
 	if got, err := pins.current(ctx); err != nil || got != latest {
 		t.Fatal("archive change moved the independent pin", err)
 	}
