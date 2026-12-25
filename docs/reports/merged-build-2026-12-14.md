@@ -292,5 +292,7 @@ the following SHA-256 digests for `v0.0.0-ci`.
 | Archive | `5708bfa5bef89438177b1b17811e1a645ca0811af5f94a739494fc19e9c072e1` |
 | Companion | `f9a7e8b951e3f29acebb87fbf402a0c4b5bbcc2daf1dc359ad9bd84f9f191a4a` |
 
+The [comparison job](https://github.com/Shapehost/shapebox/actions/runs/51775667170/job/160067429237)
+confirmed matching payloads with distinct disposable publisher IDs.
 These values identify the test merge only. A release from a different
 commit requires its own build and review.

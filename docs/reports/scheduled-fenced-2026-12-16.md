@@ -287,3 +287,19 @@ fixture does not establish an installed recovery time objective.
 At `a25eb3f90` the local race tests also passed for all four manifest
 pin CLI paths, exact backup bytes, malformed and mismatched pins and a
 different valid seal of the same backup.
+
+## Corrupt read before target writes on 25 December
+
+The [hosted restore job](https://github.com/Shapehost/shapebox/actions/runs/51776409861/job/160065491705)
+at `d0f273a65` logged 168 passes without skips across the job.
+After source removal, the reader flipped one bit in a chunk without
+changing the byte count or the stored object. Restore reported the
+expected publication failure with zero verified references and zero
+logical MiB credited. The target schema, keys and receipt were untouched.
+
+Retrying with the intact reader rehashed both 128 MiB disks. The scratch
+check covered 132 tables and 187 rows. The 3.742 seconds through fenced
+verification included refusal and target setup. Takeover passed separately.
+The store and both PostgreSQL servers stopped. Cleanup found no target
+database, temporary source database or test roles. The [worker cases](m4-recovery-2026-12-16.md#worker-recovery-from-disposable-s3-on-25-december)
+ran on the same host. Independent recovery remains open.
