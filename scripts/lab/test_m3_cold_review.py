@@ -51,7 +51,10 @@ class ColdReview(unittest.TestCase):
                 review.cold_published(changed, self.merge)
 
     def test_unique_exact_merge(self):
-        for reference in ('', self.reference[:-1], self.reference.replace(self.merge, 'b' * 40),
+        for reference in (self.reference + '\n> **25 December publication hold.**',
+                          self.reference + '\n> **25 December publication\n>   hold.**',
+                          self.reference + '\nmerge=' + 'b' * 40,
+                          '', self.reference[:-1], self.reference.replace(self.merge, 'b' * 40),
                           self.reference + '\n' + self.reference,
                           self.reference + '\n' + self.reference.replace(self.merge, 'b' * 40)):
             with self.subTest(reference=reference), self.assertRaises(ValueError):

@@ -35,8 +35,7 @@ def require(condition):
         raise ValueError('M3 executor review failed')
 
 
-def published(text, merge):
-    heading = '### Current executor pins'
+def current_section(text, heading, merge):
     lines = text.splitlines()
     require(lines.count(heading) == 1 and re.fullmatch('[0-9a-f]{40}', merge))
     body = []
@@ -44,7 +43,18 @@ def published(text, merge):
         if line.startswith('#'):
             break
         body.append(line)
-    require(any(line.startswith('`' + merge + '`. ') for line in body))
+    prose = ' '.join(line.lstrip(' >\t') for line in body)
+    require(not re.search(r'publication\s+hold', prose, re.IGNORECASE))
+    # A historical citation outside this section cannot authorize staging.
+    references = re.findall(r'(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])', '\n'.join(body))
+    require(references == [merge] * (2 if heading == '### Current executor pins' else 1))
+    return body
+
+
+def published(text, merge):
+    body = current_section(text, '### Current executor pins', merge)
+    require(any(line.startswith("`" + merge + "`. ") for line in body))
+    require([line for line in body if line.strip().startswith('merge=')] == ['merge=' + merge])
     rows = [line for line in body if line.lstrip().startswith('|')]
     pins = {}
     for header, names in [('File', SOURCES), ('Generated file', GENERATED)]:
@@ -60,14 +70,7 @@ def published(text, merge):
 
 
 def cold_published(text, merge):
-    heading = '## Reviewed cold package'
-    lines = text.splitlines()
-    require(lines.count(heading) == 1 and re.fullmatch('[0-9a-f]{40}', merge))
-    body = []
-    for line in lines[lines.index(heading) + 1:]:
-        if line.startswith('#'):
-            break
-        body.append(line)
+    body = current_section(text, '## Reviewed cold package', merge)
     citations = [line for line in body if line.startswith('Use PR ')]
     require(len(citations) == 1 and re.fullmatch(
         r'Use PR #[1-9][0-9]* merge `' + merge + r'`\.', citations[0]))
