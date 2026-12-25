@@ -52,6 +52,22 @@ Common evidence keys for every drill: `revision`, `environment`, `fixture_invent
 
 **Evidence.** `fault_window`, `guest_counter`, `plan_during`, `plan_after`, `runtime_identity`, `incarnation_count`.
 
+Record the actual rule changes in UTC. Keep the sanitized rule log or its
+digest in `observations.fault_window`. Set `fault_injected_at` when the
+first rule takes effect and `fault_cleared_at` when the last one is removed.
+Fill the network template's top-level `partition` object as follows.
+
+| `variant` | `partial_started_at` | Timing required for a pass |
+| --- | --- | --- |
+| `blackhole` | `null` | At least five minutes from injection to removal |
+| `rst_then_partial` | RFC 3339 timestamp when partial access replaced RST | At least 30 seconds from injection to transition, then a positive interval before removal |
+
+Preserve shorter attempts as failed or aborted records. If the transition
+never occurred, leave the timestamp null. Older records without a variant
+cannot establish a pass. Keep the originals and use contemporaneous
+evidence for any correction. Check the actual rules and all expected
+behaviour separately. See the [timing cases](../reports/s35-drill-records-2026-12-14.md#network-partition-timing-on-25-december).
+
 **Cleanup.** Remove the owned rule set and verify that nothing remains. Then run typed stop/delete for the fixtures and verify on A and B that cgroups, netns, taps and reservations are released.
 
 **Local coverage.** `TestPartitionedNodeKeepsRuntimeAndMutatesNothing` (nodeclient), `TestPartitionedNodeRuntimeStaysAmbiguousAndBound` (machines, PostgreSQL), `TestProxyForwardRefuseBlackholeAndRestore` (faultnet), `TestReceiveCommandPersistsBeforeAckAndRetriesAcrossRestart` (nodeclient).

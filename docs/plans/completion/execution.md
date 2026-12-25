@@ -10562,3 +10562,12 @@ three receipts, four browser licences and 63 vendor payloads. Both
 The disposable publishers produced different signed manifests. These
 runs establish the browser comparison on generated output. Public main
 verification, production key custody and independent review remain open.
+
+### Network partition records on 25 December
+
+S35 [record checks](../../reports/s35-drill-records-2026-12-14.md#network-partition-timing-on-25-december)
+now reject a pass without a variant. A blackhole must last at least
+five minutes. The alternative requires at least 30 seconds of RST and
+an observed partial phase before the fault clears. Failed and aborted
+attempts can still record early termination. Race tests and vet passed
+for the validator and CLI. No installed drill or soak ran.
