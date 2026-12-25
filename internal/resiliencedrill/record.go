@@ -31,21 +31,30 @@ type NetworkPartition struct {
 	PartialStartedAt *time.Time `json:"partial_started_at"`
 }
 
+// ObjectStoreOutage records the injection point and the instants when
+// publication worker passes finished. An unknown count differs from zero.
+type ObjectStoreOutage struct {
+	Variant      string      `json:"variant"`
+	StoredChunks *int        `json:"stored_chunks"`
+	WorkerPasses []time.Time `json:"worker_passes"`
+}
+
 // Record is the sanitized evidence of one installed drill run. Observations
 // map each required evidence key to a short sanitized value or a non-secret
 // artifact identifier (for example a SHA-256 of a stored log).
 type Record struct {
-	Version         int               `json:"version"`
-	DrillID         string            `json:"drill_id"`
-	Revision        string            `json:"revision"`
-	Environment     string            `json:"environment"`
-	StartedAt       time.Time         `json:"started_at"`
-	FaultInjectedAt time.Time         `json:"fault_injected_at"`
-	FaultClearedAt  time.Time         `json:"fault_cleared_at"`
-	FinishedAt      time.Time         `json:"finished_at"`
-	Partition       *NetworkPartition `json:"partition,omitempty"`
-	Observations    map[string]string `json:"observations"`
-	Verdict         string            `json:"verdict"`
+	Version           int                `json:"version"`
+	DrillID           string             `json:"drill_id"`
+	Revision          string             `json:"revision"`
+	Environment       string             `json:"environment"`
+	StartedAt         time.Time          `json:"started_at"`
+	FaultInjectedAt   time.Time          `json:"fault_injected_at"`
+	FaultClearedAt    time.Time          `json:"fault_cleared_at"`
+	FinishedAt        time.Time          `json:"finished_at"`
+	Partition         *NetworkPartition  `json:"partition,omitempty"`
+	ObjectStoreOutage *ObjectStoreOutage `json:"object_store_outage,omitempty"`
+	Observations      map[string]string  `json:"observations"`
+	Verdict           string             `json:"verdict"`
 	// Deviations lists every expected safe behaviour that did not hold. A
 	// passed record has none.
 	Deviations      []string `json:"deviations"`
@@ -115,6 +124,9 @@ func ValidateRecord(rec Record) error {
 		}
 	}
 	if err := validatePartition(rec); err != nil {
+		return err
+	}
+	if err := validateObjectStoreOutage(rec); err != nil {
 		return err
 	}
 	required := map[string]bool{}
@@ -201,6 +213,49 @@ func validatePartition(rec Record) error {
 		}
 	default:
 		return invalid("unknown network partition variant")
+	}
+	return nil
+}
+
+func validateObjectStoreOutage(rec Record) error {
+	o := rec.ObjectStoreOutage
+	if rec.DrillID != "m7-object-store-outage" {
+		if o != nil {
+			return invalid("object store outage supplied for a different drill")
+		}
+		return nil
+	}
+	passed := rec.Verdict == VerdictPassed
+	if o == nil || o.Variant == "" && o.StoredChunks == nil && len(o.WorkerPasses) == 0 {
+		if passed {
+			return invalid("a passed object store outage requires the injection point and worker passes")
+		}
+		return nil
+	}
+	switch o.Variant {
+	case "before_first_put", "mid_upload", "at_manifest":
+	default:
+		return invalid("unknown object store outage variant")
+	}
+	if o.StoredChunks != nil && *o.StoredChunks < 0 {
+		return invalid("negative stored chunk count")
+	}
+	for i, at := range o.WorkerPasses {
+		if at.IsZero() || at.Before(rec.FaultInjectedAt) || !at.Before(rec.FaultClearedAt) {
+			return invalid("publication worker pass outside the outage")
+		}
+		if i > 0 && !at.After(o.WorkerPasses[i-1]) {
+			return invalid("publication worker passes must be strictly increasing")
+		}
+	}
+	// Keep interrupted attempts and deviations from the intended fault.
+	if passed {
+		if o.StoredChunks == nil || (*o.StoredChunks == 0) != (o.Variant == "before_first_put") {
+			return invalid("a passed outage requires a stored chunk count consistent with its injection point")
+		}
+		if len(o.WorkerPasses) < 3 {
+			return invalid("a passed outage requires at least three publication worker passes")
+		}
 	}
 	return nil
 }

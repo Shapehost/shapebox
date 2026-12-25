@@ -275,3 +275,28 @@ never occurred, leave the timestamp null. Older records without a variant
 cannot establish a pass. Keep the originals and use contemporaneous
 evidence for any correction. Check the actual rules and all expected
 behaviour separately. See the [timing cases](../reports/s35-drill-records-2026-12-14.md#network-partition-timing-on-25-december).
+
+## Object store outage timing
+
+Use the top-level `object_store_outage` field in the outage template.
+Set `variant` from the observed interruption point and `stored_chunks`
+from the number of chunks already stored for this publication at injection.
+
+| Variant | Stored chunks | Evidence to compare |
+| --- | --- | --- |
+| `before_first_put` | Explicit zero | First chunk PUT met the outage |
+| `mid_upload` | At least one | Chunk upload was still in progress |
+| `at_manifest` | At least one | All required chunks were present and the manifest write met the outage |
+
+In `worker_passes`, enter an array of UTC RFC 3339 timestamps for completed
+publication worker passes for the same publication. A pass requires at
+least three distinct entries in increasing order, at or after
+`fault_injected_at` and strictly before `fault_cleared_at`. Count each
+worker pass once, regardless of how many requests it issued. Retain the
+sanitized worker log reference with `observations.publication_states`.
+Compare the journal, object listing and request log independently to verify
+the injection point, pending state, retry behaviour and recovery.
+
+Keep shorter attempts as failed or aborted records. Leave an unknown count
+null. Preserve original records that lack timing evidence and use only
+contemporaneous observations for corrections.

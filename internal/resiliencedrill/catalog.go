@@ -200,7 +200,7 @@ func Catalog() []Drill {
 			},
 			Evidence: []EvidenceItem{
 				{"object_listing_during", "object keys under the publication prefix during the outage (no manifest)"},
-				{"publication_states", "CP publication state timeline"},
+				{"publication_states", "CP publication state timeline and worker log reference. Record the injection point, stored chunk count and worker pass timestamps in object_store_outage."},
 				{"final_manifest", "manifest SHA-256 and independent verification result"},
 			},
 			Cleanup: []string{

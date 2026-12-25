@@ -57,3 +57,20 @@ use both variants in the generated template. Race tests and vet passed
 locally for the validator and CLI. These synthetic timestamps
 cannot establish actual isolation, guest continuity or cleanup. Installed
 execution remains pending.
+
+## Object store outage timing on 25 December
+
+The [record validator](../../internal/resiliencedrill/record.go) requires
+a named injection point, an explicit stored chunk count and three distinct,
+ordered publication worker passes inside the outage for a passing record.
+The local drill library and CLI race tests passed. They check the structure
+of the record. Independent review must still compare the object listing,
+request trace and publication journal with the stated injection point.
+
+The [node fixture](../../internal/nodeclient/publication_outage_test.go)
+previously allowed two backoff deferrals after the first rejection. It now
+advances the retry clock and checks for a new backend refusal on each pass,
+with zero, one or two stored chunks as appropriate. The Linux CI step
+requires all three named variants. Local execution stopped at the Linux
+journal prerequisite before injection. Linux vet passed. Real S3 timeout,
+staging pressure and cross-node restore results remain open.

@@ -10647,3 +10647,10 @@ S42 [checkpoint admission](../../reports/s42-machine-replay-2026-12-14.md#checkp
 passed race tests for the client, CLI and HTTP API, 109 dashboard and
 recovery tests, native and Linux AMD64 vet and a PostgreSQL 16 lifecycle
 test under the race detector. Installed L04 comparison remains open.
+
+### Publication outage rehearsal on 25 December
+
+S35 [outage timing](../../reports/s35-drill-records-2026-12-14.md#object-store-outage-timing-on-25-december)
+passed record and CLI race tests. The node rehearsal now distinguishes
+deferred work from attempts that reached the backend. Its journal needs
+Linux execution. Installed outage and recovery evidence remain open.

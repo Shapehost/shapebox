@@ -38,6 +38,9 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		if d.ID == "m7-network-partition" {
 			r.Partition = &resiliencedrill.NetworkPartition{}
 		}
+		if d.ID == "m7-object-store-outage" {
+			r.ObjectStoreOutage = &resiliencedrill.ObjectStoreOutage{}
+		}
 		for _, e := range d.RequiredEvidence() {
 			r.Observations[e.Key] = ""
 		}

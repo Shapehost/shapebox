@@ -18,6 +18,10 @@ func passedRecord(t *testing.T, id string) Record {
 	if id == "m7-network-partition" {
 		r.Partition = &NetworkPartition{Variant: "blackhole"}
 	}
+	if id == "m7-object-store-outage" {
+		chunks := 1
+		r.ObjectStoreOutage = &ObjectStoreOutage{Variant: "mid_upload", StoredChunks: &chunks, WorkerPasses: []time.Time{r.FaultInjectedAt, start.Add(2 * time.Minute), start.Add(3 * time.Minute)}}
+	}
 	for _, e := range d.RequiredEvidence() {
 		r.Observations[e.Key] = "sha256:" + strings.Repeat("b", 64)
 	}
@@ -95,6 +99,9 @@ func TestAmbiguousDrillRecordsRejected(t *testing.T) {
 		`{"partition":{"variant":"blackhole","variant":"rst_then_partial"}}`,
 		`{"partition":{"partial_started_at":"invalid"}}`,
 		`{"partition":{"unknown":true}}`,
+		`{"object_store_outage":{"stored_chunks":1,"stored_chunks":0}}`,
+		`{"object_store_outage":{"worker_passes":["invalid"]}}`,
+		`{"object_store_outage":{"unknown":true}}`,
 		`{"verdict":"failed","verdict":"passed"}`,
 		`{"cleanup_verified":false,"Cleanup_Verified":true}`,
 		`{"observations":{"plan_during":"token=private","plan_\u0064uring":"safe"}}`,
@@ -198,5 +205,84 @@ func TestNetworkPartitionTiming(t *testing.T) {
 	other.Partition = r.Partition
 	if !errors.Is(ValidateRecord(other), ErrInvalidRecord) {
 		t.Fatal("partition attached to unrelated drill")
+	}
+}
+
+func TestObjectStoreOutageWorkerPasses(t *testing.T) {
+	r := passedRecord(t, "m7-object-store-outage")
+	start, end := r.FaultInjectedAt, r.FaultClearedAt
+	middle := start.Add(time.Minute)
+	last := end.Add(-time.Nanosecond)
+	for _, tc := range []struct {
+		name             string
+		passes           []time.Time
+		pass, incomplete bool
+	}{
+		{"none", nil, false, true},
+		{"short", []time.Time{start, middle}, false, true},
+		{"boundary", []time.Time{start, middle, last}, true, true},
+		{"more", []time.Time{start, middle, middle.Add(time.Minute), last}, true, true},
+		{"before", []time.Time{start.Add(-time.Nanosecond), middle, last}, false, false},
+		{"cleared", []time.Time{start, middle, end}, false, false},
+		{"duplicate", []time.Time{start, middle, middle}, false, false},
+		{"reversed", []time.Time{start, last, middle}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := *r.ObjectStoreOutage
+			o.WorkerPasses = tc.passes
+			checkOutageVerdicts(t, &o, tc.pass, tc.incomplete)
+		})
+	}
+}
+
+func TestObjectStoreOutageInjection(t *testing.T) {
+	o := passedRecord(t, "m7-object-store-outage").ObjectStoreOutage
+	checkOutageVerdicts(t, nil, false, true)
+	checkOutageVerdicts(t, &ObjectStoreOutage{}, false, true)
+	other := passedRecord(t, "m7-node-drain")
+	other.ObjectStoreOutage = o
+	if !errors.Is(ValidateRecord(other), ErrInvalidRecord) {
+		t.Fatal("outage attached to unrelated drill")
+	}
+	negative, zero, one := -1, 0, 1
+	for _, tc := range []struct {
+		variant          string
+		chunks           *int
+		pass, incomplete bool
+	}{
+		{"unknown", &one, false, false},
+		{"mid_upload", &negative, false, false},
+		{"before_first_put", nil, false, true},
+		{"before_first_put", &zero, true, true},
+		{"before_first_put", &one, false, true},
+		{"mid_upload", &zero, false, true},
+		{"mid_upload", &one, true, true},
+		{"at_manifest", &zero, false, true},
+		{"at_manifest", &one, true, true},
+	} {
+		t.Run(tc.variant, func(t *testing.T) {
+			o.Variant, o.StoredChunks = tc.variant, tc.chunks
+			checkOutageVerdicts(t, o, tc.pass, tc.incomplete)
+		})
+	}
+}
+
+func checkOutageVerdicts(t *testing.T, o *ObjectStoreOutage, pass, incomplete bool) {
+	t.Helper()
+	r := passedRecord(t, "m7-object-store-outage")
+	r.ObjectStoreOutage = o
+	for _, verdict := range []string{VerdictPassed, VerdictAborted, VerdictFailed} {
+		r.Verdict = verdict
+		want := pass
+		if verdict != VerdictPassed {
+			want = incomplete
+		}
+		if verdict == VerdictFailed {
+			r.Deviations = []string{"outage interrupted"}
+		}
+		err := ValidateRecord(r)
+		if want && err != nil || !want && !errors.Is(err, ErrInvalidRecord) {
+			t.Errorf("%s: expected valid=%t, got %v", verdict, want, err)
+		}
 	}
 }
