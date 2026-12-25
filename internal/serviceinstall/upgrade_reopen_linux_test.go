@@ -183,9 +183,10 @@ func TestUpgradeReopen(t *testing.T) {
 
 func TestReopenIdentity(t *testing.T) {
 	base, saved := stoppedFixture(t, strings.Repeat("a", 32))
-	for _, name := range []string{"stable", "busy", "missing_identity", "certificate", "revoked", "pending"} {
+	for _, name := range []string{"stable", "shared_data", "busy", "missing_identity", "certificate", "revoked", "pending"} {
 		t.Run(name, func(t *testing.T) {
 			j := newUpgradeJournal(t, 0)
+			journalOK(t, os.Chmod(j.data.Name(), 0700))
 			state := filepath.Dir(j.pending)
 			put := func(path string, body []byte) {
 				journalOK(t, exclusive(path, body, 0600))
@@ -204,6 +205,8 @@ func TestReopenIdentity(t *testing.T) {
 			defer other.Close()
 			compete := func() error { return unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB) }
 			switch name {
+			case "shared_data":
+				journalOK(t, os.Chmod(j.data.Name(), 0755))
 			case "busy":
 				journalOK(t, compete())
 			case "certificate":
