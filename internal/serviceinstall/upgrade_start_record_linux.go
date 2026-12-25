@@ -22,6 +22,7 @@ const (
 // running review. The agent can change its other files after startup.
 type nodeStartRecord struct {
 	data, dir, file, verified *os.File
+	completed, receipt        *os.File
 	root                      upgradeJournalStamp
 	marker                    *upgradeReportMarker
 	journal                   *upgradeJournalSnapshot
@@ -42,14 +43,18 @@ func pinNodeStart(ctx context.Context, data *os.File, authenticated *upgradeJour
 	if err != nil || len(name) < 6 || len(raw) == 0 || int64(len(raw)) > authenticated.remaining || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}
-	// Reserve room for both records before dispatch. The verified stage
-	// links to the exact canonical bytes prepared for node_started.
+	// Reserve the rest of the journal before dispatch, including the
+	// largest eligible receipt. Each stage links to the canonical prior bytes.
 	var started upgradeJournalStage
 	if !canonicalUpgradeRecord(string(raw), &started) || started.Stage != "node_started" {
 		return nil, ErrRecoveryRequired
 	}
 	verifiedRaw, err := json.Marshal(upgradeJournalStage{"node_verified", started.Binding, hash(raw)})
-	if err != nil || int64(len(verifiedRaw)) > authenticated.remaining-int64(len(raw)) {
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	completedRaw, err := json.Marshal(upgradeJournalStage{"completed", started.Binding, hash(verifiedRaw)})
+	if err != nil || int64(len(raw)+len(verifiedRaw)+len(completedRaw)+(16<<10)) > authenticated.remaining {
 		return nil, ErrRecoveryRequired
 	}
 	marker, err := openUpgradeReportMarker(data)
@@ -113,7 +118,7 @@ func (r *nodeStartRecord) verify(ctx context.Context) error {
 	}
 	defer runtime.KeepAlive(r)
 	var st unix.Stat_t
-	for _, f := range []*os.File{r.dir, r.file, r.verified} {
+	for _, f := range []*os.File{r.dir, r.file, r.verified, r.completed, r.receipt} {
 		if f != nil && (unix.Fstat(int(f.Fd()), &st) != nil || interruptedStamp(st) != current.stamps[f.Name()]) {
 			return ErrRecoveryRequired
 		}
@@ -129,30 +134,48 @@ func (r *nodeStartRecord) verify(ctx context.Context) error {
 // Append once, after successful synchronous startup. Never repair, unlink
 // or retry even a partial write. A failed sync leaves recovery evidence.
 func (r *nodeStartRecord) record(ctx context.Context, syncFile func(*os.File) error) error {
-	return r.appendStage(ctx, false, syncFile)
+	if r == nil {
+		return ErrRecoveryRequired
+	}
+	return r.appendRecord(ctx, nodeStartedName, r.raw, &r.file, syncFile)
 }
 
 // Only the caller that corroborated the first heartbeat and reviewed the
 // running services may advance the same held attempt to node_verified.
 func (r *nodeStartRecord) recordVerified(ctx context.Context, syncFile func(*os.File) error) error {
-	return r.appendStage(ctx, true, syncFile)
+	if r == nil {
+		return ErrRecoveryRequired
+	}
+	return r.appendRecord(ctx, nodeVerifiedName, r.verifiedRaw, &r.verified, syncFile)
 }
 
-func (r *nodeStartRecord) appendStage(ctx context.Context, verified bool, syncFile func(*os.File) error) error {
-	if r == nil || r.verified != nil || verified != (r.file != nil) || r.verify(ctx) != nil {
+// The caller prepares the canonical bytes. Keep the four destinations
+// closed and ordered. Reject a duplicate without poisoning an intact pin.
+// Once an append begins, any uncertainty requires recovery.
+func (r *nodeStartRecord) appendRecord(ctx context.Context, name string, raw []byte, slot **os.File, syncFile func(*os.File) error) error {
+	if r == nil || slot == nil || *slot != nil {
+		return ErrRecoveryRequired
+	}
+	switch {
+	case slot == &r.file && name == nodeStartedName:
+	case slot == &r.verified && name == nodeVerifiedName && r.file != nil:
+	case slot == &r.completed && name == "completed.json" && r.verified != nil:
+	case slot == &r.receipt && name == "receipt.json" && r.completed != nil:
+	default:
+		return ErrRecoveryRequired
+	}
+	if r.verify(ctx) != nil {
 		return ErrRecoveryRequired
 	}
 	r.failed = true
-	name, raw := nodeStartedName, r.raw
-	if verified {
-		if r.journal.records[r.attempt][nodeStartedName] != string(r.raw) {
-			return ErrRecoveryRequired
-		}
-		name, raw = nodeVerifiedName, r.verifiedRaw
-	}
-	if syncFile == nil || len(raw) == 0 || int64(len(raw)) > r.journal.remaining {
+	if syncFile == nil || len(raw) == 0 || len(raw) > 16<<10 || int64(len(raw)) > r.journal.remaining {
 		return ErrRecoveryRequired
 	}
+	if r.file != nil && r.journal.records[r.attempt][nodeStartedName] != string(r.raw) ||
+		r.verified != nil && r.journal.records[r.attempt][nodeVerifiedName] != string(r.verifiedRaw) {
+		return ErrRecoveryRequired
+	}
+	raw = bytes.Clone(raw)
 	fd, err := unix.Openat2(int(r.dir.Fd()), name, &unix.OpenHow{
 		Flags: unix.O_WRONLY | unix.O_CREAT | unix.O_EXCL | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_NOCTTY,
 		Mode:  0600, Resolve: drainResolve | unix.RESOLVE_NO_XDEV,
@@ -161,11 +184,7 @@ func (r *nodeStartRecord) appendStage(ctx context.Context, verified bool, syncFi
 		return ErrRecoveryRequired
 	}
 	held := os.NewFile(uintptr(fd), r.dir.Name()+"/"+name)
-	if verified {
-		r.verified = held
-	} else {
-		r.file = held
-	}
+	*slot = held
 	n, err := held.Write(raw)
 	var file, dir unix.Stat_t
 	if err != nil || n != len(raw) || unix.Fstat(fd, &file) != nil || unix.Fstat(int(r.dir.Fd()), &dir) != nil ||
@@ -191,7 +210,7 @@ func (r *nodeStartRecord) close() error {
 	}
 	r.failed = true
 	var err error
-	for _, f := range []*os.File{r.verified, r.file, r.dir, r.marker.file, r.marker.state} {
+	for _, f := range []*os.File{r.receipt, r.completed, r.verified, r.file, r.dir, r.marker.file, r.marker.state} {
 		if f != nil && f.Close() != nil {
 			err = ErrRecoveryRequired
 		}

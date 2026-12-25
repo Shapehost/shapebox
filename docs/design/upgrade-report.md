@@ -574,3 +574,34 @@ four fields only requests comparison. An installed writer still needs
 to publish the terminal record after the durable receipt and safely
 retire the startup acknowledgement before restart. The control plane
 must explicitly acknowledge committed settlement before marker removal.
+
+### Writing the local completion receipt
+
+Before dispatch the [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
+checks the protected backups and live replacements and reserves journal
+space for the remaining stages and the maximum 16 KiB receipt. The apply
+owner supplies the authenticated history and ten observed UTC stage
+times through admission reopening. The installer records the next two
+times after the startup and verification records are durable. It samples
+the completion time after installer release. File timestamps cannot
+replace missing stage observations.
+
+The [builder](../../internal/serviceinstall/upgrade_completion_linux.go)
+constructs the linked completion record and receipt together. It checks
+the proposed bytes against the replay verifier, prior installation,
+manifest and preflight history, observed generation, protected file
+inventory and executable identity. The receipt explicitly leaves
+readiness unclaimed.
+
+The [writer](../../internal/serviceinstall/upgrade_completion_write_linux.go)
+retains the original attempt, pending marker and startup acknowledgement.
+It creates `completed.json` exclusively and syncs the file and directory
+before creating and syncing `receipt.json` the same way. It compares
+the services, generation, files, acknowledgement and journal before,
+between and after these writes. A failure leaves every created record
+for recovery. There is no automatic retry or rollback.
+
+Only success returns a local terminal report. The pending marker still
+needs atomic replacement and the startup acknowledgement needs safe
+retirement. A receipt on disk alone cannot authorize either action
+after an interruption or establish control-plane settlement.

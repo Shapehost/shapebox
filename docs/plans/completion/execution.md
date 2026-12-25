@@ -9733,3 +9733,21 @@ The [Linux fixtures](../../../internal/nodeclient/upgrade_terminal_linux_test.go
 still need hosted execution. Terminal publication, independent comparison
 during delivery, explicit settlement acknowledgement and installed recovery
 remain open. No marker was removed on an installed system.
+
+### Local completion journal on 25 December
+
+At `a81c776` the [Linux installer job](https://github.com/Shapehost/shapebox/actions/runs/51807418728/job/160164372682)
+passed the stable startup, lost registration authority and control-plane
+mismatch cases with the new grant bindings.
+
+The [local completion writer](../../design/upgrade-report.md#writing-the-local-completion-receipt)
+now retains the startup descriptors through both final journal writes.
+Independent review moved the backup and replacement check before startup.
+Six local race tests passed for compact receipt compatibility, extended
+receipt validation, plan authority, interrupted replay, generation
+continuity and initial installation. Linux integration vet passed.
+The [record builder](../../../internal/serviceinstall/upgrade_completion_linux_test.go)
+and [write interruption fixtures](../../../internal/serviceinstall/upgrade_completion_write_linux_test.go)
+still require hosted Linux execution. No installed apply ran. The earlier
+stage observations must come from the apply owner. Marker publication,
+restart recovery and authenticated delivery remain open.

@@ -8,6 +8,8 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"slices"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
@@ -37,23 +39,35 @@ type upgradeStartWindow struct {
 // must register the attempt independently before the startup grant and return
 // a waiter for the committed control-plane observation, independent of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat) (string, error) {
-	if roots == nil || exclusive == nil || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
-		return "", ErrRecoveryRequired
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, in upgradeCompletionInput) (upgradegrant.Terminal, error) {
+	var zero upgradegrant.Terminal
+	if roots == nil || exclusive == nil || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
+		return zero, ErrRecoveryRequired
 	}
 	pin, err := pinNodeStart(ctx, roots.data, authenticated, proof, plan)
 	if err != nil {
-		return "", ErrRecoveryRequired
+		return zero, ErrRecoveryRequired
+	}
+	// Reject unusable originals before dispatch. The same protected
+	// observations must survive startup and both completion appends.
+	files := upgradeFormFiles{backups: in.backups, units: roots.units.pin, config: roots.config.pin, forwarding: proof.Installed.Forwarding != nil}
+	in.forms, err = files.scan(ctx)
+	if err == nil {
+		_, err = compareUpgradeFileRecords(proof, pin.journal.records[pin.attempt], in.initial, in.forms.files[0], in.forms.files[1], false)
+	}
+	if err != nil || proof.IntentTime.Before(plan.Authorization.Payload.IssuedAt) || in.pins.manifestSHA256 == plan.Binding.ManifestSHA256 {
+		pin.close()
+		return zero, ErrRecoveryRequired
 	}
 	pair, ok := upgradegrant.ParsePending(pin.marker.raw)
 	if !ok {
 		pin.close()
-		return "", ErrRecoveryRequired
+		return zero, ErrRecoveryRequired
 	}
 	channel, err := upgradegrant.ListenStart(ctx, pair)
 	if err != nil {
 		pin.close()
-		return "", ErrRecoveryRequired
+		return zero, ErrRecoveryRequired
 	}
 	defer channel.Close()
 	var peer *net.UnixConn
@@ -62,6 +76,18 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			peer.Close()
 		}
 	}()
+	times := slices.Clone(in.prior)
+	var released upgradegrant.Publication
+	var selected runningUpgradeUnits
+	record := func(write func(context.Context, func(*os.File) error) error) func(context.Context) error {
+		return func(step context.Context) error {
+			if err := write(step, (*os.File).Sync); err != nil {
+				return err
+			}
+			times = append(times, time.Now().UTC())
+			return nil
+		}
+	}
 	w := upgradeStartWindow{
 		verified: verified, certificate: certificate, prepare: prepare,
 		accept: func(step context.Context) (int, error) {
@@ -74,6 +100,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return channel.SendStart(step, peer, pid, ack)
 		},
 		release: func(step context.Context, pid int, p upgradegrant.Publication) error {
+			released = p
 			return upgradegrant.SendRelease(step, peer, pid, p)
 		},
 		publication: func(step context.Context) (upgradegrant.Publication, int, error) {
@@ -85,21 +112,31 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			}
 			return pin.verify(step)
 		},
-		recordStarted:  func(step context.Context) error { return pin.record(step, (*os.File).Sync) },
-		recordVerified: func(step context.Context) error { return pin.recordVerified(step, (*os.File).Sync) },
+		recordStarted:  record(pin.record),
+		recordVerified: record(pin.recordVerified),
 		stopped:        observeStoppedUpgrade,
 		capture: func(step context.Context) (nodeHealthAttempt, error) {
 			return captureNodeHealth(step, roots.data, proof, plan, nodeConfig, nodeCA, certificate)
 		},
 		start:  func(step context.Context) error { return runSystemctl(step, "start", nodeUnitName) },
 		reader: nodeHealthReader{readNodeHealthJournal, nodeHealthUsec},
-		live:   runningReportReview{observeRunningUpgrade, runningHelperGeneration},
+		live: runningReportReview{func(step context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
+			sample, err := observeRunningUpgrade(step, installed, digest)
+			if err == nil && !released.Valid() {
+				selected = sample
+			}
+			return sample, err
+		}, runningHelperGeneration},
 	}
 	generation, err := w.run(ctx, roots, proof, plan, target)
-	if pin.close() != nil || err != nil || upgradeReviewExpired(ctx) {
-		return "", ErrRecoveryRequired
+	var terminal upgradegrant.Terminal
+	if err == nil {
+		terminal, err = in.finish(ctx, pin, roots, w, proof, plan, target, selected, generation, released, times)
 	}
-	return generation, nil
+	if pin.close() != nil || err != nil || upgradeReviewExpired(ctx) {
+		return zero, ErrRecoveryRequired
+	}
+	return terminal, nil
 }
 
 // Observe metadata only outside the agent lock. The identity contents are
