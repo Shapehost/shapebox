@@ -29,6 +29,7 @@ type upgradeReplayAttempt struct {
 	// Checked separately from decoded stages. Even an empty reopen marker
 	// rules out a rolled-back outcome.
 	ReopenAbsent bool
+	Completion   *upgradegrant.Completion
 }
 
 type upgradeReplayBinding = upgradegrant.ReplayBinding

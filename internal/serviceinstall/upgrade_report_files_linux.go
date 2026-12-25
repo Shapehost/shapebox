@@ -10,7 +10,7 @@ import (
 )
 
 // A private comparison of two histories and a live observation. This
-// lacks the full receipt, transport identity and authenticated heartbeat.
+// still lacks transport identity and an authenticated heartbeat.
 // Never use this projection alone to acknowledge or record completion.
 type runningReportEvidence struct {
 	issuer                                                                     upgradeReportIssuerEvidence
@@ -135,6 +135,11 @@ func (w upgradeIssuerWitness) reviewFirstReportLocked(ctx context.Context, data,
 		}
 		generation, err := liveReview.compare(ctx, proof, plan, pinned.target[1])
 		if err != nil || !intact() {
+			return ErrRecoveryRequired
+		}
+		var receipt upgradeJournalReceipt
+		if !canonicalUpgradeRecord(issuer.Receipt, &receipt) ||
+			compareCompletionFiles(receipt, pinned.target[1], first, generation, plan.Binding.TargetAgentSHA256) != nil {
 			return ErrRecoveryRequired
 		}
 		result = runningReportEvidence{issuer: issuer, node: reporter, capabilitySHA256: hash(capability), grantID: plan.Authorization.Payload.ID,

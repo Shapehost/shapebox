@@ -244,6 +244,31 @@ Earlier expiry and void observations survive. A failed audit write rolls
 back the receipt. An identical retry can use the retained outcome.
 
 Only tests supply these inputs. The Linux inspector does not call the
-storage operation. A full §3.7 receipt with file identities and health
+storage operation. An installed receipt writer, independent service health
 evidence, authenticated delivery and an approved handoff remain open.
 Neither path clears a marker, acknowledges delivery or grants Ready.
+
+### Completion receipt checks
+
+The private [version 1 completion body](../../internal/upgradegrant/receipt.go)
+records class `ii`, readiness `not_claimed`, distinct source and target
+manifest digests and distinct generation digests. Its thirteen UTC times
+follow journal stage order and may coincide. Replay checks intent against
+the historical evidence and carries the last known completion time across
+older compact entries. It also checks manifest and preflight continuity.
+
+The sorted file list covers preflight configuration, helper and node
+units, the network unit for forwarding installations and the target agent.
+Each entry pins the path, digest, device, inode, permission bits and root
+ownership. [Linux review](../../internal/serviceinstall/upgrade_receipt_files_linux.go)
+compares those entries with files already opened under lock and checks
+the observed generation. Receipt paths never select files to open.
+
+First settlement requires this body. It checks the source generation,
+target manifest and agent against the signed grant, intent within the
+grant lifetime and completion by the accepted heartbeat and recording
+time. A later heartbeat cannot extend a retained report's deadline.
+Historical compact receipts remain usable for replay and matching a
+previously recorded outcome. These comparisons establish consistency.
+Independent observations must still establish when the files changed
+and whether the services ran successfully.

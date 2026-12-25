@@ -30,18 +30,45 @@ func (r upgradeReportRetry) valid() bool {
 }
 
 func (r upgradeReportRetry) matches(raw []byte) bool {
+	_, ok := r.parseReceipt(raw)
+	return ok
+}
+
+// A compact receipt may identify an earlier committed report. An extension
+// must pass the complete schema even on retry. Canonical encoding also
+// excludes explicit null, duplicate fields and unknown extensions.
+func (r upgradeReportRetry) parseReceipt(raw []byte) (*upgradegrant.Completion, bool) {
 	if !r.valid() || len(raw) == 0 || len(raw) > 16<<10 || upgradeHistoryHash(raw) != r.Receipt {
-		return false
+		return nil, false
 	}
 	var receipt upgradegrant.JournalReceipt
 	if json.Unmarshal(raw, &receipt) != nil || receipt.Outcome != r.Outcome ||
 		receipt.Binding.AuthorizationSHA256 != r.Authorization || receipt.Binding.PlanSHA256 != r.Plan ||
 		!commandHash.MatchString(receipt.Binding.FromReceiptSHA256) || !commandHash.MatchString(receipt.LastStageSHA256) ||
-		!slices.Equal(receipt.Stages, upgradegrant.CompletedStages()) {
-		return false
+		!slices.Equal(receipt.Stages, upgradegrant.CompletedStages()) ||
+		(receipt.Completion != nil && !receipt.ValidCompletion()) {
+		return nil, false
 	}
 	canonical, err := json.Marshal(receipt)
-	return err == nil && bytes.Equal(canonical, raw)
+	if err != nil || !bytes.Equal(canonical, raw) {
+		return nil, false
+	}
+	return receipt.Completion, true
+}
+
+// Both callers verify the exact stored envelope against issuer history.
+// Use the original intent time for the grant window, even on late delivery.
+func completionMatchesGrant(c *upgradegrant.Completion, envelope []byte, observed time.Time) bool {
+	var grant upgradegrant.Envelope
+	if json.Unmarshal(envelope, &grant) != nil {
+		return false
+	}
+	p := grant.Payload
+	intent := c.StageTimes[0]
+	return c.FromGenerationSHA256 == p.GenerationSHA256 && c.ToManifestSHA256 == p.ManifestSHA256 &&
+		c.Files[len(c.Files)-1].SHA256 == p.Artifacts.Helper &&
+		!intent.Before(p.IssuedAt) && intent.Before(p.ExpiresAt) &&
+		!c.StageTimes[len(c.StageTimes)-1].After(observed)
 }
 
 // matchCompletedUpgradeRetry checks an already committed outcome only. The
@@ -83,20 +110,22 @@ func matchCompletedUpgradeRetry(ctx context.Context, db *sql.DB, node string, le
 	}
 	// The issuer may have advanced since completion. Select by exact
 	// envelope digest, never by the latest sequence or a journal index.
-	var raw []byte
-	err = tx.QueryRowContext(ctx, `SELECT o.receipt FROM node_service_upgrades u
+	var raw, envelope []byte
+	var reported time.Time
+	err = tx.QueryRowContext(ctx, `SELECT o.receipt,u.envelope,o.reported_at FROM node_service_upgrades u
  JOIN node_upgrade_outcomes o USING(node_id,install_receipt_sha256,sequence)
  WHERE u.node_id=$1 AND u.install_receipt_sha256=decode($2,'hex')
  AND u.envelope_sha256=decode($3,'hex') AND o.reported_at IS NOT NULL
  AND o.report_sha256=decode($4,'hex') AND octet_length(o.receipt) BETWEEN 1 AND 16384
- FOR SHARE OF o`, node, install, report.Authorization, report.Receipt).Scan(&raw)
+ FOR SHARE OF o`, node, install, report.Authorization, report.Receipt).Scan(&raw, &envelope, &reported)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrConflict
 	}
 	if err != nil {
 		return err
 	}
-	if !report.matches(raw) {
+	completion, ok := report.parseReceipt(raw)
+	if !ok || (completion != nil && !completionMatchesGrant(completion, envelope, reported)) {
 		return ErrConflict
 	}
 	if err := checkUpgradeReportHistory(ctx, tx, node, install, key, publicKey, count); err != nil {

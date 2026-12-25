@@ -3,12 +3,14 @@
 package machines
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // Compare the entire visible state, including sibling outcomes, qualification
@@ -30,6 +32,62 @@ func (f *upgradeSettlementCase) settlementSnapshot(t *testing.T) string {
 }
 
 func TestUpgradeSettlementRefusal(t *testing.T) {
+	t.Run("completion", func(t *testing.T) {
+		f := upgradeSettlementFixture(t)
+		before := f.settlementSnapshot(t)
+		var grant upgradegrant.Envelope
+		if err := json.Unmarshal(f.review.Envelope, &grant); err != nil {
+			t.Fatal(err)
+		}
+		other := upgradeHistoryHash([]byte("other"))
+		for _, tc := range []struct {
+			name   string
+			change func(*upgradegrant.JournalReceipt)
+			want   error
+		}{
+			{"compact", func(r *upgradegrant.JournalReceipt) { r.Completion = nil }, ErrInvalid},
+			{"incomplete", func(r *upgradegrant.JournalReceipt) { r.Completion.Files = nil }, ErrInvalid},
+			{"manifest", func(r *upgradegrant.JournalReceipt) { r.Completion.ToManifestSHA256 = other }, ErrConflict},
+			{"source", func(r *upgradegrant.JournalReceipt) { r.Completion.FromGenerationSHA256 = other }, ErrConflict},
+			{"target", func(r *upgradegrant.JournalReceipt) { r.Completion.ToGenerationSHA256 = other }, ErrConflict},
+			{"binary", func(r *upgradegrant.JournalReceipt) {
+				file := &r.Completion.Files[len(r.Completion.Files)-1]
+				file.SHA256, file.Path = other, "/opt/shapebox-services/releases/"+other+"/node-agent"
+			}, ErrConflict},
+			{"before_issue", func(r *upgradegrant.JournalReceipt) {
+				r.Completion.StageTimes[0] = grant.Payload.IssuedAt.Add(-time.Nanosecond)
+			}, ErrConflict},
+			{"at_expiry", func(r *upgradegrant.JournalReceipt) {
+				for i := range r.Completion.StageTimes {
+					r.Completion.StageTimes[i] = grant.Payload.ExpiresAt
+				}
+			}, ErrConflict},
+			{"after_heartbeat", func(r *upgradegrant.JournalReceipt) {
+				times := r.Completion.StageTimes
+				times[len(times)-1] = grant.Payload.ExpiresAt
+			}, ErrConflict},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				review := f.review
+				var receipt upgradegrant.JournalReceipt
+				if err := json.Unmarshal(review.Receipt, &receipt); err != nil {
+					t.Fatal(err)
+				}
+				tc.change(&receipt)
+				raw, err := json.Marshal(receipt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				review.Receipt, review.Report.Receipt = raw, upgradeHistoryHash(raw)
+				if err := settleCompletedUpgrade(f.ctx, f.db, f.leaf, review); !errors.Is(err, tc.want) {
+					t.Fatalf("got %v, want %v", err, tc.want)
+				}
+				if f.settlementSnapshot(t) != before {
+					t.Fatal("refusal changed retained state")
+				}
+			})
+		}
+	})
 	t.Run("review_bounds", func(t *testing.T) {
 		f := upgradeSettlementFixture(t)
 		before := f.settlementSnapshot(t)

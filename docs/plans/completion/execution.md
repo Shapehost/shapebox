@@ -9349,3 +9349,23 @@ The [private review](../../design/upgrade-report.md#private-settlement-and-locke
 still requires independently verified evidence for installed use.
 Four issuer evidence cases passed locally with race detection. Linux
 vet passed with integration tags. Hosted Linux lock checks remain pending.
+
+### Upgrade completion evidence on 25 December
+
+At `213ccc0b8`, [Linux CI](https://github.com/Shapehost/shapebox/actions/runs/51788836405/job/160105238150)
+passed `TestUpgradeHelperProcess`, `TestUpgradeNodeProcess` and
+`TestUpgradeGenerationNodeProbe`. The [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/51788836389/job/160105315319)
+passed all ten `TestTeardownColdInstallationSource` cases.
+
+Local race checks passed the [receipt](../../design/upgrade-report.md#completion-receipt-checks),
+historical replay, preflight continuity and report tests. PostgreSQL 16
+race checks passed nine completion refusal cases, six settlement cases
+and thirteen retries. Both retry paths refused a completion after the
+recorded report time despite a later heartbeat. A full receipt requires
+intent at or after issuance. Older compact replay still tolerates the
+existing clock skew. Linux vet passed with integration tags.
+
+The new locked file comparisons await hosted Linux execution. Fixtures
+supply receipt contents and observations. Installed receipt creation,
+independent service health checks, authenticated delivery and an approved
+handoff remain open. No readiness or milestone decision changed.

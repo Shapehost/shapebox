@@ -1882,8 +1882,12 @@ time to recheck authorization, release compatibility and generation at
 that attempt. The [record tests](../../internal/serviceinstall/upgrade_plan_records_test.go)
 use disposable keys and synthetic observations. Linux tests interrupt
 the journal after each stage, check both settled outcomes and remove a
-completed tail. The format covers the replay projection only. Stage names
-and hashes cannot establish that a service stopped or a file was installed.
+completed tail. Older records omit the optional `completion` member and retain their
+original digest. They remain valid for replay and exact retries of stored
+outcomes. A first settlement requires the
+[extended receipt](upgrade-report.md#completion-receipt-checks).
+Stage names and hashes cannot establish that a service stopped or a file
+was installed.
 
 ### Challenged current inventory for offline verification
 

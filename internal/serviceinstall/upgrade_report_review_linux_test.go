@@ -30,6 +30,11 @@ type firstReportFixture struct {
 
 func newFirstReportFixture(t *testing.T, name string) firstReportFixture {
 	t.Helper()
+	return firstReportWithReceipt(t, name, nil)
+}
+
+func firstReportWithReceipt(t *testing.T, name string, prepare func(*upgradeFixture, *upgradeJournalReceipt)) firstReportFixture {
+	t.Helper()
 	j := newUpgradeJournal(t, 0)
 	root := j.data.Name()
 	journalOK(t, os.Chmod(root, 0700))
@@ -60,6 +65,14 @@ func newFirstReportFixture(t *testing.T, name string) firstReportFixture {
 	journalOK(t, os.WriteFile(root+"/service-install/intent.json", intent, 0600))
 	journalOK(t, os.WriteFile(root+"/service-install/complete.json", []byte(f.initial.Completion), 0600))
 	records := upgradeRecords(t, f, upgradeReplayFixture().Attempts[1])
+	if prepare != nil {
+		var r upgradeJournalReceipt
+		if !canonicalUpgradeRecord(records["receipt.json"], &r) {
+			t.Fatal("invalid baseline receipt")
+		}
+		prepare(f, &r)
+		records["receipt.json"] = string(upgradeJSON(t, r))
+	}
 	plan, receipt := hash([]byte(records["plan.json"])), hash([]byte(records["receipt.json"]))
 	dir := root + "/service-upgrade/0001-" + plan
 	journalOK(t, os.MkdirAll(dir, 0700))

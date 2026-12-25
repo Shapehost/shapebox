@@ -42,7 +42,9 @@ func (f *upgradeSettlementCase) heartbeat(t *testing.T, generation string) {
 
 func upgradeSettlementFixture(t *testing.T) *upgradeSettlementCase {
 	t.Helper()
-	return upgradeSettlementWithValidity(t, 20*time.Minute)
+	f := upgradeSettlementWithValidity(t, 20*time.Minute)
+	f.heartbeat(t, f.review.Generation)
+	return f
 }
 
 // Exercise the real issuer and enrollment tables. The reviewed installation
@@ -78,19 +80,35 @@ func upgradeSettlementWithValidity(t *testing.T, validity time.Duration) *upgrad
 	}
 	wire := f.issue(t)
 	auth, plan := upgradeHistoryHash(wire), upgradeHistoryHash([]byte("reviewed plan"))
+	stages := upgradegrant.CompletedStages()
+	times := make([]time.Time, len(stages))
+	for i := range times {
+		times[i] = p.IssuedAt.Add(time.Duration(i) * time.Microsecond)
+	}
+	generation := upgradeHistoryHash([]byte("replacement generation"))
 	raw, err := json.Marshal(upgradegrant.JournalReceipt{
 		Binding: upgradegrant.ReplayBinding{FromReceiptSHA256: pin.InstallSHA256, PlanSHA256: plan, AuthorizationSHA256: auth},
-		Stages:  upgradegrant.CompletedStages(), LastStageSHA256: upgradeHistoryHash([]byte("last stage")), Outcome: "completed",
+		Stages:  stages, LastStageSHA256: upgradeHistoryHash([]byte("last stage")), Outcome: "completed",
+		Completion: &upgradegrant.Completion{
+			Version: 1, Class: "ii", Ready: "not_claimed",
+			FromManifestSHA256: upgradeHistoryHash([]byte("prior manifest")), ToManifestSHA256: p.ManifestSHA256,
+			FromGenerationSHA256: p.GenerationSHA256, ToGenerationSHA256: generation, StageTimes: times,
+			Files: []upgradegrant.ReceiptFile{
+				{Path: "/etc/shapebox-services/preflight.json", SHA256: upgradeHistoryHash([]byte("preflight")), Device: 1, Inode: 1, Mode: 0600},
+				{Path: "/etc/systemd/system/shapebox-helper.service", SHA256: upgradeHistoryHash([]byte("helper unit")), Device: 1, Inode: 2, Mode: 0644},
+				{Path: "/etc/systemd/system/shapebox-node.service", SHA256: upgradeHistoryHash([]byte("node unit")), Device: 1, Inode: 3, Mode: 0644},
+				{Path: "/opt/shapebox-services/releases/" + p.Artifacts.Helper + "/node-agent", SHA256: p.Artifacts.Helper, Device: 1, Inode: 4, Mode: 0555},
+			},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.review = upgradeCompletionReview{
-		Node: f.node, Fingerprint: upgradeHistoryHash(f.leaf.Raw), LastSequence: 1, Head: f.pin, Envelope: wire, Receipt: raw,
+		Node: f.node, Generation: generation, Fingerprint: upgradeHistoryHash(f.leaf.Raw), LastSequence: 1, Head: f.pin, Envelope: wire, Receipt: raw,
 		Report:      upgradeReportRetry{Authorization: auth, Plan: plan, Receipt: upgradeHistoryHash(raw), Outcome: "completed"},
 		ReviewUntil: time.Now().UTC().Add(25 * time.Second),
 	}
-	f.heartbeat(t, p.GenerationSHA256)
 	return f
 }
 
@@ -123,6 +141,24 @@ func (f *upgradeSettlementCase) check(t *testing.T, state string) {
 }
 
 func TestUpgradeReportSettlement(t *testing.T) {
+	t.Run("reported_before_completion", func(t *testing.T) {
+		f := upgradeSettlementWithValidity(t, 20*time.Minute)
+		// Seed a retained report at issuance, before the final stage.
+		_, err := f.db.ExecContext(f.ctx, `UPDATE node_upgrade_outcomes SET
+ reported_at=(SELECT issued_at FROM node_service_upgrades),receipt=$1,report_sha256=sha256($1::bytea),
+ authorization_state='open'`, f.review.Receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.heartbeat(t, f.review.Generation)
+		r := f.review
+		if err := f.settle(); !errors.Is(err, ErrConflict) {
+			t.Fatal("later heartbeat masked early report", err)
+		}
+		if err := matchCompletedUpgradeRetry(f.ctx, f.db, f.node, f.leaf, r.Head.InstallSHA256, r.Head.PublicKey, r.Report); !errors.Is(err, ErrConflict) {
+			t.Fatal("retry accepted early report", err)
+		}
+	})
 	for _, name := range []string{"duplicate", "conflicting_receipts"} {
 		t.Run(name, func(t *testing.T) {
 			f := upgradeSettlementFixture(t)
@@ -162,7 +198,7 @@ func TestUpgradeReportSettlement(t *testing.T) {
 			} else {
 				t.Fatal("expected exactly one winner", first, second)
 			}
-			f.check(t, "open")
+			f.check(t, "voided")
 		})
 	}
 	for _, name := range []string{"uncordoned", "expired"} {
@@ -183,6 +219,7 @@ func TestUpgradeReportSettlement(t *testing.T) {
 			} else if err := s.ConfigureCapacity(f.ctx, "admin", f.node, Capacity{VCPUs: 4, MemoryMiB: 1536, DiskMiB: 1536}); err != nil {
 				t.Fatal(err)
 			}
+			f.heartbeat(t, f.review.Generation)
 			var observed time.Time
 			if err := f.db.QueryRowContext(f.ctx, `SELECT COALESCE(voided_at,expired_at) FROM node_upgrade_outcomes`).Scan(&observed); err != nil {
 				t.Fatal(err)
@@ -202,7 +239,7 @@ func TestUpgradeReportSettlement(t *testing.T) {
 	t.Run("generation_changed", func(t *testing.T) {
 		f := upgradeSettlementFixture(t)
 		stale := f.review
-		f.heartbeat(t, upgradeHistoryHash([]byte("replacement generation")))
+		f.heartbeat(t, f.review.Generation)
 		if err := settleCompletedUpgrade(f.ctx, f.db, f.leaf, stale); !errors.Is(err, ErrConflict) {
 			t.Fatal("review from previous generation", err)
 		}

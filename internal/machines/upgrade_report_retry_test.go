@@ -52,6 +52,8 @@ func TestCompletedUpgradeRetryReceipt(t *testing.T) {
 	}
 	refuse("alias", bytes.Replace(raw, []byte(`"Outcome"`), []byte(`"outcome"`), 1))
 	refuse("duplicate", append([]byte(`{"Outcome":"completed",`), raw[1:]...))
+	refuse("null completion", append(bytes.Clone(raw[:len(raw)-1]), []byte(`,"completion":null}`)...))
+	refuse("partial completion", append(bytes.Clone(raw[:len(raw)-1]), []byte(`,"completion":{}}`)...))
 	refuse("extra field", append([]byte(`{"other":true,`), raw[1:]...))
 	refuse("trailing bytes", append(bytes.Clone(raw), ' '))
 	refuse("oversize", bytes.Repeat([]byte("x"), 16385))

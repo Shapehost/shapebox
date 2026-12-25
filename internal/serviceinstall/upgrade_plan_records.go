@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/upgradegrant"
@@ -122,5 +123,46 @@ func (inv upgradeInventory) verifyRecords(records map[string]string) (upgradeRep
 	if a.Receipt != a.ReviewedPlan || receipt.LastStageSHA256 != prev {
 		return zero, ErrRecoveryRequired
 	}
+	if receipt.Completion != nil {
+		// First settlement requires intent at or after issuance even when
+		// the historical authorization check tolerates clock skew.
+		if proof.IntentTime.Before(plan.Authorization.Payload.IssuedAt) ||
+			!receipt.ValidCompletion() || !proof.matchesCompletion(b, receipt.Completion) {
+			return zero, ErrRecoveryRequired
+		}
+		a.Completion = receipt.Completion
+	}
 	return a, nil
+}
+
+// The signed grant and historical observation establish the source
+// generation, target release and exact replacements derived from the plan.
+// Source release and installed preflight bytes require chain continuity.
+// Only a separate observation can establish the replacement helper's
+// generation and the actual file identities.
+func (proof upgradeHistoricalProof) matchesCompletion(b upgradePlanBinding, c *upgradegrant.Completion) bool {
+	if !c.StageTimes[0].Equal(proof.IntentTime) || c.FromGenerationSHA256 != b.GenerationSHA256 ||
+		c.ToManifestSHA256 != b.ManifestSHA256 {
+		return false
+	}
+	target, ok := upgradedPlan(proof.Installed, proof.Manifest)
+	if !ok {
+		return false
+	}
+	agent := c.Files[len(c.Files)-1]
+	units := installationUnits(target)
+	if agent.Path != installedAgentPath(target) || agent.SHA256 != b.TargetAgentSHA256 ||
+		len(c.Files) != len(units)+2 {
+		return false
+	}
+	slices.Sort(units)
+	for i, unit := range units {
+		path := unitPath(unit)
+		raw, ok := InstalledFileBytes(target, path)
+		file := c.Files[i+1]
+		if !ok || file.Path != path || file.SHA256 != hash(raw) {
+			return false
+		}
+	}
+	return true
 }

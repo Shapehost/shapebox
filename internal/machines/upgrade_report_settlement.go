@@ -20,7 +20,7 @@ import (
 // Private storage input, never a request body. The caller must independently
 // verify the installation, issuer and journal heads, grant use at intent,
 // exact receipt and running generation, and keep that review valid through
-// commit. The compact journal alone cannot provide this evidence.
+// commit. A compact legacy receipt can only be used for retry lookup.
 type upgradeCompletionReview struct {
 	Node, Fingerprint, Generation string
 	LastSequence                  int64
@@ -37,7 +37,7 @@ func (r upgradeCompletionReview) valid() bool {
 		len(h.PublicKey) == base64.RawURLEncoding.EncodedLen(ed25519.PublicKeySize) &&
 		commandHash.MatchString(h.KeyID) && executiongrant.KeyIDFor(h.PublicKey) == h.KeyID &&
 		h.Sequence > 0 && h.Sequence <= 1024 && h.CanonicalBytes > 0 && h.CanonicalBytes <= 16<<20 &&
-		upgradeHistoryHash(r.Envelope) == r.Report.Authorization && r.Report.matches(r.Receipt)
+		upgradeHistoryHash(r.Envelope) == r.Report.Authorization
 }
 
 // settleCompletedUpgrade consumes only a generation already accepted by
@@ -54,6 +54,13 @@ func settleCompletedUpgrade(ctx context.Context, db *sql.DB, leaf *x509.Certific
 	fp := sha256.Sum256(peer.Raw)
 	if r.Fingerprint != hex.EncodeToString(fp[:]) || !r.valid() {
 		return ErrInvalid
+	}
+	completion, ok := r.Report.parseReceipt(r.Receipt)
+	if !ok || completion == nil {
+		return ErrInvalid
+	}
+	if completion.ToGenerationSHA256 != r.Generation {
+		return ErrConflict
 	}
 	now := time.Now()
 	if !r.ReviewUntil.After(now) || r.ReviewUntil.After(now.Add(30*time.Second)) {
@@ -90,8 +97,8 @@ func settleCompletedUpgrade(ctx context.Context, db *sql.DB, leaf *x509.Certific
 	var grant int
 	var reported bool
 	var retained []byte
-	var start, end time.Time
-	err = tx.QueryRowContext(ctx, `SELECT u.sequence,o.reported_at IS NOT NULL,o.receipt,
+	var start, end, observed time.Time
+	err = tx.QueryRowContext(ctx, `SELECT u.sequence,o.reported_at IS NOT NULL,o.receipt,least(n.last_heartbeat_at,o.reported_at),
  greatest(c.not_before,n.last_heartbeat_at,$8::timestamptz-interval '30 seconds'),least(c.not_after,c.overlap_until,$8::timestamptz)
  FROM node_service_upgrades u JOIN node_upgrade_outcomes o USING(node_id,install_receipt_sha256,sequence)
  JOIN nodes n ON n.id=u.node_id JOIN node_certificates c ON c.node_id=n.id AND c.fingerprint=$7
@@ -101,12 +108,15 @@ func settleCompletedUpgrade(ctx context.Context, db *sql.DB, leaf *x509.Certific
  AND n.last_heartbeat_at>=u.issued_at AND n.last_heartbeat_at<=clock_timestamp()
  AND (u.generation_sha256=decode($6,'hex') OR o.voided_at IS NOT NULL OR u.expires_at<=n.last_heartbeat_at OR o.expired_at IS NOT NULL)
  FOR UPDATE OF o`, r.Node, h.InstallSHA256, r.Report.Authorization, r.Envelope, r.LastSequence,
-		r.Generation, fp[:], r.ReviewUntil).Scan(&grant, &reported, &retained, &start, &end)
+		r.Generation, fp[:], r.ReviewUntil).Scan(&grant, &reported, &retained, &observed, &start, &end)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrConflict
 	}
 	if err != nil {
 		return err
+	}
+	if !completionMatchesGrant(completion, r.Envelope, observed) {
+		return ErrConflict
 	}
 	if err := checkUpgradeReportHistory(ctx, tx, r.Node, h.InstallSHA256, h.KeyID, h.PublicKey, sequence); err != nil {
 		return err
@@ -128,9 +138,12 @@ func settleCompletedUpgrade(ctx context.Context, db *sql.DB, leaf *x509.Certific
  reported_at=clock_timestamp(),receipt=$4,report_sha256=sha256($4::bytea),
  authorization_state=CASE WHEN voided_at IS NULL THEN 'open' ELSE 'voided' END
  WHERE node_id=$1 AND install_receipt_sha256=decode($2,'hex') AND sequence=$3 AND reported_at IS NULL
- RETURNING authorization_state`, r.Node, h.InstallSHA256, grant, r.Receipt).Scan(&state)
+ RETURNING authorization_state,reported_at`, r.Node, h.InstallSHA256, grant, r.Receipt).Scan(&state, &observed)
 	if err != nil {
 		return err
+	}
+	if completion.StageTimes[len(completion.StageTimes)-1].After(observed) {
+		return ErrConflict
 	}
 	event := audit.Node(r.Node, fp[:], "node.upgrade.reported", audit.OutcomeSucceeded).Target("", r.Node).With(
 		"authorization_sha256", r.Report.Authorization, "receipt_sha256", r.Report.Receipt,

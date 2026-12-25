@@ -180,9 +180,12 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 		"changed CA after rollback", "changed smoke after completion", "changed size after completion",
 		"changed preflight after rollback", "changed kernel after rollback",
 		"observation before rollback intent", "regressed intent clock",
+		"full successor", "wrong initial manifest", "wrong installed preflight", "wrong successor manifest", "overlapping stages",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
+			full := name == "full successor" || name == "wrong initial manifest" || name == "wrong installed preflight" ||
+				name == "wrong successor manifest" || name == "overlapping stages"
 			first := upgradeReplayFixture().Attempts[0]
 			first.Stages = upgradeReplayFixture().Attempts[1].Stages[:8]
 			retainedIntent := false
@@ -227,6 +230,9 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 				*f.e.SecurityFloor = 1
 				first = upgradeReplayFixture().Attempts[1]
 			}
+			if full {
+				first = upgradeReplayFixture().Attempts[1]
+			}
 			agent := "new"
 			if name == "return to original" {
 				// The initial A and completed B both admit epoch 1. A remains
@@ -248,6 +254,7 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			snapshot := upgradeSnapshot{1, f.a.NodeID, hash(installIntentBytes(f.e.Installed)), f.b.FromReceiptSHA256, f.b.FromReceiptSHA256}
 			reply := upgradeCurrentReply{Proofs: []string{}}
 			var journal []map[string]string
+			fromManifest := f.initial.ManifestSHA256
 			add := func(attempt upgradeReplayAttempt) {
 				f.b.FromReceiptSHA256, f.e.HeadReceiptSHA256 = snapshot.HeadSHA256, snapshot.HeadSHA256
 				var want error
@@ -255,13 +262,54 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 					want = errUpgradeReplay
 				}
 				f.check(t, f.sign(t), want)
-				records := upgradeRecords(t, f, attempt)
+				var records map[string]string
+				if full {
+					target, ok := upgradedPlan(f.e.Installed, f.e.Manifest)
+					_, to, derived := upgradedPreflights(f.e.Installed, target, f.initial)
+					if !ok || !derived {
+						t.Fatal("cannot derive target preflight")
+					}
+					preflight := hash(to)
+					if len(journal) == 0 {
+						if name == "wrong initial manifest" {
+							fromManifest = hash([]byte("other installation"))
+						}
+						if name == "wrong installed preflight" {
+							preflight = hash([]byte("other preflight"))
+						}
+					} else if name == "wrong successor manifest" {
+						fromManifest = f.initial.ManifestSHA256
+					}
+					generation := f.e.Generation
+					generation.CgroupInode++
+					generation.HelperSHA256 = f.b.TargetAgentSHA256
+					generation.Artifacts = &f.a.Artifacts
+					envelope := *generation.ResourceEnvelope
+					envelope.NodeExecutableSHA256 = generation.HelperSHA256
+					generation.ResourceEnvelope = &envelope
+					records = upgradeFullRecords(t, f, fromManifest, preflight, generation.SHA256())
+					fromManifest = f.b.ManifestSHA256
+				} else {
+					records = upgradeRecords(t, f, attempt)
+				}
 				journal = append(journal, records)
 				reply.Proofs = append(reply.Proofs, string(upgradeJSON(t, upgradeHistoricalProof{f.e, f.now})))
 				f.e.Consumed[f.b.AuthorizationSHA256] = f.a.ID
 				snapshot.HeadSHA256 = hash([]byte(records["receipt.json"]))
 			}
 			add(first)
+			if full {
+				var receipt upgradeJournalReceipt
+				if !canonicalUpgradeRecord(journal[0]["receipt.json"], &receipt) || receipt.Completion == nil {
+					t.Fatal("invalid first completion")
+				}
+				times := receipt.Completion.StageTimes
+				f.now = times[len(times)-1]
+				f.e.Host.ObservedAt = f.now
+				if name == "overlapping stages" {
+					f.e.Host.ObservedAt = f.now.Add(-time.Nanosecond)
+				}
+			}
 			if first.Outcome == "rolled_back" && !reuseTarget {
 				// A distinct signed binary avoids masking the policy under test
 				// with a collision at the retained staging directory.
@@ -300,7 +348,8 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 				f.e.Installed = sealFixture(f.e.Installed)
 				f.b.FromPlanSHA256 = f.e.Installed.Digest
 				f.a.KeyID, f.key = other.a.KeyID, other.key
-			case "completed successor", "return to original", "lost completed epoch", "stale agent", "changed smoke after completion", "changed size after completion":
+			case "full successor", "wrong initial manifest", "wrong installed preflight", "wrong successor manifest", "overlapping stages",
+				"completed successor", "return to original", "lost completed epoch", "stale agent", "changed smoke after completion", "changed size after completion":
 				// Build another independently signed target. The two
 				// observations are each valid even in the stale cases.
 				f.e.InstalledRelease = f.e.Manifest.Version
@@ -322,6 +371,9 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 					*p = sealFixture(*p)
 					f.b.FromPlanSHA256 = p.Digest
 					g := &f.e.Generation
+					if full {
+						g.CgroupInode++
+					}
 					g.HelperSHA256, g.Artifacts.Helper, g.ResourceEnvelope.NodeExecutableSHA256 = p.Agent.SHA256, p.Agent.SHA256, p.Agent.SHA256
 					f.b.GenerationSHA256 = g.SHA256()
 					f.a.GenerationSHA256 = f.b.GenerationSHA256
@@ -405,7 +457,8 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			// Validate the second attempt against the first receipt before
 			// it becomes part of the journal or the signed witness history.
 			valid := name == "rollback intent at swap" || name == "state writes before quiescence" || name == "rollback before swap" ||
-				name == "compatible rollback at swap" || name == "rollback after helper start" || name == "completed successor"
+				name == "compatible rollback at swap" || name == "rollback after helper start" || name == "completed successor" ||
+				name == "full successor" || name == "wrong successor manifest"
 			f.b.FromReceiptSHA256, f.e.HeadReceiptSHA256 = snapshot.HeadSHA256, snapshot.HeadSHA256
 			proposal := nextUpgradeFixture(t, f)
 			used, err := source.verifyHistory(t.Context(), scan, &proposal)
@@ -428,7 +481,7 @@ func TestUpgradePlanHistoricalTransitions(t *testing.T) {
 			add(upgradeReplayFixture().Attempts[1])
 			reply.Envelope = string(signUpgradeSnapshot(t, key, snapshot))
 			got, err := source.verifyScan(t.Context(), scan)
-			if valid {
+			if valid && name != "wrong successor manifest" {
 				if err != nil || len(got) != 2 {
 					t.Fatalf("valid history refused: %v", err)
 				}

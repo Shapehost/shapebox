@@ -5,17 +5,19 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
 
 func TestUpgradeFirstReportFiles(t *testing.T) {
 	for _, name := range []string{
-		"live stable", "live refusal", "live capability", "live rows", "live process", "live cgroup", "live digest", "live unit", "live target", "live stale",
+		"live stable", "live compact", "live receipt inode", "live receipt generation", "live refusal", "live capability", "live rows", "live process", "live cgroup", "live digest", "live unit", "live target", "live stale",
 		"stable", "bad backup", "old live unit", "bad preflight", "bad target", "changed proof",
 		"early old replacement", "late target replacement", "late backup replacement",
 		"late unit replacement", "late preflight rewrite",
@@ -64,22 +66,6 @@ func firstReportForms(t *testing.T, name string, proof upgradeHistoricalProof, i
 
 func checkFirstReportFiles(t *testing.T, name string) {
 	t.Setenv("TMPDIR", rootFixture(t))
-	f := newFirstReportFixture(t, "stable")
-	journalOK(t, exclusive(f.j.pending, f.raw, 0400))
-	journalOK(t, os.Chown(f.j.pending, int(UID), int(GID)))
-	head, err := f.responder.observe(t.Context())
-	journalOK(t, err)
-	historical := head.Proofs[0]
-	var proof upgradeHistoricalProof
-	if !canonicalUpgradeRecord(historical, &proof) {
-		t.Fatal("invalid fixture proof")
-	}
-	files := firstReportForms(t, name, proof, f.s.Initial)
-	if name == "changed proof" {
-		proof.IntentTime = proof.IntentTime.Add(time.Nanosecond)
-		historical = string(upgradeJSON(t, proof))
-	}
-
 	opt := upgradeFixtureOpt(t)
 	agent := func(body string) string {
 		return filepath.Join(opt.Name(), filepath.Base(releaseRoot), "releases", hash([]byte(body)), "node-agent")
@@ -91,6 +77,69 @@ func checkFirstReportFiles(t *testing.T, name string) {
 			body = "bad"
 		}
 		journalOK(t, exclusive(path, []byte(body), 0555))
+	}
+
+	var files upgradeFormFiles
+	var g hostruntime.HostGeneration
+	f := firstReportWithReceipt(t, "stable", func(source *upgradeFixture, r *upgradeJournalReceipt) {
+		proof := upgradeHistoricalProof{source.e, source.now}
+		files = firstReportForms(t, name, proof, source.initial)
+		if !strings.HasPrefix(name, "live ") {
+			return
+		}
+
+		journalOK(t, decode(upgradeJSON(t, proof.Generation), &g))
+		g.CgroupInode++
+		g.HelperSHA256 = hash([]byte("new"))
+		g.Artifacts.Helper = g.HelperSHA256
+		if g.ResourceEnvelope != nil {
+			g.ResourceEnvelope.NodeExecutableSHA256 = g.HelperSHA256
+		}
+
+		if name == "live compact" {
+			return
+		}
+		scan, err := files.scan(t.Context())
+		journalOK(t, err)
+		c := &upgradegrant.Completion{Version: 1, Class: "ii", Ready: "not_claimed",
+			FromManifestSHA256: source.initial.ManifestSHA256, ToManifestSHA256: source.b.ManifestSHA256,
+			FromGenerationSHA256: source.b.GenerationSHA256, ToGenerationSHA256: g.SHA256()}
+		for i := range r.Stages {
+			c.StageTimes = append(c.StageTimes, source.now.Add(time.Duration(i)*time.Second))
+		}
+		for path, body := range scan.files[1] {
+			st := scan.stamps[1][path]
+			c.Files = append(c.Files, upgradegrant.ReceiptFile{Path: path, SHA256: hash([]byte(body.body)), Device: st.Dev, Inode: st.Ino, Mode: body.mode})
+		}
+		slices.SortFunc(c.Files, func(a, b upgradegrant.ReceiptFile) int { return strings.Compare(a.Path, b.Path) })
+		var st unix.Stat_t
+		journalOK(t, unix.Stat(agent("new"), &st))
+		c.Files = append(c.Files, upgradegrant.ReceiptFile{Path: releaseRoot + "/releases/" + g.HelperSHA256 + "/node-agent", SHA256: g.HelperSHA256, Device: uint64(st.Dev), Inode: st.Ino, Mode: 0555})
+		if name == "live receipt inode" {
+			c.Files[0].Inode += 1000000
+		}
+		if name == "live receipt generation" {
+			c.ToGenerationSHA256 = hash([]byte("another generation"))
+		}
+		r.Completion = c
+		if !r.ValidCompletion() {
+			t.Fatal("invalid fixture completion")
+		}
+	})
+
+	journalOK(t, exclusive(f.j.pending, f.raw, 0400))
+	journalOK(t, os.Chown(f.j.pending, int(UID), int(GID)))
+	head, err := f.responder.observe(t.Context())
+	journalOK(t, err)
+	historical := head.Proofs[0]
+	var proof upgradeHistoricalProof
+	if !canonicalUpgradeRecord(historical, &proof) {
+		t.Fatal("invalid fixture proof")
+	}
+
+	if name == "changed proof" {
+		proof.IntentTime = proof.IntentTime.Add(time.Nanosecond)
+		historical = string(upgradeJSON(t, proof))
 	}
 
 	// Preserve the bytes and mode so only file identity changes.
@@ -136,14 +185,6 @@ func checkFirstReportFiles(t *testing.T, name string) {
 	if strings.HasPrefix(name, "live ") {
 		var st unix.Stat_t
 		journalOK(t, unix.Stat(agent("new"), &st))
-		var g hostruntime.HostGeneration
-		journalOK(t, decode(upgradeJSON(t, proof.Generation), &g))
-		g.CgroupInode++
-		g.HelperSHA256 = hash([]byte("new"))
-		g.Artifacts.Helper = g.HelperSHA256
-		if g.ResourceEnvelope != nil {
-			g.ResourceEnvelope.NodeExecutableSHA256 = g.HelperSHA256
-		}
 		pin := upgradeHelperProcess{pid: 42, start: 10, digest: g.HelperSHA256, executable: interruptedStamp(st)}
 		sample := runningUpgradeUnits{process: pin, nodeProcess: pin, bootID: g.BootID, cgroupDevice: g.CgroupDevice, cgroupInode: g.CgroupInode}
 		sample.nodeProcess.pid++
