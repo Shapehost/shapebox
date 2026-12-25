@@ -933,7 +933,10 @@ func jointComparator(t *testing.T, history jointHistory) {
 	send(first.commitment)
 
 	// A pre-apply observation must neither acquire nor release the caller's lock.
-	if req.checkBeforeApply(ctx, env, in, record) != errInventoryPreview {
+	selected, err := Encode(before)
+	must(err)
+	request := ApplyInput{Input: in, PlanBytes: selected, PlanSHA256: FileSHA256(selected), Confirm: before.Host.Hostname}
+	if req.checkBeforeApply(ctx, env, request, record) != errInventoryPreview {
 		t.Fatal("accepted implicit lock")
 	}
 	shared := f.env
@@ -943,7 +946,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 		return "", errInventoryPreview
 	}
 	must(unix.Flock(int(other.Fd()), unix.LOCK_SH|unix.LOCK_NB))
-	if req.checkBeforeApply(ctx, shared, in, record) != errInventoryPreview {
+	if req.checkBeforeApply(ctx, shared, request, record) != errInventoryPreview {
 		t.Fatal("accepted shared DATA lock")
 	}
 	must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
@@ -952,11 +955,48 @@ func jointComparator(t *testing.T, history jointHistory) {
 	held := env
 	held.Lock = nil
 	held.heldData = caller.(*os.File)
-	must(req.checkBeforeApply(ctx, held, in, record))
+	// Even a canonical plan with a matching file hash must be the one
+	// independently rebuilt under this lock before contacting either authority.
+	alternate := before
+	alternate.CP.DecisionSHA256 = FileSHA256([]byte("other decision"))
+	alternate.Digest = alternate.digest()
+	different, err := Encode(alternate)
+	must(err)
+	localBuilds := 0
+	for _, field := range []string{"check", "resume", "empty confirmation", "empty plan", "oversize plan", "plan hash", "confirmation", "rehashed plan"} {
+		bad := request
+		switch field {
+		case "check":
+			bad.Check = true
+		case "resume":
+			bad.ownJournal = bad.PlanSHA256
+		case "empty confirmation":
+			bad.Confirm = ""
+		case "empty plan":
+			bad.PlanBytes, bad.PlanSHA256 = nil, FileSHA256(nil)
+		case "oversize plan":
+			bad.PlanBytes = make([]byte, MaxPlanBytes+1)
+			bad.PlanSHA256 = FileSHA256(bad.PlanBytes)
+		case "plan hash":
+			bad.PlanSHA256 = FileSHA256(different)
+		case "confirmation":
+			bad.Confirm += "-other"
+			localBuilds++
+		case "rehashed plan":
+			bad.PlanBytes, bad.PlanSHA256 = different, FileSHA256(different)
+			localBuilds++
+		}
+		if err := req.checkBeforeApply(ctx, held, bad, record); err != errInventoryPreview || ctx.Err() != nil ||
+			locks != 2 || builds != 4+localBuilds || drains != 10+localBuilds || reads != 6 || checkpoints != 8 || refreshes != 3 || bound != 3 || len(challenges) != 6 {
+			t.Fatal("wrong ordinary pre-apply refusal boundary", field, err, locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
+		}
+		locked()
+	}
+	must(req.checkBeforeApply(ctx, held, request, record))
 	locked()
 	must(caller.Close())
 	released()
-	if locks != 2 || builds != 6 || drains != 15 || reads != 9 || checkpoints != 12 || refreshes != 3 || bound != 6 || len(challenges) != 9 {
+	if locks != 2 || builds != 6+localBuilds || drains != 15+localBuilds || reads != 9 || checkpoints != 12 || refreshes != 3 || bound != 6 || len(challenges) != 9 {
 		t.Fatal("incomplete pre-apply review", locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
 	}
 	send(first.commitment)
@@ -971,7 +1011,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 	refuse := func(input ordinaryAssignmentRecord, attempt, observations, replies int) {
 		t.Helper()
 		if err := req.confirm(ctx, env, in, input); err != errInventoryPreview || ctx.Err() != nil ||
-			locks != 2+attempt || builds != 6+attempt || drains != 15+attempt || reads != 9+observations || checkpoints != 12+observations || refreshes != 3 || bound != 6+replies || len(challenges) != 9 {
+			locks != 2+attempt || builds != 6+localBuilds+attempt || drains != 15+localBuilds+attempt || reads != 9+observations || checkpoints != 12+observations || refreshes != 3 || bound != 6+replies || len(challenges) != 9 {
 			t.Fatal("wrong record refusal boundary", attempt, err, locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
 		}
 		released()

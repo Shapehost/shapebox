@@ -29,16 +29,26 @@ func reviewRetainedPairedRecord(ctx context.Context, env Environment, in Input, 
 	return compareRetainedPairedRecord(ctx, env, in, record, signed, review, fetch, nil)
 }
 
+// Freeze the selected file before any observation or authority callback.
+// Check-only and interrupted requests cannot start a fresh comparison.
+func freezeInventoryApplyRequest(in ApplyInput) (ApplyInput, error) {
+	if in.Check || in.ownJournal != "" || in.Confirm == "" || len(in.PlanBytes) == 0 || len(in.PlanBytes) > MaxPlanBytes {
+		return ApplyInput{}, errInventoryPreview
+	}
+	in.PlanBytes = bytes.Clone(in.PlanBytes)
+	if FileSHA256(in.PlanBytes) != in.PlanSHA256 {
+		return ApplyInput{}, errInventoryPreview
+	}
+	return in, nil
+}
+
 // Only the caller holding the original DATA lock may request this fresh
 // comparison. It must keep that lock. The result is neither a reusable
 // receipt nor permission to apply the plan.
 func checkRetainedPairedBeforeApply(ctx context.Context, env Environment, in ApplyInput, record retainedPairedRecord, signed inventoryExport, review inventoryReview, fetch qualifiedPlanFetch) error {
-	if in.Check || in.Confirm == "" || len(in.PlanBytes) == 0 || len(in.PlanBytes) > MaxPlanBytes {
-		return errInventoryPreview
-	}
-	in.PlanBytes = bytes.Clone(in.PlanBytes)
-	if FileSHA256(in.PlanBytes) != in.PlanSHA256 {
-		return errInventoryPreview
+	in, err := freezeInventoryApplyRequest(in)
+	if err != nil {
+		return err
 	}
 	return compareRetainedPairedRecord(ctx, env, in.Input, record, signed, review, fetch, &in)
 }
