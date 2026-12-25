@@ -29,7 +29,7 @@ type ordinaryAssignmentReview struct {
 }
 
 func (r ordinaryAssignmentReview) preview(ctx context.Context, env Environment, in Input) (ordinaryAssignmentEvidence, error) {
-	return r.compare(ctx, env, in, nil)
+	return r.compare(ctx, env, in, nil, false)
 }
 
 // A second locked comparison opens the record itself. The caller supplies
@@ -41,22 +41,32 @@ type ordinaryAssignmentRecord struct {
 }
 
 func (r ordinaryAssignmentReview) confirm(ctx context.Context, env Environment, in Input, record ordinaryAssignmentRecord) error {
-	if record.fetch == nil || record.pin == [32]byte{} || record.path == "" || record.path == r.installPath {
-		return errInventoryPreview
-	}
-	_, err := r.compare(ctx, env, in, &record)
+	_, err := r.compare(ctx, env, in, &record, false)
 	return err
 }
 
-func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, in Input, record *ordinaryAssignmentRecord) (ordinaryAssignmentEvidence, error) {
+// checkBeforeApply only observes. The caller must retain its exclusive DATA
+// lock and supply a fresh pre-apply responder for the reopened record.
+func (r ordinaryAssignmentReview) checkBeforeApply(ctx context.Context, env Environment, in Input, record ordinaryAssignmentRecord) error {
+	_, err := r.compare(ctx, env, in, &record, true)
+	return err
+}
+
+func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, in Input, record *ordinaryAssignmentRecord, preApply bool) (ordinaryAssignmentEvidence, error) {
 	var zero, result ordinaryAssignmentEvidence
+	if preApply && (record == nil || env.heldData == nil || env.Lock != nil) {
+		return zero, errInventoryPreview
+	}
+	if record != nil && (record.fetch == nil || record.pin == [32]byte{} || record.path == "" || record.path == r.installPath) {
+		return zero, errInventoryPreview
+	}
 	if os.Geteuid() != 0 || !checkpointLive(ctx) || r.review.witness == nil || r.review.revalidation == nil ||
 		r.review.revalidation.bound != nil || r.review.pairedRefresh != nil || r.review.observe == nil {
 		return zero, errInventoryPreview
 	}
 	refresh := *r.review.revalidation
 	r.review.revalidation = &refresh
-	_, err := buildForReview(ctx, env, in, nil, func(p *planner, host Host, rebuild func() bool) error {
+	inspect := func(p *planner, host Host, rebuild func() bool) error {
 		file, err := pinInventoryInput(ctx, p.fs, r.installPath, maxConfigFile)
 		if err != nil {
 			return errInventoryPreview
@@ -101,7 +111,7 @@ func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, 
 				raw, err := held.contents(ctx)
 				return err == nil && sha256.Sum256(raw) == record.pin && file.matches(ctx) && p.installationLockMatches(host)
 			}
-			bound = &assignmentPlanRefresh{plan: plan, commitment: commitment, fetch: func(step context.Context, nonce [32]byte, b teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
+			bound = &assignmentPlanRefresh{plan: plan, commitment: commitment, preApply: preApply, fetch: func(step context.Context, nonce [32]byte, b teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
 				if !stable() {
 					return teardownproof.Revalidation{}, nil, errInventoryPreview
 				}
@@ -127,7 +137,13 @@ func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, 
 			return errInventoryPreview
 		}
 		return nil
-	})
+	}
+	var err error
+	if preApply {
+		_, err = buildForOrdinaryPreApply(ctx, env, in, inspect)
+	} else {
+		_, err = buildForReview(ctx, env, in, nil, inspect)
+	}
 	if err != nil || !checkpointLive(ctx) {
 		return zero, errInventoryPreview
 	}

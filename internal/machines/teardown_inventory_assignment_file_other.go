@@ -26,3 +26,7 @@ func (*assignmentAnchorFile) close() {}
 func (r teardownRevalidation) publishAssignmentIssuer(context.Context, teardownproof.AssignmentPlan, assignmentIssuerPaths) ([32]byte, error) {
 	return [32]byte{}, ErrConflict
 }
+
+func (f *assignmentAnchorFile) answerReopened(ctx context.Context, issuer, reader *Store, authority teardownAssignmentAuthority, source teardownReviewSource, sign teardownReviewSigner, nonce [32]byte, plan teardownproof.AssignmentPlan, issuerPath, planPath string, preApply bool) (teardownproof.Revalidation, []byte, error) {
+	return teardownproof.Revalidation{}, nil, ErrConflict
+}

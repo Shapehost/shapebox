@@ -195,6 +195,9 @@ for scenario in separate_installation_approvals enrollment-only_rollback prior_p
   missing_project missing_machine missing_owner missing_head missing_stop_digest missing_delete_digest; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownExportTwoAdministrators/$scenario [(]" "$tmp/result"
 done
+for scenario in stable first_admin_before first_admin_during second_admin_before second_admin_during custody_before custody_during; do
+  grep -Fq -- "--- PASS: TestTeardownInventoryRevalidation/assignment_plan/pre_apply/$scenario (" "$tmp/result"
+done
 grep -Eq '^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_plan [(]' "$tmp/result"
 for scenario in stale_record different_request replace_at_witness_4 replace_at_witness_8 stable; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownInventoryRevalidation/assignment_plan/held_record/$scenario [(]" "$tmp/result"
@@ -218,6 +221,7 @@ for scenario in single restart; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointOrdinaryInventory/$scenario [(]" "$tmp/result"
 done
 for restart in false true; do
+  grep -q "ordinary pre-apply verified three fresh responses under caller-held DATA restart=$restart$" "$tmp/result"
   grep -q "ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=$restart$" "$tmp/result"
 done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
@@ -235,6 +239,7 @@ grep -q 'wrong receipt and changed decision bytes refused before authority$' "$t
 grep -q "qualified pre-apply check repeated the retained review under the caller's DATA lock$" "$tmp/result"
 grep -q 'issuer refused unqualified or unknown purpose and a same-nonce review signature$' "$tmp/result"
 grep -q 'fresh pre-apply issuer completed six custody processes and ten witness comparisons$' "$tmp/result"
+grep -q 'pre-apply issuer refused either disabled administrator before request and during signing$' "$tmp/result"
 grep -q 'pre-apply issuer refused plan signatures, replay and loss of either administrator during signing$' "$tmp/result"
 grep -q 'retained review refused busy DATA before authority and preserved the competing lock$' "$tmp/result"
 grep -q 'retained review refused after authority outage$' "$tmp/result"

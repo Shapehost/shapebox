@@ -48,6 +48,14 @@ func TestAssignmentPlanMessage(t *testing.T) {
 	if err != nil || !bytes.Equal(msg, append(want, observation...)) {
 		t.Fatal("wrong assignment plan signing bytes", err)
 	}
+	pre, err := r.PreApplyMessage(p, nonce)
+	expectedPre := append([]byte("shapebox/teardown-assignment-pre-apply/v1\x00"), pins...)
+	if err != nil || !bytes.Equal(pre, append(expectedPre, observation...)) || bytes.Equal(pre, msg) {
+		t.Fatal("wrong pre-apply message", err)
+	}
+	if got, err := r.PreApplyMessage(p, [32]byte{}); err == nil || got != nil {
+		t.Fatal("empty pre-apply nonce")
+	}
 	if got, err := r.PlanMessage(p, [32]byte{}); err == nil || got != nil {
 		t.Fatal("accepted empty nonce")
 	}
@@ -56,6 +64,9 @@ func TestAssignmentPlanMessage(t *testing.T) {
 	}
 	reject := func(t *testing.T, obs Revalidation, plan AssignmentPlan) {
 		t.Helper()
+		if got, err := obs.PreApplyMessage(plan, nonce); err == nil || got != nil {
+			t.Fatal("invalid pre-apply message")
+		}
 		if got, err := obs.PlanMessage(plan, nonce); err == nil || got != nil {
 			t.Fatal("invalid review emitted signing bytes")
 		}
@@ -65,6 +76,9 @@ func TestAssignmentPlanMessage(t *testing.T) {
 	}
 	distinct := func(t *testing.T, obs Revalidation, plan AssignmentPlan) {
 		t.Helper()
+		if got, err := obs.PreApplyMessage(plan, nonce); err != nil || bytes.Equal(got, pre) {
+			t.Fatal("pre-apply pins not bound")
+		}
 		if got, err := obs.PlanMessage(plan, nonce); err != nil || bytes.Equal(got, msg) {
 			t.Fatal("expected distinct signing bytes", err)
 		}
