@@ -6,11 +6,15 @@ import (
 	"context"
 	"crypto/ed25519"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
 func TestTeardownExportSuccessor(t *testing.T) {
@@ -120,6 +124,81 @@ func TestTeardownExportSuccessor(t *testing.T) {
 		if err != nil || got.Anchor != tip || got.AssignmentsSHA256 != set.SHA256() || len(nonces) != n+2 {
 			t.Fatal("refresh", got, err)
 		}
+		t.Run("retained export", func(t *testing.T) {
+			tx, err := pool.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			rows, err := audit.ReadAssignmentRows(ctx, tx, scope.Schema, pin.Seq, pin.Hash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			local := teardownproof.Installation{NodeID: scope.NodeID, PlanDigest: scope.InstallPlanSHA256,
+				PlanFile: hex.EncodeToString(scope.Installation.PlanFile[:]), Intent: hex.EncodeToString(scope.Installation.Intent[:]),
+				Complete: hex.EncodeToString(scope.Installation.Complete[:]), DataIdentity: scope.Installation.DataIdentity}
+			// Only the fixture derives these local and enrollment observations
+			// from the original pins. The successor came from the live review.
+			enrollment := scope.Installation.Enrollment
+			if !p.matchesRetainedExport(ctx, local, enrollment, got.Anchor, review, approvals, rows) {
+				t.Fatal("original disclosure refused")
+			}
+			for _, name := range []string{"node", "plan", "file", "intent", "completion", "DATA", "enrollment", "first approval", "second approval", "body", "signature", "other pair", "successor", "earlier event", "disclosure", "short", "extra", "canceled"} {
+				t.Run(name, func(t *testing.T) {
+					c, cancel := context.WithCancel(ctx)
+					defer cancel()
+					input, observed, anchor, candidate, pair := local, enrollment, got.Anchor, review, approvals
+					history := slices.Clone(rows)
+					pins := p
+					switch name {
+					case "node":
+						input.NodeID += "2"
+					case "plan":
+						input.PlanDigest = strings.Repeat("f", 64)
+					case "file":
+						input.PlanFile = strings.Repeat("f", 64)
+					case "intent":
+						input.Intent = strings.Repeat("f", 64)
+					case "completion":
+						input.Complete = strings.Repeat("f", 64)
+					case "DATA":
+						input.DataIdentity[0] ^= 1
+					case "enrollment":
+						observed[0] ^= 1
+					case "first approval":
+						pair[0] = pair[1]
+					case "second approval":
+						pair[1] = pair[0]
+					case "body":
+						candidate.inventory.Body = append(slices.Clone(candidate.inventory.Body), ' ')
+					case "signature":
+						candidate.inventory.Signature = slices.Clone(candidate.inventory.Signature)
+						candidate.inventory.Signature[0] ^= 1
+					case "other pair":
+						pins = changed
+						pair = sign(changed)
+					case "successor":
+						anchor.Hash[0] ^= 1
+					case "earlier event":
+						history[0].ActorID += "2"
+					case "disclosure":
+						history[len(history)-1].ActorID += "2"
+					case "short":
+						history = history[:len(history)-1]
+					case "extra":
+						history = append(history, history[len(history)-1])
+					case "canceled":
+						cancel()
+					}
+					if pins.matchesRetainedExport(c, input, observed, anchor, candidate, pair, history) {
+						t.Fatal("mismatch accepted")
+					}
+				})
+			}
+		})
 		if out, err := s.releaseTeardownExport(ctx, p, review, approvals); err == nil || out != nil {
 			t.Fatal("released twice")
 		}

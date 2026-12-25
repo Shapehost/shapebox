@@ -14,15 +14,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Local portion of a private installation review. The original, independently
-// retained pins are inputs. Reconstructing them from today's directory would
-// allow a reinstall to select its own history.
-type installationObservation struct {
-	NodeID       string
-	Journal      Install
-	DataIdentity [32]byte
-}
-
 // Hash the original tuple, even if a later boot renumbered the mount or
 // device. Live checks below still compare both numbers within a single boot.
 func originalDataDigest(ip serviceinstall.Plan, live Host) ([32]byte, bool) {
@@ -91,6 +82,11 @@ func (p *planner) compareOriginalInstallation(raw []byte, expected installationO
 	if !read() || !revalidate() || !p.installationLockMatches(host) || !read() || !p.installationLockMatches(host) || !checkpointLive(p.ctx) {
 		return teardownproof.Installation{}, false
 	}
+	return expected.localInstallation(), true
+}
+
+// Project only the installation fields independently checked under DATA.
+func (expected installationObservation) localInstallation() teardownproof.Installation {
 	j := expected.Journal
-	return teardownproof.Installation{NodeID: expected.NodeID, PlanDigest: j.PlanDigest, PlanFile: j.InstallPlanFileSHA256, Intent: j.IntentSHA256, Complete: j.CompleteSHA256, DataIdentity: digest}, true
+	return teardownproof.Installation{NodeID: expected.NodeID, PlanDigest: j.PlanDigest, PlanFile: j.InstallPlanFileSHA256, Intent: j.IntentSHA256, Complete: j.CompleteSHA256, DataIdentity: expected.DataIdentity}
 }

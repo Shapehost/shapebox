@@ -9,22 +9,44 @@ import (
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 	"golang.org/x/sys/unix"
 )
 
 func TestRetainedJournalWitness(t *testing.T) {
-	for _, name := range []string{"stable", "blocked", "different decision", "longer history", "first journal replacement", "first owner replacement", "journal replacement", "owner replacement", "foreign marker", "new journal", "lost witness", "mutated inputs", "lock lost", "shared lock", "different mount", "payload remounted", "payload mount unavailable"} {
+	for _, name := range []string{"stable", "missing disclosure", "refused disclosure", "canceled disclosure", "disclosure lock lost", "disclosure owner replacement", "blocked", "different decision", "missing original", "different plan", "different DATA", "different completion", "different node", "oversize plan", "oversize decision", "mutated originals", "longer history", "first journal replacement", "first owner replacement", "journal replacement", "owner replacement", "foreign marker", "new journal", "lost witness", "mutated inputs", "lock lost", "shared lock", "different mount", "payload remounted", "payload mount unavailable"} {
 		t.Run(name, func(t *testing.T) {
 			f := newApplyFixture(t, applyOptions{forwarding: true})
-			result, err := f.apply()
-			if err != nil || result.Status != StatusApplied || result.Receipt == nil {
-				t.Fatal(result.Status, err)
-			}
 			must := func(err error) {
 				t.Helper()
 				if err != nil {
 					t.Fatal(err)
 				}
+			}
+			// The standard apply fixture uses a placeholder plan file hash.
+			// Build and apply with the actual original installer bytes instead.
+			plan, err := json.MarshalIndent(f.ip, "", "  ")
+			must(err)
+			plan = append(plan, '\n')
+			in := f.applyInput()
+			in.InstallPlanFileSHA256 = FileSHA256(plan)
+			f.plan, err = Build(t.Context(), f.env, in.Input)
+			must(err)
+			f.planBytes, err = Encode(f.plan)
+			must(err)
+			f.planSHA = FileSHA256(f.planBytes)
+			in.PlanBytes, in.PlanSHA256 = f.planBytes, f.planSHA
+			identity, ok := originalDataDigest(f.ip, f.plan.Host)
+			if !ok {
+				t.Fatal("missing original DATA identity")
+			}
+			originals := []retainedInstallation{{
+				expected: installationObservation{NodeID: fxNodeID, Journal: f.plan.Install, DataIdentity: identity},
+				plan:     plan, decision: dvJSON(t, f.decision),
+			}}
+			result, err := Apply(t.Context(), f.env, in)
+			if err != nil || result.Status != StatusApplied || result.Receipt == nil {
+				t.Fatal(result.Status, err)
 			}
 			r := *result.Receipt
 			raw, err := EncodeReceipt(r)
@@ -53,13 +75,18 @@ func TestRetainedJournalWitness(t *testing.T) {
 			var held int
 			switched := false
 			mountIDAt = func(fd int, entry string) (uint64, error) {
+				if name == "mutated originals" && len(originals[0].plan) > 0 {
+					clear(originals[0].plan)
+					clear(originals[0].decision)
+					clear(originals)
+				}
 				held = fd
 				if switched {
 					return 43, nil
 				}
 				id, err := statxMountID(fd, entry)
 				if err == nil && id == live {
-					if listings == 6 && entry == payload {
+					if listings == 8 && entry == payload {
 						switch name {
 						case "payload remounted":
 							return 43, nil
@@ -134,22 +161,71 @@ func TestRetainedJournalWitness(t *testing.T) {
 				must(err)
 				defer owner.Close()
 			}
-			d := f.decision
-			if name == "different decision" {
-				d.Reference += "-other"
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reviews := 0
+			wantPin := pins[0]
+			wantLocal := teardownproof.Installation{NodeID: fxNodeID, PlanDigest: f.plan.Install.PlanDigest,
+				PlanFile: FileSHA256(plan), Intent: f.plan.Install.IntentSHA256, Complete: f.plan.Install.CompleteSHA256, DataIdentity: identity}
+			var check retainedDisclosureCheck = func(step context.Context, pin retainedPin, local teardownproof.Installation) bool {
+				reviews++
+				if step.Err() != nil || calls != 1 || pin != wantPin || local != wantLocal {
+					t.Fatal("wrong locked disclosure input")
+				}
+				if other, err := serviceinstall.LockInstallData(f.host(fxData)); err == nil {
+					other.Close()
+					t.Fatal("DATA unlocked during disclosure check")
+				}
+				switch name {
+				case "refused disclosure":
+					return false
+				case "canceled disclosure":
+					cancel()
+				case "disclosure lock lost":
+					must(unix.Flock(held, unix.LOCK_UN))
+				case "disclosure owner replacement":
+					replace(f.host(r.Anchors[0].Path + "/" + AnchorOwnerName))
+				}
+				return true
 			}
-			got := w.reviewLocked(t.Context(), f.env, root, host, pins, o, [][]byte{dvJSON(t, d)})
-			wantCalls := 2
+			wantCalls, wantReviews := 0, 0
 			switch name {
-			case "different decision", "blocked":
-				wantCalls = 0
+			case "different decision":
+				d := f.decision
+				d.Reference += "-other"
+				originals[0].decision = dvJSON(t, d)
+			case "missing original":
+				originals = nil
+			case "different plan":
+				originals[0].plan = plan[:len(plan)-1]
+			case "different DATA":
+				originals[0].expected.DataIdentity[0] ^= 1
+			case "different completion":
+				originals[0].expected.Journal.CompleteSHA256 = FileSHA256([]byte("other"))
+			case "different node":
+				originals[0].expected.NodeID = "other-node"
+			case "oversize plan":
+				originals[0].plan = make([]byte, maxConfigFile+1)
+			case "oversize decision":
+				originals[0].decision = make([]byte, MaxDecisionBytes+1)
+			case "missing disclosure":
+				check = nil
+			case "refused disclosure", "canceled disclosure", "disclosure lock lost", "disclosure owner replacement":
+				wantCalls, wantReviews = 1, 1
+			case "blocked":
 			case "longer history", "first journal replacement", "first owner replacement":
 				wantCalls = 1
+			default:
+				wantCalls, wantReviews = 2, 1
 			}
-			if got != (name == "stable" || name == "mutated inputs") || calls != wantCalls {
-				t.Fatal("match, challenges", got, calls)
+			got := w.reviewLocked(ctx, f.env, root, host, pins, o, originals, check)
+			if name == "mutated originals" && originals[0].plan != nil {
+				t.Fatal("first lock callback did not run")
 			}
-			if (name == "payload remounted" || name == "payload mount unavailable") && listings != 6 {
+			if got != (name == "stable" || name == "mutated inputs" || name == "mutated originals") || calls != wantCalls || reviews != wantReviews {
+				t.Fatal("match, challenges, disclosures", got, calls, reviews)
+			}
+			if (name == "payload remounted" || name == "payload mount unavailable") && listings != 8 {
 				t.Fatal("last inventory not reached", listings)
 			}
 			if name != "blocked" {

@@ -26,6 +26,23 @@ type retainedObservation struct {
 	Targets map[string]Identity
 }
 
+// Local portion of a private installation review. The original, independently
+// retained pins are inputs. Reconstructing them from today's directory would
+// allow a reinstall to select its own history.
+type installationObservation struct {
+	NodeID       string
+	Journal      Install
+	DataIdentity [32]byte
+}
+
+// Each original installation supplies its own independently saved inputs.
+// The Linux reviewer also verifies the canonical plan and original DATA
+// identity under the exclusive lock.
+type retainedInstallation struct {
+	expected       installationObservation
+	plan, decision []byte
+}
+
 func retainedDecisionMatches(cp CP, host Host, installDigest string, raw []byte) bool {
 	d, ok := completedInventoryDecision(raw)
 	if !ok {
@@ -37,18 +54,20 @@ func retainedDecisionMatches(cp CP, host Host, installDigest string, raw []byte)
 
 // Require one independently saved decision per pinned receipt, in witness
 // order. This attributes history only. It never combines approvals.
-func retainedDecisionsMatch(host Host, pins []retainedPin, journals []retainedJournal, decisions [][]byte) bool {
-	if !retainedWitnessPins(pins) || len(journals) != len(pins) || len(decisions) != len(pins) {
+func retainedDecisionsMatch(host Host, pins []retainedPin, journals []retainedJournal, originals []retainedInstallation) bool {
+	if !retainedWitnessPins(pins) || len(journals) != len(pins) || len(originals) != len(pins) {
 		return false
 	}
 	for i, pin := range pins {
 		j := journals[i]
+		original := originals[i]
 		if j.Name != pin.PlanSHA256 || len(j.Receipt) > MaxReceiptBytes || FileSHA256(j.Receipt) != pin.ReceiptSHA256 {
 			return false
 		}
 		r, err := DecodeReceipt(j.Receipt)
 		if err != nil || r.Host != host || r.PlanSHA256 != pin.PlanSHA256 ||
-			!retainedDecisionMatches(r.CP, host, r.Install.PlanDigest, decisions[i]) {
+			r.Install != original.expected.Journal || r.CP.NodeID != original.expected.NodeID ||
+			!retainedDecisionMatches(r.CP, host, r.Install.PlanDigest, original.decision) {
 			return false
 		}
 	}
