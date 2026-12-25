@@ -10134,3 +10134,12 @@ the two administrator checks on each installation remain open.
 
 For S08 the [Linux job on cfebc25eb](https://github.com/Shapehost/shapebox/actions/runs/51827455158/job/160228271277)
 passed the rollback failure, unverified startup and completion writers.
+
+### Journal writer process death on 25 December
+
+S08 added [68 supervised interruption cases](../../design/upgrade-interruption-review.md#process-death-during-a-journal-append).
+Hosted Linux CI requires a named pass for every case. Local checks passed
+for the host path inventory, Linux integration vet, shell syntax and 23
+portable race tests covering interruption, receipts, helper timeouts,
+release policy and plan records. The root-only process tests await Linux
+execution. Installed interruption drills and independent review remain open.

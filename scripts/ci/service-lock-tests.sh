@@ -79,6 +79,7 @@ require_pass TestRetainedWitnessOriginalVerify/{journal_changed_during_original_
 require_pass TestRetainedWitnessOriginalVerify/{busy_DATA,cancelled,extra_journal,plan_drift,receipt_drift,wrong_target,protected_inode,replacement_at_second_signature}
 require_pass TestRetainedWitnessOriginalVerify/{missing_proof,unsigned_original,failed_recheck,second_installation}
 
+require_pass TestUpgradeJournalProcessDeath TestUpgradeJournalProcessDeath/{plan,intent,staged,admission_closed,helper_quiescent,helper_stopped,swap_intent,swapped,helper_started,helper_verified,admission_reopen_intent,node_started,node_verified,completed,receipt,rollback_swap,rollback_helper}/{before,written,file_sync,dir_sync}
 require_pass TestUpgradeInterruptedPhaseTransitions TestUpgradeInterruptionRequiresExactIssuance TestUpgradeRollbackPhaseTransitions
 require_transition() {
   grep -Eq "upgrade_interruption_phases_linux_test[.]go:[0-9]+: verified interrupted upgrade: $1$" "$results" || {
