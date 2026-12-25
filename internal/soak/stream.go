@@ -3,6 +3,7 @@ package soak
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
@@ -147,11 +148,18 @@ func (r *Recorder) Stream(s StreamRecord) error {
 func ReadStreams(dir string, manifests ...RecordManifest) ([]StreamRecord, error) {
 	var out []StreamRecord
 	err := readLines(filepath.Join(dir, StreamsFile), manifests, func(b []byte) error {
-		var s StreamRecord
-		if err := json.Unmarshal(b, &s); err != nil {
+		var row struct {
+			StreamRecord
+			IntegrityFailures *int `json:"integrity_failures"`
+		}
+		if err := jsonv2.Unmarshal(b, &row, recordNumbers); err != nil {
 			return err
 		}
-		out = append(out, s)
+		if row.IntegrityFailures == nil || *row.IntegrityFailures < 0 {
+			return errors.New("missing or invalid stream integrity count")
+		}
+		row.StreamRecord.IntegrityFailures = *row.IntegrityFailures
+		out = append(out, row.StreamRecord)
 		return nil
 	})
 	if errors.Is(err, os.ErrNotExist) {
@@ -367,6 +375,7 @@ type StreamStats struct {
 	Steps             int            `json:"steps"`
 	Bytes             int64          `json:"bytes"`
 	IntegrityFailures int            `json:"integrity_failures"`
+	IntegrityOverflow bool           `json:"integrity_overflow,omitempty"`
 	SessionSeconds    float64        `json:"session_seconds"`
 	P50               float64        `json:"p50_seconds"`
 	P90               float64        `json:"p90_seconds"`
@@ -397,7 +406,12 @@ func streamStats(records []StreamRecord) []StreamStats {
 		st.Streams += s.Streams
 		st.Steps += s.Steps
 		st.Bytes += s.Bytes
-		st.IntegrityFailures += s.IntegrityFailures
+		if s.IntegrityFailures > math.MaxInt-st.IntegrityFailures {
+			st.IntegrityOverflow = true
+			st.IntegrityFailures = math.MaxInt
+		} else {
+			st.IntegrityFailures += s.IntegrityFailures
+		}
 		st.SessionSeconds += s.Seconds
 		hist[k].Merge(s.Latency)
 		for c, n := range s.Closes {
@@ -429,7 +443,15 @@ func streamStats(records []StreamRecord) []StreamStats {
 func verifiedSessions(info RunInfo, records []StreamRecord) int {
 	n := 0
 	for _, s := range records {
-		if info.duringSteady(s.Phase, s.Time) && slices.Contains(streamdriver.Kinds, s.Kind) && s.Streams > 0 && s.Steps > 0 && s.Error == "" && s.IntegrityFailures == 0 {
+		// Browser streams use positive lifecycle workers. Negative worker
+		// numbers identify guest exec sessions. An omitted kinds list
+		// uses the runner default of all supported browser kinds.
+		if info.Stream != nil && len(info.Stream.Kinds) != 0 && !slices.Contains(info.Stream.Kinds, string(s.Kind)) {
+			continue
+		}
+		if info.duringSteady(s.Phase, s.Time) && s.Worker > 0 && s.Worker <= info.Workers &&
+			validMachineLabel(s.Machine) && slices.Contains(streamdriver.Kinds, s.Kind) &&
+			s.Streams > 0 && s.Steps > 0 && s.Error == "" && s.IntegrityFailures == 0 {
 			n++
 		}
 	}
@@ -450,13 +472,19 @@ func addStreamChecks(rep *Report, info RunInfo, records []StreamRecord, verified
 	if len(records) == 0 && info.Mix.Stream == 0 {
 		return
 	}
-	integrity := 0
-	for _, s := range rep.Streams {
-		integrity += s.IntegrityFailures
+	// Judge each session before summing. Neither overflow nor a missing
+	// increment on a reported integrity error may hide a mismatch.
+	integrity := 0.0
+	intact := true
+	for _, s := range records {
+		integrity += float64(s.IntegrityFailures)
+		if s.IntegrityFailures != 0 || s.Error == "integrity" {
+			intact = false
+		}
 	}
 	rep.Checks = append(rep.Checks,
 		Check{Name: "stream_sessions", Status: statusOf(info.Mix.Stream == 0 || verified > 0), Final: float64(verified), Limit: "> 0 verified sessions when mix.stream > 0"},
-		Check{Name: "stream_integrity", Status: statusOf(integrity == 0), Final: float64(integrity), Limit: "0 echo, framebuffer or content mismatches"})
+		Check{Name: "stream_integrity", Status: statusOf(intact), Final: integrity, Limit: "0 echo, framebuffer or content mismatches"})
 	rep.Pass = passOf(rep.Checks)
 }
 
@@ -466,6 +494,10 @@ func streamMarkdown(b *strings.Builder, r Report) {
 	}
 	b.WriteString("\n## Browser streams (client-observed, per step)\n\n| Kind | Sessions | Failures | Streams | Steps | Bytes | Integrity failures | p50 s | p90 s | p99 s | max s | Closes | Errors |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, s := range r.Streams {
-		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %d | %d | %s | %s | %s | %s | %v | %v |\n", s.Kind, s.Sessions, s.Failures, s.Streams, s.Steps, s.Bytes, s.IntegrityFailures, f3(s.P50), f3(s.P90), f3(s.P99), f3(s.Max), s.Closes, s.Errors)
+		count := fmt.Sprint(s.IntegrityFailures)
+		if s.IntegrityOverflow {
+			count = "overflow"
+		}
+		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %d | %s | %s | %s | %s | %s | %v | %v |\n", s.Kind, s.Sessions, s.Failures, s.Streams, s.Steps, s.Bytes, count, f3(s.P50), f3(s.P90), f3(s.P99), f3(s.Max), s.Closes, s.Errors)
 	}
 }

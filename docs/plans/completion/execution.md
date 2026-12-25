@@ -10604,3 +10604,11 @@ at `86b6a77d2` rejected the opposite signature purpose on Linux.
 at `6d4d05317` passed seven exchange cases, ordinary and paired issuer
 restart and joint cold handoff. These results precede the separate SQL
 witness signer.
+
+### Soak session and leak evidence on 25 December
+
+S35 [offline replay](../../reports/s35-soak-evidence-2026-12-14.md#session-and-endpoint-replay-on-25-december)
+checks guest sessions and browser streams per tenant, preserves integrity
+failures and rejects conflicting active counts at simultaneous leak
+endpoints. Local race tests and both vet targets passed. The installed
+72-hour run and independent host observations remain open.

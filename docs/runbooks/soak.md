@@ -398,7 +398,7 @@ streams, steps, bytes, integrity failures, step latency p50/p90/p99 as bucket
 upper bounds and max, ends by category, errors) and two checks:
 `stream_integrity` fails on any echo, framebuffer or content mismatch, and
 `stream_sessions` requires a successful steady-phase session when `mix.stream` is positive.
-It must open a stream and verify at least one step. Failed attempts stay in the table and `action_failure_ratio`.
+It must open a stream and verify at least one step. See [session evidence](#session-evidence-and-simultaneous-leak-readings). Failed attempts stay in the table and `action_failure_ratio`.
 
 Limits of the stream action:
 
@@ -1220,3 +1220,28 @@ kind's row budget by its per-session reservation, rounding down.
 A run can exceed one login's lifetime by rotating between sessions.
 A single file session must fit inside the login with its safety margin.
 The runner also checks the remaining lifetime after rotation.
+
+## Session evidence and simultaneous leak readings
+
+Each run with `session_workers` enabled must pass `run_guest_sessions`.
+At least one short guest exec session must finish successfully during
+that run's steady phase. Its negative worker ID must belong to that
+run and its machine must have a harness label. Check the per-worker
+activity separately when assessing concurrency.
+
+Browser streams use positive workload worker IDs. Only a configured
+kind on a labelled machine can count toward `stream_sessions` and
+`run_stream_sessions`. An omitted kinds list retains the runner default
+of all supported kinds. A tenant cannot supply a missing session for
+another tenant. An integrity error fails replay even if the recorded
+count is zero. Keep the original file if replay refuses a missing,
+negative, null or repeated integrity count. An overflowing per-kind
+count is marked `integrity_overflow` in JSON and shown as overflow in
+the table.
+
+For each target, simultaneous readings at the selected baseline or
+final timestamp must agree on pending and running operations, active
+sessions, open HTTP streams and helper process counts. These counts
+must be nonnegative integers. An absent sparse series equals zero.
+A conflict fails `leak_checks` in either directory order. Inspect the
+original measurements before interpreting growth.

@@ -439,3 +439,23 @@ the reservation release in the failed capture path caused the cancellation
 case to fail. The fixture overlaps client waits only. It simulates the
 guest write and does not measure storage contention or concurrent disk
 copies. Installed overlap and the uninterrupted 72-hour run remain open.
+
+### Session and endpoint replay on 25 December
+
+The [guest session cases](../../internal/soak/guest_session_evidence_test.go)
+give the second tenant a valid session. The first must supply its own
+successful guest command from a configured session worker. An ordinary
+exec, failed command or late result cannot meet the check. Browser replay
+also checks the selected kind, worker and machine. A reported integrity
+error with a zero count fails, as does a set of counts whose sum would
+wrap an integer.
+
+The [endpoint cases](../../internal/soak/active_endpoint_test.go) exercise
+both directory orders for simultaneous active counts. A missing sparse
+series and an explicit zero agree. A conflicting count fails even when
+the other tenant would have supplied a clean final sample.
+
+Race tests passed locally for the soak package and CLI on macOS ARM64.
+Vet passed for macOS ARM64 and Linux AMD64. These synthetic replays
+establish [report behaviour](../runbooks/soak.md#session-evidence-and-simultaneous-leak-readings).
+They provide no installed guest, sustained load or elapsed soak evidence.
