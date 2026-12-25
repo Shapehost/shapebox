@@ -10395,3 +10395,19 @@ Replacing the snapshot during the second signature withheld the digest
 and left the original successor intact. The hosted joint test requires
 all 28 snapshot cases and the six restart cases. Hosted verification,
 independent provisioning and installed review remain open.
+
+### Witness process restart on 25 December
+
+S04 moved the issuer and publisher challenges in the [process handoff](../../design/teardown-freshness.md#witness-process-restart-on-25-december)
+to separate witness processes. The disposable PostgreSQL 16 run passed
+all seven restart cases, including exit immediately after the second
+publisher signature. The child returned no bytes and the publisher
+withheld the digest. A fresh challenge completed with the same approved
+export. Lost custody reply, pin drift and seed drift also passed.
+
+The race run also passed four retained and seven paired handoff cases,
+28 snapshot cases and the witness, input, publisher and stream tests.
+Owner lock and host path guards, Linux integration vet and shell syntax
+passed. Hosted joint verification remains pending. The supervisor still
+provisions both snapshots from fixture data under one account. This
+does not close independent retention or installed review.

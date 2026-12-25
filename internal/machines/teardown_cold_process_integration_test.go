@@ -147,6 +147,33 @@ func coldProcessReview(t *testing.T, name, child string) {
 		t.Fatal("custodian setup failed", err)
 	}
 	fixture := coldRetentionFixture{public: [32]byte(pub)}
+	// Both callers challenge the same witness across the disclosure.
+	// The supervisor supplies snapshots but never loads the signing seed.
+	witness, fetch, provision, fault := newAssignmentChild(t, ctx)
+	fixture.assignment = teardownAssignmentAuthority{Witness: witness[:], Fetch: fetch}
+	fixture.fault = fault
+	execution, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(key)
+	phases := 0
+	fixture.provision = func(step context.Context, reader *Store, scope teardownReviewScope, tip, latest teardownAssignmentAnchor, approved *approvedTeardownExport) {
+		phases++
+		if phases > 2 || (phases == 1) != (approved == nil) {
+			t.Fatal("unexpected witness phase")
+		}
+		rows, err := coldInstallationRows(step, reader.db, scope, latest, approved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := encodeAssignmentSnapshot(step, latest, rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clear(raw)
+		provision(tip, latest, scope.Key, [32]byte(execution), raw)
+	}
 	requests := 0
 	fixture.publish = func(ctx context.Context, f coldPublicationFixture) coldRetentionReply {
 		pin := f.publishForProcess(t, ctx, fixture.public, dir, name == "process_restart")
@@ -201,6 +228,9 @@ func coldProcessReview(t *testing.T, name, child string) {
 		}
 	}
 	checkColdInstallation(t, name, child, &fixture)
+	if phases != 2 {
+		t.Fatal("missing witness snapshot")
+	}
 	want := 4
 	if name == "pin_drift" || name == "seed_drift" {
 		want = 3

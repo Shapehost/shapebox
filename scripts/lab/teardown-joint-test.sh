@@ -196,7 +196,7 @@ grep -Eq '^--- PASS: TestTeardownEnrolledRetainedPair [(]' "$tmp/result"
 # Each cold handoff must finish its own isolated Linux observer.
 for name in TestAssignmentSnapshot/{stable,noncanonical,changed_actor,oversize,invalid_row,truncated_chain,wrong_head,wrong_node,wrong_generation,wrong_prefix,rollback,stale_digest,truncated,trailing,symlink,hardlink,unsafe_parent,unsafe_file,observer,zero_nonce,canceled,sign_failure,wrong_signature,late_cancel,late_exchange,late_parent,late_rewrite,late_mode} \
   TestPublishColdSuccessor{,/exact,/occupied,/unsafe_parent,/shared_key,/gap,/expired,/early_refusal,/late_refusal,/cancel,/late_cancel,/race_create,/exchange,/rewrite,/mode,/parent_exchange} \
-  TestTeardownColdProcessHandoff/process_restart/{missing_approval,wrong_successor,late_witness,late_admin,late_snapshot,exact}; do
+  TestTeardownColdProcessHandoff/process_restart/{missing_approval,wrong_successor,late_witness,late_admin,late_snapshot,interrupt,exact}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
 for name in TestColdSuccessorStream{,/verified,/zero,/short,/long,/missing_request_eof,/missing_reply_eof,/cancel,/oversize,/duplicate,/trailing,/short_signature,/invalid_signature} \

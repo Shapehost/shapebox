@@ -1340,8 +1340,23 @@ from genesis, checks the retained row and compares the final position
 with the supplied head. File replacement invalidates the response even
 when the bytes match. No checkpoint advances automatically.
 
-The [publication fixture](../../internal/machines/teardown_cold_publish_integration_test.go)
-takes one snapshot through the restricted PostgreSQL reader. The witness
-does not query SQL during signing. The fixture still gets both pins and
-the original history from the same database. It cannot establish that an
-operator holds an independent and current copy.
+### Witness process restart on 25 December
+
+The [process fixture](../../internal/machines/teardown_cold_process_integration_test.go)
+takes two complete snapshots through the restricted PostgreSQL reader.
+The first pins the history before disclosure. The second keeps that
+checkpoint and adds the single committed export as its current head.
+The supervisor supplies the second snapshot only after checking both
+original approvals and the committed event.
+
+A [fresh witness process](../../internal/machines/teardown_assignment_child_integration_test.go)
+answers each issuer and publisher challenge. Its setup process creates
+the ephemeral key and returns only the public key. The request contains
+the nonce and node ID. The child receives no database settings and reads
+its seed, pins and snapshot from private files. Both callers share a
+nonce check in the test supervisor. This check does not survive a
+supervisor restart.
+
+The supervisor and children share one account. The same database still
+supplies the history and both positions. Independent provisioning, key
+custody and a current operator observation remain necessary.

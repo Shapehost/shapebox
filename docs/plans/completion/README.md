@@ -203,7 +203,8 @@ action or installed evidence.
    [Cold successor recovery](../../design/teardown-freshness.md#cold-successor-custody-across-process-exit)
    survived a signer exit after commit. The publisher fixture checks
    [detached assignment history](../../design/teardown-freshness.md#detached-assignment-history-on-25-december)
-   across witness signing. Independent retention and direct
+   across witness signing. A [fresh witness process](../../design/teardown-freshness.md#witness-process-restart-on-25-december)
+   answers issuer and publisher challenges across the export. Independent retention and direct
    review on an installed host remain open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)

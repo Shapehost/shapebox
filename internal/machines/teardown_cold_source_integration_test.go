@@ -38,8 +38,7 @@ func TestTeardownJointColdPairedHandoff(t *testing.T) {
 // Retain the approved observation once at commit. Only challenges may
 // cross to the reader thereafter, including on issuer recovery.
 type coldPublicationFixture struct {
-	witness       teardownAssignmentWitness
-	nonces        map[[32]byte]bool
+	fault         func(string)
 	owner, reader *Store
 	authority     teardownAssignmentAuthority
 	pins          teardownExportPins
@@ -48,9 +47,12 @@ type coldPublicationFixture struct {
 }
 
 type coldRetentionFixture struct {
-	publish func(context.Context, coldPublicationFixture) coldRetentionReply
-	public  [32]byte
-	retain  func(teardownExportPins, teardownproof.PairedRevalidation, [32]byte, [32]byte, teardownReviewSigner) coldRetentionReply
+	assignment teardownAssignmentAuthority
+	provision  func(context.Context, *Store, teardownReviewScope, teardownAssignmentAnchor, teardownAssignmentAnchor, *approvedTeardownExport)
+	fault      func(string)
+	publish    func(context.Context, coldPublicationFixture) coldRetentionReply
+	public     [32]byte
+	retain     func(teardownExportPins, teardownproof.PairedRevalidation, [32]byte, [32]byte, teardownReviewSigner) coldRetentionReply
 }
 type coldRetentionReply func(context.Context, [32]byte) (teardownAssignmentAnchor, []byte, error)
 
@@ -223,7 +225,24 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 
 func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, reader *Store, node enrolledTeardownNode, scope teardownReviewScope, key ed25519.PrivateKey, local teardownproof.Installation, fixture *coldRetentionFixture) {
 	t.Helper()
-	issuer, tip, allNonces, signWitness := testAssignmentAuthorityWithSigner(t, s.db, reader.db, ctx, scope)
+	var issuer teardownAssignmentAuthority
+	var tip teardownAssignmentAnchor
+	var allNonces map[[32]byte]bool
+	if fixture != nil && fixture.publish != nil {
+		_, tip = testAssignmentHeads(t, s.db, ctx, scope)
+		fixture.provision(ctx, reader, scope, tip, tip, nil)
+		issuer = fixture.assignment
+		allNonces = map[[32]byte]bool{}
+		issuer.Fetch = func(step context.Context, id string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+			if id != scope.NodeID || nonce == [32]byte{} || allNonces[nonce] || reader.db.Stats().InUse != 0 || s.db.Stats().InUse != 0 {
+				t.Fatal("unexpected process witness challenge")
+			}
+			allNonces[nonce] = true
+			return fixture.assignment.Fetch(step, id, nonce)
+		}
+	} else {
+		issuer, tip, allNonces = testAssignmentAuthority(t, s.db, reader.db, ctx, scope)
+	}
 	// Count issuer challenges separately from the publisher's. Both use the
 	// same witness, which independently rejects reuse across both callers.
 	publisher := issuer
@@ -352,16 +371,9 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 				// Simulate a separately retained commit observation. Never adopt the
 				// response to a publisher challenge as the retained successor.
 				publisher.Retained = head
-				// Simulate an independent execution key outside the review scope.
-				execPublic, execPrivate, err := ed25519.GenerateKey(nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				clear(execPrivate)
-				reply = fixture.publish(step, coldPublicationFixture{
-					nonces:  allNonces,
-					witness: teardownAssignmentWitness{retained: tip, witness: [32]byte(issuer.Witness), inventory: scope.Key, execution: [32]byte(execPublic), sign: signWitness},
-					owner:   s, reader: reader, authority: publisher, pins: export, inventory: *signed, approvals: retained})
+				fixture.provision(step, reader, scope, tip, head, checked)
+				reply = fixture.publish(step, coldPublicationFixture{fault: fixture.fault,
+					owner: s, reader: reader, authority: publisher, pins: export, inventory: *signed, approvals: retained})
 				if reply == nil || len(allNonces) < len(nonces)+2 {
 					t.Fatal("missing publication checks")
 				}
