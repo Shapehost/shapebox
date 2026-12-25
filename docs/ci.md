@@ -306,6 +306,13 @@ substitutions of the original installation evidence must fail before
 witness contact. The review must detect a byte-identical receipt
 replacement during either signature and keep the second teardown blocked.
 
+The interrupted upgrade fixture holds the same DATA lock through all
+13 forward stages. CI requires a completed diagnostic for each torn and
+complete stage, the plan alone, the pending marker and both receipt
+checks. Each stage also needs explicit passes for exact issuance and
+rollback with and without a retained rollback intent. These tests read
+fixture journals. Installed interruption and rollback remain open.
+
 The runner also checks all 31 freezer pin cases, 31 control
 cases and 20 binding cases. Grant expiry during the freeze wait must
 prevent inventory. Expiry during either transition must allow cleanup

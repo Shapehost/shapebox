@@ -39,7 +39,7 @@ func TestUpgradeInterruptedPhaseTransitions(t *testing.T) {
 		journalOK(t, err)
 		got, err := c.w.reviewInterruptedLocked(t.Context(), j.data, c.s, c.prior, c.rows, reviewed, proof)
 		if got != want || (want == upgradeRetainUnknown && err != ErrRecoveryRequired) || (want != upgradeRetainUnknown && err != nil) {
-			t.Errorf("%s: got %v, %v, want %v", stage, got, err, want)
+			t.Fatalf("%s: got %v, %v, want %v", stage, got, err, want)
 		}
 		if used, err := c.s.readJournal(t.Context(), j.data); used != nil || err != ErrRecoveryRequired {
 			t.Fatalf("%s: unsatisfied attempt reopened ordinary replay", stage)
@@ -49,6 +49,9 @@ func TestUpgradeInterruptedPhaseTransitions(t *testing.T) {
 		if !reflect.DeepEqual(before, after) {
 			t.Fatalf("%s: diagnostic mutated the journal", stage)
 		}
+		// The lock and its witness callbacks belong to this parent test.
+		// Report each completed check without splitting the journal sequence.
+		t.Logf("verified interrupted upgrade: %s", stage)
 	}
 	write("plan.json", records["plan.json"])
 	check("plan only", upgradeRetainUnknown)
