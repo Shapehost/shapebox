@@ -41,8 +41,14 @@ fork, that run waits for a maintainer's approval
 
 The lint job runs a format-4 round trip in the pinned Go container.
 It builds the five binaries from the clean checkout with a disposable
-test key and cached dependencies. The bootstrap verifier checks the
-companion before execution. The companion must verify the archive,
+test key and cached dependencies. The job requires explicit passes from
+both [real-build bootstrap tests](../scripts/release/test_verify_bootstrap_v4.py).
+The format-4 verifier must report the companion digest without executing
+it and reject a wrong version. Both pre-rename verifiers must refuse the
+same signed build. The README installation example must authenticate a
+fresh copy of the companion before enabling it for extraction.
+
+The companion must verify the archive,
 refuse extraction with the wrong version without leaving a tree and
 extract the correct version. The test compares the extracted companion,
 licence and notice byte for byte. Using the manifest bytes from both
