@@ -440,7 +440,10 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		st.ManifestSHA256 = v.ManifestSHA256
 		recorded = v.Manifest.Keys
 		clock.begin("verify_restore")
-		rc, err := verifyRestore(ctx, RestoreCheckOptions{Backup: entry, DatabaseURLFile: c.VerifyDatabaseURLFile, PostgresBin: c.PostgresBin, Timeout: c.timeout}, v.ManifestSHA256)
+		rc, err := VerifyRestore(ctx, RestoreCheckOptions{
+			Backup: entry, BackupManifestSHA256: v.ManifestSHA256,
+			DatabaseURLFile: c.VerifyDatabaseURLFile, PostgresBin: c.PostgresBin, Timeout: c.timeout,
+		})
 		st.RestoreCheck = &rc
 		if err != nil {
 			fail("verify_restore", err)

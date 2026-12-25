@@ -21,10 +21,11 @@ import (
 // URL in DatabaseURLFile names a maintenance database on that server and a
 // role that may create databases; it is never the installation's own URL.
 type RestoreCheckOptions struct {
-	Backup          string
-	DatabaseURLFile string
-	PostgresBin     string
-	Timeout         time.Duration
+	Backup               string
+	BackupManifestSHA256 string // Optional independently retained digest of the selected manifest.
+	DatabaseURLFile      string
+	PostgresBin          string
+	Timeout              time.Duration
 }
 
 // RestoreCheck is the sanitized result of one restore verification. Database
@@ -48,23 +49,16 @@ var localeValue = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
 // exclude concurrent database renames and replacements during cleanup.
 // This checks publication references in the metadata dump without reading
 // remote objects, installing keys or fencing the scratch database.
-func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (RestoreCheck, error) {
-	return verifyRestore(ctx, o, "")
-}
-
-func verifyRestore(ctx context.Context, o RestoreCheckOptions, wantManifest string) (r RestoreCheck, err error) {
+func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, err error) {
 	started := time.Now()
 	if o.Timeout <= 0 {
 		o.Timeout = 30 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
-	v, err := VerifyBackup(o.Backup)
+	v, err := VerifyBackupPinned(o.Backup, o.BackupManifestSHA256)
 	if err != nil {
 		return r, err
-	}
-	if wantManifest != "" && v.ManifestSHA256 != wantManifest {
-		return r, refuse("restore_check", "manifest changed before scratch restore")
 	}
 	t, err := locateTools(o.PostgresBin)
 	if err != nil {

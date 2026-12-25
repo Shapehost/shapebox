@@ -65,7 +65,10 @@ split of plan window LW12 is in [Proposal: split LW12](#proposal-split-lw12-into
 Record every time in UTC from a clock, not an estimate.
 
 1. **Marker.** Pick the entry to restore (normally the newest verified one)
-   and note its `snapshot_at`. Then create a marker on the original that the
+   and note its `snapshot_at`. Retrieve the independently retained
+   `manifest_sha256` for that entry. Pass it as `--backup-manifest-sha256`
+   to `decrypt-backup`, `verify-restore` and `restore` below.
+   Then create a marker on the original that the
    backup cannot contain, for example a project named
    `dr-drill-marker-<date>`, and note its creation time.
 2. **`t0`.** Declare the simulated disaster: record `t0`. Do not stop the

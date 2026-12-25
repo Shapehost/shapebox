@@ -102,8 +102,11 @@ control-plane-recovery export-keys --config /etc/shapebox/server.json \
 control-plane-recovery backup --config /etc/shapebox/server.json \
   --output /PROTECTED/backups/cp-YYYYMMDDTHHMMSSZ --postgres-bin /usr/lib/postgresql/16/bin
 
+# Retain the SHA-256 of the completed manifest.json with the backup name
+# under independent custody. Set manifest_sha256 from that record.
 # Verify integrity and full artifact readability at any time:
 control-plane-recovery verify-backup --backup /PROTECTED/backups/cp-... \
+  --backup-manifest-sha256 "${manifest_sha256:?missing independent digest}" \
   --publication-backend /CUSTODY/publication-backend.json
 
 # Inside custody, prove the bundle still opens and holds the keys this backup
@@ -206,7 +209,12 @@ latency but not the bytes.
      directory. Omit `recovery_receipt_sha256` while restoring. Only the
      completed restore determines that digest.
    - fresh TLS (and, if used, OIDC/preview) material for the target.
-4. Run the restore. If pinning the receipt, capture standard output in
+4. For either mode, set `manifest_sha256` to the 64 lowercase hexadecimal
+   digits recorded independently for this backup. The CLI still accepts
+   older invocations without the flag. Those invocations cannot check the
+   operator’s selection against this record. The digest identifies the
+   backup and grants no takeover authority.
+   Run the restore. If pinning the receipt, capture standard output in
    a fresh private file under independent custody. Keep standard error
    separate and check the restore exit status. A failed operation can also
    emit JSON. A fenced restore takes **no key bundle and no wrapping
@@ -214,6 +222,7 @@ latency but not the bytes.
 
    ```sh
    (umask 077 && set -C && control-plane-recovery restore --backup /PROTECTED/backups/cp-... \
+     --backup-manifest-sha256 "${manifest_sha256:?missing independent digest}" \
      --target-config /etc/shapebox-restored/server.json \
      --postgres-bin /usr/lib/postgresql/16/bin --mode fenced \
      --source-execution-key "${disposition:?choose retained or compromised}" \

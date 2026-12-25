@@ -129,8 +129,8 @@ func TestScheduledBackupCycle(t *testing.T) {
 	t.Run("different manifest", func(t *testing.T) {
 		// The backup is valid but was not the one pinned for this run.
 		other := strings.Repeat("0", 64)
-		opts := RestoreCheckOptions{Backup: v.Dir, DatabaseURLFile: verifyURL, PostgresBin: pgBin}
-		if rc, err := verifyRestore(t.Context(), opts, other); err == nil || !strings.Contains(err.Error(), "manifest changed") || rc.Database != "" {
+		opts := RestoreCheckOptions{Backup: v.Dir, BackupManifestSHA256: other, DatabaseURLFile: verifyURL, PostgresBin: pgBin}
+		if rc, err := VerifyRestore(t.Context(), opts); err == nil || !strings.Contains(err.Error(), "manifest changed") || rc.Database != "" {
 			t.Fatal("scratch restore accepted another manifest", err, rc)
 		}
 		if _, _, err := SealBackup(v.Dir, key, other); err == nil || !strings.Contains(err.Error(), "manifest changed") {

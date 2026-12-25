@@ -288,7 +288,7 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 	if got, err := cprecovery.OpenSealed(sealed, key, status.ManifestSHA256, opened); err != nil || got != status.ManifestSHA256 {
 		t.Fatal("unseal", err)
 	}
-	v, err := cprecovery.VerifyBackup(opened)
+	v, err := cprecovery.VerifyBackupPinned(opened, status.ManifestSHA256)
 	if err != nil || v.ManifestSHA256 != status.ManifestSHA256 || v.Manifest.Keys != expected || len(v.Artifacts.References) != 1 {
 		t.Fatal("backup reference", err)
 	}
@@ -315,7 +315,7 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 	fresh, db := scheduledTarget(t, dsn, schema, "https://recovered.dr.test")
 	backendKey := cprecovery.BackendKey{ID: dest.ID, ConfigSHA256: ref.BackendConfigSHA256}
 	opts := cprecovery.RestoreOptions{
-		Backup: opened, TargetConfigPath: fresh.configPath, PostgresBin: pg,
+		Backup: opened, BackupManifestSHA256: status.ManifestSHA256, TargetConfigPath: fresh.configPath, PostgresBin: pg,
 		Mode: cprecovery.ModeFenced, SourceExecutionKey: cprecovery.SourceExecutionKeyRetained, Timeout: 5 * time.Minute,
 		Backends: map[cprecovery.BackendKey]snapshotpublication.Backend{backendKey: unavailableRecoveryChunks{store}},
 	}
@@ -339,6 +339,17 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 	}
 	untouched(t, fresh, db)
 	opts.Backends[backendKey] = store
+	if !t.Run("wrong_manifest", func(t *testing.T) {
+		wrong := opts
+		wrong.BackupManifestSHA256 = strings.Repeat("0", 64)
+		denied, err := cprecovery.Restore(ctx, wrong)
+		if !errors.Is(err, cprecovery.ErrRefused) || !strings.Contains(err.Error(), "manifest changed") || denied.Completed || denied.Artifacts != nil {
+			t.Fatal("wrong recovery point reached artifact verification", err)
+		}
+		untouched(t, fresh, db)
+	}) {
+		return
+	}
 	r, err := cprecovery.Restore(ctx, opts)
 	if err != nil || !r.Completed || r.CleanupSyncUnconfirmed || r.Mode != cprecovery.ModeFenced ||
 		r.SourceKeys == nil || *r.SourceKeys != expected || r.Keys.NodeCACertSHA256 == expected.NodeCACertSHA256 ||
@@ -409,7 +420,7 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		ctx := t.Context()
 		target, db := scheduledTarget(t, dsn, schema, origin)
 		takeover := cprecovery.RestoreOptions{
-			Backup: opened, TargetConfigPath: target.configPath, PostgresBin: pg,
+			Backup: opened, BackupManifestSHA256: status.ManifestSHA256, TargetConfigPath: target.configPath, PostgresBin: pg,
 			Mode: cprecovery.ModeTakeover, KeyBundle: bundle, WrappingKey: wrap,
 			Timeout: 5 * time.Minute, Backends: opts.Backends,
 		}

@@ -411,13 +411,20 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
 ## Restore from a scheduled backup
 
 1. Pick the entry: the newest verified one unless the incident says
-   otherwise (`status.json` → `retention.newest_verified`).
+   otherwise (`status.json` → `retention.newest_verified`). Keep the
+   successful run’s `backup` name and `manifest_sha256` together in an
+   independent record before the next run replaces the status file.
+   Set `manifest_sha256` from the record for the **selected name**.
+   A later run’s digest may refer to another entry. Stop if the record
+   is missing or ambiguous. A digest read from the recovery copy cannot
+   independently identify it.
 2. For a sealed entry, decrypt it into a new private directory on the
    recovery host. This authenticates every frame and checks every member
    against the sealed manifest:
 
    ```sh
    control-plane-recovery decrypt-backup --sealed /COPY/cp-…/backup.sealed \
+     --backup-manifest-sha256 "${manifest_sha256:?missing independent digest}" \
      --encryption-key /CUSTODY/backup.key --output /PROTECTED/restore/cp-…
    ```
 
@@ -433,10 +440,12 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
 
    ```sh
    control-plane-recovery verify-restore --backup /PROTECTED/restore/cp-… \
+     --backup-manifest-sha256 "${manifest_sha256:?missing independent digest}" \
      --scratch-database-url /PROTECTED/scratch.url --postgres-bin /usr/lib/postgresql/16/bin
    ```
 
-4. Continue with the fenced restore in the
+4. Pass the same digest to `restore` with `--backup-manifest-sha256`.
+   Continue with the fenced restore in the
    [disaster-recovery runbook](disaster-recovery.md#restore-procedure). It
    generates fresh keys and takes no key bundle or wrapping key; check the
    bundle in custody with `verify-key-bundle` instead. Only a takeover needs

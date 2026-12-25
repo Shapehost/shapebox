@@ -70,11 +70,17 @@ func TestRejectedUnsealCannotBecomeVerifiedBackup(t *testing.T) {
 		{"missing final frame", truncated, ""},
 		{"extra member", extra, ""},
 		{"different pinned manifest", good, strings.Repeat("0", 64)},
+		{"malformed pin", good, strings.Repeat("Z", 64)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := filepath.Join(privateDir(t), "restore")
 			if _, err := OpenSealed(tc.path, key, tc.pin, out); !errors.Is(err, ErrRefused) {
 				t.Fatalf("unseal: %v", err)
+			}
+			if tc.pin != "" {
+				if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unexpected output directory after pin refusal: %v", err)
+				}
 			}
 			if _, err := VerifyBackup(out); err == nil {
 				t.Fatal("rejected unseal passed backup verification")
