@@ -227,8 +227,8 @@ existing project can receive a new generation.
 
 The site claim, generation and audit event commit together. The final
 audit update checks both the session and assignment deadlines. Superseded names stay in the
-history. No reservation authorizes a guest wake, route, DNS edit or TLS
-change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
+history. A reservation alone cannot authorize a guest wake, route, DNS
+edit or TLS change. The [original proof fixture](#postgresql-proof-consumption-on-16-december)
 still uses an isolated schema. The internal implementation below now
 uses the current reservation.
 
@@ -465,6 +465,19 @@ session, both returned a conflict without contacting the signer or
 changing the route. This exercises route issuance and replay only.
 It grants no authority to resume traffic after recovery.
 
+The [access restore test](../../internal/machines/preview_customer_route_restore_integration_test.go)
+completed discovery, exchanged one ticket for a browser session and
+left a second ticket unused. The fenced restore revoked the dashboard
+and browser sessions. The unused ticket remained unspent and within
+its 30-second lifetime. The binding proof still matched.
+
+Neither the original login nor a new login for the same operator could
+issue a ticket on the copied route. Neither ticket could open a session.
+The copied browser token could not attach. All attempts returned empty
+results before operator lookup or capacity admission. These are store
+calls with synthetic discovery data. Browser and gateway recovery still
+need deployed evidence.
+
 ## Checking proof history during a handshake
 
 The [integration fixture](../../internal/previeworigin/customer_tls_contract_integration.go)
@@ -552,21 +565,22 @@ gateway coordination.
 ## Independent withdrawal during a stream
 
 The [PostgreSQL stream test](../../internal/machines/preview_customer_stream_integration_test.go)
-creates a route, completes discovery, consumes a browser ticket and
-attaches the session. It derives the TLS hostname from the project,
-machine and request key. The earliest assignment, proof, session or
-attachment expiry bounds the stream.
+creates a customer-bound route, completes discovery, consumes a customer
+ticket and attaches the resulting browser session. It derives the TLS
+hostname from the project, machine and request key. The earliest
+assignment, proof, session or attachment expiry bounds the stream.
 
 After a request and response, one case revokes the route while the
-customer proof stays valid. The other withdraws the reservation while
-the original attachment still passes its own check. Each case requires
-the expected verifier to refuse within its deadline, cancellation of the
-attachment and EOF at both ends. The fixture then releases the exact
+customer proof stays valid. The other withdraws the reservation and
+checks that the proof fails independently. Both require the attachment
+check to refuse within its deadline, cancellation of the attachment
+and EOF at both ends. The fixture then releases the exact
 attachment and checks that no live row remains.
 
 The fixture supplies DNS evidence, operator signatures, a test CA and
-a guest pipe. It pins the reservation generation in memory. Production
-still needs gateway integration, node closure acknowledgement and
+a guest pipe. PostgreSQL holds the route binding. The fixture supplies
+the operator assignment and expected generation. Production still
+needs gateway integration, node closure acknowledgement and
 a browser test on an installed deployment.
 
 ## Durable route identity
@@ -610,7 +624,95 @@ persist but the caller receives a conflict, an empty route and no replay
 flag. Retrying the same key cannot revive expired discovery. A ready
 route can still replay while its other approvals remain valid.
 
-The issuer creates pending metadata only. The HTTP handler still needs
-to authorize the binding before wake. Customer discovery grants, node
-results, ticket issuance and traffic admission need their own checks.
-The shared handler cannot serve a bound route.
+## Customer discovery and node results
+
+The [internal discovery path](../../internal/machines/preview_customer_discovery.go)
+authenticates the route owner or reporting node before requesting a fresh
+operator signature. It releases the database connection during that request.
+The write transaction checks the original reservation, host, digest,
+challenge and current runtime again. Completion also locks the enrolled
+identity and compares the reported boot ID with the runtime observation.
+
+The grant ends at the earliest of 30 seconds, session expiry, route expiry
+and discovery expiry. Both writes check the database clock again before
+commit. If the remaining time runs out during commit, the caller gets no
+grant or result even though the row may have committed.
+
+[Regression tests](../../internal/machines/preview_customer_discovery_race_integration_test.go)
+cover withdrawal during approval and expiry inside each write. The
+[discovery fixture](../../internal/machines/preview_customer_discovery_integration_test.go)
+checks exact replay and isolation from shared routes.
+
+## Customer browser bootstrap
+
+The [ticket path](../../internal/machines/preview_customer_ticket.go)
+requires a ready route and a fresh operator decision for both issuance
+and redemption. Issuance authenticates the original principal. Redemption
+checks the bootstrap token and exact host without a dashboard cookie.
+Both release the database connection during approval and repeat their
+checks under the route lock. Discovery may have finished long before
+the browser opens. The route and dashboard session must still be live.
+
+A ticket lasts at most 30 seconds and a browser session at most ten
+minutes. Both end by the earlier route or principal deadline. The route
+allows two outstanding tickets and 64 retained sessions. A failed
+capacity check leaves the ticket available. The [concurrent exchange](../../internal/machines/preview_customer_ticket_parallel_integration_test.go)
+obtains two valid approvals for one ticket and commits exactly one
+session. [Withdrawal during approval](../../internal/machines/preview_customer_ticket_race_integration_test.go)
+leaves the route, tickets and sessions unchanged.
+
+## Customer attachment leases
+
+The [internal store](../../internal/machines/preview_customer_attachment.go)
+checks the exact host and browser session before asking for fresh operator
+approval. Check, renewal and signing also require a live attachment for
+that session and the stored runtime and target. The store repeats the
+database checks after approval. It bounds the open audit transaction by
+the lease and withholds grants that expire during commit.
+
+[Withdrawal during approval](../../internal/machines/preview_customer_attachment_race_integration_test.go)
+prevents admission, checking, renewal and signing. The original browser
+can still release its exact attachment. The [grant checks](../../internal/machines/preview_customer_attachment_integration_test.go)
+verify open and renewal signatures and reject an old lease after renewal.
+
+## Customer authorization before wake
+
+The [internal wake path](../../internal/machines/preview_customer_wake.go)
+checks project membership and machine ownership before resolving the
+customer assignment. It repeats those checks before asking for a signed
+operator decision. Neither lookup holds a database connection. A missing
+assignment refuses the request without trying a shared origin.
+
+The wake transaction takes the idle lock and checks the binding under a
+shared project lock. Only a running machine can reuse a live route for
+the same request. A new request must pass the key and host retention
+checks. An idle resume uses the earlier of session and proof expiry
+for the final audit write. If the [audit write waits](../../internal/machines/preview_customer_wake_audit_integration_test.go)
+past that limit, an earlier proof deadline returns a conflict. An
+earlier or equal session deadline returns an authorization error.
+Both refusals roll back the resume and its audit event.
+A retry while resuming returns the existing
+operation. Wake creates no route and grants no traffic.
+
+[Admission tests](../../internal/machines/preview_customer_wake_integration_test.go)
+cover access checks, replay and coalescing. The [withdrawal tests](../../internal/machines/preview_customer_wake_race_integration_test.go)
+leave the checkpoint suspended after membership loss or withdrawal
+during approval.
+
+## One assignment from wake to creation
+
+The internal start operation resolves the assignment once per request.
+A machine still resuming returns only its wake status and checkpoint
+information. A running machine proceeds to route creation with the same
+assignment, reservation and receipt. The issuer requires a second fresh
+signature even for replay. The returned origin comes from the same
+policy that derived the route host.
+
+The [start test](../../internal/machines/preview_customer_start_integration_test.go)
+checks distinct challenges and withdraws the binding during the second
+approval. The operation returns no result and inserts no new route.
+The duplex fixture also starts through this path.
+
+The shared handler cannot serve a bound route. The HTTP integration
+still needs to select the customer path and use a live operator service.
+Public DNS, certificate and browser behavior remain unverified.

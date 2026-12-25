@@ -6005,6 +6005,60 @@ four PostgreSQL 16.16 restart and enrollment tests passed with race
 detection. Linux ARM64 integration vet, four administrator guards and
 both paired message tests passed. S04 remains open.
 
+## Customer discovery on 17 December
+
+At `fe249694e` 17 shuffled tests passed with race detection on PostgreSQL
+16.16. They covered [customer discovery and node results](../../design/customer-preview-domains.md#customer-discovery-and-node-results),
+withdrawal during approval, expiry during writes, restore, shared routes,
+Android checks and both transfer writer inventories. The two SEC08 unit
+guards, transfer grant review and integration vet for machines passed.
+L17 remains open. The operations are internal and no public routing changed.
+
+## Customer browser bootstrap on 17 December
+
+At `46647400d` 24 shuffled tests passed with race detection on PostgreSQL
+16.16. [Customer ticket checks](../../design/customer-preview-domains.md#customer-browser-bootstrap)
+covered simultaneous redemption, withdrawal during approval, deadlines,
+quota refusals and isolation from shared previews. The run included
+discovery, shared commit confirmation, Android gates and both transfer
+writer inventories. The SEC08 unit guards, transfer grant review and
+integration vet for machines passed. L17 still needs installed evidence.
+
+## Customer attachment leases on 17 December
+
+At `3299e1626` 35 shuffled tests passed with race detection on PostgreSQL
+16.16. [Customer attachment checks](../../design/customer-preview-domains.md#customer-attachment-leases)
+covered grant signatures, withdrawal during approval, admission and
+release. The [duplex fixture](../../design/customer-preview-domains.md#independent-withdrawal-during-a-stream)
+used a durable customer session and verified EOF at both ends after
+either withdrawal. Shared commit failure, quota, reboot and Android
+cases passed. Six audit guards, two SEC08 guards, transfer grant review
+and integration vet for machines passed. L17 remains open. The TLS
+fixture used a test CA, simulated operator and guest pipe.
+
+## Customer preview wake on 17 December
+
+At `8b0234c6d` 37 shuffled tests passed with race detection on PostgreSQL
+16.16. [Wake admission](../../design/customer-preview-domains.md#customer-authorization-before-wake)
+checked access before resolution, coalesced two wake requests and
+rejected changed ports and revoked routes. Membership loss and proof
+withdrawal preserved the idle suspension. The run covered the shared
+idle audit and capacity waits, hostname retention and transfer writer
+inventories. Six audit guards, two SEC08 guards, transfer grant review
+and integration vet for machines passed. The resolver was a fixture.
+L17 remains open.
+
+## Customer start and replay on 17 December
+
+At `6f9494ad1` the [combined start](../../design/customer-preview-domains.md#one-assignment-from-wake-to-creation)
+passed five shuffled PostgreSQL 16.16 tests with race detection.
+Wake, exact replay, withdrawal and duplex closure used a single
+assignment per request. A broader run reported 38 passing tests before
+a storage check failed during database shutdown. The five focused
+tests completed with clean shutdown. Six audit guards, two SEC08 guards,
+transfer grant review and integration vet for machines passed.
+L17 remains open pending HTTP integration and installed verification.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6156,6 +6210,21 @@ four messages separately failed the synthetic log check. The integrated
 Linux run remains pending. The supervisor still holds the selector digest
 and signing key. Independent installed custody and apply remain open.
 
+## Customer admission integration on 24 December
+
+At `a3f76482f` the [admission path](../../design/customer-preview-domains.md#one-assignment-from-wake-to-creation)
+passed 16 shuffled machines tests under the race detector. Both transfer
+inventories passed. The first run failed a storage measurement during
+shutdown. A repeat on PostgreSQL 16.16 passed all 18 tests plus the
+shared HTTP origin and management tests without skips. The database
+stopped cleanly and integration vet passed for machines and migrations.
+
+The [stream fixture](../../design/customer-preview-domains.md#independent-withdrawal-during-a-stream)
+now exercises a bound customer session. It supplies the operator, DNS
+evidence, test CA and guest connection. The HTTP tests exercised shared
+routes. L17 still requires customer HTTP integration and an approved
+deployment for browser, renewal and gateway revocation checks.
+
 ## Qualified identity and joint evidence on 24 December
 
 Twelve focused tests passed under the race detector with PostgreSQL
@@ -6202,9 +6271,13 @@ command and stopped helper probe now share the bounded writer.
 
 The macOS serviceinstall suite, Linux AMD64 test build and both Linux
 vet configurations passed. The runner rejected each synthetic skip
-among four rollback parents and twenty named subtests. The new cases
-still need hosted root execution. Installed cgroup behavior and
-exclusive service ownership remain open.
+among four rollback parents and twenty named subtests.
+The [hosted unit job](https://github.com/Shapehost/shapebox/actions/runs/51647038088/job/159643440916)
+passed on `49d1b93b4`. Its mandatory service lock step requires all
+four parents and twenty subtests, including the five freezer file
+cases. This run predates the subsequent service recheck and isolated
+entry fixture. Installed cgroup behavior and exclusive service
+ownership remain open.
 
 ## Separate restore servers on 24 December
 
@@ -6403,3 +6476,46 @@ including the publication test that launches the one-shot publisher.
 Linux AMD64 integration vet passed for machines, node teardown and host
 runtime. The joint runner refused each of sixteen single omissions in
 a synthetic log. Hosted Linux and installed custody remain open.
+
+## Customer access after restore on 24 December
+
+All three [archive checks](../../design/customer-preview-domains.md#fenced-logical-restore-on-24-december)
+passed under the race detector on two PostgreSQL 16.16 clusters. The
+ready route retained a matching proof and a live, unused ticket. The
+restore receipt counted three revoked login sessions and one revoked
+browser session. Neither a copied login nor a fresh login for the same
+operator could issue another ticket. Both ticket redemptions and the
+browser attachment failed before operator lookup. No target database
+remained and both servers stopped.
+
+The separate-cluster runner now checks for an explicit pass for
+`TestCustomerAccessFencedRestore` alongside the route and approval
+restores. Seven race-enabled restore tests passed with the larger
+takeover case excluded. A separate run covered eleven admission tests
+and both transfer inventories. Neither run skipped a case. The servers
+stopped and the target cluster had no leftover restore databases.
+
+Sixteen admission tests and both transfer inventories passed with
+shuffling and race detection. Integration vet passed for machines and
+migrations. The fixture used store calls and simulated discovery.
+Installed browser and gateway recovery remain open.
+
+## Preview wake deadlines and restore coverage on 25 December
+
+A PostgreSQL 16.16 audit lock held a wake past proof expiry while the
+session stayed valid. The prior code returned an authorization error.
+The [regression test](../../../internal/machines/preview_customer_wake_audit_integration_test.go)
+now observes a conflict in that case and an authorization error at
+equal deadlines. Both cases retain the suspended checkpoint and its
+reservation without a resume operation or audit event. Ten shuffled
+wake and start tests passed under race detection without skips.
+Integration vet passed for machines.
+
+A focused run on two independent PostgreSQL 16.16 clusters passed
+split-role restore, scheduled takeover, scheduled fenced startup and
+both customer route and access restores under race detection. All
+nine required results for those cases passed. Neither cluster retained
+test roles or temporary restore databases. Both servers stopped.
+The runner also rejected each of those nine skips and each missing
+result separately in synthetic output. This run omitted the larger
+disaster recovery suite. Installed recovery remains open.

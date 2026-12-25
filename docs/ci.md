@@ -356,8 +356,11 @@ before and after reporting, interrupted restore, fencing and takeover.
 The runner also requires `TestCustomerRouteFencedRestore` to pass.
 It checks that a pending route survives both snapshots unchanged
 and that neither an old nor a fresh session can replay a withdrawn
-assignment after restore. The customer authority and artifact backend
-are fixtures. Installed recovery still needs separate evidence.
+assignment after restore. A separate required pass for
+`TestCustomerAccessFencedRestore` checks ticket issuance, redemption
+and browser attachment while an unused ticket is still live.
+The customer authority and artifact backend are fixtures. Installed
+recovery still needs separate evidence.
 
 ## What does not run, and why
 

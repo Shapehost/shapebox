@@ -24,10 +24,10 @@ func TestCustomerApprovalRestore(t *testing.T) {
 }
 
 func TestCustomerApprovalArchiveRestore(t *testing.T) {
-	checkCustomerApprovalRestore(t, customerArchive(t, 1))
+	checkCustomerApprovalRestore(t, customerArchive(t, 1, 0))
 }
 
-func customerArchive(t *testing.T, sessions int64) func(context.Context, *sql.DB) func() *sql.DB {
+func customerArchive(t *testing.T, sessions, browsers int64) func(context.Context, *sql.DB) func() *sql.DB {
 	t.Helper()
 	bin, url := os.Getenv("SHAPEBOX_TEST_POSTGRES_BIN"), os.Getenv("SHAPEBOX_TEST_RESTORE_DATABASE_URL")
 	if bin == "" || url == "" {
@@ -61,7 +61,7 @@ func customerArchive(t *testing.T, sessions int64) func(context.Context, *sql.DB
 				Backup: backup, TargetConfigPath: target.configPath, PostgresBin: bin,
 				Mode: cprecovery.ModeFenced, SourceExecutionKey: cprecovery.SourceExecutionKeyRetained,
 			})
-			if err != nil || !r.Completed || r.Fencing == nil || r.Fencing.RevokedSessions != sessions {
+			if err != nil || !r.Completed || r.Fencing == nil || r.Fencing.RevokedSessions != sessions || r.Fencing.RevokedPreviewSession != browsers {
 				t.Fatal("expected fenced restore with all fixture sessions revoked", err)
 			}
 			return openTarget(t, target.dsn)

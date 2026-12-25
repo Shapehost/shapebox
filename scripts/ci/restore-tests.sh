@@ -73,9 +73,9 @@ SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeo
   Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule}
 run_cases ./internal/cprecovery 'RestoreAuditEventAges|RestoreBeforeActorRemoval' \
   Restore{AuditEventAges,BeforeActorRemoval}{,/source}
-run_cases ./internal/machines 'CustomerApproval(Archive)?Restore|CustomerRouteFencedRestore|UpgradeReconcileFencedBackups' \
+run_cases ./internal/machines 'CustomerApproval(Archive)?Restore|Customer(Route|Access)FencedRestore|UpgradeReconcileFencedBackups' \
   CustomerApproval{,Archive}Restore{,/signature,/nonce_replay,/unknown_signer,/denied,/unavailable,/signed_error,/installation,/project,/binding,/generation,/assignment,/receipt,/cancelled} \
-  CustomerRouteFencedRestore UpgradeReconcileFencedBackups{,/before-report,/after-report}
+  CustomerRouteFencedRestore CustomerAccessFencedRestore UpgradeReconcileFencedBackups{,/before-report,/after-report}
 run_cases ./internal/machines ControlPlaneDisasterRecovery \
   ControlPlaneDisasterRecovery{,/fenced_restore,/takeover_keeps_node_identities} \
   ControlPlaneDisasterRecovery/{refusals_leave_the_target_untouched,interrupted_restore_requires_a_fresh_target} \

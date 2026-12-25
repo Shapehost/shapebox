@@ -11,6 +11,10 @@ import (
 )
 
 func (s *Store) PreviewDiscovery(ctx context.Context, p auth.Principal, project, machine, id string) (guestpreview.Discovery, executiongrant.Grant, error) {
+	return s.issuePreviewDiscovery(ctx, p, project, machine, id, nil)
+}
+
+func (s *Store) issuePreviewDiscovery(ctx context.Context, p auth.Principal, project, machine, id string, proof *customerRouteProof) (guestpreview.Discovery, executiongrant.Grant, error) {
 	var d guestpreview.Discovery
 	var g executiongrant.Grant
 	if s.signer == nil {
@@ -21,7 +25,7 @@ func (s *Store) PreviewDiscovery(ctx context.Context, p auth.Principal, project,
 		return d, g, e
 	}
 	defer tx.Rollback()
-	r, e := previewLoad(ctx, tx, p, project, machine, id, true)
+	r, e := loadLivePreview(ctx, tx, p, project, machine, id, proof)
 	if e != nil {
 		return d, g, e
 	}
@@ -48,7 +52,7 @@ func (s *Store) PreviewDiscovery(ctx context.Context, p auth.Principal, project,
 	if _, e = tx.ExecContext(ctx, `UPDATE preview_routes SET discovery_authorized_at=COALESCE(discovery_authorized_at,$2) WHERE id=$1`, id, now); e != nil {
 		return d, executiongrant.Grant{}, e
 	}
-	if e = tx.Commit(); e != nil {
+	if e = commitPreviewDiscovery(ctx, tx, r, until); e != nil {
 		return d, executiongrant.Grant{}, e
 	}
 	return r.Discovery, g, nil
@@ -58,6 +62,9 @@ func (s *Store) PreviewDiscovery(ctx context.Context, p auth.Principal, project,
 // Stream adapters must call CheckPreviewAttachment independently at least every
 // five seconds and enforce the exact target and preview-origin isolation at their HTTP boundary.
 func (s *Store) AuthorizePreviewRequest(ctx context.Context, token, host string, q guestpreview.Request) (executiongrant.Grant, error) {
+	return s.authorizePreviewRequest(ctx, token, host, q, nil)
+}
+func (s *Store) authorizePreviewRequest(ctx context.Context, token, host string, q guestpreview.Request, proof *customerRouteProof) (executiongrant.Grant, error) {
 	var g executiongrant.Grant
 	if s.signer == nil {
 		return g, ErrNoCapacity
@@ -70,7 +77,7 @@ func (s *Store) AuthorizePreviewRequest(ctx context.Context, token, host string,
 		return g, e
 	}
 	defer tx.Rollback()
-	r, sid, sessionExpiry, e := previewSessionAuthority(ctx, tx, token, host)
+	r, sid, sessionExpiry, e := previewSessionAuthority(ctx, tx, token, host, proof)
 	if e != nil {
 		return g, e
 	}
@@ -109,5 +116,5 @@ func (s *Store) AuthorizePreviewRequest(ctx context.Context, token, host string,
 	if e != nil {
 		return executiongrant.Grant{}, e
 	}
-	return confirmedResult(g, tx.Commit())
+	return confirmedResult(g, commitReadyPreview(ctx, tx, r, q.ExpiresAt))
 }
