@@ -484,6 +484,14 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
+	return s.replaySnapshot(ctx, snapshot, r.Proofs, scan)
+}
+
+// Replay does not authenticate a head. Use only after signature verification
+// or to validate an unsigned candidate before independent review.
+func (s upgradeCurrentSource) replaySnapshot(ctx context.Context, snapshot upgradeSnapshot, proofs []string, scan upgradeScanner) (verifiedUpgradeHistory, error) {
+	var zero verifiedUpgradeHistory
+	inv := upgradeInventory{NodeID: s.NodeID}
 	used := make(upgradeConsumption)
 	pins, err := s.initialPins(ctx, snapshot)
 	if err != nil || upgradeReviewExpired(ctx) {
@@ -501,10 +509,10 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 		}
 		failed = true
 		var proof upgradeHistoricalProof
-		if upgradeReviewExpired(ctx) || len(used) >= len(r.Proofs) {
+		if upgradeReviewExpired(ctx) || len(used) >= len(proofs) {
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
-		raw := r.Proofs[len(used)]
+		raw := proofs[len(used)]
 		if decode([]byte(raw), &proof) != nil || proof.HeadReceiptSHA256 != head {
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
@@ -535,7 +543,7 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 		return a, nil
 	}
 	got, err := scan(snapshot, verify)
-	if err != nil || failed || upgradeReviewExpired(ctx) || got == nil || head != snapshot.HeadSHA256 || len(used) != len(r.Proofs) || !maps.Equal(got, used) {
+	if err != nil || failed || upgradeReviewExpired(ctx) || got == nil || head != snapshot.HeadSHA256 || len(used) != len(proofs) || !maps.Equal(got, used) {
 		return zero, ErrRecoveryRequired
 	}
 	return verifiedUpgradeHistory{snapshot, pins, used}, nil

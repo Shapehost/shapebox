@@ -214,7 +214,8 @@ action or installed evidence.
    refusal without systemd. Full generation measurement requires the
    running node after startup. The [candidate recovery tests](execution.md#candidate-generation-failure-on-25-december)
    leave the node stopped. The [signed history tests](execution.md#signed-rollback-history-on-25-december)
-   check continuity after a simulated restart. Verify source node restart
+   check continuity after a simulated restart. The [inventory proposal](execution.md#rollback-inventory-proposal-on-25-december)
+   still requires independent signing and promotion. Verify source node restart
    and an independent heartbeat on an installed host before claiming
    successful rollback.
 3. **M0-10** needs an available approved qualification host and verified

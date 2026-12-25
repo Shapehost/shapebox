@@ -1114,3 +1114,19 @@ preflight checks the restored file identities and uses the prior executable
 identity when available. A compact rollback after a full one cannot prove
 continuity. Independent snapshot issuance and retirement after a rollback
 still require separate work.
+
+## Rollback inventory proposal
+
+The [proposal builder](../../internal/serviceinstall/upgrade_rollback_proposal_linux.go)
+requires a separately retained digest of the signed predecessor and its
+ordered proofs. Every inventory challenge must match that digest. The
+issuer must confirm the consumed grant. During the locked live review,
+the builder appends one historical proof, replaces the head with the
+full receipt digest and replays the entire journal. The final process
+sample follows this replay. A change to the journal, service files,
+revocation state or DATA lock during review invalidates the result.
+
+The result is unsigned. An independent custodian still needs to verify
+the original health evidence and exact proposal, sign the successor
+and condition promotion on the same retained predecessor. A proposed
+snapshot cannot make a node eligible for another upgrade.

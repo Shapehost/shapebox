@@ -19,11 +19,13 @@ func TestReviewRolledBackLocked(t *testing.T) {
 		"swap", "candidate", "marker", "ack", "revoked", "old_bytes", "target_bytes", "unit", "backup",
 		"receipt_pin", "manifest_pin", "agent_pin", "generation_pin", "wrong_link", "wrong_inode", "wrong_generation", "wrong_cgroup", "future",
 		"missing_issuance", "witness", "receipt_exchange", "lock_lost", "live_generation", "process_drift", "late_journal", "late_lock", "late_revocation", "late_unit", "inactive", "missing_invocation",
+		"proposal_swap", "proposal_candidate", "proposal_latest", "proposal_approval", "proposal_proof", "proposal_witness",
+		"proposal_late_head", "proposal_late_journal", "proposal_late_lock", "proposal_process_drift", "proposal_missing_issuance",
 	} {
 		t.Run(fault, func(t *testing.T) {
 			ctx := t.Context()
 			n := 8
-			if fault == "swap" {
+			if fault == "swap" || fault == "proposal_swap" {
 				n = 6
 			}
 			c := newLegacyLockedCatalogFixture(t)
@@ -137,7 +139,7 @@ func TestReviewRolledBackLocked(t *testing.T) {
 				raw = upgradeJSON(t, receipt)
 				digest = hash(raw)
 				journalOK(t, os.WriteFile(path, raw, 0600))
-			case "missing_issuance":
+			case "missing_issuance", "proposal_missing_issuance":
 				c.rows = nil
 			}
 			fetch := c.w.Fetch
@@ -145,7 +147,7 @@ func TestReviewRolledBackLocked(t *testing.T) {
 				h, sig, err := fetch(ctx, node, install, nonce)
 				if *c.reads == 4 {
 					switch fault {
-					case "witness":
+					case "witness", "proposal_witness":
 						sig = nil
 					case "receipt_exchange":
 						journalOK(t, exclusive(path+".new", raw, 0600))
@@ -192,7 +194,7 @@ func TestReviewRolledBackLocked(t *testing.T) {
 							t.Fatal("missing generation observation")
 						}
 						switch fault {
-						case "process_drift":
+						case "process_drift", "proposal_process_drift":
 							units.nodeProcess.start++
 						case "late_journal":
 							journalOK(t, exclusive(path+".new", raw, 0600))
@@ -219,21 +221,75 @@ func TestReviewRolledBackLocked(t *testing.T) {
 					return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: actual, SHA256: actual.SHA256()}, nil
 				},
 			}
-			got, err := c.w.reviewRolledBackLocked(ctx, data, opt, c.s, c.prior, c.rows, tail.Reviewed, historical, *files, source, digest, generation, live)
-			switch fault {
-			case "swap", "candidate":
-				if err != nil || got != e.generation || *c.reads != 4 || observations != 2 || probes != 1 {
-					t.Fatal("missing rollback evidence", got, err, *c.reads, observations, probes)
+			if strings.HasPrefix(fault, "proposal_") {
+				c.s.rollbackSource = source
+				latest := c.head.digest()
+				switch fault {
+				case "proposal_latest":
+					latest = hash(nil)
+				case "proposal_approval":
+					c.s.rollbackSource = legacyNodeSource{}
+				case "proposal_proof":
+					proof := tail.Proof
+					proof.HeadReceiptSHA256 = hash(nil)
+					historical = string(upgradeJSON(t, proof))
 				}
-				if used, err := c.s.readJournal(ctx, data); err != ErrRecoveryRequired || used != nil {
-					t.Fatal("ordinary replay accepted a retained rollback receipt")
+				late := false
+				current := c.s.Fetch
+				c.s.Fetch = func(ctx context.Context, node string, nonce [32]byte) (upgradeCurrentReply, error) {
+					if !late && observations == 1 && probes == 1 && strings.HasPrefix(fault, "proposal_late_") {
+						late = true
+						switch fault {
+						case "proposal_late_head":
+							// Serve a valid challenge over a different proof inventory.
+							c.head.Proofs = []string{historical}
+						case "proposal_late_journal":
+							journalOK(t, exclusive(path+".new", raw, 0600))
+							journalOK(t, os.Rename(path+".new", path))
+						case "proposal_late_lock":
+							journalOK(t, unix.Flock(int(data.Fd()), unix.LOCK_UN))
+						}
+					}
+					return current(ctx, node, nonce)
 				}
-				if outcome, err := c.w.reviewFailureLocked(ctx, data, opt, c.s, c.prior, c.rows, tail.Reviewed, historical, *files, manifest, digest); err != ErrRecoveryRequired || outcome != "" {
-					t.Fatal("successful rollback accepted as a failure")
+				next, err := c.w.proposeRollbackLocked(ctx, data, opt, c.s, c.prior, c.rows, tail.Reviewed, historical, *files, source, digest, generation, live, latest)
+				if strings.HasPrefix(fault, "proposal_late_") && !late {
+					t.Fatal("missed final inventory challenge")
 				}
-			default:
-				if err != ErrRecoveryRequired || got != "" {
-					t.Fatal("accepted uncertain rollback", got, err)
+				if fault == "proposal_swap" || fault == "proposal_candidate" {
+					want := upgradeSnapshot{1, c.s.NodeID, hash(installIntentBytes(tail.Proof.Installed)), c.f.b.FromReceiptSHA256, digest}
+					if err != nil || next.snapshot != want || next.previous != latest || !reflect.DeepEqual(next.proofs, []string{historical}) ||
+						c.head.digest() != latest || observations != 2 || probes != 1 {
+						t.Fatal("missing rollback proposal", err, observations, probes)
+					}
+					if used, err := c.s.readJournal(ctx, data); err != ErrRecoveryRequired || used != nil {
+						t.Fatal("proposal advanced the inventory before signing")
+					}
+					*c.head = upgradeCurrentReply{Envelope: string(signUpgradeSnapshot(t, c.inventoryKey, next.snapshot)), Proofs: next.proofs}
+					used, err := c.s.readJournal(ctx, data)
+					if err != nil || len(used) != 1 || used[plan.Binding.AuthorizationSHA256] != plan.Authorization.Payload.ID {
+						t.Fatal("signed proposal lost authorization consumption", err)
+					}
+				} else if err != ErrRecoveryRequired || !reflect.DeepEqual(next, rollbackSnapshotProposal{}) {
+					t.Fatal("returned uncertain rollback proposal", err)
+				}
+			} else {
+				got, err := c.w.reviewRolledBackLocked(ctx, data, opt, c.s, c.prior, c.rows, tail.Reviewed, historical, *files, source, digest, generation, live)
+				switch fault {
+				case "swap", "candidate":
+					if err != nil || got != e.generation || *c.reads != 4 || observations != 2 || probes != 1 {
+						t.Fatal("missing rollback evidence", got, err, *c.reads, observations, probes)
+					}
+					if used, err := c.s.readJournal(ctx, data); err != ErrRecoveryRequired || used != nil {
+						t.Fatal("ordinary replay accepted a retained rollback receipt")
+					}
+					if outcome, err := c.w.reviewFailureLocked(ctx, data, opt, c.s, c.prior, c.rows, tail.Reviewed, historical, *files, manifest, digest); err != ErrRecoveryRequired || outcome != "" {
+						t.Fatal("successful rollback accepted as a failure")
+					}
+				default:
+					if err != ErrRecoveryRequired || got != "" {
+						t.Fatal("accepted uncertain rollback", got, err)
+					}
 				}
 			}
 			switch fault {
@@ -241,18 +297,18 @@ func TestReviewRolledBackLocked(t *testing.T) {
 				if probes != 1 {
 					t.Fatal("missed generation check")
 				}
-			case "process_drift", "late_journal", "late_lock", "late_revocation", "late_unit":
+			case "process_drift", "proposal_process_drift", "late_journal", "late_lock", "late_revocation", "late_unit":
 				if observations != 2 {
 					t.Fatal("missed final process sample")
 				}
-			case "witness", "receipt_exchange", "lock_lost":
+			case "witness", "proposal_witness", "receipt_exchange", "lock_lost":
 				if *c.reads != 4 {
 					t.Fatal("missed final challenge")
 				}
 			}
 			after, err := scanUpgradeRecords(data)
 			journalOK(t, err)
-			if fault != "receipt_exchange" && fault != "late_journal" && !reflect.DeepEqual(before, after) {
+			if fault != "receipt_exchange" && fault != "late_journal" && fault != "proposal_late_journal" && !reflect.DeepEqual(before, after) {
 				t.Fatal("review changed the journal")
 			}
 		})

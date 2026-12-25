@@ -14,17 +14,21 @@ import (
 // independently of DATA. The caller holds DATA and excludes service and
 // namespace changes. This diagnostic never changes the signed inventory.
 func (w upgradeIssuerWitness) reviewRolledBackLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, files upgradeFormFiles, source legacyNodeSource, digest, generation string, live runningReportReview) (string, error) {
-	if opt == nil || !validHash(source.manifest) || !validHash(source.agent) || !validHash(digest) || !validHash(generation) || live.observe == nil || live.generation == nil {
+	rollback := rollbackReview{source: source, generation: generation, live: live}
+	return w.checkRollbackLocked(ctx, data, opt, s, prior, rows, reviewed, historical, files, digest, &rollback)
+}
+
+func (w upgradeIssuerWitness) checkRollbackLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, files upgradeFormFiles, digest string, rollback *rollbackReview) (string, error) {
+	if opt == nil || !validHash(rollback.source.manifest) || !validHash(rollback.source.agent) || !validHash(digest) || !validHash(rollback.generation) || rollback.live.observe == nil || rollback.live.generation == nil {
 		return "", ErrRecoveryRequired
 	}
-	rollback := rollbackReview{source: source, generation: generation, live: live}
-	retained := retainedReceiptReview{files: files, manifest: source.manifest, digest: digest, rollback: &rollback}
+	retained := retainedReceiptReview{files: files, manifest: rollback.source.manifest, digest: digest, rollback: rollback}
 	releases := &interruptedReleases{opt: opt, retained: &retained}
 	disposition, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, releases, false)
 	if err != nil || disposition != upgradeInspectBackups || !releases.present || !rollback.confirmed || upgradeReviewExpired(ctx) {
 		return "", ErrRecoveryRequired
 	}
-	return generation, nil
+	return rollback.generation, nil
 }
 
 type rollbackReview struct {
@@ -33,6 +37,7 @@ type rollbackReview struct {
 	live       runningReportReview
 	receipt    upgradegrant.RollbackReceipt
 	confirmed  bool
+	finish     func(context.Context) error
 }
 
 // The issuer and inventory witness have already checked the complete
@@ -81,6 +86,9 @@ func (r *rollbackReview) confirm(ctx context.Context, data *os.File, s upgradeCu
 			o.node.control != nodeMemoryCgroup || o.helper.control != helperMemoryCgroup ||
 			(proof.Installed.Forwarding == nil) != (o.forwarding.changed == 0) {
 			return ErrRecoveryRequired
+		}
+		if r.finish != nil {
+			return r.finish(ctx)
 		}
 		return nil
 	})

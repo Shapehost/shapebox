@@ -10214,3 +10214,15 @@ The local run passed 38 top-level race tests, Linux integration vet,
 host path checks and shell syntax checks. Hosted CI must still run the
 23 installed preflight cases. The fixtures cannot establish independent
 custody, issue a new production snapshot or prove installed recovery.
+
+### Rollback inventory proposal on 25 December
+
+S08 confirmed all 21 named receipt publication cases in the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51832368933/job/160243913499)
+at `e2f8753c6`. The [unsigned proposal](../../design/upgrade-report.md#rollback-inventory-proposal)
+now checks the externally retained predecessor and replays the proposed
+history between process samples. Local verification passed 38 portable
+race tests, Linux integration vet, shell syntax and host path checks.
+Hosted Linux CI requires 11 additional cases including both rollback
+paths, fixture signing and replay, changed proofs and late lock loss.
+These cases await execution. Independent health verification, signing
+custody, promotion and installed recovery remain open.
