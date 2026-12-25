@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -130,6 +131,46 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		missing.RecoveryReceiptFile = filepath.Join(privateDir(t), "absent.json")
 		refuseScheduledStartup(t, binary, missing, scheduledReceiptRefusal)
 	})
+	warning := (migrations.SecurityFloorObservation{Epoch: securityepoch.Current, Floor: floor}).Message()
+	if warning != "" {
+		warning += "\n"
+	}
+	t.Run("retired_conflict_"+strconv.Itoa(attempt), func(t *testing.T) {
+		// Four configured keys are valid on their own. Retaining the source
+		// execution key would need a fifth slot on this fenced target.
+		full := cfg
+		full.ExecutionRetiredPublicKeys = make([]string, maxRetiredExecutionKeys)
+		for i := range full.ExecutionRetiredPublicKeys {
+			pub, priv, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clear(priv)
+			full.ExecutionRetiredPublicKeys[i] = base64.RawURLEncoding.EncodeToString(pub)
+		}
+		if err := full.Validate(); err != nil {
+			t.Fatal("expected a valid full retired key configuration", err)
+		}
+		r, err := LoadConfiguredReceipt(full)
+		if err != nil || r.SourceKeys == nil || r.SourceExecutionKey != SourceExecutionKeyRetained ||
+			r.SourceKeys.ExecutionSigningPublicKey == "" || r.CheckDatabase(t.Context(), db) != nil {
+			t.Fatal("expected a matching fenced receipt with retained source history")
+		}
+		material, got, err := loadInstallationKeys(full)
+		if err != nil || got != r.Keys || r.CheckKeys([]byte(material.NodeCACertPEM), got.ExecutionSigningPublicKey) != nil {
+			t.Fatal("retired key fixture changed the active authorities")
+		}
+		keys := full.ExecutionRetiredPublicKeys
+		if allowed, err := r.ExecutionRetiredKeys(keys[:len(keys)-1]); err != nil ||
+			len(allowed) != len(keys) || allowed[len(keys)-1] != r.SourceKeys.ExecutionSigningPublicKey {
+			t.Fatal("expected the last available slot to retain the source key")
+		}
+		if retired, err := r.ExecutionRetiredKeys(keys); err != errStartup || retired != nil {
+			t.Fatal("expected a retired execution key capacity conflict")
+		}
+		const conflict = "control plane failed: restored installation retired execution keys conflict with the restore receipt\n"
+		refuseScheduledStartup(t, binary, full, warning+conflict)
+	})
 	if attempt > 0 {
 		t.Run("stale_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
 			stale := cfg
@@ -149,10 +190,6 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		current, err := LoadConfiguredReceipt(cfg)
 		if err != nil || current.Keys.sharesKey(old.Keys) {
 			t.Fatal("expected independent restore authorities")
-		}
-		warning := (migrations.SecurityFloorObservation{Epoch: securityepoch.Current, Floor: floor}).Message()
-		if warning != "" {
-			warning += "\n"
 		}
 		const keyRefusal = "control plane failed: restored installation keys are missing, do not match the restored metadata, or are the source installation's keys\n"
 		for _, name := range []string{"stale_ca_", "stale_execution_"} {

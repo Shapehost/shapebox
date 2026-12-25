@@ -8461,3 +8461,15 @@ The disposable server stopped. The runner accepted four simulated
 passes and rejected each individual skip. The joint failure case still
 needs Linux execution. LNX-24 remains open for installed recovery and
 terminal publication.
+
+## Retired execution key capacity on 25 December
+
+The [startup test](../../../internal/cprecovery/scheduled_startup_integration_test.go)
+ran the control-plane binary against two disposable PostgreSQL 16 clusters.
+At each restore point (newer, older, newer), startup refused a full list
+of four retired keys because the receipt required retaining another key.
+The receipt, database and active keys matched. With three configured keys
+the receipt helper accepted the source key in the last slot. All three
+refusals and the subsequent loopback startups passed. Cleanup removed the
+test databases and roles and stopped both servers. Installed disaster
+recovery remains unverified.

@@ -71,7 +71,7 @@ run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
 # schedules remove the source before restoring to the second cluster.
 SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeoverAcrossClusters|ScheduledFencedStartup' \
   Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule} \
-  ScheduledFencedStartup/missing_receipt_{0,1,2} ScheduledFencedStartup/stale_{receipt,ca,execution}_{1,2}
+  ScheduledFencedStartup/{missing_receipt,retired_conflict}_{0,1,2} ScheduledFencedStartup/stale_{receipt,ca,execution}_{1,2}
 run_cases ./internal/cprecovery 'SealedMetadataAcrossClusters|SealedRecoveryAfterKeyCollision' \
   Sealed{MetadataAcrossClusters,RecoveryAfterKeyCollision}{,/source} \
   SealedRecoveryAfterKeyCollision/partial_key_installation

@@ -476,7 +476,11 @@ the second cluster after removing the source database. The startup test
 builds the control plane and opens TLS and metrics listeners on loopback.
 It restores the newer point, the older point and the newer point again,
 checking enrollment, heartbeat and the release floor at each startup.
-Before each startup the binary must refuse a missing receipt. On both
+Before each startup the binary must refuse a missing receipt. It must
+also refuse a valid list of four retired execution keys when the receipt
+requires a fifth key from the source. The test verifies that the database
+and active keys match the receipt and that three configured keys leave
+room for the source key. CI requires all three conflict cases. On both
 later attempts it must also refuse the previous valid receipt under
 the new digest. Each refusal requires the specific receipt error.
 On each of those two attempts the test separately substitutes the
