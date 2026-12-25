@@ -10779,6 +10779,14 @@ invalidation, guarded suspension and resume, and stored null handling.
 The rejected reports preserved the prior sequence and changed-stack
 state. No installed compatibility class or pool admission follows.
 
+[Enrollment job 160327351433](https://github.com/Shapehost/shapebox/actions/runs/51858393285/job/160327351433)
+on `5b3b02f2a` exposed a stale expectation in the confirmation fixture.
+A repeated upgrade field now fails before storage. PostgreSQL 16 race
+tests verified that the attempt stays pending and accepts a valid retry
+at the same sequence. A committed heartbeat missing the pending upgrade
+invalidates the attempt. Acceptance, confirmation and invalidation passed
+locally, including intervening and superseding heartbeats and rotation.
+
 S10 [Linux PostgreSQL job 160324650731](https://github.com/Shapehost/shapebox/actions/runs/51857538677/job/160324650731)
 at `fe93a39f1` passed the split-role bootstrap test and both incompatible
 migration cases. S09 [release comparison 160323360776](https://github.com/Shapehost/shapebox/actions/runs/51856783163/job/160323360776)
