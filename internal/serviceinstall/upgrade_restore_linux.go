@@ -9,10 +9,11 @@ import (
 )
 
 type restoredSwap struct {
-	intentAt time.Time
-	consumed bool
-	journal  *upgradeJournalSnapshot
-	forms    upgradeFormScan
+	intentAt      time.Time
+	consumed      bool
+	nodeAttempted bool
+	journal       *upgradeJournalSnapshot
+	forms         upgradeFormScan
 }
 
 // Enter only from the active writer before a manager reload or helper

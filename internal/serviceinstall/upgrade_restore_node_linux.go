@@ -13,7 +13,7 @@ import (
 func (b nodeHealthBaseline) reviewLegacy(ctx context.Context, source legacyNodeSource, pins upgradeHistoryPins, initial upgradeInitialInstall, proof upgradeHistoricalProof, plan upgradeJournalPlan, helper stoppedUpgradeUnits, generation string, reader nodeHealthReader, live runningReportReview) (string, error) {
 	p := proof.Installed
 	if !source.matches(pins, initial, proof, plan) ||
-		!helper.helper.validInvocation() || !validHash(generation) || helper.bootID != proof.Generation.BootID || !helper.process.pinned() || helper.process.digest != p.Agent.SHA256 || helper.process.digest != proof.Generation.HelperSHA256 || !helper.validServices(p, helper.process.pid) || !helper.sameStoppedStart(helper, proof.Host.MemoryTotalBytes) || helper.helper.changed > b.from || helper.node.changed > b.from || helper.forwarding.changed > b.from {
+		!b.matchesRestoredHelper(proof, helper, generation) {
 		return "", ErrRecoveryRequired
 	}
 	accept := func(g hostruntime.GenerationObservation) bool {
@@ -35,4 +35,12 @@ func (b nodeHealthBaseline) reviewLegacy(ctx context.Context, source legacyNodeS
 			return inspect(now)
 		})
 	})
+}
+
+func (b nodeHealthBaseline) matchesRestoredHelper(proof upgradeHistoricalProof, helper stoppedUpgradeUnits, generation string) bool {
+	p := proof.Installed
+	return helper.helper.validInvocation() && validHash(generation) && generation != proof.Generation.SHA256() &&
+		helper.bootID == proof.Generation.BootID && helper.process.pinned() && helper.process.digest == p.Agent.SHA256 &&
+		helper.process.digest == proof.Generation.HelperSHA256 && helper.validServices(p, helper.process.pid) &&
+		helper.sameStoppedStart(helper, proof.Host.MemoryTotalBytes) && helper.helper.changed <= b.from && helper.node.changed <= b.from && helper.forwarding.changed <= b.from
 }

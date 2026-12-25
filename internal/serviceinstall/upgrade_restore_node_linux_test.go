@@ -3,16 +3,20 @@ package serviceinstall
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"golang.org/x/sys/unix"
 )
 
 func TestReviewLegacyNode(t *testing.T) {
 	for _, name := range []string{
 		"stable", "unknown_source", "modern_source", "other_archive", "plan", "previous_start", "invocation", "plain", "short", "exit", "anchor",
 		"expired", "late", "helper", "helper_invocation", "forwarding", "node_executable", "process_drift", "generation", "cgroup", "canceled",
+		"restart_swap", "restart_candidate", "restart_modern", "restart_marker", "restart_ack", "restart_revoked", "restart_lock", "restart_unlock", "restart_clock_regression", "restart_chain", "restart_early_start", "restart_dispatch", "restart_helper_drift", "restart_authority", "restart_late_marker", "restart_wait", "restart_timeout", "restart_cancel", "restart_late_authority", "restart_late_journal", "restart_late_clock",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
@@ -22,6 +26,10 @@ func TestReviewLegacyNode(t *testing.T) {
 			f.e.Generation.ResourceEnvelope = nil
 			f.b.GenerationSHA256 = f.e.Generation.SHA256()
 			f.a.GenerationSHA256 = f.b.GenerationSHA256
+			var data *os.File
+			if strings.HasPrefix(name, "restart_") {
+				data = legacyRestartData(t, f)
+			}
 			pins := legacyRestoreSource(t, f)
 			source := legacyNodeSource{f.initial.ManifestSHA256, f.e.Installed.Agent.SHA256}
 			var auth upgradeAuthorization
@@ -142,6 +150,113 @@ func TestReviewLegacyNode(t *testing.T) {
 					probes++
 					return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: g, SHA256: g.SHA256()}, nil
 				},
+			}
+			if data != nil {
+				fault := strings.TrimPrefix(name, "restart_")
+				n := 8
+				if fault == "swap" {
+					n = 6
+				}
+				r, stage, dir := legacyRestartWriter(t, f, n, data)
+				in := upgradeCompletionInput{stage: stage, pins: pins, initial: f.initial}
+				now = w.from
+				starts, checks := 0, 0
+				agent := filepath.Join(data.Name(), "service-agent")
+				marker := func(file string) { journalOK(t, exclusive(filepath.Join(agent, file), []byte("retain"), 0600)) }
+				changeJournal := func() {
+					path := filepath.Join(dir, "rollback_intent.json")
+					raw, e := os.ReadFile(path)
+					journalOK(t, e)
+					journalOK(t, exclusive(path+".new", raw, 0600))
+					journalOK(t, os.Rename(path+".new", path))
+				}
+				switch fault {
+				case "modern":
+					in.pins.sourceWithoutCompat = false
+				case "marker":
+					marker(upgradeReportMarkerName)
+				case "ack":
+					marker(nodeHealthAckName)
+				case "revoked":
+					marker("revoked.json")
+				case "unlock":
+					journalOK(t, unix.Flock(int(data.Fd()), unix.LOCK_UN))
+				case "lock":
+					journalOK(t, data.Close())
+				case "chain":
+					changeJournal()
+				}
+				restart := legacyNodeRestart{source: source, reader: reader, live: live,
+					check: func(context.Context) error {
+						checks++
+						if fault == "authority" && checks == 2 || fault == "late_authority" && observations == 2 {
+							return ErrRecoveryRequired
+						}
+						if fault == "late_journal" && observations == 2 {
+							changeJournal()
+						}
+						if fault == "clock_regression" && observations == 2 {
+							now = w.from + 1
+						}
+						if fault == "late_clock" && observations == 2 {
+							now = w.from + nodeHealthLimit
+						}
+						return nil
+					},
+					stopped: func(context.Context, string, Plan) (stoppedUpgradeUnits, error) {
+						sample := verified
+						if fault == "helper_drift" {
+							sample.process.start++
+						}
+						if fault == "early_start" {
+							now = w.started + 1
+						}
+						return sample, nil
+					},
+					start: func(step context.Context) error {
+						starts++
+						if _, ok := step.Deadline(); !ok || checks < 2 {
+							t.Fatal("unprotected start")
+						}
+						if fault == "dispatch" {
+							return ErrRecoveryRequired
+						}
+						if fault == "late_marker" {
+							marker(upgradeReportMarkerName)
+						}
+						return nil
+					},
+					await: func(step context.Context) error {
+						now = w.until
+						switch fault {
+						case "timeout":
+							now = w.from + nodeHealthLimit
+						case "cancel":
+							cancel()
+						case "wait":
+							return ErrRecoveryRequired
+						}
+						return nil
+					},
+				}
+				run := func() (string, error) { return r.restartLegacy(ctx, in, proof, plan, verified, generation, restart) }
+				got, e := run()
+				if fault == "swap" || fault == "candidate" {
+					if e != nil || got != generation || observations != 2 || reads != 1 || probes != 1 {
+						t.Fatal("missing source health", e, checks, starts, observations)
+					}
+				} else if got != "" || e != ErrRecoveryRequired {
+					t.Fatal("accepted uncertain start", e)
+				}
+				want := 1
+				switch fault {
+				case "modern", "marker", "ack", "revoked", "lock", "unlock", "chain", "helper_drift", "authority":
+					want = 0
+				}
+				if got, e := run(); e != ErrRecoveryRequired || got != "" || starts != want || !r.nodeAttempted {
+					t.Fatal("unexpected dispatch count", starts, want)
+				}
+				return
 			}
 			got, err := b.reviewLegacy(ctx, source, pins, f.initial, proof, plan, verified, generation, reader, live)
 			if (name == "unknown_source" || name == "modern_source" || name == "other_archive") && (observations != 0 || probes != 0 || reads != 0) {

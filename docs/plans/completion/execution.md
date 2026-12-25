@@ -10161,3 +10161,21 @@ records passes for TestRecoverStartedCandidate, TestRestoreStoppedSwap,
 TestReviewUnverifiedLocked and TestReviewRollbackFailureLocked. Those
 fixtures cover recovery and failure review. No installed restart,
 modern rollback heartbeat or successful rollback receipt was verified.
+
+### Restored node dispatch on 25 December
+
+S08 added [one start attempt under the rollback lock](../../design/upgrade-report.md#restored-node-dispatch-under-the-rollback-lock).
+Hosted Linux CI requires 21 restart cases including rollback after swap
+intent or candidate startup, an unlocked open descriptor, a replaced
+journal, loss of authority and a clock regression after health review.
+Local Linux integration vet, shell syntax, host path checks and 24
+portable race tests passed. The restart cases await hosted execution.
+Installed service ownership, independent source identity, modern heartbeat
+proof and the successful rollback receipt remain open.
+
+The [Linux job on de5b36678](https://github.com/Shapehost/shapebox/actions/runs/51827952624/job/160229844276)
+passed TestRecoverStartedCandidate and TestRestoreStoppedSwap.
+For S04 the [PostgreSQL 16 and Linux job on 47d6c9615](https://github.com/Shapehost/shapebox/actions/runs/51829339057/job/160234282062)
+passed TestColdSuccessorInputs, TestTeardownColdProcessHandoff and
+TestTeardownJointColdProcessHandoff. Independent provisioning and
+two-administrator review for each installation remain open.

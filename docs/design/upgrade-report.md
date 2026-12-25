@@ -1027,3 +1027,26 @@ and helper generation remain historical claims bound by the external
 digest. This review cannot establish service health, authorize a retry
 or advance the settled history. The ordinary interruption and settled
 replay readers continue to refuse both failure receipts.
+
+## Restored node dispatch under the rollback lock
+
+The private [restart window](../../internal/serviceinstall/upgrade_restore_restart_linux.go)
+belongs to the active rollback writer. It consumes its one start attempt
+even on an early refusal. It compares the authenticated plan and forward
+chain through the durable rollback intent, checks the original DATA
+identity and lock, and pins the agent directory. Revocation, pending
+upgrade state or startup acknowledgements prevent a start. The caller
+must retain service ownership and recheck files, releases, identity and
+external authority through the last observation.
+
+Before dispatch the writer captures the journal cursor, compares the
+stopped node and verified helper with stage 1 and samples the monotonic
+clock again. It rejects a node that started before dispatch. The wait
+callback can only delay observation. Health still requires both journal
+heartbeats and the same restored generation, within the original
+180-second window. A clock regression invalidates the result.
+
+The Linux fixtures supply simulated service operations and a test-only
+source identity. The installed writer still stops after restoring the
+helper. This window neither selects an installed release nor writes a
+successful rollback receipt.

@@ -16,6 +16,12 @@ func nodeStartedRecord(data *os.File, authenticated *upgradeJournalSnapshot, pro
 }
 
 func nextStartRecord(data *os.File, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int) (string, []byte, error) {
+	return checkStartPrefix(data, authenticated, proof, plan, next, false)
+}
+
+// For rollback, compare the already durable intent against the same
+// authenticated forward chain. Never return bytes to append on that path.
+func checkStartPrefix(data *os.File, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, rollback bool) (string, []byte, error) {
 	installed := proof.Installed
 	if data == nil || authenticated == nil || data.Name() != proof.Host.DataDir || data.Name() != installed.Config.Installer.DataDir {
 		return "", nil, ErrRecoveryRequired
@@ -58,7 +64,14 @@ func nextStartRecord(data *os.File, authenticated *upgradeJournalSnapshot, proof
 
 	stages := upgradegrant.CompletedStages()
 
-	if next < 0 || next > 10 || len(records) != next+1 || len(stages) != 13 ||
+	expected := next + 1
+	if rollback {
+		if upgradeRollbackPredecessor(next) == "" {
+			return "", nil, ErrRecoveryRequired
+		}
+		expected++
+	}
+	if next < 0 || next > 10 || len(records) != expected || len(stages) != 13 ||
 		stages[0] != "intent" || stages[1] != "staged" ||
 		stages[2] != "admission_closed" || stages[3] != "helper_quiescent" || stages[4] != "helper_stopped" ||
 		stages[5] != "swap_intent" || stages[6] != "swapped" || stages[7] != "helper_started" || stages[8] != "helper_verified" ||
@@ -74,6 +87,16 @@ func nextStartRecord(data *os.File, authenticated *upgradeJournalSnapshot, proof
 			return "", nil, ErrRecoveryRequired
 		}
 		prev = hash([]byte(record))
+	}
+	if rollback {
+		var intent upgradeJournalStage
+		if !canonicalUpgradeRecord(records["rollback_intent.json"], &intent) || intent != (upgradeJournalStage{"rollback_intent", binding, prev}) {
+			return "", nil, ErrRecoveryRequired
+		}
+		if end, err := lockedUpgradeDataStamp(data); err != nil || end != root {
+			return "", nil, ErrRecoveryRequired
+		}
+		return dir, nil, nil
 	}
 	raw, err = json.Marshal(upgradeJournalStage{stages[next], binding, prev})
 	if err != nil || int64(len(raw)) > current.remaining {
