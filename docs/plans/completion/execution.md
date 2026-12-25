@@ -8314,3 +8314,23 @@ detection. Linux AMD64 compilation and vet passed with the joint stop
 tag. All ten selected test symbols were present. The runner accepted
 37 synthetic results, rejected each individual omission and rejected
 an extra skip. These checks do not establish installed restart behavior.
+
+## Original installation review on 25 December
+
+The [hosted unit job](https://github.com/Shapehost/shapebox/actions/runs/51700049326/job/159819015329)
+at `bc4611d29` reported 177 distinct service passes including 165
+subtests. It predates the following S04 changes.
+
+The [reviewer](../../../internal/nodeteardown/retained_readback_linux.go)
+checks one original installation against its independently saved node,
+journal, DATA identity and exact installation plan. It holds the DATA
+lock across both witness requests and checks receipt identity before,
+between and after them. Additional history blocks this single-installation
+review. Each installation still needs its own two-admin review.
+
+Linux AMD64 compilation and vet passed with and without integration
+tags. Portable retained history tests reported 159 passes including
+subtests with race detection and shuffling. The CI runner accepted 25
+synthetic passes and rejected each individual skip. Linux execution and
+installed pre-apply checks remain outstanding. INS-46 stays open.
+This comparison grants no permission to change retained archives.

@@ -18,6 +18,8 @@ require_pass() {
 }
 
 require_pass TestRetainedWitnessOriginalVerify
+require_pass TestRetainedWitnessOriginalVerify/replacement_at_first_signature
+require_pass TestRetainedWitnessOriginalVerify/original_{node,intent,completion,DATA,plan,file,other_plan_bytes}
 require_pass TestRetainedWitnessOriginalVerify/{journal_changed_during_original_verification,failed_original,before_reuse,after_reuse}
 require_pass TestRetainedWitnessOriginalVerify/{busy_DATA,cancelled,extra_journal,plan_drift,receipt_drift,wrong_target,protected_inode,replacement_at_second_signature}
 require_pass TestRetainedWitnessOriginalVerify/{missing_proof,unsigned_original,failed_recheck,second_installation}

@@ -38,7 +38,7 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 	f.live(func(h *liveHost) { h.MountID = f.ip.Snapshot.MountID })
 	f.env.Systemctl = f.systemctl
 	f.env.Lock = func(name string) (io.Closer, error) { return serviceinstall.LockInstallData(f.host(name)) }
-	install := func(node string) Input {
+	install := func(node string) (Input, []byte) {
 		t.Helper()
 		f.ip = serviceinstall.SealPlan(f.ip)
 		raw, err := json.MarshalIndent(f.ip, "", "  ")
@@ -51,11 +51,17 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 		d := Decision{Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: "td-host", MachineIDHash: fxMachine,
 			InstallPlanDigest: ip.Digest, Enrollment: EnrollmentEnrolled, NodeID: node, WorkloadTeardown: WorkloadTeardownCompleted,
 			Reason: "disposable fixture", DecidedBy: "reviewer", Reference: "test-" + node}
-		return Input{InstallPlan: ip, InstallPlanFileSHA256: FileSHA256(raw), Decision: &d, DecisionSHA256: FileSHA256(dvJSON(t, d))}
+		return Input{InstallPlan: ip, InstallPlanFileSHA256: FileSHA256(raw), Decision: &d, DecisionSHA256: FileSHA256(dvJSON(t, d))}, raw
 	}
-	initial := install(fxNodeID)
+	initial, installBytes := install(fxNodeID)
 	plan, err := Build(ctx, f.env, initial)
 	must(err)
+	// Retain the original installation pins before any teardown or path reuse.
+	identity, valid := originalDataDigest(initial.InstallPlan, plan.Host)
+	if !valid {
+		t.Fatal("missing original DATA identity")
+	}
+	expected := installationObservation{NodeID: fxNodeID, Journal: plan.Install, DataIdentity: identity}
 	planned, err := Encode(plan)
 	must(err)
 	applied, err := Apply(ctx, f.env, ApplyInput{Input: initial, PlanBytes: planned, PlanSHA256: FileSHA256(planned), Confirm: plan.Host.Hostname})
@@ -150,7 +156,8 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 		Anchors:  slices.Clone(r.Anchors), Targets: maps.Clone(local.Targets),
 	}}
 
-	check := func(t *testing.T, s retainedWitnessSnapshot, want bool, replace bool) {
+	anchors, targets := slices.Clone(local.Anchors), maps.Clone(local.Targets)
+	check := func(t *testing.T, s retainedWitnessSnapshot, want bool, replaceAt int) {
 		t.Helper()
 		reads, signatures := 0, 0
 		assertLocked := func() {
@@ -180,7 +187,7 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 			sign: func(_ context.Context, msg []byte) ([]byte, error) {
 				assertLocked()
 				signatures++
-				if replace && signatures == 2 {
+				if signatures == replaceAt {
 					path := f.host(journal + "/receipt.json")
 					if err := os.WriteFile(path+".new", rawReceipt, 0600); err != nil {
 						t.Fatal(err)
@@ -193,8 +200,14 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 			},
 		}
 		client := retainedWitness{key: witnessPub, fetch: w.reply}
-		got := client.reviewLocked(t.Context(), f.env, root, plan.Host, pins, local)
-		if got != want || (want || replace) && (reads != 4 || signatures != 2) || !want && !replace && (reads != 1 || signatures != 0) {
+		got := client.reviewOriginalLocked(t.Context(), f.env, root, plan.Host, pins[0], anchors, targets, expected, installBytes)
+		wantReads, wantSignatures := 1, 0
+		if want || replaceAt == 2 {
+			wantReads, wantSignatures = 4, 2
+		} else if replaceAt == 1 {
+			wantReads, wantSignatures = 2, 1
+		}
+		if got != want || reads != wantReads || signatures != wantSignatures {
 			t.Fatalf("accepted=%v reads=%d signatures=%d", got, reads, signatures)
 		}
 		lock, err := serviceinstall.LockInstallData(f.host(fxData))
@@ -208,15 +221,15 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 		bad.Report = failed
 		candidate := saved
 		candidate.Originals = []retainedOriginalProof{retainedOriginalFixture(t, bad, verifierKey)}
-		check(t, candidate, false, false)
+		check(t, candidate, false, 0)
 	})
-	t.Run("before reuse", func(t *testing.T) { check(t, saved, true, false) })
+	t.Run("before reuse", func(t *testing.T) { check(t, saved, true, 0) })
 
 	// A second fixture installation uses the same service paths but has
 	// a different plan and enrollment. Verify correctly sees live paths.
 	f.ip.CreatedAt = f.ip.CreatedAt.Add(time.Minute)
 	f.ip.Snapshot.ObservedAt = f.ip.CreatedAt
-	next := install("node-second")
+	next, nextBytes := install("node-second")
 	if next.InstallPlan.Digest == initial.InstallPlan.Digest {
 		t.Fatal("fixture reused install plan")
 	}
@@ -250,7 +263,6 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 	// Discard the original journal buffers on the reader side. The
 	// witness keeps its own copy. Only the independent pins and archive
 	// identities cross the reinstall boundary into local collection.
-	anchors, targets := slices.Clone(local.Anchors), maps.Clone(local.Targets)
 	local = retainedObservation{}
 	read := func(ctx context.Context) (retainedObservation, bool) {
 		return readRetainedOriginal(ctx, f.env, root, plan.Host, pins[0], anchors, targets)
@@ -323,8 +335,38 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 	if !ok || len(local.Journals) != 1 || !bytes.Equal(local.Journals[0].Plan, rawPlan) || !bytes.Equal(local.Journals[0].Receipt, rawReceipt) {
 		t.Fatal("unable to recover the pinned original journal after reinstall")
 	}
-	t.Run("replacement at second signature", func(t *testing.T) { check(t, saved, false, true) })
-	t.Run("after reuse", func(t *testing.T) { check(t, saved, true, false) })
+	// No locally supplied observation enters the signed comparison.
+	for _, field := range []string{"node", "intent", "completion", "DATA", "plan", "file", "other plan bytes"} {
+		t.Run("original "+field, func(t *testing.T) {
+			wrong, raw := expected, installBytes
+			switch field {
+			case "node":
+				wrong.NodeID = next.Decision.NodeID
+			case "intent":
+				wrong.Journal.IntentSHA256 = FileSHA256([]byte("other intent"))
+			case "completion":
+				wrong.Journal.CompleteSHA256 = FileSHA256([]byte("other completion"))
+			case "DATA":
+				wrong.DataIdentity[0] ^= 1
+			case "plan":
+				wrong.Journal.PlanDigest = next.InstallPlan.Digest
+			case "file":
+				wrong.Journal.InstallPlanFileSHA256 = next.InstallPlanFileSHA256
+			case "other plan bytes":
+				raw = nextBytes
+			}
+			client := retainedWitness{key: witnessPub, fetch: func(context.Context, Host, [32]byte) ([]byte, []byte, error) {
+				t.Fatal("mismatched installation reached witness")
+				return nil, nil, nil
+			}}
+			if client.reviewOriginalLocked(t.Context(), f.env, root, plan.Host, pins[0], anchors, targets, wrong, raw) {
+				t.Fatal("accepted mismatched installation")
+			}
+		})
+	}
+	t.Run("replacement at first signature", func(t *testing.T) { check(t, saved, false, 1) })
+	t.Run("replacement at second signature", func(t *testing.T) { check(t, saved, false, 2) })
+	t.Run("after reuse", func(t *testing.T) { check(t, saved, true, 0) })
 	for _, name := range []string{"missing proof", "unsigned original", "failed recheck", "second installation"} {
 		t.Run(name, func(t *testing.T) {
 			candidate := saved
@@ -342,7 +384,7 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 				bad.NodeID, bad.InstallPlanSHA256 = next.Decision.NodeID, next.InstallPlan.Digest
 				candidate.Originals[0] = retainedOriginalFixture(t, bad, verifierKey)
 			}
-			check(t, candidate, false, false)
+			check(t, candidate, false, 0)
 		})
 	}
 	if n, err := unix.Read(fd, make([]byte, 8192)); err != unix.EAGAIN || n > 0 {
