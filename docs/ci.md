@@ -140,7 +140,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 4 min 45 s |
 | `postgres` (other) | `go test -tags integration` of packages found at run time by scanning `*_test.go` for the integration build tag or the literal `SHAPEBOX_TEST_DATABASE_URL`. Excludes the four named suites, `cmd/shapebox` and `internal/nodeclient`. The job prints the package list and fails on an empty selection. Even a test fixture mentioning the variable, such as `internal/docscheck`, can select a package. | 46 s | 5 min 4 s |
 | `postgres-vmctl` | `go test -tags integration ./cmd/shapebox` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step requires explicit passes for the [loopback and retention checks](#why-cmdshapebox-has-its-own-job) | — | 2 min 15 s |
-| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime`, then the signed qualification reader, [four Go and Python interoperability tests](#the-hostruntime-guard-selection), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s before the interoperability step | 3 min 54 s before that step |
+| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime`, then the signed qualification reader and deleted capture comparisons, [four Go and Python interoperability tests](#the-hostruntime-guard-selection), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s before the interoperability step | 3 min 54 s before that step |
 | `python-tests` | `bash scripts/ci/python-tests.sh`: every tracked `test_*.py` and `*_test.py` under `scripts/lab`, `scripts/release` and `scripts/ci`, each started with `python3 -I -B` on Python 3.12 ([below](#python-tests)) | — | 6 min 7 s (run [48766890915](https://github.com/Shapehost/shapebox/actions/runs/48766890915)) |
 | `node-tests` | `bash scripts/ci/node-tests.sh`: every tracked `*_test.mjs`, `*.test.mjs` and `test_*.mjs` under `internal/httpapi` and `scripts/lab`, each run with `node:test` on Node 22.22.3 ([below](#node-tests)) | 3 s (Mac) | 22 s (run [48946513766](https://github.com/Shapehost/shapebox/actions/runs/48946513766)) |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml`, once with Prometheus v2.55.1 and once with v3.7.3 ([observability](observability.md)), each in its pinned image with no network | under 1 s | 36 s |
@@ -385,6 +385,14 @@ requires an explicit pass for [the signed qualification reader](../internal/host
 It uses a disposable root-owned workspace under the container's writable
 home. This checks historical records and leaves current eligibility and
 installed teardown authorization open.
+
+The [deleted capture comparison](../internal/hostruntime/deleted_snapshot_evidence_linux_test.go)
+checks each deleted pair alone before combining the histories. Two
+captures of the same stopped start must agree on root and data sizes
+and digests. The reader must return no history or owners on disagreement
+and leave the workspace unchanged. A later start can have new contents.
+CI requires the matching pair, both digest refusals and all four portable
+[owner comparisons](../internal/hostruntime/deleted_snapshot_owners_test.go).
 
 The interoperability step sets
 `SHAPEBOX_TEST_PYTHON=/usr/bin/python3` in the pinned Go image. It builds

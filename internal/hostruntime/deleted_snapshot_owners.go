@@ -24,6 +24,14 @@ type DeletedSnapshotEvidence struct {
 	Root, Data SnapshotDisk
 }
 
+// Separate captures of one stopped start can have distinct snapshot IDs,
+// manifest times and clone inodes. The source and disk contents must agree.
+func sameStoppedSnapshot(a, b *DeletedSnapshotEvidence) bool {
+	prior := a.Capture
+	prior.SnapshotID = b.Capture.SnapshotID
+	return a.Root == b.Root && a.Data == b.Data && sameSnapshotSource(prior, b.Capture)
+}
+
 // Inputs come from one verified, rechecked snapshot walk. A stopped
 // incarnation may supply multiple captures. A local fork can itself be
 // a source, but only under the same owner, project and machine.
@@ -45,7 +53,7 @@ func deletedSnapshotOwners(history []DeletedSnapshotEvidence, forks []SnapshotRe
 		return true
 	}
 	sources := make(map[string]*DeletedSnapshotEvidence)
-	starts := make(map[string]*SnapshotCommand)
+	starts := make(map[string]*DeletedSnapshotEvidence)
 	type incarnation struct {
 		machine    string
 		generation int64
@@ -63,9 +71,7 @@ func deletedSnapshotOwners(history []DeletedSnapshotEvidence, forks []SnapshotRe
 			return nil, ErrRecoveryRequired
 		}
 		if old := starts[c.SourceStartOperationID]; old != nil {
-			prior := *old
-			prior.SnapshotID = c.SnapshotID
-			if !sameSnapshotSource(prior, c) {
+			if !sameStoppedSnapshot(old, item) {
 				return nil, ErrRecoveryRequired
 			}
 		} else {
@@ -80,7 +86,7 @@ func deletedSnapshotOwners(history []DeletedSnapshotEvidence, forks []SnapshotRe
 		if old := stops[c.StopOperationID]; old != "" && old != c.SourceStartOperationID {
 			return nil, ErrRecoveryRequired
 		}
-		starts[c.SourceStartOperationID] = &item.Capture
+		starts[c.SourceStartOperationID] = item
 		stops[c.StopOperationID] = c.SourceStartOperationID
 		reserved[c.OperationID], reserved[item.Delete.OperationID], reserved[c.StopOperationID] = true, true, true
 		sources[c.SnapshotID] = item
@@ -102,7 +108,7 @@ func deletedSnapshotOwners(history []DeletedSnapshotEvidence, forks []SnapshotRe
 	out := make([]RecoveryOwnerClaim, 0, len(owners))
 	visited := make(map[string]string)
 	for _, id := range slices.Sorted(maps.Keys(owners)) {
-		if reserved[id] || (starts[id] != nil && starts[id].DiskOwnerOperationID != id) {
+		if reserved[id] || (starts[id] != nil && starts[id].Capture.DiskOwnerOperationID != id) {
 			return nil, ErrRecoveryRequired
 		}
 		// Every restore must descend from a source outside its own chain.

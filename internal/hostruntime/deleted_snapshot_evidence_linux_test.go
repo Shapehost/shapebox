@@ -159,6 +159,81 @@ func TestDeletedSnapshotEvidence(t *testing.T) {
 	}
 }
 
+func TestDeletedSnapshotEvidenceRepeatedCapture(t *testing.T) {
+	for _, change := range []string{"identical", "root", "data"} {
+		t.Run(change, func(t *testing.T) {
+			first := newDeletedPairFixture(t)
+			first.verify(t, true)
+
+			// Check the second history alone before combining the two.
+			// Rebind every affected record so each pair is internally valid.
+			dir := filepath.Dir(first.prefix)
+			saved := filepath.Join(first.root, "first-capture")
+			deletedPairCheck(t, os.Rename(dir, saved))
+			second := first
+			r := &second.record
+			r.Command.SnapshotID = strings.Repeat("f", 32)
+			r.Command.OperationID = strings.Repeat("8", 32)
+			r.Command.IssuedAt = first.deletion.IssuedAt.Add(time.Minute)
+			r.Manifest.Command = r.Command
+			r.Manifest.CreatedAt = r.Command.IssuedAt.Add(time.Minute)
+			switch change {
+			case "root":
+				r.Root.SHA256 = snapshotHash("different root")
+			case "data":
+				r.Data.SHA256 = snapshotHash("different data")
+			}
+			r.Manifest.Root.SHA256, r.Manifest.Data.SHA256 = r.Root.SHA256, r.Data.SHA256
+			second.seal.Root.SHA256, second.seal.Data.SHA256 = r.Root.SHA256, r.Data.SHA256
+			second.seal.ManifestSHA256 = r.Manifest.SHA256()
+			second.deletion = r.Command
+			second.deletion.Action = "delete"
+			second.deletion.OperationID = strings.Repeat("9", 32)
+			second.deletion.IssuedAt = r.Manifest.CreatedAt.Add(time.Minute)
+			second.deletion.SnapshotManifestSHA256 = second.seal.ManifestSHA256
+			second.prefix = filepath.Join(dir, r.Command.SnapshotID)
+			deletedPairWrite(t, second.prefix+".intent.json", *r)
+			deletedPairWrite(t, second.prefix+"/seals.json", second.seal)
+			deletedPairWrite(t, second.prefix+".ready.json", *r)
+			second.rewriteDelete(t)
+			second.verify(t, true)
+
+			entries, err := os.ReadDir(saved)
+			deletedPairCheck(t, err)
+			for _, entry := range entries {
+				deletedPairCheck(t, os.Rename(filepath.Join(saved, entry.Name()), filepath.Join(dir, entry.Name())))
+			}
+			deletedPairCheck(t, os.Remove(saved))
+			ws, err := os.Open(first.root)
+			deletedPairCheck(t, err)
+			defer ws.Close()
+			before := strictDamageTree(t, first.root)
+			history, historyErr := VerifyDeletedSnapshotHistoryAt(t.Context(), ws)
+			if !slices.Equal(before, strictDamageTree(t, first.root)) {
+				t.Fatal("history verification changed the workspace")
+			}
+			owners, ownerErr := VerifyDeletedSnapshotOwnersAt(t.Context(), ws)
+			if !slices.Equal(before, strictDamageTree(t, first.root)) {
+				t.Fatal("owner verification changed the workspace")
+			}
+			if change != "identical" {
+				if history != nil || !errors.Is(historyErr, ErrRecoveryRequired) || owners != nil || !errors.Is(ownerErr, ErrRecoveryRequired) {
+					t.Fatalf("conflicting captures returned %d records (%v), %d owners (%v)", len(history), historyErr, len(owners), ownerErr)
+				}
+				return
+			}
+			deletedPairCheck(t, historyErr)
+			deletedPairCheck(t, ownerErr)
+			c := first.record.Command
+			want := RecoveryOwnerClaim{OwnerOperationID: c.DiskOwnerOperationID, ProjectID: c.ProjectID, MachineID: c.SourceMachineID}
+			if len(history) != 2 || history[0].Binding.ManifestSHA256 != first.record.Manifest.SHA256() ||
+				history[1].Binding.ManifestSHA256 != r.Manifest.SHA256() || len(owners) != 1 || owners[0] != want {
+				t.Fatal("expected both captures and one owner")
+			}
+		})
+	}
+}
+
 func TestDeletedSnapshotEvidenceRefuses(t *testing.T) {
 	for _, suffix := range []string{".intent.json", ".ready.json", ".delete.json", ".deleted.json", "/seals.json"} {
 		t.Run("missing"+suffix, func(t *testing.T) {

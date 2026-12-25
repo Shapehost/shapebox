@@ -477,6 +477,16 @@ jobs:
           go test -count=1 -v -run '^TestVerifyAcceptedQualificationGenerationAt$' ./internal/hostruntime |
             tee "$TMPDIR/qualification.log"
           grep -q '^--- PASS: TestVerifyAcceptedQualificationGenerationAt (' "$TMPDIR/qualification.log"
+      - name: Compare deleted captures from one stopped start
+        env:
+          TMPDIR: /tmp/w
+        run: |
+          set -eo pipefail
+          go test -count=1 -v -run '^TestDeletedSnapshot(Owners|EvidenceRepeatedCapture)$' ./internal/hostruntime |
+            tee "$TMPDIR/deleted-captures.log"
+          for name in Owners Owners/{root_digest,data_digest,root_size,data_size} EvidenceRepeatedCapture EvidenceRepeatedCapture/{identical,root,data}; do
+            grep -Eq "^[[:space:]]*--- PASS: TestDeletedSnapshot$name [(]" "$TMPDIR/deleted-captures.log"
+          done
       - name: Check release profile and service plan interoperability
         env:
           TMPDIR: /tmp/w

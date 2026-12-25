@@ -8139,3 +8139,18 @@ of ten individually omitted socket results.
 This covered a disposable database and one in-memory custodian. Durable
 custody across custodian restarts and installed review under the original
 DATA lock remain open. No retained archive was opened or changed.
+
+## Repeated deleted captures on 25 December
+
+On `44c3e1c0e` the [owner comparison](../../../internal/hostruntime/deleted_snapshot_owners_test.go)
+returned an owner for each of four contradictory histories. Each changed
+one root or data digest or byte count for the same stopped start. The
+history reader and owner comparison now require equal source disk
+contents for repeated captures. The 17 owner subtests passed under race
+detection. A later start with different contents still passed.
+
+Linux AMD64 test compilation and vet passed. The workflow check rejected
+nine individual omissions from synthetic pass output. Execution of the
+[combined history fixture](../../../internal/hostruntime/deleted_snapshot_evidence_linux_test.go)
+in a root-owned Linux workspace remains pending. These comparisons
+do not establish installation ownership or permit teardown.
