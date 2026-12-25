@@ -478,9 +478,19 @@ uses the same plan checks and refuses additional journals.
 Between two witnessed heads the locked reviewer requires an independent
 disclosure check for each original installation in order. It rechecks
 the lock around each call and compares the archives and journals again.
-A missing check or any refusal stops the review. The Linux fixture uses
-a stand-in for the reviewer. Connecting it to a separate control plane
-across multiple retained installations remains open.
+A missing check or any refusal stops the review. The [control-plane comparison](../../internal/machines/teardown_retained_disclosure.go)
+selects an independently retained record by its position in the complete
+history. It checks the count, teardown plan and receipt digests and the
+local installation before reading the approval evidence for that position.
+The installer plan and qualification receipt cannot substitute for these
+two teardown digests.
+
+The enrolled Linux fixture sends its verified teardown journal digests
+before the locked comparison. The PostgreSQL fixture holds the original
+signed inventory, both approvals, enrollment evidence and witnessed
+history. These tests use synthetic local workspaces and fixture custody.
+The paired history test still simulates the disclosure verdicts. Installed
+custody and a transport covering multiple installations remain open.
 
 The [historical disclosure check](../../internal/machines/teardown_inventory_successor.go)
 compares one independently pinned installation and enrollment with

@@ -113,7 +113,7 @@ func newEnrolledTeardownNode(t *testing.T, ctx context.Context, db *sql.DB, chil
 
 // Exercise the private source both before and after the authorization append.
 // Only the test supplies local installation observations and witness custody.
-func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, scope teardownReviewScope, key ed25519.PrivateKey, paired bool) {
+func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, scope teardownReviewScope, key ed25519.PrivateKey, paired, retain bool) {
 	directory := n.directory
 	t.Helper()
 	ctx := t.Context()
@@ -125,6 +125,9 @@ func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, sc
 	var candidate teardownAssignmentReview
 	var approved *approvedTeardownExport
 	var retainedApprovals [2][]byte
+	var retainedHead teardownAssignmentAnchor
+	var retainedRows []audit.Row
+	var retainedEnrollment [32]byte
 	matched, refused := 0, 0
 	before, after := 0, 0
 	revision := func(context.Context) (teardownReviewScope, error) { return scope, nil }
@@ -201,6 +204,9 @@ func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, sc
 			}
 			if p.matchesRetainedExport(ctx, observed, enrollment, head, candidate, retainedApprovals, rows) {
 				matched++
+				if retain {
+					retainedHead, retainedRows, retainedEnrollment = head, rows, enrollment
+				}
 			} else {
 				refused++
 			}
@@ -288,20 +294,41 @@ func checkEnrolledHandoff(t *testing.T, n enrolledTeardownNode, pool *sql.DB, sc
 	if refused != 0 || matched != after || matched == 0 {
 		t.Fatal("stable historical disclosure rejected", matched, refused, after)
 	}
-	if sig, err := refresh(signRefresh, [32]byte{2}); err == nil || sig != nil || calls != 2 {
-		t.Fatal("signed across DATA change")
+	if retain {
+		// The isolated child supplies its original verified journal pins
+		// before opening a second locked comparison. The control-plane
+		// evidence came from the preceding enrolled handoff, never the child.
+		reads := 0
+		directory.retain(func(original teardownproof.RetainedRequest) teardownproof.RetainedDisclosureCheck {
+			pins := []retainedDisclosurePin{{plan: original.PlanSHA256, receipt: original.ReceiptSHA256, export: p, successor: retainedHead}}
+			return retainedDisclosureReviewer(pins, func(ctx context.Context, index int) (teardownAssignmentReview, [2][]byte, [32]byte, []audit.Row, error) {
+				if index != 0 || ctx.Err() != nil {
+					t.Fatal("wrong retained record")
+				}
+				reads++
+				return candidate, retainedApprovals, retainedEnrollment, retainedRows, nil
+			})
+		})
+		if reads != 1 || calls != 1 {
+			t.Fatal("unexpected disclosure read or new signature", reads, calls)
+		}
+		t.Logf("locked fixture receipt matched enrolled disclosure (paired=%t)", paired)
+	} else {
+		if sig, err := refresh(signRefresh, [32]byte{2}); err == nil || sig != nil || calls != 2 {
+			t.Fatal("signed across DATA change")
+		}
+		if refused == 0 {
+			t.Fatal("missing historical refusal during DATA change")
+		}
+		prior := refused
+		if sig, err := refresh(signRefresh, [32]byte{3}); err == nil || sig != nil || calls != 2 {
+			t.Fatal("reused old directory after handoff")
+		}
+		if matched == 0 || refused <= prior || matched+refused != after {
+			t.Fatal("missing historical disclosure comparison", matched, refused, after)
+		}
+		t.Logf("historical disclosure verified before directory drift and rejected after drift (paired=%t)", paired)
 	}
-	if refused == 0 {
-		t.Fatal("missing historical refusal during DATA change")
-	}
-	prior := refused
-	if sig, err := refresh(signRefresh, [32]byte{3}); err == nil || sig != nil || calls != 2 {
-		t.Fatal("reused old directory after handoff")
-	}
-	if matched == 0 || refused <= prior || matched+refused != after {
-		t.Fatal("missing historical disclosure comparison", matched, refused, after)
-	}
-	t.Logf("historical disclosure verified before directory drift and rejected after drift (paired=%t)", paired)
 	var exports int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&exports); err != nil || exports != 1 {
 		t.Fatal("unexpected export count", exports, err)

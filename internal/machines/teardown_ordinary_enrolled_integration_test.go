@@ -12,11 +12,11 @@ import (
 )
 
 func TestTeardownEnrolledOrdinaryHandoff(t *testing.T) {
-	ordinaryEnrolledHandoff(t, "")
+	ordinaryEnrolledHandoff(t, "", false)
 }
 
 func TestTeardownJointEnrolledOrdinaryHandoff(t *testing.T) {
-	ordinaryEnrolledHandoff(t, jointInventoryChild(t))
+	ordinaryEnrolledHandoff(t, jointInventoryChild(t), false)
 }
 
 type enrolledDirectory struct {
@@ -24,6 +24,7 @@ type enrolledDirectory struct {
 	observe  func() teardownproof.Installation
 	drift    func()
 	finish   func()
+	retain   func(func(teardownproof.RetainedRequest) teardownproof.RetainedDisclosureCheck)
 }
 
 func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirectory, teardownInstallationPins, string) {
@@ -38,6 +39,7 @@ func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirecto
 	receive(&first)
 	pins := jointInstallationPins(t, first, nodeID)
 	expected := first
+	reviewed := false
 	return &enrolledDirectory{
 		enrolled: func() { send("enrolled") },
 		observe: func() teardownproof.Installation {
@@ -53,11 +55,44 @@ func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirecto
 			send("drift")
 			expected = teardownproof.Installation{}
 		},
-		finish: func() { send("done"); finish() },
+		retain: func(bind func(teardownproof.RetainedRequest) teardownproof.RetainedDisclosureCheck) {
+			send("retain")
+			var baseline, observed teardownproof.RetainedRequest
+			receive(&baseline)
+			if baseline.Count != 1 || baseline.Index != 0 || baseline.Installation != first {
+				t.Fatal("wrong original fixture installation")
+			}
+			check := bind(baseline)
+			if check == nil {
+				t.Fatal("invalid original disclosure pins")
+			}
+			send("pinned")
+			receive(&observed)
+			if !check(t.Context(), observed) {
+				t.Fatal("locked retained disclosure rejected")
+			}
+			send("accepted")
+			var result string
+			receive(&result)
+			if result != "reviewed" {
+				t.Fatal("incomplete locked review")
+			}
+			reviewed = true
+		},
+		finish: func() {
+			if !reviewed {
+				send("done")
+			}
+			finish()
+		},
 	}, pins, first.PlanDigest
 }
 
-func ordinaryEnrolledHandoff(t *testing.T, child string) {
+func TestTeardownJointEnrolledOrdinaryRetained(t *testing.T) {
+	ordinaryEnrolledHandoff(t, jointInventoryChild(t), true)
+}
+
+func ordinaryEnrolledHandoff(t *testing.T, child string, retain bool) {
 	f, _, pool := assignmentReaderFixture(t)
 	ctx := t.Context()
 	node := newEnrolledTeardownNode(t, ctx, f.Owner, child)
@@ -105,7 +140,7 @@ func ordinaryEnrolledHandoff(t *testing.T, child string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkEnrolledHandoff(t, node, pool, scope, key, false)
+	checkEnrolledHandoff(t, node, pool, scope, key, false, retain)
 	if node.directory != nil {
 		node.directory.finish()
 	}

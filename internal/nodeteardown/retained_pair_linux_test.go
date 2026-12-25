@@ -199,10 +199,12 @@ func TestRetainedPairLocked(t *testing.T) {
 					return ed25519.Sign(witnessKey, msg), nil
 				},
 			}
-			check := func(step context.Context, pin retainedPin, observed teardownproof.Installation) bool {
+			check := func(step context.Context, request teardownproof.RetainedRequest) bool {
 				assertLocked()
 				if step.Err() != nil || signatures != 1 || reviews >= len(originals) ||
-					pin != saved.Pins[reviews] || observed != originals[reviews].expected.localInstallation() {
+					request.Index != reviews || request.Count != len(originals) ||
+					request.PlanSHA256 != saved.Pins[reviews].PlanSHA256 || request.ReceiptSHA256 != saved.Pins[reviews].ReceiptSHA256 ||
+					request.Installation != originals[reviews].expected.localInstallation() {
 					t.Fatal("wrong disclosure order or identity")
 				}
 				reviews++
