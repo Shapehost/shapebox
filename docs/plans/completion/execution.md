@@ -8575,3 +8575,29 @@ operation list with the clean scan and distinguishes an existing deletion
 from driver cleanup. Eleven focused tests passed with race detection and
 shuffling, including both deletion paths and an already stopped source.
 Simulated reports cannot establish installed cleanup or qualify M0-10.
+
+## Integrated hosted fixtures on 25 December
+
+At `d8f58815502975b6183f052b6aefc153d011cf95`, the
+[separate-cluster restore](https://github.com/Shapehost/shapebox/actions/runs/51712002160)
+logged 88 Go passes including subtests, with no skips. All three retired
+key conflicts blocked startup. Artifact reconciliation and cleanup passed
+and both PostgreSQL servers stopped. The
+[isolated Linux joint run](https://github.com/Shapehost/shapebox/actions/runs/51712006197)
+logged 547 Go passes including subtests, with no skips. It covered
+qualified issuer and custody checks, inventory review, rollback refusal,
+launch cancellation, stop disk sync and cross-process approval.
+
+The [general run](https://github.com/Shapehost/shapebox/actions/runs/51711998906)
+passed Chromium preview and operation replay, separate-account operator
+checks, Linux service locks and snapshot progress and restart checks.
+Two jobs exposed stale assumptions. The source guard now checks three
+non-owner lock sites and drops three obsolete inventory exceptions.
+Both offline browser stagers now pin the reviewed snapshot adapter.
+Six local owner-lock tests passed. All 17 staging and review tests
+passed and two builds of each package matched byte for byte. The new
+packages still need publication after the source merge.
+
+These results cover isolated fixtures. Installed recovery, public
+routing and physical-host qualification remain open. No retained
+archive or installed teardown was involved.
