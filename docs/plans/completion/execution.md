@@ -10250,3 +10250,19 @@ signed replay of both published rollback paths. Execution is pending.
 The signing fixture uses the same disposable installation and synthetic
 process evidence. Independent collection, durable promotion and installed
 recovery remain open.
+
+### Conditional rollback promotion on 25 December
+
+S08 verified 23 installed preflight cases at `ef29cdc5e` in the
+[Linux job](https://github.com/Shapehost/shapebox/actions/runs/51833994850/job/160249105133)
+and 11 proposal cases at `4e197f1ed` in the
+[following job](https://github.com/Shapehost/shapebox/actions/runs/51834636921/job/160251152641).
+
+The [conditional promotion tests](../../design/upgrade-report.md#conditional-rollback-inventory-promotion)
+passed 19 witness cases and 21 directory cases within 48 top-level
+race tests. They covered competing writers, lost replies, cold reopen
+after sync errors and changes during readback. The foreign-owner check
+skipped locally and requires an explicit pass in Linux CI alongside the
+two published receipt replays through a reopened digest store. Linux
+integration vet, host paths and shell syntax passed. Independent custody,
+durable signed observation storage and installed recovery remain open.

@@ -218,7 +218,8 @@ action or installed evidence.
    passed a [signing review](execution.md#rollback-inventory-witness-on-25-december)
    with fixture keys. The [receipt writer](execution.md#rollback-evidence-capture-on-25-december)
    now compares the original observations with a separate retained record.
-   Independent custody and promotion remain open.
+   [Conditional promotion](execution.md#conditional-rollback-promotion-on-25-december)
+   passed in disposable storage. Independent custody remains open.
    Verify source node restart and an independent heartbeat on an installed
    host before claiming successful rollback.
 3. **M0-10** needs an available approved qualification host and verified

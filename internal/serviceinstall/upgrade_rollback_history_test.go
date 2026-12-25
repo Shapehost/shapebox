@@ -349,6 +349,7 @@ func testRollbackSnapshotSigner(t *testing.T, s upgradeCurrentSource, key ed2551
 				if err != nil || signs != 1 || reads < 2 || !reflect.DeepEqual(got, want) || head.digest() != proposal.previous {
 					t.Fatal("wrong signed successor or changed predecessor", err, signs, reads)
 				}
+				testRollbackPromotion(t, signer, got, snapshot)
 				return
 			}
 			if err != ErrRecoveryRequired || !reflect.DeepEqual(got, upgradeCurrentReply{}) {
@@ -362,6 +363,129 @@ func testRollbackSnapshotSigner(t *testing.T, s upgradeCurrentSource, key ed2551
 			default:
 				if signs != 0 {
 					t.Fatal("signed invalid evidence")
+				}
+			}
+		})
+	}
+}
+
+// Promotion reads a previously signed successor. A failed advancement
+// can leave the new pin committed, so never try to undo or repeat it.
+func testRollbackPromotion(t *testing.T, original rollbackSnapshotSigner, signed upgradeCurrentReply, snapshot upgradeSnapshot) {
+	t.Helper()
+	previous, next := original.prior.latest, signed.digest()
+	for _, fault := range []string{
+		"stable", "wrong_pin", "already_current", "malformed", "signature", "challenge", "proof", "extra_proof", "no_issuer", "no_approval", "health", "staged_error",
+		"conflict", "lost_reply", "unchanged_pin", "late_pin", "late_proof", "late_health", "late_cancel",
+	} {
+		t.Run("promote_"+fault, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			signer := original
+			signer.prior.sign = func(context.Context, []byte) ([]byte, error) {
+				t.Fatal("promotion invoked signer")
+				return nil, ErrRecoveryRequired
+			}
+			pin := previous
+			head := signed
+			head.Proofs = slices.Clone(signed.Proofs)
+			switch fault {
+			case "wrong_pin":
+				pin = hash(nil)
+			case "already_current":
+				pin = next
+			case "malformed":
+				head.Envelope += " "
+			case "signature":
+				_, other, err := ed25519.GenerateKey(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				head.Envelope = string(signUpgradeSnapshot(t, other, snapshot))
+			case "challenge":
+				head.Signature = []byte{1}
+			case "proof":
+				head.Proofs[0] += " "
+			case "extra_proof":
+				head.Proofs = append(head.Proofs, signed.Proofs[0])
+			case "no_issuer":
+				signer.fetchIssuer = nil
+			case "no_approval":
+				signer.prior.catalog.rollbackSource = legacyNodeSource{}
+			}
+			advances, stageReads, pinReads := 0, 0, 0
+			signer.observe = func(step context.Context) (rollbackWitnessEvidence, error) {
+				e, err := original.observe(step)
+				if fault == "health" || fault == "late_health" && advances > 0 {
+					e.dispatch = 0
+				}
+				return e, err
+			}
+			staged := func(context.Context) (upgradeCurrentReply, error) {
+				stageReads++
+				if fault == "staged_error" {
+					return head, ErrRecoveryRequired
+				}
+				return head, nil
+			}
+			current := func(context.Context) (string, error) {
+				pinReads++
+				return pin, nil
+			}
+			advance := func(_ context.Context, from, to string) error {
+				advances++
+				if advances != 1 || from != previous || to != next || pin != previous || pinReads == 0 || stageReads == 0 {
+					t.Fatal("unexpected pin transition", advances)
+				}
+				if fault == "conflict" {
+					pin = hash(nil)
+					return ErrRecoveryRequired
+				}
+				if fault == "unchanged_pin" {
+					return nil
+				}
+				pin = to
+				switch fault {
+				case "lost_reply":
+					return ErrRecoveryRequired
+				case "late_pin":
+					pin = hash(nil)
+				case "late_proof":
+					head.Proofs[0] += " "
+				case "late_cancel":
+					cancel()
+				}
+				return nil
+			}
+			got, err := signer.promoteRollback(ctx, staged, current, advance)
+			if fault == "stable" {
+				if err != nil || got != next || pin != next || advances != 1 || stageReads < 2 || pinReads < 2 {
+					t.Fatal("missing verified promotion", err, advances, stageReads, pinReads)
+				}
+				if again, err := signer.promoteRollback(ctx, staged, current, advance); err != ErrRecoveryRequired || again != "" || advances != 1 {
+					t.Fatal("promoted the same successor twice", err)
+				}
+				return
+			}
+			if err != ErrRecoveryRequired || got != "" {
+				t.Fatal("accepted uncertain promotion", err)
+			}
+			switch fault {
+			case "lost_reply", "late_proof", "late_health", "late_cancel":
+				if advances != 1 || pin != next {
+					t.Fatal("lost committed successor", advances)
+				}
+			case "conflict", "late_pin":
+				if advances != 1 || pin != hash(nil) {
+					t.Fatal("overwrote competing pin", advances)
+				}
+			case "unchanged_pin":
+				if advances != 1 || pin != previous {
+					t.Fatal("missing pin readback", advances)
+				}
+			default:
+				if advances != 0 {
+					t.Fatal("advanced without authority", advances)
 				}
 			}
 		})

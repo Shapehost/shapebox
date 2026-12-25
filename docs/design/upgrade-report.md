@@ -1169,3 +1169,29 @@ disk and requires recovery. The writer cannot retry or replace it.
 The fixture supplies both observations. Independent collection and
 durable custody outside the process, protected signing keys, conditional
 promotion and an installed recovery drill remain open.
+
+## Conditional rollback inventory promotion
+
+The [witness](../../internal/serviceinstall/upgrade_rollback_witness.go)
+can promote a previously signed successor. Both signed versions must
+remain available by digest throughout the review. The custodian reads
+the predecessor independently, verifies the staged signature and replays
+the journals, health evidence and issuer history. It advances the digest
+only from that predecessor. It then reads back the new digest and repeats
+the review without invoking the signing key. An error after the write can
+mean the new digest is already current. Preserve both records and review
+the committed state before taking further action.
+
+The [private digest directory](../../internal/serviceinstall/upgrade_inventory_pins.go)
+holds only the previous and next digests in numbered files. A separate
+open directory handle serializes each operation. Each append requires
+the entire prefix to match, exclusively creates one file and syncs the
+file and directory. A cold read checks every link from the independent
+anchor, syncs the last file and directory and checks all identities again.
+Malformed or partial records require recovery. An empty directory cannot
+distinguish a new installation from deletion of every record. The custodian
+must protect the directory and retain an independent current digest to
+detect removal of a complete suffix.
+
+The tests use disposable storage. The signed observations still need a
+durable external archive and independent protection against rollback.

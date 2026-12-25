@@ -54,7 +54,26 @@ func testCapturedRollback(t *testing.T, data *os.File, f *upgradeFixture, catalo
 	if retained.digest() != proposal.previous || signed.Envelope != string(signUpgradeSnapshot(t, key, next)) {
 		t.Fatal("signing changed the predecessor or signed the wrong receipt")
 	}
+	// Exercise the separate digest store and close every writer handle
+	// before permitting the responder to serve the new head.
+	root := t.TempDir()
+	journalOK(t, os.Chmod(root, 0700))
+	dir, err := os.Open(root)
+	journalOK(t, err)
+	pins := inventoryPins{dir: dir, anchor: prior.latest, syncFile: (*os.File).Sync}
+	staged := func(context.Context) (upgradeCurrentReply, error) { return signed, nil }
+	digest, err := signer.promoteRollback(ctx, staged, pins.current, pins.advance)
+	journalOK(t, err)
+	journalOK(t, dir.Close())
+	pins.dir, err = os.Open(root)
+	journalOK(t, err)
+	defer pins.dir.Close()
+	latest, err := pins.current(ctx)
+	if err != nil || latest != digest || latest != signed.digest() {
+		t.Fatal("lost promoted successor", err)
+	}
 	current := fixtureCurrentResponder(s, key, &signed, upgradeJournalScanner(data))
+	current.latest = latest
 	current.issuer = issuer
 	s.Fetch = current.reply
 	used, err := s.readJournal(ctx, data)

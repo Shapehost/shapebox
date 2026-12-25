@@ -98,19 +98,15 @@ func (s rollbackSnapshotSigner) review(ctx context.Context, p rollbackSnapshotPr
 // ordered proofs with the new reply digest outside the observation store.
 func (s rollbackSnapshotSigner) signRollback(ctx context.Context, p rollbackSnapshotProposal) (upgradeCurrentReply, error) {
 	var zero upgradeCurrentReply
-	r := &s.prior
-	if s.fetchIssuer == nil || len(s.rows) == 0 || len(s.rows) > 1024 || upgradeReviewExpired(ctx) || r.observe == nil || r.scan == nil || r.sign == nil || s.observe == nil || s.scan == nil ||
-		!validHash(r.latest) || p.previous != r.latest || !validHash(p.snapshot.HeadSHA256) || len(p.proofs) == 0 || !boundedUpgradeProofs(p.proofs) {
+	if upgradeReviewExpired(ctx) || s.prior.sign == nil || p.previous != s.prior.latest || !validHash(p.snapshot.HeadSHA256) || len(p.proofs) == 0 || !boundedUpgradeProofs(p.proofs) {
 		return zero, ErrRecoveryRequired
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if !r.independent(ctx) {
+	if !s.pinInputs(ctx) {
 		return zero, ErrRecoveryRequired
 	}
-	r.catalog = r.catalog.clonePins()
-	r.issuer = slices.Clone(r.issuer)
-	s.rows = slices.Clone(s.rows)
+	r := &s.prior
 	p.proofs = slices.Clone(p.proofs)
 	before, err := s.review(ctx, p)
 	if err != nil {
@@ -137,4 +133,70 @@ func (s rollbackSnapshotSigner) signRollback(ctx context.Context, p rollbackSnap
 		return zero, ErrRecoveryRequired
 	}
 	return upgradeCurrentReply{Envelope: string(raw), Proofs: p.proofs}, nil
+}
+
+// Take ownership before consulting any store, issuer or signing callback.
+func (s *rollbackSnapshotSigner) pinInputs(ctx context.Context) bool {
+	r := &s.prior
+	if s.fetchIssuer == nil || len(s.rows) == 0 || len(s.rows) > 1024 || r.observe == nil || r.scan == nil || s.observe == nil || s.scan == nil || !validHash(r.latest) || !r.independent(ctx) {
+		return false
+	}
+	r.catalog = r.catalog.clonePins()
+	r.issuer = slices.Clone(r.issuer)
+	s.rows = slices.Clone(s.rows)
+	return true
+}
+
+// The signed reply must already be durable under its digest. Both versions
+// must remain readable while the independent custodian advances its pin.
+// A lost reply can mean committed. Never compensate or retry the write.
+func (s rollbackSnapshotSigner) promoteRollback(ctx context.Context, staged func(context.Context) (upgradeCurrentReply, error), current func(context.Context) (string, error), advance func(context.Context, string, string) error) (string, error) {
+	if upgradeReviewExpired(ctx) || staged == nil || current == nil || advance == nil {
+		return "", ErrRecoveryRequired
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if !s.pinInputs(ctx) {
+		return "", ErrRecoveryRequired
+	}
+	previous := s.prior.latest
+	pinned := func(want string) bool {
+		if upgradeReviewExpired(ctx) {
+			return false
+		}
+		got, err := current(ctx)
+		return err == nil && got == want && !upgradeReviewExpired(ctx)
+	}
+	if !pinned(previous) {
+		return "", ErrRecoveryRequired
+	}
+	next, before, err := s.reviewStaged(ctx, staged)
+	if err != nil || next == previous || !pinned(previous) || advance(ctx, previous, next) != nil || !pinned(next) {
+		return "", ErrRecoveryRequired
+	}
+	got, after, err := s.reviewStaged(ctx, staged)
+	if err != nil || got != next || before != after || !pinned(next) {
+		return "", ErrRecoveryRequired
+	}
+	return next, nil
+}
+
+func (s rollbackSnapshotSigner) reviewStaged(ctx context.Context, staged func(context.Context) (upgradeCurrentReply, error)) (string, rollbackWitnessEvidence, error) {
+	var zero rollbackWitnessEvidence
+	head, err := staged(ctx)
+	if err != nil || upgradeReviewExpired(ctx) || head.Signature != nil || !head.bounded() || len(head.Proofs) == 0 {
+		return "", zero, ErrRecoveryRequired
+	}
+	head.Proofs = slices.Clone(head.Proofs)
+	catalog := s.prior.catalog
+	inv := upgradeInventory{NodeID: catalog.NodeID, Witness: catalog.Witness, LatestSHA256: hash([]byte(head.Envelope))}
+	snapshot, err := inv.authenticate([]byte(head.Envelope))
+	if err != nil {
+		return "", zero, ErrRecoveryRequired
+	}
+	evidence, err := s.review(ctx, rollbackSnapshotProposal{s.prior.latest, snapshot, head.Proofs})
+	if err != nil {
+		return "", zero, ErrRecoveryRequired
+	}
+	return head.digest(), evidence, nil
 }
