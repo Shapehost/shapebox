@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	assignmentIssuerRuns   = 7
+	assignmentIssuerRuns   = 9
 	assignmentCustodyReads = 5 // initial anchor and four scope checks
-	changedCustodyRun      = 6
+	changedCustodyRun      = assignmentIssuerRuns - 1
 )
 
 // Each new issuer gets the same public key and socket path.

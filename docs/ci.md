@@ -681,16 +681,17 @@ The runner requires the anchor codec test and the file recovery marker.
 It checks exclusive publication and requires the restart fixture to
 refuse collisions and reuse. Cancellation after creating the plan must
 preserve the export and empty plan without publishing an anchor.
-The runner also requires both issuer record tests and seven fresh issuer
+The runner also requires both issuer record tests and nine fresh issuer
 processes. Each receives a different challenge against the same export.
-Two baseline replies and one reply after restoration must verify. Three
+Two baseline replies and one reply after restoration must verify. Five
 other issuers must withhold their responses after signing when either
-administrator loses access or a released reservation becomes active.
+administrator loses access, a released reservation becomes active or
+the original or restart command changes.
 The supervisor checks replay refusal and counts one committed export.
-A separate custodian must answer 35 distinct challenges across seven
-issuers. On the sixth issuer's final lookup the same custodian signs
+A separate custodian must answer 45 distinct challenges across nine
+issuers. On the eighth issuer's final lookup the same custodian signs
 a different anchor digest. The issuer must refuse before requesting
-scope again. The seventh issuer must accept the original record.
+scope again. The ninth issuer must accept the original record.
 The runner requires the single-record bootstrap check and all
 13 custody authority cases, including stale replies, mismatched selectors,
 key separation, unavailable custody and deadline expiry.

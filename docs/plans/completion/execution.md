@@ -8646,3 +8646,25 @@ At `cfafcfa7f` the [separate-cluster job](https://github.com/Shapehost/shapebox/
 reported 64 Go passes including subtests and no skips. Both seeded and
 archive restores required all five approval reload refusals. No temporary
 databases or test roles remained and both PostgreSQL servers stopped.
+
+## Stop retry and assignment history on 25 December
+
+At `b91ca67d5` the [hosted joint job](https://github.com/Shapehost/shapebox/actions/runs/51714977581/job/159867746290)
+logged 549 Go passes including subtests and no skips. All 40 disk
+cases and five cross-process stop cases passed. Rollback and a lost
+commit acknowledgement each withheld the first approval. The confirmed
+retry completed verification once and the reservation remained held.
+
+At `cfafcfa7f` the [inventory fixture](https://github.com/Shapehost/shapebox/actions/runs/51714438994/job/159865976316)
+logged 267 Go passes including subtests and no skips. It refused another
+installation and changed intent or completion on the same DATA before
+contacting the authority. All fourteen qualified issuer input cases passed.
+
+A separate local race run changed only the assignment ID on the original
+command, then on the restart command, after signing. The
+[issuer fixture](../../design/teardown-freshness.md#changes-after-signing-across-issuer-restarts)
+used nine fresh issuers, 45 custody challenges and one committed export.
+Both substitutions withheld the reply. Exact restoration and the final
+healthy challenge passed. Integration vet passed, both disposable servers
+stopped and no temporary database or test roles remained. This exercise
+does not establish installed evidence custody or authorize teardown.

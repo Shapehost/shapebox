@@ -226,6 +226,36 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 		update("UPDATE machine_reservations SET released_at=NULL WHERE machine_id=$1 AND released_at IS NOT NULL", first.MachineID)
 	})
 	update("UPDATE machine_reservations SET released_at=$1 WHERE machine_id=$2 AND released_at IS NULL", released, first.MachineID)
+	// Change the original command and restart independently. The final
+	// snapshot must revisit both generations even with a valid signature.
+	for _, command := range []Command{first, head} {
+		var original string
+		if err := f.Owner.QueryRowContext(ctx, "SELECT payload::text FROM outbox_events WHERE operation_id=$1 AND operation_revision=0", command.OperationID).Scan(&original); err != nil {
+			t.Fatal(err)
+		}
+		changed := command
+		for _, digit := range "012" {
+			changed.AssignmentID = strings.Repeat(string(digit), 32)
+			if changed.AssignmentID != first.AssignmentID && changed.AssignmentID != head.AssignmentID {
+				break
+			}
+		}
+		if !changed.Valid() || changed.SHA256() == command.SHA256() {
+			t.Fatal("expected a valid replacement with a different command digest")
+		}
+		replace := func(from, to string) {
+			t.Helper()
+			update(`UPDATE outbox_events SET payload=jsonb_set(payload,'{assignment_id}',to_jsonb($1::text))
+ WHERE operation_id=$2 AND operation_revision=0 AND payload->>'assignment_id'=$3`, to, command.OperationID, from)
+		}
+		exchange(func() { replace(command.AssignmentID, changed.AssignmentID) })
+		replace(changed.AssignmentID, command.AssignmentID)
+		var restored string
+		if err := f.Owner.QueryRowContext(ctx, "SELECT payload::text FROM outbox_events WHERE operation_id=$1 AND operation_revision=0", command.OperationID).Scan(&restored); err != nil || restored != original {
+			t.Fatal("command history not restored", err)
+		}
+	}
+	t.Log("restarted issuers withheld signed replies after original and restart command changes")
 	exchange(nil) // valid signature over a different anchor at the fourth lookup
 	exchange(nil) // original custody must still verify
 	t.Log("changed signed custody digest withheld the response before the final scope request")
@@ -235,9 +265,9 @@ func TestTeardownAssignmentIssuerRestart(t *testing.T) {
 		t.Fatal("expected exactly one authorized export", count, err)
 	}
 	if len(seen) != assignmentIssuerRuns {
-		t.Fatal("expected seven distinct assignment challenges")
+		t.Fatal("expected nine distinct assignment challenges")
 	}
-	t.Log("seven fresh assignment issuers checked one retained export")
+	t.Log("nine fresh assignment issuers checked one retained export")
 	t.Log("issuer anchor recovered from independently pinned file")
 	t.Log("assignment publication refused collisions and reuse")
 }

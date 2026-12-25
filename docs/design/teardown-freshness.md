@@ -1063,7 +1063,7 @@ installed before the first open.
 The [custodian fixture](../../internal/machines/teardown_inventory_assignment_custodian_integration_test.go)
 receives the original anchor digest, installation, review challenge and
 plan record digest once at publication. It generates a separate signing
-key and retains that record in memory across seven serial issuer processes.
+key and retains that record in memory across nine serial issuer processes.
 The supervisor supplies its public key and the expected selectors to
 each issuer. Each lookup opens a [fresh Unix stream](../../internal/machines/teardown_inventory_assignment_socket.go)
 in a private directory. The issuer sends exactly 32 nonce bytes and
@@ -1075,10 +1075,10 @@ before opening the anchor and again at each of four live scope lookups.
 The first check also compares the canonical anchor and excludes reuse of
 the inventory, administrator, witness and response keys.
 
-A valid signature alone is insufficient. On the sixth issuer's fifth
+A valid signature alone is insufficient. On the eighth issuer's fifth
 challenge, the fixture signs a different anchor digest with the original
 key. The issuer must withhold its answer before the last scope request.
-The seventh issuer must verify the original record without republishing.
+The ninth issuer must verify the original record without republishing.
 
 This fixture exercises process separation under trusted provisioning.
 It loses its state when the custodian exits. Independent durable storage,
@@ -1127,7 +1127,11 @@ The [restart fixture](../../internal/machines/teardown_inventory_assignment_proc
 opens new database connections and the three private files in each
 child. The supervisor signs once per challenge. On the fourth scope
 lookup, after signing, it can revoke either administrator or restore a
-reservation before the final assignment read. In each case the child
+reservation before the final assignment read. Two more issuers face
+a change to the assignment ID of the original or restart command.
+Each replacement is a valid command with a different digest. The
+fixture restores the exact database payload before moving to the
+next challenge. In each case the child
 must return a conflict with no observation or signature while the
 export is still live. The supervisor checks a new response after
 restoring the disposable database. This exercises the response boundary
