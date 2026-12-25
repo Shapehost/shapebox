@@ -5985,6 +5985,26 @@ without skips. Normal and integration vet passed. The fixture lacked
 systemd and verified refusal. S08 still needs exclusive control of
 service transitions and an installed interruption and rollback.
 
+## Qualified custody after restart on 17 December
+
+At `0b3d6f95e` eight [custody and selector tests](../../design/teardown-freshness.md#reopening-qualified-custody-on-17-december-2026)
+passed three shuffled race runs. Four separate PostgreSQL 16.16 race
+tests covered issuer restart, enrollment digest, paired enrollment
+history and ordinary handoff. Linux ARM64 integration vet passed.
+The restart fixture retained an external signer in the supervisor.
+S04 remains blocked on installed custody and review. No apply ran.
+
+## Joint restart on 17 December
+
+At `87e8923dc` all six Linux and PostgreSQL joint tests passed with race
+detection on the supervisor. The [locked service review](../../design/teardown-freshness.md#joint-issuer-and-custodian-restart-on-17-december-2026)
+used two fresh issuers and twelve fresh custodian processes. Separate
+controls refused demotion and accepted the unchanged plan after role
+restoration. Eight custody tests passed three shuffled race runs and
+four PostgreSQL 16.16 restart and enrollment tests passed with race
+detection. Linux ARM64 integration vet, four administrator guards and
+both paired message tests passed. S04 remains open.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6121,6 +6141,20 @@ and image pin checks passed. The Linux AMD64 integration build included
 `TestRollbackEntryUnavailable` and both Linux vet configurations passed.
 Execution of this revision on hosted Linux remains pending. Refusal
 without systemd cannot establish installed service ownership or rollback.
+
+## Custodian restart and late selector changes on 24 December
+
+Twelve focused tests passed without skips under the race detector with
+PostgreSQL 16.16. In the [late change case](../../../internal/machines/teardown_inventory_reopen_change_test.go)
+the fifth digest read changed after two scope checks and one signature.
+The reply returned a conflict, zero proof and no signature. Linux AMD64
+integration vet passed for machines, node teardown and host runtime.
+
+The joint runner now requires restart and administrator restoration
+evidence alongside selector refusal and demotion. Removing each of the
+four messages separately failed the synthetic log check. The integrated
+Linux run remains pending. The supervisor still holds the selector digest
+and signing key. Independent installed custody and apply remain open.
 
 ## Qualified identity and joint evidence on 24 December
 
@@ -6317,7 +6351,7 @@ checks contention before a file exists and at both issuer challenges
 with a valid file. Each refusal must preserve the exclusive lock and
 leave the separate forwarding directory empty. The macOS service suite
 passed. The Linux AMD64 build contained the entry test and both vet
-configurations passed. Execution in the isolated container remains open.
+configurations passed.
 
 On 25 December both PostgreSQL other runs at `c7623e553` failed the
 freezer timeout assertion. A disposable simulation delayed cancellation
@@ -6327,11 +6361,45 @@ now recognizes expiry at the deadline and requires independent ownership
 verification before the thaw write. The same simulation passed after
 the change. Ten race-enabled repetitions of the extracted freezer
 control cases passed, as did Linux AMD64 integration compilation and vet
-for serviceinstall. Hosted confirmation remains pending.
+for serviceinstall. At `4c988e616` the [PostgreSQL other job](https://github.com/Shapehost/shapebox/actions/runs/51682113396/job/159759825592)
+passed serviceinstall in 93.065 seconds. The [unit job](https://github.com/Shapehost/shapebox/actions/runs/51682113396/job/159759825202)
+reported 177 distinct service passes including 31 freezer control cases.
 
 The joint job compares the pinned image in all three runners before
 pulling it. Shell syntax, workflow paths and pins matched. The rollback
 runner accepted a synthetic pass and refused a skip. The Linux AMD64
 integration binary contained `TestRollbackEntryUnavailable` and both
-vet configurations passed. Running the isolated Linux fixture still
-requires hosted evidence. Installed forwarding exclusion remains open.
+vet configurations passed. The [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51682113383/job/159759824510)
+at the same revision passed the rollback entry test and paired
+inventory fixture. Installed forwarding exclusion remains open.
+
+## Custody files and expiry at the final lookup on 24 December
+
+At `fe05371a9`, the [final lookup test](../../../internal/machines/teardown_inventory_reopen_window_test.go)
+used a simulated clock with a live caller deadline. The proof passed
+one nanosecond before export expiry. At expiry the custodian returned
+a conflict, zero proof and no signature. Replacing either the selector
+or anchor during the fifth digest read also withheld the reply after
+two scope checks and one signing call. Each file had its own directory.
+
+Four race-enabled tests passed twice. The runner rejected each of 32
+individual substitutions of a skip for a pass. Five focused tests
+passed without skips on PostgreSQL 16.16, including paired issuer
+restart, publication and installation separation. Integration vet
+passed and the server stopped. Independent installed custody remains
+open.
+
+## Custody lookup errors after signing on 24 December
+
+The [restart fixture](../../../internal/machines/teardown_inventory_reopen_change_test.go)
+returned the matching scope or selector digest together with an error
+after signing. Both attempts returned a conflict, zero proof and no
+signature. The checks reached two scope observations and one signing
+call, with four digest reads for the scope error and five for the
+digest error.
+
+Twelve race-enabled tests passed without skips on PostgreSQL 16.16,
+including the publication test that launches the one-shot publisher.
+Linux AMD64 integration vet passed for machines, node teardown and host
+runtime. The joint runner refused each of sixteen single omissions in
+a synthetic log. Hosted Linux and installed custody remain open.

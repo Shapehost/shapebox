@@ -48,6 +48,20 @@ grep -q '^--- PASS: TestJointWorkerCompletion (' "$tmp/identity"
 for name in initial resumed null empty unknown malformed duplicate short_certificate early late certificate operation digest action; do
   grep -Eq "^[[:space:]]+--- PASS: TestJointWorkerCompletion/$name [(]" "$tmp/identity"
 done
+# The process test starts its own children with private inputs.
+go test -race -count=1 -v -run '^TestQualifiedCustody(Process|Reopen|Changes|FinalLookup)$' ./internal/machines |
+  tee "$tmp/custody"
+for name in Process Reopen Changes FinalLookup \
+  Reopen/{wrong_key,wrong_digest,wrong_installation,wrong_challenge,missing_current,missing_scope,missing_signer,unavailable_current,stale_selector,different_anchor} \
+  Changes/{wrong_pin,pin_changed_while_signing,pin_changed_after_second_scope,stale_scope,scope_changed_while_signing,final_scope_error,final_digest_error} \
+  Changes/{selector,anchor}_replaced_during_{scope,signing,final_digest} \
+  Changes/{signer_failed,cancelled_before_reply,cancelled_during_signing} \
+  FinalLookup/{before_expiry,at_expiry}; do
+  grep -Eq "^[[:space:]]*--- PASS: TestQualifiedCustody$name [(]" "$tmp/custody" || {
+    echo "Missing pass for TestQualifiedCustody$name" >&2
+    exit 1
+  }
+done
 mkdir "$tmp/docker"
 arch=$(engine image inspect "$image" --format '{{.Architecture}}')
 [[ $arch == amd64 || $arch == arm64 ]]
@@ -101,6 +115,8 @@ done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
 grep -q 'fresh service identity plan verified after prior selector refusal$' "$tmp/result"
 grep -q 'both qualified plans refused after administrator demotion$' "$tmp/result"
+grep -q 'two service issuers and twelve fresh custody processes completed$' "$tmp/result"
+grep -q 'service plan verified again after fixture administrator restoration$' "$tmp/result"
 grep -q '^--- PASS: TestTeardownQualifiedClient (' "$tmp/result"
 grep -q 'resumed client bound the original qualification provenance$' "$tmp/result"
 grep -q 'heartbeat change withheld the signed response until a fresh sequence review$' "$tmp/result"
