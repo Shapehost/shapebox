@@ -443,7 +443,7 @@ A mismatch found only at load time is found **after** the claim, so K is already
 
 The class therefore adds a **KVM platform** component. The helper observes it as root. No
 collector exists today: the tree reads none of these values, and the node reports only that
-`/dev/kvm` is present (`internal/nodeclient/client.go:812`). S2 writes the collector
+`/dev/kvm` is present (`internal/nodeclient/client.go:869`). S2 writes the collector
 (`KVM_CREATE_VM` and one scratch vCPU for `KVM_GET_TSC_KHZ`, closed again before it returns).
 
 | Sub-component | Observation | Why |
@@ -546,7 +546,7 @@ admission transaction **and again by T's helper** against its own observation:
    recovery for a planned move whose target failed. It is also the one-host path of S7a and S8
    (§8).
 6. **Capability.** T advertises `checkpoint_import: 1` in its heartbeat capabilities (the map at
-   `internal/nodeclient/client.go:803-842`).
+   `internal/nodeclient/client.go:868-897`).
 
 The CP shows the eligible targets per suspended durable checkpoint in `shapebox user checkpoint` and
 the node maintenance plan. This is the "suspend and move to a compatible host" choice of plan §13

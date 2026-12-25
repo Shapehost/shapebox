@@ -45,6 +45,14 @@ func TestValidateEveryDrillTemplate(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &r); err != nil {
 				t.Fatal(err)
 			}
+			if d.ID == "m7-network-partition" {
+				if r.Partition == nil || r.Partition.Variant != "" || r.Partition.PartialStartedAt != nil {
+					t.Fatal("expected an unselected partition")
+				}
+				r.Partition.Variant = "blackhole"
+			} else if r.Partition != nil {
+				t.Fatal("unexpected partition")
+			}
 			r.Revision = strings.Repeat("a", 40)
 			r.Environment = "synthetic rehearsal"
 			r.StartedAt = time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
@@ -80,6 +88,21 @@ func TestValidateEveryDrillTemplate(t *testing.T) {
 				}
 			}
 			check("complete", true)
+			if d.ID == "m7-network-partition" {
+				r.FaultClearedAt = r.FaultClearedAt.Add(-time.Nanosecond)
+				check("short blackhole", false)
+				r.Partition.Variant = "rst_then_partial"
+				check("missing transition", false)
+				at := r.FaultInjectedAt.Add(30 * time.Second)
+				r.Partition.PartialStartedAt = &at
+				r.FaultClearedAt = at
+				check("missing partial interval", false)
+				r.FaultClearedAt = at.Add(time.Second)
+				check("RST followed by partial", true)
+				at = at.Add(-time.Nanosecond)
+				check("short RST", false)
+				at = at.Add(time.Nanosecond)
+			}
 			for _, evidence := range d.RequiredEvidence() {
 				value := r.Observations[evidence.Key]
 				delete(r.Observations, evidence.Key)
