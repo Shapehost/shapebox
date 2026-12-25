@@ -17,10 +17,10 @@ func recordUpgradeReopen(ctx context.Context, s *terminalStage, authenticated *u
 	return advanceStoppedJournal(ctx, s, authenticated, proof, plan, 9, check, syncFile)
 }
 
-// Each step from admission closure through reopening appends exclusively
+// Each step from staging through reopening appends exclusively
 // to the same authenticated attempt. Only reopening may publish a marker.
 func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
-	if (next < 2 || next > 9) || upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
+	if (next < 1 || next > 9) || upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
 		return nil, nil, ErrRecoveryRequired
 	}
 	name, raw, err := nextStartRecord(s.data, authenticated, proof, plan, next)
@@ -87,7 +87,10 @@ func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated 
 		return nil
 	}
 	absent := func() bool {
-		return checked(ctx) == nil && pins.stamps[state.Name()] == original && s.intact() && upgradeAgentRecordAbsent(state, upgradeReportMarkerName)
+		// Only staging runs with a live agent. A heartbeat may replace
+		// identity.json while checked still pins the directory and
+		// excludes revocation and startup acknowledgements.
+		return checked(ctx) == nil && (next == 1 || pins.stamps[state.Name()] == original) && s.intact() && upgradeAgentRecordAbsent(state, upgradeReportMarkerName)
 	}
 	if !absent() {
 		return nil, nil, ErrRecoveryRequired

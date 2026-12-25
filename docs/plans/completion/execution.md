@@ -9918,3 +9918,19 @@ vet, shell syntax and nine portable race tests passed. Hosted Linux coverage
 is pending for 33 stop cases and 15 journal cases. Intent publication,
 target staging, installed apply, rollback and installed evidence remain open.
 No installed service or lab operation ran.
+
+### Target staging on 25 December
+
+Both the [inventory guard](https://github.com/Shapehost/shapebox/actions/runs/51817903849/job/160197899963)
+and [unit suite](https://github.com/Shapehost/shapebox/actions/runs/51818386491/job/160199385986)
+reported unvalidated release path inputs. The local Linux source inventory
+passed at `4e5b5b6b6` and `fbf7a49c2` after validating both service
+observation inputs and the executable path.
+
+The [staging implementation](../../design/upgrade-report.md#staging-the-target-release)
+now carries the verified target into admission closure. Hosted Linux tests
+cover 24 release cases, 18 staged record cases and three additional stopped
+agent cases. Results are pending. The local inventory guard, Linux integration
+vet, shell syntax and nine portable race tests passed. Intent and backup
+publication, the installed command, rollback and installed evidence remain
+open. No installed operations ran.

@@ -6,10 +6,15 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
 )
+
+func TestStagedRecord(t *testing.T) {
+	testStoppedRecord(t, 1)
+}
 
 func TestAdmissionClosedRecord(t *testing.T) {
 	testStoppedRecord(t, 2)
@@ -43,6 +48,8 @@ func testStoppedRecord(t *testing.T, next int) {
 	t.Helper()
 	write := recordHelperVerified
 	switch next {
+	case 1:
+		write = recordStaged
 	case 2:
 		write = recordAdmissionClosed
 	case 3:
@@ -58,10 +65,14 @@ func testStoppedRecord(t *testing.T, next int) {
 	}
 	stages := upgradegrant.CompletedStages()
 	fileName := stages[next] + ".json"
-	for _, name := range []string{
+	cases := []string{
 		"stable", "wrong_prefix", "stale_snapshot", "existing_record", "stage_residue", "existing_marker", "ack_temp",
 		"lost_authority", "late_authority", "record_sync", "attempt_sync", "record_replaced", "late_marker", "late_cancel", "lost_lock",
-	} {
+	}
+	if next <= 2 {
+		cases = append(cases, "heartbeat", "agent_replaced", "late_revocation")
+	}
+	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -76,7 +87,7 @@ func testStoppedRecord(t *testing.T, next int) {
 			attempt := "0001-" + hash([]byte(records["plan.json"]))
 			dir := filepath.Join(data.Name(), "service-upgrade", attempt)
 			var settled *upgradeJournalSnapshot
-			if next == 2 && name == "stable" {
+			if next <= 2 && name == "stable" {
 				var e error
 				settled, e = scanUpgradeJournal(data, nil)
 				journalOK(t, e)
@@ -87,7 +98,7 @@ func testStoppedRecord(t *testing.T, next int) {
 				file := stage + ".json"
 				body := records[file]
 				if stage == stages[next-1] && name == "wrong_prefix" {
-					body = records[stages[next-2]+".json"]
+					body = records[stages[next]+".json"]
 				}
 				journalOK(t, exclusive(dir+"/"+file, []byte(body), 0600))
 			}
@@ -106,15 +117,16 @@ func testStoppedRecord(t *testing.T, next int) {
 				changed := original
 				changed.Size++
 				settled.stamps[path] = changed
-				got, e := stagedAdmission(data, settled, proof, plan)
+				got, e := liveAdmissionPrefix(data, settled, proof, plan, next)
 				if e != nil || !reflect.DeepEqual(got, before) || settled.stamps[path] != changed {
 					t.Fatal("failed to preserve live directory pin", e)
 				}
 				changed.Ino++
 				settled.stamps[path] = changed
-				if _, e := stagedAdmission(data, settled, proof, plan); e == nil {
+				if _, e := liveAdmissionPrefix(data, settled, proof, plan, next); e == nil {
 					t.Fatal("accepted replaced agent directory")
 				}
+				settled.stamps[path] = original
 			}
 			replace := func(file string) {
 				t.Helper()
@@ -157,6 +169,22 @@ func testStoppedRecord(t *testing.T, next int) {
 				}
 				if syncs == 2 {
 					switch name {
+					case "heartbeat":
+						// Allow the filesystem timestamp to advance even on
+						// kernels using a coarse clock for directory ctime.
+						time.Sleep(20 * time.Millisecond)
+						path := filepath.Join(filepath.Dir(c.j.pending), upgradeIdentityName)
+						journalOK(t, exclusive(path+".new", []byte("updated"), 0600))
+						journalOK(t, os.Chown(path+".new", int(UID), int(GID)))
+						journalOK(t, os.Rename(path+".new", path))
+					case "agent_replaced":
+						state := filepath.Dir(c.j.pending)
+						journalOK(t, os.Rename(state, state+".old"))
+						journalOK(t, os.Mkdir(state, 0700))
+						journalOK(t, os.Chown(state, int(UID), int(GID)))
+					case "late_revocation":
+						retain = filepath.Join(filepath.Dir(c.j.pending), "revoked.json")
+						journalOK(t, exclusive(retain, []byte("retain"), 0600))
 					case "attempt_sync":
 						return ErrRecoveryRequired
 					case "late_cancel":
@@ -176,10 +204,16 @@ func testStoppedRecord(t *testing.T, next int) {
 			if _, changed := before.records[attempt][fileName]; changed {
 				t.Fatal("mutated authenticated prefix")
 			}
-			if name == "stable" {
+			if name == "stable" || next == 1 && name == "heartbeat" {
 				journalOK(t, err)
 				current, err := scanUpgradeRecords(data)
 				journalOK(t, err)
+				if next == 1 && settled != nil {
+					staged, e := stagedAdmission(data, settled, proof, plan)
+					if e != nil || !reflect.DeepEqual(staged, after) {
+						t.Fatal("cannot carry staged snapshot into admission", e)
+					}
+				}
 				if !reflect.DeepEqual(current, after) {
 					t.Fatal("incorrect snapshot")
 				}
@@ -193,7 +227,7 @@ func testStoppedRecord(t *testing.T, next int) {
 			}
 			want := 0
 			switch name {
-			case "stable", "late_authority", "attempt_sync", "record_replaced", "late_marker", "late_cancel", "lost_lock":
+			case "stable", "heartbeat", "agent_replaced", "late_revocation", "late_authority", "attempt_sync", "record_replaced", "late_marker", "late_cancel", "lost_lock":
 				want = 2
 			case "record_sync":
 				want = 1

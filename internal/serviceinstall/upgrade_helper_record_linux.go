@@ -5,6 +5,13 @@ import (
 	"os"
 )
 
+// The live writer must verify the staged executable, original services
+// and agent identity through both syncs before closing admission.
+func recordStaged(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {
+	updated, _, err := advanceStoppedJournal(ctx, s, authenticated, proof, plan, 1, check, syncFile)
+	return updated, err
+}
+
 // The writer must verify the node stays inactive, the original helper
 // keeps running and service ownership holds through both syncs.
 func recordAdmissionClosed(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {

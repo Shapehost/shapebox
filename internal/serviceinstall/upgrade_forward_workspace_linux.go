@@ -26,7 +26,7 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	if handoff != nil {
 		// Stage one cannot yet measure an envelope with the node stopped.
 		// Refuse before publishing intent or performing any service operation.
-		if handoff.stageDir == nil || handoff.opt == nil || handoff.prepare == nil || handoff.terminal.Valid() || evidence.Generation.ResourceEnvelope != nil || evidence.Installed.Config.ResourceEnvelope {
+		if handoff.source == nil || handoff.target != (upgradeJournalStamp{}) || handoff.stageDir == nil || handoff.opt == nil || handoff.prepare == nil || handoff.terminal.Valid() || evidence.Generation.ResourceEnvelope != nil || evidence.Installed.Config.ResourceEnvelope {
 			return ErrRecoveryRequired
 		}
 	}
@@ -147,10 +147,10 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 		}
 		closed := &freezePrefix{}
 		observed.closed = closed
-		stageFiles := publishLocked
+		publishIntent := publishLocked
 		publishLocked = func(step context.Context) error {
 			timer := upgradeReviewClock{clock: time.Now}
-			if timer.sample().IsZero() || stageFiles(step) != nil {
+			if timer.sample().IsZero() || publishIntent(step) != nil {
 				return ErrRecoveryRequired
 			}
 			var e error
@@ -160,6 +160,9 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 			}
 			in, proof, e = handoff.published(evidence, stage)
 			if e != nil {
+				return ErrRecoveryRequired
+			}
+			if handoff.stageTarget(step, services, authenticated, proof, plan, helper, &in, &control, &timer) != nil {
 				return ErrRecoveryRequired
 			}
 			stopped, e := handoff.closeAdmission(step, services, authenticated, proof, plan, helper, in, &control, &timer, observe, closed)

@@ -39,21 +39,21 @@ func commitHelperQuiescent(ctx context.Context, prefix *freezePrefix, stage *ter
 	return recordHelperQuiescent(ctx, stage, &records, proof, plan, check, syncFile)
 }
 
-// The publisher fills the two observed stage times and target stamp
+// The publisher fills the observed intent time and backup descriptor
 // before returning. The terminal result is available only on success.
 type freezeHandoff struct {
-	stageDir, opt      *os.File
-	input              upgradeCompletionInput
-	target             upgradeJournalStamp
-	nodeConfig, nodeCA []byte
-	certificate        [32]byte
-	prepare            prepareUpgradeHeartbeat
-	terminal           upgradegrant.Terminal
+	stageDir, opt, source *os.File
+	input                 upgradeCompletionInput
+	target                upgradeJournalStamp
+	nodeConfig, nodeCA    []byte
+	certificate           [32]byte
+	prepare               prepareUpgradeHeartbeat
+	terminal              upgradegrant.Terminal
 }
 
 func (h *freezeHandoff) published(e upgradePlanEvidence, stage *terminalStage) (upgradeCompletionInput, upgradeHistoricalProof, error) {
 	var zero upgradeCompletionInput
-	if len(h.input.prior) != 2 {
+	if len(h.input.prior) != 1 {
 		return zero, upgradeHistoricalProof{}, ErrRecoveryRequired
 	}
 	in := h.input

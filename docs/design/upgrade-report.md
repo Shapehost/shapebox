@@ -462,6 +462,23 @@ uses that result and its original start time. Enrollment, rotation and a
 duplicate post are skipped for that iteration. A failed exchange never falls
 through to ordinary startup.
 
+### Staging the target release
+
+The private [staging path](../../internal/serviceinstall/upgrade_stage_target_linux.go)
+takes an authenticated intent and a protected source descriptor. It verifies
+the plan, live identity, backups and original executable while the node runs.
+The [copy](../../internal/serviceinstall/upgrade_stage_release_linux.go)
+checks the signed size and digest before creating the release directory,
+copies from offset zero without consuming the caller's file position and
+checks the copied bytes. It syncs the executable, its directory and the
+releases directory in order, then reopens and hashes the executable.
+
+An existing directory or an uncertain write requires recovery. The writer
+never replaces or deletes a prior release. Only a verified target and
+unchanged running services permit the durable `staged` record. Heartbeats
+may update identity metadata in the same agent directory until shutdown.
+A changed certificate, revocation or pending marker stops the handoff.
+
 ### Closing admission
 
 The private [stop step](../../internal/serviceinstall/upgrade_admission_linux.go)
