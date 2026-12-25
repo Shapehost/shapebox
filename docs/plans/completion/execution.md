@@ -6059,6 +6059,19 @@ tests completed with clean shutdown. Six audit guards, two SEC08 guards,
 transfer grant review and integration vet for machines passed.
 L17 remains open pending HTTP integration and installed verification.
 
+## Customer HTTP management on 17 December
+
+At `16cc50df0` 14 shuffled tests passed with race detection on PostgreSQL
+16.16. [Customer HTTP management and bootstrap](../../design/customer-preview-domains.md#customer-http-management-and-bootstrap)
+covered discovery through a simulated relay peer, exact replay, read,
+concurrent redemption, withdrawal, cleanup and revocation. The gateway
+refused mismatched dashboard, preview host and port policies. The shared
+management, idle access and transfer writer tests also passed. Six
+focused HTTP and gateway tests passed with race detection. Six audit
+guards, two SEC08 guards, transfer grant review and integration vet for
+machines, HTTP and gateway passed. Only the fixture constructs a customer
+binding. L17 still requires live operator and installed browser evidence.
+
 ## Enrollment and stop verification on 24 December
 
 At `9ae4b5016`, twelve custody, assignment, enrollment and administrator
@@ -6224,6 +6237,20 @@ now exercises a bound customer session. It supplies the operator, DNS
 evidence, test CA and guest connection. The HTTP tests exercised shared
 routes. L17 still requires customer HTTP integration and an approved
 deployment for browser, renewal and gateway revocation checks.
+
+## Customer management revalidation on 24 December
+
+The [read and revocation test](../../../internal/machines/preview_customer_issue_race_integration_test.go)
+used one database connection. A different binding could not revoke the
+route. The original owner then revoked it during operator approval.
+Despite a valid signature, the read returned a conflict and no route.
+
+Sixteen focused race tests passed without skips, including customer and
+shared HTTP management, gateway checks and both transfer inventories.
+Integration vet passed for machines, HTTP and the preview gateway.
+PostgreSQL 16.16 stopped cleanly. The fixture supplied the customer
+binding and simulated the relay. Installed customer configuration and
+browser qualification remain open.
 
 ## Qualified identity and joint evidence on 24 December
 
@@ -6519,3 +6546,36 @@ test roles or temporary restore databases. Both servers stopped.
 The runner also rejected each of those nine skips and each missing
 result separately in synthetic output. This run omitted the larger
 disaster recovery suite. Installed recovery remains open.
+
+## Customer management read ordering on 24 December
+
+The [management read test](../../../internal/machines/preview_customer_issue_race_integration_test.go)
+refused a foreign user, a second session for the original operator and
+a different binding. Each read returned an empty route before operator
+lookup. The original session still read the route and a subsequent
+revocation during signing blocked the reply.
+
+After integrating admission checks, six machines tests, both HTTP
+management tests and both transfer inventories passed with race detection on PostgreSQL 16.16. Integration
+vet passed for machines, HTTP and the gateway. The database stopped.
+The HTTP test used a simulated relay and does not qualify public access.
+
+The [Linux host runtime job](https://github.com/Shapehost/shapebox/actions/runs/51635340808/job/159604515912)
+on `16a49df07` explicitly passed `TestVerifyAcceptedQualificationGenerationAt`.
+This covers the signed records in a disposable workspace.
+
+## Preview management cancellation on 25 December
+
+The prior gateway returned a cookie in all five simulated cancellation
+cases. The [updated gateway tests](../../../internal/previewgateway/bootstrap_cancel_test.go)
+cover cancellation of either the request or the gateway before and
+during redemption, plus shutdown while recording a session hint.
+All 57 gateway tests passed with race detection and shuffling.
+
+Nine machines tests, two HTTP management tests and both transfer
+inventories passed with PostgreSQL 16.16 and race detection. Invalidating
+the caller session during approval blocked issue, replay and read
+without changing routes. After withdrawal, cleanup distinguished the
+original binding from a different project or binding. Both HTTP cases
+checked the revoked route ID, phase and timestamp against the database.
+The relay and operator were fixtures. Public access remains unverified.

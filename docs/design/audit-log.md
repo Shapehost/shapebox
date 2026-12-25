@@ -65,15 +65,15 @@ stop application bugs, not the role that owns the table.
 
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
-| Password login, success | `internal/httpapi/server.go:267`, `internal/auth/auth.go:330` | `auth_sessions` insert (`internal/auth/auth.go:249`) | user | **pruned**: each new login deletes the user's revoked and expired sessions (`:238`) and keeps only the newest 10 (`:242`), so the record of an old login disappears |
-| Password login, failure | `internal/httpapi/server.go:267-321` | none. Failures are only charged to the in-process and shared rate limiters (`internal/httpapi/server.go:285`, `:291`); the refusal is answered at `:319` | — | **none**: no failed-login record |
+| Password login, success | `internal/httpapi/server.go:268`, `internal/auth/auth.go:330` | `auth_sessions` insert (`internal/auth/auth.go:249`) | user | **pruned**: each new login deletes the user's revoked and expired sessions (`:238`) and keeps only the newest 10 (`:242`), so the record of an old login disappears |
+| Password login, failure | `internal/httpapi/server.go:268-322` | none. Failures are only charged to the in-process and shared rate limiters (`internal/httpapi/server.go:286`, `:292`); the refusal is answered at `:320` | — | **none**: no failed-login record |
 | OIDC login | `internal/auth/oidc.go:130` | `auth_sessions` via `newSession` (`internal/auth/oidc.go:162`) | user | **pruned**, as for password login. The issuer and subject are not on the session row |
-| Logout | `internal/httpapi/server.go:400`, `internal/auth/auth.go:422` | `auth_sessions.revoked_at` (`auth.go:436`) | user | **state, then pruned** at the next login (`auth.go:238`) |
-| Password change (self-service) | `internal/httpapi/server.go:377`, `internal/auth/password.go:23` | `auth_password_changes` (`password.go:151`, `migrations/0032_auth_password_changes.sql:3`), method `self_service` | user | durable, but no session, source or request ID |
+| Logout | `internal/httpapi/server.go:401`, `internal/auth/auth.go:422` | `auth_sessions.revoked_at` (`auth.go:436`) | user | **state, then pruned** at the next login (`auth.go:238`) |
+| Password change (self-service) | `internal/httpapi/server.go:378`, `internal/auth/password.go:23` | `auth_password_changes` (`password.go:151`, `migrations/0032_auth_password_changes.sql:3`), method `self_service` | user | durable, but no session, source or request ID |
 | Local administrator recovery | `cmd/shapebox/auth_recovery.go:112`, `password.go:92` | `auth_password_changes`, method `local_administrator` | target user only | the host operator who ran it is not recorded |
 | OIDC bind and unbind | `cmd/shapebox/auth_oidc.go:84`, `:87`; `internal/auth/oidc.go:40`, `:80` | `auth_oidc_changes` (`internal/auth/oidc.go:206`, `migrations/0033_oidc_authentication.sql:10`) | target user only | the operator is not recorded (host CLI with direct database access) |
 | Bootstrap token issue and renew | `cmd/shapebox/main.go:155`, `:153`; `auth.go:177`, `:486` | `auth_bootstrap` singleton row (`auth.go:213`, `:507`) | — | **state**: a single row is overwritten; no actor |
-| Bootstrap redeem (first admin) | `internal/httpapi/server.go:296`, `auth.go:252` | `auth_bootstrap.consumed_at` (`auth.go:288`), plus a new user, project and membership | new user | state; no separate event |
+| Bootstrap redeem (first admin) | `internal/httpapi/server.go:297`, `auth.go:252` | `auth_bootstrap.consumed_at` (`auth.go:288`), plus a new user, project and membership | new user | state; no separate event |
 | Terminal, desktop and preview tickets (issue and redeem) | `internal/machines/terminal_ticket.go:121`, `desktop_ticket.go:83`, `preview_session.go:124` | ticket rows | user and auth session | **pruned** after expiry (`terminal_ticket.go:54`, `desktop_ticket.go:63`, `preview_session.go:106`) |
 | API keys | plan §5 lists `api_keys` (`firecracker-orchestrator-implementation-plan.md:140`) | not implemented: no `api_keys` table exists | — | n/a until API keys ship; the event model reserves `authn_method=api_key` |
 
@@ -108,7 +108,7 @@ stop application bugs, not the role that owns the table.
 | Desktop attach | `internal/machines/desktop_ticket.go:143` | `desktop_attachments` insert | user | state |
 | Guest file read and write (bounded API) | `internal/machines/guest_file.go:163` | `machine_files.requester_user_id` (`migrations/0018_guest_files.sql:5`) | user | state |
 | File stream transfer | `internal/machines/file_stream.go:211` | `file_transfers.user_id` (`migrations/0030_file_stream.sql:5`) | user | state |
-| Preview route create and revoke | `internal/machines/preview.go:213`, `:298` | `preview_routes` (`migrations/0031_preview_authority.sql:5`) | user and session | state |
+| Preview route create and revoke | `internal/machines/preview.go:252`, `:407` | `preview_routes` (`migrations/0031_preview_authority.sql:5`) | user and session | state |
 | Preview browser session and attach | `internal/machines/preview_session.go:176`, `:310` | `preview_browser_sessions`, `preview_attachments` | user | **pruned**: attachments are deleted at detach (`:389`) |
 | Operation events read (SSE) | `internal/auth/operation_events.go:33` | none | — | not an access to guest data; not audited (§2.5) |
 
@@ -741,7 +741,7 @@ them.
     `actor_id`, `project_id`, `action`, `target_id`, `outcome`;
   - keyset pagination on `seq`, 200 events per page at most, and a `next_after_seq` cursor;
   - the route uses the same query-string exception mechanism as the node inventory
-    (`internal/httpapi/server.go:171`), or a JSON body on `POST …/query` to keep the
+    (`internal/httpapi/server.go:172`), or a JSON body on `POST …/query` to keep the
     no-query rule. The JSON body is the proposal.
 
   Every read records `audit.read`, with the filter digest in `details`. The route is

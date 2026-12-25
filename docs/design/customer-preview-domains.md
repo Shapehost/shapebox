@@ -53,7 +53,7 @@ without customer domains, an external account or a product adapter.
    generation only after every gateway can serve it. Record the deadline
    for fresh control evidence. A pending, stale or ambiguous binding cannot
    authorize traffic. Recheck after delegation, address or suffix changes.
-4. **Create.** The current handler calculates a host before calling
+4. **Create.** The shared handler calculates a host before calling
    `Wake`. The project path is still untrusted at that point. Authorize
    access before looking up a customer binding, and treat unknown and
    inaccessible projects alike. Resolve the binding before waking the
@@ -713,6 +713,48 @@ checks distinct challenges and withdraws the binding during the second
 approval. The operation returns no result and inserts no new route.
 The duplex fixture also starts through this path.
 
-The shared handler cannot serve a bound route. The HTTP integration
-still needs to select the customer path and use a live operator service.
-Public DNS, certificate and browser behavior remain unverified.
+## Customer HTTP management and bootstrap
+
+The [HTTP management handler](../../internal/httpapi/preview.go) can use
+one [customer binding](../../internal/machines/preview_customer_management.go)
+for creation, discovery, reads, ticket issuance and revocation. The
+binding must use the handler's store and match its dashboard and preview
+origins. The [gateway](../../internal/previewgateway/gateway.go) also
+checks both origins, including ports. Neither path retries a failed
+customer operation on the shared origin.
+
+Only the integration fixture constructs this binding. The installed
+configuration still selects the shared path. An operator needs a live
+assignment source and independent approval service before enabling
+customer routing. Multiple customer sites also need coordinated TLS
+selection, dashboard form destinations and shared capacity limits.
+
+The [HTTP test](../../internal/httpapi/preview_integration_test.go) uses
+an authenticated dashboard session, PostgreSQL and a simulated relay
+peer with an enrolled certificate. It checks creation, discovery,
+replay and a fresh read. Two concurrent gateway requests redeem one
+ticket. Exactly one receives the host-only browser cookie. After
+withdrawal the handler refuses fresh work and the gateway refuses the
+outstanding ticket. The owner can still release the attachment and
+revoke the route. An unsent attachment can still be discarded on its
+original host.
+
+The test supplies DNS evidence, operator signatures and TLS metadata.
+It does not establish public DNS, certificate trust, a browser form
+submission or a live guest connection.
+
+### Cancellation and cleanup
+
+[Bootstrap](../../internal/previewgateway/bootstrap_cancel_test.go)
+checks request and gateway cancellation before calling the store.
+Gateway shutdown cancels outstanding redemption work. A late store
+reply or cancellation while updating the limiter must leave no cookie
+in the response. The gateway drops the new session hint if the final
+check fails. Redemption may already have committed, so the caller
+must obtain a new ticket if the first one was consumed.
+
+After withdrawal the [attachment test](../../internal/machines/preview_customer_attachment_integration_test.go)
+checks that another project or binding cannot release the first or discard the second
+attachment. With approval lookup unavailable, the original binding can
+discard an unsent open and release the other attachment. The released
+row remains for accounting.

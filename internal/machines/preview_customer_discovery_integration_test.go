@@ -105,6 +105,11 @@ func TestCustomerDiscovery(t *testing.T) {
 		t.Fatal("ready route replay after discovery", err)
 	}
 
+	customer := CustomerPreview{store: s, authority: authority, proof: proof}
+	if got, err := customer.GetPreview(ctx, p, execProject, start.MachineID, ready.ID); err != nil || got.ID != ready.ID || got.Phase != "ready" {
+		t.Fatal("management refused ready route after discovery", err)
+	}
+
 	// A pending grant and a completed result both lose authority on withdrawal.
 	pending := create("pending")
 	issued, _, err := discover(pending)

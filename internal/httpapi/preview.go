@@ -2,9 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"github.com/coder/websocket"
 	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestpreview"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/noderelay"
 	"github.com/shapehost/shapebox/internal/previeworigin"
@@ -33,11 +36,20 @@ func previewPath(path string) ([]string, bool) {
 	p := strings.Split(strings.TrimPrefix(path, "/v1/projects/"), "/")
 	return p, strings.HasPrefix(path, "/v1/projects/") && len(p) >= 4 && len(p) <= 6 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "previews"
 }
-func (h *Handler) previewDiscover(ctx context.Context, p auth.Principal, project, machine string, rec machines.PreviewRoute) (machines.PreviewRoute, error) {
+
+type previewManagement interface {
+	GetPreview(context.Context, auth.Principal, string, string, string) (machines.PreviewRoute, error)
+	PreviewDiscovery(context.Context, auth.Principal, string, string, string) (guestpreview.Discovery, executiongrant.Grant, error)
+	CompletePreviewDiscovery(context.Context, *x509.Certificate, guestpreview.DiscoveryResult) (machines.PreviewRoute, error)
+	IssuePreviewTicket(context.Context, auth.Principal, string, string, string) (machines.PreviewTicket, error)
+	RevokePreview(context.Context, auth.Principal, string, string, string) (machines.PreviewRoute, error)
+}
+
+func (h *Handler) previewDiscover(ctx context.Context, management previewManagement, p auth.Principal, project, machine string, rec machines.PreviewRoute) (machines.PreviewRoute, error) {
 	if rec.Result != nil {
 		return rec, nil
 	}
-	d, g, e := h.machines.PreviewDiscovery(ctx, p, project, machine, rec.ID)
+	d, g, e := management.PreviewDiscovery(ctx, p, project, machine, rec.ID)
 	if e != nil {
 		return rec, e
 	}
@@ -48,7 +60,7 @@ func (h *Handler) previewDiscover(ctx context.Context, p auth.Principal, project
 	if e != nil || response.Discovery == nil {
 		return rec, errPreviewUnavailable
 	}
-	return h.machines.CompletePreviewDiscovery(ctx, leaf, *response.Discovery)
+	return management.CompletePreviewDiscovery(ctx, leaf, *response.Discovery)
 }
 
 var errPreviewUnavailable = errors.New("preview unavailable")
@@ -72,6 +84,14 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 		return true
 	}
 	defer release()
+	var management previewManagement = h.machines
+	if h.customerPreview != nil {
+		if !h.customerPreview.UsesStore(h.machines) || h.previewPolicy == nil || !h.customerPreview.MatchesPolicy(*h.previewPolicy) {
+			failure(w, 503, "preview_unavailable")
+			return true
+		}
+		management = h.customerPreview
+	}
 	project, machine := parts[0], parts[2]
 	if len(parts) == 4 && r.Method == http.MethodPost {
 		var in struct {
@@ -81,16 +101,24 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 		if !decode(w, r, &in) {
 			return true
 		}
-		host, e := h.previewPolicy.RouteHost(project, machine, in.Key)
-		if e != nil {
-			failure(w, 400, "invalid_request")
-			return true
+		var wake machines.WakeResult
+		var rec machines.PreviewRoute
+		var replay bool
+		var e error
+		if h.customerPreview != nil {
+			started, err := h.customerPreview.Start(r.Context(), p, project, machine, in.Key, in.Port)
+			wake, rec, replay, e = started.Wake, started.Route, started.Replay, err
+		} else {
+			host, err := h.previewPolicy.RouteHost(project, machine, in.Key)
+			if err != nil || in.Port == 0 {
+				failure(w, 400, "invalid_request")
+				return true
+			}
+			wake, e = h.machines.Wake(r.Context(), p, project, machine)
+			if e == nil && wake.Status == "running" {
+				rec, replay, e = h.machines.CreatePreview(r.Context(), p, project, machine, in.Key, in.Port, host)
+			}
 		}
-		if in.Port == 0 {
-			failure(w, 400, "invalid_request")
-			return true
-		}
-		wake, e := h.machines.Wake(r.Context(), p, project, machine)
 		if e != nil {
 			machineError(w, e)
 			return true
@@ -103,10 +131,7 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 			}
 			return true
 		}
-		rec, replay, e := h.machines.CreatePreview(r.Context(), p, project, machine, in.Key, in.Port, host)
-		if e == nil {
-			rec, e = h.previewDiscover(r.Context(), p, project, machine, rec)
-		}
+		rec, e = h.previewDiscover(r.Context(), management, p, project, machine, rec)
 		if e != nil {
 			if noderelay.Transient(e) {
 				noderelay.WriteTransient(w, e)
@@ -116,13 +141,17 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 				machineError(w, e)
 			}
 		} else {
-			origin, _ := h.previewPolicy.OriginForHost(rec.ExpectedHost)
+			origin, err := h.previewPolicy.OriginForHost(rec.ExpectedHost)
+			if err != nil {
+				failure(w, 503, "preview_unavailable")
+				return true
+			}
 			writeJSON(w, 202, map[string]any{"preview": rec, "origin": origin, "replayed": replay})
 		}
 		return true
 	}
 	if len(parts) == 5 && r.Method == http.MethodGet {
-		rec, e := h.machines.GetPreview(r.Context(), p, project, machine, parts[4])
+		rec, e := management.GetPreview(r.Context(), p, project, machine, parts[4])
 		if e != nil {
 			machineError(w, e)
 		} else {
@@ -137,7 +166,7 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 		}
 		switch parts[5] {
 		case "revoke":
-			rec, e := h.machines.RevokePreview(r.Context(), p, project, machine, parts[4])
+			rec, e := management.RevokePreview(r.Context(), p, project, machine, parts[4])
 			if e != nil {
 				machineError(w, e)
 			} else {
@@ -145,9 +174,9 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 			}
 			return true
 		case "bootstrap-tickets":
-			rec, e := h.machines.GetPreview(r.Context(), p, project, machine, parts[4])
+			rec, e := management.GetPreview(r.Context(), p, project, machine, parts[4])
 			if e == nil {
-				rec, e = h.previewDiscover(r.Context(), p, project, machine, rec)
+				rec, e = h.previewDiscover(r.Context(), management, p, project, machine, rec)
 			}
 			if e != nil {
 				if noderelay.Transient(e) {
@@ -159,11 +188,15 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 				}
 				return true
 			}
-			ticket, e := h.machines.IssuePreviewTicket(r.Context(), p, project, machine, rec.ID)
+			ticket, e := management.IssuePreviewTicket(r.Context(), p, project, machine, rec.ID)
 			if e != nil {
 				machineError(w, e)
 			} else {
-				origin, _ := h.previewPolicy.OriginForHost(ticket.ExpectedHost)
+				origin, err := h.previewPolicy.OriginForHost(ticket.ExpectedHost)
+				if err != nil {
+					failure(w, 503, "preview_unavailable")
+					return true
+				}
 				writeJSON(w, 201, map[string]any{"ticket": ticket.Token, "origin": origin, "bootstrap_url": origin + "/_agents/bootstrap", "expires_at": ticket.ExpiresAt})
 			}
 			return true
