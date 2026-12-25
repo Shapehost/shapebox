@@ -13,6 +13,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type prepareUpgradeHeartbeat func(context.Context, upgradegrant.HeartbeatAttempt) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error)
+
 type upgradeStartWindow struct {
 	release                                         func(context.Context, int, upgradegrant.Publication) error
 	accept                                          func(context.Context) (int, error)
@@ -22,7 +24,8 @@ type upgradeStartWindow struct {
 	exclusive, start, recordStarted, recordVerified func(context.Context) error
 	stopped                                         func(context.Context, string, Plan) (stoppedUpgradeUnits, error)
 	capture                                         func(context.Context) (nodeHealthAttempt, error)
-	await                                           func(context.Context, upgradegrant.HeartbeatAck) (upgradegrant.HeartbeatAck, error)
+	certificate                                     [32]byte
+	prepare                                         prepareUpgradeHeartbeat
 	reader                                          nodeHealthReader
 	live                                            runningReportReview
 }
@@ -30,10 +33,11 @@ type upgradeStartWindow struct {
 // Only after stage one, durable admission_reopen_intent and pending publication.
 // verified must be the final stopped observation from helper verification.
 // The caller retains the original roots and independently excludes service
-// changes throughout. The authenticated journal must be from this attempt. await
-// must corroborate the first accepted heartbeat independently of agent files.
+// changes throughout. The authenticated journal must be from this attempt. prepare
+// must register the attempt independently before the startup grant and return
+// a waiter for the committed control-plane observation, independent of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, await func(context.Context, upgradegrant.HeartbeatAck) (upgradegrant.HeartbeatAck, error)) (string, error) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat) (string, error) {
 	if roots == nil || exclusive == nil || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return "", ErrRecoveryRequired
 	}
@@ -59,7 +63,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 	}()
 	w := upgradeStartWindow{
-		verified: verified, await: await,
+		verified: verified, certificate: certificate, prepare: prepare,
 		accept: func(step context.Context) (int, error) {
 			var pid int
 			var err error
@@ -125,7 +129,7 @@ func (s stoppedUpgradeUnits) sameStoppedStart(other stoppedUpgradeUnits, expecte
 }
 
 func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp) (string, error) {
-	if roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.recordVerified == nil || w.stopped == nil || w.capture == nil || w.accept == nil || w.grant == nil || w.await == nil || w.publication == nil || w.release == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
+	if roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.recordVerified == nil || w.stopped == nil || w.capture == nil || w.accept == nil || w.grant == nil || w.prepare == nil || w.certificate == [32]byte{} || w.publication == nil || w.release == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
 		return "", ErrRecoveryRequired
 	}
 	auth, err := json.Marshal(plan.Authorization)
@@ -247,29 +251,43 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 		return "", ErrRecoveryRequired
 	}
 	expected := upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: selected.node.invocation, Sequence: a.beforeSequence + 1, Generation: generation, Pending: pair}
-	// Check the stopped identity has not been replaced while the new
-	// process was waiting. Do not send a second grant on uncertainty.
-	var state unix.Stat_t
-	saved, err := startIdentityStamp(marker)
-	if err != nil || saved != identity || unix.Fstat(int(marker.state.Fd()), &state) != nil || interruptedStamp(state) != marker.stateStamp || !cleanUpgradeStart(marker.state) || !expected.Valid() || !valid() {
+	// The service invocation stays local. Register the independently
+	// observed pins before the agent can post its first heartbeat.
+	attempt := upgradegrant.HeartbeatAttempt{
+		Node: expected.Node, Certificate: w.certificate, Expires: proof.CertificateExpires,
+		Sequence: expected.Sequence, Generation: expected.Generation, Pending: expected.Pending,
+	}
+	// The registration may block. Bracket it with the original identity,
+	// directory, ownership and deadline checks. Never retry a grant.
+	readyToGrant := func() bool {
+		var state unix.Stat_t
+		saved, err := startIdentityStamp(marker)
+		return err == nil && saved == identity && unix.Fstat(int(marker.state.Fd()), &state) == nil &&
+			interruptedStamp(state) == marker.stateStamp && cleanUpgradeStart(marker.state) && valid()
+	}
+	if !expected.Valid() || !attempt.Valid() || !readyToGrant() {
+		return "", ErrRecoveryRequired
+	}
+	wait, err := w.prepare(ctx, attempt)
+	if err != nil || wait == nil || !readyToGrant() {
 		return "", ErrRecoveryRequired
 	}
 	granted = true
 	if w.grant(ctx, pid, expected) != nil || !valid() {
 		return "", ErrRecoveryRequired
 	}
-	ack, err := w.await(ctx, expected)
-	if err != nil || ack != expected || !valid() {
+	confirmation, err := wait(ctx)
+	if err != nil || !confirmation.Matches(attempt) || !valid() {
 		return "", ErrRecoveryRequired
 	}
 	// A renamed file can be visible even when the agent fails its final
 	// sync. Require the agent's post-sync message independently of CP acceptance.
 	published, sender, err := w.publication(ctx)
-	if err != nil || sender != pid || !published.Valid() || published.Ack != ack || !valid() {
+	if err != nil || sender != pid || !published.Valid() || published.Ack != expected || !valid() {
 		return "", ErrRecoveryRequired
 	}
 	// Keep the acknowledgement pinned through the last independent ownership check.
-	held, err := openNodeHealthFiles(roots.data, ack)
+	held, err := openNodeHealthFiles(roots.data, expected)
 	if err != nil {
 		return "", ErrRecoveryRequired
 	}
@@ -278,14 +296,14 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	if stamp.Dev != published.Device || stamp.Ino != published.Inode || int64(stamp.Changed.Sec) != published.ChangedSec || int64(stamp.Changed.Nsec) != published.ChangedNsec || stamp.Size != published.Size {
 		return "", ErrRecoveryRequired
 	}
-	generation, err = a.reviewAcknowledged(ctx, roots.data, ack, proof, plan, target, w.reader, w.live)
+	generation, err = a.reviewAcknowledged(ctx, roots.data, expected, proof, plan, target, w.reader, w.live)
 	if err != nil || !valid() {
 		return "", ErrRecoveryRequired
 	}
 	// Keep the original acknowledgement pinned across both syncs. A
 	// failure after creation leaves an uncertain prefix for recovery.
 	unchanged := func(released bool) bool {
-		end, err := openNodeHealthFiles(roots.data, ack)
+		end, err := openNodeHealthFiles(roots.data, expected)
 		if err != nil {
 			return false
 		}

@@ -9668,3 +9668,23 @@ retry tests skipped on macOS. Hosted Linux must pass them along with the
 new service opening, release and separate-account checks. No installed
 upgrade ran. The installer apply command, independent control-plane
 corroboration and terminal receipt delivery remain open.
+
+### Independent startup confirmation on 25 December
+
+At `9adc4c1` the [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51804345743/job/160154599806)
+passed the separate-account peer, startup exchange and installer grant
+cases. The [agent job](https://github.com/Shapehost/shapebox/actions/runs/51804345743/job/160154600279)
+passed all 18 startup channel cases. These checks precede the release handshake.
+
+The [registration and confirmation](../../design/upgrade-report.md#registering-the-first-heartbeat-before-the-startup-grant)
+now span the installer boundary and a private database implementation.
+Local PostgreSQL 16 race tests passed for acceptance, confirmation and
+generation invalidation. The [two-store fixture](../../../internal/enrollment/upgrade_confirmation_integration_test.go)
+covers a deferred commit failure, cancellation behind a row lock, a
+sequence gap, duplicate fields, intervening and superseding posts,
+overlap and one-time consumption. Independent review moved the clock
+check after the reader acquires the node lock. The schema 110 migration
+and four history preservation tests passed, along with release declaration
+checks and Linux integration vet. The disposable cluster was removed.
+Hosted Linux still needs to exercise the installer cases. Authenticated
+delivery, installed apply and terminal receipt handling remain open.

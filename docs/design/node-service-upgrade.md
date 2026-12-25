@@ -1194,7 +1194,7 @@ nor a new release.
 | The helper's main socket admits only the node agent's UID. The operator-recovery socket is owned by root, mode 0600, and admits only UID 0 | `internal/localhelper/server.go:431`; `internal/localhelper/operator_recovery.go:57`, `:61`, `:89` |
 | The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:65`, `:74-75`; `internal/serviceinstall/apply.go:419-420`, `:429-430`, `:522`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
 | No upgrade class exists in code. `service-apply` refuses any existing installation path | `internal/serviceinstall/apply.go:181-185` |
-| The ordinary CP heartbeat checks `host_generation_sha256`, `host_stack` and known node CA trust reports. It stores the capabilities as JSONB with a 16 KiB input bound. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:335`, `:343-349`, `:352-356`, `:362-366`, `:402` |
+| The ordinary CP heartbeat checks `host_generation_sha256`, `host_stack` and known node CA trust reports. It stores the capabilities as JSONB with a 16 KiB input bound. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:335`, `:343-349`, `:352-356`, `:362-366`, `:403` |
 | The agent builds capabilities each heartbeat and posts them | `internal/nodeclient/client.go:888`, `:961` |
 
 ### 7.2 Two new no-drain classes

@@ -500,3 +500,32 @@ and that no revocation record exists through acknowledgement publication.
 A pending marker alone cannot select this flow. The installed caller and
 authenticated delivery of the independent attempt and confirmation remain
 open. The local invocation ID stays with the installer.
+
+### Registering the first heartbeat before the startup grant
+
+The [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
+registers the node, active certificate fingerprint and expiry, next local
+sequence, observed generation and pending pair before granting the agent
+permission to post. Registration may block. The installer rechecks the
+saved identity, directory, ownership and original deadline before sending
+the grant. The local invocation remains part of the publication check.
+
+The [control plane](../../internal/enrollment/upgrade_confirmation.go)
+stores one [temporary observation](../../migrations/0110_upgrade_heartbeat.sql)
+under the node lock. Its digest binds the phase, deadline, prior database
+sequence and installer pins. A second registration cannot replace an
+unexpired one. The first accepted heartbeat can reach another replica.
+It compares the authenticated active peer and original capability bytes
+against the registration in the inventory transaction. A mismatch clears
+the observation while preserving ordinary heartbeat behavior. A rollback
+leaves the prior registration intact. Any later accepted heartbeat clears
+an unconsumed confirmation.
+
+The reader locks the node before checking time, certificate, revocation,
+sequence and current capabilities. Only a committed removal returns the
+acceptance time. The registration expires after at most 180 seconds and
+cannot extend the installer's remaining time. An expired value takes no
+additional history and can be replaced. The private registration and
+reader still need an authenticated installer transport. No agent route
+can create a registration. This observation neither establishes readiness
+nor acknowledges a terminal receipt.
