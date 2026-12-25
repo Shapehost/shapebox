@@ -1193,5 +1193,23 @@ distinguish a new installation from deletion of every record. The custodian
 must protect the directory and retain an independent current digest to
 detect removal of a complete suffix.
 
-The tests use disposable storage. The signed observations still need a
-durable external archive and independent protection against rollback.
+The tests use disposable storage. The custodian still needs independent
+protection against rollback.
+
+## Signed inventory archive
+
+The [archive](../../internal/serviceinstall/upgrade_inventory_archive.go)
+keeps each signed snapshot and its ordered proof bytes in an exclusive
+private file named by their combined digest. It rejects challenge replies.
+A version tag precedes the envelope and proofs. Each length is an unsigned
+four-byte big-endian integer. The reader limits each proof to 128 KiB,
+the total to 16 MiB and the count to 1024. It checks the signature and
+digest, syncs the file and directory and rechecks both identities. An
+uncertain write leaves its name reserved. Reopen using the independently
+known digest and retain partial files for review.
+
+The signature authenticates the snapshot. The separate current digest
+binds the ordered proofs. The responder must still replay the actual
+journal. Keep the archive independent from the current digest directory
+and installation. A successful reopen in a fixture cannot establish
+independent custody or authorize an installed upgrade.

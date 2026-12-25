@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -25,10 +26,28 @@ func testCapturedRollback(t *testing.T, data *os.File, f *upgradeFixture, catalo
 	install := f.b.FromReceiptSHA256
 	initial := upgradeSnapshot{1, s.NodeID, hash(installIntentBytes(f.e.Installed)), install, install}
 	retained := upgradeCurrentReply{Envelope: string(signUpgradeSnapshot(t, key, initial)), Proofs: []string{}}
+	archivePath := t.TempDir()
+	journalOK(t, os.Chmod(archivePath, 0700))
+	openArchive := func() *os.File {
+		t.Helper()
+		dir, err := os.Open(archivePath)
+		journalOK(t, err)
+		t.Cleanup(func() { dir.Close() })
+		return dir
+	}
+	archive := inventoryArchive{dir: openArchive(), node: s.NodeID, witness: witness, syncFile: (*os.File).Sync}
+	predecessor, err := archive.store(ctx, retained)
+	journalOK(t, err)
+	if predecessor != retained.digest() {
+		t.Fatal("wrong predecessor digest")
+	}
+	journalOK(t, archive.dir.Close())
+	archive.dir = openArchive()
 	prior := fixtureCurrentResponder(s, key, &retained, func(_ upgradeSnapshot, _ verifyUpgradeRecords) (upgradeConsumption, error) {
 		return upgradeConsumption{}, nil
 	})
 	prior.issuer = issuer
+	prior.observe = func(step context.Context) (upgradeCurrentReply, error) { return archive.load(step, predecessor) }
 	s.Fetch = prior.reply
 	if used, err := s.readJournal(ctx, data); err != ErrRecoveryRequired || used != nil {
 		t.Fatal("predecessor authorized the published rollback")
@@ -61,10 +80,19 @@ func testCapturedRollback(t *testing.T, data *os.File, f *upgradeFixture, catalo
 	dir, err := os.Open(root)
 	journalOK(t, err)
 	pins := inventoryPins{dir: dir, anchor: prior.latest, syncFile: (*os.File).Sync}
-	staged := func(context.Context) (upgradeCurrentReply, error) { return signed, nil }
+	successor, err := archive.store(ctx, signed)
+	journalOK(t, err)
+	if successor != signed.digest() {
+		t.Fatal("wrong successor digest")
+	}
+	journalOK(t, archive.dir.Close())
+	archive.dir = openArchive()
+	staged := func(step context.Context) (upgradeCurrentReply, error) { return archive.load(step, successor) }
 	digest, err := signer.promoteRollback(ctx, staged, pins.current, pins.advance)
 	journalOK(t, err)
 	journalOK(t, dir.Close())
+	journalOK(t, archive.dir.Close())
+	archive.dir = openArchive()
 	pins.dir, err = os.Open(root)
 	journalOK(t, err)
 	defer pins.dir.Close()
@@ -75,9 +103,27 @@ func testCapturedRollback(t *testing.T, data *os.File, f *upgradeFixture, catalo
 	current := fixtureCurrentResponder(s, key, &signed, upgradeJournalScanner(data))
 	current.latest = latest
 	current.issuer = issuer
+	current.observe = func(step context.Context) (upgradeCurrentReply, error) { return archive.load(step, latest) }
 	s.Fetch = current.reply
 	used, err := s.readJournal(ctx, data)
 	if err != nil || len(used) != 1 || used[f.b.AuthorizationSHA256] != f.a.ID {
 		t.Fatal("signed replay lost the rollback authorization", err)
+	}
+
+	// Substitute a validly framed observation with the same signed envelope
+	// but different proof bytes at the pinned name.
+	altered := upgradeCurrentReply{Envelope: signed.Envelope, Proofs: []string{evidence.historical + " "}}
+	other, err := archive.store(ctx, altered)
+	journalOK(t, err)
+	if other == latest {
+		t.Fatal("proof change did not change digest")
+	}
+	journalOK(t, os.Rename(filepath.Join(archivePath, other+".snapshot"), filepath.Join(archivePath, latest+".snapshot")))
+	requireCurrentRefusal(t, ctx, current, s.NodeID, [32]byte{1})
+	if got, err := pins.current(ctx); err != nil || got != latest {
+		t.Fatal("archive change moved the independent pin", err)
+	}
+	if got, err := prior.observe(ctx); err != nil || got.digest() != predecessor {
+		t.Fatal("lost retained predecessor", err)
 	}
 }

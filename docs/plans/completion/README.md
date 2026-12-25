@@ -219,6 +219,7 @@ action or installed evidence.
    with fixture keys. The [receipt writer](execution.md#rollback-evidence-capture-on-25-december)
    now compares the original observations with a separate retained record.
    [Conditional promotion](execution.md#conditional-rollback-promotion-on-25-december)
+   and [archive reopen](execution.md#signed-inventory-archive-on-25-december)
    passed in disposable storage. Independent custody remains open.
    Verify source node restart and an independent heartbeat on an installed
    host before claiming successful rollback.

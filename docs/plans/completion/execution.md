@@ -10266,3 +10266,21 @@ skipped locally and requires an explicit pass in Linux CI alongside the
 two published receipt replays through a reopened digest store. Linux
 integration vet, host paths and shell syntax passed. Independent custody,
 durable signed observation storage and installed recovery remain open.
+
+### Signed inventory archive on 25 December
+
+S08 verified 27 signing cases on [Linux at 204f7f746](https://github.com/Shapehost/shapebox/actions/runs/51835301152/job/160253279282).
+The [source guard](https://github.com/Shapehost/shapebox/actions/runs/51836718497/job/160257856623)
+flagged the new custodian lock. Commit `4af730ff3` classified the private
+directory separately from owner workspaces and restricted the exact
+descriptor, mode and number of acquisitions. All six local owner lock
+tests passed.
+
+The [signed archive](../../design/upgrade-report.md#signed-inventory-archive)
+passed 25 local cases including cold reopen, sync errors, malformed
+lengths and changed file identity. The run passed 52 top-level race tests
+including ticket retirement, plus Linux integration vet, shell syntax and
+host paths. The two foreign-owner cases skipped locally and require Linux
+CI. Hosted verification also covers both rollback paths with the archive
+and digest directories reopened separately. Independent retention and
+installed recovery remain open.
