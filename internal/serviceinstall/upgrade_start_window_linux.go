@@ -14,12 +14,14 @@ import (
 )
 
 type upgradeStartWindow struct {
+	accept                                          func(context.Context) (int, error)
+	grant                                           func(context.Context, int, upgradegrant.HeartbeatAck) error
 	verified                                        stoppedUpgradeUnits
 	publication                                     func(context.Context) (upgradegrant.Publication, int, error)
 	exclusive, start, recordStarted, recordVerified func(context.Context) error
 	stopped                                         func(context.Context, string, Plan) (stoppedUpgradeUnits, error)
 	capture                                         func(context.Context) (nodeHealthAttempt, error)
-	await                                           func(context.Context, upgradegrant.Pending, int64) (upgradegrant.HeartbeatAck, error)
+	await                                           func(context.Context, upgradegrant.HeartbeatAck) (upgradegrant.HeartbeatAck, error)
 	reader                                          nodeHealthReader
 	live                                            runningReportReview
 }
@@ -30,27 +32,44 @@ type upgradeStartWindow struct {
 // changes throughout. The authenticated journal must be from this attempt. await
 // must corroborate the first accepted heartbeat independently of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, accept func(context.Context) (*net.UnixConn, error), await func(context.Context, upgradegrant.Pending, int64) (upgradegrant.HeartbeatAck, error)) (string, error) {
-	if roots == nil || accept == nil || exclusive == nil || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, verified stoppedUpgradeUnits, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, await func(context.Context, upgradegrant.HeartbeatAck) (upgradegrant.HeartbeatAck, error)) (string, error) {
+	if roots == nil || exclusive == nil || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return "", ErrRecoveryRequired
 	}
 	pin, err := pinNodeStart(ctx, roots.data, authenticated, proof, plan)
 	if err != nil {
 		return "", ErrRecoveryRequired
 	}
+	pair, ok := upgradegrant.ParsePending(pin.marker.raw)
+	if !ok {
+		pin.close()
+		return "", ErrRecoveryRequired
+	}
+	channel, err := upgradegrant.ListenStart(ctx, pair)
+	if err != nil {
+		pin.close()
+		return "", ErrRecoveryRequired
+	}
+	defer channel.Close()
+	var peer *net.UnixConn
+	defer func() {
+		if peer != nil {
+			peer.Close()
+		}
+	}()
 	w := upgradeStartWindow{
 		verified: verified, await: await,
-		// The startup authority owns the listener. It hands over only the
-		// dedicated connection from this attempt and never retries acceptance.
+		accept: func(step context.Context) (int, error) {
+			var pid int
+			var err error
+			peer, pid, err = channel.Accept(step)
+			return pid, err
+		},
+		grant: func(step context.Context, pid int, ack upgradegrant.HeartbeatAck) error {
+			return upgradegrant.SendStart(step, peer, pid, ack)
+		},
 		publication: func(step context.Context) (upgradegrant.Publication, int, error) {
-			conn, err := accept(step)
-			if conn != nil {
-				defer conn.Close()
-			}
-			if err != nil || conn == nil {
-				return upgradegrant.Publication{}, 0, ErrRecoveryRequired
-			}
-			return upgradegrant.ReceivePublication(step, conn)
+			return upgradegrant.ReceivePublication(step, peer)
 		},
 		exclusive: func(step context.Context) error {
 			if exclusive(step) != nil {
@@ -102,7 +121,7 @@ func (s stoppedUpgradeUnits) sameStoppedStart(other stoppedUpgradeUnits, expecte
 }
 
 func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp) (string, error) {
-	if roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.recordVerified == nil || w.stopped == nil || w.capture == nil || w.await == nil || w.publication == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
+	if roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.recordVerified == nil || w.stopped == nil || w.capture == nil || w.accept == nil || w.grant == nil || w.await == nil || w.publication == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
 		return "", ErrRecoveryRequired
 	}
 	auth, err := json.Marshal(plan.Authorization)
@@ -195,26 +214,55 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	if err != nil || !valid() || w.recordStarted(ctx) != nil || !valid() {
 		return "", ErrRecoveryRequired
 	}
-	ack, err := w.await(ctx, pair, a.beforeSequence+1)
-	if err != nil || !valid() {
+	// Consume the connection before sending any startup authority. Bind
+	// both service observations around the helper probe to the connecting
+	// process and retain them for comparison after publication.
+	pid, err := w.accept(ctx)
+	if err != nil || pid <= 1 || !valid() {
 		return "", ErrRecoveryRequired
 	}
-	// A renamed file can be visible even when the agent fails its final
-	// sync. Require the agent's post-sync message independently of CP acceptance.
-	published, pid, err := w.publication(ctx)
-	if err != nil || pid <= 1 || !published.Valid() || published.Ack != ack || !valid() {
-		return "", ErrRecoveryRequired
-	}
+	var selected runningUpgradeUnits
+	granted := false
 	observe := w.live.observe
 	w.live.observe = func(step context.Context, p Plan, id string) (runningUpgradeUnits, error) {
 		if !owned(step) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
 		r, err := observe(step, p, id)
-		if err != nil || r.node.MainPID != pid || r.nodeProcess.pid != pid || r.node.started < dispatch || r.node.started > returned || !first.sameStartHelper(r) || !owned(step) {
+		if err != nil || granted && r != selected || r.node.MainPID != pid || r.nodeProcess.pid != pid || r.node.started < dispatch || r.node.started > returned || !first.sameStartHelper(r) || !owned(step) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
 		return r, nil
+	}
+
+	generation, err := w.live.compareDuring(ctx, proof, plan, target, func(sample runningUpgradeUnits) error {
+		selected = sample
+		return nil
+	})
+	if err != nil || !valid() {
+		return "", ErrRecoveryRequired
+	}
+	expected := upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: selected.node.invocation, Sequence: a.beforeSequence + 1, Generation: generation, Pending: pair}
+	// Check the stopped identity has not been replaced while the new
+	// process was waiting. Do not send a second grant on uncertainty.
+	var state unix.Stat_t
+	saved, err := startIdentityStamp(marker)
+	if err != nil || saved != identity || unix.Fstat(int(marker.state.Fd()), &state) != nil || interruptedStamp(state) != marker.stateStamp || !cleanUpgradeStart(marker.state) || !expected.Valid() || !valid() {
+		return "", ErrRecoveryRequired
+	}
+	granted = true
+	if w.grant(ctx, pid, expected) != nil || !valid() {
+		return "", ErrRecoveryRequired
+	}
+	ack, err := w.await(ctx, expected)
+	if err != nil || ack != expected || !valid() {
+		return "", ErrRecoveryRequired
+	}
+	// A renamed file can be visible even when the agent fails its final
+	// sync. Require the agent's post-sync message independently of CP acceptance.
+	published, sender, err := w.publication(ctx)
+	if err != nil || sender != pid || !published.Valid() || published.Ack != ack || !valid() {
+		return "", ErrRecoveryRequired
 	}
 	// Keep the acknowledgement pinned through the last independent ownership check.
 	held, err := openNodeHealthFiles(roots.data, ack)
@@ -226,7 +274,7 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	if stamp.Dev != published.Device || stamp.Ino != published.Inode || int64(stamp.Changed.Sec) != published.ChangedSec || int64(stamp.Changed.Nsec) != published.ChangedNsec || stamp.Size != published.Size {
 		return "", ErrRecoveryRequired
 	}
-	generation, err := a.reviewAcknowledged(ctx, roots.data, ack, proof, plan, target, w.reader, w.live)
+	generation, err = a.reviewAcknowledged(ctx, roots.data, ack, proof, plan, target, w.reader, w.live)
 	if err != nil || !valid() {
 		return "", ErrRecoveryRequired
 	}

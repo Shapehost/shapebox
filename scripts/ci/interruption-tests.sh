@@ -18,8 +18,9 @@ case "${1:-}" in
     )
     ;;
   upgradegrant)
-    pattern='^TestPublication$'
-    required=(TestPublication TestPublication/{round_trip,wrong_uid,wrong_gid,stream,datagram,canceled,unbounded,timeout,duplicate,oversize,noncanonical,invalid_file,closed})
+    pattern='^Test(Publication|StartChannel)$'
+    required=(TestStartChannel TestStartChannel/{round_trip,occupied,wrong_node,wrong_root,wrong_pid,wrong_plan,invalid,canceled,unbounded,timeout,closed,duplicate,oversize,noncanonical,wrong_version,wrong_pending}
+              TestPublication TestPublication/{round_trip,wrong_uid,wrong_gid,stream,datagram,canceled,unbounded,timeout,duplicate,oversize,noncanonical,invalid_file,closed})
     ;;
   fsidentity)
     pattern='^TestExclusiveFlockHeld$'
@@ -31,7 +32,7 @@ case "${1:-}" in
     ;;
   nodeclient)
     pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|PublicationCollectionStopsFetchingAtFirstGap|PublicationImportExportContention|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
-    pattern+='|^Test(UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
+    pattern+='|^Test(UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
@@ -46,6 +47,7 @@ case "${1:-}" in
       TestUpgradeHeartbeatAcknowledgement/{preflight_changed,wrong_status,lost_reply,publish_failure}
       TestPublishUpgradeAck{,/publish,/replay,/temp,/canceled,/invalid,/wrong_owner,/state_mode,/missing}
       TestPublishUpgradeAck/{mode,hardlink,symlink,fifo,malformed,mismatch,replaced}
+      TestUpgradeStartChannel TestUpgradeStartChannel/{accepted,unbounded,canceled,missing_marker,existing_ack,dial_error,no_connection,wrong_node,wrong_pending,wrong_invocation,wrong_sequence,marker_exchange,identity_exchange,state_exchange,lost_lock,revoked,late_cancel,heartbeat_error}
       TestFirstUpgradeHeartbeat{,/accepted,/marker_exchange,/wrong_invocation,/wrong_state,/existing}
       TestFirstUpgradeHeartbeat/{lock_lost,lock_shared,lock_nonempty,revocation_file}
       TestFirstUpgradeHeartbeat/{lock_lost,revocation_file}_at_{file,directory}_sync

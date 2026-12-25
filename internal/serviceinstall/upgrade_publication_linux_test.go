@@ -2,10 +2,8 @@ package serviceinstall
 
 import (
 	"context"
-	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,16 +21,15 @@ func TestUpgradePublicationPeer(t *testing.T) {
 	}
 	exe, err := os.Executable()
 	journalOK(t, err)
-	address := &net.UnixAddr{Name: filepath.Join(filepath.Dir(exe), "publication.sock"), Net: "unixpacket"}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	ack := upgradegrant.HeartbeatAck{Version: 1, Node: strings.Repeat("a", 32), Invocation: strings.Repeat("b", 32), Generation: hash([]byte("generation")), Sequence: 3, Pending: upgradegrant.Pending{Plan: hash([]byte("plan")), Authorization: hash([]byte("authorization"))}}
 	want := upgradegrant.Publication{Ack: ack, Device: 7, Inode: 21, ChangedSec: 123, Size: int64(len(upgradeJSON(t, ack)))}
 	if os.Geteuid() == int(UID) {
-		conn, err := net.DialUnix("unixpacket", nil, address)
+		conn, expected, err := upgradegrant.DialStart(ctx, ack.Pending)
 		journalOK(t, err)
 		defer conn.Close()
-		if !upgradegrant.PublicationReceiver(conn) {
+		if expected != ack || !upgradegrant.PublicationReceiver(conn) {
 			t.Fatal("installer identity")
 		}
 		journalOK(t, want.Send(ctx, conn))
@@ -41,13 +38,9 @@ func TestUpgradePublicationPeer(t *testing.T) {
 	if os.Geteuid() != 0 || os.Getegid() != 0 {
 		t.Fatal("requires root installer")
 	}
-	listener, err := net.ListenUnix("unixpacket", address)
+	listener, err := upgradegrant.ListenStart(ctx, ack.Pending)
 	journalOK(t, err)
 	defer listener.Close()
-	journalOK(t, os.Chown(address.Name, 0, int(GID)))
-	journalOK(t, os.Chmod(address.Name, 0620))
-	deadline, _ := ctx.Deadline()
-	journalOK(t, listener.SetDeadline(deadline))
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestUpgradePublicationPeer$")
 	cmd.Dir = "/"
 	cmd.Env = []string{"SHAPEBOX_TEST_NODE_PROBE=1"}
@@ -60,9 +53,13 @@ func TestUpgradePublicationPeer(t *testing.T) {
 		}
 		journalOK(t, cmd.Wait())
 	}()
-	conn, err := listener.AcceptUnix()
+	conn, peer, err := listener.Accept(ctx)
 	journalOK(t, err)
 	defer conn.Close()
+	if peer != cmd.Process.Pid {
+		t.Fatal("wrong node peer")
+	}
+	journalOK(t, upgradegrant.SendStart(ctx, conn, peer, ack))
 	got, pid, err := upgradegrant.ReceivePublication(ctx, conn)
 	journalOK(t, err)
 	if got != want || pid != cmd.Process.Pid {

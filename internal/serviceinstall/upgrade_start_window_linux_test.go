@@ -16,6 +16,7 @@ import (
 // callbacks model service control, the baseline and live host observations.
 func TestUpgradeStartWindow(t *testing.T) {
 	for _, name := range []string{
+		"accept_error", "accept_pid", "grant_error", "grant_deadline", "grant_identity", "grant_state", "grant_drift", "grant_generation", "grant_missing", "cp_mismatch", "post_grant_restart",
 		"publication_missing", "publication_error", "publication_pid", "publication_ack", "publication_exchange", "publication_ctime", "publication_deadline",
 		"verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority", "verify_missing",
 		"stable", "invalid_grant", "other_data", "lost_units", "lost_config", "lost_data", "authority",
@@ -136,6 +137,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 			now := window.from
 			stops, captures, starts, records, waits, observations := 0, 0, 0, 0, 0, 0
 			verifications, received := 0, 0
+			accepted, grants, samples := 0, 0, 0
 			var publication upgradegrant.Publication
 			reader := nodeHealthReader{
 				clock: func() (uint64, error) { return now, nil },
@@ -151,6 +153,38 @@ func TestUpgradeStartWindow(t *testing.T) {
 			}
 			w := upgradeStartWindow{
 				verified: verified, reader: reader,
+				accept: func(step context.Context) (int, error) {
+					accepted++
+					if _, ok := step.Deadline(); !ok || records != 1 || accepted != 1 {
+						t.Fatal("unbound accept")
+					}
+					switch name {
+					case "accept_error":
+						return 0, ErrRecoveryRequired
+					case "accept_pid":
+						return window.pid + 1, nil
+					case "grant_identity":
+						exchange(identity, []byte("identity"), 0600)
+					case "grant_state":
+						write(state+"unexpected", nil, 0600)
+					}
+					return window.pid, nil
+				},
+				grant: func(step context.Context, pid int, ack upgradegrant.HeartbeatAck) error {
+					grants++
+					if _, ok := step.Deadline(); !ok || grants != 1 || samples != 2 || pid != window.pid || ack != (upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: window.invocation, Sequence: 17, Generation: g.SHA256(), Pending: pending}) {
+						t.Fatal("wrong grant")
+					}
+					switch name {
+					case "grant_error":
+						return ErrRecoveryRequired
+					case "grant_deadline":
+						now = window.from + nodeHealthLimit
+					case "post_grant_restart":
+						after.nodeProcess.start++
+					}
+					return nil
+				},
 				exclusive: func(context.Context) error {
 					if name == "verify_authority" && verifications != 0 || name == "authority" || name == "late_authority" && observations == 2 {
 						return ErrRecoveryRequired
@@ -268,7 +302,11 @@ func TestUpgradeStartWindow(t *testing.T) {
 					}
 					return publication, pid, nil
 				},
-				await: func(step context.Context, pair upgradegrant.Pending, seq int64) (upgradegrant.HeartbeatAck, error) {
+				await: func(step context.Context, expected upgradegrant.HeartbeatAck) (upgradegrant.HeartbeatAck, error) {
+					pair, seq := expected.Pending, expected.Sequence
+					if grants != 1 {
+						t.Fatal("waited before grant")
+					}
 					waits++
 					if _, ok := step.Deadline(); !ok || records != 1 || waits != 1 || pair != pending || seq != 17 {
 						t.Fatal("unbound acknowledgement wait")
@@ -285,6 +323,8 @@ func TestUpgradeStartWindow(t *testing.T) {
 						publication = upgradegrant.Publication{Ack: ack, Device: 1, Inode: 1, ChangedSec: 1, Size: int64(len(upgradeJSON(t, ack)))}
 					}
 					switch name {
+					case "cp_mismatch":
+						ack.Sequence++
 					case "late_exchange":
 						exchange(j.pending, marker, 0400)
 					case "late_deadline":
@@ -294,6 +334,13 @@ func TestUpgradeStartWindow(t *testing.T) {
 				},
 				live: runningReportReview{
 					observe: func(context.Context, Plan, string) (runningUpgradeUnits, error) {
+						if grants == 0 {
+							samples++
+							if samples == 2 && name == "grant_drift" {
+								after.nodeProcess.start++
+							}
+							return after, nil
+						}
 						observations++
 						if name == "lost_data" && observations == 2 {
 							journalOK(t, unix.Flock(int(j.data.Fd()), unix.LOCK_UN))
@@ -301,6 +348,9 @@ func TestUpgradeStartWindow(t *testing.T) {
 						return after, nil
 					},
 					generation: func(_ context.Context, pid int) (hostruntime.GenerationObservation, error) {
+						if name == "grant_generation" {
+							return hostruntime.GenerationObservation{}, ErrRecoveryRequired
+						}
 						if pid != proc.pid {
 							t.Fatal("wrong helper PID")
 						}
@@ -324,6 +374,9 @@ func TestUpgradeStartWindow(t *testing.T) {
 					journalOK(t, verified(step))
 					return writer.recordVerified(step, (*os.File).Sync)
 				}
+			}
+			if name == "grant_missing" {
+				w.grant = nil
 			}
 			if name == "publication_missing" {
 				w.publication = nil
@@ -362,7 +415,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 					t.Fatal("continued after uncertain publication")
 				}
 			case "publication_pid":
-				if received != 1 || observations != 1 {
+				if received != 1 || observations != 0 {
 					t.Fatal("did not compare publisher with first process")
 				}
 			case "start_error", "lost_config":
@@ -377,11 +430,27 @@ func TestUpgradeStartWindow(t *testing.T) {
 				if captures != 0 || starts != 0 {
 					t.Fatal("continued after loss of stage-one continuity")
 				}
-			case "before_dispatch", "after_dispatch":
-				if observations != 1 {
+			case "accept_error", "accept_pid", "grant_identity", "grant_state", "grant_drift", "grant_generation":
+				if accepted != 1 || grants != 0 || waits != 0 {
+					t.Fatal("granted uncertain attempt")
+				}
+			case "grant_error", "grant_deadline":
+				if grants != 1 || waits != 0 {
+					t.Fatal("continued after uncertain grant")
+				}
+			case "cp_mismatch":
+				if waits != 1 || received != 0 {
+					t.Fatal("accepted wrong CP result")
+				}
+			case "post_grant_restart":
+				if observations != 1 || received != 1 {
+					t.Fatal("missed replacement")
+				}
+			case "before_dispatch", "after_dispatch", "helper_drift":
+				if samples != 1 || grants != 0 {
 					t.Fatal("did not reject out-of-window invocation at first sample", observations)
 				}
-			case "missing_ack", "late_exchange", "late_deadline", "helper_drift", "late_authority", "lost_data":
+			case "missing_ack", "late_exchange", "late_deadline", "late_authority", "lost_data":
 				if waits != 1 {
 					t.Fatal("did not reach acknowledgement")
 				}

@@ -9634,3 +9634,18 @@ Thirteen packet cases, five agent cases, seven startup cases and the
 await hosted Linux execution. A fresh installer-owned listener, single-use
 startup authorization and independent control-plane delivery remain open.
 No installed service ran.
+
+### Single-use startup grant on 25 December
+
+At `e88d685` the [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51802548769/job/160148875166)
+passed all 24 startup record cases, including rollback history,
+file and directory sync errors, lock loss and late replacement.
+
+S08 now binds the [startup grant](../../design/upgrade-report.md#single-use-startup-grant)
+to the observed invocation and checks the same process after publication.
+Linux integration vet and both CI shell syntax checks passed locally.
+The 16 transport, 18 agent and 11 installer cases and the updated
+separate-account exchange await hosted Linux execution. The ordinary
+agent entry point has not changed. Installed command selection, coordination
+with qualification, independent control-plane delivery and installed
+acceptance remain open.

@@ -386,10 +386,33 @@ samples. The peer must have UID and GID 61002. A missing or mismatched
 packet stops verification even if the file is visible.
 
 Linux `SO_PEERCRED` identifies the process at connection time. Neither end
-may pass the connection to another process. The startup authority must
-supply a fresh listener for this attempt, bind the expected invocation
-before worker startup and close the channel on every outcome. No installed
-listener or single-use startup authorization is enabled by this protocol.
+may pass the connection to another process. The private startup adapter owns the listener
+and closes both endpoints on return in their respective processes.
+
+### Single-use startup grant
+
+The [installer channel](../../internal/upgradegrant/start_channel_linux.go)
+binds an abstract Linux Unix socket before starting the service. The pending
+digests select a public name in the shared network namespace. An occupied
+name stops the attempt. The first connection consumes the listener even
+if the peer is wrong. A local process can therefore prevent progress.
+A service restart cannot reuse the listener.
+
+After durable `node_started` the installer compares the connecting PID
+with two observations of the service around the helper generation check.
+It checks both executables, the boot, invocation, dispatch interval and
+stopped identity. It sends the process ID and exact expected heartbeat
+once and closes the write direction. Both later health samples must
+still match the original processes. The installer separately requires
+the control plane to corroborate that heartbeat.
+
+The [agent](../../internal/nodeclient/upgrade_start_linux.go) checks the
+root peer and its own PID, invocation, node, saved identity, lock, pending
+pair and next sequence before the heartbeat. It uses the same connection
+for publication confirmation. Failure requires recovery. Neither a marker
+nor an environment variable grants authority. The installed command has
+yet to select this path before rotation and worker startup. Qualification
+must also preserve the observed state until verification finishes.
 
 ### Controlled node start
 
