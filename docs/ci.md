@@ -52,9 +52,10 @@ Go dependencies against its SPDX document, the notices and the checkout’s
 the cached module ZIPs offline. Missing inputs fail the job.
 
 On a normal manual dispatch to a GitHub-hosted runner, the lint
-step also verifies the module cache and builds twice with separate
-empty Go build caches. Both builds use the same source, toolchain,
-module cache and disposable key. Before executing the companion, the
+step verifies the module cache before disabling Go lookups. This can
+fetch transitive module metadata. Any change to go.mod or go.sum fails
+the step. It then builds twice with separate empty Go build caches.
+Both builds use the same source, toolchain, module cache and disposable key. Before executing the companion, the
 step compares the companion, archive, manifest and signature byte for
 byte. The build reports contain different output paths and are excluded.
 This checks repeatability on one runner. Pull requests and pushes keep
