@@ -91,7 +91,7 @@ func releaseRestoreAbort(t *testing.T, s *Store, cert *x509.Certificate, c *Comm
 // SNP-56 (a): for each terminal class, four counted failures keep the restore
 // held with no abort; the fifth records the terminal class and requests the
 // ordinary abort; a sixth changes nothing. The node's abort then releases
-// every hold and settles the restore operation as failed with the class, and
+// every restore hold and settles the operation as failed with the class, and
 // a replayed completion is idempotent.
 func TestPublicationRestoreTerminalFailureReleasesThroughAbort(t *testing.T) {
 	for _, class := range PublicationRestoreTerminalClasses {
@@ -147,15 +147,33 @@ func TestPublicationRestoreTerminalFailureReleasesThroughAbort(t *testing.T) {
 			if view, e = s.SnapshotRecovery(ctx, "operator", "project", PublicationBackend{}); e != nil || view.Restores[0].State != "failed_releasing" || !view.Restores[0].Failure.Terminal || view.Restores[0].Failure.TerminalClass != class || view.Restores[0].Actions["abort"].Eligible {
 				t.Fatal("view while releasing", view.Restores, e)
 			}
-			_, receipt := releaseRestoreAbort(t, s, cert, c)
-			if _, e = s.CompletePublicationRestoreAbort(ctx, cert, receipt); e != nil {
+			var stagingMiB, remoteMiB int64
+			if e = db.QueryRowContext(ctx, `SELECT f.staging_mib, p.remote_mib
+				FROM publication_restore_references f
+				JOIN snapshot_publication_reservations p ON p.publication_id=f.publication_id
+				WHERE f.operation_id=$1 AND f.publication_id=$2 AND f.released_at IS NULL
+				AND p.remote_released_at IS NULL`, c.OperationID, c.PublicationRestore.PublicationID).Scan(&stagingMiB, &remoteMiB); e != nil || stagingMiB <= 0 || remoteMiB <= 0 {
+				t.Fatal("expected restore staging and remote publication charges", e)
+			}
+			before := counts.Reserved
+			first, receipt := releaseRestoreAbort(t, s, cert, c)
+			replay, e := s.CompletePublicationRestoreAbort(ctx, cert, receipt)
+			if e != nil || replay.State != "released" || first.ReleasedAt == nil || replay.ReleasedAt == nil || !replay.ReleasedAt.Equal(*first.ReleasedAt) {
 				t.Fatal("completion replay", e)
 			}
 			if restoreHoldsHeld(t, db, m.ID) {
 				t.Fatal("holds not released")
 			}
+			// CKP-38: full release ends the disk charge through released_at.
 			var released bool
-			if e = db.QueryRowContext(ctx, `SELECT r.released_at IS NOT NULL AND r.compute_released_at IS NOT NULL AND f.released_at IS NOT NULL AND m.observed_state='deleted' FROM machine_reservations r JOIN publication_restore_references f ON f.machine_id=r.machine_id JOIN machines m ON m.id=r.machine_id WHERE r.machine_id=$1`, m.ID).Scan(&released); e != nil || !released {
+			if e = db.QueryRowContext(ctx, `SELECT r.released_at=$2 AND r.compute_released_at=$2
+				AND r.disk_released_at IS NULL AND f.released_at=$2 AND m.observed_state='deleted'
+				AND p.remote_released_at IS NULL AND p.remote_mib=$3
+				FROM machine_reservations r
+				JOIN publication_restore_references f ON f.machine_id=r.machine_id
+				JOIN machines m ON m.id=r.machine_id
+				JOIN snapshot_publication_reservations p ON p.publication_id=f.publication_id
+				WHERE r.machine_id=$1 AND f.publication_id=$4`, m.ID, *first.ReleasedAt, remoteMiB, c.PublicationRestore.PublicationID).Scan(&released); e != nil || !released {
 				t.Fatal("terminal accounting", e)
 			}
 			var observed []byte
@@ -181,6 +199,10 @@ func TestPublicationRestoreTerminalFailureReleasesThroughAbort(t *testing.T) {
 			}
 			if counts, e = s.ObservabilitySnapshot(ctx); e != nil || counts.PublicationRestoreTerminalUnreleased != 0 || stateCount(counts.PublicationRestoreTerminalFailuresRecent, class) != 1 {
 				t.Fatal("observability after release", e)
+			}
+			if before.DiskMiB-counts.Reserved.DiskMiB != c.ReservedDiskMiB+stagingMiB ||
+				before.VCPUs-counts.Reserved.VCPUs != c.ReservedVCPUs || before.MemoryMiB-counts.Reserved.MemoryMiB != c.ReservedMemoryMiB {
+				t.Fatalf("restore reservation delta after replay: before %+v after %+v", before, counts.Reserved)
 			}
 			// A late report after the release is answered with the record.
 			if v = reportRestoreFailure(t, s, cert, c, 99, class); !v.Terminal {

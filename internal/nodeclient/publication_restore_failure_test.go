@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -95,6 +96,7 @@ func corruptPublicationChunk(t *testing.T, backend *publicationTestBackend, cont
 type publicationRestorePairHarness struct {
 	t                     *testing.T
 	commands              map[string]machines.Command
+	abortHandler          http.Handler
 	abortGetFails         map[string]bool
 	abortFor              map[string]*machines.PublicationRestoreAbort
 	writeFails            map[string]bool
@@ -118,6 +120,13 @@ type publicationRestorePairHarness struct {
 	// reportFails answers the next n reports of an operation 503 before
 	// (lostReply) or without (reportFails) committing them.
 	reportFails, lostReply map[string]int
+}
+
+// Read a stable copy of the HTTP handler's reports between worker passes.
+func (h *publicationRestorePairHarness) reportSnapshot() []machines.PublicationRestoreFailureReport {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.reports)
 }
 
 // failureReport mirrors machines.Store.ReportPublicationRestoreFailure: a
@@ -175,6 +184,13 @@ func newPublicationRestorePairHarness(t *testing.T, backend snapshotpublication.
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/nodes/publication-restores/failure" {
 			h.failureReport(w, r)
+			return
+		}
+		h.mu.Lock()
+		handler := h.abortHandler
+		h.mu.Unlock()
+		if handler != nil {
+			handler.ServeHTTP(w, r)
 			return
 		}
 		if r.URL.Path == "/v1/nodes/publication-restores/abort-drain" {
@@ -791,7 +807,9 @@ func TestPublicationRestoreTerminalAtFifthCountedFailure(t *testing.T) {
 				backend.mu.Unlock()
 			}
 			c, h := newPublicationRestorePairHarness(t, backend, low, high)
+			h.mu.Lock()
 			h.cp = true
+			h.mu.Unlock()
 			for attempt := 1; attempt <= machines.PublicationRestoreTerminalAttempts; attempt++ {
 				f := h.passUntilImport(c, low.OperationID)
 				if len(f) != 1 || string(f[0].Class) != class || f[0].Counted != attempt || f[0].Terminal != (attempt == machines.PublicationRestoreTerminalAttempts) {
@@ -799,14 +817,15 @@ func TestPublicationRestoreTerminalAtFifthCountedFailure(t *testing.T) {
 				}
 			}
 			ids := map[string]bool{}
-			for _, r := range h.reports {
+			reports := h.reportSnapshot()
+			for _, r := range reports {
 				if r.OperationID != low.OperationID || r.Class != class || ids[r.AttemptID] {
 					t.Fatalf("report %+v", r)
 				}
 				ids[r.AttemptID] = true
 			}
-			if len(h.reports) != machines.PublicationRestoreTerminalAttempts {
-				t.Fatal("reports", len(h.reports))
+			if len(reports) != machines.PublicationRestoreTerminalAttempts {
+				t.Fatal("reports", len(reports))
 			}
 			begins, opens := h.begins[low.OperationID], h.opens.Load()
 			// The abort the control plane requested is acted on at the next
@@ -819,7 +838,7 @@ func TestPublicationRestoreTerminalAtFifthCountedFailure(t *testing.T) {
 			if s, _, err := c.readPublicationRestore(low); err != nil || s.Abort == nil || s.Abort.AbortOperationID != strings.Repeat("e", 32) || s.Prepared != nil {
 				t.Fatal("terminal abort not journaled", err)
 			}
-			if h.begins[low.OperationID] != begins || h.opens.Load() != opens || len(h.reports) != machines.PublicationRestoreTerminalAttempts {
+			if h.begins[low.OperationID] != begins || h.opens.Load() != opens || len(h.reportSnapshot()) != machines.PublicationRestoreTerminalAttempts {
 				t.Fatal("terminal restore imported or reported again")
 			}
 		})
@@ -832,7 +851,9 @@ func TestPublicationRestoreMixedClassesCountOnlyTerminal(t *testing.T) {
 	low, high, backend := publicationRestorePairFixture(t)
 	corruptPublicationChunk(t, backend, "rooA")
 	c, h := newPublicationRestorePairHarness(t, backend, low, high)
+	h.mu.Lock()
 	h.cp = true
+	h.mu.Unlock()
 	// high would import, and fail too while the backend is down: its import
 	// is already prepared in the helper, so it never opens the backend.
 	spec, _ := high.PublicationRestoreSpec()
@@ -848,8 +869,8 @@ func TestPublicationRestoreMixedClassesCountOnlyTerminal(t *testing.T) {
 			t.Fatalf("step %d: %+v", i, f)
 		}
 	}
-	if len(h.reports) != 8 || h.reports[1].Class != "backend_unavailable" {
-		t.Fatal("reports", h.reports)
+	if reports := h.reportSnapshot(); len(reports) != 8 || reports[1].Class != "backend_unavailable" {
+		t.Fatal("reports", reports)
 	}
 }
 
@@ -860,8 +881,10 @@ func TestPublicationRestoreFailureReportRetriedIdempotently(t *testing.T) {
 	low, high, backend := publicationRestorePairFixture(t)
 	corruptPublicationChunk(t, backend, "rooA")
 	c, h := newPublicationRestorePairHarness(t, backend, low, high)
+	h.mu.Lock()
 	h.cp = true
 	h.reportFails[low.OperationID] = 1
+	h.mu.Unlock()
 	if f := h.passUntilImport(c, low.OperationID); len(f) != 1 || f[0].Counted != 0 {
 		t.Fatalf("unacknowledged report %+v", f)
 	}
@@ -869,27 +892,29 @@ func TestPublicationRestoreFailureReportRetriedIdempotently(t *testing.T) {
 	if err := c.ReconcilePublicationRestores(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.reports) != 2 || h.reports[0].AttemptID != h.reports[1].AttemptID || h.counted[low.OperationID] != 1 {
-		t.Fatal("pending report not resent once", h.reports)
+	if reports := h.reportSnapshot(); len(reports) != 2 || reports[0].AttemptID != reports[1].AttemptID || h.counted[low.OperationID] != 1 {
+		t.Fatal("pending report not resent once", reports)
 	}
+	h.mu.Lock()
 	h.lostReply[low.OperationID] = 1
+	h.mu.Unlock()
 	h.passUntilImport(c, low.OperationID)
 	if err := c.ReconcilePublicationRestores(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.reports) != 4 || h.reports[2].AttemptID != h.reports[3].AttemptID || h.reports[2].AttemptID == h.reports[1].AttemptID || h.counted[low.OperationID] != 2 {
-		t.Fatal("lost reply counted twice or not resent", h.reports, h.counted)
+	if reports := h.reportSnapshot(); len(reports) != 4 || reports[2].AttemptID != reports[3].AttemptID || reports[2].AttemptID == reports[1].AttemptID || h.counted[low.OperationID] != 2 {
+		t.Fatal("lost reply counted twice or not resent", reports, h.counted)
 	}
 	// Nothing pending: an idle pass sends nothing.
-	if err := c.ReconcilePublicationRestores(context.Background()); err != nil || len(h.reports) != 4 {
-		t.Fatal("idle pass reported", err, len(h.reports))
+	if err := c.ReconcilePublicationRestores(context.Background()); err != nil || len(h.reportSnapshot()) != 4 {
+		t.Fatal("idle pass reported", err, len(h.reportSnapshot()))
 	}
 	h.mu.Lock()
 	h.cp = false
 	h.mu.Unlock()
 	h.passUntilImport(c, low.OperationID)
-	if err := c.ReconcilePublicationRestores(context.Background()); err != nil || len(h.reports) != 4 || h.refused != 1 {
-		t.Fatal("refused report resent", err, len(h.reports), h.refused)
+	if err := c.ReconcilePublicationRestores(context.Background()); err != nil || len(h.reportSnapshot()) != 4 || h.refused != 1 {
+		t.Fatal("refused report resent", err, len(h.reportSnapshot()), h.refused)
 	}
 }
 
@@ -900,8 +925,10 @@ func TestPublicationRestoreFailureReportReplacedByNewerFailure(t *testing.T) {
 	low, high, backend := publicationRestorePairFixture(t)
 	corruptPublicationChunk(t, backend, "rooA")
 	c, h := newPublicationRestorePairHarness(t, backend, low, high)
+	h.mu.Lock()
 	h.cp = true
 	h.reportFails[low.OperationID] = 3
+	h.mu.Unlock()
 	h.passUntilImport(c, low.OperationID)
 	// Past the backoff: the pending report is resent (503), the import fails
 	// again and its new report replaces the pending one (503).
@@ -912,7 +939,7 @@ func TestPublicationRestoreFailureReportReplacedByNewerFailure(t *testing.T) {
 	if err := c.ReconcilePublicationRestores(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	r := h.reports
+	r := h.reportSnapshot()
 	if len(r) != 4 || r[0].AttemptID != r[1].AttemptID || r[2].AttemptID != r[3].AttemptID || r[2].AttemptID == r[0].AttemptID {
 		t.Fatal("newer failure did not replace the pending report", r)
 	}
@@ -949,14 +976,16 @@ func TestPublicationRestoreInterruptedChunkNeverCountsTowardAbort(t *testing.T) 
 			}}
 			backend.interrupt.Store(true)
 			c, h := newPublicationRestorePairHarness(t, backend, low)
+			h.mu.Lock()
 			h.cp = true
+			h.mu.Unlock()
 			id := low.OperationID
 			for attempt := 1; attempt <= machines.PublicationRestoreTerminalAttempts; attempt++ {
 				f := h.passUntilImport(c, id)
 				if len(f) != 1 || f[0].Class != PublicationRestoreStoreUnreadable || f[0].Counted != 0 || f[0].Terminal {
 					t.Fatalf("interrupted chunk attempt %d: %+v", attempt, f)
 				}
-				if len(h.reports) != attempt || h.reports[attempt-1].Class != "store_unreadable" || h.counted[id] != 0 || h.terminal[id] || h.seals[id] != 0 || h.aborts[id] != 0 || !bytes.Equal(h.written[id], make([]byte, 8)) {
+				if reports := h.reportSnapshot(); len(reports) != attempt || reports[attempt-1].Class != "store_unreadable" || h.counted[id] != 0 || h.terminal[id] || h.seals[id] != 0 || h.aborts[id] != 0 || !bytes.Equal(h.written[id], make([]byte, 8)) {
 					t.Fatal("partial chunk counted, written or settled", attempt)
 				}
 			}
@@ -989,7 +1018,9 @@ func TestPublicationRestoreInterruptedManifestNeverCountsTowardAbort(t *testing.
 				}}
 				backend.interrupt.Store(true)
 				c, h := newPublicationRestorePairHarness(t, backend, command)
+				h.mu.Lock()
 				h.cp = true
+				h.mu.Unlock()
 				wantBegins := 0
 				for attempt := 1; attempt <= machines.PublicationRestoreTerminalAttempts; attempt++ {
 					reads.Store(0)
@@ -997,8 +1028,8 @@ func TestPublicationRestoreInterruptedManifestNeverCountsTowardAbort(t *testing.
 					if len(failures) != 1 || failures[0].Class != PublicationRestoreStoreUnreadable || failures[0].Counted != 0 || failures[0].Terminal {
 						t.Fatalf("interrupted manifest attempt %d: %+v", attempt, failures)
 					}
-					if len(h.reports) != attempt || h.reports[attempt-1].Class != "store_unreadable" || h.counted[id] != 0 || h.terminal[id] {
-						t.Fatalf("attempt %d: unexpected control plane reports: %+v", attempt, h.reports)
+					if reports := h.reportSnapshot(); len(reports) != attempt || reports[attempt-1].Class != "store_unreadable" || h.counted[id] != 0 || h.terminal[id] {
+						t.Fatalf("attempt %d: unexpected control plane reports: %+v", attempt, reports)
 					}
 					if stage == "after-begin" {
 						wantBegins++
