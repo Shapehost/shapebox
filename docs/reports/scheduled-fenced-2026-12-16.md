@@ -179,3 +179,17 @@ The object store stopped, database and role cleanup checks passed and
 both outer PostgreSQL servers stopped. This single hosted run used one
 machine and a fixture key. Independent storage, installed custody, guest
 boot and recovery objectives remain open.
+
+## Shipped schedule review on 25 December
+
+All five `TestShipped` cases in the [packaging tests](../../internal/releasebuild/packaging_test.go)
+passed under the race detector. The new schedule check reads the shipped
+units. It requires a daily 02:30 UTC trigger, 30 minutes of random delay,
+one minute of accuracy, persistent catch-up and installation under
+`timers.target`. Extra timer directives, including a different target
+service, fail the check. The matching service must run the scheduled
+backup command as `shapebox-cp` with the reviewed configuration path
+and a two-hour start timeout.
+
+This verifies the files supplied to operators. Installed overrides, actual
+timer firings and independent recovery still need [operational evidence](../runbooks/control-plane-backup-schedule.md#run-once-and-check).
