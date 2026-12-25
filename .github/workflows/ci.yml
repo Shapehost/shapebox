@@ -112,6 +112,8 @@ jobs:
         run: go test -count=1 ./internal/docscheck
 
       - name: Test Linux AMD64 archive with its own companion
+        env:
+          SHAPEBOX_REPEAT_RELEASE: ${{ github.event_name == 'workflow_dispatch' && runner.environment == 'github-hosted' }}
         run: bash scripts/ci/release-roundtrip.sh
 
   unit:

@@ -13,17 +13,40 @@ base=$work/out/shapebox-$version-linux-amd64
 # with the network disabled for Go lookups, including nested go list calls.
 export CI_MODULES=$(go env GOMODCACHE)
 export GOPROXY=off
+unset CI_BUILD_CACHE
 cat > "$work/go-offline" <<'WRAPPER'
 #!/bin/sh
 export GOMODCACHE="$CI_MODULES" GOPROXY=off
+if [ -n "${CI_BUILD_CACHE:-}" ]; then export GOCACHE="$CI_BUILD_CACHE"; fi
 exec go "$@"
 WRAPPER
 chmod 700 "$work/go-offline"
 openssl genpkey -algorithm ed25519 -out "$work/key"
 openssl pkey -in "$work/key" -pubout -out "$work/pub"
-go run ./cmd/release-build --go "$work/go-offline" --output "$work/out" \
-    --compat scripts/ci/testdata/compat.json --signing-key-file "$work/key" --version "$version" > "$work/result"
+build_release() {
+    go run ./cmd/release-build --go "$work/go-offline" --output "$work/$1" \
+        --compat scripts/ci/testdata/compat.json --signing-key-file "$work/key" --version "$version" > "$work/$1.result"
+}
+case ${SHAPEBOX_REPEAT_RELEASE:-false} in
+    true)
+        go mod verify
+        # The builder strips GO* variables. The wrapper must also select
+        # the new cache for each nested go build and go list.
+        for pass in out repeat; do
+            mkdir "$work/$pass.cache"
+            GOCACHE="$work/$pass.cache" CI_BUILD_CACHE="$work/$pass.cache" build_release "$pass"
+        done
+        ;;
+    false) build_release out ;;
+    *) exit 1 ;;
+esac
 rm "$work/key"
+if [[ ${SHAPEBOX_REPEAT_RELEASE:-false} == true ]]; then
+    for suffix in shapebox tar.gz manifest.json manifest.sig; do
+        cmp "$base.$suffix" "$work/repeat/${base##*/}.$suffix"
+    done
+    echo 'Two fresh Go caches produced identical companion, archive, manifest and signature'
+fi
 auth=(--trusted-key "$work/pub" --manifest "$base.manifest.json" --signature "$base.manifest.sig")
 python3 -IB scripts/release/verify-bootstrap-v4.py "${auth[@]}" \
     --companion "$base.shapebox" --version "$version" --openssl /usr/bin/openssl

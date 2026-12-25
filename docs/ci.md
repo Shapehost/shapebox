@@ -51,6 +51,15 @@ Go dependencies against its SPDX document, the notices and the checkout’s
 `go.sum`. It also compares licence text with the pinned Go toolchain and
 the cached module ZIPs offline. Missing inputs fail the job.
 
+On a normal manual dispatch to a GitHub-hosted runner, the lint
+step also verifies the module cache and builds twice with separate
+empty Go build caches. Both builds use the same source, toolchain,
+module cache and disposable key. Before executing the companion, the
+step compares the companion, archive, manifest and signature byte for
+byte. The build reports contain different output paths and are excluded.
+This checks repeatability on one runner. Pull requests and pushes keep
+the single build.
+
 The [test declaration](../scripts/ci/testdata/compat.json) applies only
 to `v0.0.0-ci`. The builder inserts the checkout commit into the signed
 version 2 record. The [extraction check](../scripts/ci/check_release_extract.py)

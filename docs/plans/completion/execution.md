@@ -8627,3 +8627,22 @@ plus two synthetic pass lines, the runner refused each of 47 individual
 omissions and an extra skip in each suite. This checks selection only.
 The two new cross-process cases still need Linux execution. Installed
 interruption and terminal recovery remain open.
+
+## Native archive and approval reload on 25 December
+
+At `f7d243148` the [native Linux AMD64 job](https://github.com/Shapehost/shapebox/actions/runs/51713362245/job/159862542145)
+passed the README companion extraction, checked the 18-file CI archive
+and verified the separate metadata receipt. The archive SHA-256 was
+`25c4474a40309498453a60c792df4d068e56a64c880cf6ba05ae1d05559ba49e`.
+This was a single build with the CI compatibility declaration and
+disposable key. It does not qualify the earlier 17-file lab archive.
+
+The [repeat build check](../../ci.md#linux-amd64-archive-test) accepted
+matching synthetic outputs and refused independent changes to the archive,
+companion, manifest and signature. Native repeat execution, independent
+reproduction and release signing remain separate checks.
+
+At `cfafcfa7f` the [separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51714438946/job/159865976630)
+reported 64 Go passes including subtests and no skips. Both seeded and
+archive restores required all five approval reload refusals. No temporary
+databases or test roles remained and both PostgreSQL servers stopped.
