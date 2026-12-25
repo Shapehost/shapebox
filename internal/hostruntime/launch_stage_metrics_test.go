@@ -111,8 +111,15 @@ func TestPersistentBootEntersEveryLaunchStage(t *testing.T) {
 	if !regexp.MustCompile(`defer func\(\) \{\n\t\tif err != nil \{\n\t\t\tlaunch\.beforeCleanup\(\)\n`).MatchString(src) {
 		t.Fatal("failed launch timing must be captured at cleanup entry")
 	}
-	if !regexp.MustCompile(`stage = launch\.enter\("runtime_artifacts"\)\n\tlaunch\.artifactBudget\(ctx\)\n\tlaunch\.artifact\(artifactCopy\)`).MatchString(src) {
+	beforeCopy, _, found := bytes.Cut(b, []byte("copyPinned("))
+	if !found || !bytes.Contains(beforeCopy, []byte("stage = launch.enter(\"runtime_artifacts\")\n\tlaunch.artifactBudget(ctx)")) {
 		t.Fatal("artifact budget must use the launch context before copying")
+	}
+	if !bytes.HasSuffix(beforeCopy, []byte("launch.artifact(artifactCopy, item.role)\n\t\tif e = ")) {
+		t.Fatal("each executable copy must start its own timed interval")
+	}
+	if !bytes.Contains(b, []byte("launch.artifact(artifactCopy, role)\n\t\t\te = copyPinned(ctx, item.a, dest,")) {
+		t.Fatal("each kernel or initrd copy must start its own timed interval")
 	}
 	enters := regexp.MustCompile(`\n\tstage :?= launch\.enter\("([a-z_]+)"\)`).FindAllStringSubmatch(src, -1)
 	if len(enters) != len(LaunchStages) {
