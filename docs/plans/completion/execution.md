@@ -8100,6 +8100,26 @@ customer route and access fencing and the full disaster recovery case.
 No temporary databases or roles remained and both servers stopped.
 This run predates the additional customer record reload assertions.
 
+## Offline browser packages on 25 December
+
+PR #1264 merged as `8e128dd4278543c2ade6931c96e0cae32364c23a`.
+Both parents matched the reviewed base and head. The merge tree matched
+the tested head `6b7e9d86c`. The [restore job](https://github.com/Shapehost/shapebox/actions/runs/51728198512/job/159910768771)
+recorded 81 passes without skips across two PostgreSQL clusters using
+an in-memory artifact backend. Both clusters stopped and the fixture left
+no database or role behind. The [Linux inventory](https://github.com/Shapehost/shapebox/actions/runs/51728198502/job/159910768465)
+recorded 479 passes without skips, including seven fresh assignment issuers.
+The [browser job](https://github.com/Shapehost/shapebox/actions/runs/51728198458/job/159910768543)
+covered fresh and replay paths in Chromium and ten snapshot adapter tests.
+
+The [W1](../../runbooks/m3-loopback-origin.md) and
+[cold navigation](../../runbooks/m3-cold-navigation.md) tables retain
+the PR #1188 hashes as historical records. The new tables match ten W1
+and eight cold source files at the verified merge. Two independent stages
+of each package produced identical sets of nine files with no live
+configuration. Installed drills, visual review and live object storage
+verification remain open.
+
 ## Combined publication shutdown checks on 25 December
 
 The [listener integration test](../../../internal/httpapi/preview_publication_integration_test.go)

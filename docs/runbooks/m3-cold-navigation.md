@@ -81,7 +81,7 @@ installed run and visual review open.
 The subsequent [manifest damage checks](../reports/m4-recovery-display-2026-12-14.md)
 through `8f0952b62` keep the fixture CLI open through the refresh and
 wait for both invalid manifests. The shared Playwright loader is unchanged.
-Both offline stagers now require companion SHA-256
+At that revision both offline stagers required companion SHA-256
 `f75c5ae94d0bc95f95cd89e853d5180f0e334b2023a168639bceb8c35ec9deab`.
 Two fresh cold packages matched byte for byte with staging manifest SHA-256
 `b08a2063e1f8edecb18752238b43ebefa1480c42659de192af764e0207f29d7c`.
@@ -117,22 +117,11 @@ review the actual configuration and include these hashes in the run
 inventory. The [installed scope](#before-an-installed-run) and
 [human review](#review-the-private-frame) remain required.
 
-## Reviewed cold package
+## Historical cold package for PR 1188
 
-> **25 December publication hold.** The updated snapshot adapter checks
-> disabled restore controls on both viewports. Its shared browser loader
-> is unchanged. Two fresh offline packages matched byte for byte with
-> manifest SHA-256
-> `3fb76d79a9af3a10fc261797a359f35324dc4848fd84b743a97aabcbc238e658`.
-> Keep the published table below with its original revision. Do not mix
-> it with this checkout or use the new package for a drill until its
-> source merge and generated files have been verified and published.
-
-Use PR #1188 merge `b955ba9fb7aad05b7f89e3e72fa9395034b72480`.
-The [stager](../../scripts/lab/m3_browser_executor/stage_cold_navigation.py)
-generates a separate entry point, executor and validator for BRW-27.
-Check the source column before staging and the staged column afterward.
-Use the staged executor digest for this case. Keep W1 unchanged.
+PR #1188 merge `b955ba9fb7aad05b7f89e3e72fa9395034b72480`. The persistent workflow adapter checked the gateway
+close reason for viewer input and revocation. These pins apply only to
+that earlier package.
 
 | File | Source SHA-256 | Staged SHA-256 |
 | --- | --- | --- |
@@ -147,8 +136,47 @@ Use the staged executor digest for this case. Keep W1 unchanged.
 | `config.template.json` | — | `6878f680b45480199edd1ea76a58d61b258177cf4029ad818efa98eeb64fe140` |
 | `staging-manifest.json` | — | `ea0f9fca2a64eeb83aea52c130db31a519fb0ca7c9264c4ae587e2ef07122e77` |
 
-Two offline packages matched byte for byte. The shared browser adapter
-now checks the gateway close reason for viewer input and revocation.
+## Offline cold package review
+
+After publication, set `merge` to the full merge ID in the reviewed
+table and `STAGE_DIR` to a new absolute path under a private directory.
+Use a clean checkout with local Git history. Stop on any failure.
+
+```sh
+python3 -IB scripts/lab/m3_executor_review.py --cold --merge "$merge"
+python3 -IB scripts/lab/m3_browser_executor/stage_cold_navigation.py --output "$STAGE_DIR"
+python3 -IB scripts/lab/m3_executor_review.py --cold --merge "$merge" --stage "$STAGE_DIR"
+```
+
+The first check compares eight source files against the table and
+the merge blobs. The last repeats that check and compares all nine
+private files against the staged column, including the rewritten entry
+point, executor and validator. Run it before validation or configuration.
+A match establishes package identity only. Keep the W1 package separate.
+
+## Reviewed cold package
+
+Use PR #1264 merge `8e128dd4278543c2ade6931c96e0cae32364c23a`.
+The [stager](../../scripts/lab/m3_browser_executor/stage_cold_navigation.py)
+generates a separate entry point, executor and validator for BRW-27.
+Check the source column before staging and the staged column afterward.
+Use the staged executor digest for this case. Keep W1 unchanged.
+
+| File | Source SHA-256 | Staged SHA-256 |
+| --- | --- | --- |
+| `stage_cold_navigation.py` | `55f5a0b539e9b04d6c9bbc60439dbd7acb29bb674b9f163e371862dca8b9fa60` | — |
+| `entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` | `25aba96ec018457478622f9fd2806842a984602937111bf77b00c2c5e9a6caec` |
+| `executor.py` | `2b8dbde3efc1c257afce42518a82467d199c3407b1550deecad1730064918a99` | `57838555b8c7d243698cd37e2632c537f53e16244821e84a86dc0341551706ce` |
+| `guardian.py` | `77faf7c5b3852b430f82fbe9673f03ed63fb29a15a035521eaa8f06168709d27` | `77faf7c5b3852b430f82fbe9673f03ed63fb29a15a035521eaa8f06168709d27` |
+| `validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` | `572955367e0ca822444e6ee4356c484c6b4934838cec04a234327e2a5ec616bf` |
+| `persistent_workflow_browser.mjs` | `f2ff145c7b22cc8683924d1f38866113f1bbb32e29bb5fef86b63b07ae79aae8` | `f2ff145c7b22cc8683924d1f38866113f1bbb32e29bb5fef86b63b07ae79aae8` |
+| `snapshot_recovery_browser.mjs` | `0a089b59b1710a73b1d3077c11d6e65cbee5974494068d7d947d525a62282ff3` | `0a089b59b1710a73b1d3077c11d6e65cbee5974494068d7d947d525a62282ff3` |
+| `m3_fm_cold_navigation.mjs` | `270c806af179557e5d0c7f7c0634d4ce934158d3aaf580836d5fe734791f7e1a` | `270c806af179557e5d0c7f7c0634d4ce934158d3aaf580836d5fe734791f7e1a` |
+| `config.template.json` | — | `48bb090befa089daf93d920f49649541c89eaacaad0e857fe5f6f8879af54a6b` |
+| `staging-manifest.json` | — | `3fb76d79a9af3a10fc261797a359f35324dc4848fd84b743a97aabcbc238e658` |
+
+Two offline packages matched byte for byte. The snapshot recovery adapter
+checks disabled restore controls on both viewports.
 Repeat the [executor checks](../../scripts/lab/m3_browser_executor/README.md)
 with this package before an installed run. The earlier VM results apply
 only to PR #1174. The [installed scope](#before-an-installed-run) and
