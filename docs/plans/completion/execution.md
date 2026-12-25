@@ -10587,3 +10587,20 @@ at PR head `86b6a77d2` confirmed matching archive and companion payloads
 from both builders. The companion SHA-256 was
 `c0d14e99bac834882aebd232a00cbb006971350574774eb5907eaa3bd7dced3f`.
 This covers the disposable Linux AMD64 build only.
+
+### Service packaging and hosted witness checks on 25 December
+
+S09 now compares the three systemd units and sysusers configuration
+against the authenticated manifest and [pinned Git source](../../../scripts/lab/release_source_packaging.py).
+Both reproduction builders require this check. The public checker also
+compares anonymous downloads for all four paths. All 89 release source
+tests and 18 CI tests passed. A local comparison used synthetic entries
+and the four real Git blobs at `762a70892`. Verification on generated
+archives and anonymous publication remain separate pending checks.
+
+S04 [ordinary review and pre-apply](https://github.com/Shapehost/shapebox/actions/runs/51847726566/job/160293076809)
+at `86b6a77d2` rejected the opposite signature purpose on Linux.
+[Private streams](https://github.com/Shapehost/shapebox/actions/runs/51848487662/job/160295516114)
+at `6d4d05317` passed seven exchange cases, ordinary and paired issuer
+restart and joint cold handoff. These results precede the separate SQL
+witness signer.

@@ -123,6 +123,11 @@ class BuildInfo(unittest.TestCase):
                     default = review.compare(manifest, 'pin', None, None, archive=archive)
                     self.assertNotIn('browser_checks', default)
                     browser.assert_not_called()
+                    self.assertNotIn('packaging_sha256', default)
+                    with patch.object(review, 'check_packaging', return_value={'unit': 'digest'}) as units:
+                        result = review.compare(manifest, 'pin', None, None, archive=archive, packaging=True)
+                        units.assert_called_once_with(fixture.REV, {e['path']: e for e in entries})
+                        self.assertEqual(result, dict(default, packaging_sha256={'unit': 'digest'}))
                     result = review.compare(manifest, 'pin', None, None, archive=archive, browser=True)
                     browser.assert_called_once_with(fixture.REV, self.files)
                     self.assertEqual(result, dict(default, browser_checks=checks))
@@ -132,13 +137,14 @@ class BuildInfo(unittest.TestCase):
 
     def test_browser_cli_failure_emits_no_report(self):
         args = ['--manifest', 'manifest', '--manifest-sha256', 'pin', '--extracted', 'tree',
-                '--go', '/trusted/go', '--browser']
+                '--go', '/trusted/go', '--browser', '--packaging']
         out, err = io.StringIO(), io.StringIO()
         with patch.object(review, 'read_manifest', return_value=b'manifest'), \
                 patch.object(review, 'compare', side_effect=ValueError('vendor digest mismatch')) as compare, \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             self.assertEqual(review.main(args), 1)
         self.assertIs(compare.call_args.kwargs['browser'], True)
+        self.assertIs(compare.call_args.kwargs['packaging'], True)
         self.assertEqual(out.getvalue(), '')
         self.assertTrue(err.getvalue())
 

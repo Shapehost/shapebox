@@ -225,8 +225,14 @@ containing the authenticated manifest commit. The checker reads that
 commit's blobs, compares LICENSE and NOTICE, and verifies browser licence
 texts and vendor hashes against the notices, provenance and SPDX inventory.
 The JSON `browser_checks` object reports `browser_licences` and
-`vendor_payloads`. Both Linux AMD64 reproduction builders require this
-comparison. Use the public source checker below to establish publication
+`vendor_payloads`.
+
+Add `--packaging` to compare the signed sizes, modes and SHA-256 digests
+of the three systemd units and sysusers configuration with regular Git
+blobs under `packaging/` at the same commit. The archive entries must
+use mode 0644. The JSON `packaging_sha256` map records the four source
+digests. Both Linux AMD64 reproduction builders require the browser and
+packaging checks. Use the public source checker below to establish publication
 on main separately.
 
 ### Automated comparison for a release on main
@@ -249,10 +255,12 @@ The checker supports the current Linux AMD64 format 4 and reviewed noVNC
 with the authenticated manifest. These are the five SPDX documents,
 `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`. It compares each SPDX program with the manifest, including the version,
 size, digest and licence declarations. It reads the public main reference
-and downloads ten files over anonymous HTTPS with no redirects.
+and downloads fourteen files over anonymous HTTPS with no redirects.
 It compares the five files above, three additional licence files for
 pako, xterm.js and addon-fit, and two version records with Git at the
-release commit. It checks the source link, patch list, control-plane
+release commit. It also checks the four public packaging files against
+the [local Git and signed manifest comparison](../scripts/lab/release_source_packaging.py).
+It checks the source link, patch list, control-plane
 SPDX entries and attributed licence text in the notices.
 
 The [Go comparison](../scripts/lab/release_source_go.py) checks all five

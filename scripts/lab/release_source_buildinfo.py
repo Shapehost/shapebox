@@ -14,6 +14,7 @@ from release_source_go import check_go_notices
 from release_source_licences import check_texts
 from release_source_manifest import BINARIES, _read, check_manifest, git, read_manifest
 from release_source_notices import MODULE, TOOLCHAIN, _document, _index
+from release_source_packaging import check_packaging
 from release_source_vendor import check_local_browser
 
 
@@ -120,7 +121,7 @@ def check_manifest_programs(manifest, files):
     return entries
 
 
-def compare(manifest, pin, extracted, go, module_cache=None, archive=None, *, browser=False):
+def compare(manifest, pin, extracted, go, module_cache=None, archive=None, *, browser=False, packaging=False):
     commit, files = check_manifest(manifest, pin, extracted)
     entries = check_manifest_programs(manifest, files)
     if archive is None:
@@ -140,6 +141,8 @@ def compare(manifest, pin, extracted, go, module_cache=None, archive=None, *, br
                   embedded_dependencies={name: len(deps) for name, deps in embedded.items()})
     if browser:
         result['browser_checks'] = check_local_browser(commit, files)
+    if packaging:
+        result["packaging_sha256"] = check_packaging(commit, entries)
     return result
 
 
@@ -148,6 +151,7 @@ def main(argv=None):
     parser.add_argument('--manifest', required=True, type=Path)
     parser.add_argument('--manifest-sha256', required=True, help='independently authenticated digest')
     parser.add_argument('--extracted', required=True, type=Path, help='verified metadata directory')
+    parser.add_argument('--packaging', action='store_true', help='compare packaged units and account configuration with local Git')
     parser.add_argument('--browser', action='store_true', help='also compare browser licences and payloads with local Git')
     parser.add_argument('--archive', type=Path, help='read binary bytes from this release archive instead of bin/')
     parser.add_argument('--go', required=True, type=Path, help='trusted local Go 1.27.3 executable')
@@ -155,7 +159,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         manifest = read_manifest(args.manifest)
-        result = compare(manifest, args.manifest_sha256, args.extracted, args.go, args.module_cache, args.archive, browser=args.browser)
+        result = compare(manifest, args.manifest_sha256, args.extracted, args.go, args.module_cache, args.archive,
+                         browser=args.browser, packaging=args.packaging)
     except (ValueError, OSError, subprocess.SubprocessError, RecursionError):
         print('Offline release source comparison failed.', file=sys.stderr)
         return 1

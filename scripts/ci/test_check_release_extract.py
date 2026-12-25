@@ -81,7 +81,7 @@ class CIExtraction(unittest.TestCase):
             raw = (self.root / 'manifest').read_bytes()
             self.compare.assert_called_once_with(raw, hashlib.sha256(raw).hexdigest(), self.tree, self.root / 'go',
                                                  module_cache=self.root / 'module-cache', archive=self.root / 'archive',
-                                                 browser=True)
+                                                 browser=True, packaging=True)
         else:
             self.compare.assert_not_called()
 
