@@ -9305,3 +9305,13 @@ At `cd2d521b7`, the [restore job](https://github.com/Shapehost/shapebox/actions/
 passed `TestCustomerDNSReviewHandoff` with a pinned file and simulated DNS.
 The [build comparison](../../reports/merged-build-2026-12-14.md#reviewed-verifier-inputs-on-25-december)
 covers the CI test merge only.
+
+### Mixed assignment comparison on 25 December
+
+S04 adds a [read-only comparison](../../design/teardown-inventory-issuer.md#mixed-owner-evidence-within-one-installation)
+for a snapshot pair and an ordinary assignment in the same installation.
+The joint test requires three fresh pre-apply responses and refusal on a
+new attempt when the second administrator loses privileges. Linux vet
+passed with integration tags. Hosted execution remains pending. The
+fixture cannot establish independent custody for the 32 retained markers.
+No installed action or gate decision follows from this comparison.

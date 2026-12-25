@@ -111,19 +111,7 @@ func (p *planner) confirmPairedPlan(ctx context.Context, host Host, installPath,
 		return errInventoryPreview
 	}
 	defer planFile.close()
-	canonical, err := json.MarshalIndent(p.ip, "", "  ")
-	if err != nil {
-		return errInventoryPreview
-	}
-	canonical = append(canonical, '\n')
-	originalFile := func() bool {
-		raw, err := planFile.contents(ctx)
-		if err != nil || FileSHA256(raw) != original.PlanFile || !bytes.Equal(raw, canonical) {
-			return false
-		}
-		parsed, err := serviceinstall.ParsePlan(raw)
-		return err == nil && parsed.Digest == original.PlanDigest && planFile.matches(ctx)
-	}
+	originalFile := p.originalInstallerCheck(ctx, planFile, original)
 	scope, root := p.pairedOutput, p.pairedOutput.root
 	matches := func() bool {
 		if ctx.Err() != nil || !reviewedFile() || !originalFile() || p.pairedOutput != scope || scope.root != root || scope.review.blockedDigest != p.blockedDigest || !p.installationLockMatches(host) {
@@ -165,4 +153,20 @@ func (p *planner) confirmPairedPlan(ctx context.Context, host Host, installPath,
 		return errInventoryPreview
 	}
 	return nil
+}
+
+func (p *planner) originalInstallerCheck(ctx context.Context, planFile *inventoryInputFile, original teardownproof.Installation) func() bool {
+	canonical, err := json.MarshalIndent(p.ip, "", "  ")
+	if err != nil {
+		return func() bool { return false }
+	}
+	canonical = append(canonical, '\n')
+	return func() bool {
+		raw, err := planFile.contents(ctx)
+		if err != nil || FileSHA256(raw) != original.PlanFile || !bytes.Equal(raw, canonical) {
+			return false
+		}
+		parsed, err := serviceinstall.ParsePlan(raw)
+		return err == nil && parsed.Digest == original.PlanDigest && planFile.matches(ctx)
+	}
 }

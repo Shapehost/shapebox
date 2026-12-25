@@ -1454,7 +1454,15 @@ plan, intent, completion and qualification against the reviewed result.
 It keeps the same ten assignment pins as an ordinary review and rejects
 journal-only authority. The output is a commitment for custody.
 
-A simulated walk exercises this binding in isolation. A complete locked
-mixed pre-apply review still requires fresh control-plane replies.
-Unassigned owners and histories from different installations remain
-blocked. Version 1 apply remains unchanged.
+The [read-only pre-apply comparison](../../internal/nodeteardown/inventory_mixed_preapply_linux.go)
+requires an explicit mixed review. It checks the selected candidate
+against the blocked plan under the original DATA lock and reopens the
+installer file and assignment record. Three fresh responses bind that
+plan to the current administrators and history. After the final checkpoint
+read the reviewer rebuilds the blocked plan and walks the workspace again.
+The caller receives only success or refusal.
+
+The [joint fixture](../../internal/nodeteardown/joint_mixed_assignment_linux_test.go)
+combines one cold snapshot pair and one standalone assignment. It uses
+simulated enrollment. Unassigned owners and histories from different
+installations remain blocked. Version 1 apply remains unchanged.

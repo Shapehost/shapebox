@@ -37,6 +37,10 @@ func TestTeardownJointFourOwnerFixture(t *testing.T) {
 	jointInventoryFixture(t, "TestTeardownJointMixedComparator", jointHistory{paired: true}, jointHistory{paired: true, warm: true})
 }
 
+func TestTeardownJointMixedAssignmentFixture(t *testing.T) {
+	jointInventoryFixture(t, "TestTeardownJointMixedAssignmentComparator", jointHistory{paired: true}, jointHistory{})
+}
+
 type jointHistory struct{ paired, warm bool }
 
 func jointInventoryFixture(t *testing.T, childName string, histories ...jointHistory) {
@@ -50,7 +54,9 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 		unix.Statfs("/root", &scratch) != nil || scratch.Type != unix.TMPFS_MAGIC || unix.Lstat("/root", &st) != nil || st.Mode != unix.S_IFDIR|0700 || st.Uid != 0 || st.Gid != 0 {
 		t.Fatal("requires read-only Linux container with private /root tmpfs")
 	}
-	paired := slices.ContainsFunc(histories, func(h jointHistory) bool { return h.paired })
+	// A standalone owner requires the assignment review even when the
+	// same workspace also contains both members of a snapshot fork.
+	assignment := slices.ContainsFunc(histories, func(h jointHistory) bool { return !h.paired })
 	// Exercise the installed DATA path boundary while keeping the
 	// independent review records on the private /root mount.
 	var data, parent unix.Stat_t
@@ -87,7 +93,7 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 	}
 	// Keep the handoff outside the workspace and alive across reviewer exits.
 	var dir string
-	if paired {
+	if !assignment {
 		dir = t.TempDir()
 		deletedPairCheck(t, os.Chmod(dir, 0700))
 	}
@@ -201,7 +207,7 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 		q.Owners = append(q.Owners, owners...)
 	}
 	slices.SortFunc(q.Owners, func(a, b RecoveryOwnerClaim) int { return strings.Compare(a.OwnerOperationID, b.OwnerOperationID) })
-	if !paired {
+	if assignment {
 		run(childName, "", public, challenge, receipt)
 		return
 	}
@@ -220,7 +226,9 @@ func jointHistoryFixture(t *testing.T, q RecoveryInventoryRequest, history joint
 		Warm          bool
 	}
 	receive(&start)
-	if start.Warm != warm || start.Fork != paired || paired && start.Restart {
+	// Only the single ordinary fixture exercises a restart. The mixed
+	// assignment must contain a standalone create, stop and deletion.
+	if start.Warm != warm || start.Fork != paired || start.Restart && (paired || len(q.Owners) != 0) {
 		t.Fatal("unexpected inventory case")
 	}
 	id := start.Owner.OwnerOperationID

@@ -105,33 +105,10 @@ func (r ordinaryAssignmentReview) compare(ctx context.Context, env Environment, 
 				return errInventoryPreview
 			}
 			defer held.close()
-			data, err := held.contents(ctx)
+			bound, stable, err = record.bind(p, host, file, held, &refresh, preApply)
 			if err != nil {
 				return errInventoryPreview
 			}
-			plan, err := refresh.expected.DecodeAssignmentRecord(data, record.pin)
-			if err != nil {
-				return errInventoryPreview
-			}
-			commitment, err := refresh.expected.PlanCommitment(plan)
-			if err != nil {
-				return errInventoryPreview
-			}
-			stable = func() bool {
-				raw, err := held.contents(ctx)
-				return err == nil && sha256.Sum256(raw) == record.pin && file.matches(ctx) && p.installationLockMatches(host)
-			}
-			bound = &assignmentPlanRefresh{plan: plan, commitment: commitment, preApply: preApply, fetch: func(step context.Context, nonce [32]byte, b teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
-				if !stable() {
-					return teardownproof.Revalidation{}, nil, errInventoryPreview
-				}
-				observed, sig, err := record.fetch(step, nonce, b)
-				if err != nil || !stable() {
-					return teardownproof.Revalidation{}, nil, errInventoryPreview
-				}
-				return observed, sig, nil
-			}}
-			refresh.fetch, refresh.bound = nil, bound
 		}
 		if !check(stable) || bound != nil && !r.matchesOriginal(bound.plan, p.ordinaryPlan) {
 			return errInventoryPreview
@@ -204,4 +181,38 @@ func (r pairedInventoryReview) bindAssignmentPlan(plan [32]byte, original teardo
 		return zero, errInventoryPreview
 	}
 	return ordinaryAssignmentEvidence{plan: b, commitment: pin}, nil
+}
+
+// Keep the record and installer descriptors pinned across every assignment
+// challenge. Both ordinary and mixed histories use the same custody pins.
+func (record ordinaryAssignmentRecord) bind(p *planner, host Host, file, held *inventoryInputFile, refresh *inventoryRevalidation, preApply bool) (*assignmentPlanRefresh, func() bool, error) {
+	ctx := p.ctx
+	data, err := held.contents(ctx)
+	if err != nil {
+		return nil, nil, errInventoryPreview
+	}
+	plan, err := refresh.expected.DecodeAssignmentRecord(data, record.pin)
+	if err != nil {
+		return nil, nil, errInventoryPreview
+	}
+	commitment, err := refresh.expected.PlanCommitment(plan)
+	if err != nil {
+		return nil, nil, errInventoryPreview
+	}
+	stable := func() bool {
+		raw, err := held.contents(ctx)
+		return err == nil && sha256.Sum256(raw) == record.pin && file.matches(ctx) && p.installationLockMatches(host)
+	}
+	bound := &assignmentPlanRefresh{plan: plan, commitment: commitment, preApply: preApply, fetch: func(step context.Context, nonce [32]byte, b teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
+		if !stable() {
+			return teardownproof.Revalidation{}, nil, errInventoryPreview
+		}
+		observed, sig, err := record.fetch(step, nonce, b)
+		if err != nil || !stable() {
+			return teardownproof.Revalidation{}, nil, errInventoryPreview
+		}
+		return observed, sig, nil
+	}}
+	refresh.fetch, refresh.bound = nil, bound
+	return bound, stable, nil
 }

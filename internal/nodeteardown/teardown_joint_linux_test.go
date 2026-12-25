@@ -44,6 +44,10 @@ func TestTeardownJointMixedComparator(t *testing.T) {
 	jointComparator(t, jointMixed)
 }
 
+func TestTeardownJointMixedAssignmentComparator(t *testing.T) {
+	jointComparator(t, jointMixedAssignment)
+}
+
 type jointHistory int
 
 const (
@@ -51,11 +55,14 @@ const (
 	jointPaired
 	jointWarm
 	jointMixed
+	jointMixedAssignment
 )
 
 func jointComparator(t *testing.T, history jointHistory) {
 	t.Helper()
-	paired, warm := history != jointOrdinary, history == jointWarm || history == jointMixed
+	// Assignment-backed histories use the one-process witness exchange.
+	mixed := history == jointMixedAssignment
+	paired, warm := history != jointOrdinary && !mixed, history == jointWarm || history == jointMixed
 	raw := os.Getenv("SHAPEBOX_TEST_JOINT_LOCAL")
 	if raw == "" || os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires joint fixture")
@@ -79,6 +86,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 	}
 	if history == jointMixed {
 		wantOwners = 4
+	}
+	if mixed {
+		wantOwners = 3
 	}
 	if len(q.Owners) != wantOwners {
 		t.Fatal("unexpected joint owner count")
@@ -112,11 +122,15 @@ func jointComparator(t *testing.T, history jointHistory) {
 	if !paired {
 		terminals, err := inventoryTerminals(ctx, root)
 		must(err)
-		if len(terminals) != 1 || terminals[0].OwnerOperationID != q.Owners[0].OwnerOperationID {
+		if len(terminals) != len(q.Owners) {
 			t.Fatal("unexpected local inventory")
 		}
-		terminal := terminals[0]
-		local.Owners = []inventoryOwnerEvidence{{Owner: q.Owners[0], HeadOperationID: terminal.HeadOperationID, GenerationSHA256: generation, StopSHA256: terminal.StopSHA256, DeleteSHA256: terminal.DeleteSHA256}}
+		for i, terminal := range terminals {
+			if terminal.OwnerOperationID != q.Owners[i].OwnerOperationID {
+				t.Fatal("terminal differs from independent owner")
+			}
+			local.Owners = append(local.Owners, inventoryOwnerEvidence{Owner: q.Owners[i], HeadOperationID: terminal.HeadOperationID, GenerationSHA256: generation, StopSHA256: terminal.StopSHA256, DeleteSHA256: terminal.DeleteSHA256})
+		}
 	}
 	installBytes := jointInstallBytes(t, ip)
 	in := Input{InstallPlan: ip, InstallPlanFileSHA256: sum(installBytes), Decision: &decision, DecisionSHA256: sum(local.Decision)}
@@ -130,7 +144,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 	before, err := Build(ctx, f.env, in)
 	must(err)
 	obj, found := objectOf(before, ws)
-	if !paired && (!before.Applicable || !found || obj.Attribution != AttributionDrainVerifiedRetained) {
+	if history == jointOrdinary && (!before.Applicable || !found || obj.Attribution != AttributionDrainVerifiedRetained) {
 		t.Fatal("unexpected baseline", before.Unattributed)
 	}
 
@@ -152,8 +166,24 @@ func jointComparator(t *testing.T, history jointHistory) {
 		Intent: before.Install.IntentSHA256, Complete: before.Install.CompleteSHA256, DataIdentity: digest}
 	send(originalInstall)
 	var baseline jointtest.OrdinaryBaseline
+	candidatePlan := before
+	if mixed {
+		if before.Applicable || len(before.Unattributed) != 2 {
+			t.Fatal("expected blocked snapshot and restore journals")
+		}
+		// Supply the fixture's independent request before seeing any SQL claims.
+		candidateEnv := f.env
+		candidateEnv.Inventory = ProductionEnvironment().Inventory
+		candidateEnv.InventoryRequest = &q
+		candidateEnv.InventoryRequestSHA256 = sum(dvJSON(t, q))
+		candidatePlan, err = Build(ctx, candidateEnv, in)
+		must(err)
+		if !candidatePlan.Applicable {
+			t.Fatal("mixed candidate remains blocked", candidatePlan.Unattributed)
+		}
+	}
 	if !paired {
-		raw, err := Encode(before)
+		raw, err := Encode(candidatePlan)
 		must(err)
 		baseline.Plan = sha256.Sum256(raw)
 		baseline.Request = sha256.Sum256(dvJSON(t, q))
@@ -840,6 +870,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 	refreshKey, err := hex.DecodeString(os.Getenv("SHAPEBOX_TEST_REFRESH_KEY"))
 	must(err)
 	witnessLimit := 9
+	if mixed {
+		witnessLimit = 10
+	}
 	refreshes := 0
 	challenges := map[[32]byte]bool{}
 	var last jointtest.Response
@@ -887,14 +920,19 @@ func jointComparator(t *testing.T, history jointHistory) {
 		must(unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
 		must(unix.Flock(int(other.Fd()), unix.LOCK_UN))
 	}
-	first, err := req.preview(ctx, env, in)
+	var first ordinaryAssignmentEvidence
+	if mixed {
+		first = jointMixedReview(t, ctx, env, in, req, candidatePlan, q.FleetProfile, authority.Qualification, nil)
+	} else {
+		first, err = req.preview(ctx, env, in)
+	}
 	must(err)
 	released()
 	pin, err := supplied.Revalidation.PlanCommitment(first.plan)
 	must(err)
 	if pin != first.commitment || first.plan.Plan != baseline.Plan || first.plan.Request != baseline.Request || first.plan.Graph != baseline.Graph ||
 		first.plan.Signature != sha256.Sum256(originalSignature) || locks != 1 || builds != 2 || drains != 5 || reads != 3 || checkpoints != 4 || refreshes != 3 || len(challenges) != 3 {
-		t.Fatal("incomplete ordinary plan preview", locks, builds, drains, reads, checkpoints, refreshes, len(challenges))
+		t.Fatal("incomplete assignment plan preview", locks, builds, drains, reads, checkpoints, refreshes, len(challenges))
 	}
 	recordPath := ordinaryInstallPath + ".review"
 	encoded, err := supplied.Revalidation.EncodeAssignmentRecord(first.plan)
@@ -910,12 +948,15 @@ func jointComparator(t *testing.T, history jointHistory) {
 	if ordinaryRecordPin != sha256.Sum256(encoded) {
 		t.Fatal("independent assignment record mismatch")
 	}
-	bound := 0
+	bound, boundLimit := 0, 7
+	if mixed {
+		boundLimit = 8
+	}
 	fetch := func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan) (teardownproof.Revalidation, []byte, error) {
 		locked()
 		bound++
-		if ctx.Err() != nil || nonce == [32]byte{} || plan != first.plan || bound > 7 {
-			t.Fatal("unexpected ordinary plan challenge")
+		if ctx.Err() != nil || nonce == [32]byte{} || plan != first.plan || bound > boundLimit {
+			t.Fatal("unexpected assignment plan challenge")
 		}
 		send(jointtest.OrdinaryChallenge{Nonce: nonce, Plan: plan})
 		var response jointtest.RefreshResponse
@@ -923,12 +964,44 @@ func jointComparator(t *testing.T, history jointHistory) {
 		return response.Observation, response.Signature, nil
 	}
 	record := ordinaryAssignmentRecord{path: recordPath, pin: ordinaryRecordPin, fetch: fetch}
-	must(req.confirm(ctx, env, in, record))
+	if mixed {
+		if jointMixedReview(t, ctx, env, in, req, candidatePlan, q.FleetProfile, authority.Qualification, &record) != first {
+			t.Fatal("mixed assignment commitment changed")
+		}
+	} else {
+		must(req.confirm(ctx, env, in, record))
+	}
 	released()
 	if locks != 2 || builds != 4 || drains != 10 || reads != 6 || checkpoints != 8 || refreshes != 3 || bound != 3 || len(challenges) != 6 {
-		t.Fatal("incomplete ordinary plan confirmation", locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
+		t.Fatal("incomplete assignment plan confirmation", locks, builds, drains, reads, checkpoints, refreshes, bound, len(challenges))
 	}
 	send(first.commitment)
+
+	if mixed {
+		selected, err := Encode(candidatePlan)
+		must(err)
+		request := ApplyInput{Input: in, PlanBytes: selected, PlanSHA256: FileSHA256(selected), Confirm: candidatePlan.Host.Hostname}
+		comparison := mixedApplyReview{review: req, record: record}
+		must(compareSelectedInventoryBeforeApply(ctx, env, request, nil, nil, &comparison))
+		released()
+		if locks != 3 || reads != 9 || checkpoints != 12 || refreshes != 3 || bound != 6 || len(challenges) != 9 {
+			t.Fatal("incomplete mixed pre-apply comparison", locks, reads, checkpoints, refreshes, bound, len(challenges))
+		}
+		send(first.commitment)
+		// After one more complete walk SQL demotes the second administrator.
+		// Refuse before contacting the witness again, even with intact files.
+		if compareSelectedInventoryBeforeApply(ctx, env, request, nil, nil, &comparison) != errInventoryPreview || ctx.Err() != nil ||
+			locks != 4 || reads != 11 || checkpoints != 14 || refreshes != 3 || bound != 8 || len(challenges) != 10 {
+			t.Fatal("mixed authority change failed to stop review", locks, reads, checkpoints, refreshes, bound, len(challenges))
+		}
+		released()
+		after, err := Build(ctx, f.env, in)
+		if err != nil || !reflect.DeepEqual(after, before) || !bytes.Equal(signed.Body, originalBody) || !bytes.Equal(signed.Signature, originalSignature) {
+			t.Fatal("mixed review changed blocked plan or export", err)
+		}
+		send(jointtest.Done{ExportSHA256: sum(originalBody)})
+		return
+	}
 
 	// A pre-apply observation must neither acquire nor release the caller's lock.
 	selected, err := Encode(before)
