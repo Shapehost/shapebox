@@ -11,6 +11,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestAdmissionClosedRecord(t *testing.T) {
+	testStoppedRecord(t, 2)
+}
+
 func TestHelperQuiescentRecord(t *testing.T) {
 	testStoppedRecord(t, 3)
 }
@@ -39,6 +43,8 @@ func testStoppedRecord(t *testing.T, next int) {
 	t.Helper()
 	write := recordHelperVerified
 	switch next {
+	case 2:
+		write = recordAdmissionClosed
 	case 3:
 		write = recordHelperQuiescent
 	case 4:
@@ -69,6 +75,12 @@ func testStoppedRecord(t *testing.T, next int) {
 			}
 			attempt := "0001-" + hash([]byte(records["plan.json"]))
 			dir := filepath.Join(data.Name(), "service-upgrade", attempt)
+			var settled *upgradeJournalSnapshot
+			if next == 2 && name == "stable" {
+				var e error
+				settled, e = scanUpgradeJournal(data, nil)
+				journalOK(t, e)
+			}
 			journalOK(t, os.MkdirAll(dir, 0700))
 			journalOK(t, exclusive(dir+"/plan.json", []byte(records["plan.json"]), 0600))
 			for _, stage := range stages[:next] {
@@ -88,6 +100,22 @@ func testStoppedRecord(t *testing.T, next int) {
 			journalOK(t, err)
 			before, err := scanUpgradeRecords(data)
 			journalOK(t, err)
+			if settled != nil {
+				path := filepath.Join(data.Name(), "service-agent")
+				original := settled.stamps[path]
+				changed := original
+				changed.Size++
+				settled.stamps[path] = changed
+				got, e := stagedAdmission(data, settled, proof, plan)
+				if e != nil || !reflect.DeepEqual(got, before) || settled.stamps[path] != changed {
+					t.Fatal("failed to preserve live directory pin", e)
+				}
+				changed.Ino++
+				settled.stamps[path] = changed
+				if _, e := stagedAdmission(data, settled, proof, plan); e == nil {
+					t.Fatal("accepted replaced agent directory")
+				}
+			}
 			replace := func(file string) {
 				t.Helper()
 				path := filepath.Join(dir, file)

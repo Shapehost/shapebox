@@ -462,6 +462,22 @@ uses that result and its original start time. Enrollment, rotation and a
 duplicate post are skipped for that iteration. A failed exchange never falls
 through to ordinary startup.
 
+### Closing admission
+
+The private [stop step](../../internal/serviceinstall/upgrade_admission_linux.go)
+requires an authenticated staged journal, original service files and backups,
+both release executables and the installed node certificate. The running
+agent can update its identity file while retaining the same directory.
+After two matching running observations, the installer requests one node
+stop. It checks the monotonic transition time and requires the original
+helper and forwarding state through the durable `admission_closed` append.
+The command and checks share a 30-second deadline.
+
+The stopped identity is checked under the agent lock. Its directory and
+the entire journal must then match the inventory used for freezing.
+An uncertain stop or append requires recovery. The installer cannot
+repeat a stop from journal contents alone.
+
 ### From thaw to helper shutdown
 
 For installations with a resource policy and no generation envelope,

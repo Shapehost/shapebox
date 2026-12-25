@@ -39,7 +39,7 @@ func commitHelperQuiescent(ctx context.Context, prefix *freezePrefix, stage *ter
 	return recordHelperQuiescent(ctx, stage, &records, proof, plan, check, syncFile)
 }
 
-// The publisher fills the three observed stage times and target stamp
+// The publisher fills the two observed stage times and target stamp
 // before returning. The terminal result is available only on success.
 type freezeHandoff struct {
 	stageDir, opt      *os.File
@@ -53,7 +53,7 @@ type freezeHandoff struct {
 
 func (h *freezeHandoff) published(e upgradePlanEvidence, stage *terminalStage) (upgradeCompletionInput, upgradeHistoricalProof, error) {
 	var zero upgradeCompletionInput
-	if len(h.input.prior) != 3 {
+	if len(h.input.prior) != 2 {
 		return zero, upgradeHistoricalProof{}, ErrRecoveryRequired
 	}
 	in := h.input

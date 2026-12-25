@@ -9903,3 +9903,18 @@ race tests passed. Hosted Linux evidence is pending for 14 handoff cases,
 15 journal cases, four policy-only observation cases and seven control
 input refusals. The earlier publisher, installed command, rollback and
 installed drill remain open. No installed operations ran.
+
+### Admission closure on 25 December
+
+The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51816122667/job/160192110340)
+at `1fba87e` passed the helper stop, stopped record and swap intent tests.
+At `bc0c13b` the source guards caught two live-range fixture PIDs and an
+outdated executable check. Both targeted guards passed locally at
+`2eb24c257`, including checks of the helper and installer executable paths.
+
+The [admission step](../../design/upgrade-report.md#closing-admission)
+now runs between verified staging and the helper freeze. Linux integration
+vet, shell syntax and nine portable race tests passed. Hosted Linux coverage
+is pending for 33 stop cases and 15 journal cases. Intent publication,
+target staging, installed apply, rollback and installed evidence remain open.
+No installed service or lab operation ran.

@@ -60,12 +60,13 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	if !intact() {
 		return ErrRecoveryRequired
 	}
+	var admission *stoppedUpgradeUnits
 	observe := func(step context.Context) (stoppedUpgradeUnits, error) {
 		if !intact() {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
 		o, err := observeStoppedUpgrade(step, helper.digest, evidence.Installed)
-		if err != nil || !intact() {
+		if err != nil || !intact() || admission != nil && !o.sameStoppedStart(*admission, evidence.Host.MemoryTotalBytes) {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
 		return o, nil
@@ -144,7 +145,14 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 		if _, err := pinTerminalStage(data, handoff.stageDir); err != nil {
 			return ErrRecoveryRequired
 		}
-		finish = func(step context.Context, prefix *freezePrefix, stable func(context.Context) error) error {
+		closed := &freezePrefix{}
+		observed.closed = closed
+		stageFiles := publishLocked
+		publishLocked = func(step context.Context) error {
+			timer := upgradeReviewClock{clock: time.Now}
+			if timer.sample().IsZero() || stageFiles(step) != nil {
+				return ErrRecoveryRequired
+			}
 			var e error
 			stage, e = pinTerminalStage(data, handoff.stageDir)
 			if e != nil || !intact() {
@@ -154,6 +162,19 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 			if e != nil {
 				return ErrRecoveryRequired
 			}
+			stopped, e := handoff.closeAdmission(step, services, authenticated, proof, plan, helper, in, &control, &timer, observe, closed)
+			if e != nil {
+				return ErrRecoveryRequired
+			}
+			admission = &stopped
+			in.prior = append(in.prior, time.Now().UTC())
+			if !in.validObservations(proof) {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		finish = func(step context.Context, prefix *freezePrefix, stable func(context.Context) error) error {
+			var e error
 			advanced, e = commitHelperQuiescent(step, prefix, stage, proof, plan, stable, (*os.File).Sync)
 			recorded := time.Now().UTC()
 			if e != nil || recorded.Before(in.prior[len(in.prior)-1]) {

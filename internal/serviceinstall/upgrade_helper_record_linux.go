@@ -5,6 +5,13 @@ import (
 	"os"
 )
 
+// The writer must verify the node stays inactive, the original helper
+// keeps running and service ownership holds through both syncs.
+func recordAdmissionClosed(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {
+	updated, _, err := advanceStoppedJournal(ctx, s, authenticated, proof, plan, 2, check, syncFile)
+	return updated, err
+}
+
 // The active writer must verify thaw, drain and continued ownership
 // after the frozen inventory and through both syncs.
 func recordHelperQuiescent(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, error) {

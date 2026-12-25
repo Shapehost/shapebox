@@ -85,7 +85,15 @@ func runForwardFreezeThen(ctx context.Context, data, dir *os.File, reviewed stri
 		return ErrRecoveryRequired
 	}
 	prefix, err := captureFreezePrefix(data, hash([]byte(reviewed)))
-	if err != nil || !prefix.extends(before) || prefix.root.Dev != root.Dev || prefix.root.Ino != root.Ino {
+	if err != nil || prefix.root.Dev != root.Dev || prefix.root.Ino != root.Ino {
+		return ErrRecoveryRequired
+	}
+
+	if w.closed != nil {
+		if !reflect.DeepEqual(prefix, w.closed) || !prefix.extendsLive(before) {
+			return ErrRecoveryRequired
+		}
+	} else if !prefix.extends(before) {
 		return ErrRecoveryRequired
 	}
 
