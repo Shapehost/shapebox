@@ -17,6 +17,7 @@ func TestReviewLegacyNode(t *testing.T) {
 	for _, name := range []string{
 		"stable", "unknown_source", "modern_source", "other_archive", "plan", "previous_start", "invocation", "plain", "short", "exit", "anchor",
 		"expired", "late", "helper", "helper_invocation", "forwarding", "node_executable", "process_drift", "generation", "cgroup", "canceled",
+		"receipt_observer_missing", "receipt_observer_error", "receipt_observer_historical", "receipt_observer_receipt", "receipt_observer_journal", "receipt_observer_dispatch", "receipt_observer_window", "receipt_observer_baseline", "receipt_observer_generation", "receipt_observer_late",
 		"receipt_swap", "receipt_candidate", "receipt_missing_health", "receipt_inode", "receipt_generation", "receipt_target", "receipt_verified_at", "receipt_marker", "receipt_ack", "receipt_journal", "receipt_prior_plan", "receipt_intent_time", "receipt_altered_form", "receipt_lost_before", "receipt_lost_after", "receipt_receipt_sync", "receipt_receipt_dir", "receipt_late_marker", "receipt_late_cancel", "receipt_receipt_exchange", "receipt_process_drift",
 		"restart_swap", "restart_candidate", "restart_modern", "restart_marker", "restart_ack", "restart_revoked", "restart_lock", "restart_unlock", "restart_clock_regression", "restart_chain", "restart_early_start", "restart_dispatch", "restart_helper_drift", "restart_authority", "restart_late_marker", "restart_wait", "restart_timeout", "restart_cancel", "restart_late_authority", "restart_late_journal", "restart_late_clock",
 	} {
@@ -33,7 +34,7 @@ func TestReviewLegacyNode(t *testing.T) {
 			if receipt || strings.HasPrefix(name, "restart_") {
 				data = legacyRestartData(t, f)
 			}
-			pins := legacyRestoreSource(t, f)
+			pins, catalog := legacyRestoreCatalog(t, f)
 			source := legacyNodeSource{f.initial.ManifestSHA256, f.e.Installed.Agent.SHA256}
 			var auth upgradeAuthorization
 			if !canonicalUpgradeRecord(string(f.sign(t)), &auth) {
@@ -73,6 +74,7 @@ func TestReviewLegacyNode(t *testing.T) {
 			defer cancel()
 			now := w.from
 			observations, probes, reads := 0, 0, 0
+			var returned []byte
 			reader := nodeHealthReader{
 				clock: func() (uint64, error) { return now, nil },
 				read: func(step context.Context, cursor string) ([]byte, error) {
@@ -86,7 +88,11 @@ func TestReviewLegacyNode(t *testing.T) {
 					if name == "canceled" {
 						cancel()
 					}
-					return encodeHealthJournal(t, rows), nil
+					returned = encodeHealthJournal(t, rows)
+					if receipt {
+						now++ // The verified end sample follows the read.
+					}
+					return returned, nil
 				},
 			}
 			b, err := reader.capture(ctx, g.BootID, hash(upgradeJSON(t, plan)))
@@ -215,6 +221,9 @@ func TestReviewLegacyNode(t *testing.T) {
 					},
 					stopped: func(context.Context, string, Plan) (stoppedUpgradeUnits, error) {
 						sample := verified
+						if receipt {
+							now++ // Distinguish dispatch from the baseline.
+						}
 						if fault == "helper_drift" {
 							sample.process.start++
 						}
@@ -259,7 +268,23 @@ func TestReviewLegacyNode(t *testing.T) {
 					t.Fatal("accepted uncertain start", e)
 				}
 				if receipt {
-					testRestoredReceipt(t, strings.TrimPrefix(name, "receipt_"), r, in, proof, plan, dir, live)
+					// Simulate a reader reusing its byte buffer after the restart.
+					clear(returned)
+					window := w
+					window.bootID = g.BootID
+					window.until++
+					expected := rollbackWitnessEvidence{
+						historical: string(upgradeJSON(t, proof)), dispatch: w.from + 1,
+						generation: generation, journal: string(encodeHealthJournal(t, rows)),
+						window: window, baseline: b,
+					}
+					expected = testRestoredReceipt(t, strings.TrimPrefix(name, "receipt_"), r, in, proof, plan, dir, live, expected)
+					if name == "receipt_swap" || name == "receipt_candidate" {
+						t.Run("signed_replay", func(t *testing.T) {
+
+							testCapturedRollback(t, data, f, catalog, expected)
+						})
+					}
 				}
 				want := 1
 				switch fault {
@@ -271,7 +296,7 @@ func TestReviewLegacyNode(t *testing.T) {
 				}
 				return
 			}
-			got, err := b.reviewLegacy(ctx, source, pins, f.initial, proof, plan, verified, generation, reader, live)
+			got, err := b.reviewLegacy(ctx, source, pins, f.initial, proof, plan, verified, generation, reader, live, nil)
 			if (name == "unknown_source" || name == "modern_source" || name == "other_archive") && (observations != 0 || probes != 0 || reads != 0) {
 				t.Fatal("unapproved source reached process or heartbeat review")
 			}

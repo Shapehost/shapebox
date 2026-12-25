@@ -37,7 +37,7 @@ func prepareRestoredReceipt(t *testing.T, r *restoredSwap, in *upgradeCompletion
 
 // Continue from the same writer that checked the restored helper, node and
 // heartbeats. No journal read can manufacture the successful health review.
-func testRestoredReceipt(t *testing.T, fault string, r *restoredSwap, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, dir string, live runningReportReview) {
+func testRestoredReceipt(t *testing.T, fault string, r *restoredSwap, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, dir string, live runningReportReview, retained rollbackWitnessEvidence) rollbackWitnessEvidence {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -53,6 +53,13 @@ func testRestoredReceipt(t *testing.T, fault string, r *restoredSwap, in upgrade
 	forms := r.forms
 	original := forms.files[0]
 	times := append(slices.Clone(in.prior), r.intentAt)
+	expected := upgradeCompletionEvidence{proof: proof, pins: in.pins, initial: in.initial, target: in.target, forms: forms, times: times, generation: retained.generation, observed: proof.IntentTime.Add(time.Minute)}
+	receiptBytes, receiptErr := expected.interruptedReceipt(prefix, true, proof.Generation.CgroupInode+1)
+	journalOK(t, receiptErr)
+	retained.receipt = string(receiptBytes)
+	if r.verified.evidence != retained {
+		t.Fatal("restart did not retain the exact verified observation")
+	}
 	state := filepath.Join(in.stage.data.Name(), "service-agent")
 	marker := func(file string) {
 		journalOK(t, exclusive(filepath.Join(state, file), []byte("retain"), 0600))
@@ -99,6 +106,42 @@ func testRestoredReceipt(t *testing.T, fault string, r *restoredSwap, in upgrade
 		}
 	}
 	syncs := 0
+	before, after := false, false
+	observe := func(context.Context) (rollbackWitnessEvidence, error) {
+		got := retained
+		if syncs == 0 {
+			before = true
+		}
+		if syncs == 2 {
+			after = true
+		}
+		switch fault {
+		case "observer_error":
+			return got, ErrRecoveryRequired
+		case "observer_historical":
+			got.historical += " "
+		case "observer_receipt":
+			got.receipt += " "
+		case "observer_journal":
+			got.journal += " "
+		case "observer_dispatch":
+			got.dispatch++
+		case "observer_window":
+			got.window.until++
+		case "observer_baseline":
+			got.baseline.digest = hash(nil)
+		case "observer_generation":
+			got.generation = proof.Generation.SHA256()
+		case "observer_late":
+			if syncs == 2 {
+				got.window.until++
+			}
+		}
+		return got, nil
+	}
+	if fault == "observer_missing" {
+		observe = nil
+	}
 	check := func(context.Context) error {
 		if fault == "lost_before" || fault == "lost_after" && syncs == 2 {
 			return ErrRecoveryRequired
@@ -126,8 +169,11 @@ func testRestoredReceipt(t *testing.T, fault string, r *restoredSwap, in upgrade
 		}
 		return nil
 	}
-	err := r.recordRolledBack(ctx, in, proof, plan, live, check, syncFile)
-	want := map[string]int{"swap": 2, "candidate": 2, "lost_after": 2, "receipt_sync": 1, "receipt_dir": 2, "late_marker": 2, "late_cancel": 2, "receipt_exchange": 2}[fault]
+	err := r.recordRolledBack(ctx, in, proof, plan, live, observe, check, syncFile)
+	if (fault == "swap" || fault == "candidate" || fault == "observer_late") && (!before || !after) {
+		t.Fatal("missing independent evidence comparison around publication")
+	}
+	want := map[string]int{"observer_late": 2, "swap": 2, "candidate": 2, "lost_after": 2, "receipt_sync": 1, "receipt_dir": 2, "late_marker": 2, "late_cancel": 2, "receipt_exchange": 2}[fault]
 	if syncs != want || !r.consumed {
 		t.Fatal("unexpected rollback publication", syncs, want, err)
 	}
@@ -139,7 +185,7 @@ func testRestoredReceipt(t *testing.T, fault string, r *restoredSwap, in upgrade
 	retry, stop := context.WithTimeout(t.Context(), time.Minute)
 	defer stop()
 	e := upgradeCompletionEvidence{proof: proof, pins: in.pins, initial: in.initial, target: in.target, forms: forms, times: times, observed: times[n]}
-	if r.recordRolledBack(retry, in, proof, plan, live, check, syncFile) != ErrRecoveryRequired ||
+	if r.recordRolledBack(retry, in, proof, plan, live, observe, check, syncFile) != ErrRecoveryRequired ||
 		r.recordFailure(retry, in.stage, e, check, syncFile) != ErrRecoveryRequired || syncs != want {
 		t.Fatal("retried terminal publication")
 	}
@@ -152,6 +198,9 @@ func testRestoredReceipt(t *testing.T, fault string, r *restoredSwap, in upgrade
 		t.Fatal("unexpected journal changes")
 	}
 	if present {
+		if raw != retained.receipt {
+			t.Fatal("published receipt differs from retained evidence")
+		}
 		var receipt upgradegrant.RollbackReceipt
 		var last upgradeJournalStage
 		intent := prefix["rollback_intent.json"]
@@ -188,4 +237,5 @@ func testRestoredReceipt(t *testing.T, fault string, r *restoredSwap, in upgrade
 			t.Fatal("unexpected agent evidence", base, err)
 		}
 	}
+	return retained
 }

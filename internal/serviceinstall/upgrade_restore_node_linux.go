@@ -10,7 +10,7 @@ import (
 // Compare only after independently establishing an acknowledgement-free
 // source. A missing acknowledgement cannot select this review or permit a
 // restart. The caller retains the installer locks and the stage 1 evidence.
-func (b nodeHealthBaseline) reviewLegacy(ctx context.Context, source legacyNodeSource, pins upgradeHistoryPins, initial upgradeInitialInstall, proof upgradeHistoricalProof, plan upgradeJournalPlan, helper stoppedUpgradeUnits, generation string, reader nodeHealthReader, live runningReportReview) (string, error) {
+func (b nodeHealthBaseline) reviewLegacy(ctx context.Context, source legacyNodeSource, pins upgradeHistoryPins, initial upgradeInitialInstall, proof upgradeHistoricalProof, plan upgradeJournalPlan, helper stoppedUpgradeUnits, generation string, reader nodeHealthReader, live runningReportReview, capture *rollbackWitnessEvidence) (string, error) {
 	p := proof.Installed
 	if !source.matches(pins, initial, proof, plan) ||
 		!b.matchesRestoredHelper(proof, helper, generation) {
@@ -25,7 +25,18 @@ func (b nodeHealthBaseline) reviewLegacy(ctx context.Context, source legacyNodeS
 		return reflect.DeepEqual(want, g.Generation)
 	}
 	check := func(step context.Context, b nodeHealthBaseline, w nodeJournalWindow) (uint64, error) {
-		return reader.checkWindow(step, b, w, nodeJournalWindow.verifyLegacy)
+		return reader.checkWindow(step, b, w, func(checked nodeJournalWindow, raw []byte) error {
+			if err := checked.verifyLegacy(raw); err != nil {
+				return err
+			}
+			// Keep the bytes actually verified and the final clock sample. Only
+			// the active writer can use them after the remaining checks succeed.
+			if capture != nil {
+				capture.window = checked
+				capture.journal = string(raw)
+			}
+			return nil
+		})
 	}
 	return b.reviewWindow(ctx, proof, plan, reader, check, func(step context.Context, inspect func(runningUpgradeUnits) error) (string, error) {
 		return live.compareProcesses(step, p, helper.bootID, helper.process.executable, accept, func(now runningUpgradeUnits) error {

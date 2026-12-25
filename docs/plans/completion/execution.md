@@ -10238,3 +10238,15 @@ Changes to the predecessor, issuer, heartbeat evidence or journal during
 signing yielded no successor. Linux integration vet, shell syntax and
 host path checks passed. The fixture supplied all keys and observations.
 Independent capture, custody, promotion and installed recovery remain open.
+
+### Rollback evidence capture on 25 December
+
+S08 added [in-memory capture](../../design/upgrade-report.md#capturing-rollback-evidence)
+of the verified restart evidence and requires a separate observation
+around receipt publication. Local Linux integration vet, shell syntax,
+host path checks and 47 portable race tests passed, including journal
+buffer reuse. Hosted Linux CI requires ten observer refusal cases and
+signed replay of both published rollback paths. Execution is pending.
+The signing fixture uses the same disposable installation and synthetic
+process evidence. Independent collection, durable promotion and installed
+recovery remain open.

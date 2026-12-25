@@ -2,6 +2,7 @@ package serviceinstall
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -26,6 +27,10 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 	if upgradeReviewExpired(ctx) || !in.stage.intact() || r.journal == nil || len(r.journal.attempts) == 0 ||
 		w.verifiedAt == nil || w.reader.clock == nil || w.check == nil || w.start == nil || w.await == nil || w.stopped == nil || w.live.observe == nil || w.live.generation == nil ||
 		!w.source.matches(in.pins, in.initial, proof, plan) || r.intentAt.Before(proof.IntentTime) {
+		return "", ErrRecoveryRequired
+	}
+	historical, err := json.Marshal(proof)
+	if err != nil || len(historical) > 128<<10 {
 		return "", ErrRecoveryRequired
 	}
 	data := in.stage.data
@@ -97,7 +102,8 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 	if w.start(dispatch) != nil || !protected(dispatch, false) || w.await(dispatch) != nil || !protected(dispatch, false) {
 		return "", ErrRecoveryRequired
 	}
-	got, err := b.reviewLegacy(dispatch, w.source, in.pins, in.initial, proof, plan, helper, generation, w.reader, w.live)
+	capture := rollbackWitnessEvidence{baseline: b, dispatch: from, historical: string(historical), generation: generation}
+	got, err := b.reviewLegacy(dispatch, w.source, in.pins, in.initial, proof, plan, helper, generation, w.reader, w.live, &capture)
 	if err != nil || got != generation || !protected(dispatch, false) {
 		return "", ErrRecoveryRequired
 	}
@@ -110,6 +116,8 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 	if err != nil || end < from || b.remaining(end) == 0 || upgradeReviewExpired(dispatch) {
 		return "", ErrRecoveryRequired
 	}
+	capture.receipt = string(health.raw)
+	health.evidence = capture
 	r.verified = health
 	return got, nil
 }

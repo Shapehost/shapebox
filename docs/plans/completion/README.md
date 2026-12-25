@@ -216,7 +216,9 @@ action or installed evidence.
    leave the node stopped. The [signed history tests](execution.md#signed-rollback-history-on-25-december)
    check continuity after a simulated restart. The [inventory proposal](execution.md#rollback-inventory-proposal-on-25-december)
    passed a [signing review](execution.md#rollback-inventory-witness-on-25-december)
-   with fixture keys. Independent custody and promotion remain open.
+   with fixture keys. The [receipt writer](execution.md#rollback-evidence-capture-on-25-december)
+   now compares the original observations with a separate retained record.
+   Independent custody and promotion remain open.
    Verify source node restart and an independent heartbeat on an installed
    host before claiming successful rollback.
 3. **M0-10** needs an available approved qualification host and verified

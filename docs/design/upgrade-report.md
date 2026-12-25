@@ -1150,7 +1150,22 @@ the signed snapshot and ordered proofs. Signing leaves the current head
 unchanged. The custodian must protect the returned digest and condition
 promotion on the same predecessor.
 
-The tests supply synthetic evidence. The live restart writer does not
-retain the original journal window for this witness. Independent capture,
-protected key custody, coordination with the locked review and durable
-promotion remain open.
+## Capturing rollback evidence
+
+The [restart writer](../../internal/serviceinstall/upgrade_restore_restart_linux.go)
+keeps the original pre-start anchor, dispatch time, verified journal
+bytes and final observation window in memory. It pairs them with the
+historical proof, restored generation and exact proposed receipt only
+after successful health verification. The reader copies bounded journal
+data before sampling the clock so a reused buffer cannot change the
+observation. Raw heartbeat logs stay out of the installation journal.
+
+The [receipt writer](../../internal/serviceinstall/upgrade_rollback_receipt_linux.go)
+requires a separate observer to supply the retained record without
+receiving expected values. It compares all fields between process samples
+before and after publication. A late mismatch can leave a receipt on
+disk and requires recovery. The writer cannot retry or replace it.
+
+The fixture supplies both observations. Independent collection and
+durable custody outside the process, protected signing keys, conditional
+promotion and an installed recovery drill remain open.
