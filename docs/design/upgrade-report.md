@@ -1130,3 +1130,27 @@ The result is unsigned. An independent custodian still needs to verify
 the original health evidence and exact proposal, sign the successor
 and condition promotion on the same retained predecessor. A proposed
 snapshot cannot make a node eligible for another upgrade.
+
+## Rollback inventory witness
+
+The private [witness](../../internal/serviceinstall/upgrade_rollback_witness.go)
+uses its own protected copies of the previous and proposed journals.
+It accepts one new historical proof after the exact retained prefix.
+Only the receipt head may change in the snapshot. The witness checks
+the complete rollback receipt, restored generation and approved legacy
+release against its own observations. It verifies the pre-start anchor,
+dispatch time, boot, process and invocation window and two accepted
+deferred heartbeats at least twenty seconds apart. A later failure in
+that window invalidates the pair.
+
+Before and after signing, the witness replays both histories and challenges
+the issuer against the retained issuance prefix and all consumed grants.
+It verifies the signature and requires unchanged evidence before returning
+the signed snapshot and ordered proofs. Signing leaves the current head
+unchanged. The custodian must protect the returned digest and condition
+promotion on the same predecessor.
+
+The tests supply synthetic evidence. The live restart writer does not
+retain the original journal window for this witness. Independent capture,
+protected key custody, coordination with the locked review and durable
+promotion remain open.

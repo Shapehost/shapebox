@@ -1,10 +1,12 @@
 package serviceinstall
 
 import (
+	"context"
 	"crypto/ed25519"
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,6 +160,9 @@ func TestRollbackSnapshotHistory(t *testing.T) {
 			if err != nil || h.snapshot != snapshot || len(h.used) != 1 || h.used[f.b.AuthorizationSHA256] != f.a.ID {
 				t.Fatal("missing witnessed consumption", err)
 			}
+			if fault == "candidate" {
+				testRollbackSnapshotSigner(t, s, key, snapshot, reply, scan, f.sign(t), records["receipt.json"], compact.Binding.PlanSHA256, restored.BootID, restored.SHA256())
+			}
 			responder := fixtureCurrentResponder(s, key, &reply, scan)
 			s.Fetch = responder.reply
 			used, err := s.verifyScan(t.Context(), scan)
@@ -210,6 +215,154 @@ func TestRollbackSnapshotHistory(t *testing.T) {
 			next.Generation = f.e.Generation
 			if pins.matches(next) {
 				t.Fatal("accepted pre-rollback generation")
+			}
+		})
+	}
+}
+
+// Compare the witness output to a separately signed successor. All records
+// and proofs in this fixture are valid before the individual fault.
+func testRollbackSnapshotSigner(t *testing.T, s upgradeCurrentSource, key ed25519.PrivateKey, snapshot upgradeSnapshot, want upgradeCurrentReply, scan upgradeScanner, auth []byte, receipt, plan, boot, generation string) {
+	t.Helper()
+	initial := snapshot
+	initial.HeadSHA256 = initial.InstallReceiptSHA256
+	empty := func(_ upgradeSnapshot, _ verifyUpgradeRecords) (upgradeConsumption, error) {
+		return upgradeConsumption{}, nil
+	}
+	const heartbeat = "Heartbeat accepted; qualification unavailable or awaiting recovery; continuing lifecycle reconciliation"
+	window, rows := healthJournalFixture()
+	window.bootID = boot
+	for _, row := range rows {
+		row["_BOOT_ID"] = strings.ReplaceAll(boot, "-", "")
+	}
+	rows[2]["MESSAGE"], rows[3]["MESSAGE"] = heartbeat, heartbeat
+	raw := encodeHealthJournal(t, rows)
+	if window.verifyLegacy(raw) != nil {
+		t.Fatal("invalid health fixture")
+	}
+	baseline := nodeHealthBaseline{bootID: boot, plan: plan, cursor: window.cursor, digest: anchorDigest(raw), from: window.from}
+	issuer, issuerKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := initialUpgradeIssuerHead(snapshot.NodeID, snapshot.InstallReceiptSHA256)
+	row := string(upgradeJSON(t, upgradeIssuerEntry{1, prefix.SHA256, strings.Repeat("c", 32), hash([]byte("request")), auth}))
+	other := hash(nil)
+	for _, fault := range []string{
+		"stable", "no_dispatch", "late_dispatch", "issuer", "issuer_prefix", "late_issuer", "missing_grant", "predecessor", "install", "head", "proposal_proof", "extra_proof", "historical", "receipt", "generation",
+		"one_heartbeat", "anchor", "plan", "invocation", "approval", "key_overlap", "missing_attempt",
+		"signature", "cancel", "late_head", "late_journal", "late_scan",
+	} {
+		t.Run("sign_"+fault, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			head := upgradeCurrentReply{Envelope: string(signUpgradeSnapshot(t, key, initial)), Proofs: []string{}}
+			prior := fixtureCurrentResponder(s, key, &head, empty)
+			prior.issuer = issuer
+			proposal := rollbackSnapshotProposal{previous: head.digest(), snapshot: snapshot, proofs: slices.Clone(want.Proofs)}
+			evidence := rollbackWitnessEvidence{dispatch: window.from, historical: want.Proofs[0], receipt: receipt, journal: string(raw), baseline: baseline, window: window, generation: generation}
+			reads, signs := 0, 0
+			signer := rollbackSnapshotSigner{prior: prior, scan: scan, observe: func(context.Context) (rollbackWitnessEvidence, error) {
+				reads++
+				return evidence, nil
+			}}
+			signer.issuerPrefix = prefix
+			signer.rows = []string{row}
+			signer.fetchIssuer = func(_ context.Context, node, install string, nonce [32]byte) (upgradeIssuerHead, []byte, error) {
+				head := upgradeIssuerHead{1, hash([]byte(row))}
+				if fault == "issuer" || fault == "late_issuer" && signs > 0 || fault == "missing_grant" {
+					head = prefix
+				}
+				body := upgradeJSON(t, upgradeIssuerStatement{node, install, hash([]byte(s.Initial.RuntimeTrust)), head.Count, head.SHA256})
+				msg := append([]byte(upgradeIssuerWitnessDomain), nonce[:]...)
+				return head, ed25519.Sign(issuerKey, append(msg, body...)), nil
+			}
+			switch fault {
+			case "no_dispatch":
+				evidence.dispatch = 0
+			case "late_dispatch":
+				evidence.dispatch = window.started + 1
+			case "issuer_prefix":
+				signer.issuerPrefix.SHA256 = other
+			case "missing_grant":
+				signer.rows = nil
+
+			case "predecessor":
+				proposal.previous = other
+			case "install":
+				proposal.snapshot.InstallIntentSHA256 = other
+			case "head":
+				proposal.snapshot.HeadSHA256 = other
+			case "proposal_proof":
+				proposal.proofs[0] += " "
+			case "extra_proof":
+				proposal.proofs = append(proposal.proofs, evidence.historical)
+			case "historical":
+				evidence.historical += " "
+			case "receipt":
+				evidence.receipt += " "
+			case "generation":
+				evidence.generation = other
+			case "one_heartbeat":
+				evidence.journal = string(encodeHealthJournal(t, rows[:3]))
+			case "anchor":
+				evidence.baseline.digest = other
+			case "plan":
+				evidence.baseline.plan = other
+			case "invocation":
+				evidence.window.invocation = strings.Repeat("b", 32)
+			case "approval":
+				signer.prior.catalog.rollbackSource = legacyNodeSource{}
+			case "key_overlap":
+				signer.prior.issuer = s.Witness
+			case "missing_attempt":
+				signer.scan = empty
+			case "late_scan":
+				signer.scan = func(snap upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
+					if signs != 0 {
+						return nil, ErrRecoveryRequired
+					}
+					return scan(snap, verify)
+				}
+			}
+			signer.prior.sign = func(step context.Context, msg []byte) ([]byte, error) {
+				signs++
+				sig, err := prior.sign(step, msg)
+				switch fault {
+				case "signature":
+					sig[0] ^= 1
+				case "cancel":
+					cancel()
+				case "late_head":
+					head.Proofs = []string{evidence.historical}
+				case "late_journal":
+					// Still a valid heartbeat pair with the same anchor.
+					evidence.journal = strings.Replace(evidence.journal, "62000000", "61000000", 1)
+					if evidence.journal == string(raw) || window.verifyLegacy([]byte(evidence.journal)) != nil {
+						t.Fatal("invalid second journal fixture")
+					}
+				}
+				return sig, err
+			}
+			got, err := signer.signRollback(ctx, proposal)
+			if fault == "stable" {
+				if err != nil || signs != 1 || reads < 2 || !reflect.DeepEqual(got, want) || head.digest() != proposal.previous {
+					t.Fatal("wrong signed successor or changed predecessor", err, signs, reads)
+				}
+				return
+			}
+			if err != ErrRecoveryRequired || !reflect.DeepEqual(got, upgradeCurrentReply{}) {
+				t.Fatal("released uncertain rollback snapshot", err)
+			}
+			switch fault {
+			case "late_issuer", "signature", "cancel", "late_head", "late_journal", "late_scan":
+				if signs != 1 {
+					t.Fatal("did not reach signing boundary")
+				}
+			default:
+				if signs != 0 {
+					t.Fatal("signed invalid evidence")
+				}
 			}
 		})
 	}

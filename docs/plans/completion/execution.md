@@ -10226,3 +10226,15 @@ Hosted Linux CI requires 11 additional cases including both rollback
 paths, fixture signing and replay, changed proofs and late lock loss.
 These cases await execution. Independent health verification, signing
 custody, promotion and installed recovery remain open.
+
+### Rollback inventory witness on 25 December
+
+S08 confirmed 30 named rollback review cases at `05ec56816` in the
+[Linux job](https://github.com/Shapehost/shapebox/actions/runs/51833061426/job/160246153111).
+The [inventory witness](../../design/upgrade-report.md#rollback-inventory-witness)
+passed 27 signing cases within 38 top-level portable race tests. The
+successful fixture matched a separately signed snapshot byte for byte.
+Changes to the predecessor, issuer, heartbeat evidence or journal during
+signing yielded no successor. Linux integration vet, shell syntax and
+host path checks passed. The fixture supplied all keys and observations.
+Independent capture, custody, promotion and installed recovery remain open.

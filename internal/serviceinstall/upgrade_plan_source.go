@@ -82,11 +82,15 @@ func (r upgradeCurrentReply) digest() string {
 }
 
 func (r upgradeCurrentReply) bounded() bool {
-	if len(r.Envelope) == 0 || len(r.Envelope) > maxJSON || r.Proofs == nil || len(r.Proofs) > 1024 {
+	return len(r.Envelope) > 0 && len(r.Envelope) <= maxJSON && boundedUpgradeProofs(r.Proofs)
+}
+
+func boundedUpgradeProofs(proofs []string) bool {
+	if proofs == nil || len(proofs) > 1024 {
 		return false
 	}
 	remaining := 16 << 20
-	for _, raw := range r.Proofs {
+	for _, raw := range proofs {
 		if len(raw) == 0 || len(raw) > 128<<10 || len(raw) > remaining {
 			return false
 		}

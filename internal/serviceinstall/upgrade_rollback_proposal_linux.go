@@ -6,14 +6,6 @@ import (
 	"slices"
 )
 
-// Unsigned. The external custodian must retain the predecessor, independently
-// verify health and review the exact successor before signing or promotion.
-type rollbackSnapshotProposal struct {
-	previous string
-	snapshot upgradeSnapshot
-	proofs   []string
-}
-
 // The caller holds DATA and excludes service changes throughout. The supplied
 // latest digest covers both the prior signed envelope and its ordered proofs.
 func (w upgradeIssuerWitness) proposeRollbackLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, files upgradeFormFiles, source legacyNodeSource, digest, generation string, live runningReportReview, latest string) (rollbackSnapshotProposal, error) {

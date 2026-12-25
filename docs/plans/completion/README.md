@@ -215,9 +215,10 @@ action or installed evidence.
    running node after startup. The [candidate recovery tests](execution.md#candidate-generation-failure-on-25-december)
    leave the node stopped. The [signed history tests](execution.md#signed-rollback-history-on-25-december)
    check continuity after a simulated restart. The [inventory proposal](execution.md#rollback-inventory-proposal-on-25-december)
-   still requires independent signing and promotion. Verify source node restart
-   and an independent heartbeat on an installed host before claiming
-   successful rollback.
+   passed a [signing review](execution.md#rollback-inventory-witness-on-25-december)
+   with fixture keys. Independent custody and promotion remain open.
+   Verify source node restart and an independent heartbeat on an installed
+   host before claiming successful rollback.
 3. **M0-10** needs an available approved qualification host and verified
    inputs before enrollment. Qualification alone cannot close the separate
    Android cycle campaign.
