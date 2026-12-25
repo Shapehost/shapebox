@@ -9,6 +9,8 @@ import (
 	"testing"
 )
 
+const processInventoryBridge = false
+
 type restartStreams struct{}
 
 func restartWitnessStreams(t *testing.T, _ *exec.Cmd, _ int) *restartStreams {

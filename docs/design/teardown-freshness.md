@@ -1510,3 +1510,32 @@ These processes share an account. The coordinator still selects SQL
 snapshots and controls both approval keys. The joint comparator fixtures
 and the account isolation tests exercise separate boundaries. Independent
 installed retention and approval remain open.
+
+### Detached signing for ordinary and mixed inventory comparisons
+
+The [ordinary and mixed assignment comparisons](../../internal/machines/teardown_inventory_joint_integration_test.go)
+use a fresh process for every assignment witness challenge. The restricted
+reader supplies a detached snapshot. Both SQL pools must be idle at the
+challenge boundary. The coordinator accepts a reply only after checking
+the process exit and retained digest. Unix tests with synthetic planner
+inputs exercise the same signer through the
+[review bridge](../../internal/machines/teardown_inventory_bridge_integration_test.go).
+
+The Linux comparison requires these cumulative counts at each commitment.
+
+| Stage | Additional challenges | Total |
+| --- | --- | --- |
+| Approved release | Seven for one disclosure | 7 |
+| Initial comparison | Three walks with four issuer and one direct challenge each | 22 |
+| Reopened plan | Three walks with eight issuer and one direct challenge each | 49 |
+| Pre-apply under caller-held DATA | Three more walks with the same counts | 76 |
+
+The [cold lost-reply fixture](../../internal/machines/teardown_cold_process_integration_test.go)
+counts verified replies separately on each side of disclosure. It requires
+nine before and eleven after, including publication and recovery. The
+existing checks still require one approval round and one committed event.
+
+The paired-only Linux comparator still uses a simulated assignment
+authority. Separate witness processes share the fixture account and the
+coordinator controls the snapshot selection and approval keys. Independent
+retention, administrator approval and installed review remain open.

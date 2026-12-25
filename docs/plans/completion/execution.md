@@ -10663,3 +10663,19 @@ cover restore evidence and per-kind completion gaps. The
 keeps the browser limit independent of scrape cadence. Local harness and
 library race tests, native and Linux AMD64 vet and 105 capacity tests
 passed. The installed 72-hour observation remains open.
+
+### Assignment witnesses during inventory review on 25 December
+
+S04 [detached signing](../../design/teardown-freshness.md#detached-signing-for-ordinary-and-mixed-inventory-comparisons)
+passed local PostgreSQL 16 race tests for ordinary and mixed node review,
+ordinary and paired issuer restart and cold process handoff. Lost-reply
+recovery verified nine predecessor and eleven successor replies. Paired
+custody and signing used 127 and 161 witness processes respectively.
+Native and Linux AMD64 integration vet passed. The Linux comparator must
+still demonstrate all three cumulative counts under real fixture locks.
+No installed authority or cleanup permission follows.
+
+The [earlier hosted restart](https://github.com/Shapehost/shapebox/actions/runs/51847726566/job/160293076809)
+at `86b6a77d2` passed both review and pre-apply. S35 also has
+[Linux results for all three outage points](../../reports/s35-drill-records-2026-12-14.md#object-store-outage-timing-on-25-december)
+at `b3bf35aa2`.

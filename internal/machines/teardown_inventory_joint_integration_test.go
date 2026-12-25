@@ -30,7 +30,8 @@ import (
 )
 
 // The opt-in wrapper runs the Linux fixture on disposable storage. Keep the
-// SQL connection settings and both private signing keys in this process.
+// SQL settings and fixture approvals here. Ordinary and mixed assignment
+// witnesses sign in separate children with no database settings.
 func TestTeardownJointOrdinaryInventory(t *testing.T) {
 	child := jointInventoryChild(t)
 	t.Run("single", func(t *testing.T) { jointInventory(t, child, jointtest.Start{}) })
@@ -1139,7 +1140,7 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 		set, _ := fixtureAssignment(scope, first)
 		set.Owners[0].HeadOperationID = head.OperationID
 		set.Owners[0].CommandSHA256 = head.SHA256()
-		inspectAssignmentExport(t, db, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
+		inspectExportWithWitness(t, db, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
 			if mixedAssignment {
 				// Only the final standalone create requires an assignment.
 				// The cold source and fork must match the paired journals.
@@ -1206,6 +1207,13 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 			// One more signed response races a byte-identical record replacement.
 			// A requests a fresh pre-apply observation under caller-held DATA.
 			const success = comparisons + "AWAWAWC"
+			// Seven challenges release the export. Each of three walks
+			// needs four issuer challenges for a refresh or eight for a
+			// reopened plan, plus one direct challenge from Linux.
+			const refreshed = 7 + 3*(4+1)
+			const reviewed = refreshed + 3*(8+1)
+			const preApply = reviewed + 3*(8+1)
+			milestones := map[int]int{len("RWRWRWC") - 1: refreshed, len(comparisons) - 1: reviewed, len(success) - 1: preApply}
 			sequence := success + "P" + "RWRWRW" + "R" + "RW" + "RWR"
 			if mixedAssignment {
 				// Reopen custody and revoke the second administrator after
@@ -1219,6 +1227,15 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 					receive(&got)
 					if got != pin {
 						t.Fatal("wrong ordinary commitment", i)
+					}
+					if p.witnessProcesses == nil {
+						t.Fatal("joint review requires detached signing")
+					}
+					if got := p.witnessProcesses(); got != milestones[i] {
+						t.Fatalf("joint step %d: got %d witness processes, want %d", i, got, milestones[i])
+					}
+					if i == len(success)-1 {
+						t.Logf("joint assignment verified %d witness processes through pre-apply mixed=%t restart=%t", p.witnessProcesses(), mixedAssignment, starts[0].Restart)
 					}
 					if i == len("RWRWRWC")-1 {
 						send(recordPin)
@@ -1306,7 +1323,7 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 				}
 				send(jointtest.Response{Tip: tip, Signature: sig})
 			}
-		}, refreshSigner)
+		}, true, refreshSigner)
 	}
 	var done jointtest.Done
 	receive(&done)

@@ -215,7 +215,9 @@ action or installed evidence.
    rejected signatures for the opposite purpose in local PostgreSQL tests.
    Both SQL issuer fixtures use [private witness streams](../../design/teardown-freshness.md#private-streams-across-sql-issuer-restart).
    A [separate process](../../design/teardown-freshness.md#detached-witness-signing-across-sql-issuer-restart)
-   now signs each challenge in the standalone restart tests. Independent
+   now signs each challenge in the standalone restart tests. The
+   [ordinary and mixed comparisons](../../design/teardown-freshness.md#detached-signing-for-ordinary-and-mixed-inventory-comparisons)
+   use the same process boundary on Unix. Independent
    retention and direct review on an installed host remain open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)

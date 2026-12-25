@@ -232,6 +232,9 @@ for name in TestColdSuccessorStream{,/verified,/zero,/short,/long,/missing_reque
   TestTeardownColdProcessHandoff{,/process_restart,/lost_reply,/pin_drift,/seed_drift} TestTeardownJointColdProcessHandoff; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
+for joint in false true; do
+  grep -q "cold witness processes before=9 after=11 joint=$joint$" "$tmp/result"
+done
 for name in TestTeardownJointColdPairedHandoff{,/exact,/drift_after_commit}; do
   grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$tmp/result"
 done
@@ -288,7 +291,9 @@ grep -q '^--- PASS: TestTeardownJointOrdinaryInventory (' "$tmp/result"
 for scenario in single restart; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointOrdinaryInventory/$scenario [(]" "$tmp/result"
 done
+grep -q 'joint assignment verified 76 witness processes through pre-apply mixed=true restart=false$' "$tmp/result"
 for restart in false true; do
+  grep -q "joint assignment verified 76 witness processes through pre-apply mixed=false restart=$restart$" "$tmp/result"
   grep -q "ordinary pre-apply verified three fresh responses under caller-held DATA restart=$restart$" "$tmp/result"
   grep -q "ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=$restart$" "$tmp/result"
 done

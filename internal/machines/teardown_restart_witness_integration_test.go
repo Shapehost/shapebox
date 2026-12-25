@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+const processInventoryBridge = true
+
 // SQL belongs to the fixture coordinator. Each challenge starts a fresh
 // witness with a detached snapshot and a separately retained pin. The
 // issuer never sees the snapshot and the coordinator never loads the seed.
@@ -53,7 +55,7 @@ func restartExportWitness(t *testing.T, owner, pool *sql.DB, ctx context.Context
 	authority := teardownAssignmentAuthority{Retained: retained, Witness: key[:]}
 	authority.Fetch = func(step context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
 		t.Helper()
-		if node != scope.NodeID || nonce == [32]byte{} || seen[nonce] || pool.Stats().InUse != 0 {
+		if node != scope.NodeID || nonce == [32]byte{} || seen[nonce] || pool.Stats().InUse != 0 || owner.Stats().InUse != 0 {
 			t.Fatal("unexpected restart challenge")
 		}
 		seen[nonce] = true

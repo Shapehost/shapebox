@@ -21,6 +21,7 @@ import (
 // Only the integration test can send the review to the node comparator.
 // Independent scope and observations stay outside the signed bytes.
 type InventoryTestProjection struct {
+	witnessProcesses       func() int
 	Scope                  teardownReviewScope
 	ExportSHA256           string
 	Evidence               *teardownInventoryEvidence
@@ -133,7 +134,7 @@ func testAssignmentAuthority(t *testing.T, owner, pool *sql.DB, ctx context.Cont
 }
 
 func inspectAssignmentExport(t *testing.T, owner, pool *sql.DB, s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, set teardownproof.Assignments, consume inventoryConsumer, revalidationKey ...ed25519.PrivateKey) {
-	inspectExportWithWitness(t, owner, pool, s, ctx, scope, key, set, consume, false, revalidationKey...)
+	inspectExportWithWitness(t, owner, pool, s, ctx, scope, key, set, consume, processInventoryBridge, revalidationKey...)
 }
 
 func inspectExportWithWitness(t *testing.T, owner, pool *sql.DB, s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, set teardownproof.Assignments, consume inventoryConsumer, processWitness bool, revalidationKey ...ed25519.PrivateKey) {
@@ -188,7 +189,12 @@ func inspectExportWithWitness(t *testing.T, owner, pool *sql.DB, s *Store, ctx c
 	source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 	sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(private, b), nil }
 	revalidate := func(ctx context.Context, nonce [32]byte) (teardownproof.Revalidation, []byte, error) {
-		return result.revalidation.answer(ctx, s, NewStore(pool), authority, source, [32]byte(pub), sign, nonce)
+		before := len(nonces)
+		observation, signature, err := result.revalidation.answer(ctx, s, NewStore(pool), authority, source, [32]byte(pub), sign, nonce)
+		if err == nil && len(nonces) != before+4 {
+			t.Fatal("expected four fresh witness challenges for refresh", len(nonces)-before)
+		}
+		return observation, signature, err
 	}
 	revalidatePlan := func(ctx context.Context, nonce [32]byte, plan teardownproof.AssignmentPlan, custody assignmentPlanCustody) (teardownproof.Revalidation, []byte, error) {
 		return result.revalidation.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(pub), sign, nonce, plan, custody)
@@ -211,8 +217,15 @@ func inspectExportWithWitness(t *testing.T, owner, pool *sql.DB, s *Store, ctx c
 		}
 		return observation, signature, err
 	}
+	var processes func() int
+	if processWitness {
+		// restartExportWitness rejects duplicate nonces and waits for each
+		// child to exit and its retained pin to be rechecked before returning.
+		processes = func() int { return len(nonces) }
+	}
 	consume(result.inventory, InventoryTestProjection{
-		Scope: scope, ExportSHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Evidence: independent,
+		witnessProcesses: processes,
+		Scope:            scope, ExportSHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Evidence: independent,
 		Head: result.successor, Assignments: set, Authority: authority,
 		Revalidation: result.revalidation.expected, RevalidationKey: pub, Revalidate: revalidate, revalidatePlan: revalidatePlan,
 		publishIssuer: result.revalidation.publishAssignmentIssuer,

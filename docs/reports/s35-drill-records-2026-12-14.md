@@ -74,3 +74,9 @@ with zero, one or two stored chunks as appropriate. The Linux CI step
 requires all three named variants. Local execution stopped at the Linux
 journal prerequisite before injection. Linux vet passed. Real S3 timeout,
 staging pressure and cross-node restore results remain open.
+
+The [hosted Linux node job](https://github.com/Shapehost/shapebox/actions/runs/51852631477/job/160308814095)
+at `b3bf35aa2` passed the named `before_first_put`, `mid_upload` and
+`at_manifest` cases. Each reached three new backend refusals, preserved
+the pending journal and recovered with one completion. The backend and
+retry clock were simulated.
