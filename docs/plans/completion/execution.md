@@ -9601,3 +9601,20 @@ passed with synthetic receipts. The [review procedure](../../runbooks/ckp22-sanc
 leaves the original payload unchanged. G2 still needs independent review
 and published pins. G3 still needs stack-change tooling and approval.
 No host action or gate decision followed.
+
+### Stage two journal and hosted evidence on 25 December
+
+At `6111711` the [agent job](https://github.com/Shapehost/shapebox/actions/runs/51801670978/job/160146079528)
+passed the first heartbeat cases including lock loss and revocation at
+both sync boundaries. The [Linux inventory job](https://github.com/Shapehost/shapebox/actions/runs/51801670975/job/160146079487)
+passed the cold successor publisher and all five process restart checks,
+including late administrator removal and exact publication.
+
+The [controlled start](../../internal/serviceinstall/upgrade_start_window_linux.go)
+now records `node_verified` after the two running observations and
+heartbeat comparison. The successful fixture uses both durable appends.
+Linux integration vet and shell syntax checks passed locally. The
+20 verification record cases and six additional window cases await
+hosted execution. The installer still needs one-time startup authority,
+an independent control-plane expectation and evidence of agent publication
+before installed use. No completion receipt or readiness claim follows.

@@ -386,8 +386,11 @@ durable [`node_started` write](../../internal/serviceinstall/upgrade_start_recor
 The invocation must start between dispatch of the synchronous start
 command and its return, measured on the same monotonic clock.
 Both running samples must preserve the helper process, executable, boot
-and forwarding observation. The acknowledgement stays pinned through the
-last ownership check. An uncertain result requires recovery. The window
+and forwarding observation. After both samples and independent heartbeat corroboration the installer
+appends `node_verified` under the same deadline. It links the exact
+`node_started` bytes and syncs the new file and attempt directory.
+Both journal records and the original acknowledgement stay open through
+the final checks of ownership, file identity, contents and deadline. An uncertain result requires recovery. The window
 never retries the start or rolls back automatically.
 
 Before dispatch the installer compares the authenticated journal snapshot,
@@ -402,8 +405,9 @@ syncs. Even a byte-identical replacement after preflight fails the check.
 
 No installed command invokes this adapter yet. Its caller must authenticate
 the journal prefix, provide continuous service ownership and corroborate
-the accepted heartbeat independently. Returning
-a generation does not write `node_verified` or establish readiness.
+the accepted heartbeat independently. A visible acknowledgement alone
+cannot prove the agent finished publication. Returning a generation
+does not publish a completion receipt or establish readiness.
 
 ### Matching the first heartbeat at the control plane
 

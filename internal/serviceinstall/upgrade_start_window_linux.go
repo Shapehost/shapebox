@@ -13,13 +13,13 @@ import (
 )
 
 type upgradeStartWindow struct {
-	verified                        stoppedUpgradeUnits
-	exclusive, start, recordStarted func(context.Context) error
-	stopped                         func(context.Context, string, Plan) (stoppedUpgradeUnits, error)
-	capture                         func(context.Context) (nodeHealthAttempt, error)
-	await                           func(context.Context, upgradegrant.Pending, int64) (upgradegrant.HeartbeatAck, error)
-	reader                          nodeHealthReader
-	live                            runningReportReview
+	verified                                        stoppedUpgradeUnits
+	exclusive, start, recordStarted, recordVerified func(context.Context) error
+	stopped                                         func(context.Context, string, Plan) (stoppedUpgradeUnits, error)
+	capture                                         func(context.Context) (nodeHealthAttempt, error)
+	await                                           func(context.Context, upgradegrant.Pending, int64) (upgradegrant.HeartbeatAck, error)
+	reader                                          nodeHealthReader
+	live                                            runningReportReview
 }
 
 // Only after stage one, durable admission_reopen_intent and pending publication.
@@ -44,8 +44,9 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			}
 			return pin.verify(step)
 		},
-		recordStarted: func(step context.Context) error { return pin.record(step, (*os.File).Sync) },
-		stopped:       observeStoppedUpgrade,
+		recordStarted:  func(step context.Context) error { return pin.record(step, (*os.File).Sync) },
+		recordVerified: func(step context.Context) error { return pin.recordVerified(step, (*os.File).Sync) },
+		stopped:        observeStoppedUpgrade,
 		capture: func(step context.Context) (nodeHealthAttempt, error) {
 			return captureNodeHealth(step, roots.data, proof, plan, nodeConfig, nodeCA, certificate)
 		},
@@ -87,7 +88,7 @@ func (s stoppedUpgradeUnits) sameStoppedStart(other stoppedUpgradeUnits, expecte
 }
 
 func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp) (string, error) {
-	if roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.stopped == nil || w.capture == nil || w.await == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
+	if roots == nil || roots.data == nil || w.exclusive == nil || w.start == nil || w.recordStarted == nil || w.recordVerified == nil || w.stopped == nil || w.capture == nil || w.await == nil || w.reader.clock == nil || w.reader.read == nil || w.live.observe == nil || w.live.generation == nil || upgradeReviewExpired(ctx) {
 		return "", ErrRecoveryRequired
 	}
 	auth, err := json.Marshal(plan.Authorization)
@@ -205,12 +206,20 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	if err != nil || !valid() {
 		return "", ErrRecoveryRequired
 	}
-	end, err := openNodeHealthFiles(roots.data, ack)
-	if err != nil {
-		return "", ErrRecoveryRequired
+	// Keep the original acknowledgement pinned across both syncs. A
+	// failure after creation leaves an uncertain prefix for recovery.
+	unchanged := func() bool {
+		end, err := openNodeHealthFiles(roots.data, ack)
+		if err != nil {
+			return false
+		}
+		defer end.close()
+		_, err = w.reader.clock()
+		return err == nil && a.origin.matches(roots.stamp, end.marker, proof.NodeID) &&
+			end.ack.fileStamp == held.ack.fileStamp && end.ack.stateStamp == held.ack.stateStamp &&
+			bytes.Equal(held.ack.raw, end.ack.raw) && roots.intact() && !upgradeReviewExpired(ctx)
 	}
-	defer end.close()
-	if _, err = w.reader.clock(); err != nil || !a.origin.matches(roots.stamp, end.marker, proof.NodeID) || end.ack.fileStamp != held.ack.fileStamp || end.ack.stateStamp != held.ack.stateStamp || !bytes.Equal(held.ack.raw, end.ack.raw) || !roots.intact() || upgradeReviewExpired(ctx) {
+	if !unchanged() || w.recordVerified(ctx) != nil || !valid() || !unchanged() {
 		return "", ErrRecoveryRequired
 	}
 	return generation, nil

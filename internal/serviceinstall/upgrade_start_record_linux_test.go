@@ -12,13 +12,27 @@ import (
 )
 
 func TestNodeStartRecord(t *testing.T) {
-	for _, name := range []string{
+	runNodeRecordCases(t, false, []string{
 		"stable", "after_rollback", "preexisting", "missing_reopen", "broken_chain", "unauthorized",
 		"wrong_root", "wrong_plan", "missing_pending", "wrong_pending", "stale_snapshot",
 		"pending_exchange", "journal_exchange", "lost_lock", "canceled", "race_create",
 		"file_sync", "directory_sync", "late_cancel", "late_pending", "late_journal", "late_record",
 		"late_lock", "post_exchange",
-	} {
+	})
+}
+
+func TestNodeVerifiedRecord(t *testing.T) {
+	runNodeRecordCases(t, true, []string{
+		"stable", "after_rollback", "before_started", "started_sync", "started_exchange",
+		"pending_exchange", "journal_exchange", "lost_lock", "canceled", "race_create",
+		"file_sync", "directory_sync", "late_cancel", "late_pending", "late_journal",
+		"late_started", "late_record", "late_lock", "post_started", "post_exchange",
+	})
+}
+
+func runNodeRecordCases(t *testing.T, verified bool, names []string) {
+	t.Helper()
+	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			history := "initial"
 			if name == "after_rollback" {
@@ -68,7 +82,11 @@ func TestNodeStartRecord(t *testing.T) {
 				writeMarker(j.pending)
 			}
 			const started = "node_started.json"
-			path := dir + "/" + started
+			stage := started
+			if verified {
+				stage = "node_verified.json"
+			}
+			path := dir + "/" + stage
 			if name == "preexisting" {
 				journalOK(t, exclusive(path, []byte(records[started]), 0600))
 			}
@@ -85,11 +103,11 @@ func TestNodeStartRecord(t *testing.T) {
 				}
 				journalOK(t, os.Rename(dst+".new", dst))
 			}
-			checkRecord := func(want string) {
+			checkRecord := func(path, want string) {
 				t.Helper()
 				if want == "" {
 					if _, err := os.Lstat(path); !os.IsNotExist(err) {
-						t.Fatalf("unexpected start record: %v", err)
+						t.Fatalf("unexpected record %s: %v", path, err)
 					}
 					return
 				}
@@ -98,7 +116,7 @@ func TestNodeStartRecord(t *testing.T) {
 				var st unix.Stat_t
 				journalOK(t, unix.Lstat(path, &st))
 				if string(raw) != want || st.Mode != unix.S_IFREG|0600 || st.Uid != 0 || st.Gid != 0 || st.Nlink != 1 {
-					t.Fatal("wrong node start record bytes or metadata")
+					t.Fatalf("wrong record bytes or metadata for %s", path)
 				}
 			}
 			refuse := func(err error) {
@@ -126,9 +144,9 @@ func TestNodeStartRecord(t *testing.T) {
 					t.Fatal("refusal returned live record")
 				}
 				if name == "preexisting" {
-					checkRecord(records[started])
+					checkRecord(path, records[started])
 				} else {
-					checkRecord("")
+					checkRecord(path, "")
 				}
 				return
 			}
@@ -136,8 +154,34 @@ func TestNodeStartRecord(t *testing.T) {
 			defer func() { journalOK(t, r.close()) }()
 			journalOK(t, r.verify(ctx))
 			unlock := func() { journalOK(t, unix.Flock(int(j.data.Fd()), unix.LOCK_UN)) }
-			wantSyncs, want := 2, records[started]
+			appendStage := r.record
+			if verified {
+				appendStage = r.recordVerified
+				startPath := dir + "/" + started
+				switch name {
+				case "before_started", "started_sync":
+					wantStart := ""
+					if name == "started_sync" {
+						refuse(r.record(ctx, func(*os.File) error { return unix.EIO }))
+						wantStart = records[started]
+					}
+					refuse(appendStage(ctx, func(*os.File) error {
+						t.Fatal("synced verification without durable start")
+						return unix.EIO
+					}))
+					checkRecord(startPath, wantStart)
+					checkRecord(path, "")
+					return
+				}
+				journalOK(t, r.record(ctx, (*os.File).Sync))
+				checkRecord(startPath, records[started])
+				defer checkRecord(startPath, records[started])
+			}
+			wantSyncs, want := 2, records[stage]
 			switch name {
+			case "started_exchange":
+				wantSyncs, want = 0, ""
+				exchange(started)
 			case "pending_exchange", "journal_exchange", "lost_lock", "canceled", "race_create":
 				wantSyncs, want = 0, ""
 				switch name {
@@ -170,7 +214,7 @@ func TestNodeStartRecord(t *testing.T) {
 				if syncs > wantSyncs || !os.SameFile(got, expected) {
 					t.Fatalf("unexpected sync %d of %s", syncs, f.Name())
 				}
-				checkRecord(want)
+				checkRecord(path, want)
 				if name == "file_sync" || (syncs == 2 && name == "directory_sync") {
 					return unix.EIO
 				}
@@ -183,35 +227,41 @@ func TestNodeStartRecord(t *testing.T) {
 						exchange(j.pending)
 					case "late_journal":
 						exchange(reopen)
-					case "late_record":
+					case "late_started":
 						exchange(started)
+					case "late_record":
+						exchange(stage)
 					case "late_lock":
 						unlock()
 					}
 				}
 				return nil
 			}
-			err = r.record(ctx, syncFile)
+			err = appendStage(ctx, syncFile)
 			if syncs != wantSyncs {
 				t.Fatalf("got %d syncs, want %d", syncs, wantSyncs)
 			}
-			checkRecord(want)
+			checkRecord(path, want)
 			switch name {
-			case "stable", "after_rollback", "post_exchange":
+			case "stable", "after_rollback", "post_started", "post_exchange":
 				journalOK(t, err)
 				journalOK(t, r.verify(ctx))
-				refuse(r.record(ctx, syncFile))
+				refuse(appendStage(ctx, syncFile))
 				journalOK(t, r.verify(ctx))
-				if name == "post_exchange" {
+				switch name {
+				case "post_started":
 					exchange(started)
+					refuse(r.verify(ctx))
+				case "post_exchange":
+					exchange(stage)
 					refuse(r.verify(ctx))
 				}
 			default:
 				refuse(err)
 				refuse(r.verify(t.Context()))
-				refuse(r.record(t.Context(), syncFile))
+				refuse(appendStage(t.Context(), syncFile))
 			}
-			checkRecord(want)
+			checkRecord(path, want)
 		})
 	}
 }

@@ -16,6 +16,7 @@ import (
 // callbacks model service control, the baseline and live host observations.
 func TestUpgradeStartWindow(t *testing.T) {
 	for _, name := range []string{
+		"verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority", "verify_missing",
 		"stable", "invalid_grant", "other_data", "lost_units", "lost_config", "lost_data", "authority",
 		"late_authority", "deadline", "stopped_drift", "helper_drift", "start_error",
 		"record_error", "missing_ack", "marker_exchange", "identity_exchange",
@@ -26,6 +27,22 @@ func TestUpgradeStartWindow(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := newLockedCatalogFixture(t, "initial")
 			f, j := c.f, c.j
+			// Exercise the real durable writer on the successful path.
+			var expected map[string]string
+			var attempt string
+			if name == "stable" {
+				expected = upgradeRecords(t, f, upgradeReplayFixture().Attempts[1])
+				attempt = j.data.Name() + "/service-upgrade/0001-" + hash([]byte(expected["plan.json"]))
+				journalOK(t, os.MkdirAll(attempt, 0700))
+				journalOK(t, exclusive(attempt+"/plan.json", []byte(expected["plan.json"]), 0600))
+				for _, stage := range upgradegrant.CompletedStages() {
+					if stage == "node_started" {
+						break
+					}
+					file := stage + ".json"
+					journalOK(t, exclusive(attempt+"/"+file, []byte(expected[file]), 0600))
+				}
+			}
 			pin := func() *os.File {
 				t.Helper()
 				dir, err := os.Open(rootFixture(t))
@@ -117,6 +134,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 			defer cancel()
 			now := window.from
 			stops, captures, starts, records, waits, observations := 0, 0, 0, 0, 0, 0
+			verifications := 0
 			reader := nodeHealthReader{
 				clock: func() (uint64, error) { return now, nil },
 				read: func(_ context.Context, cursor string) ([]byte, error) {
@@ -132,7 +150,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 			w := upgradeStartWindow{
 				verified: verified, reader: reader,
 				exclusive: func(context.Context) error {
-					if name == "authority" || name == "late_authority" && observations == 2 {
+					if name == "verify_authority" && verifications != 0 || name == "authority" || name == "late_authority" && observations == 2 {
 						return ErrRecoveryRequired
 					}
 					return nil
@@ -206,6 +224,26 @@ func TestUpgradeStartWindow(t *testing.T) {
 					}
 					return nil
 				},
+				recordVerified: func(step context.Context) error {
+					verifications++
+					if _, ok := step.Deadline(); !ok || verifications != 1 || observations != 2 || waits != 1 || records != 1 || starts != 1 {
+						t.Fatal("unbound verification")
+					}
+					switch name {
+					case "verify_error":
+						return ErrRecoveryRequired
+					case "verify_deadline":
+						now = window.from + nodeHealthLimit
+					case "verify_cancel":
+						cancel()
+					case "verify_ack_exchange":
+						path := state + nodeHealthAckName
+						raw, err := os.ReadFile(path)
+						journalOK(t, err)
+						exchange(path, raw, 0400)
+					}
+					return nil
+				},
 				await: func(step context.Context, pair upgradegrant.Pending, seq int64) (upgradegrant.HeartbeatAck, error) {
 					waits++
 					if _, ok := step.Deadline(); !ok || records != 1 || waits != 1 || pair != pending || seq != 17 {
@@ -240,8 +278,42 @@ func TestUpgradeStartWindow(t *testing.T) {
 					},
 				},
 			}
-			got, err := w.run(ctx, roots, proof, plan, target)
 			if name == "stable" {
+				snapshot, err := scanUpgradeRecords(j.data)
+				journalOK(t, err)
+				writer, err := pinNodeStart(ctx, j.data, snapshot, proof, plan)
+				journalOK(t, err)
+				defer func() { journalOK(t, writer.close()) }()
+				w.exclusive = writer.verify
+				started, verified := w.recordStarted, w.recordVerified
+				w.recordStarted = func(step context.Context) error {
+					journalOK(t, started(step))
+					return writer.record(step, (*os.File).Sync)
+				}
+				w.recordVerified = func(step context.Context) error {
+					journalOK(t, verified(step))
+					return writer.recordVerified(step, (*os.File).Sync)
+				}
+			}
+			if name == "verify_missing" {
+				w.recordVerified = nil
+			}
+			got, err := w.run(ctx, roots, proof, plan, target)
+			if name == "stable" || strings.HasPrefix(name, "verify_") && name != "verify_missing" {
+				if verifications != 1 {
+					t.Fatal("missing verification")
+				}
+			} else if verifications != 0 {
+				t.Fatal("premature verification")
+			}
+			if name == "stable" {
+				for _, file := range []string{nodeStartedName, nodeVerifiedName} {
+					raw, readErr := os.ReadFile(attempt + "/" + file)
+					journalOK(t, readErr)
+					if string(raw) != expected[file] {
+						t.Fatal("unexpected journal bytes", file)
+					}
+				}
 				if err != nil || got != g.SHA256() || observations != 2 || waits != 1 || !roots.intact() {
 					t.Fatal("incomplete start window", err, stops, captures, starts, records, waits, observations)
 				}
@@ -251,6 +323,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 				t.Fatal("released incomplete start evidence", err)
 			}
 			switch name {
+			case "verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority":
 			case "start_error", "lost_config":
 				if starts != 1 || records != 0 || waits != 0 {
 					t.Fatal("recorded uncertain start")
