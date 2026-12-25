@@ -89,3 +89,18 @@ for provisioning, installation, Android, other checks and final cleanup.
 These are observation limits. Actual runtimes may be shorter, and
 a timeout can leave work running. Keep the 24-hour ceiling, reserve
 cleanup first and defer cases without sufficient measured time.
+
+## Pilot order review on 25 December
+
+At `fb8b0c919`, two synthetic ledgers gave identical summaries. Both
+included an early Android 100-cycle run, a completed two-cycle pilot
+and a later successful long run. Only one early run used the selected
+release. At `8f7b09fe4` the [ledger review](../../scripts/lab/lw18_campaigns.py)
+reported one early attempt for that selection and zero for the other.
+Both global counts remained one.
+
+All 23 campaign tests and six window tests passed. A mixed fixture
+retained five early attempts overall, including two for the chosen
+Android configuration and one for the chosen network configuration.
+Later successes left those counts intact. These tests cover reporting
+only. Installed runs and the four independent decisions remain open.
