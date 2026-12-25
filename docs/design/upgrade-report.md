@@ -1075,3 +1075,26 @@ This format requires separate verification before advancing witnessed
 history. The ordinary reader continues to refuse these bytes. The
 installed path still needs independent source evidence, a decision on
 modern heartbeat proof and an installed recovery drill.
+
+## Read-only review of successful rollback
+
+The [rollback reader](../../internal/serviceinstall/upgrade_rollback_review_linux.go)
+takes independent digests for the approved legacy manifest and executable,
+the receipt and the restored generation. The operator must protect the
+installation and exclude service changes while holding the DATA lock.
+The reader checks the journal links, the original signed archive, both
+witnesses, the retained candidate, the restored files and their backups.
+It rejects pending startup state, revocation or a receipt dated in the
+future.
+
+The source generation with only the recorded cgroup inode changed must
+match both the external digest and a fresh generation probe. The reader
+checks the node and helper on both sides of that probe. Both processes
+must use the verified source executable, and the node must have started
+after the helper. It checks the files, journal and lock again before
+returning the restored generation.
+
+This observation cannot reconstruct the original accepted heartbeats,
+authorize another start or advance the signed inventory. A later manual
+restart can change process identity. Independent custody of the original
+receipt and health evidence remains necessary.

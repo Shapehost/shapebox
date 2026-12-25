@@ -17,8 +17,8 @@ func (w upgradeIssuerWitness) reviewFailureLocked(ctx context.Context, data, opt
 	if opt == nil || !validHash(sourceManifest) || !validHash(receipt) {
 		return "", ErrRecoveryRequired
 	}
-	f := failureReview{files: files, manifest: sourceManifest, digest: receipt}
-	releases := &interruptedReleases{opt: opt, failure: &f}
+	f := retainedReceiptReview{files: files, manifest: sourceManifest, digest: receipt}
+	releases := &interruptedReleases{opt: opt, retained: &f}
 	_, _, err := w.reviewInterruption(ctx, data, s, prior, rows, reviewed, historical, nil, releases, false)
 	if err != nil || !releases.present || upgradeReviewExpired(ctx) {
 		return "", ErrRecoveryRequired
@@ -26,20 +26,35 @@ func (w upgradeIssuerWitness) reviewFailureLocked(ctx context.Context, data, opt
 	return f.receipt.Outcome, nil
 }
 
-type failureReview struct {
+type retainedReceiptReview struct {
 	files            upgradeFormFiles
 	forms            upgradeFormScan
 	manifest, digest string
 	receipt          upgradegrant.UnverifiedReceipt
 	restored         bool
+	rollback         *rollbackReview
 }
 
-func (f *failureReview) capture(ctx context.Context, tail upgradeInterruptedTail) error {
+func (f *retainedReceiptReview) capture(ctx context.Context, tail upgradeInterruptedTail) error {
 	raw := tail.Records["receipt.json"]
-	if len(raw) > 16<<10 || hash([]byte(raw)) != f.digest || !canonicalUpgradeRecord(raw, &f.receipt) {
+	if len(raw) > 16<<10 || hash([]byte(raw)) != f.digest {
+		return ErrRecoveryRequired
+	}
+	if f.rollback != nil {
+		r := &f.rollback.receipt
+		if !canonicalUpgradeRecord(raw, r) || !r.Valid() || tail.Pending != upgradeMarkerAbsent || r.VerifiedAt.After(time.Now().UTC()) || r.Evidence.ToGenerationSHA256 != f.rollback.generation {
+			return ErrRecoveryRequired
+		}
+		f.receipt = r.UnverifiedReceipt
+		f.restored = true
+	} else if !canonicalUpgradeRecord(raw, &f.receipt) {
 		return ErrRecoveryRequired
 	}
 	switch f.receipt.Outcome {
+	case "rolled_back":
+		if f.rollback == nil {
+			return ErrRecoveryRequired
+		}
 	case "rollback_failed":
 		if !upgradegrant.RollbackFailureReceipt(f.receipt).Valid() || tail.Pending != upgradeMarkerAbsent {
 			return ErrRecoveryRequired
@@ -59,7 +74,7 @@ func (f *failureReview) capture(ctx context.Context, tail upgradeInterruptedTail
 
 // Strip only the independently pinned receipt from a copy for prefix
 // verification. Keep the complete snapshot for every subsequent recheck.
-func (f *failureReview) classify(h upgradeReplayHistory, tail upgradeInterruptedTail, initial upgradeInitialInstall, j *interruptedJournal) (upgradeDisposition, error) {
+func (f *retainedReceiptReview) classify(h upgradeReplayHistory, tail upgradeInterruptedTail, initial upgradeInitialInstall, j *interruptedJournal) (upgradeDisposition, error) {
 	refuse := func() (upgradeDisposition, error) { return upgradeRetainUnknown, ErrRecoveryRequired }
 	manifest := initial.ManifestSHA256
 	for i, a := range h.Attempts {
@@ -89,6 +104,9 @@ func (f *failureReview) classify(h upgradeReplayHistory, tail upgradeInterrupted
 		if checkUpgradeRollbackIntent(h, tail) != nil {
 			return refuse()
 		}
+		if f.rollback != nil {
+			return upgradeInspectBackups, nil
+		}
 		return upgradeRetainStateRisk, nil
 	}
 	result, err := classifyUpgradeInterruption(h, tail)
@@ -98,7 +116,7 @@ func (f *failureReview) classify(h upgradeReplayHistory, tail upgradeInterrupted
 	return result, nil
 }
 
-func (f *failureReview) compare(ctx context.Context, tail upgradeInterruptedTail, initial upgradeInitialInstall, target upgradeJournalStamp) error {
+func (f *retainedReceiptReview) compare(ctx context.Context, tail upgradeInterruptedTail, initial upgradeInitialInstall, target upgradeJournalStamp) error {
 	var plan upgradeJournalPlan
 	if upgradeReviewExpired(ctx) || !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) || target.Size != plan.Binding.TargetAgentSize || tail.Proof.IntentTime.Before(plan.Authorization.Payload.IssuedAt) {
 		return ErrRecoveryRequired

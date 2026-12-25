@@ -138,7 +138,10 @@ on `c0495d331`. The [rollback failure writer](https://github.com/Shapehost/shape
 passed on `cfebc25eb`. The [Linux job on ac6898664](https://github.com/Shapehost/shapebox/actions/runs/51828567376/job/160231820388)
 passed the expanded manager failure and retained receipt tests.
 [Legacy source selection](execution.md#legacy-source-selection-on-25-december)
-still needs independent release evidence.
+still needs independent release evidence. Linux CI passed the
+[68 journal interruption cases](execution.md#journal-writer-process-death-on-25-december).
+The [restored generation review](execution.md#restored-generation-review-on-25-december)
+awaits hosted verification.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery

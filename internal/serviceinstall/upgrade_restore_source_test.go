@@ -9,12 +9,38 @@ import (
 	"github.com/shapehost/shapebox/internal/release"
 )
 
-// Omit compat before signing the original release. Missing files in a
-// previously signed archive must never select the legacy health check.
 func legacyRestoreSource(t *testing.T, f *upgradeFixture) upgradeHistoryPins {
 	t.Helper()
 	_, catalog := archiveUpgrade(t, f, "new")
 	initialUpgradeFixture(t, f, catalog)
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyInitialRelease(t, f, catalog, key)
+	witness, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := upgradeCurrentSource{Initial: f.initial, NodeID: f.e.NodeID, Releases: catalog, Witness: witness}
+	pins, err := source.initialPins(t.Context(), upgradeSnapshot{
+		InstallIntentSHA256:  hash(installIntentBytes(f.e.Installed)),
+		InstallReceiptSHA256: f.b.FromReceiptSHA256,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, ok := pins.target(f.e, f.initial); !ok || !pins.sourceWithoutCompat || !pins.matches(f.e) {
+		t.Fatal("signed initial release did not establish the legacy source")
+	}
+	return pins
+}
+
+// Omit compat before signing the original release. Missing files in a
+// previously signed archive must never select the legacy health check.
+func legacyInitialRelease(t *testing.T, f *upgradeFixture, catalog map[string]upgradeReleaseArchive, key ed25519.PrivateKey) {
+	t.Helper()
 	p := f.e.Installed
 	old := newUpgradeFixture(t)
 	old.e.Manifest.Version = f.initial.Version
@@ -22,23 +48,10 @@ func legacyRestoreSource(t *testing.T, f *upgradeFixture) upgradeHistoryPins {
 		return entry.Path == release.CompatPath
 	})
 	old.b.TargetAgentSHA256 = p.Agent.SHA256
-	_, signed := archiveUpgrade(t, old, "old")
+	_, signed := archiveUpgradeWithKey(t, old, "old", key)
 	delete(catalog, f.initial.ManifestSHA256)
 	f.initial.ManifestSHA256 = old.b.ManifestSHA256
 	catalog[f.initial.ManifestSHA256] = signed[f.initial.ManifestSHA256]
-
-	witness, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := upgradeCurrentSource{Initial: f.initial, NodeID: f.e.NodeID, Releases: catalog, Witness: witness}
-	pins, err := source.initialPins(t.Context(), upgradeSnapshot{
-		InstallIntentSHA256:  hash(installIntentBytes(p)),
-		InstallReceiptSHA256: f.b.FromReceiptSHA256,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	h := &f.e.Host
 	h.CPUVirtualization, h.KVMAccessible, h.ClockSynchronized, h.Systemd = true, true, true, true
@@ -64,10 +77,6 @@ func legacyRestoreSource(t *testing.T, f *upgradeFixture) upgradeHistoryPins {
 	f.e.DataFloor = f.initial.Version
 	f.b.GenerationSHA256 = f.e.Generation.SHA256()
 	f.a.GenerationSHA256 = f.b.GenerationSHA256
-	if _, _, ok := pins.target(f.e, f.initial); !ok || !pins.sourceWithoutCompat || !pins.matches(f.e) {
-		t.Fatal("signed initial release did not establish the legacy source")
-	}
-	return pins
 }
 
 func TestLegacyNodeSource(t *testing.T) {

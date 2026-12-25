@@ -130,13 +130,13 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 	}
 	// Sample identities before the witness calls. Hash executable bytes only
 	// after authenticating the interrupted plan and historical installation.
-	var failure *failureReview
-	if releases != nil && releases.failure != nil {
-		failure = releases.failure
+	var retained *retainedReceiptReview
+	if releases != nil && releases.retained != nil {
+		retained = releases.retained
 		if rollingBack || observe != nil || releases.stopped != nil || releases.confirmRollback != nil {
 			return refuse()
 		}
-		if failure.capture(ctx, tail) != nil {
+		if retained.capture(ctx, tail) != nil {
 			return refuse()
 		}
 	}
@@ -158,8 +158,8 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		if err != nil {
 			return nil, ErrRecoveryRequired
 		}
-		if failure != nil {
-			result, err = failure.classify(h, tail, s.Initial, before)
+		if retained != nil {
+			result, err = retained.classify(h, tail, s.Initial, before)
 		} else if rollingBack {
 			if observe == nil || checkUpgradeRollbackIntent(h, tail) != nil {
 				return nil, ErrRecoveryRequired
@@ -189,7 +189,7 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 			return refuse()
 		}
 	}
-	if failure != nil && (!initial.targetPresent || failure.compare(ctx, tail, s.Initial, initial.target[1]) != nil) {
+	if retained != nil && (!initial.targetPresent || retained.compare(ctx, tail, s.Initial, initial.target[1]) != nil) {
 		return refuse()
 	}
 	if releases != nil && releases.stopped != nil {
@@ -254,8 +254,8 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 				return false
 			}
 		}
-		if failure != nil {
-			if _, _, err := failure.files.confirm(ctx, failure.forms); err != nil {
+		if retained != nil {
+			if _, _, err := retained.files.confirm(ctx, retained.forms); err != nil {
 				return false
 			}
 		}
@@ -265,6 +265,11 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 	}
 	if !unchanged() {
 		return refuse()
+	}
+	if retained != nil && retained.rollback != nil {
+		if retained.rollback.confirm(ctx, data, s, before, tail, initial.installed[1], unchanged) != nil || !unchanged() {
+			return refuse()
+		}
 	}
 	if releases != nil && releases.confirmRollback != nil {
 		if !rollingBack || observe == nil || releases.confirmRollback(ctx) != nil || !unchanged() {

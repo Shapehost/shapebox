@@ -10192,3 +10192,14 @@ requires 21 publication cases including changed health evidence, process
 drift, marker conflicts, interrupted syncs and refusal of a second write.
 Those cases await execution. The reader, independent observation and
 installed drill remain open.
+
+### Restored generation review on 25 December
+
+S08 added a [read-only comparison](../../design/upgrade-report.md#read-only-review-of-successful-rollback)
+of a retained successful rollback receipt with the authenticated attempt,
+both release files and the running source generation. Hosted Linux CI
+requires 30 named cases including changes during the second process
+sample. The fixture uses signed archives and simulated process evidence.
+Local Linux integration vet, shell syntax, host paths and 25 portable
+race tests passed. Hosted reader execution, independent release and
+heartbeat evidence, inventory advancement and installed drills remain open.
