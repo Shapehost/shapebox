@@ -8959,3 +8959,53 @@ backup and custody checks. Both restore jobs reported no leftover test
 databases or roles and stopped both fixture servers. Installed Android
 qualification, installed upgrade recovery and independent custody still
 require separate evidence.
+
+## Inventory heartbeat bounds on 25 December
+
+The schema 108 Android replay exposed a future heartbeat that still
+qualified as current in the inventory. [Migration 0109](../../operator/upgrade.md#inventory-freshness-0109)
+closes this gap. On disposable PostgreSQL 16 the upgrade and replay
+preserved the node and qualification records, both view identities,
+owners and access lists. A schema 108 migration plan refused the newer
+ledger. A fresh heartbeat restored the smoke result. Separate runtime
+role tests passed privilege reconciliation, upgrade and drift checks.
+
+Local race tests passed for challenge and receipt replay, scheduling,
+maintenance, alerting, runtime visibility and restore after a lock wait.
+The restore test refused an expired heartbeat. Three Android capture
+replays rejected both old and future heartbeats. Ten Python capture tests
+and the CI release compatibility test passed. Both database servers
+stopped with no temporary databases or test roles left. No installed
+control plane was migrated.
+
+## Preview and takeover with a future heartbeat on 25 December
+
+On schema 109, the [loopback TLS test](../../../internal/httpapi/preview_integration_test.go)
+changed only the node heartbeat during an active customer preview.
+The stream ended and the gateway released its attachment before expiry.
+The route and browser session stayed live. The gateway refused a new
+request while the heartbeat was ahead of database time. The same cookie
+obtained a different attachment after the fixture restored a current
+heartbeat. The [store checks](../../../internal/machines/preview_customer_attachment_integration_test.go)
+also refused renewal and signing. Shared preview access failed closed.
+
+The [takeover fixture](../../../internal/machines/recovery_integration_test.go)
+restored the future timestamp and original sequence on a second PostgreSQL
+16 cluster. Historical replay preserved the stopped machine. The node
+remained ineligible after a duplicate heartbeat and returned to Ready
+on the next sequence using the original certificate. The tests passed
+locally under race detection. Both servers stopped with no temporary
+databases or test roles left. The artifact backend was in memory.
+Public routing and installed takeover remain unverified.
+
+## Hosted heartbeat recovery on 25 December
+
+At `c156c4a49`, the [general workflow](https://github.com/Shapehost/shapebox/actions/runs/51739353387)
+passed all fourteen active jobs on hosted Linux. The infrastructure
+pilot was skipped. The [schema 109 restore job](https://github.com/Shapehost/shapebox/actions/runs/51739357973/job/159946406705)
+recorded 133 passes without skips. At `57f1205fe`, the
+[expanded restore job](https://github.com/Shapehost/shapebox/actions/runs/51740036083/job/159948565898)
+recorded 134 passes without skips, including the new future heartbeat
+case during takeover. Both runs passed three Android capture replays,
+reported no leftover test databases or roles and stopped both servers.
+The general workflow preceded the preview stream regression test.

@@ -404,6 +404,20 @@ func TestNodeMaintenancePlanCallerTransaction(t *testing.T) {
 	if err != nil || !p.Cordoned || p.MaintenanceMode != NodeModeCordoned || p.HeartbeatCurrent || p.Upgrade.Allowed || slices.Contains(p.Upgrade.Reasons, "node_not_cordoned") || !planMachine(t, p, machine.MachineID).BlocksUpgrade {
 		t.Fatal("transaction assessment", p, err)
 	}
+	// A clock rollback must leave the running machine ambiguous even
+	// when its own observation is recent and the node is cordoned.
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()+interval '10 minutes' WHERE id=$1`, machine.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	p, err = readNodeMaintenancePlan(ctx, tx, machine.NodeID)
+	if err != nil || p.LastHeartbeat == nil || !p.LastHeartbeat.After(p.GeneratedAt) || p.HeartbeatCurrent ||
+		p.Upgrade.Allowed || !slices.Contains(p.Upgrade.Reasons, UpgradeHeartbeatNotCurrent) {
+		t.Fatal("future heartbeat admitted", p, err)
+	}
+	m := planMachine(t, p, machine.MachineID)
+	if m.RuntimeCurrent || !slices.Contains(m.Refusals, RefuseAmbiguousRuntime) || !slices.Equal(m.Choices, []string{ChoiceWait, ChoiceVerifiedFencing}) {
+		t.Fatal("future heartbeat confirmed a running machine", m)
+	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}

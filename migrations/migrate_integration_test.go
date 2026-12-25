@@ -353,17 +353,7 @@ func TestArtifactPolicyUpgradePreservesVersionSixEvidenceWithoutApprovingNodes(t
 	if err := apply(ctx, db, prior); err != nil {
 		t.Fatal(err)
 	}
-	statements := []string{
-		`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,last_sequence,capabilities,last_heartbeat_at,reported_generation,qualification_epoch) VALUES('upgrade-node','lab','123',decode(repeat('ab',32),'hex'),clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour',17,'{"os":"linux","reported_only":true}',clock_timestamp(),repeat('a',64),3)`,
-		`INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) SELECT cert_fingerprint,id,cert_serial,decode('1234','hex'),cert_not_before,cert_not_after,'active' FROM nodes WHERE id='upgrade-node'`,
-		`INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,receipt,accepted_at,valid_until) VALUES(repeat('b',32),'upgrade-node',repeat('c',32),3,repeat('a',64),repeat('d',64),jsonb_build_object('host_generation',jsonb_build_object('preflight_policy_sha256',repeat('e',64),'artifacts',jsonb_build_object('architecture','amd64','helper',repeat('1',64),'firecracker',repeat('2',64),'jailer',repeat('3',64),'kernel',repeat('4',64),'rootfs',repeat('5',64),'data_disk',repeat('6',64))),'evidence',jsonb_build_object('storage',jsonb_build_object('mode','xfs_reflink_v1','probe_bytes',1048576,'clone_verified',true,'independent_writes',true,'reopened_verified',true,'root_image_cloned',true,'data_image_cloned',true,'source_images_unchanged',true))),clock_timestamp(),clock_timestamp()+interval '30 minutes')`,
-		`UPDATE nodes SET qualification_id=repeat('b',32),qualification_valid_until=clock_timestamp()+interval '30 minutes' WHERE id='upgrade-node'`,
-	}
-	for _, statement := range statements {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
+	seedQualifiedNode(t, ctx, db)
 	snapshot := func() [3]string {
 		t.Helper()
 		var rows [3]string
@@ -424,5 +414,20 @@ func requireAdminUntagged(t *testing.T, ctx context.Context, admin *sql.DB, sche
 	}
 	if application == schema || searchPath == schema {
 		t.Fatalf("admin pool carries the fixture pool's parameters: application_name=%q search_path=%q", application, searchPath)
+	}
+}
+
+func seedQualifiedNode(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	statements := []string{
+		`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,last_sequence,capabilities,last_heartbeat_at,reported_generation,qualification_epoch) VALUES('upgrade-node','lab','123',decode(repeat('ab',32),'hex'),clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour',17,'{"os":"linux","reported_only":true}',clock_timestamp(),repeat('a',64),3)`,
+		`INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) SELECT cert_fingerprint,id,cert_serial,decode('1234','hex'),cert_not_before,cert_not_after,'active' FROM nodes WHERE id='upgrade-node'`,
+		`INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,receipt,accepted_at,valid_until) VALUES(repeat('b',32),'upgrade-node',repeat('c',32),3,repeat('a',64),repeat('d',64),jsonb_build_object('host_generation',jsonb_build_object('preflight_policy_sha256',repeat('e',64),'artifacts',jsonb_build_object('architecture','amd64','helper',repeat('1',64),'firecracker',repeat('2',64),'jailer',repeat('3',64),'kernel',repeat('4',64),'rootfs',repeat('5',64),'data_disk',repeat('6',64))),'evidence',jsonb_build_object('storage',jsonb_build_object('mode','xfs_reflink_v1','probe_bytes',1048576,'clone_verified',true,'independent_writes',true,'reopened_verified',true,'root_image_cloned',true,'data_image_cloned',true,'source_images_unchanged',true))),clock_timestamp(),clock_timestamp()+interval '30 minutes')`,
+		`UPDATE nodes SET qualification_id=repeat('b',32),qualification_valid_until=clock_timestamp()+interval '30 minutes' WHERE id='upgrade-node'`,
+	}
+	for _, statement := range statements {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

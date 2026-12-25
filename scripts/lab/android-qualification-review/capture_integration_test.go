@@ -169,8 +169,7 @@ func TestCaptureThroughPostgres(t *testing.T) {
 	checkCurrent(false)
 	captureRow("stale-heartbeat", false)
 	run(`UPDATE nodes SET last_heartbeat_at=clock_timestamp()+interval '1 hour'`)
-	// The view checks only the lower bound. Capture must reject the future time independently.
-	checkCurrent(true)
+	checkCurrent(false)
 	captureRow("future-heartbeat", false)
 	run(`UPDATE nodes SET last_heartbeat_at=clock_timestamp()`)
 	checkCurrent(true)

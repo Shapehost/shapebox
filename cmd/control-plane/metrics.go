@@ -198,7 +198,7 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.steps, err = r.NewHistogram(metrics.Opts{Name: "shapebox_operation_step_duration_seconds", Help: "Operation step durations from recorded transitions (queue, progress, execute, direct, total) by bounded class and outcome.", Labels: []string{"op_class", "step", "outcome"}, MaxSeries: len(machines.OperationClasses) * 11}, stepBuckets); err != nil {
 		return nil, err
 	}
-	if m.heartbeatStale, err = gauge("shapebox_nodes_heartbeat_stale", "Non-revoked nodes whose last heartbeat is missing or older than two minutes."); err != nil {
+	if m.heartbeatStale, err = gauge("shapebox_nodes_heartbeat_stale", "Non-revoked nodes whose last heartbeat is missing, in the future or at least two minutes old."); err != nil {
 		return nil, err
 	}
 	// A gauge function, because Gauge.Set ignores NaN and a zero before the

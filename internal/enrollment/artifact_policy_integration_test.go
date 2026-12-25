@@ -11,7 +11,7 @@ import (
 )
 
 func TestArtifactPolicyReadinessAndDemotion(t *testing.T) {
-	for _, reason := range []string{"policy", "heartbeat", "qualification", "certificate", "generation", "revocation", "legacy"} {
+	for _, reason := range []string{"policy", "heartbeat", "future_heartbeat", "qualification", "certificate", "generation", "revocation", "legacy"} {
 		t.Run(reason, func(t *testing.T) {
 			s, db, ctx, _, _, identity := enrolled(t)
 			cert := leaf(t, identity)
@@ -63,6 +63,8 @@ func TestArtifactPolicyReadinessAndDemotion(t *testing.T) {
 				e = s.RevokeArtifactPolicy(ctx, "admin", p.ID)
 			case "heartbeat":
 				_, e = db.ExecContext(ctx, "UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '3 minutes'")
+			case "future_heartbeat":
+				_, e = db.ExecContext(ctx, "UPDATE nodes SET last_heartbeat_at=clock_timestamp()+interval '1 hour' WHERE id=$1", identity.NodeID)
 			case "qualification":
 				_, e = db.ExecContext(ctx, "UPDATE nodes SET qualification_valid_until=clock_timestamp()-interval '1 second'")
 			case "certificate":
@@ -83,6 +85,12 @@ func TestArtifactPolicyReadinessAndDemotion(t *testing.T) {
 				check("Revoked")
 			} else {
 				check("Validating")
+			}
+			if reason == "future_heartbeat" {
+				if n, e := s.Heartbeat(ctx, cert, 3, qualificationCaps(g)); e != nil || !n.LinuxSmokeCurrent || n.State != "Ready" {
+					t.Fatal("fresh heartbeat did not restore readiness", n, e)
+				}
+				check("Ready")
 			}
 		})
 	}

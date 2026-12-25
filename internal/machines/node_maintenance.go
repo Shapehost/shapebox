@@ -299,7 +299,12 @@ func readNodeMaintenancePlan(ctx context.Context, tx *sql.Tx, node string) (Node
 	var generation sql.NullString
 	var cordoned, drain sql.NullBool
 	var hostStack []byte
-	e := tx.QueryRowContext(ctx, `SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,COALESCE(n.last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND n.revoked_at IS NULL,false),c.maintenance,c.drain_only,n.capabilities->'host_stack',clock_timestamp() FROM nodes n JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &drain, &hostStack, &plan.GeneratedAt)
+	e := tx.QueryRowContext(ctx, `WITH sampled AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
+ SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,
+ COALESCE(n.last_heartbeat_at>sampled.checked_at-interval '2 minutes'
+ AND n.last_heartbeat_at<=sampled.checked_at AND n.revoked_at IS NULL,false),
+ c.maintenance,c.drain_only,n.capabilities->'host_stack',sampled.checked_at
+ FROM nodes n CROSS JOIN sampled JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &drain, &hostStack, &plan.GeneratedAt)
 	if errors.Is(e, sql.ErrNoRows) {
 		return plan, ErrInvalid
 	} else if e != nil {

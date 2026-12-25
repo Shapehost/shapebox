@@ -37,6 +37,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/cprecovery"
+	"github.com/shapehost/shapebox/internal/enrollment"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/nodepki"
@@ -481,6 +482,16 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	var err error
 	anchor := seedCompactedRecoveryAnchor(t, ctx, db)
 	checkReports := pruneRecoveryReports(t, src)
+
+	// A backup can carry a heartbeat ahead of the takeover server's clock.
+	// Keep the enrolled node and its existing qualification otherwise intact.
+	var future time.Time
+	var sequence int64
+	var generation string
+	if err := db.QueryRowContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()+interval '1 hour'
+ WHERE id=$1 RETURNING last_heartbeat_at,last_sequence,reported_generation`, anchor.node).Scan(&future, &sequence, &generation); err != nil {
+		t.Fatal(err)
+	}
 
 	out := recoveryDir(t)
 	// OPS-15: a key-less installation's backup could never be restored, so it
@@ -953,6 +964,38 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		anchor.check(t, ctx, tdb)
 		t.Run("pruned runtime replay", func(t *testing.T) { checkReports(t, tdb, false) })
 		checkRecoveryPublication(t, ctx, tdb, ref)
+		t.Run("future heartbeat", func(t *testing.T) {
+			// Historical replay must not make the node eligible for new work.
+			// A terminal machine observation remains current despite clock skew.
+			checkSkew := func() {
+				t.Helper()
+				var ok bool
+				err := tdb.QueryRowContext(ctx, `SELECT v.last_heartbeat_at=$1 AND v.last_heartbeat_at>clock_timestamp()
+ AND v.last_sequence=$2 AND v.state='Validating' AND NOT v.linux_smoke_current
+ AND v.artifact_policy_approved AND v.readiness_scope=''
+ AND m.observed_state='stopped' AND m.runtime_current
+ FROM node_inventory v JOIN machine_runtime_inventory m ON m.node_id=v.id
+ WHERE v.id=$3 AND m.operation_id=$4`, future, sequence, anchor.node, src.operation).Scan(&ok)
+				if err != nil || !ok {
+					t.Fatal("unexpected takeover inventory before fresh heartbeat", err)
+				}
+			}
+			checkSkew()
+			nodes := enrollment.NewStore(tdb, nil)
+			caps, err := json.Marshal(map[string]string{"host_generation_sha256": generation})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := nodes.Heartbeat(ctx, src.cert, sequence, caps); !errors.Is(err, enrollment.ErrStaleSequence) {
+				t.Fatal("replayed source heartbeat", err)
+			}
+			checkSkew()
+			node, err := nodes.Heartbeat(ctx, src.cert, sequence+1, caps)
+			if err != nil || node.ID != anchor.node || node.Sequence != sequence+1 || node.LastHeartbeat == nil ||
+				!node.LastHeartbeat.Before(future) || node.State != "Ready" || !node.LinuxSmokeCurrent || node.ReadinessScope != "linux_microvm" {
+				t.Fatal("fresh heartbeat did not restore readiness", err)
+			}
+		})
 	})
 }
 

@@ -104,6 +104,7 @@ run_cases ./internal/machines RuntimeReplayAfterSourceRemoval \
   RuntimeReplayAfterSourceRemoval{,/source,/fenced,/takeover}
 run_cases ./internal/machines ControlPlaneDisasterRecovery \
   ControlPlaneDisasterRecovery{,/fenced_restore,/takeover_keeps_node_identities} \
+  ControlPlaneDisasterRecovery/takeover_keeps_node_identities/future_heartbeat \
   ControlPlaneDisasterRecovery/{fenced_restore,takeover_keeps_node_identities}/pruned_runtime_replay \
   ControlPlaneDisasterRecovery/{refusals_leave_the_target_untouched,interrupted_restore_requires_a_fresh_target} \
   ControlPlaneDisasterRecovery/restore_reconciles_artifact_list_with_restored_publications \

@@ -591,6 +591,11 @@ runtime notifications. The runner requires a replay check in both
 restores. Takeover must return both original receipts and reject altered
 reports. Fencing must reject the old certificate. Neither may change the
 stopped revision, report history or surviving events.
+The takeover must also preserve the original heartbeat timestamp and
+sequence when the backup clock is ahead. CI requires the stopped
+observation to remain current while the node stays ineligible for new
+work. Replaying the saved sequence must fail. A fresh heartbeat with
+the next sequence must restore readiness under the original identity.
 
 The separate [runtime replay test](../internal/machines/runtime_replay_restore_integration_test.go)
 uses a database-only backup. It verifies that the source schema is gone
