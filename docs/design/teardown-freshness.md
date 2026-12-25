@@ -1086,6 +1086,24 @@ trusted key distribution, live scope and witness services and installed
 DATA verification remain necessary. A failed lookup grants no authority
 to reconstruct the digest from the local files.
 
+### Reopening assignment custody on 25 December
+
+The [restart reader](../../internal/machines/teardown_inventory_assignment_reopen.go)
+uses the independently retained digest from successful publication.
+Each challenge reopens the private anchor and compares the installation,
+challenge and exact plan digest to the operator's configuration. The
+reader checks the current digest before and after each scope read,
+on both sides of signing. It verifies the returned signature and
+withholds the proof on expiry, file replacement or changed custody.
+
+The [process test](../../internal/machines/teardown_inventory_assignment_reopen_process_test.go)
+starts a fresh child for each challenge. The supervisor retains the
+key, digest and scope. A change to the fifth digest lookup withholds
+the reply even after signing. The next child can verify the original
+anchor. This test assumes the supervisor survives. It does not prove
+durable operator storage or replace fresh administrator and history
+checks under the installation lock.
+
 ### Publishing the assignment evidence
 
 At handoff the [issuer](../../internal/machines/teardown_inventory_assignment_publish.go)

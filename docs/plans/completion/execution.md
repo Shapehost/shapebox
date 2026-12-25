@@ -8430,3 +8430,14 @@ with race detection and shuffling. Linux AMD64 compilation and vet
 passed. The runner accepted 15 synthetic journal results and rejected
 each individual skip. Linux execution and installed upgrade verification
 remain open.
+
+## Assignment custody restart on 25 December
+
+The [restart reader](../../design/teardown-freshness.md#reopening-assignment-custody-on-25-december)
+passed the initial, stale and recovered challenges in separate children.
+The integration-tagged custody tests reported 43 passes including
+subtests with race detection and shuffling. The two new suites also
+passed all 17 results under umask 022 after the fixture created an
+explicitly private directory. Linux AMD64 integration compilation and
+vet passed. The supervisor simulated independent storage and signing.
+Installed custody and pre-apply administrator checks remain open.

@@ -657,6 +657,10 @@ scope again. The seventh issuer must accept the original record.
 The runner requires the single-record bootstrap check and all
 13 custody authority cases, including stale replies, mismatched selectors,
 key separation, unavailable custody and deadline expiry.
+The separate restart check requires twelve [reader cases](../internal/machines/teardown_inventory_assignment_reopen_test.go)
+and three [child processes](../internal/machines/teardown_inventory_assignment_reopen_process_test.go).
+Each child receives a fresh nonce. Only the middle run receives an
+obsolete digest after signing and must return no proof or signature.
 Ten [socket cases](../internal/machines/teardown_inventory_assignment_socket_test.go)
 cover path validation, reply framing, signature checks, cancellation,
 the parent deadline, the two-second transport limit and a successful
