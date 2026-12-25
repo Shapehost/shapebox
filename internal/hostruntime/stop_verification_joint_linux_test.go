@@ -40,8 +40,8 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	}
 	var start struct {
 		stopBindingIDs
-		Public        string
-		InterruptWork bool
+		Public   string
+		Scenario string
 	}
 	read(&start)
 	if start.Public == "" {
@@ -82,15 +82,36 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	}
 	attempt, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	completed, finalScan, allowIO := 0, false, false
+	completed, routeReads, routeSyncs := 0, 0, 0
+	allowIO, injected := false, false
 	prev := durableHook
 	defer func() { durableHook = prev }()
 	durableHook = func(op durableOp) error {
 		if !allowIO || !a.spent || (op.Kind != "fsync" && op.Kind != "dirfsync") {
 			t.Fatal("unexpected verification I/O", op)
 		}
-		if op.Done && completed == len(barriers) && op.Label == "read:"+s.id+".json" {
-			finalScan = true
+		// The final route scan syncs the entry and directory once during
+		// enumeration and once again when confirming the exact route.
+		if completed == len(barriers) {
+			switch {
+			case op.Kind == "fsync" && op.Label == "read:"+s.id+".json" && op.Done:
+				ownershipMust(t, op.Err)
+				if routeReads != routeSyncs || routeReads >= 2 {
+					t.Fatal("unexpected final route read")
+				}
+				routeReads++
+			case op.Kind == "dirfsync" && op.FD == int(f.lock.Fd()):
+				if routeReads != routeSyncs+1 {
+					t.Fatal("unexpected final fleet sync")
+				}
+				if op.Done {
+					ownershipMust(t, op.Err)
+					routeSyncs++
+				} else if start.Scenario == "failed_route_sync" && routeReads == 2 {
+					allowIO, injected = false, true
+					return os.ErrPermission
+				}
+			}
 		}
 		if !strings.HasPrefix(op.Label, "stop-verification") {
 			return nil
@@ -101,7 +122,7 @@ func TestStopVerificationJointFixture(t *testing.T) {
 		if op.Done {
 			ownershipMust(t, op.Err)
 			completed++
-			if start.InterruptWork && op.Label == "stop-verification-work" {
+			if start.Scenario == "interrupted_work" && op.Label == "stop-verification-work" {
 				// Both disk checks and the work directory sync completed.
 				// No further route or workspace barrier is permitted.
 				allowIO = false
@@ -139,13 +160,23 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	err = verify(attempt, approval)
 	allowIO = false
 	marker := "VERIFIED"
-	if start.InterruptWork {
-		if err != ErrRecoveryRequired || attempt.Err() != context.Canceled || completed != 3 || finalScan {
-			t.Fatalf("unexpected interrupted verification: %v, barriers=%d finalScan=%t", err, completed, finalScan)
+	switch start.Scenario {
+	case "interrupted_work":
+		if err != ErrRecoveryRequired || attempt.Err() != context.Canceled || completed != 3 || routeReads != 0 || routeSyncs != 0 {
+			t.Fatal("unexpected interrupted verification", err, completed, routeReads, routeSyncs)
 		}
 		marker = "INTERRUPTED_WORK"
-	} else if err != nil || completed != len(barriers) || !finalScan {
-		t.Fatalf("approval failed: %v, spent=%t barriers=%d issued after challenge by %v", err, a.spent, completed, approval.IssuedAt.Sub(a.created))
+	case "failed_route_sync":
+		if err != ErrRecoveryRequired || attempt.Err() != nil || completed != len(barriers) || routeReads != 2 || routeSyncs != 1 || !injected {
+			t.Fatal("wrong final route sync failure", err, completed, routeReads, routeSyncs, injected)
+		}
+		marker = "FAILED_ROUTE_SYNC"
+	case "verified":
+		if err != nil || completed != len(barriers) || routeReads != 2 || routeSyncs != 2 {
+			t.Fatal("incomplete verification", err, completed, routeReads, routeSyncs)
+		}
+	default:
+		t.Fatal("unknown verification scenario")
 	}
 	// Replay with a live parent and valid approval, so cancellation or
 	// expiration cannot explain refusal of the spent challenge.

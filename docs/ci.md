@@ -685,11 +685,11 @@ stops at profile validation.
 
 The stop approval test uses a fresh database and requires explicit passes for
 `TestStopVerificationDiskSync/issued_before_challenge` and
-`TestStopVerificationJointApproval`, including its `verified` and
-`interrupted_work` cases. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
-must leave both stops pending with reservations held. The interrupted
-case cancels after syncing the work directory and must refuse replay
-under a fresh live context. LNX-24 still needs
+`TestStopVerificationJointApproval`, including `verified`,
+`interrupted_work` and `failed_route_sync`. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
+must leave all three stops pending with reservations held. It cancels
+one attempt after syncing the work directory and fails another at the
+final fleet directory sync. Each must refuse replay under a live context. LNX-24 still needs
 installed recovery and a durable terminal result after interruption.
 
 To reproduce all three runs, check out the tested revision on an approved

@@ -8450,3 +8450,14 @@ Linux AMD64 compilation and vet passed. The two runners accepted 38
 synthetic results covering the forwarding checks and custody restart
 subtests and rejected each individual skip. Linux execution and
 installed freezer control remain open.
+
+## Pending stop after a failed route sync on 25 December
+
+The [joint fixture](../../design/authorized-stop-retry.md#one-approval-across-processes)
+now injects a failure at the final fleet directory sync after both
+route reads. The Linux AMD64 child and parent compiled and passed vet.
+Both PostgreSQL approval suites passed with race detection and shuffling.
+The disposable server stopped. The runner accepted four simulated
+passes and rejected each individual skip. The joint failure case still
+needs Linux execution. LNX-24 remains open for installed recovery and
+terminal publication.

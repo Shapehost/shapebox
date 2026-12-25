@@ -600,6 +600,15 @@ remains pending at revision zero with compute and disk reserved.
 This exercises cancellation within a running process. Recovery after
 process loss still needs installed evidence.
 
+A third child exercises the last fleet directory sync with the context
+still live. After both disk syncs and both directory barriers, the
+helper reads the route during enumeration and again during confirmation.
+The fixture permits the first fleet directory sync and injects a failure
+at the second. Both route file syncs must have succeeded. The approval
+stays spent, the guest sees one shutdown and PostgreSQL must retain the
+pending stop and reservations. The successful case requires both fleet
+directory syncs to complete.
+
 The first run refused an approval dated 1.69 ms before the challenge.
 The fixture now waits up to one second for the slower clock before
 requesting or checking a signature. It never rewrites signed times.

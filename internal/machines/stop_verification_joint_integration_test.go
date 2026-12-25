@@ -30,16 +30,14 @@ func TestStopVerificationJointApproval(t *testing.T) {
 	if !filepath.IsAbs(child) {
 		t.Fatal("expected absolute fixture path")
 	}
-	t.Run("verified", func(t *testing.T) { runStopVerificationJoint(t, child, false) })
-	t.Run("interrupted_work", func(t *testing.T) { runStopVerificationJoint(t, child, true) })
+	for _, scenario := range []string{"verified", "interrupted_work", "failed_route_sync"} {
+		t.Run(scenario, func(t *testing.T) { runStopVerificationJoint(t, child, scenario) })
+	}
 }
 
-func runStopVerificationJoint(t *testing.T, child string, interruptWork bool) {
+func runStopVerificationJoint(t *testing.T, child, scenario string) {
 	t.Helper()
-	want := "VERIFIED"
-	if interruptWork {
-		want = "INTERRUPTED_WORK"
-	}
+	want := strings.ToUpper(scenario)
 	store, db, parent, cert, c := observationFixture(t)
 	auditSigner(t, store)
 	running := runtimeReport(c, "running", true)
@@ -84,9 +82,9 @@ func runStopVerificationJoint(t *testing.T, child string, interruptWork bool) {
 	public := store.signer.PublicKey()
 	if err = send.Encode(struct {
 		Node, Generation, Start, Command, Stop, Boot, Public string
-		InterruptWork                                        bool
+		Scenario                                             string
 	}{
-		c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256(), stop.OperationID, running.Status.GuestBootID, public, interruptWork,
+		c.NodeID, c.NodeGeneration, c.OperationID, c.SHA256(), stop.OperationID, running.Status.GuestBootID, public, scenario,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +130,7 @@ func runStopVerificationJoint(t *testing.T, child string, interruptWork bool) {
 			}
 			in.Close()
 			approved = true
-		case line == "VERIFIED" || line == "INTERRUPTED_WORK":
+		case line == "VERIFIED" || line == "INTERRUPTED_WORK" || line == "FAILED_ROUTE_SYNC":
 			if !approved || observed || line != want {
 				t.Fatal("unexpected verification")
 			}

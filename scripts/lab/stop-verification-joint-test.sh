@@ -90,6 +90,6 @@ export SHAPEBOX_TEST_STOP_CHILD="$tmp/child"
 (cd internal/machines && "$tmp/machines.test" -test.v -test.timeout=3m -test.run='^TestStopVerificationJointApproval$') |
   tee "$tmp/result"
 grep -q '^--- PASS: TestStopVerificationJointApproval (' "$tmp/result"
-for outcome in verified interrupted_work; do
+for outcome in verified interrupted_work failed_route_sync; do
   grep -Eq "^[[:space:]]+--- PASS: TestStopVerificationJointApproval/$outcome [(]" "$tmp/result"
 done
