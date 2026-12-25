@@ -520,7 +520,11 @@ observations, including the leading and trailing gaps up to the steady
 phase boundaries. The timestamps are scrape starts. Failed scrapes and
 empty responses do not shorten a gap. A batch dispatched just before
 drain can start a request after drain begins. Such a request contributes
-no steady coverage.
+no steady coverage. A drain or final sample must start at or after
+that tenant’s own drain timestamp. An earlier sample invalidates both
+the individual and combined reports, even outside the shared window.
+The offline boundary tests exercise both phases at the timestamp and
+one nanosecond before it. They do not measure installed endurance.
 
 Compare `gap_start`, `gap_end` and `longest_gap_ns` with the configured
 `sample_interval` and independent host history. Check the original
