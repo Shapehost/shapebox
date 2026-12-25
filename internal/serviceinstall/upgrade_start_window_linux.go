@@ -85,6 +85,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	if err != nil || !pinned.targetPresent || pinned.installed[1] != original.executable || pinned.target[1] != target {
 		return zero, ErrRecoveryRequired
 	}
+	in.target = target
 	identity, err := checkReopenIdentity(ctx, roots.data, pins)
 	if err != nil {
 		return zero, ErrRecoveryRequired
@@ -183,7 +184,6 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		_, _, e := startRestoredHelper(step, proof, plan, original, expected.units, dispatch, health, protected)
 		if e != nil && dispatched && !lost {
-			evidence := upgradeCompletionEvidence{proof: proof, pins: in.pins, initial: in.initial, target: target, forms: restored.forms, times: append(slices.Clone(in.prior), restored.intentAt), observed: time.Now().UTC()}
 			// The append checks the journal on both sides of the write.
 			// Check the remaining pins independently of its changing prefix.
 			checkFailure := func(current context.Context) error {
@@ -197,7 +197,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 				_, _, err = files.confirm(current, restored.forms)
 				return err
 			}
-			if restored.recordFailure(step, in.stage, evidence, checkFailure, (*os.File).Sync) != nil {
+			if restored.recordSourceFailure(step, in, proof, checkFailure) != nil {
 				return ErrRecoveryRequired
 			}
 		}

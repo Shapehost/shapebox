@@ -45,10 +45,10 @@ func restoreStoppedSwap(ctx context.Context, roots *upgradeServiceRoots, files u
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	return restoreAfterIntent(ctx, time.Now().UTC(), roots, files, mixed, proof, held, stopped, owned, revalidate, review, manager)
+	return restoreAfterIntent(ctx, time.Now().UTC(), in, roots, files, mixed, proof, held, stopped, owned, revalidate, review, manager)
 }
 
-func restoreAfterIntent(ctx context.Context, intentAt time.Time, roots *upgradeServiceRoots, files upgradeFormFiles, mixed upgradeFormScan, proof upgradeHistoricalProof, held *upgradeJournalSnapshot, stopped rollbackUnits, owned, revalidate, review func(context.Context) error, manager upgradeSwapReload) (*restoredSwap, error) {
+func restoreAfterIntent(ctx context.Context, intentAt time.Time, in upgradeCompletionInput, roots *upgradeServiceRoots, files upgradeFormFiles, mixed upgradeFormScan, proof upgradeHistoricalProof, held *upgradeJournalSnapshot, stopped rollbackUnits, owned, revalidate, review func(context.Context) error, manager upgradeSwapReload) (*restoredSwap, error) {
 	if held == nil || len(held.attempts) == 0 {
 		return nil, ErrRecoveryRequired
 	}
@@ -80,8 +80,28 @@ func restoreAfterIntent(ctx context.Context, intentAt time.Time, roots *upgradeS
 		_, _, err := files.confirm(step, restored)
 		return err
 	}
-	if manager.run(ctx, proof.Installed, stopped, confirm) != nil || revalidate(ctx) != nil || confirm(ctx) != nil {
+	result := &restoredSwap{intentAt: intentAt, journal: held, forms: restored}
+	failed := func() {
+		// A lost reply can leave the manager using either configuration.
+		// Re-observe the stopped services without issuing another command.
+		// recordFailure checks the journal as its prefix changes.
+		check := func(step context.Context) error {
+			if owned(step) != nil || revalidate(step) != nil {
+				return ErrRecoveryRequired
+			}
+			current, e := manager.observe(step, proof.Installed)
+			if e != nil || current != stopped || owned(step) != nil {
+				return ErrRecoveryRequired
+			}
+			_, _, e = files.confirm(step, restored)
+			return e
+		}
+		// Both a retained failure receipt and an uncertain append require
+		// operator recovery. Neither permits a helper start.
+		_ = result.recordSourceFailure(ctx, in, proof, check)
+	}
+	if manager.runWithFailure(ctx, proof.Installed, stopped, confirm, failed) != nil || revalidate(ctx) != nil || confirm(ctx) != nil {
 		return nil, ErrRecoveryRequired
 	}
-	return &restoredSwap{intentAt: intentAt, journal: held, forms: restored}, nil
+	return result, nil
 }

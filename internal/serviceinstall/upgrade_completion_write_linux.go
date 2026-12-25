@@ -12,6 +12,7 @@ import (
 // and actual stage observations through helper_quiescent. Never infer
 // a missing observation from a journal file's timestamps.
 type upgradeCompletionInput struct {
+	target  upgradeJournalStamp
 	stage   *terminalStage
 	pins    upgradeHistoryPins
 	initial upgradeInitialInstall

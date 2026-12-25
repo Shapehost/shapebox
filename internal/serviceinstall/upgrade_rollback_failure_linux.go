@@ -4,9 +4,17 @@ import (
 	"context"
 	"os"
 	"reflect"
+	"slices"
+	"time"
 )
 
-// A failed source helper start is terminal for this writer. Retain the
+// A failed manager command or helper start is terminal for this writer.
+func (r *restoredSwap) recordSourceFailure(ctx context.Context, in upgradeCompletionInput, proof upgradeHistoricalProof, check func(context.Context) error) error {
+	e := upgradeCompletionEvidence{proof: proof, pins: in.pins, initial: in.initial, target: in.target, forms: r.forms, times: append(slices.Clone(in.prior), r.intentAt), observed: time.Now().UTC()}
+	return r.recordFailure(ctx, in.stage, e, check, (*os.File).Sync)
+}
+
+// Consume the writer on the first attempt. Retain the
 // restored files and the staged release. Never infer a new generation
 // or reconstruct authority from an interrupted rollback.
 func (r *restoredSwap) recordFailure(ctx context.Context, stage *terminalStage, e upgradeCompletionEvidence, check func(context.Context) error, syncFile func(*os.File) error) error {

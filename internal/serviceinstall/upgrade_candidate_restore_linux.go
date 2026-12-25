@@ -72,7 +72,7 @@ func recoverStartedCandidate(ctx context.Context, roots *upgradeServiceRoots, fi
 		}
 		return nil
 	}
-	restored, err := restoreAfterIntent(ctx, intentAt, roots, files, mixed, proof, held, stopped.units, stillStopped, revalidate, review, manager)
+	restored, err := restoreAfterIntent(ctx, intentAt, in, roots, files, mixed, proof, held, stopped.units, stillStopped, revalidate, review, manager)
 	if err != nil {
 		return nil, zero, ErrRecoveryRequired
 	}

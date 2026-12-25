@@ -7,17 +7,26 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"golang.org/x/sys/unix"
 )
 
 func TestRecoverStartedCandidate(t *testing.T) {
-	for _, fault := range []string{"success", "intent", "lost_reply", "late_journal", "reload"} {
+	for _, fault := range []string{"success", "intent", "lost_reply", "late_journal", "verify", "reload", "reload_authority", "reload_marker", "reload_files"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx := t.Context()
 			c := newLockedCatalogFixture(t, "initial")
 			data := c.j.data
 			prior, tail := interruptedUpgradeFixture(t, c.f, 8)
+			pins, err := c.s.initialPins(ctx, upgradeSnapshot{
+				InstallIntentSHA256:  hash(installIntentBytes(tail.Proof.Installed)),
+				InstallReceiptSHA256: c.f.b.FromReceiptSHA256,
+			})
+			journalOK(t, err)
 			var plan upgradeJournalPlan
 			if !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) {
 				t.Fatal("plan")
@@ -62,7 +71,14 @@ func TestRecoverStartedCandidate(t *testing.T) {
 			defer roots.close()
 			swapped, err := files.scan(ctx)
 			journalOK(t, err)
-			in := upgradeCompletionInput{stage: stage, initial: c.f.initial, backups: files.backups, forms: swapped}
+			agent := filepath.Join(t.TempDir(), "node-agent")
+			journalOK(t, exclusive(agent, []byte("new"), 0555))
+			var st unix.Stat_t
+			journalOK(t, unix.Stat(agent, &st))
+			in := upgradeCompletionInput{stage: stage, initial: c.f.initial, backups: files.backups, forms: swapped, target: interruptedStamp(st), pins: pins}
+			for i := range 8 {
+				in.prior = append(in.prior, tail.Proof.IntentTime.Add(time.Duration(i)*time.Second))
+			}
 			boot := tail.Proof.Generation.BootID
 			previous := stoppedGroupSample{
 				units:  rollbackUnits{bootID: boot, nodeChanged: 10, helperChanged: 20},
@@ -78,7 +94,7 @@ func TestRecoverStartedCandidate(t *testing.T) {
 				helper:  upgradeUnitObservation{ServiceState: helper, changed: 40, started: 30, invocation: "0123456789abcdef0123456789abcdef", control: helperMemoryCgroup},
 				bootID:  boot,
 				meminfo: fmt.Sprintf("MemTotal: %d kB\n", tail.Proof.Host.MemoryTotalBytes/1024),
-				process: upgradeHelperProcess{pid: 42, start: 17, digest: target.Agent.SHA256, executable: upgradeJournalStamp{Dev: 1, Ino: 3, Size: plan.Binding.TargetAgentSize}},
+				process: upgradeHelperProcess{pid: 42, start: 17, digest: target.Agent.SHA256, executable: in.target},
 			}
 			reopen := func() { journalOK(t, exclusive(filepath.Join(dir, "admission_reopen_intent.json"), []byte("{"), 0600)) }
 			if fault == "intent" {
@@ -133,7 +149,12 @@ func TestRecoverStartedCandidate(t *testing.T) {
 				},
 			}
 			manager := upgradeSwapReload{
-				verify: func(context.Context, string) error { return nil },
+				verify: func(context.Context, string) error {
+					if fault == "verify" {
+						return ErrRecoveryRequired
+					}
+					return nil
+				},
 				reload: func(context.Context) error {
 					reloads++
 					live, e := files.scan(ctx)
@@ -141,10 +162,15 @@ func TestRecoverStartedCandidate(t *testing.T) {
 					if stops != 1 || !maps.Equal(live.files[1], old) {
 						t.Fatal("reload before stop and restore")
 					}
-					if fault == "reload" {
-						return ErrRecoveryRequired
+					switch fault {
+					case "reload_marker":
+						journalOK(t, exclusive(c.j.pending, []byte("retain"), 0600))
+					case "reload_files":
+						journalOK(t, os.WriteFile(filepath.Join(files.units.Name(), helperUnitName), []byte("drift"), 0644))
+					case "success":
+						return nil
 					}
-					return nil
+					return ErrRecoveryRequired
 				},
 				observe: func(_ context.Context, installed Plan) (rollbackUnits, error) {
 					if !reflect.DeepEqual(installed, p) {
@@ -153,7 +179,12 @@ func TestRecoverStartedCandidate(t *testing.T) {
 					return stopped.units, nil
 				},
 			}
-			revalidate := func(context.Context) error { return nil }
+			revalidate := func(context.Context) error {
+				if fault == "reload_authority" && reloads != 0 {
+					return ErrRecoveryRequired
+				}
+				return nil
+			}
 			after, sample, err := recoverStartedCandidate(ctx, roots, *files, swapped, in, tail.Proof, plan, held, previous, candidate, 4, h, revalidate, manager)
 			if fault == "success" {
 				journalOK(t, err)
@@ -165,10 +196,35 @@ func TestRecoverStartedCandidate(t *testing.T) {
 			} else if err != ErrRecoveryRequired || after != nil || sample != (stoppedGroupSample{}) {
 				t.Fatal("unsafe recovery result", err)
 			}
-			if (stops == 1) != (fault != "intent") || reloads > 1 || (reloads == 1) != (fault == "success" || fault == "reload") {
+			wantReload := fault == "success" || fault == "reload" || fault == "reload_authority" || fault == "reload_marker" || fault == "reload_files"
+			if (stops == 1) != (fault != "intent") || reloads > 1 || (reloads == 1) != wantReload {
 				t.Fatal("dispatch counts", stops, reloads)
 			}
-			if reloads == 0 {
+			raw, err := os.ReadFile(filepath.Join(dir, "receipt.json"))
+			if fault == "verify" || fault == "reload" {
+				journalOK(t, err)
+				var receipt upgradegrant.RollbackFailureReceipt
+				if !canonicalUpgradeRecord(string(raw), &receipt) || !receipt.Valid() || len(receipt.Stages) != 9 ||
+					receipt.LastStageSHA256 != hash([]byte(tail.Records["rollback_intent.json"])) ||
+					!slices.Equal(receipt.Evidence.StageTimes[:8], in.prior) ||
+					receipt.Evidence.Files[len(receipt.Evidence.Files)-1].Inode != st.Ino {
+					t.Fatal("wrong rollback failure receipt")
+				}
+				live, e := files.scan(ctx)
+				journalOK(t, e)
+				if !maps.Equal(live.files[1], old) {
+					t.Fatal("restored service files changed")
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatal("unexpected failure receipt", err)
+			}
+			if fault == "reload_marker" {
+				marker, e := os.ReadFile(c.j.pending)
+				if e != nil || string(marker) != "retain" {
+					t.Fatal("marker lost")
+				}
+			}
+			if reloads == 0 && fault != "verify" {
 				_, _, err = files.confirm(ctx, swapped)
 				journalOK(t, err)
 			}

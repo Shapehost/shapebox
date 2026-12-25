@@ -6,16 +6,32 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"golang.org/x/sys/unix"
 )
 
 func TestRestoreStoppedSwap(t *testing.T) {
-	for _, fault := range []string{"mixed", "reopen", "backup", "authority", "late_journal", "late_files", "verify", "reload", "transition"} {
+	for _, fault := range []string{"mixed", "reopen", "backup", "authority", "late_journal", "late_files", "verify", "reload", "transition",
+		"reload_authority", "reload_marker", "reload_files", "reload_transition"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx := t.Context()
 			c := newLockedCatalogFixture(t, "initial")
 			data := c.j.data
 			prior, tail := interruptedUpgradeFixture(t, c.f, 6)
+			pins, err := c.s.initialPins(ctx, upgradeSnapshot{
+				InstallIntentSHA256:  hash(installIntentBytes(tail.Proof.Installed)),
+				InstallReceiptSHA256: c.f.b.FromReceiptSHA256,
+			})
+			journalOK(t, err)
+			agent := filepath.Join(t.TempDir(), "node-agent")
+			journalOK(t, exclusive(agent, []byte("new"), 0555))
+			var st unix.Stat_t
+			journalOK(t, unix.Stat(agent, &st))
 			var plan upgradeJournalPlan
 			if !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) {
 				t.Fatal("plan")
@@ -64,9 +80,10 @@ func TestRestoreStoppedSwap(t *testing.T) {
 				journalOK(t, os.WriteFile(filepath.Join(files.backups.Name(), helperUnitName), []byte("drift"), 0644))
 			}
 			intent := filepath.Join(dir, "rollback_intent.json")
+			reloads := 0
 			check := func(context.Context) error { return nil }
 			revalidate := func(context.Context) error {
-				if fault == "authority" {
+				if fault == "authority" || fault == "reload_authority" && reloads > 0 {
 					return ErrRecoveryRequired
 				}
 				if _, e := os.Stat(intent); e == nil {
@@ -80,7 +97,6 @@ func TestRestoreStoppedSwap(t *testing.T) {
 				return nil
 			}
 			stopped := rollbackUnits{bootID: tail.Proof.Generation.BootID, nodeChanged: 10, helperChanged: 11}
-			reloads := 0
 			manager := upgradeSwapReload{
 				verify: func(context.Context, string) error {
 					if fault == "verify" {
@@ -95,7 +111,13 @@ func TestRestoreStoppedSwap(t *testing.T) {
 					if !maps.Equal(live.files[1], old) || !maps.Equal(live.stamps[0], before.stamps[0]) {
 						t.Fatal("reload before restore")
 					}
-					if fault == "reload" {
+					switch fault {
+					case "reload_marker":
+						journalOK(t, exclusive(c.j.pending, []byte("retain"), 0600))
+					case "reload_files":
+						journalOK(t, os.WriteFile(helper, []byte("drift"), 0644))
+					}
+					if fault == "reload" || strings.HasPrefix(fault, "reload_") {
 						return ErrRecoveryRequired
 					}
 					return nil
@@ -105,13 +127,17 @@ func TestRestoreStoppedSwap(t *testing.T) {
 						t.Fatal("wrong release")
 					}
 					now := stopped
-					if fault == "transition" && reloads > 0 {
+					if (fault == "transition" || fault == "reload_transition") && reloads > 0 {
 						now.helperChanged++
 					}
 					return now, nil
 				},
 			}
-			in := upgradeCompletionInput{stage: stage, initial: c.f.initial, backups: files.backups}
+			in := upgradeCompletionInput{stage: stage, initial: c.f.initial, backups: files.backups, pins: pins, target: interruptedStamp(st)}
+			for i := range 6 {
+				in.prior = append(in.prior, tail.Proof.IntentTime.Add(time.Duration(i)*time.Second))
+			}
+			start := time.Now().UTC()
 			after, err := restoreStoppedSwap(ctx, roots, *files, before, in, tail.Proof, plan, held, stopped, check, revalidate, manager)
 			if fault == "mixed" {
 				journalOK(t, err)
@@ -125,7 +151,31 @@ func TestRestoreStoppedSwap(t *testing.T) {
 			} else if err != ErrRecoveryRequired || after != nil {
 				t.Fatal("unsafe result", err)
 			}
-			wantReload := fault == "mixed" || fault == "reload" || fault == "transition"
+			raw, readErr := os.ReadFile(filepath.Join(dir, "receipt.json"))
+			if fault == "verify" || fault == "reload" {
+				journalOK(t, readErr)
+				rollback, e := os.ReadFile(intent)
+				journalOK(t, e)
+				var receipt upgradegrant.RollbackFailureReceipt
+				var last upgradeJournalStage
+				if !canonicalUpgradeRecord(string(rollback), &last) || !canonicalUpgradeRecord(string(raw), &receipt) || !receipt.Valid() ||
+					receipt.Outcome != "rollback_failed" || receipt.Binding != last.Binding || receipt.LastStageSHA256 != hash(rollback) ||
+					len(receipt.Stages) != 7 || receipt.Stages[6] != "rollback_intent" ||
+					!slices.Equal(receipt.Evidence.StageTimes[:6], in.prior) || receipt.Evidence.StageTimes[6].Before(start) ||
+					receipt.Evidence.StageTimes[6].After(time.Now().UTC()) {
+					t.Fatal("invalid manager failure receipt")
+				}
+			} else if !os.IsNotExist(readErr) {
+				t.Fatal("unexpected receipt", readErr)
+			}
+			if fault == "reload_marker" {
+				retained, e := os.ReadFile(c.j.pending)
+				journalOK(t, e)
+				if string(retained) != "retain" {
+					t.Fatal("marker changed")
+				}
+			}
+			wantReload := fault == "mixed" || fault == "reload" || fault == "transition" || strings.HasPrefix(fault, "reload_")
 			if reloads > 1 || (reloads == 1) != wantReload {
 				t.Fatal("reloads", reloads)
 			}

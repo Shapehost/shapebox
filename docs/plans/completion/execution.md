@@ -10091,3 +10091,18 @@ The local race run passed 19 selected suites, including both failure
 receipt forms and compact completion compatibility. Linux integration
 vet, shell syntax and the host path guard passed. CI requires 16 Linux
 writer cases. No installed drill ran.
+
+### Restored unit failures on 25 December
+
+S08 now covers [verification and reload command errors](../../design/upgrade-report.md#restored-unit-verification-and-reload-failures)
+after file restoration on both rollback paths. The writer stops without
+retrying the reload or starting the helper. It retains failure evidence
+when the original observations still hold. Interrupted file restoration
+and successful node rollback remain open.
+
+The [Linux job on 9a5333e](https://github.com/Shapehost/shapebox/actions/runs/51826256147/job/160224424789)
+passed candidate stop, candidate recovery and both helper health suites.
+The expanded tests require 13 stopped swap cases and nine candidate
+recovery cases in hosted CI. Local checks passed for Linux integration
+vet, the path guard, shell syntax and 19 portable race suites. No installed
+action ran.

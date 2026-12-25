@@ -986,3 +986,16 @@ An acknowledgement, revocation, pending marker, ownership loss or journal
 change prevents a confirmed write. The writer preserves any bytes already
 created and takes no further service action. Earlier failures without
 a verified restoration still require operator review.
+
+## Restored unit verification and reload failures
+
+After restoring every original file, the [rollback writer](../../internal/serviceinstall/upgrade_restore_linux.go)
+also handles a command error from unit verification or the single manager
+reload. A lost reply leaves the manager configuration uncertain. The
+writer never repeats the command or starts either service. It can record
+`rollback_failed` only while the same stopped units, original files,
+backups, releases and rollback intent remain pinned. It checks these
+observations around the receipt write. A changed service transition,
+pending marker or loss of authority prevents a confirmed receipt.
+The receipt describes files on disk and makes no claim about which
+configuration the manager loaded.

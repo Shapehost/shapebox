@@ -23,6 +23,12 @@ func installedSwapReload() upgradeSwapReload {
 }
 
 func (r upgradeSwapReload) run(ctx context.Context, installed Plan, before rollbackUnits, check func(context.Context) error) error {
+	return r.runWithFailure(ctx, installed, before, check, nil)
+}
+
+// Only a command error qualifies for failure evidence. Losing ownership
+// or observing a different service state must stop all writes.
+func (r upgradeSwapReload) runWithFailure(ctx context.Context, installed Plan, before rollbackUnits, check func(context.Context) error, failed func()) error {
 	if check == nil || r.verify == nil || r.reload == nil || r.observe == nil ||
 		!bootPattern.MatchString(before.bootID) || before.nodeChanged == 0 || before.helperChanged == 0 ||
 		(before.forwardingChanged != 0) != (installed.Forwarding != nil) {
@@ -31,9 +37,18 @@ func (r upgradeSwapReload) run(ctx context.Context, installed Plan, before rollb
 	owned := func() bool {
 		return !upgradeReviewExpired(ctx) && check(ctx) == nil && !upgradeReviewExpired(ctx)
 	}
+	commandFailed := func() error {
+		if failed != nil && !upgradeReviewExpired(ctx) {
+			failed()
+		}
+		return ErrRecoveryRequired
+	}
 	for _, unit := range installationUnits(installed) {
-		if !owned() || r.verify(ctx, unitPath(unit)) != nil {
+		if !owned() {
 			return ErrRecoveryRequired
+		}
+		if r.verify(ctx, unitPath(unit)) != nil {
+			return commandFailed()
 		}
 	}
 	// The observation also checks FragmentPath, DropInPaths and pending
@@ -45,7 +60,13 @@ func (r upgradeSwapReload) run(ctx context.Context, installed Plan, before rollb
 		current, err := r.observe(ctx, installed)
 		return err == nil && current == before && owned()
 	}
-	if !stable() || r.reload(ctx) != nil || !stable() {
+	if !stable() {
+		return ErrRecoveryRequired
+	}
+	if r.reload(ctx) != nil {
+		return commandFailed()
+	}
+	if !stable() {
 		return ErrRecoveryRequired
 	}
 	return nil
