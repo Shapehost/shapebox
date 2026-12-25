@@ -8494,3 +8494,19 @@ early refusal cannot race their write. Linux AMD64 compilation and vet
 passed for the CLI and machines. The service runner accepted eleven
 simulated passes and rejected each individual omission. Linux execution,
 live systemd activation and installed L17 approval remain open.
+
+## Source loss before publication release on 25 December
+
+The [PostgreSQL fixture](../../../internal/machines/publication_restore_source_loss_integration_test.go)
+refused restore before verification and created no restore operation or
+reference. After verification it withheld the export release, made the
+source heartbeat stale and locked the source node row. The target received
+the pinned command and valid begin, write and seal grants. Replaying a
+synthetic runtime observation preserved the target release timestamp.
+Source staging, the transfer reference and the remote charge remained held.
+
+This case, the existing source-unavailable lifecycle and the target hold
+test passed three shuffled runs with race detection on PostgreSQL 16.
+The disposable servers stopped. M4-02 still needs [installed evidence](../../runbooks/lw18-two-host-lab.md#m4-02-installed-restore-evidence)
+including an independent guest boot, both disk markers and distinct
+missing and corrupt object results.

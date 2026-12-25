@@ -404,8 +404,7 @@ inputs, not the steps.
 2. **M4-02 (SNP-04).** In tier 1: publish a verified snapshot from **host B**
    to §5's store, make host B unavailable with H-PWR, and restore on host A,
    where the CP keeps running. In tier 2, with the CP on neither node, either
-   direction works. Corruption and
-   missing-object refusals are as in [LW9](object-store-provider-acceptance.md).
+   direction works. Apply the evidence requirements below.
 3. **M5-06 (CKP-08).** Fingerprints, class canary, C2 failover with E1, the
    tripwire, the C3 refusal, the source's return, tamper and cleanup: in the
    order of the M5-06 design §9. The design's sketch powers off "A". In tier 1,
@@ -418,6 +417,41 @@ inputs, not the steps.
    and the design's source slices
    (through S7b and S8) are merged, in one release installed on both hosts.
 4. **M0.** §7's cycles and baselines, then the M0-12 review.
+
+### M4-02 installed restore evidence
+
+Keep each case pending until §0 approvals cover the hosts, power actions
+and independent store. Use only disposable test publications. Obtain
+explicit owner approval for each fault and its repair, including any
+retained versions. Never change retained archives or bypass host pins.
+
+- **Before source loss.** Write and sync distinct synthetic markers on
+  the guest root and data disks. Record each path, mount and SHA-256,
+  both node IDs, the publication ID and the verified manifest SHA-256.
+  For an interrupted upload, record the interruption before manifest
+  commit, absence of a restorable publication and successful retry under
+  the same publication ID before proceeding.
+- **Source unavailable.** Record §6 power evidence before restore and
+  through guest verification. Distinguish loss after staging release
+  from loss after verification while source staging is still held.
+  For the latter, show the CP still holds the source reservation and
+  transfer reference during target recovery. Verify their release on
+  the source's approved return. If the release raced ahead, leave the
+  pre-release case pending.
+- **Separate refusal cases.** [LW9 A6](object-store-provider-acceptance.md#a6-a-tampered-chunk-is-refused-before-any-import)
+  covers a corrupt chunk (`integrity_mismatch`). Its driver cannot
+  stage a missing chunk. That case needs a separately reviewed fixture
+  and an authenticated 404 for a referenced object (`store_missing`).
+  A permissions probe, timeout or 403 cannot establish this result.
+  For each fault record the target operation ID, five counted failures,
+  automatic abort, no import seal or guest start, release of target
+  reservations and preservation of the remote charge.
+- **Successful control.** After each approved repair, verify the original
+  manifest pin and both disks' referenced objects. Use a new restore
+  request. Record the target machine and operation IDs, boot on the
+  independent target and guest reads matching both original marker
+  hashes on their respective mounts. A `running` state alone is
+  insufficient. Keep the source off until these reads finish.
 
 ## §9 Stop conditions, teardown and evidence
 
