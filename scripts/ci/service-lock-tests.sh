@@ -142,6 +142,23 @@ require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{bac
 require_pass TestUpgradeBackupFormsLocked/rollback_files_after_confirmation_{transition,displaced_group,lock_lost,cancel,unit_read_error,group_read_error}
 
 # A successful parent alone does not establish that the root-owned fixture ran.
+require_pass TestNodeHealthJournalReader TestNodeHealthJournalReader/{anchor,inclusive,invalid_cursor,canceled,exact_limit,overflow,stderr,failed,empty,clock}
+require_pass TestUpgradeHealthJournal{,Attribution,Failure,Encoding,ManagerMetadata,Anchor,RepeatedStart} TestUpgradeHealthWindow
+require_pass TestUpgradeHealthStage TestUpgradeHealthStage/{stable,plan,previous_start,different_invocation,exit,expired,late,process_drift,canceled}
+require_pass TestUpgradeHealthStage/{ack_stable,ack_sequence,ack_node,ack_plan,ack_authorization,ack_invocation,ack_generation,ack_lost_lock,ack_clock_back,ack_marker_exchange,ack_revoked}
+require_pass TestUpgradeStartHelper TestUpgradeStartHelper/{stable,forwarding,boot,invalid_boot,pid,start,digest,executable,unpinned,helper_pid,helper_transition,helper_group,forwarding_transition,forwarding_missing,forwarding_added}
+require_pass TestUpgradeStartWindow TestUpgradeStartWindow/{stable,stage_one_missing,stage_one_restart,stage_one_forwarding,stopped_memory,host_memory,before_dispatch,after_dispatch,invalid_grant,other_data,lost_units,lost_config,lost_data,authority,late_authority,deadline,stopped_drift,helper_drift,start_error,record_error,missing_ack,marker_exchange,identity_exchange,late_exchange,canceled,late_deadline}
+require_pass TestNodeStartRecord TestNodeStartRecord/{stable,after_rollback,preexisting,missing_reopen,broken_chain,unauthorized,wrong_root,wrong_plan,missing_pending,wrong_pending,stale_snapshot,pending_exchange,journal_exchange,lost_lock,canceled,race_create,file_sync,directory_sync,late_cancel,late_pending,late_journal,late_record,late_lock,post_exchange}
+require_pass TestUpgradeAgentLock TestUpgradeAgentLock/{stable,missing,busy,shared,mode,owner,group,hardlink,symlink,fifo}
+require_pass TestUpgradeAgentLock/{nonempty,state_mode,state_owner,lock_lost,downgraded,replaced,mode_drift,other_state,closed_state}
+require_pass TestCaptureUpgradeStart TestCaptureUpgradeStart/{stable,zero,last_usable,negative,exhausted,duplicate_sequence}
+require_pass TestCaptureUpgradeStart/{node,server,server_ca,node_ca,certificate,expires,authorization,plan}
+require_pass TestCaptureUpgradeStart/{identity_mode,identity_owner,identity_link,identity_symlink,state_mode}
+require_pass TestCaptureUpgradeStart/{busy,missing_lock,lock_mode,shared_data,revoked,ack,temporary,canceled}
+require_pass TestCaptureUpgradeStart/{late_identity,late_sequence,late_lock,late_pending,late_state,late_revoked}
+require_pass TestCaptureUpgradeStart/{late_ack,late_temporary,late_data_unlock,late_cancel,late_plan,late_error}
+require_pass TestUpgradeOrphanAcknowledgement TestUpgradeOrphanAcknowledgement/{final,temporary,dangling}
+require_pass TestUpgradeNodeHealthAck TestUpgradeNodeHealthAck/{stable,missing,torn,whitespace,duplicate,node,invocation,generation,sequence,authorization,plan,invalid_expected,missing_pending,changed_pending,terminal_pending,ack_mode,pending_mode,wrong_owner,wrong_group,hard_link,symlink,fifo,temporary,state_mode,shared_lock,replaced_ack,replaced_pending,replaced_state,late_temporary,changed_bytes,mode_drift,lock_lost,inspection_error,canceled,sync_error,sync_exchange}
 require_pass TestUpgradeNodeStart TestRunningUpgradeUnits TestUpgradeReportGeneration
 require_pass TestRunningUpgradeUnits/{start_equal,restarted,restart_format,restart_missing,restart_duplicate,invocation_zero,invocation_upper,invocation_short,invocation_nonhex,invocation_missing,invocation_duplicate,start_zero,start_format,start_late,start_overflow,start_missing,start_duplicate,late_restart,invocation_drift,start_drift}
 require_pass TestRunningUpgradeUnits/{stable,disabled,forwarding,node_stopped,no_node_group,shared_pid,node_transition,helper_transition,forwarding_transition,pending_job,boot_change,health_pid,wrong_digest,wrong_executable,canceled,cgroup_change}
@@ -179,6 +196,8 @@ require_pass TestUpgradeStoppedResourceContinuity/{stage5,stage10}/forwarding_{s
 require_pass TestUpgradeForwardObservations/authority_before_{inventory,probe,host}
 require_pass TestUpgradeForwardWorkspace/{runtime_cleared_during_check,runtime_became_checkpoint,stable_runtime,stable_checkpoint}
 require_pass TestUpgradeForwardWorkspace/grant_expired_{during_check,in_revalidate}
+
+require_pass TestColdInstallationObserver TestColdInstallationObserver/{stable,wrong_installation,missing_plan,plan_replaced,lock_lost,lock_replaced,failed_observation,no_observation,review_error,late_journal,late_workspace,late_cancel}
 
 # Keep the evidence visible in the hosted log tail.
 printf '%s\n' "${verified[@]}" | LC_ALL=C sort -u | awk '
