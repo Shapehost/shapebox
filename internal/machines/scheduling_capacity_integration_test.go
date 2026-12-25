@@ -193,6 +193,7 @@ func TestSchedulingExcludesIneligibleNodes(t *testing.T) {
 		"node-5-other-pool":       `UPDATE nodes SET pool='other' WHERE id=$1`,
 		"node-6-wrong-artifacts":  "requalify",
 		"node-7-wrong-generation": `UPDATE nodes SET reported_generation=repeat('7',64) WHERE id=$1`,
+		"node-8-future-heartbeat": `UPDATE nodes SET last_heartbeat_at=clock_timestamp()+interval '10 minutes' WHERE id=$1`,
 	}
 	i := 0
 	for id, q := range breakers {

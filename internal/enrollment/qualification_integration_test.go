@@ -31,6 +31,67 @@ func qualificationCaps(g string) []byte {
 	b, _ := json.Marshal(map[string]string{"host_generation_sha256": g})
 	return b
 }
+
+func TestQualificationRejectsFutureHeartbeat(t *testing.T) {
+	s, db, ctx, _, _, identity := enrolled(t)
+	cert := leaf(t, identity)
+	generation := qualificationDigest()
+	key := strings.Repeat("1", 32)
+	heartbeat := func(seq int64) {
+		t.Helper()
+		if _, err := s.Heartbeat(ctx, cert, seq, qualificationCaps(generation)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	future := func() {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()+interval '1 hour' WHERE id=$1`, identity.NodeID); err != nil {
+			t.Fatal(err)
+		}
+		if q, err := s.Challenge(ctx, cert, key, generation); !errors.Is(err, ErrUnavailable) || q != (QualificationChallenge{}) {
+			t.Fatal("future heartbeat allowed challenge issuance or replay", q, err)
+		}
+	}
+	heartbeat(1)
+	future()
+	if status, err := s.QualificationStatus(ctx, cert, key); err != nil || status.Found {
+		t.Fatal("refused challenge persisted", status, err)
+	}
+
+	heartbeat(2)
+	q, err := s.Challenge(ctx, cert, key, generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := qualificationReceipt(q)
+	refuseReceipt := func() {
+		t.Helper()
+		if result, err := s.AcceptQualification(ctx, cert, r); !errors.Is(err, ErrUnavailable) || result != (QualificationResult{}) {
+			t.Fatal("future heartbeat allowed receipt acceptance or replay", result, err)
+		}
+	}
+	future()
+	refuseReceipt()
+	if status, err := s.QualificationStatus(ctx, cert, key); err != nil || status.Challenge == nil || *status.Challenge != q || status.Accepted != nil {
+		t.Fatal("refusal changed pending challenge", status, err)
+	}
+
+	heartbeat(3)
+	accepted, err := s.AcceptQualification(ctx, cert, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future()
+	refuseReceipt()
+	if status, err := s.QualificationStatus(ctx, cert, key); err != nil || status.Accepted == nil || *status.Accepted != accepted {
+		t.Fatal("refusal changed accepted history", status, err)
+	}
+	heartbeat(4)
+	if replay, err := s.AcceptQualification(ctx, cert, r); err != nil || replay != accepted {
+		t.Fatal("fresh heartbeat failed to recover the original receipt", replay, err)
+	}
+}
+
 func TestQualificationEpochReplayExpiryAndRevocation(t *testing.T) {
 	s, db, ctx, _, _, identity := enrolled(t)
 	cert := leaf(t, identity)

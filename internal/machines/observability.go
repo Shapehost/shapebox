@@ -199,7 +199,7 @@ type ObservabilityCounts struct {
 	// over all nodes and never carry a node, machine or project identifier.
 
 	// NodesHeartbeatStale counts non-revoked nodes whose last heartbeat is
-	// missing or older than NodeHeartbeatStaleAfter (the node_inventory bound).
+	// missing, in the future or at least NodeHeartbeatStaleAfter old.
 	NodesHeartbeatStale int64 `json:"nodes_heartbeat_stale"`
 	// NodesCertificateMinRemainingSeconds is the smallest certificate
 	// remaining lifetime over non-revoked nodes (negative when one has
@@ -641,9 +641,12 @@ var revokedNodeHoldQueries = func() []enrollment.CheckpointHoldQuery {
 // snapshot transaction. Every value is a count, a sum or an age.
 func observeNodeHealth(ctx context.Context, tx *sql.Tx, out *ObservabilityCounts) error {
 	var minRemaining sql.NullFloat64
-	if e := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE last_heartbeat_at IS NULL OR last_heartbeat_at<=clock_timestamp()-make_interval(secs=>$1)),
- min(EXTRACT(EPOCH FROM cert_not_after-clock_timestamp()))::float8
- FROM nodes WHERE state<>'Revoked' AND revoked_at IS NULL`, NodeHeartbeatStaleAfter.Seconds()).Scan(&out.NodesHeartbeatStale, &minRemaining); e != nil {
+	if e := tx.QueryRowContext(ctx, `WITH sampled AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
+ SELECT count(*) FILTER (WHERE last_heartbeat_at IS NULL
+ OR last_heartbeat_at>sampled.checked_at
+ OR last_heartbeat_at<=sampled.checked_at-make_interval(secs=>$1)),
+ min(EXTRACT(EPOCH FROM cert_not_after-sampled.checked_at))::float8
+ FROM nodes CROSS JOIN sampled WHERE state<>'Revoked' AND revoked_at IS NULL`, NodeHeartbeatStaleAfter.Seconds()).Scan(&out.NodesHeartbeatStale, &minRemaining); e != nil {
 		return e
 	}
 	if minRemaining.Valid {

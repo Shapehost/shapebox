@@ -98,6 +98,13 @@ func TestObservabilityAlertingAggregates(t *testing.T) {
 		t.Fatalf("unparseable host stack %+v", st)
 	}
 
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()+interval '5 minutes' WHERE id='node-a'`); e != nil {
+		t.Fatal(e)
+	}
+	if n := snap().NodesHeartbeatStale; n != 1 {
+		t.Fatalf("future heartbeat: stale %d", n)
+	}
+
 	// A silent node with an expired certificate.
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '5 minutes',cert_not_after=clock_timestamp()-interval '1 minute' WHERE id='node-a'`); e != nil {
 		t.Fatal(e)

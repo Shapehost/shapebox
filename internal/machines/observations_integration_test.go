@@ -143,17 +143,24 @@ func TestRuntimeObservationFreshnessAndAuthority(t *testing.T) {
 	if _, _, e := s.ObserveRuntime(ctx, cert, r); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := db.ExecContext(ctx, `UPDATE machines SET observed_at=clock_timestamp()-interval '3 minutes'`); e != nil {
+	// The host observation admits five seconds of clock skew. A current
+	// heartbeat cannot rescue an observation outside that window.
+	for _, tc := range []struct {
+		offset  time.Duration
+		current bool
+	}{{3 * time.Second, true}, {time.Hour, false}, {-3 * time.Minute, false}} {
+		if _, e := db.ExecContext(ctx, `UPDATE machines SET observed_at=clock_timestamp()+make_interval(secs=>$1)`, tc.offset.Seconds()); e != nil {
+			t.Fatal(e)
+		}
+		list, e := s.List(ctx, "viewer", "project")
+		if e != nil || len(list) != 1 || list[0].RuntimeCurrent != tc.current {
+			t.Fatal(tc.offset, list, e)
+		}
+	}
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET state='Revoked',revoked_at=clock_timestamp()`); e != nil {
 		t.Fatal(e)
 	}
-	list, e := s.List(ctx, "viewer", "project")
-	if e != nil || list[0].RuntimeCurrent {
-		t.Fatal(list, e)
-	}
-	if _, e = db.ExecContext(ctx, `UPDATE nodes SET state='Revoked',revoked_at=clock_timestamp()`); e != nil {
-		t.Fatal(e)
-	}
-	if _, _, e = s.ObserveRuntime(ctx, cert, r); !errors.Is(e, ErrUnauthorized) {
+	if _, _, e := s.ObserveRuntime(ctx, cert, r); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("revoked replay accepted", e)
 	}
 }

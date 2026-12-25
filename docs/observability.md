@@ -104,7 +104,7 @@ read-only.
 | `shapebox_publication_restore_failures_terminal_recent` | gauge | `class` (integrity_mismatch, store_missing, other): publication restores that turned terminal in the last hour, at the fifth counted import failure ([SNP-56](security/findings-register.md#snp-56), migration 0089) |
 | `shapebox_publication_restore_terminal_unreleased` | gauge | —: terminal publication restores whose automatic abort is neither released nor superseded |
 | `shapebox_publication_restore_terminal_unreleased_oldest_age_seconds` | gauge | —: age of the oldest of those, from its terminal report; 0 when none |
-| `shapebox_nodes_heartbeat_stale` | gauge | —: non-revoked nodes whose last heartbeat is missing or older than 2 minutes (the `node_inventory` bound) |
+| `shapebox_nodes_heartbeat_stale` | gauge | —: non-revoked nodes whose last heartbeat is missing, in the future or at least 2 minutes old (the `node_inventory` bound) |
 | `shapebox_nodes_certificate_min_remaining_seconds` | gauge | —: smallest certificate remaining lifetime over non-revoked nodes, negative when one has expired; NaN with no such node and before the first snapshot |
 | `shapebox_node_ca_not_after_timestamp_seconds` | gauge | —: Unix time at which the loaded node CA expires; NaN when no node CA is configured (OPS-05 K0) |
 | `shapebox_node_ca_remaining_seconds` | gauge | —: seconds until the loaded node CA expires, computed at scrape time, negative once expired; NaN without a node CA. Node certificate issuance stops one hour (one node-certificate lifetime) before 0 |

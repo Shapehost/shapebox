@@ -43,7 +43,12 @@ func qualificationState(ctx context.Context, tx *sql.Tx, node string) (string, i
 	var generation sql.NullString
 	var epoch int64
 	var fresh bool
-	e := tx.QueryRowContext(ctx, `SELECT reported_generation,qualification_epoch,COALESCE(last_heartbeat_at>clock_timestamp()-interval '2 minutes',false) FROM nodes WHERE id=$1`, node).Scan(&generation, &epoch, &fresh)
+	// Sample both bounds after lockIdentity using one database clock reading.
+	e := tx.QueryRowContext(ctx, `WITH sampled AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)
+ SELECT reported_generation,qualification_epoch,
+		COALESCE(last_heartbeat_at > sampled.checked_at-interval '2 minutes'
+			AND last_heartbeat_at <= sampled.checked_at, false)
+		FROM nodes CROSS JOIN sampled WHERE id=$1`, node).Scan(&generation, &epoch, &fresh)
 	if e != nil {
 		return "", 0, e
 	}

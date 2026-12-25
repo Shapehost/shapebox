@@ -615,11 +615,12 @@ untyped line.
 This covers every 4xx except 401, 403 and 429. 429 and 5xx stay retryable, and
 401 and 403 (identity) stay fatal. The control plane's answers
 (`internal/enrollment/qualification.go`) are:
-- 409 `unavailable`: the node's last heartbeat is stale or reported no
-  generation; the request key's challenge expired, was retired or was pruned;
-  another unexpired challenge is pending for this epoch; up to `REV_S3`, the
-  node already has 1,024 challenges; or the result is outside the challenge's
-  time bounds.
+- A 409 `unavailable` response can mean the last heartbeat is missing,
+  at least two minutes old, ahead of the database clock or missing a
+  generation. The request key's challenge may have expired, been retired
+  or been pruned. Another unexpired challenge may be pending for this
+  epoch, or the result may fall outside the challenge's time bounds.
+  Through `REV_S3`, reaching 1,024 challenges also returns this response.
 - 409 `qualification_history_full` and `qualification_rate_limited` (from the
   release after `REV_S3`): see
   [Control-plane qualification history](#control-plane-qualification-history).

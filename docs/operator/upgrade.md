@@ -188,7 +188,8 @@ non-terminal checkpoint, the explicit choices that exist (for example
   refused while the transition holds its checkpoint reservation.
 
 `upgrade.allowed` is true only when no machine blocks, the node is cordoned and
-its heartbeat is current (within two minutes and not revoked). Otherwise
+the node has not been revoked. Its heartbeat must also be no later than
+database time and less than two minutes old. Otherwise
 `upgrade.reasons` lists why. A node with more than 1,000 machines, or more than
 2,000 `transition_running` checkpoints, is refused rather than summarised.
 
@@ -1130,3 +1131,23 @@ the verified backup into a fresh matching installation. Reconcile
 withdrawals and invalidated generations with the independent operator
 records before considering new assignments. Never repoint a restored
 route to a later generation.
+
+## Inventory freshness (0109)
+
+[Migration 0109](../../migrations/0109_inventory_freshness.sql) replaces
+the node and runtime inventory views in place. A heartbeat must be no
+later than the database clock and less than two minutes old. Running
+observations also expire after two minutes and allow up to five seconds
+of host clock skew. Stopped and deleted records retain their existing
+semantics. The migration leaves stored observations and receipts intact.
+
+Follow the [control plane procedure](#control-plane) with a signed release
+declaring a minimum schema of at least 109. Verify a backup, migrate as
+owner and verify the existing runtime grants. No new grants are required.
+If a node loses readiness, check database time and wait for a fresh
+heartbeat before retrying qualification. A future heartbeat alone cannot
+prove a running machine stopped or release its reservation.
+
+A schema 108 binary refuses the upgraded ledger. Roll back by restoring
+the verified backup into a fresh matching installation. Reconcile live
+node state before resuming placement.

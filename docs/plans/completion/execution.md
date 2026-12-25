@@ -8959,3 +8959,21 @@ backup and custody checks. Both restore jobs reported no leftover test
 databases or roles and stopped both fixture servers. Installed Android
 qualification, installed upgrade recovery and independent custody still
 require separate evidence.
+
+## Inventory heartbeat bounds on 25 December
+
+The schema 108 Android replay exposed a future heartbeat that still
+qualified as current in the inventory. [Migration 0109](../../operator/upgrade.md#inventory-freshness-0109)
+closes this gap. On disposable PostgreSQL 16 the upgrade and replay
+preserved the node and qualification records, both view identities,
+owners and access lists. A schema 108 migration plan refused the newer
+ledger. A fresh heartbeat restored the smoke result. Separate runtime
+role tests passed privilege reconciliation, upgrade and drift checks.
+
+Local race tests passed for challenge and receipt replay, scheduling,
+maintenance, alerting, runtime visibility and restore after a lock wait.
+The restore test refused an expired heartbeat. Three Android capture
+replays rejected both old and future heartbeats. Ten Python capture tests
+and the CI release compatibility test passed. Both database servers
+stopped with no temporary databases or test roles left. No installed
+control plane was migrated.
