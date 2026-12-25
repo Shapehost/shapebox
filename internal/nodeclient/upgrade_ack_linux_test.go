@@ -103,7 +103,10 @@ func TestPublishUpgradeAck(t *testing.T) {
 			defer func() { journalSyncHook = nil }()
 			err = d.run(ctx, nil, ack, func(ctx context.Context, u *upgradeHeartbeat) error {
 				return u.publish(ctx, ack, func() error { return nil })
-			}, func(context.Context, upgradegrant.Publication) error { t.Fatal("unexpected confirmation"); return nil }, func(context.Context, upgradegrant.Publication) error { t.Fatal("unexpected release"); return nil })
+			}, func(context.Context, upgradegrant.Publication) error { t.Fatal("unexpected confirmation"); return nil }, func(context.Context, upgradegrant.Publication, func() bool) error {
+				t.Fatal("unexpected release")
+				return nil
+			})
 			if name == "publish" {
 				must(err)
 				if len(barriers) != 2 || barriers[0] != tmp || barriers[1] != dir {
@@ -151,7 +154,7 @@ func TestPublishUpgradeAck(t *testing.T) {
 
 func TestFirstUpgradeHeartbeat(t *testing.T) {
 	for _, name := range []string{
-		"missing_wait", "release_closed", "release_denied", "release_canceled", "release_ack", "release_marker", "release_identity",
+		"missing_wait", "release_unchecked", "release_closed", "release_denied", "release_canceled", "release_ack", "release_marker", "release_identity",
 		"release_lock", "release_revoked", "release_revocation_file", "release_rotation", "release_temp",
 		"exchange_before_send", "send_error", "sync_error_at_file_sync", "sync_error_at_directory_sync", "missing_sender",
 		"accepted", "marker_exchange", "wrong_invocation", "wrong_state", "existing",
@@ -338,43 +341,52 @@ func TestFirstUpgradeHeartbeat(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			await := func(step context.Context, p upgradegrant.Publication) error {
+			await := func(step context.Context, p upgradegrant.Publication, intact func() bool) error {
 				if step != ctx || waits.Add(1) != 1 || notifications.Load() != 1 || p != sent || !c.mu.TryLock() {
 					t.Fatal("unexpected release wait")
 				}
-				defer c.mu.Unlock()
-				switch name {
-				case "release_closed":
-					return unix.EPIPE
-				case "release_denied":
-					return unix.EACCES
-				case "release_canceled":
-					cancel()
-				case "release_ack", "release_marker", "release_identity":
-					file := map[string]string{"release_ack": upgradeAckName, "release_marker": ServiceUpgradePendingFile, "release_identity": upgradeIdentityName}[name]
-					path := filepath.Join(dir, file)
-					mode := os.FileMode(0400)
-					if file == upgradeIdentityName {
-						mode = 0600
+				err := func() error {
+					defer c.mu.Unlock()
+					switch name {
+					case "release_closed":
+						return unix.EPIPE
+					case "release_denied":
+						return unix.EACCES
+					case "release_canceled":
+						cancel()
+					case "release_ack", "release_marker", "release_identity":
+						file := map[string]string{"release_ack": upgradeAckName, "release_marker": ServiceUpgradePendingFile, "release_identity": upgradeIdentityName}[name]
+						path := filepath.Join(dir, file)
+						mode := os.FileMode(0400)
+						if file == upgradeIdentityName {
+							mode = 0600
+						}
+						b, e := os.ReadFile(path)
+						defer clear(b)
+						if e != nil || os.Rename(path, path+".old") != nil || os.WriteFile(path, b, mode) != nil {
+							t.Fatal("exchange failed")
+						}
+					case "release_lock":
+						dropLock()
+					case "release_revoked":
+						c.revoked = true
+						return unix.EPIPE
+					case "release_revocation_file":
+						markRevoked()
+					case "release_rotation":
+						c.state.CertificatePEM = []byte("changed certificate")
+					case "release_temp":
+						if err := os.WriteFile(filepath.Join(dir, upgradeAckTemp), nil, 0400); err != nil {
+							t.Fatal(err)
+						}
 					}
-					b, e := os.ReadFile(path)
-					defer clear(b)
-					if e != nil || os.Rename(path, path+".old") != nil || os.WriteFile(path, b, mode) != nil {
-						t.Fatal("exchange failed")
-					}
-				case "release_lock":
-					dropLock()
-				case "release_revoked":
-					c.revoked = true
-					return unix.EPIPE
-				case "release_revocation_file":
-					markRevoked()
-				case "release_rotation":
-					c.state.CertificatePEM = []byte("changed certificate")
-				case "release_temp":
-					if err := os.WriteFile(filepath.Join(dir, upgradeAckTemp), nil, 0400); err != nil {
-						t.Fatal(err)
-					}
+					return nil
+				}()
+				if err != nil || name == "release_unchecked" {
+					return err
+				}
+				if !intact() {
+					return errUpgradeAck
 				}
 				return nil
 			}

@@ -33,7 +33,14 @@ func TestUpgradePublicationPeer(t *testing.T) {
 			t.Fatal("installer identity")
 		}
 		journalOK(t, want.Send(ctx, conn))
-		journalOK(t, upgradegrant.AwaitRelease(ctx, conn, want))
+		checked := false
+		journalOK(t, upgradegrant.AwaitRelease(ctx, conn, want, func() bool {
+			checked = true
+			return true
+		}))
+		if !checked {
+			t.Fatal("agent never checked the released files")
+		}
 		return
 	}
 	if os.Geteuid() != 0 || os.Getegid() != 0 {

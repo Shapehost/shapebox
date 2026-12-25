@@ -16,6 +16,8 @@ import (
 
 var errStartChannel = errors.New("upgrade start channel unavailable")
 
+const startVersion = 3
+
 type startAccounts struct{ installerUID, installerGID, nodeUID, nodeGID uint32 }
 
 func serviceAccounts() startAccounts { return startAccounts{0, 0, 61002, 61002} }
@@ -23,7 +25,7 @@ func serviceAccounts() startAccounts { return startAccounts{0, 0, 61002, 61002} 
 // The abstract name is public. It selects a rendezvous in the host network
 // namespace, never a credential. Both roles check kernel peer credentials.
 func startAddress(p Pending) string {
-	return fmt.Sprintf("@shapebox-start-v2-%x", sha256.Sum256([]byte(p.Authorization+":"+p.Plan)))
+	return fmt.Sprintf("@shapebox-start-v%d-%x", startVersion, sha256.Sum256([]byte(p.Authorization+":"+p.Plan)))
 }
 
 // StartChannel owns the single connection attempt. Even an unexpected
@@ -130,7 +132,7 @@ func (s *StartChannel) SendStart(ctx context.Context, conn *net.UnixConn, pid in
 	if peer != pid || conn.LocalAddr() == nil || conn.LocalAddr().String() != startAddress(ack.Pending) {
 		return errStartChannel
 	}
-	raw, err := json.Marshal(startPacket{2, pid, ack})
+	raw, err := json.Marshal(startPacket{startVersion, pid, ack})
 	if err != nil || len(raw) > publicationLimit || ctx.Err() != nil {
 		return errStartChannel
 	}
@@ -184,7 +186,7 @@ func (a startAccounts) read(ctx context.Context, conn *net.UnixConn, p Pending) 
 	var raw [publicationLimit + 1]byte
 	n, err := conn.Read(raw[:])
 	var packet startPacket
-	if err != nil || n == 0 || n > publicationLimit || json.Unmarshal(raw[:n], &packet) != nil || packet.Version != 2 || packet.PID != os.Getpid() || !packet.Expected.Valid() || packet.Expected.Pending != p {
+	if err != nil || n == 0 || n > publicationLimit || json.Unmarshal(raw[:n], &packet) != nil || packet.Version != startVersion || packet.PID != os.Getpid() || !packet.Expected.Valid() || packet.Expected.Pending != p {
 		return HeartbeatAck{}, errStartChannel
 	}
 	canonical, err := json.Marshal(packet)

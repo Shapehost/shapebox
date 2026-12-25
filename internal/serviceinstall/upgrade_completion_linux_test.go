@@ -43,6 +43,7 @@ func completionFixture(t *testing.T) (*nodeStartRecord, upgradeCompletionEvidenc
 	}
 	journalOK(t, exclusive(c.j.pending, upgradeJSON(t, pair), 0400))
 	journalOK(t, os.Chown(c.j.pending, int(UID), int(GID)))
+	journalOK(t, os.Mkdir(filepath.Join(data.Name(), "service-upgrade-stage"), 0700))
 	snapshot, err := scanUpgradeRecords(data)
 	journalOK(t, err)
 	r, err := pinNodeStart(t.Context(), data, snapshot, proof, plan)

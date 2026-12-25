@@ -38,8 +38,8 @@ func (c *Client) firstUpgradeHeartbeat(ctx context.Context, state *os.File, expe
 	}
 	err := (upgradeAckTarget{state, 61002, 61002}).run(ctx, c, expected, c.heartbeat,
 		func(step context.Context, p upgradegrant.Publication) error { return p.Send(step, conn) },
-		func(step context.Context, p upgradegrant.Publication) error {
-			return upgradegrant.AwaitRelease(step, conn, p)
+		func(step context.Context, p upgradegrant.Publication, intact func() bool) error {
+			return upgradegrant.AwaitRelease(step, conn, p, intact)
 		})
 	return c.finishUpgradeHeartbeat(expected, err)
 }
@@ -143,7 +143,7 @@ func (d upgradeAckTarget) absent(name string) bool {
 	return errors.Is(err, unix.ENOENT)
 }
 
-func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegrant.HeartbeatAck, send func(context.Context, *upgradeHeartbeat) error, notify, await func(context.Context, upgradegrant.Publication) error) error {
+func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegrant.HeartbeatAck, send func(context.Context, *upgradeHeartbeat) error, notify func(context.Context, upgradegrant.Publication) error, await func(context.Context, upgradegrant.Publication, func() bool) error) error {
 	if send == nil || notify == nil || await == nil || !d.ready(ctx, c, expected) || !d.absent(upgradeAckName) || !d.absent(upgradeAckTemp) {
 		return errUpgradeAck
 	}
@@ -240,7 +240,17 @@ func (d upgradeAckTarget) run(ctx context.Context, c *Client, expected upgradegr
 		p := upgradegrant.Publication{Ack: expected, Device: uint64(st.Dev), Inode: st.Ino, ChangedSec: int64(st.Ctim.Sec), ChangedNsec: int64(st.Ctim.Nsec), Size: st.Size}
 		// Keep the original pins through the installer's durable verification.
 		// Neither a successful send nor a closed channel releases qualification.
-		if once(step, p) != nil || !intact() || await(step, p) != nil || !intact() {
+		// The installer may exchange the marker immediately after receiving
+		// confirmation. Finish checking the old files before sending it.
+		checked := false
+		final := func() bool {
+			if checked {
+				return false
+			}
+			checked = intact()
+			return checked
+		}
+		if once(step, p) != nil || !intact() || await(step, p, final) != nil || !checked {
 			return errUpgradeAck
 		}
 		return nil

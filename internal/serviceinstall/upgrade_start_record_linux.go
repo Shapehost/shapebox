@@ -21,6 +21,8 @@ const (
 // Keep both the pending marker and the attempt directory open through the
 // running review. The agent can change its other files after startup.
 type nodeStartRecord struct {
+	terminal                  upgradegrant.Terminal
+	publication               upgradegrant.Publication
 	data, dir, file, verified *os.File
 	completed, receipt        *os.File
 	root                      upgradeJournalStamp

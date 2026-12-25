@@ -12,6 +12,7 @@ import (
 // and actual stage observations through admission_reopen_intent. Never infer
 // a missing observation from a journal file's timestamps.
 type upgradeCompletionInput struct {
+	stage   *terminalStage
 	pins    upgradeHistoryPins
 	initial upgradeInitialInstall
 	backups *os.File
@@ -74,7 +75,9 @@ func (r *nodeStartRecord) complete(ctx context.Context, e upgradeCompletionEvide
 	if r.appendRecord(ctx, "receipt.json", receipt, &r.receipt, syncFile) != nil || !valid() {
 		return fail()
 	}
-	return upgradegrant.Terminal{Authorization: p.Ack.Pending.Authorization, Plan: p.Ack.Pending.Plan, Receipt: hash(receipt), Outcome: "completed"}, nil
+	r.publication = p
+	r.terminal = upgradegrant.Terminal{Authorization: p.Ack.Pending.Authorization, Plan: p.Ack.Pending.Plan, Receipt: hash(receipt), Outcome: "completed"}
+	return r.terminal, nil
 }
 
 // Retain the same service identities and file observations after release.
@@ -104,5 +107,9 @@ func (in upgradeCompletionInput) finish(ctx context.Context, r *nodeStartRecord,
 	}
 	now := time.Now().UTC()
 	evidence := upgradeCompletionEvidence{proof: proof, pins: in.pins, initial: in.initial, target: target, forms: first, generation: generation, times: append(times, now), observed: now}
-	return r.complete(ctx, evidence, p, check, (*os.File).Sync)
+	terminal, err := r.complete(ctx, evidence, p, check, (*os.File).Sync)
+	if err != nil || r.publishTerminal(ctx, in.stage, p, terminal, check, (*os.File).Sync) != nil {
+		return zero, ErrRecoveryRequired
+	}
+	return terminal, nil
 }

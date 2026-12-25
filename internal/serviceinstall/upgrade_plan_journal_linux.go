@@ -235,6 +235,17 @@ func scanUpgradeJournal(data *os.File, terminal *upgradeReport) (*upgradeJournal
 	if err != nil {
 		return nil, err
 	}
+	// Only the active writer may see displaced records. Refuse normal
+	// review of a journal while publication or cleanup is uncertain.
+	stage, stageErr := s.open(data, terminalStageName, true)
+	if stageErr == nil {
+		_, inventoryErr := journalNames(stage, 0)
+		if stage.Close() != nil || inventoryErr != nil {
+			return nil, ErrRecoveryRequired
+		}
+	} else if stageErr != unix.ENOENT {
+		return nil, ErrRecoveryRequired
+	}
 	if terminal != nil {
 		if terminal.Outcome != "completed" || len(s.attempts) == 0 {
 			return nil, ErrRecoveryRequired

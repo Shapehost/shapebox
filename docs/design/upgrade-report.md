@@ -423,13 +423,16 @@ Terminal report delivery remains separate.
 
 The initial bucket protection check precedes the controlled heartbeat.
 The agent emits a fixed startup journal line and consumes its one grant.
-Version 2 of the socket protocol keeps qualification waiting after the agent
+Version 3 of the socket protocol keeps qualification waiting after the agent
 confirms publication. Only after durable `node_verified` and the final
 identity checks does the installer send the [release](../../internal/upgradegrant/release_linux.go)
-with the exact publication and peer PID and close its write direction.
-The agent requires that packet and end of stream. It checks the original
-files, lock and identity again before qualification. A disconnect alone
-cannot release the node. If the installer loses evidence after sending,
+with a fresh 32-byte nonce, the exact publication and peer PID. It then
+closes its write direction. After validating the packet and end of stream,
+the agent checks the original files, lock and identity one last time.
+It echoes the nonce, publication and PID in a confirmation on the same
+connection and closes its write direction. The installer requires the
+exact confirmation and end of stream before replacing the pending file.
+A disconnect alone cannot release the node. If confirmation is lost,
 the agent may have proceeded. Recovery must account for both possibilities.
 
 Reconciliation workers start after the controlled call succeeds or returns
@@ -570,9 +573,7 @@ or an oversized request omits the optional comparison and leaves the
 ordinary heartbeat available.
 
 The agent preserves the file across inventory replies. Reporting the
-four fields only requests comparison. An installed writer still needs
-to publish the terminal record after the durable receipt and safely
-retire the startup acknowledgement before restart. The control plane
+four fields only requests comparison. The control plane
 must explicitly acknowledge committed settlement before marker removal.
 
 ### Writing the local completion receipt
@@ -601,7 +602,24 @@ the services, generation, files, acknowledgement and journal before,
 between and after these writes. A failure leaves every created record
 for recovery. There is no automatic retry or rollback.
 
-Only success returns a local terminal report. The pending marker still
-needs atomic replacement and the startup acknowledgement needs safe
-retirement. A receipt on disk alone cannot authorize either action
-after an interruption or establish control-plane settlement.
+### Publishing the completed marker
+
+The apply owner must create and sync the empty root-owned 0700 directory
+`DATA/service-upgrade-stage` and sync DATA before pinning its metadata.
+The [staging check](../../internal/serviceinstall/upgrade_terminal_stage_linux.go)
+requires the same mount and the original locked DATA directory. The
+installer must retain exclusive control of staging throughout the operation.
+
+Only the writer that synced the receipt can [publish the marker](../../internal/serviceinstall/upgrade_terminal_publish_linux.go).
+It binds the receipt to the confirmed startup publication, writes the
+agent-owned 0400 terminal file exclusively and syncs it and staging.
+It exchanges the file with the pending marker using `RENAME_EXCHANGE`.
+After verifying both objects and syncing both directories, it moves the
+startup acknowledgement into staging with `RENAME_NOREPLACE` and syncs
+both directories again. Only the matching displaced objects are removed
+from staging. The installer syncs staging and rechecks the published file.
+
+An uncertain operation requires recovery. Ordinary journal review rejects
+nonempty staging. Neither the receipt alone nor a restart authorizes a
+retry. The terminal marker stays in place pending explicit control-plane
+acknowledgement of committed settlement.

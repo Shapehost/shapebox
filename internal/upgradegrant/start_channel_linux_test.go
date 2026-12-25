@@ -12,7 +12,7 @@ import (
 )
 
 func TestStartChannel(t *testing.T) {
-	for _, name := range []string{"wrong_conn", "release_missing", "release_duplicate", "release_mismatch", "release_pid", "release_address", "release_noncanonical", "release_oversize", "release_timeout", "release_canceled", "release_wrong_kind", "round_trip", "occupied", "wrong_node", "wrong_root", "wrong_pid", "wrong_plan", "invalid", "canceled", "unbounded", "timeout", "closed", "duplicate", "oversize", "noncanonical", "wrong_version", "wrong_pending"} {
+	for _, name := range []string{"release_version", "release_bad_nonce", "release_refused", "release_no_confirmation", "release_wrong_nonce", "release_reflected", "release_extra_confirmation", "release_confirmation_version", "release_confirmation_mismatch", "release_confirmation_timeout", "wrong_conn", "release_missing", "release_duplicate", "release_mismatch", "release_pid", "release_address", "release_noncanonical", "release_oversize", "release_timeout", "release_canceled", "release_wrong_kind", "round_trip", "occupied", "wrong_node", "wrong_root", "wrong_pid", "wrong_plan", "invalid", "canceled", "unbounded", "timeout", "closed", "duplicate", "oversize", "noncanonical", "wrong_version", "wrong_pending"} {
 		t.Run(name, func(t *testing.T) {
 			uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
 			a := startAccounts{uid, gid, uid, gid}
@@ -115,9 +115,9 @@ func TestStartChannel(t *testing.T) {
 					}
 					conn.Close()
 				default:
-					packet := startPacket{2, pid, ack}
+					packet := startPacket{startVersion, pid, ack}
 					if name == "wrong_version" {
-						packet.Version++
+						packet.Version = 2
 					}
 					if name == "wrong_pending" {
 						packet.Expected.Pending.Authorization = strings.Repeat("e", 64)
@@ -171,12 +171,66 @@ func TestStartChannel(t *testing.T) {
 				t.Fatal("publication mismatch", err)
 			}
 			switch name {
-			case "round_trip":
-				if err := a.sendRelease(ctx, conn, pid, pub); err != nil {
-					t.Fatal(err)
+			case "round_trip", "release_refused", "release_no_confirmation", "release_wrong_nonce", "release_reflected", "release_extra_confirmation", "release_confirmation_version", "release_confirmation_mismatch", "release_confirmation_timeout":
+				sent := make(chan error, 1)
+				step := ctx
+				if name == "release_confirmation_timeout" {
+					var stop context.CancelFunc
+					step, stop = context.WithTimeout(ctx, 50*time.Millisecond)
+					defer stop()
 				}
-				if err := a.awaitRelease(ctx, r.conn, pub); err != nil {
-					t.Fatal(err)
+				go func() { sent <- a.sendRelease(step, conn, pid, pub) }()
+				if name == "round_trip" || name == "release_refused" {
+					checks := 0
+					err := a.awaitRelease(ctx, r.conn, pub, func() bool {
+						select {
+						case <-sent:
+							t.Fatal("installer returned before final check")
+						default:
+						}
+						checks++
+						return name == "round_trip"
+					})
+					if checks != 1 || (err == nil) != (name == "round_trip") {
+						t.Fatal("unexpected agent release", checks, err)
+					}
+					if name == "release_refused" {
+						r.conn.CloseWrite()
+					}
+				} else if name != "release_confirmation_timeout" {
+					packet, err := readReleasePacket(ctx, r.conn)
+					if err != nil {
+						t.Fatal(err)
+					}
+					packet.Kind = "confirmed"
+					switch name {
+					case "release_no_confirmation":
+						if err := r.conn.CloseWrite(); err != nil {
+							t.Fatal(err)
+						}
+					case "release_wrong_nonce":
+						packet.Nonce = strings.Repeat("a", 64)
+					case "release_reflected":
+						packet.Kind = "release"
+					case "release_confirmation_version":
+						packet.Version = 2
+					case "release_confirmation_mismatch":
+						packet.Verified.Inode++
+					case "release_extra_confirmation":
+						payload, err := json.Marshal(packet)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err := r.conn.Write(payload); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if name != "release_no_confirmation" && packet.send(ctx, r.conn) != nil {
+						t.Fatal("failed to send test confirmation")
+					}
+				}
+				if err := <-sent; (err == nil) != (name == "round_trip") {
+					t.Fatal("unexpected installer result", err)
 				}
 				return
 			case "release_missing":
@@ -189,24 +243,23 @@ func TestStartChannel(t *testing.T) {
 				defer stop()
 			case "release_canceled":
 				cancel()
-			case "release_mismatch":
-				altered := pub
-				altered.Inode++
-				if err := a.sendRelease(ctx, conn, pid, altered); err != nil {
-					t.Fatal(err)
-				}
-			case "release_address":
-				altered := pub
-				altered.Ack.Pending.Plan = strings.Repeat("a", 64)
-				if a.sendRelease(ctx, conn, pid, altered) == nil {
-					t.Fatal("wrong address accepted")
-				}
-				if err := a.sendRelease(ctx, conn, pid, pub); err != nil {
-					t.Fatal(err)
-				}
-				pub = altered
 			default:
-				packet := releasePacket{2, pid, pub}
+				packet := releasePacket{startVersion, "release", pid, strings.Repeat("a", 64), pub}
+				switch name {
+				case "release_mismatch":
+					packet.Verified.Inode++
+				case "release_address":
+					altered := pub
+					altered.Ack.Pending.Plan = strings.Repeat("a", 64)
+					if a.sendRelease(ctx, conn, pid, altered) == nil {
+						t.Fatal("wrong address accepted")
+					}
+					pub = altered
+				case "release_version":
+					packet.Version = 2
+				case "release_bad_nonce":
+					packet.Nonce = "bad"
+				}
 				if name == "release_pid" {
 					if a.sendRelease(ctx, conn, pid+1, pub) == nil {
 						t.Fatal("wrong peer accepted")
@@ -219,7 +272,7 @@ func TestStartChannel(t *testing.T) {
 				}
 				switch name {
 				case "release_wrong_kind":
-					payload, err = json.Marshal(startPacket{2, pid, ack})
+					payload, err = json.Marshal(startPacket{startVersion, pid, ack})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -239,7 +292,10 @@ func TestStartChannel(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if a.awaitRelease(ctx, r.conn, pub) == nil {
+			if a.awaitRelease(ctx, r.conn, pub, func() bool {
+				t.Fatal("checked files before validating release and EOF")
+				return true
+			}) == nil {
 				t.Fatal("released without exact confirmation")
 			}
 		})

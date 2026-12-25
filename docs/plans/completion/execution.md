@@ -9751,3 +9751,19 @@ and [write interruption fixtures](../../../internal/serviceinstall/upgrade_compl
 still require hosted Linux execution. No installed apply ran. The earlier
 stage observations must come from the apply owner. Marker publication,
 restart recovery and authenticated delivery remain open.
+
+### Terminal marker publication on 25 December
+
+At `dbc8b28` the [Linux nodeclient job](https://github.com/Shapehost/shapebox/actions/runs/51808303990/job/160167179032)
+passed the package suite. Its verbose subset omitted the terminal heartbeat
+cases. The CI scripts now require individual passes for those cases, both
+completion suites and [terminal publication](../../../internal/serviceinstall/upgrade_terminal_publish_linux_test.go).
+
+The [release protocol](../../design/upgrade-report.md#releasing-the-agent-after-verification)
+now waits for confirmation of the agent's final file checks before the
+[installer exchange](../../design/upgrade-report.md#publishing-the-completed-marker).
+Local Linux cross-vet and shell syntax checks passed. Five portable race
+tests passed for pending and terminal parsing, compact and extended receipts
+and heartbeat echo. Hosted Linux evidence for the exchange and separate
+service accounts remains pending. Installed apply, independent comparison,
+explicit settlement acknowledgement and recovery drills remain open.
