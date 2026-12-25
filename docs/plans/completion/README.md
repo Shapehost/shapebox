@@ -213,8 +213,10 @@ action or installed evidence.
    covered real system units, absent Shapebox cgroups and a separate
    refusal without systemd. Full generation measurement requires the
    running node after startup. The [candidate recovery tests](execution.md#candidate-generation-failure-on-25-december)
-   leave the node stopped. Verify source node restart and an independent
-   heartbeat before claiming successful rollback.
+   leave the node stopped. The [signed history tests](execution.md#signed-rollback-history-on-25-december)
+   check continuity after a simulated restart. Verify source node restart
+   and an independent heartbeat on an installed host before claiming
+   successful rollback.
 3. **M0-10** needs an available approved qualification host and verified
    inputs before enrollment. Qualification alone cannot close the separate
    Android cycle campaign.

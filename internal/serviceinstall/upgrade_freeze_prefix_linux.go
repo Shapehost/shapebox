@@ -100,9 +100,9 @@ func (s *upgradeJournalSnapshot) readyForFreeze(e upgradePlanEvidence, b upgrade
 	seen := make(map[string]bool)
 	for _, dir := range s.attempts {
 		records := s.records[dir]
-		var receipt upgradeJournalReceipt
+		receipt, _, ok := decodeSettledReceipt(records["receipt.json"])
 		var plan upgradeJournalPlan
-		if !canonicalUpgradeRecord(records["receipt.json"], &receipt) || !canonicalUpgradeRecord(records["plan.json"], &plan) {
+		if !ok || !canonicalUpgradeRecord(records["plan.json"], &plan) {
 			return false
 		}
 		digest := plan.Binding.AuthorizationSHA256

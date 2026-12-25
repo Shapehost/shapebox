@@ -10203,3 +10203,14 @@ sample. The fixture uses signed archives and simulated process evidence.
 Local Linux integration vet, shell syntax, host paths and 25 portable
 race tests passed. Hosted reader execution, independent release and
 heartbeat evidence, inventory advancement and installed drills remain open.
+
+### Signed rollback history on 25 December
+
+S08 verified all 21 named restart cases in the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51831706932/job/160241814439)
+at `e2daf1165`. The [signed history reader](../../design/upgrade-report.md#signed-rollback-history)
+passed 21 portable cases including fresh challenges after both swap
+intent and candidate startup. Each side needed separate source approval.
+The local run passed 38 top-level race tests, Linux integration vet,
+host path checks and shell syntax checks. Hosted CI must still run the
+23 installed preflight cases. The fixtures cannot establish independent
+custody, issue a new production snapshot or prove installed recovery.

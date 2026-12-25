@@ -1071,9 +1071,8 @@ permitted generation change is the helper cgroup inode. The receipt
 records that inode and the UTC health verification time separately from
 the journal stage times. It makes no Ready claim.
 
-This format requires separate verification before advancing witnessed
-history. The ordinary reader continues to refuse these bytes. The
-installed path still needs independent source evidence, a decision on
+Only the authenticated snapshot path can accept this format in history.
+The installed path still needs independent source evidence, a decision on
 modern heartbeat proof and an installed recovery drill.
 
 ## Read-only review of successful rollback
@@ -1098,3 +1097,20 @@ This observation cannot reconstruct the original accepted heartbeats,
 authorize another start or advance the signed inventory. A later manual
 restart can change process identity. Independent custody of the original
 receipt and health evidence remains necessary.
+
+## Signed rollback history
+
+The [history reader](../../internal/serviceinstall/upgrade_rollback_history.go)
+and challenge responder each need independent approval of the original
+legacy manifest and executable. Each verifies the signed snapshot against
+the full receipt bytes, then checks the authorization, stage links,
+publisher archives, original service files and staged target. A matching
+receipt alone cannot establish approval.
+
+The next observation must match the restored generation and occur at or
+after health verification. The original plan remains installed. The staged
+agent remains reserved and cannot serve as the live helper. Installed
+preflight checks the restored file identities and uses the prior executable
+identity when available. A compact rollback after a full one cannot prove
+continuity. Independent snapshot issuance and retirement after a rollback
+still require separate work.
