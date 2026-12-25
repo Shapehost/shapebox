@@ -408,6 +408,12 @@ and `selected_android_100_after_2_complete` against the original host B
 receipts. Overall campaign totals include other hosts and releases.
 Review the recorded order, cold readiness and cleanup separately.
 
+Check `selected_android_100_missing_prior_two_cycle_context` and
+`selected_linux_network_100_missing_prior_two_cycle_context` when selected.
+Reconcile each count against all 100-cycle attempts that lacked an earlier
+completed pilot for the exact host, profile, release and harness. Even if
+a later pilot and long run both passed, review every earlier attempt.
+
 Review the selected undiagnosed counts for disk, network and Android
 alongside the historical completions. For example, a successful Android
 pilot followed by a failed cold readiness check can leave

@@ -111,6 +111,7 @@ def review(stream):
     disk_hosts = set()
     disk_hosts_by_context = {}
     after_pilot = set()
+    selected_missing = dict.fromkeys(selected, 0)
     undiagnosed = set()
     incomplete = missing_context = 0
     for number, row in enumerate(rows, 1):
@@ -144,6 +145,8 @@ def review(stream):
         # Neither an earlier attempt nor another host contributes any cycles.
         if campaign in FIRST and (FIRST[campaign], context) not in contexts:
             missing_context += 1
+            if selected.get(campaign) == context:
+                selected_missing[campaign] += 1
         if finished:
             # A later pilot cannot validate an earlier 100-cycle run.
             if selected.get(campaign) == context and (FIRST[campaign], context) in contexts:
@@ -174,6 +177,7 @@ def review(stream):
             ('linux_disk_100', (host, *disk)) in undiagnosed for host in pair)
     for campaign, context in selected.items():
         pilot = FIRST[campaign]
+        result[f'selected_{campaign}_missing_prior_two_cycle_context'] = selected_missing[campaign]
         result[f'selected_{pilot}_complete'] = (pilot, context) in contexts
         result[f'selected_{campaign}_after_2_complete'] = campaign in after_pilot
         for name in (pilot, campaign):

@@ -142,7 +142,7 @@ class Campaigns(unittest.TestCase):
         pilot = row('android_2', 'cold', host=pair['host_b'], **android)
         full = row('android_100', 'full', host=pair['host_b'], **android)
 
-        def check(rows, short_ok, long_ok, short_open=0, long_open=0):
+        def check(rows, short_ok, long_ok, short_open=0, long_open=0, missing=0):
             disk = self.invoke(dict(selection=pair, runs=rows), True)
             self.assertNotIn('selected_android_2_complete', disk)
             self.assertNotIn('selected_android_100_after_2_complete', disk)
@@ -151,6 +151,9 @@ class Campaigns(unittest.TestCase):
             self.assertIs(result.pop('selected_android_100_after_2_complete'), long_ok)
             self.assertEqual(result.pop('selected_android_2_undiagnosed_runs'), short_open)
             self.assertEqual(result.pop('selected_android_100_undiagnosed_runs'), long_open)
+            key = 'selected_android_100_missing_prior_two_cycle_context'
+            self.assertNotIn(key, disk)
+            self.assertEqual(result.pop(key), missing)
             for name in ('android_2', 'android_100'):
                 result['selected_cleanup'].pop(name)
             self.assertEqual(result, disk)
@@ -158,19 +161,19 @@ class Campaigns(unittest.TestCase):
         disk = row('linux_disk_100', 'disk', host=pair['host_b'])
         check([disk], False, False)
         check([pilot, disk, full], True, True)
-        check([full], False, False)
-        check([full, pilot], True, False)
-        check([full, pilot, dict(full, run='fresh', assertions='proof-fresh')], True, True)
+        check([full], False, False, missing=1)
+        check([full, pilot], True, False, missing=1)
+        check([full, pilot, dict(full, run='fresh', assertions='proof-fresh')], True, True, missing=1)
         for field in ('host', 'profile', 'release', 'harness'):
             with self.subTest(field=field):
                 other = {field: pair['host_a'] if field == 'host' else pair[field]}
                 check([dict(pilot, **other), dict(full, **other)], False, False)
-                check([dict(pilot, **other), full], False, False)
+                check([dict(pilot, **other), full], False, False, missing=1)
                 check([pilot, dict(full, **other)], True, False)
 
         for change in (dict(cold_ready=False), dict(cleanup_ok=False),
                        dict(passed=1, failed=1), dict(passed=1, unverified=1)):
-            check([dict(pilot, failure='incident', **change), full], False, False, short_open=1)
+            check([dict(pilot, failure='incident', **change), full], False, False, short_open=1, missing=1)
         check([pilot, dict(full, cleanup_ok=False, failure='cleanup')], True, False, long_open=1)
         split = [row('android_100', run, host=pair['host_b'], attempted=50, passed=50,
                      failure='interrupted', diagnosis='review-' + run, **android)
@@ -204,31 +207,34 @@ class Campaigns(unittest.TestCase):
         pilot = row('linux_network_2', 'pilot', **network)
         full = row('linux_network_100', 'full', **network)
 
-        def check(rows, short_ok, long_ok, target=network, short_open=0, long_open=0):
+        def check(rows, short_ok, long_ok, target=network, short_open=0, long_open=0, missing=0):
             disk = self.invoke(dict(selection=pair, runs=rows), True)
             selected = self.invoke(dict(selection=dict(pair, linux_network=target), runs=rows), True)
             self.assertIs(selected.pop('selected_linux_network_2_complete'), short_ok)
             self.assertIs(selected.pop('selected_linux_network_100_after_2_complete'), long_ok)
             self.assertEqual(selected.pop('selected_linux_network_2_undiagnosed_runs'), short_open)
             self.assertEqual(selected.pop('selected_linux_network_100_undiagnosed_runs'), long_open)
+            key = 'selected_linux_network_100_missing_prior_two_cycle_context'
+            self.assertNotIn(key, disk)
+            self.assertEqual(selected.pop(key), missing)
             for name in ('linux_network_2', 'linux_network_100'):
                 selected['selected_cleanup'].pop(name)
             self.assertEqual(selected, disk)
 
         check([pilot, full], True, True)
-        check([full], False, False)
-        check([full, pilot], True, False)
-        check([full, pilot, row('linux_network_100', 'fresh', **network)], True, True)
+        check([full], False, False, missing=1)
+        check([full, pilot], True, False, missing=1)
+        check([full, pilot, row('linux_network_100', 'fresh', **network)], True, True, missing=1)
         for field, value in [('host', 'B'), ('host', 'C'), ('profile', pair['profile']),
                              ('release', pair['release']), ('harness', pair['harness'])]:
             with self.subTest(field=field, value=value):
                 other = {field: value}
                 check([dict(pilot, **other), dict(full, **other)], False, False)
-                check([dict(pilot, **other), full], False, False)
+                check([dict(pilot, **other), full], False, False, missing=1)
                 check([pilot, dict(full, **other)], True, False)
         check([dict(pilot, host='B'), dict(full, host='B')], True, True, dict(network, host='B'))
         for change in (dict(cleanup_ok=False), dict(passed=1, unverified=1), dict(passed=1, failed=1)):
-            check([dict(pilot, failure='incident', **change), full], False, False, short_open=1)
+            check([dict(pilot, failure='incident', **change), full], False, False, short_open=1, missing=1)
         check([pilot, dict(full, cleanup_ok=False, failure='cleanup')], True, False, long_open=1)
         split = [row('linux_network_100', run, attempted=50, passed=50,
                      failure='interruption', diagnosis='review-' + run, **network)
@@ -251,6 +257,40 @@ class Campaigns(unittest.TestCase):
             self.assertIs(result['selected_linux_network_100_after_2_complete'], net_ok)
             self.assertIs(result['selected_android_100_after_2_complete'], android_ok)
             self.assertEqual(result['selected_linux_disk_100_complete_host_count'], 0)
+
+    def test_selected_early_long_attempts_survive_successful_reruns(self):
+        config = dict(profile='desktop', release='release-n', harness='commit-a')
+        pair = dict(host_a='A', host_b='B', **config)
+        network = dict(host='B', **config)
+        android_key = 'selected_android_100_missing_prior_two_cycle_context'
+        network_key = 'selected_linux_network_100_missing_prior_two_cycle_context'
+        rows = [row('android_100', 'early-failure', failed=1, passed=99,
+                    failure='private-loss', diagnosis='private-review'),
+                row('android_100', 'early-complete'),
+                row('linux_network_100', 'early-network', cleanup_ok=False,
+                    failure='private-cleanup', diagnosis='private-fix'),
+                row('android_100', 'elsewhere', host='A'),
+                row('linux_network_100', 'older', release='private-other'),
+                row('android_2', 'cold'), row('linux_network_2', 'pilot'),
+                row('android_100', 'warm', rerun_of='early-failure'),
+                row('linux_network_100', 'long', rerun_of='early-network')]
+        legacy = self.invoke(rows, True)
+        self.assertEqual(legacy['missing_prior_two_cycle_context'], 5)
+        self.assertEqual(legacy['undiagnosed_runs'], 0)
+        self.assertNotIn(android_key, legacy)
+        self.assertNotIn(network_key, legacy)
+        for options in ({}, dict(android=config), dict(linux_network=network),
+                        dict(android=config, linux_network=network)):
+            with self.subTest(options=options):
+                result = self.invoke(dict(selection=dict(pair, **options), runs=rows), True)
+                self.assertEqual(result['missing_prior_two_cycle_context'], 5)
+                for name, key, count in (('android', android_key, 2), ('linux_network', network_key, 1)):
+                    if name in options:
+                        self.assertIs(type(result[key]), int)
+                        self.assertEqual(result[key], count)
+                        self.assertIs(result[f'selected_{name}_100_after_2_complete'], True)
+                    else:
+                        self.assertNotIn(key, result)
 
     def test_selected_failures_after_complete_runs(self):
         android = dict(profile='mobile', release='android-n', harness='mobile-n')
