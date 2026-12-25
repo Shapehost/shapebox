@@ -1473,3 +1473,24 @@ withheld replies on administrator demotion, reservation drift, original
 or restart command changes and custody substitution. The supervisor still
 provides the witness response. This exercise neither authorizes an
 installed issuer nor applies a teardown.
+
+### Private streams across SQL issuer restart
+
+The [stream authority](../../internal/machines/teardown_assignment_stream.go)
+takes the retained installation anchor and witness public key from the
+issuer. The operator must synchronously supply exactly one fresh Unix
+connection per challenge and return only after peer completion and
+any custody checks. It has two seconds or the remaining review time,
+whichever is shorter. A failed exchange discards even a verified reply.
+
+The [restart fixture](../../internal/machines/teardown_restart_stream_integration_test.go)
+passes eight single-use connections to an ordinary issuer and ten to a
+paired issuer. The qualified selector digest keeps its own descriptor.
+Only node ID and nonce travel to the witness. Neither SQL pool can have
+a checked-out connection at that point. The paired fixture still replaces
+files during challenges six and ten, before and after signing.
+
+The supervisor still signs witness replies in these SQL fixtures. The
+separate witness process and account tests cover different boundaries.
+An installed operator must still establish independent custody, current
+history and peer completion for each installation.

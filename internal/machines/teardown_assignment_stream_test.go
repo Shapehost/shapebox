@@ -7,6 +7,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"io"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +168,82 @@ func TestAssignmentStream(t *testing.T) {
 			}
 			if err := <-done; err != ErrConflict {
 				t.Fatal("released disputed response", err)
+			}
+		})
+	}
+}
+
+func TestAssignmentExchange(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(priv)
+	tip, _, _, _ := assignmentAuthorityFixture(t)
+	for _, name := range []string{"verified", "missing", "duplicate", "wrong_node", "late_pin", "peer_failure", "late_cancel"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			pin := [32]byte{1}
+			if err != nil || os.Chmod(dir, 0700) != nil || retainAssignmentPin(ctx, dir, [32]byte{}, pin) != nil {
+				t.Fatal("retaining digest")
+			}
+			body := assignmentJSON(t, tip)
+			exchanged := false
+			authority := streamAssignmentAuthority(tip, [32]byte(pub), func(step context.Context, use func(net.Conn) error) error {
+				if name == "wrong_node" {
+					t.Fatal("foreign request reached witness")
+				}
+				if name == "missing" {
+					return nil
+				}
+				return withAssignmentPin(step, dir, false, func(current [32]byte) error {
+					if current != pin {
+						t.Fatal("unexpected digest")
+					}
+					client, server := coldStreamPair(t)
+					done := make(chan error, 1)
+					go func() {
+						done <- serveAssignmentWitness(step, server, func(_ context.Context, _ string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+							msg := append([]byte(assignmentHeadDomain), nonce[:]...)
+							return tip, ed25519.Sign(priv, append(msg, body...)), nil
+						})
+					}()
+					clientErr := use(client)
+					if serverErr := <-done; serverErr != nil || clientErr != nil {
+						t.Fatal("wire exchange", clientErr, serverErr)
+					}
+					exchanged = true
+					switch name {
+					case "duplicate":
+						_ = use(client)
+					case "late_pin":
+						if err := os.Remove(filepath.Join(dir, "predecessor")); err != nil {
+							t.Fatal(err)
+						}
+					case "peer_failure":
+						return ErrConflict
+					case "late_cancel":
+						cancel()
+					}
+					return nil
+				})
+			})
+			node := tip.NodeID
+			if name == "wrong_node" {
+				node += "x"
+			}
+			head, sig, err := authority.Fetch(ctx, node, [32]byte{5})
+			if exchanged != (name != "missing" && name != "wrong_node") {
+				t.Fatal("unexpected exchange count")
+			}
+			if name == "verified" {
+				if err != nil || head != tip || len(sig) != ed25519.SignatureSize {
+					t.Fatal("missing response", err)
+				}
+			} else if err != ErrConflict || head != (teardownAssignmentAnchor{}) || sig != nil {
+				t.Fatal("released unverified response")
 			}
 		})
 	}

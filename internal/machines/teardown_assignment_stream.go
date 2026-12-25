@@ -105,3 +105,39 @@ func fetchAssignmentWitness(ctx context.Context, conn net.Conn, node string, non
 	}
 	return head, sig, nil
 }
+
+// The operator supplies one fresh stream per challenge and waits for the
+// peer and any held custody checks before returning. A valid wire response
+// alone cannot release a result after a failed custody check.
+type assignmentExchange func(context.Context, func(net.Conn) error) error
+
+func streamAssignmentAuthority(retained teardownAssignmentAnchor, key [32]byte, exchange assignmentExchange) teardownAssignmentAuthority {
+	return teardownAssignmentAuthority{Retained: retained, Witness: bytes.Clone(key[:]), Fetch: func(ctx context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+		var zero, head teardownAssignmentAnchor
+		var sig []byte
+		if exchange == nil || ctx == nil || assignmentReviewExpired(ctx) || node != retained.NodeID || nonce == [32]byte{} || key == [32]byte{} {
+			return zero, nil, ErrConflict
+		}
+		step, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		called, valid := false, false
+		err := exchange(step, func(conn net.Conn) error {
+			if called {
+				valid = false
+				if conn != nil && conn != (*net.UnixConn)(nil) {
+					conn.Close()
+				}
+				return ErrConflict
+			}
+			called = true
+			var err error
+			head, sig, err = fetchAssignmentWitness(step, conn, node, nonce, key)
+			valid = err == nil
+			return err
+		})
+		if err != nil || !valid || assignmentReviewExpired(step) {
+			return zero, nil, ErrConflict
+		}
+		return head, sig, nil
+	}}
+}

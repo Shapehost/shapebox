@@ -305,6 +305,8 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, exp
 	defer selector.Close()
 	defer provision.Close()
 	cmd.ExtraFiles = []*os.File{selector}
+	streams := restartWitnessStreams(t, cmd, 8)
+	defer streams.close()
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -323,6 +325,7 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, exp
 			cmd.Wait()
 		}
 	}()
+	streams.started()
 	selector.Close()
 	send := json.NewEncoder(in)
 	receive := json.NewDecoder(io.LimitReader(out, 1<<20))
@@ -343,11 +346,13 @@ func exchangeAssignmentChallenge(t *testing.T, setup assignmentRestartSetup, exp
 		t.Helper()
 		for range 2 {
 			for range 2 {
-				m := read("witness")
-				tip, sig, err := authority.Fetch(ctx, m.Node, m.Nonce)
-				if err != nil || tip != expected.Expected.Successor.Anchor || send.Encode(restartFrame{Tip: tip, Data: sig}) != nil {
-					t.Fatal("assignment witness")
-				}
+				streams.serve(t, ctx, func(step context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+					tip, sig, err := authority.Fetch(step, node, nonce)
+					if err != nil || tip != expected.Expected.Successor.Anchor {
+						t.Fatal("assignment witness")
+					}
+					return tip, sig, nil
+				}, nil)
 			}
 			if changedCustody && lookups == 3 {
 				// The fourth custody proof must fail before asking the
@@ -456,12 +461,7 @@ func runAssignmentResponder(t *testing.T) {
 			t.Fatal("assignment callback exchange")
 		}
 	}
-	authority := teardownAssignmentAuthority{Retained: file.Pins.Tip, Witness: file.Witness[:],
-		Fetch: func(_ context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
-			var reply restartFrame
-			call(restartFrame{Kind: "witness", Node: node, Nonce: nonce}, &reply)
-			return reply.Tip, reply.Data, nil
-		}}
+	authority := restartWitnessAuthority(t, file.Pins.Tip, file.Witness, 4, 8, owner, reader)
 	signs := 0
 	sign := func(_ context.Context, message []byte) ([]byte, error) {
 		signs++

@@ -10540,3 +10540,25 @@ and pre-apply. The hosted script now requires both subtests and evidence
 of rejection across purposes. Owner lock and host path guards passed,
 as did Linux AMD64 integration vet. Installed custody, independent
 witnesses and live approval checks remain open.
+
+### Private issuer streams and verified browser payloads on 25 December
+
+S04 [hosted Linux inventory](https://github.com/Shapehost/shapebox/actions/runs/51846833710/job/160290222499)
+at `9a3c416be` passed 22 stream cases, five account isolation cases and
+the joint cold process handoff. The subsequent [SQL issuer changes](../../design/teardown-freshness.md#private-streams-across-sql-issuer-restart)
+passed ordinary review, ordinary pre-apply and paired restart locally
+under the race detector on PostgreSQL 16. Seven exchange tests covered
+success, missing and duplicate callbacks, foreign node, lost pin,
+peer failure and cancellation. The owner lock and host path guards
+and Linux AMD64 integration vet passed. Installed verification remains open.
+
+S09 [first builder](https://github.com/Shapehost/shapebox/actions/runs/51847726620/job/160293077041)
+and [second builder](https://github.com/Shapehost/shapebox/actions/runs/51847726620/job/160293077391)
+for PR head `86b6a77d2` both checked the synthetic merge commit
+`291a50687ee899f01a183abe8de5f128dacf8a57`. Both verified 18 files,
+three receipts, four browser licences and 63 vendor payloads. Both
+58,784,411-byte archives had SHA-256
+`d9ef3e9410d14e0062a9ebff1495b8793fda9372411af9b005202d98eb6ff85c`.
+The disposable publishers produced different signed manifests. These
+runs establish the browser comparison on generated output. Public main
+verification, production key custody and independent review remain open.
