@@ -13041,3 +13041,14 @@ cases, including same-tick success, clock failure and a later invocation
 that is already running when the listener accepts the connection.
 Linux AMD64 vet and compilation passed locally. Installed rollback
 and service exclusion remain open.
+
+### S08 legacy rollback timing on 26 December
+
+The private [legacy restart window](../../design/upgrade-report.md#restored-node-dispatch-under-the-rollback-lock)
+now requires both process samples to place the invocation inside the
+synchronous start job. It retains the earlier observer budget across
+dispatch and final review. Twelve new cases cover invocation timing,
+clock errors and regressions, observer ordering and expiry. Linux AMD64
+vet, test compilation and shell syntax checks passed locally. Only the
+fixture calls this window. Installed legacy rollback still stops at the
+restored helper and has no node restart acceptance.

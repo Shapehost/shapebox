@@ -20,6 +20,9 @@ func TestReviewLegacyNode(t *testing.T) {
 		"receipt_observer_missing", "receipt_observer_error", "receipt_observer_historical", "receipt_observer_receipt", "receipt_observer_journal", "receipt_observer_dispatch", "receipt_observer_window", "receipt_observer_baseline", "receipt_observer_generation", "receipt_observer_late",
 		"receipt_swap", "receipt_candidate", "receipt_missing_health", "receipt_inode", "receipt_generation", "receipt_target", "receipt_verified_at", "receipt_marker", "receipt_ack", "receipt_journal", "receipt_prior_plan", "receipt_intent_time", "receipt_altered_form", "receipt_lost_before", "receipt_lost_after", "receipt_receipt_sync", "receipt_receipt_dir", "receipt_late_marker", "receipt_late_cancel", "receipt_receipt_exchange", "receipt_process_drift",
 		"restart_watch_anchor", "restart_watch_dispatch", "restart_watch_process", "restart_watch_generation", "restart_watch_journal", "restart_watch_expired", "restart_watch_receipt", "restart_watch_prefix", "restart_watch_form", "restart_watch_times", "restart_watch_retain", "restart_watch_late_marker", "restart_watch_late_cancel", "restart_watch_late_clock",
+		"restart_same_tick", "restart_early_invocation", "restart_late_invocation", "restart_watch_early_invocation", "restart_watch_late_invocation",
+		"restart_dispatch_clock_error", "restart_dispatch_regression", "restart_watch_behind_witness", "restart_watch_dispatch_expired",
+		"restart_return_clock_error", "restart_return_regression", "restart_watch_return_expired",
 		"restart_swap", "restart_candidate", "restart_modern", "restart_marker", "restart_ack", "restart_revoked", "restart_lock", "restart_unlock", "restart_clock_regression", "restart_chain", "restart_early_start", "restart_dispatch", "restart_helper_drift", "restart_authority", "restart_late_marker", "restart_wait", "restart_timeout", "restart_cancel", "restart_late_authority", "restart_late_journal", "restart_late_clock",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -177,7 +180,44 @@ func TestReviewLegacyNode(t *testing.T) {
 				in := upgradeCompletionInput{stage: stage, pins: pins, initial: f.initial}
 				prepareRestoredReceipt(t, r, &in, proof, n)
 				now = w.from
-				starts, checks := 0, 0
+				starts, checks, waits := 0, 0, 0
+				// The first two writer samples are the baseline and the
+				// ordering point shared with the independent observer.
+				// Sample again on both sides of the synchronous start job.
+				samples := 0
+				reader.clock = func() (uint64, error) {
+					samples++
+					switch samples {
+					case 3:
+						if starts != 0 || strings.HasPrefix(fault, "watch_") && checks < 4 {
+							t.Fatal("dispatch clock outside stopped checks")
+						}
+						switch fault {
+						case "dispatch_clock_error":
+							return 0, ErrRecoveryRequired
+						case "dispatch_regression":
+							return w.from - 1, nil
+						case "watch_behind_witness":
+							return w.from + 1, nil // Observer dispatched at w.from + 2.
+						case "watch_dispatch_expired":
+							return w.from - 1 + nodeHealthLimit, nil
+						case "same_tick", "return_regression":
+							now = w.started
+						case "early_invocation", "watch_early_invocation":
+							now = w.started + 1
+						default:
+							now = max(now, w.started-2)
+						}
+					case 4:
+						if starts != 1 || waits != 0 {
+							t.Fatal("return clock outside job boundary")
+						}
+						if fault == "return_clock_error" {
+							return 0, ErrRecoveryRequired
+						}
+					}
+					return now, nil
+				}
 				agent := filepath.Join(data.Name(), "service-agent")
 				marker := func(file string) { journalOK(t, exclusive(filepath.Join(agent, file), []byte("retain"), 0600)) }
 				changeJournal := func() {
@@ -206,6 +246,9 @@ func TestReviewLegacyNode(t *testing.T) {
 				restart := legacyNodeRestart{verifiedAt: func() time.Time { return proof.IntentTime.Add(time.Minute) }, source: source, reader: reader, live: live,
 					check: func(context.Context) error {
 						checks++
+						if starts != 0 && samples < 4 {
+							t.Fatal("rechecked protection before sampling job return")
+						}
 						if fault == "authority" && checks == 2 || fault == "late_authority" && observations == 2 {
 							return ErrRecoveryRequired
 						}
@@ -235,7 +278,7 @@ func TestReviewLegacyNode(t *testing.T) {
 					},
 					start: func(step context.Context) error {
 						starts++
-						if _, ok := step.Deadline(); !ok || checks < 2 {
+						if _, ok := step.Deadline(); !ok || checks < 2 || samples != 3 {
 							t.Fatal("unprotected start")
 						}
 						if fault == "dispatch" {
@@ -244,9 +287,22 @@ func TestReviewLegacyNode(t *testing.T) {
 						if fault == "late_marker" {
 							marker(upgradeReportMarkerName)
 						}
+						switch fault {
+						case "same_tick":
+							now = w.started
+						case "late_invocation", "watch_late_invocation", "return_regression":
+							now = w.started - 1
+						case "watch_return_expired":
+							// Only the earlier observer baseline has expired.
+							now = w.from - 1 + nodeHealthLimit
+						default:
+							now = w.started + 2
+						}
 						return nil
 					},
 					await: func(step context.Context) error {
+						waits++
+						// A later heartbeat cannot extend the invocation window.
 						now = w.until
 						switch fault {
 						case "timeout":
@@ -285,7 +341,7 @@ func TestReviewLegacyNode(t *testing.T) {
 						t.Fatal("uncertain observer released health")
 					}
 				}
-				if fault == "swap" || fault == "candidate" {
+				if fault == "swap" || fault == "candidate" || fault == "same_tick" {
 					if e != nil || got != generation || observations != 2 || reads != 1 || probes != 1 {
 						t.Fatal("missing source health", e, checks, starts, observations)
 					}
@@ -323,10 +379,24 @@ func TestReviewLegacyNode(t *testing.T) {
 				}
 				want := 1
 				switch fault {
+				case "dispatch_clock_error", "dispatch_regression", "watch_behind_witness", "watch_dispatch_expired":
+					want = 0
+					if samples != 3 || waits != 0 || observations != 0 || r.verified != nil {
+						t.Fatal("unsafe progress after invalid dispatch clock")
+					}
+				case "return_clock_error", "return_regression", "watch_return_expired":
+					if samples != 4 || waits != 0 || observations != 0 || r.verified != nil {
+						t.Fatal("waited after invalid return clock")
+					}
+				case "early_invocation", "late_invocation", "watch_early_invocation", "watch_late_invocation":
+					if waits != 1 || observations != 1 || reads != 0 || probes != 0 || r.verified != nil {
+						t.Fatal("out-of-window invocation reached health review", waits, observations, reads, probes)
+					}
 				case "watch_anchor", "watch_dispatch", "watch_receipt", "watch_prefix", "watch_form", "watch_times", "modern", "marker", "ack", "revoked", "lock", "unlock", "chain", "helper_drift", "authority":
 					want = 0
 				}
-				if got, e := run(); e != ErrRecoveryRequired || got != "" || starts != want || !r.nodeAttempted {
+				prevSamples, prevChecks := samples, checks
+				if got, e := run(); e != ErrRecoveryRequired || got != "" || starts != want || !r.nodeAttempted || samples != prevSamples || checks != prevChecks {
 					t.Fatal("unexpected dispatch count", starts, want)
 				}
 				return

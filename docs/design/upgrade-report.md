@@ -1080,8 +1080,12 @@ external authority through the last observation.
 
 Before dispatch the writer captures the journal cursor, compares the
 stopped node and verified helper with stage 1 and samples the monotonic
-clock again. It rejects a node that started before dispatch. The wait
-callback can only delay observation. Health still requires both journal
+clock again. After the independent observer is ready, the writer takes
+fresh monotonic readings immediately before the synchronous start and
+on successful return. Each process sample must place the node start
+inside that inclusive interval. The wait callback can only delay
+observation. It cannot extend the interval. The earliest baseline limits
+both dispatch and final review. Health still requires both journal
 heartbeats and the same restored generation, within the original
 180-second window. A clock regression invalidates the result.
 

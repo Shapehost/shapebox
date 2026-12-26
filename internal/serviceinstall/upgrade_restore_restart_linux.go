@@ -76,14 +76,18 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 	if err != nil || !b.matchesRestoredHelper(proof, helper, generation) {
 		return "", ErrRecoveryRequired
 	}
-	budget := time.Duration(nodeHealthLimit) * time.Microsecond
+	earliest := b
 	if observation != nil {
-		anchor := observation.record.baseline
-		budget = anchor.remaining(b.from)
+		earliest = observation.record.baseline
+		anchor := earliest
 		anchor.from = b.from
-		if budget == 0 || anchor != b {
+		if anchor != b {
 			return "", ErrRecoveryRequired
 		}
+	}
+	budget := earliest.remaining(b.from)
+	if budget == 0 {
+		return "", ErrRecoveryRequired
 	}
 	step, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -92,26 +96,34 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 		return "", ErrRecoveryRequired
 	}
 	from, err := w.reader.clock()
-	if err != nil || b.remaining(from) == 0 || upgradeReviewExpired(step) {
+	if err != nil || earliest.remaining(from) == 0 || upgradeReviewExpired(step) {
+		return "", ErrRecoveryRequired
+	}
+	dispatch, done := context.WithTimeout(step, earliest.remaining(from))
+	defer done()
+	if observation != nil && (!observation.beforeStart(dispatch, from) || !protected(dispatch, true)) {
+		return "", ErrRecoveryRequired
+	}
+	// Preserve from for witness ordering. The synchronous job must cover
+	// the invocation start even when the heartbeat arrives during await.
+	sent, err := w.reader.clock()
+	if err != nil || earliest.remaining(sent) == 0 || (observation != nil && sent < observation.record.dispatch) ||
+		upgradeReviewExpired(dispatch) || w.start(dispatch) != nil {
+		return "", ErrRecoveryRequired
+	}
+	returned, err := w.reader.clock()
+	if err != nil || earliest.remaining(returned) == 0 || !protected(dispatch, false) || w.await(dispatch) != nil || !protected(dispatch, false) {
 		return "", ErrRecoveryRequired
 	}
 	var observed runningUpgradeUnits
 	observe := w.live.observe
 	w.live.observe = func(current context.Context, p Plan, digest string) (runningUpgradeUnits, error) {
 		units, e := observe(current, p, digest)
-		if e != nil || units.node.started < from {
+		if e != nil || units.node.started < sent || units.node.started > returned {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
 		observed = units
 		return units, nil
-	}
-	dispatch, done := context.WithTimeout(step, b.remaining(from))
-	defer done()
-	if observation != nil && (!observation.beforeStart(dispatch, from) || !protected(dispatch, true)) {
-		return "", ErrRecoveryRequired
-	}
-	if w.start(dispatch) != nil || !protected(dispatch, false) || w.await(dispatch) != nil || !protected(dispatch, false) {
-		return "", ErrRecoveryRequired
 	}
 	capture := rollbackWitnessEvidence{baseline: b, dispatch: from, historical: string(historical), generation: generation}
 	got, err := b.reviewLegacy(dispatch, w.source, in.pins, in.initial, proof, plan, helper, generation, w.reader, w.live, &capture)
@@ -131,7 +143,7 @@ func (r *restoredSwap) restartLegacy(ctx context.Context, in upgradeCompletionIn
 		return "", ErrRecoveryRequired
 	}
 	end, err := w.reader.clock()
-	if err != nil || end < from || b.remaining(end) == 0 || upgradeReviewExpired(dispatch) {
+	if err != nil || end < from || earliest.remaining(end) == 0 || upgradeReviewExpired(dispatch) {
 		return "", ErrRecoveryRequired
 	}
 	health.evidence = capture
