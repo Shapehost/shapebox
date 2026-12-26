@@ -1820,6 +1820,29 @@ An expired idle handle can be reclaimed. Losing observation prevents
 confirmation, and a pending handle may occupy its place until the next
 poll or timeout. There is no automatic replacement after a restart.
 
+### Inherited control-plane observation stream
+
+The [startup option](../operator/upgrade.md#attach-the-control-plane-observer-for-a-rehearsal)
+connects the supervisor to the HTTPS handler before serving. Trust
+comes from the launcher and exclusive descriptor ownership. No network
+listener accepts evidence. Each private stream can offer one observation.
+
+A four-byte big-endian length bounds the
+[version 1 packet](../../internal/machines/upgrade_heartbeat_packet.go)
+to 512 KiB. Both peers validate canonical JSON, UTC times, the original
+deadlines and one direction. The control plane requires a fresh 32-byte
+challenge echo before login pairing. It returns the SHA-256 digest of
+the exact packet once the review is available. The receipt acknowledges
+only that offer. HTTP registration and confirmation still require the
+original authenticated administrator session.
+
+The control plane starts watching for disconnects before waiting on
+database locks. Extra data, EOF, shutdown or expiration cancels the
+review. The sender also keeps cancellation active after receipt. A
+live but stalled supervisor cannot prove continuing measurements.
+Independent supervision must enforce that condition and close the
+stream if it cannot verify continuity.
+
 ### Authenticated operator integration
 
 [The PostgreSQL flow](../../internal/machines/upgrade_operator_flow_integration_test.go)

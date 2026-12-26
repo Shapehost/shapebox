@@ -12562,3 +12562,24 @@ Audit unit tests and integration vet passed. The observer still needs
 an independent source of installed evidence and a production supervisor
 to select the event, offer the review and cancel on lost continuity.
 No installed recovery or release gate changed.
+
+### S08 supervisor connection on 26 December
+
+The control plane can receive one reviewed observation on a
+[private inherited socket](../../operator/upgrade.md#attach-the-control-plane-observer-for-a-rehearsal).
+The feature stays off by default. Eight macOS descriptor cases and
+15 stream cases passed under the race detector, including cancellation
+during pairing and after receipt. Integration vet passed for the machine,
+HTTP and control-plane packages. Linux AMD64 vet passed for the control
+plane. Linux abstract and sequenced-packet refusals require hosted runs.
+
+PostgreSQL 16.16 passed both packet directions and eleven operator
+cases under the race detector. The compiled CLI ran without race
+instrumentation. Forward and rollback passed with a separate supervisor
+socket. Closing that socket after an accepted rollback heartbeat left
+the heartbeat unconsumed, with no confirmation event or retained result.
+
+The socket pair and handler ran in a test process with fixture
+measurements. The control-plane executable still needs a supervised
+startup rehearsal with independently measured evidence. Exclusive
+service ownership and installed interruption recovery remain open.

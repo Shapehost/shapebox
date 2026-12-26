@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/pem"
+	"io"
+	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -17,9 +19,56 @@ import (
 	"github.com/shapehost/shapebox/internal/httpapi"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/userclient"
+	"golang.org/x/sys/unix"
 )
 
-func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFixture) (*userclient.Client, auth.Principal, userclient.Config, func() error) {
+type upgradeObserverPair struct {
+	server, peer *net.UnixConn
+}
+
+func newUpgradeObserverPair(t *testing.T) *upgradeObserverPair {
+	t.Helper()
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files [2]*os.File
+	for i, fd := range fds {
+		unix.CloseOnExec(fd)
+		files[i] = os.NewFile(uintptr(fd), "upgrade-observer")
+		defer files[i].Close()
+	}
+	open := func(file *os.File) *net.UnixConn {
+		t.Helper()
+		conn, err := net.FileConn(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn.(*net.UnixConn)
+	}
+	return &upgradeObserverPair{server: open(files[0]), peer: open(files[1])}
+}
+
+func (pair *upgradeObserverPair) disconnect(t *testing.T) {
+	t.Helper()
+	if err := pair.peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := pair.peer.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	// Wait for the control plane to observe the loss before polling.
+	var buf [1]byte
+	if n, err := pair.peer.Read(buf[:]); n != 0 || err != io.EOF {
+		t.Fatal("observer connection remained live", n, err)
+	}
+	if err := pair.peer.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFixture, pair *upgradeObserverPair) (*userclient.Client, auth.Principal, userclient.Config, func() error) {
 	t.Helper()
 	svc := auth.NewService(f.DB)
 	const email = "issuer@example.test"
@@ -41,9 +90,18 @@ func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFi
 	if err != nil {
 		t.Fatal(err)
 	}
-	offer, err := httpapi.EnableUpgradeHeartbeatReviews(handler)
-	if err != nil {
-		t.Fatal(err)
+	var offer func(machines.UpgradeHeartbeatReviewer) error
+	if pair != nil {
+		stop, err := httpapi.StartUpgradeObserver(ctx, handler, pair.server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(stop)
+	} else {
+		offer, err = httpapi.EnableUpgradeHeartbeatReviews(handler)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	server.Config.Handler = handler
 	server.StartTLS()
@@ -74,6 +132,17 @@ func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFi
  FROM audit_events WHERE action='auth.login' HAVING count(*)=1`).Scan(&eventID, &p.User.ID, &p.SessionID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if pair != nil {
+		until, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("missing observation deadline")
+		}
+		observation := machines.UpgradeObservation{Actor: p.User.ID, LoginEvent: eventID, ObserveUntil: until, Evidence: f.Evidence}
+		if err := httpapi.SendUpgradeObservation(ctx, pair.peer, observation); err != nil {
+			t.Fatal("sending independent observation", err)
+		}
+		return client, p, profile, nil
 	}
 	// Each offer holds its own live observation and one-shot claim. Keep
 	// the original evidence deadline even when testing a second offer.

@@ -1171,6 +1171,29 @@ backup into a fresh matching installation for rollback. Reconcile node
 state before resuming placement. Never use a restored observation as
 confirmation of a live attempt.
 
+### Attach the control-plane observer for a rehearsal
+
+On Linux or macOS a trusted supervisor can launch the control plane
+with `--upgrade-observer-fd=3`. Give the child one end of a new unnamed
+Unix stream socket pair at descriptor 3. Keep the other end exclusively
+in the supervisor. Close duplicate descriptors immediately. Never hand
+either endpoint to the installer, operator client or node. The option
+requires dashboard TLS, enrollment authority and an execution signer.
+It is unavailable in historical recovery.
+
+After administrator login, independently review the actor and exact
+login event, issuer head, installation state and direction. For rollback
+also review the prior journal and intent. Use
+[SendUpgradeObservation](../../internal/httpapi/upgrade_observer.go)
+with the original deadlines and a context covering the full observation.
+Wait for the receipt before starting coordination. Keep measuring
+through confirmation. Cancel and close on any gap, including an aborted
+start. The control plane accepts one frame per inherited stream.
+A lost receipt requires reconciliation. Never resend the frame.
+
+This interface requires a trusted launcher and independent measurement
+source. A socket alone cannot verify the host or establish custody.
+
 ### Coordinate a supervised upgrade rehearsal
 
 This command is for controlled rehearsals on a separate Linux or macOS

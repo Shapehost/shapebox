@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,10 +22,10 @@ import (
 // The control plane checks the signed grant and consumes the actual first
 // enrollment heartbeat in PostgreSQL.
 func TestUpgradeOperatorFlow(t *testing.T) {
-	for _, name := range []string{"forward", "rollback", "custody_refused", "changed_invocation", "late_invocation", "wrong_registration", "wrong_readiness_registration", "readiness_refused"} {
+	for _, name := range []string{"forward", "rollback", "custody_refused", "changed_invocation", "late_invocation", "wrong_registration", "wrong_readiness_registration", "readiness_refused", "observer_forward", "observer_rollback", "observer_lost"} {
 		t.Run(name, func(t *testing.T) {
 			direction := "rollback"
-			if name == "forward" {
+			if name == "forward" || name == "observer_forward" {
 				direction = "forward"
 			}
 			f := machines.NewUpgradeHTTPFixture(t, direction)
@@ -42,7 +43,12 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				return nil
 			}
 			var remote *os.File
-			client, principal, profile, offerFresh := newUpgradeAdmin(t, ctx, f)
+			var pair *upgradeObserverPair
+			if strings.HasPrefix(name, "observer_") {
+				pair = newUpgradeObserverPair(t)
+			}
+			client, principal, profile, offerFresh := newUpgradeAdmin(t, ctx, f, pair)
+			success := name == direction || name == "observer_"+direction
 			endpoint, installer, ca := newUpgradeLink(t, ctx, "installer.test")
 			roots := upgradeReviewRoots{installer: ca}
 			cfg := userclient.UpgradeOperatorConfig{Installer: endpoint}
@@ -67,11 +73,11 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 			custody := make(chan error, 3)
 			observations := make(chan error, 3)
 			wantSamples := 0
-			beforeConsumption := name == "changed_invocation" || name == "wrong_registration"
+			beforeConsumption := name == "changed_invocation" || name == "wrong_registration" || name == "observer_lost"
 			if e := f.Evidence.Rollback; e != nil {
 				r := e.Registration
 				reviewed.Rollback = &r
-				if name != "rollback" {
+				if !success {
 					cfg.Archive = private()
 				}
 				wantSamples = 3
@@ -181,7 +187,7 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			var directory string
-			if name == "forward" || name == "rollback" {
+			if success {
 				var pin string
 				directory, pin = writeUpgradeReview(t, profile.Origin, reviewed, cfg, roots)
 				if exe := os.Getenv("SHAPEBOX_UPGRADE_CLI"); exe != "" {
@@ -213,6 +219,9 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				}
 			}
 			accepted := f.Heartbeat()
+			if name == "observer_lost" {
+				pair.disconnect(t)
+			}
 			got, confirmErr := attempt.Confirm(ctx, f.Invocation)
 			operatorErr := receive(done)
 			if ctx.Err() != nil {
@@ -223,7 +232,7 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 					t.Fatal("observation", i, err)
 				}
 			}
-			if name == "rollback" || name == "late_invocation" {
+			if name == "rollback" || name == "observer_rollback" || name == "late_invocation" {
 				for i := 0; i < 3; i++ {
 					if err := receive(custody); err != nil {
 						t.Fatal("custody", err)
@@ -231,11 +240,11 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				}
 			}
 			switch name {
-			case "forward":
+			case "forward", "observer_forward":
 				if confirmErr != nil || operatorErr != nil || got.Forward == nil || got.Rollback != nil || !got.Forward.Matches(f.Request.Forward.HeartbeatAttempt) || !got.Forward.AcceptedAt.Equal(accepted) {
 					t.Fatal("forward", confirmErr, operatorErr)
 				}
-			case "rollback":
+			case "rollback", "observer_rollback":
 				if confirmErr != nil || operatorErr != nil || got.Forward != nil || got.Rollback == nil || !got.Rollback.Matches(*f.Request.Rollback, f.Invocation) || !got.Rollback.AcceptedAt.Equal(accepted) {
 					t.Fatal("rollback", confirmErr, operatorErr)
 				}
@@ -251,6 +260,13 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 					names, err := remote.Readdirnames(-1)
 					if err != nil || len(names) != 0 {
 						t.Fatal("pin published", err)
+					}
+				}
+				if name == "observer_lost" {
+					var present bool
+					err := f.DB.QueryRowContext(ctx, "SELECT upgrade_heartbeat IS NOT NULL FROM nodes WHERE id=$1", f.Request.Node()).Scan(&present)
+					if err != nil || !present {
+						t.Fatal("lost observation consumed heartbeat", err)
 					}
 				}
 				if beforeConsumption {

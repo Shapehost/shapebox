@@ -165,6 +165,15 @@ jobs:
         run: bash scripts/ci/interruption-tests.sh devcompose
       - name: Require retention size and interrupted deletion cases
         run: bash scripts/ci/interruption-tests.sh cprecovery
+      - name: Require inherited upgrade observer descriptor checks
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -count=1 -v -run '^TestInheritedUpgradeObserver$' ./cmd/control-plane 2>&1 | tee "$result"
+          for name in TestInheritedUpgradeObserver{,/stream,/named,/abstract,/seqpacket,/unconnected}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Require Linux descriptor lock checks
         run: bash scripts/ci/interruption-tests.sh fsidentity
       - name: Require preview operator checks with separate Linux accounts
@@ -336,8 +345,8 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradeHeartbeatOffers|UpgradeHeartbeatConstructor|HeartbeatHandleConcurrency|HeartbeatHandleIsolation|OperatorHeartbeatHTTP)$' ./internal/httpapi 2>&1 | tee "$result"
-          for name in TestUpgradeHeartbeatOffers{,/concurrent_enable,/mixed_capacity,/concurrent_offers,/cancel_and_replace,/capacity_and_stale_cleanup} TestUpgradeHeartbeatConstructor TestHeartbeatHandleConcurrency TestHeartbeatHandleIsolation TestOperatorHeartbeatHTTP; do
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradeObserverStream|UpgradeHeartbeatOffers|UpgradeHeartbeatConstructor|HeartbeatHandleConcurrency|HeartbeatHandleIsolation|OperatorHeartbeatHTTP)$' ./internal/httpapi 2>&1 | tee "$result"
+          for name in TestUpgradeObserverStream TestUpgradeHeartbeatOffers{,/concurrent_enable,/mixed_capacity,/concurrent_offers,/cancel_and_replace,/capacity_and_stale_cleanup} TestUpgradeHeartbeatConstructor TestHeartbeatHandleConcurrency TestHeartbeatHandleIsolation TestOperatorHeartbeatHTTP; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Require authenticated upgrade and rollback operator flows
@@ -349,8 +358,8 @@ jobs:
           result="$work/results"
           export SHAPEBOX_UPGRADE_CLI="$work/shapebox"
           go build -o "$SHAPEBOX_UPGRADE_CLI" ./cmd/shapebox
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradeHeartbeatLogin|UpgradeOperatorFlow)$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestUpgradeHeartbeatLogin{,/wrong_actor,/non_login_event,/demoted,/revoked} TestUpgradeOperatorFlow{,/forward,/rollback,/custody_refused,/changed_invocation,/late_invocation,/wrong_registration,/wrong_readiness_registration,/readiness_refused}; do
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradeHeartbeatPacket|UpgradeHeartbeatLogin|UpgradeOperatorFlow)$' ./internal/machines 2>&1 | tee "$result"
+          for name in TestUpgradeHeartbeatPacket{,/forward,/rollback} TestUpgradeHeartbeatLogin{,/wrong_actor,/non_login_event,/demoted,/revoked} TestUpgradeOperatorFlow{,/observer_forward,/observer_rollback,/observer_lost,/forward,/rollback,/custody_refused,/changed_invocation,/late_invocation,/wrong_registration,/wrong_readiness_registration,/readiness_refused}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       # Not set, so these skip (docs/ci.md): SHAPEBOX_TEST_POSTGRES_BIN and

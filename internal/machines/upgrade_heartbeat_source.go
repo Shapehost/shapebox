@@ -51,8 +51,39 @@ func (s *Store) ReviewUpgradeHeartbeat(observer context.Context, p auth.Principa
 		return zero, ErrUnauthorized
 	}
 	deadline, ok := observer.Deadline()
+	if !ok {
+		return zero, ErrInvalid
+	}
+	e, err := evidence.validatedObservation(now, deadline)
+	if err != nil {
+		return zero, err
+	}
+	var reviewer UpgradeHeartbeatReviewer
+	if e.Forward != nil {
+		reviewer = reviewedUpgradeHeartbeat(observer, s.db, p, &upgradeRegistrationReview{
+			Head: e.Head, Registration: *e.Forward, ReviewUntil: e.ReviewUntil,
+		}, nil)
+	} else {
+		b := e.Rollback
+		reviewer = reviewedUpgradeHeartbeat(observer, s.db, p, nil, &rollbackRegistrationReview{
+			Actor: p.User.ID, Head: e.Head, Prior: b.Prior, Registration: b.Registration, IntentRecord: b.IntentRecord,
+			TargetManifest: b.TargetManifest, TargetHelper: b.TargetHelper, ReviewUntil: e.ReviewUntil,
+		})
+	}
+	if !reviewer.ReadyFor(s, s.db) {
+		return zero, ErrInvalid
+	}
+	return reviewer, nil
+}
+
+// Apply the same structural checks to the private supervisor packet and
+// the in-process snapshot. Normalize timestamps on copies. The reviewer
+// separately clones the journal attempts before retaining the snapshot.
+func (evidence UpgradeHeartbeatEvidence) validatedObservation(now, deadline time.Time) (UpgradeHeartbeatEvidence, error) {
+	var zero UpgradeHeartbeatEvidence
 	until := evidence.ReviewUntil.UTC()
-	if !ok || !until.After(now) || until.After(now.Add(30*time.Second)) || until.After(deadline) {
+	if (evidence.Forward == nil) == (evidence.Rollback == nil) || deadline.After(now.Add(180*time.Second)) ||
+		!until.After(now) || until.After(now.Add(30*time.Second)) || until.After(deadline) {
 		return zero, ErrInvalid
 	}
 	h := evidence.Head
@@ -60,16 +91,14 @@ func (s *Store) ReviewUpgradeHeartbeat(observer context.Context, p auth.Principa
 		return zero, ErrInvalid
 	}
 
-	var reviewer UpgradeHeartbeatReviewer
+	evidence.ReviewUntil = until
 	if evidence.Forward != nil {
 		a := *evidence.Forward
 		a.Intent, a.Expires = a.Intent.UTC(), a.Expires.UTC()
 		if !a.Valid() || a.Intent.After(now) || !a.Expires.After(now) {
 			return zero, ErrInvalid
 		}
-		reviewer = reviewedUpgradeHeartbeat(observer, s.db, p, &upgradeRegistrationReview{
-			Head: h, Registration: a, ReviewUntil: until,
-		}, nil)
+		evidence.Forward = &a
 	} else {
 		b := *evidence.Rollback
 		a := b.Registration
@@ -89,15 +118,10 @@ func (s *Store) ReviewUpgradeHeartbeat(observer context.Context, p auth.Principa
 		if _, exists := used[a.Binding.AuthorizationSHA256]; exists || len(used) >= h.Sequence {
 			return zero, ErrConflict
 		}
-		reviewer = reviewedUpgradeHeartbeat(observer, s.db, p, nil, &rollbackRegistrationReview{
-			Actor: p.User.ID, Head: h, Prior: b.Prior, Registration: a, IntentRecord: b.IntentRecord,
-			TargetManifest: b.TargetManifest, TargetHelper: b.TargetHelper, ReviewUntil: until,
-		})
+		b.Registration = a
+		evidence.Rollback = &b
 	}
-	if !reviewer.ReadyFor(s, s.db) {
-		return zero, ErrInvalid
-	}
-	return reviewer, nil
+	return evidence, nil
 }
 
 // SharesDatabase checks store identity without exposing the database handle.
