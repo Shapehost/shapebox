@@ -510,8 +510,14 @@ and manual cleanup. PostgreSQL checks the name and OID and executes
 
 If a scratch database was created, check `restore_check.scratch_database`
 and `restore_check.scratch_database_dropped` in `status.json`. A false
-flag means cleanup is unverified. The failure reason may include the
-recorded OID. An earlier restore failure can remain the primary error.
+flag means cleanup is unverified. Once the verifier has recorded the
+OID, a cleanup refusal names the scratch database and OID first so both
+fit in the scheduled status reason even if restore also failed. The
+direct `verify-restore` error preserves both failures. Scheduled output can truncate the second failure. The cleanup stage can report
+a recognized SQLSTATE without the server message. For example, 55006
+means the object is in use. Inspect remaining connections and let them
+drain before considering manual cleanup. A missing code gives no evidence
+about the cause.
 
 On the authenticated scratch server, inspect `pg_database` from the
 maintenance database. With the recorded values in the psql variables

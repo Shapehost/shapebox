@@ -13168,9 +13168,9 @@ Both jobs stopped their two temporary clusters.
 
 The [failed helper review](../../design/upgrade-interruption-review.md#failed-helper-continuity-on-26-december)
 preserves the original target hierarchy across rollback intent. Linux
-AMD64 vet and test compilation passed. The Linux suite requires 11 new
-continuity cases, four recovery refusals with zero stop calls and two
-wrong-digest refusals. Runtime results are pending. The stopped probe
+AMD64 vet and test compilation passed. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51970939957/job/160685471686)
+passed 11 new continuity cases, four recovery refusals with zero stop
+calls and two wrong-digest refusals at `d09357385`. The stopped probe
 cannot establish candidate-specific failure and the installed action
 remains disabled for resource envelopes.
 
@@ -13220,3 +13220,20 @@ The local route, comparison and stack tests passed again. The Linux
 jobs now require explicit passes for the helper route, five process
 cases, runtime profile calculation and staged candidate CLI. Installed
 envelope apply remains disabled.
+
+## S32 scratch refusal diagnostics on 26 December
+
+The [restore verifier](../../../internal/cprecovery/restorecheck.go)
+keeps the scratch identity and manual cleanup warning first when
+verification and cleanup both fail. The typed restore refusal remains
+available to direct callers. Unit tests passed three times for the
+300-byte status limit and suppression of driver details.
+
+On disposable PostgreSQL 16.16 a connected client prevented the drop.
+The verifier returned SQLSTATE 55006 and left the database and session
+usable. The rename, name reuse, wrong OID and confirmed absence cases
+passed. The privileged disconnect and scheduled CREATEDB non-superuser
+checks also passed. The fixture stopped cleanly. An earlier setup
+attempt omitted the test password from the isolated dump subprocess.
+It stopped after the dump failed. The original hosted incident still
+has no recorded SQLSTATE. L12 remains open.

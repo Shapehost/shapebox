@@ -343,7 +343,7 @@ func TestManagedRoleRestore(t *testing.T) {
 		done := make(chan bool, 1)
 		go func() {
 			defer close(done)
-			done <- dropScratch(step, owner, name, oid)
+			done <- dropScratch(step, owner, name, oid) == nil
 		}()
 		defer func() {
 			cancel()
