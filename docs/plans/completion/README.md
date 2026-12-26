@@ -176,6 +176,9 @@ still needs independent release evidence. Linux CI passed the
 The [restored generation review](execution.md#restored-generation-review-on-25-december)
 awaits hosted verification.
 
+The [authenticated operator flow](execution.md#s08-authenticated-operator-integration-on-26-december)
+passed five local PostgreSQL cases with fixture restart observations.
+
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery
 and publication retention. Installed recovery and public preview traffic

@@ -12442,3 +12442,14 @@ cases. The [job at 42d6e6585](https://github.com/Shapehost/shapebox/actions/runs
 also passed all 19 retention checks and the three operator custody cases.
 These fixtures do not establish installed service ownership or release
 the resource envelope holds.
+
+### S08 authenticated operator integration on 26 December
+
+The [Linux endpoint job at e4d81d215](https://github.com/Shapehost/shapebox/actions/runs/51931017961/job/160559820840)
+passed five exchanges and 50 refusal cases. The separate
+[PostgreSQL flow](../../design/upgrade-report.md#authenticated-operator-integration)
+passed all five cases locally on PostgreSQL 16.16 with the Go race
+detector. Forward and rollback returned the recorded acceptance time.
+Custody refusal and restart changes before confirmation and after
+retention returned no release result. Hosted integration and installed
+recovery remain open.

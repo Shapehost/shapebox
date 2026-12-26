@@ -1796,3 +1796,23 @@ consumes the one attempt. On the custodian host, provide the reviewed
 node, plan and publication permission independently on every call.
 A fresh read needs a fresh authenticated connection. No default listener
 or permission to apply an upgrade follows from these checks.
+
+### Authenticated operator integration
+
+[The PostgreSQL flow](../../internal/machines/upgrade_operator_flow_integration_test.go)
+logs in through HTTPS as the fixture administrator. It binds the reviewed
+attempt to that session, arms the installer over mutual TLS and records
+the first enrollment heartbeat. The installer receives no administrator
+credentials. The rollback path publishes a digest and reads it twice
+over separate connections to the custodian.
+
+A changed invocation before confirmation prevents a confirmation audit
+event. A change after retention still prevents a successful reply even
+though the control plane recorded confirmation. A refusal to store the
+digest leaves the custodian directory empty. Each case checks audit
+attribution and rejects reuse of the attempt.
+
+The journal, service invocation, installed process observations and
+enrollment client identity are fixtures. The test uses loopback sockets
+and separate directories on one host. Installed service supervision,
+independent observation and separate custody still need a rehearsal.
