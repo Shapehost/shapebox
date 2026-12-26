@@ -49,6 +49,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 		if e != nil {
 			return empty, false, e
 		}
+		r.AdmissionOperationID = op
 		return confirmedRelease(r, true, tx.Commit())
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
@@ -78,6 +79,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 		if e != nil {
 			return empty, false, e
 		}
+		r.AdmissionOperationID = op
 		return confirmedRelease(r, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.machine.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", r.ID)))
 	}
 	var cold *CheckpointColdOperation
@@ -266,6 +268,7 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	}
 	anchor.State = "cleaning"
 	anchor.CleanupCommand = &cleanup
+	anchor.AdmissionOperationID = op
 	return confirmedRelease(anchor, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.machine.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", anchor.ID)))
 }
 func (s *Store) AuthorizeCheckpointCleanup(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {

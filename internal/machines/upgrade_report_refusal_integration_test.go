@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -34,7 +35,7 @@ func (f *upgradeSettlementCase) settlementSnapshot(t *testing.T) string {
 func TestUpgradeSettlementRefusal(t *testing.T) {
 	t.Run("completion", func(t *testing.T) {
 		f := upgradeSettlementFixture(t)
-		before := f.settlementSnapshot(t)
+		original := f.review.Receipt
 		var grant upgradegrant.Envelope
 		if err := json.Unmarshal(f.review.Envelope, &grant); err != nil {
 			t.Fatal(err)
@@ -68,9 +69,8 @@ func TestUpgradeSettlementRefusal(t *testing.T) {
 			}, ErrConflict},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				review := f.review
 				var receipt upgradegrant.JournalReceipt
-				if err := json.Unmarshal(review.Receipt, &receipt); err != nil {
+				if err := json.Unmarshal(original, &receipt); err != nil {
 					t.Fatal(err)
 				}
 				tc.change(&receipt)
@@ -78,8 +78,11 @@ func TestUpgradeSettlementRefusal(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				review.Receipt, review.Report.Receipt = raw, upgradeHistoryHash(raw)
-				if err := settleCompletedUpgrade(f.ctx, f.db, f.leaf, review); !errors.Is(err, tc.want) {
+				// Keep inventory aligned so the receipt checks decide the refusal.
+				f.review.Receipt, f.review.Report.Receipt = raw, upgradeHistoryHash(raw)
+				f.heartbeat(t, f.review.Generation)
+				before := f.settlementSnapshot(t)
+				if err := f.settle(); !errors.Is(err, tc.want) {
 					t.Fatalf("got %v, want %v", err, tc.want)
 				}
 				if f.settlementSnapshot(t) != before {
@@ -88,13 +91,45 @@ func TestUpgradeSettlementRefusal(t *testing.T) {
 			})
 		}
 	})
+	t.Run("duplicate_raw", func(t *testing.T) {
+		f := upgradeSettlementWithValidity(t, 20*time.Minute)
+		caps := settlementCapabilities(t, f.review.Generation, f.review.Report)
+		duplicate := bytes.Replace(caps, []byte(`"outcome":"completed"`), []byte(`"outcome":"failed","outcome":"completed"`), 1)
+		before := f.settlementSnapshot(t)
+		n, err := enrollment.NewStore(f.db, nil).Heartbeat(f.ctx, f.leaf, f.review.LastSequence+1, duplicate)
+		if !errors.Is(err, enrollment.ErrInvalid) || n.ID != "" || f.settlementSnapshot(t) != before {
+			t.Fatal("duplicate outcome reached storage", err)
+		}
+		f.postHeartbeat(t, caps)
+		// Independently exercise settlement with ambiguous original bytes
+		// that PostgreSQL would normalize to the accepted report.
+		var normalized bool
+		if err := f.db.QueryRowContext(f.ctx, "SELECT capabilities=$1::jsonb FROM nodes WHERE id=$2", string(duplicate), f.node).Scan(&normalized); err != nil || !normalized {
+			t.Fatal("duplicate did not normalize to the completed report", err)
+		}
+		f.review.Capabilities = duplicate
+		before = f.settlementSnapshot(t)
+		if err := f.settle(); !errors.Is(err, ErrInvalid) {
+			t.Fatal("expected invalid original report", err)
+		}
+		if f.settlementSnapshot(t) != before {
+			t.Fatal("duplicate changed settlement state")
+		}
+	})
 	t.Run("review_bounds", func(t *testing.T) {
 		f := upgradeSettlementFixture(t)
 		before := f.settlementSnapshot(t)
 		for name, change := range map[string]func(*upgradeCompletionReview){
-			"expired":      func(r *upgradeCompletionReview) { r.ReviewUntil = time.Now().Add(-time.Second) },
-			"overlong":     func(r *upgradeCompletionReview) { r.ReviewUntil = time.Now().Add(time.Minute) },
-			"heartbeat":    func(r *upgradeCompletionReview) { r.LastSequence++ },
+			"expired":        func(r *upgradeCompletionReview) { r.ReviewUntil = time.Now().Add(-time.Second) },
+			"overlong":       func(r *upgradeCompletionReview) { r.ReviewUntil = time.Now().Add(time.Minute) },
+			"heartbeat":      func(r *upgradeCompletionReview) { r.LastSequence++ },
+			"heartbeat_time": func(r *upgradeCompletionReview) { r.HeartbeatAt = r.HeartbeatAt.Add(-time.Microsecond) },
+			"other_capability": func(r *upgradeCompletionReview) {
+				r.Capabilities = bytes.Replace(r.Capabilities, []byte(`"other":true`), []byte(`"other":false`), 1)
+			},
+			"reported_plan": func(r *upgradeCompletionReview) {
+				r.Capabilities = bytes.Replace(r.Capabilities, []byte(r.Report.Plan), []byte(upgradeHistoryHash([]byte("other plan"))), 1)
+			},
 			"generation":   func(r *upgradeCompletionReview) { r.Generation = upgradeHistoryHash([]byte("other")) },
 			"issuer_bytes": func(r *upgradeCompletionReview) { r.Head.CanonicalBytes++ },
 			"installation": func(r *upgradeCompletionReview) { r.Head.InstallSHA256 = upgradeHistoryHash([]byte("reinstall")) },
