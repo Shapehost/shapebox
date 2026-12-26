@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 )
 
 type modernObserverFixture struct {
+	state        restoredObserverState
 	r            *restoredSwap
 	in           upgradeCompletionInput
 	proof        upgradeHistoricalProof
@@ -47,9 +49,12 @@ func newModernObserverFixture(t *testing.T, c lockedCatalogFixture, n int) moder
 	prepareRestoredReceipt(t, r, &in, proof, n)
 	source := modernNodeSource{pins.manifestSHA256, proof.Installed.Agent.SHA256}
 	files := upgradeJournalSnapshot{stamps: make(map[string]upgradeJournalStamp)}
-	state, err := files.open(data, "service-agent", true)
+	observerData, err := os.Open(data.Name())
 	journalOK(t, err)
-	defer state.Close()
+	t.Cleanup(func() { observerData.Close() })
+	state, err := files.open(observerData, "service-agent", true)
+	journalOK(t, err)
+	t.Cleanup(func() { state.Close() })
 	agent := files.stamps[state.Name()]
 	g := proof.Generation
 	g.CgroupInode++
@@ -88,7 +93,7 @@ func newModernObserverFixture(t *testing.T, c lockedCatalogFixture, n int) moder
 		Intent: proof.IntentTime, RollbackIntent: r.intentAt,
 	}
 
-	return modernObserverFixture{r: r, in: in, proof: proof, plan: plan, source: source, agent: agent, reg: reg, helper: stopped, units: units, window: w, rows: rows, dir: dir, attempt: tail.Directory, records: r.journal.records[tail.Directory],
+	return modernObserverFixture{state: restoredObserverState{observerData, state}, r: r, in: in, proof: proof, plan: plan, source: source, agent: agent, reg: reg, helper: stopped, units: units, window: w, rows: rows, dir: dir, attempt: tail.Directory, records: r.journal.records[tail.Directory],
 		evidence: upgradeCompletionEvidence{pins: pins, proof: proof, initial: in.initial, target: in.target, forms: r.forms,
 			times: append(in.prior[:len(in.prior):len(in.prior)], r.intentAt), generation: reg.Generation},
 	}
@@ -97,7 +102,7 @@ func newModernObserverFixture(t *testing.T, c lockedCatalogFixture, n int) moder
 // Build the writer's exact receipt separately. Neither its journal window
 // nor its confirmation is an input to the observer's live measurements.
 func TestModernRestartObserver(t *testing.T) {
-	for _, fault := range []string{"swap", "helper", "source", "missing_operator", "registration", "rollback_intent", "attempt", "clock", "operator_error", "wrong_sequence", "wrong_invocation", "future", "process", "helper_drift", "generation", "journal", "expired", "writer_receipt", "writer_operator", "writer_window", "writer_process", "retain", "late_cancel", "late_clock"} {
+	for _, fault := range []string{"swap", "helper", "missing_data", "missing_agent", "wrong_root", "dangling_marker", "ack", "source", "missing_operator", "registration", "rollback_intent", "attempt", "clock", "operator_error", "wrong_sequence", "wrong_invocation", "future", "process", "helper_drift", "generation", "journal", "expired", "writer_receipt", "writer_operator", "writer_window", "writer_process", "retain", "late_cancel", "late_clock"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
@@ -128,7 +133,7 @@ func TestModernRestartObserver(t *testing.T) {
 			now := w.from - 1
 			var calls, observations, reads, probes, writes int
 			var retained rollbackWitnessEvidence
-			observer := modernRestartObserver{
+			observer := modernRestartObserver{state: f.state,
 				source: source, registration: reg, helper: stopped,
 				records: f.records, evidence: f.evidence,
 				reader: nodeHealthReader{
@@ -207,6 +212,16 @@ func TestModernRestartObserver(t *testing.T) {
 				},
 			}
 			switch fault {
+			case "missing_data":
+				observer.state.data = nil
+			case "missing_agent":
+				observer.state.agent = nil
+			case "wrong_root":
+				observer.evidence.proof.Host.DataInode++
+			case "dangling_marker":
+				journalOK(t, os.Symlink("missing", f.state.agent.Name()+"/"+upgradeReportMarkerName))
+			case "ack":
+				journalOK(t, os.WriteFile(f.state.agent.Name()+"/"+nodeHealthAckName, []byte("ack"), 0600))
 			case "source":
 				observer.source.agent = hash(nil)
 			case "missing_operator":
@@ -218,7 +233,7 @@ func TestModernRestartObserver(t *testing.T) {
 			}
 			o, err := observer.begin(ctx)
 			switch fault {
-			case "source", "missing_operator", "registration", "rollback_intent":
+			case "missing_data", "missing_agent", "wrong_root", "dangling_marker", "ack", "source", "missing_operator", "registration", "rollback_intent":
 				if err != ErrRecoveryRequired || o != nil || writes != 0 {
 					t.Fatal("invalid baseline accepted")
 				}

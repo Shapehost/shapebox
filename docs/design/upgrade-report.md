@@ -1855,3 +1855,28 @@ the observer identity and a live reader that verifies the restored
 generation and process. The socket alone cannot establish those facts.
 The PostgreSQL fixture uses an independent loopback endpoint with a
 simulated reader and includes a mismatched registration case.
+
+### Linux restart observation service
+
+The [independent supervisor entry point](../../internal/serviceinstall/upgrade_restore_observation_listener_linux.go)
+uses the system journal, monotonic clock, stopped service comparison,
+running process observations and helper generation reader. It checks the
+stopped helper against the reviewed baseline before reporting readiness.
+The supervisor supplies its own reviewed registration, evidence,
+directory descriptors and dedicated listener. It must coordinate node
+dispatch with readiness and cancel the observation on an aborted start.
+
+The [directory checks](../../internal/serviceinstall/upgrade_restore_observer_state_linux.go)
+compare the held DATA directory and its current path with the installed
+device and inode. Each lookup of service-agent must match the pinned
+mount, device, inode, ownership and mode. Both sides of a process sample
+require absence of the pending marker, revocation and any completed or
+partial upgrade acknowledgement. The agent may replace identity.json
+during its first heartbeat. The writer still checks the exact identity
+and sequence before authorization and after confirmation.
+
+One observation window accepts three authenticated reads and stops at
+the first error. This reader cannot consume an operator confirmation or
+retain a receipt. The separate receipt witness uses the same directory
+checks. Independent provisioning and startup orchestration are still
+needed before running this on an installed node.

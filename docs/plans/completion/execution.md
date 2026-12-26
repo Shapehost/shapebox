@@ -12482,3 +12482,17 @@ provisioning remain open.
 The [hosted Python job at 97c926621](https://github.com/Shapehost/shapebox/actions/runs/51931582541/job/160561630707)
 also passed all 14 Android probe bundle tests. L15 still requires
 installed measurements.
+
+### S08 Linux restart observation service on 26 December
+
+The [Linux job at ead8b2c56](https://github.com/Shapehost/shapebox/actions/runs/51932473157/job/160564393850)
+passed 19 listener, 20 certificate identity, seven endpoint exchange
+and 25 earlier restart dispatch cases. These include the disconnected
+installer and closed listener checks.
+
+The [Linux observation service](../../design/upgrade-report.md#linux-restart-observation-service)
+adds seven listener cases, five state checks and six dispatch cases.
+The Linux AMD64 test binary compiled, Go vet passed for serviceinstall
+and the CI script passed shell syntax validation. Hosted execution of
+the new cases remains pending. They use agent-owned fixture directories
+and simulated service readings. Installed supervision remains open.

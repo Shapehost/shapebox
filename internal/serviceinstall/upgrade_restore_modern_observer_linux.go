@@ -16,6 +16,7 @@ import (
 // operator reader returns an already committed observation without receiving
 // any proposed heartbeat values. This observer cannot grant a POST or release.
 type modernRestartObserver struct {
+	state        restoredObserverState
 	source       modernNodeSource
 	registration upgradegrant.RollbackHeartbeatRegistration
 	reader       nodeHealthReader
@@ -33,13 +34,21 @@ type modernObservation struct {
 	record                      rollbackWitnessEvidence
 	units                       runningUpgradeUnits
 	started, reviewed, finished bool
+	serving                     bool
 }
 
 func (o modernRestartObserver) begin(ctx context.Context) (*modernObservation, error) {
+	if o.operator == nil || o.retain == nil {
+		return nil, ErrRecoveryRequired
+	}
+	return o.beginSampling(ctx)
+}
+
+func (o modernRestartObserver) beginSampling(ctx context.Context) (*modernObservation, error) {
 	e, r := &o.evidence, o.registration
 	n := len(e.times)
 	var plan upgradeJournalPlan
-	if upgradeReviewExpired(ctx) || o.operator == nil || o.retain == nil || o.reader.clock == nil || o.reader.read == nil ||
+	if upgradeReviewExpired(ctx) || !o.state.intact(e.proof) || o.reader.clock == nil || o.reader.read == nil ||
 		o.live.observe == nil || o.live.generation == nil || !e.observed.IsZero() || n != 7 && n != 9 || len(o.records) != n+1 ||
 		!canonicalUpgradeRecord(o.records["plan.json"], &plan) || !o.source.matches(e.pins, e.proof, plan) ||
 		!r.Valid() || r.Node != e.proof.NodeID || r.Generation != e.generation || r.SourceGeneration != e.proof.Generation.SHA256() ||
@@ -70,7 +79,7 @@ func (o modernRestartObserver) begin(ctx context.Context) (*modernObservation, e
 	o.records = maps.Clone(o.records)
 	o.reader.clock = restartClock(o.reader.clock)
 	b, err := o.reader.capture(ctx, proof.Generation.BootID, r.Binding.PlanSHA256)
-	if err != nil || !b.matchesRestoredHelper(proof, o.helper, e.generation) {
+	if err != nil || !o.state.intact(proof) || !b.matchesRestoredHelper(proof, o.helper, e.generation) {
 		return nil, ErrRecoveryRequired
 	}
 	record := rollbackWitnessEvidence{baseline: b, historical: string(raw), generation: e.generation}
@@ -89,7 +98,7 @@ func (o *modernObservation) matchesAttempt(r *restoredSwap, in upgradeCompletion
 }
 
 func (o *modernObservation) beforeStart(ctx context.Context, from uint64) bool {
-	if o == nil || o.started || upgradeReviewExpired(ctx) {
+	if o == nil || o.started || upgradeReviewExpired(ctx) || !o.state.intact(o.evidence.proof) {
 		return false
 	}
 	o.started = true
@@ -115,13 +124,20 @@ func (o *modernObservation) compareRestored(ctx context.Context, inspect func(ru
 		return reflect.DeepEqual(want, g.Generation)
 	}
 
-	return o.live.compareProcesses(ctx, proof.Installed, helper.bootID, helper.process.executable, accept, func(u runningUpgradeUnits) error {
+	if !o.state.intact(proof) {
+		return "", ErrRecoveryRequired
+	}
+	digest, err := o.live.compareProcesses(ctx, proof.Installed, helper.bootID, helper.process.executable, accept, func(u runningUpgradeUnits) error {
 		if u.node.started < o.record.dispatch || u.helper != helper.helper || u.forwarding != helper.forwarding ||
 			u.process != helper.process || u.nodeProcess.start <= helper.process.start || o.units.node.MainPID != 0 && o.units != u {
 			return ErrRecoveryRequired
 		}
 		return inspect(u)
 	})
+	if err != nil || !o.state.intact(proof) || upgradeReviewExpired(ctx) {
+		return "", ErrRecoveryRequired
+	}
+	return digest, nil
 }
 
 // Sample without reading the committed confirmation. The operator may
@@ -151,7 +167,7 @@ func (o *modernObservation) sample(ctx context.Context) (runningUpgradeUnits, er
 // Read the operator confirmation inside the process observations. The journal
 // contributes restart evidence only and cannot stand in for the confirmation.
 func (o *modernObservation) review(ctx context.Context) error {
-	if o == nil || o.reviewed || o.record.dispatch == 0 || upgradeReviewExpired(ctx) {
+	if o == nil || o.serving || o.operator == nil || o.retain == nil || o.reviewed || o.record.dispatch == 0 || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
 	o.reviewed = true
@@ -220,7 +236,7 @@ func (o *modernObservation) finish(ctx context.Context, at time.Time, writer rol
 	defer cancel()
 	step, stop := context.WithDeadline(step, o.registration.Expires)
 	defer stop()
-	if upgradeReviewExpired(step) || o.retain(step, got) != nil {
+	if upgradeReviewExpired(step) || !o.state.intact(e.proof) || o.retain(step, got) != nil || !o.state.intact(e.proof) {
 		return ErrRecoveryRequired
 	}
 	end, err := o.reader.clock()

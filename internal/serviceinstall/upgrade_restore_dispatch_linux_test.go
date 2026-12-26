@@ -41,7 +41,7 @@ func (p *dispatchTestPeer) Close() error { p.closed = true; return nil }
 // reply at any boundary must not start another node or retire an uncertain hold.
 func TestModernRestartDispatch(t *testing.T) {
 	phases := []string{"prepare", "listen", "publish", "unlock", "start", "accept", "authorize", "confirm", "release", "operator", "retain", "load", "retire"}
-	for _, fault := range []string{"swap", "helper", "prepare", "observer_registration", "listen", "publish", "selector", "stopped", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"} {
+	for _, fault := range []string{"swap", "helper", "prepare", "observer_registration", "observer_identity_rename", "listen", "publish", "selector", "stopped", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_marker_after", "observer_replaced_state", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
@@ -107,7 +107,7 @@ func TestModernRestartDispatch(t *testing.T) {
 					return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: g, SHA256: g.SHA256()}, nil
 				},
 			}
-			observer := modernRestartObserver{source: f.source, registration: reg, reader: reader, live: live, helper: f.helper, evidence: f.evidence, records: f.records,
+			observer := modernRestartObserver{state: f.state, source: f.source, registration: reg, reader: reader, live: live, helper: f.helper, evidence: f.evidence, records: f.records,
 				operator: func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error) {
 					return confirmation, record("operator")
 				},
@@ -128,6 +128,16 @@ func TestModernRestartDispatch(t *testing.T) {
 			// Only the independent reader sees drift. Each individual sample
 			// remains stable across the generation read, including after confirm.
 			drifted := false
+			agentDir := f.state.agent.Name()
+			writeAgent := func(name, content string) {
+				t.Helper()
+				path := filepath.Join(agentDir, name)
+				journalOK(t, exclusive(path, []byte(content), 0600))
+				journalOK(t, os.Chown(path, int(UID), int(GID)))
+			}
+			if fault == "observer_identity_rename" {
+				writeAgent(upgradeIdentityName, "before")
+			}
 			observer.live.observe = func(context.Context, Plan, string) (runningUpgradeUnits, error) {
 				sample := f.units
 				if fault == "observer_invocation_before" && confirmation.AcceptedAt.IsZero() {
@@ -159,6 +169,28 @@ func TestModernRestartDispatch(t *testing.T) {
 					if fault == "confirmation" {
 						confirmation.Registration.Sequence++
 					}
+					switch fault {
+					case "observer_marker_after":
+						writeAgent(upgradeReportMarkerName, "pending")
+						drifted = true
+					case "observer_replaced_state":
+						journalOK(t, os.Rename(agentDir, agentDir+".old"))
+						journalOK(t, os.Mkdir(agentDir, 0700))
+						journalOK(t, os.Chown(agentDir, int(UID), int(GID)))
+						// Isolate the observer's retained directory check. The
+						// writer would also reject the changed DATA timestamp.
+						root, err := lockedUpgradeDataStamp(f.in.stage.data)
+						journalOK(t, err)
+						f.in.stage.root = root
+						if !f.in.stage.intact() {
+							t.Fatal("writer stage unexpectedly invalid")
+						}
+						drifted = true
+					case "observer_identity_rename":
+						writeAgent(upgradeIdentityName+".tmp", "after")
+						identity := filepath.Join(agentDir, upgradeIdentityName)
+						journalOK(t, os.Rename(identity+".tmp", identity))
+					}
 					return confirmation, record("confirm")
 				},
 				load: func(context.Context) (rollbackWitnessEvidence, error) {
@@ -173,6 +205,17 @@ func TestModernRestartDispatch(t *testing.T) {
 				authorize: func(_ context.Context, pid int, id string) error {
 					if pid != w.pid || id != w.invocation || pre == 0 {
 						t.Fatal("unverified peer or identity")
+					}
+					switch fault {
+					case "observer_marker_before":
+						writeAgent(upgradeReportMarkerName, "pending")
+						drifted = true
+					case "observer_ack_tmp":
+						writeAgent(nodeHealthAckName+".tmp", "partial")
+						drifted = true
+					case "observer_revoked":
+						writeAgent("revoked.json", "revoked")
+						drifted = true
 					}
 					return record("authorize")
 				},
@@ -261,7 +304,7 @@ func TestModernRestartDispatch(t *testing.T) {
 			}
 			dispatch := func(step context.Context) error { return f.r.dispatchModern(step, f.in, f.proof, f.plan, reg, d) }
 			err := dispatch(ctx)
-			success := fault == "swap" || fault == "helper"
+			success := fault == "swap" || fault == "helper" || fault == "observer_identity_rename"
 			if success {
 				if err != nil || !slices.Equal(events, phases) {
 					t.Fatal("incomplete dispatch", err, events)
@@ -276,11 +319,11 @@ func TestModernRestartDispatch(t *testing.T) {
 				t.Fatal("did not stop at injected failure", events)
 			}
 			switch fault {
-			case "observer_process_before", "observer_invocation_before", "observer_generation_before":
+			case "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before":
 				if !drifted || !slices.Equal(events, phases[:slices.Index(phases, "confirm")]) {
 					t.Fatal("expected observer refusal before confirmation", events)
 				}
-			case "observer_process_after", "observer_generation_after":
+			case "observer_marker_after", "observer_replaced_state", "observer_process_after", "observer_generation_after":
 				if !drifted || !slices.Equal(events, phases[:slices.Index(phases, "release")]) {
 					t.Fatal("expected one confirmation and no release after observer drift", events)
 				}

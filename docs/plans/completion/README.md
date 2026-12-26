@@ -179,7 +179,8 @@ awaits hosted verification.
 The [authenticated operator flow](execution.md#s08-authenticated-operator-integration-on-26-december)
 passed five local PostgreSQL cases. The [independent observation channel](execution.md#s08-independent-observation-channel-on-26-december)
 extended this to six with a mismatched registration. The restart
-observations are still fixtures.
+observations are still fixtures. The [Linux observation service](execution.md#s08-linux-restart-observation-service-on-26-december)
+requires separate provisioning and an installed rehearsal.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery
