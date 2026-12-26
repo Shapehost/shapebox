@@ -49,7 +49,7 @@ with the LW1 B.1 values:
      bare `SHA256` that `migrate.go` uses for the newest migration) or SQL variable
      is not its own file's. This is what `apply()` checks at start-up, done here
      on the source before any container.
-4. **Mac vmctl.** Built twice and compared with `cmp`; its build info must name
+4. **Host verifier.** Build `shapebox` twice and compare with `cmp`. Its build info must name
    `REV`, unmodified, built with go1.27.3.
 5. **Container build.** A module volume with network and no key, then a git pack of
    exactly `REV`. One network-less container then:
@@ -63,13 +63,34 @@ with the LW1 B.1 values:
    `PRIVATE KEY` bytes or the Ed25519 PKCS#8 DER prefix anywhere in a file, stops
    the run. The two builds must be identical file by file.
    The manifest must name `REV`, the version and all five binaries (including
-   `bin/control-plane-recovery`). The unit and sysusers files must keep G3's pins.
-7. **Verify.** `vmctl release verify` with the Mac vmctl and the public key passes,
+   `bin/control-plane-recovery`). The unit and sysusers files must match `FORMAT4_UNIT_PINS`.
+7. **Verify.** `shapebox release verify` with the host verifier and the public key passes,
    and a wrong version is refused.
 8. **Record.** `release-n-build.json` holds every hash: archive, manifest,
    signature, companion, public key, each manifest file, `guest-bootstrap`,
-   `reboot-inventory-inspect`, `build.sh`, `src.pack` and the Mac vmctl. It also holds the migration list's
+   `reboot-inventory-inspect`, `build.sh`, `src.pack` and the host verifier. It also holds the migration list's
    count and `list_sha256`.
+
+### Disposable Linux verifier
+
+On a Linux AMD64 builder pass `--linux-go /absolute/path/to/go` to
+`release_n_build.py` for plan, build and check. Use the same option for
+`release_n_extract.py`, Android `plan-v4` and every disposable planner
+invocation, including verification after the disk build. The host needs
+Go 1.27.3 and OpenSSL with Ed25519 support.
+Linux defaults to `/usr/bin/openssl`. The verifier lives at
+`tools/shapebox-linux-amd64` and the record pins `linux_amd64_shapebox_sha256`.
+Omitting the flag selects the existing Darwin ARM64 profile. Keep the
+original stdout digest separately. A profile mismatch stops verification
+before executing the CLI.
+
+The [Linux CI rehearsal](../../.github/workflows/release-lab-linux.yml)
+checks the full source revision on an ephemeral runner. It compares build
+stdout with the offline recheck, exercises extraction, and replays one
+disposable builder plan. It retains no release artifacts and starts no
+guest. A real disk build needs its own retained and reviewed inputs.
+The two M6-S5 script hashes below track the current planning tools only.
+The historical candidate and qualification pins remain unchanged.
 
 The real `upgrade-check` needs the installed database, so it runs on lab02 in D.3b
 and D.3d. B.4 of the LW1 runbook (H-SLOT = S0) still applies: the LW8 disk run
@@ -291,6 +312,17 @@ python3 -IB scripts/lab/android_build_inputs.py --release-dir "$R" \
   --text-ime "$TEXT_IME" --busybox "$BUSYBOX" --probe "$PROBE_APK"
 ```
 
+If only the [reviewed acceptance bundle](../reports/android-acceptance-bundle-feb90b5.md)
+is available, use Python 3.12 to verify all five members and recover the
+original launcher probe. Omit `--out` for a read-only check. For staging,
+use a new absolute file in a 0700 directory under a trusted parent without
+concurrent writers or symlinks. The tool writes only the APK with mode
+0600. It refuses to overwrite a file. Check its digest before use.
+
+```sh
+python3 -IB scripts/lab/android_probe_bundle.py --bundle "$ACCEPTANCE_BUNDLE" --out "$PROBE_APK"
+```
+
 To include the three proposed M6-04 apps, point `SAMPLE_DIR` at the sample
 build's `build-a` directory and add `--sample-dir "$SAMPLE_DIR"`. The checker
 compares `kotlin-durable.apk`, `jni-durable.apk` and `arm-only.apk` against
@@ -369,7 +401,7 @@ The inventory also checks the guest agent, APKs, builder and BusyBox.
 
 For a separate **B.3a build only**, use
 [the disposable planner](../../scripts/lab/android_disposable_builder.py)
-from a trusted checkout on the Mac. It prepares a private copy of the
+from a trusted checkout on the coordinator. It prepares a private copy of the
 rootfs builder and a plan. It never creates or contacts a guest.
 The original builder, kernel and archive producers, lab identity list,
 `plan-v4`, installation and runtime admission keep their existing host checks.
@@ -377,10 +409,16 @@ The original builder, kernel and archive producers, lab identity list,
 Use the protected [format 4 build](release-n-format4.md) and independently
 retained B.1 stdout digest. Choose a new absolute `BUNDLE` path outside
 the checkout and release directory under a private parent with no other
-writers. Use the same reviewed checkout and release for both commands.
+writers. Use the same reviewed checkout, release and verifier profile
+for preparation and both verification steps, including the post-build
+comparison. The examples below use a Linux AMD64 coordinator. Set
+`LINUX_GO` to the absolute path of the trusted Go 1.27.3 executable used
+for B.1. For the Darwin ARM64 verifier profile on the Mac, omit
+`--linux-go "$LINUX_GO"` throughout. The guest runs its own
+`candidate-verify` without any coordinator flags.
 
 ```sh
-python3 -IB scripts/lab/android_disposable_builder.py prepare \
+python3 -IB scripts/lab/android_disposable_builder.py prepare --linux-go "$LINUX_GO" \
   --rev "$REV" --day "$DAY" --tools "$TOOLS" \
   --record-sha256 "$RECORD_SHA256" --directory "$BUNDLE"
 ```
@@ -397,7 +435,7 @@ checks the upstream builder. Set `PLAN_SHA256` from the separate stdout
 receipt after review. Never derive it from a bundle received for checking.
 
 ```sh
-python3 -IB scripts/lab/android_disposable_builder.py verify \
+python3 -IB scripts/lab/android_disposable_builder.py verify --linux-go "$LINUX_GO" \
   --rev "$REV" --day "$DAY" --tools "$TOOLS" \
   --record-sha256 "$RECORD_SHA256" --directory "$BUNDLE" \
   --plan-sha256 "$PLAN_SHA256"
@@ -408,6 +446,59 @@ exact generated files. Stop on any failure. A successful check establishes
 neither host approval nor readiness to build. Discard failed bundles and
 generate a fresh UUID for each new run. Never change an existing VM's
 identity or install the copy on the physical parent.
+
+For a Linux build, the operator can independently reconstruct the two
+builder files from the original build and prepare stdout. Keep the two
+private, single-link files and their SHA-256 values separately from the
+transferred bundle. Use a trusted checkout of the same revision and a new
+absolute output directory under a private parent. Run the
+[handoff check](../../scripts/lab/android_handoff.py) on the operator host.
+
+```bash
+set -euo pipefail
+python3 -IB scripts/lab/android_handoff.py --rev "$REV" --record "$RECORD" \
+  --record-sha256 "$RECORD_SHA256" --receipt "$PREPARE_STDOUT" \
+  --receipt-sha256 "$PREPARE_SHA256" --out "$REPRODUCED"
+for file in plan.json build-android-disposable.sh; do
+  cmp "$BUNDLE/$file" "$REPRODUCED/$file"
+done
+```
+
+This checks metadata only. The Linux coordinator still has to recheck
+the retained release, verify the plan and compare the candidate after
+the build. Keep the original UUID for this one guest only.
+
+Export the release guest agent on the coordinator. Set `GUEST_AGENT` to
+a new absolute file path outside the release directory and bundle. Use
+an existing parent owned by the current user with mode 0700. Keep the
+path free of symlinks and concurrent writers.
+
+```sh
+python3 -IB scripts/lab/release_n_extract.py --linux-go "$LINUX_GO" \
+  --rev "$REV" --day "$DAY" --tools "$TOOLS" \
+  --record-sha256 "$RECORD_SHA256" --guest-agent-out "$GUEST_AGENT"
+```
+
+Require successful extraction and compare `guest_agent_sha256` in stdout
+with the reviewed B.1 `bin/guest-agent` digest and the plan's guest-agent
+input. Stage only the verified mode 0600 export for that input.
+
+For later restore qualification, use the same checked release directory
+as `R` and a new private output path `INITRD` outside the bundle. On
+Linux with GNU cpio, compare the emitted bootstrap digest with
+`guest_bootstrap_sha256` in the independently verified build record.
+Keep the initrd digest separately for the installed comparison.
+
+```bash
+set -euo pipefail
+python3 -IB scripts/lab/build-guest-initramfs.py "$R/guest-bootstrap" "$INITRD"
+cpio -it --quiet <"$INITRD" | cmp - <(printf '%s\n' dev proc newroot init)
+cpio -i --quiet --to-stdout init <"$INITRD" | cmp - "$R/guest-bootstrap"
+sha256sum "$INITRD"
+```
+
+The initrd belongs to the qualifying node. Keep it out of the six
+B.3a guest build inputs.
 
 Before any separately authorized build, confirm the pinned kernel and
 archive and their provenance. Use only a new isolated Ubuntu 24.04 x86-64
@@ -428,9 +519,9 @@ only the following files, preserving the verified bytes.
 
 | Guest path | Source |
 | --- | --- |
-| `/root/android-build/plan.json` | Reviewed plan from the Mac |
+| `/root/android-build/plan.json` | Reviewed plan from the coordinator |
 | `/root/android-build/build-android-disposable.sh` | Copy from the same verified bundle |
-| `/root/android-build/guest-agent` | Verified B.1 release's `bin/guest-agent` |
+| `/root/android-build/guest-agent` | Verified B.1 `GUEST_AGENT` export |
 | `/root/android-build/redroid14.tar` | Verified ReDroid archive |
 | `/root/android-build/android-text-ime.apk` | Pinned text IME |
 | `/var/lib/agents-cloud/artifacts/vmlinux-6.1.167-android-nft-candidate` | Verified Android kernel |
@@ -444,7 +535,7 @@ Stop if either directory contains any other state. Never remove existing
 files to make this check pass.
 
 From the same trusted checkout on the guest as root, set `PLAN_SHA256`
-from the separately retained Mac receipt over a trusted channel. Run the
+from the separately retained coordinator receipt over a trusted channel. Run the
 following check before authorizing a build.
 
 ```sh
@@ -454,10 +545,10 @@ PATH=/usr/sbin:/usr/bin python3 -IB scripts/lab/android_disposable_admit.py \
 
 This compares the reviewed plan, generated builder, all six input hashes,
 guest identity, OS, required tools, data mount and available resources.
-Retain stdout with the Mac receipt. It records the boot ID and observed
+Retain stdout with the coordinator receipt. It records the boot ID and observed
 headroom. It cannot verify artifact provenance, reserve capacity, prove
 isolation, confirm download availability or approve building. The guest
-relies on the Mac release verification. Stop on any failure, change of
+relies on the coordinator's release verification. Stop on any failure, change of
 boot or change of inputs. Use only a newly prepared plan containing this
 check. Old plans will fail verification.
 
@@ -480,14 +571,14 @@ complete two independent checks and stop on any mismatch.
 
 For the first check, retain the exact `candidate-verify` stdout including
 the final newline. Copy it and the verified manifest into two private,
-single-link regular files with mode 0600 on the Mac outside the bundle.
+single-link regular files with mode 0600 on the coordinator outside the bundle.
 Set `CANDIDATE_RECEIPT` and `MANIFEST` to their respective absolute paths.
 Set `CANDIDATE_NAME` from the directory basename recorded independently
 when the build finished and `MANIFEST_SHA256` from `pins.SHA256SUMS` in
 the separate verification output. Use the original release and bundle variables.
 
 ```sh
-python3 -IB scripts/lab/android_disposable_builder.py verify \
+python3 -IB scripts/lab/android_disposable_builder.py verify --linux-go "$LINUX_GO" \
   --rev "$REV" --day "$DAY" --tools "$TOOLS" \
   --record-sha256 "$RECORD_SHA256" --directory "$BUNDLE" \
   --plan-sha256 "$PLAN_SHA256" --candidate-manifest "$MANIFEST" \
@@ -503,21 +594,23 @@ cannot establish who produced the receipt or verify disk contents.
 Older manifest-only checks omit the receipt digest.
 
 For the second check, keep the image unmounted and free of writers on
-the disposable build guest. Use Bash with `debugfs` from the trusted
-e2fsprogs package. Set `ROOT_SHA256` from the verified `root.ext4` pin
-and `AGENT_SHA256` from the independent B.1 release. Stop on any error
-or unexpected diagnostic. The version banner is normal.
+the disposable build guest. Use a trusted Linux build guest with
+a complete view of loop devices and the distribution's e2fsprogs.
+Set `ROOT_SHA256` from the verified `root.ext4` pin and `AGENT_SHA256`
+from the independent B.1 release. Run as the disk owner.
 
 ```bash
-set -euo pipefail
-disk="${ANDROID_IMAGE_DIR:?}/root.ext4"
-[[ ${AGENT_SHA256:?} =~ ^[0-9a-f]{64}$ ]]
-[[ ${ROOT_SHA256:?} =~ ^[0-9a-f]{64}$ ]]
-printf '%s  %s\n' "$ROOT_SHA256" "$disk" | sha256sum --strict -c -
-actual=$(debugfs -R 'cat /usr/local/bin/guest-agent' "$disk" | sha256sum)
-test "$actual" = "$AGENT_SHA256  -"
-printf '%s\n' "$AGENT_SHA256"
+python3 -IB scripts/lab/android_agent_readback.py \
+  --root "${ANDROID_IMAGE_DIR:?}/root.ext4" \
+  --root-sha256 "${ROOT_SHA256:?}" --agent-sha256 "${AGENT_SHA256:?}"
 ```
+
+Require exit zero, both input digests in the output and `qualified: false`.
+The reader hashes the 4 GiB disk before using read-only `debugfs` to
+stream `/usr/local/bin/guest-agent` through the same file descriptor.
+It checks disk identity and loop attachments before and after readback.
+Any diagnostic beyond the version banner stops the check. Keep other
+writers excluded even when both observations agree.
 
 Retain both comparisons, the receipt, build log and verified candidate
 evidence for the separate pin review. Preserve all required artifacts
@@ -596,7 +689,7 @@ the [capacity plan](../design/android-host-capacity-plan.md#template-promotion-d
 
 ### Prepare format 4 Android registration offline
 
-**Hold registration.** These Mac commands prepare private files for review.
+**Hold registration.** These offline commands prepare private files for review.
 They perform no enrollment, policy change, quota change or template registration.
 The Android pin PR must supply the qualifying node's actual initrd digest for
 this managed restore path. An empty initrd pin refuses.
@@ -618,7 +711,11 @@ from that control plane as `NODES`. For a shared control plane replace
 `--standalone-install` with `--linux-node "$LINUX_NODE" --linux-project "$LW_PROJECT"`.
 Use private 0600 inputs, fresh absolute output directories and a trusted
 parent with no concurrent writers. In Bash, using the default OpenSSL path,
-prepare the policy, capacity and quota together.
+prepare the policy, capacity and quota together. For a Linux AMD64
+release, append `review+=(--linux-go "$LINUX_GO")` after defining the
+array and before invoking either command. Use the same trusted Go path
+as for B.1. Both commands require a separate loose disk review. A
+different build record still requires independently reviewed Android pins.
 
 ```bash
 review=(--fixture "$FIXTURE" --approval-sha256 "$APPROVAL_SHA256"
@@ -647,16 +744,22 @@ separately. No output establishes runtime qualification.
 
 ### Pins of the release-N Android files (M6-S5)
 
-These rows are filled by the Android pin PR, from that PR's merge. While
-`ANDROID_AWAITING` in `scripts/lab/test_release_n_install_pins.py` is true, every
-row is `<pinned at merge>` and the Android pins are unfilled. In that state `specs`,
-`template`, `specs-v4` and `template-v4` refuse. `plan-v4`, `plan`, `candidate-verify` and `check-templates` are
-read-only and still run.
+The [B.3a build](../reports/android-builder-2026-12-16.md#replacement-disk-verification)
+provided candidate `candidate-1USfkXJO` and its four file digests.
+The [installed smoke receipt](../reports/android-qualification-2026-12-26.md)
+confirmed the rendered initrd. The offline commands require the exact
+format 4 build record for `099cfea86`, even when another build shares
+the guest agent. Historical `specs` and `template` still refuse while
+G-N1 pins remain unfilled. Keep registration on hold.
+The current verifier refuses the historical build record. See the
+[composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
+before replacing any pins. Any new installation
+needs its own current qualification and an independent plan review.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/release_n_android.py` (M6-S5) | `<pinned at merge>` |
-| `scripts/lab/test_release_n_android.py` (M6-S5) | `<pinned at merge>` |
+| `scripts/lab/release_n_android.py` (M6-S5) | `9e7f98d78657d8078668712eba67d071cf7deee2a7d23b167a8d60d89e4542e3` |
+| `scripts/lab/test_release_n_android.py` (M6-S5) | `5adbfad85d977dfde05e96f53e766ceaa895057078c8ec17c37ebb65d53670f5` |
 
 ## Tests
 
