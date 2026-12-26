@@ -783,16 +783,35 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 		}
 		seen[input.Challenge] = true
 		exchangePairedChallenge(t, ctx, input, authority, refreshSigner, "demoted")
+		// Probe the service issuer independently of the completed Linux
+		// walks. Only the challenge and administrator membership change.
+		servicePreApply := func(scenario string) []byte {
+			t.Helper()
+			selected := serviceInput
+			rand.Read(selected.Challenge[:])
+			if selected.Challenge == [32]byte{} || seen[selected.Challenge] {
+				t.Fatal("missing fresh service pre-apply challenge")
+			}
+			seen[selected.Challenge] = true
+			proof := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, scenario, restartPreApply)
+			if scenario == "answer" {
+				review, err := selected.Expected.QualifiedPlanMessage(selected.Plan, *selected.Qualified, selected.Challenge)
+				if err != nil || ed25519.Verify(refreshKey, review, proof) {
+					t.Fatal("restored pre-apply proof accepted for review", err)
+				}
+			}
+			return proof
+		}
 		if cold {
 			challengeResponder(t, qualifiedInput, authority, refreshSigner, "demoted")
 			challengeResponder(t, serviceInput, authority, refreshSigner, "demoted")
 			serviceInput.custodian.reopened.check(t, 19, 37, 18)
 			t.Log("both qualified plans refused after administrator demotion")
-			if detachedCold {
-				finishReview()
-				t.Log("detached cold comparison completed with 72 service enrollment challenges through pre-apply")
-				return
+			before := len(nonces)
+			if proof := servicePreApply("demoted"); proof != nil || len(nonces) != before || len(serviceNonces) != 74 {
+				t.Fatal("demoted pre-apply did not stop at enrollment", len(nonces)-before, len(serviceNonces))
 			}
+			serviceInput.custodian.reopened.check(t, 20, 38, 18)
 		}
 		// Reuse every previously accepted plan field with a fresh challenge.
 		// The issuer must check both administrators again before signing.
@@ -815,21 +834,37 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 			}
 		}
 		readCommitment := custody.commitmentFor(lockedReview)
-		probe(readCommitment, func(context.Context, []byte) ([]byte, error) {
-			t.Fatal("demoted administrator reached plan signer")
-			return nil, nil
-		}, false)
+		if !cold || !detachedCold {
+			probe(readCommitment, func(context.Context, []byte) ([]byte, error) {
+				t.Fatal("demoted administrator reached plan signer")
+				return nil, nil
+			}, false)
+		}
 		setAdmin(true)
 		if cold {
 			// Keep the plan and all retained files unchanged. A missing file
 			// must not masquerade as an administrator refusal.
 			before := len(nonces)
 			challengeResponder(t, serviceInput, authority, refreshSigner, "answer")
-			serviceInput.custodian.reopened.check(t, 25, 49, 24)
+			serviceInput.custodian.reopened.check(t, 26, 50, 24)
 			if len(nonces) != before+10 {
 				t.Fatal("missing restored service witness comparisons")
 			}
 			t.Log("service plan verified again after fixture administrator restoration")
+			before = len(nonces)
+			if proof := servicePreApply("answer"); len(proof) != ed25519.SignatureSize || len(nonces) != before+10 || len(serviceNonces) != 122 {
+				t.Fatal("missing restored service pre-apply comparisons", len(nonces)-before, len(serviceNonces))
+			}
+			serviceInput.custodian.reopened.check(t, 32, 62, 30)
+			t.Logf("service pre-apply refused after demotion and verified after restoration for %s", t.Name())
+			if detachedCold {
+				if len(nonces) != 241 {
+					t.Fatal("unexpected detached issuer witness count", len(nonces))
+				}
+				finishReview()
+				t.Log("detached cold comparison completed with 72 service enrollment challenges through pre-apply")
+				return
+			}
 			if qualifiedInput.Sources[0] == nil || qualifiedInput.SelectorPath == "" || qualifiedInput.custodian == nil || !qualifiedInput.custodian.qualified || qualifiedInput.custodian.publication != nil || qualifiedInput.Enrollment != nil || qualifiedInput.Qualified == nil {
 				t.Fatal("missing qualified supervisor evidence")
 			}

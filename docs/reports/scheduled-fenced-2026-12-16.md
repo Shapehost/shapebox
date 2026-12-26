@@ -415,3 +415,50 @@ takeover. The job confirmed removal of the restore database, temporary
 source database and test roles. Qualification and the disk helper
 remain fixtures. OPS-19 and L12 still require independent custody and
 installed recovery evidence.
+
+## First readiness on 26 December
+
+Two race-enabled runs of [scheduled fenced startup](../../internal/cprecovery/scheduled_fenced_integration_test.go)
+used two disposable PostgreSQL 16.16 clusters on one host, loopback TLS
+and pg_dump 16.16. The base was `93b57e8e4` with test file blobs
+`e8c9155bd` (fenced) and `dda739f98` (startup). Initial setup refused a
+symlinked tool directory and then a socket URL parameter. Both runs
+below used the physical tool directory and authenticated loopback TCP.
+
+Only attempt 0 starts at observed source removal. Attempts 1–3 start
+at the beginning of each replay. Readiness is the first valid TLS
+response from `/readyz` on a 100 ms poll. The elapsed time includes
+verification and deliberate refusal checks, including their setup.
+Provisioning creates a role, database and target configuration on an
+existing cluster. The separate enrollment probe includes refusals,
+new enrollment, replay and heartbeat. Metrics checks, enrollment,
+shutdown and subsequent CA replacements follow first readiness.
+
+All times are in milliseconds, rounded to the nearest millisecond.
+
+| Run | Attempt | Point and source signer | To ready | Provision | Restore | Startup | Refusal checks | Enrollment probe |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | late retained | 1390 | 31 | 809 | 108 | 366 | 24 |
+| 1 | 1 | early retained | 969 | 30 | 672 | 107 | 89 | 25 |
+| 1 | 2 | late retained | 993 | 29 | 698 | 106 | 92 | 24 |
+| 1 | 3 | late compromised | 1174 | 35 | 825 | 107 | 134 | 23 |
+| 2 | 0 | late retained | 1154 | 29 | 694 | 108 | 252 | 25 |
+| 2 | 1 | early retained | 971 | 28 | 681 | 106 | 87 | 24 |
+| 2 | 2 | late retained | 1063 | 32 | 766 | 107 | 90 | 23 |
+| 2 | 3 | late compromised | 1025 | 31 | 692 | 107 | 123 | 23 |
+
+The second run retained all receipt timings in milliseconds. Each
+inventory covered 132 tables and zero referenced disk artifacts (0 MiB).
+The early and late dumps held 126 and 127 rows, measured 742,292 and
+742,355 bytes and were 2.291 and 1.121 seconds old at observed loss.
+
+| Attempt | Verify backup | Target config | Keys | Artifacts | Preflight | pg_restore | Verify and fence | Install keys |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 24 | 11 | 2 | 0 | 28 | 274 | 325 | 15 |
+| 1 | 24 | 10 | 2 | 0 | 25 | 267 | 320 | 16 |
+| 2 | 25 | 12 | 2 | 0 | 38 | 319 | 326 | 22 |
+| 3 | 25 | 11 | 2 | 0 | 27 | 276 | 321 | 15 |
+
+Both clusters had zero extra databases before removal. Detection,
+operator decisions, independent hardware provisioning, routing and
+disk recovery remain unmeasured. These are fixture observations only.

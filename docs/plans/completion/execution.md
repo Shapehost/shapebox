@@ -11421,3 +11421,23 @@ refused three conflicting definitions without advancing the ledger,
 preserved the concurrently built index across replay and rejected the
 older migration plan. Interrupted prebuild and repair also passed.
 See [upgrade and rollback](../../operator/upgrade.md#publication-restore-history-0111).
+
+### Recovery and interruption checks on 26 December
+
+**S32.** Two [scheduled startup runs](../../reports/scheduled-fenced-2026-12-16.md#first-readiness-on-26-december)
+passed under the race detector. Each covered four restores on a separate
+cluster. The first readiness observations after verified source removal
+were 1.390 and 1.154 seconds. Independent installed recovery remains open.
+
+**S04.** The [joint fixture](../../../internal/machines/teardown_inventory_joint_integration_test.go)
+requires both cold scenarios to refuse service pre-apply after administrator
+demotion and verify it after restoration with unchanged plan files. The
+detached case expects 241 issuer comparisons. This probes the issuer after
+the walks. Installed custody and the final locked apply remain open.
+
+**S08.** The [replacement fixture](../../../internal/serviceinstall/upgrade_swap_exit_linux_test.go)
+requires 28 writer deaths across swap and restore with forwarding enabled.
+It checks staged files, live names, backup identity and reacquisition of
+three directory locks. Both Linux test binaries cross-compiled for amd64.
+Hosted execution of both fixtures remains pending. Process exit cannot
+establish power-loss durability or installed rollback readiness.

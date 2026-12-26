@@ -128,9 +128,15 @@ func prepareScheduledStartup(t *testing.T, fresh restoreTarget) (config.Config, 
 	return cfg, roots, now
 }
 
-func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config, disposition string) time.Time {
+type startupTiming struct {
+	started, ready, enrollmentStart, enrolled, checked time.Time
+	refusalChecks                                      time.Duration
+}
+
+func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config, disposition string) startupTiming {
 	t.Helper()
 	cfg, roots, now := prepareScheduledStartup(t, fresh)
+	refusalStart := time.Now()
 	// Each point has a positive startup below. A previous receipt is valid
 	// for this origin and schema but belongs to a different recovery point.
 	t.Run("missing_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
@@ -221,18 +227,22 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		}
 	}
 
+	refusalChecks := time.Since(refusalStart)
 	var original scheduledSourceNode
-	probeScheduledStartup(t, binary, fresh.configPath, cfg, roots, now, floor, func(ctx context.Context, client *http.Client, transport *http.Transport) {
+	var enrollmentStart, enrolled time.Time
+	started, ready := probeScheduledStartup(t, binary, fresh.configPath, cfg, roots, now, floor, func(ctx context.Context, client *http.Client, transport *http.Transport) {
+		enrollmentStart = time.Now()
 		original = scheduledEnrollment(t, ctx, db, prior, cfg, client, transport)
+		enrolled = time.Now()
 	})
 	checked := time.Now()
 	t.Run("ca_switch_"+strconv.Itoa(attempt), func(t *testing.T) {
 		scheduledCASwitch(t, binary, fresh, db, prior, original, floor, warning)
 	})
-	return checked
+	return startupTiming{started: started, ready: ready, enrollmentStart: enrollmentStart, enrolled: enrolled, checked: checked, refusalChecks: refusalChecks}
 }
 
-func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config, roots *x509.CertPool, now time.Time, floor int, probe func(context.Context, *http.Client, *http.Transport)) {
+func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config, roots *x509.CertPool, now time.Time, floor int, probe func(context.Context, *http.Client, *http.Transport)) (started, ready time.Time) {
 	t.Helper()
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -249,6 +259,7 @@ func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config,
 	cmd := exec.CommandContext(ctx, binary, "--config", path)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	started = time.Now()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -304,6 +315,9 @@ func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config,
 			resp.Body.Close()
 			if err != nil || resp.StatusCode != http.StatusOK || string(body) != "{\"status\":\"ready\"}\n" {
 				t.Fatal("unexpected restored control plane readiness response", resp.StatusCode, err)
+			}
+			if ready.IsZero() {
+				ready = time.Now()
 			}
 			if !restoredFloorMetrics(t, ctx, cfg.Metrics.Listen, floor, now) {
 				continue
