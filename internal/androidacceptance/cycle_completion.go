@@ -189,6 +189,10 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				return fmt.Errorf("invalid initial boot assertion")
 			}
 			initialBoot = match[1]
+		case "M6-02.input.probe_visible":
+			if initialBoot == "" {
+				return fmt.Errorf("probe observed before initial boot binding")
+			}
 		case "M0-10.cold_new_boot":
 			if a.Cycle != 0 || !a.Passed || initialBoot == "" || a.Observed == "" || a.Observed == initialBoot || coldBoot != "" {
 				return fmt.Errorf("invalid cold boot assertion")
@@ -227,6 +231,12 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		runtime := MachineRef{ID: r.Identity["machine_id"], OperationID: r.Identity["source_create_operation_id"], CurrentOperationID: c.ResumeOperationID}
 		if c.ClockSample == nil || runtime.ID == "" || !c.ClockSample.validFor(runtime) {
 			return fmt.Errorf("invalid clock sample at cycle %d", c.Cycle)
+		}
+		// The same node brackets each guest read synchronously. A later
+		// cycle includes another suspend and dwell before its clock probe.
+		// Overlap or a backwards host clock makes the ordering unprovable.
+		if i > 0 && c.ClockSample.HostBeforeUnixM <= r.Cycles[i-1].ClockSample.HostAfterUnixM {
+			return fmt.Errorf("clock sample did not advance at cycle %d", c.Cycle)
 		}
 		if skew, within := c.ClockSample.compare(r.ClockToleranceMS); !within || skew != *c.ClockSkewMS {
 			return fmt.Errorf("inconsistent clock evidence at cycle %d", c.Cycle)

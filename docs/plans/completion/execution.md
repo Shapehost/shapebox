@@ -11599,3 +11599,26 @@ top-level test. The 16 process deaths still require hosted Linux results.
 passed all four migration mismatch and three previous-attempt receipt
 cases on PostgreSQL 16.16. Both use a pin matching the supplied receipt.
 The runner now requires all seven cases by name.
+
+### Upgrade swap coverage on 26 December
+
+**S08.** The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51888775653/job/160425046325)
+at `356446414` recorded exactly 50 swap and restore interruption cases.
+The 28 managed cases and 22 unmanaged cases matched all expected file
+and directory boundaries. Backup publication has a separate test added
+later at `01cc31736`.
+
+### Placement, restore and Android evidence on 26 December
+
+**S14.** Five [placement cases](../../reports/lnx17-interrupted-placement-2026-12-14.md#replacement-during-deletion-on-26-december)
+passed three times with PostgreSQL 16.16 and the race detector. Both
+machine and disk quotas held during an uncommitted reservation release.
+
+**S23.** The [lost seal cases](../../reports/m4-recovery-2026-12-16.md#interrupted-seal-and-conflicting-lookup-on-26-december)
+compiled for Linux AMD64. The local worker run stopped at the Linux
+`openat2` journal prerequisite. Named Linux results are pending.
+
+**S31.** Live and archived Android report checks now reject the two
+[ordering errors](../../reports/m0-10-checkpoint-identity-2026-12-14.md#setup-and-clock-ordering-on-26-december)
+reproduced in simulation. Installed Android and two-host runs still
+require separate authorized capacity.

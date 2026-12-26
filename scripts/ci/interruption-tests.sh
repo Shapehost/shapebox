@@ -42,7 +42,7 @@ case "${1:-}" in
   nodeclient)
     pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|DecoderRuntime|DecoderSessionPinsAndOrdering|PublicationDecoderEvidenceContract|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
     pattern+='|^Test(UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
-    pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError)$'
+    pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
@@ -90,6 +90,8 @@ case "${1:-}" in
       TestPublicationFullJournalRefusalKeepsCollectionError
       TestPublicationCollectionStopsFetchingAtFirstGap
       TestPublicationObjectStoreOutageNeverMarksDurableAndResumes{,/before_first_put,/mid_upload,/at_manifest}
+      TestPublicationRestorePinnedImportRecoveryAndStartGate
+      TestPublicationRestorePinnedImportRecoveryAndStartGate/{success,seal_reply,seal_foreign,begin_reply,wrong_manifest,backend_mismatch,bad_grant}{,_v2}
       TestPublicationImportExportContention{,/backoff,/cancellation}
       TestPublicationWorkerRecoversLostManifestAndAcknowledgements{,/damaged_gzip_v2}
       TestPublicationWorkerRecoversLostManifestAndAcknowledgements/{manifest,complete,lost_journal,release_reply,released}{,_v2}
