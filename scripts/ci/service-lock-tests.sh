@@ -158,6 +158,7 @@ require_pass TestStagePacketIO TestStagePacketIO/{pair,roundtrip,maximum,reply_c
 require_pass TestUpgradeStageRequestRefusal TestUpgradeStageRequestRefusal/{empty,oversize,whitespace,duplicate,unknown,version,plan,boot,attempt,bad_plan,bad_boot,zero_attempt,upper_attempt,short_attempt,missing_attempt,sequence_zero,sequence_high,replay,early_plan,late_begin,verified,operation,missing_from,extra_from,expired,over_limit,zone,fraction,value}
 require_pass TestUpgradeStageResponseRefusal TestUpgradeStageResponseRefusal/{empty,oversize,whitespace,version,plan,boot,attempt,sequence,operation,from,until,missing,zero_time,zone,fraction,instant_ok,begin,forward,release,zero,signed,leading_zero,overflow,boundary_ok}
 require_pass TestStageRetirement TestStageRetirement/{forward,not_waiting,failed,canceled,lost_reply}
+require_pass TestSupervisorPoll TestSupervisorPoll/{immediate,last_retry,readable,persistent,other_error}
 require_pass TestStageDescriptors TestStageDescriptors/{cloexec,same_file,duplicate_socket,reopened_image,closed,nil}
 require_pass TestUpgradeStageExec TestUpgradeStageExec/{success,probe,probe_to_installer,installer_to_probe,wrong_plan,wrong_image,wrong_source,refused_boundary,wrong_reply}
 require_pass TestUpgradeStagePacket TestUpgradeStagePacket/{begin,plan,intent,staged,admission_closed,helper_quiescent,helper_stopped,swap_intent,swapped,helper_started,rollback_intent,boundary,release,forward}

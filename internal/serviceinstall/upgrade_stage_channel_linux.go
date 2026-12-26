@@ -109,7 +109,7 @@ func serveStageSession(ctx context.Context, socket *os.File, pid int, image upgr
 	defer unix.Close(fd)
 	live := func() bool {
 		var parent, child unix.Stat_t
-		n, e := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0)
+		n, e := supervisorPoll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, unix.Poll)
 		return e == nil && n == 0 && unix.Stat("/proc/self/exe", &parent) == nil && interruptedStamp(parent) == image &&
 			unix.Stat("/proc/"+strconv.Itoa(pid)+"/exe", &child) == nil && interruptedStamp(child) == image && !upgradeReviewExpired(ctx)
 	}

@@ -483,3 +483,31 @@ func TestStageDescriptors(t *testing.T) {
 		})
 	}
 }
+
+func TestSupervisorPoll(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		interrupts, events int
+		err                error
+	}{
+		{"immediate", 0, 0, nil}, {"last_retry", 8, 0, nil}, {"readable", 2, 1, nil}, {"persistent", 9, 0, unix.EINTR}, {"other_error", 0, 0, unix.EBADF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			fds := []unix.PollFd{{Fd: 42, Events: unix.POLLIN}}
+			n, err := supervisorPoll(fds, func(got []unix.PollFd, timeout int) (int, error) {
+				calls++
+				if calls > 9 || timeout != 0 || len(got) != 1 || got[0] != fds[0] {
+					t.Fatal("changed poll scope or retry bound")
+				}
+				if calls <= tc.interrupts {
+					return 0, unix.EINTR
+				}
+				return tc.events, tc.err
+			})
+			if calls != min(tc.interrupts+1, 9) || n != tc.events || err != tc.err {
+				t.Fatal("wrong poll result", calls, n, err)
+			}
+		})
+	}
+}

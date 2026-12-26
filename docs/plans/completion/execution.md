@@ -13541,3 +13541,13 @@ the original evidence before teardown.
 The [rerun at the original revision](https://github.com/Shapehost/shapebox/actions/runs/52013512481/job/160830359355)
 passed in 87.06 seconds for the extended case. That run stayed below
 the process limit, so it did not exercise the longer fixture lifetime.
+
+## Independent stage checks on 26 December
+
+At `4a620e061` the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/52017296948/job/160833218436)
+passed 33 source digest cases, six process exchanges including a
+mismatched source, eight forward journal checks and five local
+observation cases. The latter covered a future sample, a changed intent
+time, a future dispatch boundary, lost peer and a valid timeline.
+The journal cases used standalone fixtures. Installed file ownership,
+supervisor provisioning and live interruption remain unverified.

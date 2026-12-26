@@ -1038,6 +1038,28 @@ git log --first-parent --format='%H %P' f3b7566ea..87927b25b
 These observations cover the recorded updates only. They do not test
 a rejected push or resolve the [earlier integration review](#integration-review-still-open).
 
+### Enforcement through PR 1292
+
+On 26 December 2026 at 22:33 UTC both branches reported protection.
+The effective rules and parameters matched active ruleset
+[29519131](https://github.com/Shapehost/shapebox/rules/29519131).
+The five required checks still used Actions app 15368 with strict
+updates. Administrator bypass was limited to pull requests.
+The integration branch remained at `338161069` with no suites in the
+preceding week.
+
+Using the month filter on the same rule suites endpoint, the review
+matched all 82 subsequent first-parent merges from `87927b25b`
+exclusive through [#1292](https://github.com/Shapehost/shapebox/pull/1292)
+at `5840dc0618a33cb554c3b9dcf515222c0e845f3e`. Each suite matched
+the first parent and the resulting merge. All 328 evaluations reported
+`pass` under the same ruleset. Each merge had exactly two parents and
+the same tree as the second parent. The first and last suite IDs were
+`5865826340` and `6092394315`.
+
+This review covers recorded main updates only. It leaves the earlier
+integration review open. Repeat the check at release.
+
 ### Earlier observations
 
 A read-only API check on 13 December 2026 at 22:28 UTC found that
