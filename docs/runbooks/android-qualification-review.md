@@ -64,8 +64,11 @@ clock. Before writing, it checks that the current qualification ID and
 generation match both the challenge and the receipt. The two database
 epochs must agree and be positive. These are the same checks performed
 during offline review. A mismatch stops capture without writing a file.
-The collector saves the exact query output in a new 0600 file and prints only
-a JSON object containing `capture_sha256`. On failure retain any partial
+The collector checks the request bytes and the identity of both private
+directories again after the query. It creates a new 0600 file exclusively,
+syncs the file and its directory and reads back the exact query output.
+Only after those checks does it print a JSON object containing
+`capture_sha256`. On failure retain any partial
 file privately and do not use it as evidence. This step cannot independently
 establish the identity of the database or verify the receipt contents.
 
@@ -148,6 +151,15 @@ verifier requires the entire release to match and a nonempty build
 description. The preflight snapshot supplies no independent build
 description. This comparison is separate from checking the Android
 guest kernel SHA-256. Use a matching wrapper and verifier build.
+
+The wrapper rereads the pinned `services.json`. When the approved service
+enables `resource_envelope`, the receipt must include the same resource
+policy, fleet capacity including UID and GID bases, and qualification
+reserve. The observed host memory total in bytes must match the preflight
+snapshot. The [runtime checks](../../internal/hostruntime/resource_envelope.go)
+also validate the measured cgroups and executable. When the flag is false
+or omitted, the receipt must omit the envelope. That case supplies no
+evidence of enforced resource limits.
 
 The wrapper also rereads the pinned smoke profile. The verifier derives the
 [qualification lane](../../internal/hostruntime/qualification_lane.go)
