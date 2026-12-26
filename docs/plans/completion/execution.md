@@ -11498,3 +11498,22 @@ checks passed. Process execution still needs hosted evidence.
 under the race detector including guest parser and boot artifact checks.
 The [disk timing requirements](../../reports/scheduled-fenced-2026-12-16.md#disk-recovery-measurements-required-on-26-december)
 still need a hosted run. No guest boot or independent recovery is claimed.
+
+### Source shutdown and retention evidence on 26 December
+
+**S01 and S04.** The [source check](../../../internal/machines/teardown_inventory_snapshot.go)
+reconstructs the stop from the captured incarnation. PostgreSQL 16.16
+race tests passed for ordinary history, fork review, mixed owners and
+warm sources. Moving the stop request before admission or past observation,
+moving completion past capture issue, and changing a request digest,
+observation digest, applied receipt or compute release each refused
+the entire affected history. This verifies database evidence only.
+
+**S32.** Eleven [schedule tests](../../../internal/cprecovery/schedule_test.go)
+passed under the race detector. A prior v1 record retained the exact
+off-site timestamp. Duplicate timestamps, incorrect case and invalid
+UTF-8 produced zero. Introducing a pending-copy marker after the scan,
+during incomplete removal, at the final verified deletion or at the
+deletion limit triggered a refusal and a fresh inventory. The tests
+checked the snapshot timestamp, incomplete alert and completed deletion
+count in the parsed metrics. See [retention](../../runbooks/control-plane-backup-schedule.md).
