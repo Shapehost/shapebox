@@ -13190,3 +13190,17 @@ and installed recovery remain open.
 The [Linux operator job](https://github.com/Shapehost/shapebox/actions/runs/51969538169/job/160681042803)
 passed 30 constructor cases, 55 channel checks, 18 review cases and six
 confirmation exchanges at `de9488df2`.
+
+## S08 candidate guest limits on 26 December
+
+The [candidate limits probe](../../design/upgrade-interruption-review.md#candidate-guest-limits-on-26-december)
+passed three local runs of the helper route, legacy and explicit
+runtime profiles, 20 installer comparisons and the existing stopped
+stack tests. Three independent changes to otherwise valid limits were
+distinguished from 16 uncertain responses and one exact match.
+Linux AMD64 vet and test compilation passed for the helper client,
+CLI and installer. Linux process and staged CLI execution remain pending.
+No installed service changed.
+
+The [Linux custody job](https://github.com/Shapehost/shapebox/actions/runs/51970374706/job/160683664720)
+passed all eight first-publication timing cases at `dae77682c`.

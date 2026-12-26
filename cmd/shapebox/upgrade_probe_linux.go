@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/localhelper"
 	"github.com/shapehost/shapebox/internal/serviceinstall"
@@ -19,10 +20,14 @@ var (
 	errUpgradeProbeIdentity = errors.New("upgrade probe requires the node account alone")
 )
 
-// The parent supplies only the already observed helper PID. The child
+// The parent supplies the observed PID and, for limits, a nonce. The child
 // cannot select a socket or request any operation beyond observation.
 func runUpgradeProbeChild(args []string, out io.Writer, command serviceinstall.UpgradeProbeCommand) error {
-	if len(args) != 1 {
+	if command == serviceinstall.UpgradeProbeCandidateLimits {
+		if len(args) != 2 || !hostruntime.ValidLimitsChallenge(args[1]) {
+			return errUpgradeProbePID
+		}
+	} else if len(args) != 1 {
 		return errUpgradeProbePID
 	}
 	pid, err := strconv.ParseInt(args[0], 10, 32)
@@ -39,6 +44,12 @@ func runUpgradeProbeChild(args []string, out io.Writer, command serviceinstall.U
 	defer cancel()
 	const socket = "/run/shapebox-helper/helper.sock"
 	switch command {
+	case serviceinstall.UpgradeProbeCandidateLimits:
+		c, err := localhelper.CandidateLimitsProcess(ctx, socket, int(pid), args[1])
+		if err != nil {
+			return errors.New("upgrade candidate limits unavailable")
+		}
+		return writeUpgradeObservation(ctx, out, c)
 	case serviceinstall.UpgradeProbeStoppedStack:
 		stack, err := localhelper.StoppedStackProcess(ctx, socket, int(pid))
 		if err != nil || !stack.Valid() {

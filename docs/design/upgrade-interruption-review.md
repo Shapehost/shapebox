@@ -1319,3 +1319,29 @@ after appending intent stops recovery before dispatch. The existing
 stopped-stack digest has no independent negative result that identifies
 a failed candidate. Even a well-formed digest from the original generation
 cannot authorize a stop. Installed envelope apply remains disabled.
+
+## Candidate guest limits on 26 December
+
+The read-only [candidate probe](../../internal/serviceinstall/upgrade_probe_linux.go)
+uses a fresh 32-byte challenge. The node-account child contacts the root
+helper at the reviewed PID and uses the existing fixed socket. The
+[helper](../../internal/hostruntime/candidate_limits.go) derives its stack
+digest and effective runtime profile from one stopped policy observation.
+It returns the three guest limits produced by the same calculation used
+during cgroup setup. These are prospective values. They cannot establish
+the live resource hierarchy or current enforcement.
+
+For class (ii) the profile is unchanged. The [comparison](../../internal/serviceinstall/upgrade_candidate_limits.go)
+requires the signed target transition, exact stopped stack, original
+device, replacement inode, same profile and matching challenge. It
+compares memory plus overhead in bytes, CPU quota at a 100000 microsecond
+period and the PID limit. Only a different complete set of values within
+the supported shape bounds indicates incompatible guest limits.
+Malformed values, unsupported periods, changed identities and transport
+failures yield no verdict. The original stopped stack protocol remains
+available for source and restored helpers.
+
+The writer does not act on this comparison. Before using it for recovery,
+verify candidate support, bracket the exchange with service and resource
+continuity checks and test interruption under exclusive service control.
+Full running generation and independent heartbeat checks remain required.

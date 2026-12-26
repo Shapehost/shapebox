@@ -33,6 +33,25 @@ func processListener(t *testing.T, mode string) (context.Context, string, int) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			if r.URL.Path == candidateLimitsPath {
+				c := limitsFixture()
+				switch reply {
+				case "valid":
+					serveCandidateLimits(w, r, func(context.Context, string) (hostruntime.CandidateLimits, error) { return c, nil })
+				case "duplicate":
+					b, _ := json.Marshal(c)
+					io.WriteString(w, `{"version":1,`+string(b[1:]))
+				case "stale":
+					c.Challenge = c.ProfileSHA256
+					json.NewEncoder(w).Encode(c)
+				case "trailing":
+					json.NewEncoder(w).Encode(c)
+					io.WriteString(w, "{}")
+				default:
+					json.NewEncoder(w).Encode(stoppedStackFixture())
+				}
+				return
+			}
 			if r.RequestURI == stoppedStackPath {
 				switch reply {
 				case "generation":
@@ -240,6 +259,39 @@ func TestStoppedStackProcess(t *testing.T) {
 				requireZero(got, err)
 				return err
 			})
+		})
+	}
+}
+
+func TestCandidateLimitsProcess(t *testing.T) {
+	for _, mode := range []string{"valid", "duplicate", "stale", "trailing", "stack"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, path, pid := processListener(t, mode)
+			want := limitsFixture()
+			zero := func(got hostruntime.CandidateLimits, err error) {
+				t.Helper()
+				if err == nil || got != (hostruntime.CandidateLimits{}) {
+					t.Fatal("unexpected candidate evidence")
+				}
+			}
+			check := CandidateLimitsProcess
+			if os.Geteuid() != 0 {
+				zero(check(ctx, path, pid, want.Challenge))
+				check = func(ctx context.Context, path string, pid int, q string) (hostruntime.CandidateLimits, error) {
+					return candidateLimitsForPeer(ctx, path, clientPeer{uid: uint32(os.Geteuid()), pid: pid}, q)
+				}
+			}
+			got, err := check(ctx, path, pid, want.Challenge)
+			if mode != "valid" {
+				zero(got, err)
+				return
+			}
+			if err != nil || got != want {
+				t.Fatal(err, got)
+			}
+			zero(CandidateLimitsProcess(ctx, path, 1, want.Challenge))
+			zero(check(ctx, path, pid, ""))
+			requireReplacementRefusal(t, ctx, path, func() error { g, e := check(ctx, path, pid, want.Challenge); zero(g, e); return e })
 		})
 	}
 }

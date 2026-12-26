@@ -66,6 +66,7 @@ func serveConfigured(ctx context.Context, c Config, delegated bool) (resultErr e
 	var smoke smokeOperation
 	var generation generationOperation
 	var stoppedStack stoppedStackOperation
+	var limits candidateLimitsOperation
 	var lookup smokeOperation
 	var fence fenceOperation
 	if c.SmokeProfileFile != "" {
@@ -158,6 +159,9 @@ func serveConfigured(ctx context.Context, c Config, delegated bool) (resultErr e
 		// but cannot measure the node process. Never give it to a generation
 		// consumer or inject resourceContext into this one observation.
 		if runtime != nil && c.ResourcePolicy != nil {
+			limits = func(ctx context.Context, challenge string) (hostruntime.CandidateLimits, error) {
+				return hostruntime.ObserveCandidateLimitsWithPolicy(ctx, qualificationProfile, policy, challenge)
+			}
 			stoppedStack = func(ctx context.Context) (hostruntime.StoppedStackObservation, error) {
 				return hostruntime.ObserveStoppedStackWithPolicy(ctx, qualificationProfile, policy)
 			}
@@ -171,7 +175,7 @@ func serveConfigured(ctx context.Context, c Config, delegated bool) (resultErr e
 			}
 		}
 	}
-	return serveWithStack(ctx, c, stoppedStack, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke, generation, lookup, fence, runtime)
+	return serveWithStack(ctx, c, stoppedStack, limits, func(ctx context.Context) (installer.Snapshot, error) { return installer.Observe(ctx, config) }, smoke, generation, lookup, fence, runtime)
 }
 func serve(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error)) error {
 	return serveWithSmoke(ctx, c, observe, nil)
@@ -184,10 +188,10 @@ func serveWithSmoke(ctx context.Context, c Config, observe func(context.Context)
 	return serveWithOperations(ctx, c, observe, smoke, generation, nil, nil)
 }
 func serveWithOperations(ctx context.Context, c Config, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generation generationOperation, lookup smokeOperation, fence fenceOperation, runtimes ...*runtimeHandler) error {
-	return serveWithStack(ctx, c, nil, observe, smoke, generation, lookup, fence, runtimes...)
+	return serveWithStack(ctx, c, nil, nil, observe, smoke, generation, lookup, fence, runtimes...)
 }
 
-func serveWithStack(ctx context.Context, c Config, stoppedStack stoppedStackOperation, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generation generationOperation, lookup smokeOperation, fence fenceOperation, runtimes ...*runtimeHandler) error {
+func serveWithStack(ctx context.Context, c Config, stoppedStack stoppedStackOperation, limits candidateLimitsOperation, observe func(context.Context) (installer.Snapshot, error), smoke smokeOperation, generation generationOperation, lookup smokeOperation, fence fenceOperation, runtimes ...*runtimeHandler) error {
 	// BRW-11: no child started while serving inherits NOTIFY_SOCKET.
 	if err := DetachServiceNotification(); err != nil {
 		return err
@@ -360,12 +364,16 @@ func serveWithStack(ctx context.Context, c Config, stoppedStack stoppedStackOper
 			runtime.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path == "/v1/linux-smoke/generation" || r.URL.Path == stoppedStackPath {
+		if r.URL.Path == "/v1/linux-smoke/generation" || r.URL.Path == stoppedStackPath || r.URL.Path == candidateLimitsPath {
 			select {
 			case smokeSlots <- struct{}{}:
 				defer func() { <-smokeSlots }()
 			default:
 				http.Error(w, "smoke busy", 503)
+				return
+			}
+			if r.URL.Path == candidateLimitsPath {
+				serveCandidateLimits(w, r, limits)
 				return
 			}
 			if r.URL.Path == stoppedStackPath {
