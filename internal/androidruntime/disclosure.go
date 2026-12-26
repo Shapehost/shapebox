@@ -67,6 +67,7 @@ func TemplateLimitations() Limitations {
 			"No Google Play services, Play Store or Play Integrity; apps that require them are unsupported.",
 			"Software rendering only; no GPU acceleration and no graphics or gaming performance claims.",
 			"Single fixed 720x1280 display; rotation swaps to 1280x720, resolution and density cannot be changed.",
+			"The native RFB viewer waits at least two seconds between screen captures. Updates can take longer. The viewer does not support clipboard sharing or multi-touch. Use the separate text action for typing.",
 			"ADB is bound to guest loopback for readiness and bounded actions only; no raw ADB access or tunnel is offered.",
 			"Runtime acceptance is pending: this template has not yet passed a reviewed acceptance run on a managed Android node. The value is fixed in source, not measured, and changes only by a reviewed code change after such a run.",
 		},

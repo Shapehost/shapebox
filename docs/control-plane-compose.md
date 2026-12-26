@@ -59,7 +59,7 @@ docker compose -f packaging/compose.yaml up -d postgres control-plane
 docker compose -f packaging/compose.yaml --profile tools run --rm bootstrap
 ```
 
-Initialization runs only when explicitly requested and refuses either nonempty volume. It must not be rerun to reset passwords or repair partial state. The root initializer has only CHOWN beyond its dropped capability set, no network, and access only to its two named volumes. The application runs with no capabilities and read-only root/config mounts. The explicit bootstrap service mounts configuration writable solely for its protected bootstrap output; it creates no default account.
+Initialization runs only when explicitly requested and refuses either nonempty volume. If the initializer observes cancellation during ownership transfer or directory sync, it attempts to restore the original owners and modes and remove its own entries while holding both locks. A process kill or storage failure can leave partial state. Preserve any remaining files for review. It must not be rerun to reset passwords or repair partial state. The root initializer has only CHOWN beyond its dropped capability set, no network, and access only to its two named volumes. The application runs with no capabilities and read-only root/config mounts. The explicit bootstrap service mounts configuration writable solely for its protected bootstrap output; it creates no default account.
 
 Retrieve the public certificate and single-use token into an already-created private host directory using `docker compose cp`, not stdout:
 
