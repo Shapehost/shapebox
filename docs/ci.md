@@ -327,7 +327,10 @@ The separate supervisor EOF and cancellation tests isolate channel loss.
 The [supervisor cases](../internal/serviceinstall/upgrade_supervisor_linux_test.go)
 use a direct child and an inherited descriptor. The step requires passes
 for the live peer, failed handoffs, deadline checks, cancellation and
-thaw after cancellation. The fleet dispatch tests also require refusal
+thaw after cancellation. Two cases change the expected executable
+identity during forward work and cleanup and require permanent refusal.
+A third holds a real child past the forward deadline and checks that
+cleanup can still run. The fleet dispatch tests also require refusal
 on authority loss between releasing the lock and starting the helper.
 
 The [rollback observer tests](../internal/serviceinstall/upgrade_restore_fleet_linux_test.go)

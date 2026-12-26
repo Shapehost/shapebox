@@ -12708,3 +12708,13 @@ Linux AMD64 vet, shell syntax, host path inventory, outbox and fleet
 dispatch checks passed locally. The added capture, restart comparison
 and listener cases require Linux CI. Independent registration provisioning,
 service exclusion and a timed installed rollback remain open.
+
+### S08 supervisor image continuity on 26 December
+
+The [launcher and installer](../../design/upgrade-interruption-review.md#launcher-rehearsal-on-26-december)
+share the executable and channel checks. A forward timeout leaves the
+supervised cleanup interval available. Linux AMD64 vet, shell syntax,
+host path inventory, outbox and fleet dispatch passed locally. The two
+image mismatch cases and delayed cleanup case require hosted Linux.
+Neither the launcher check nor these fixtures perform an installed
+freeze, update or rollback. The service exclusion requirement remains open.

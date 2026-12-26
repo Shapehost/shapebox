@@ -203,6 +203,8 @@ checks its launcher's lifetime through cleanup. A
 exercises the compiled launcher without changing a service. The
 [rollback observer](execution.md#s08-rollback-fleet-observation-on-26-december)
 compares the restored helper with a live sample taken before shutdown.
+The [installed preflight](execution.md#s08-supervisor-image-continuity-on-26-december)
+also checks the launcher executable through cleanup.
 Installed service exclusion and rehearsal remain open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)

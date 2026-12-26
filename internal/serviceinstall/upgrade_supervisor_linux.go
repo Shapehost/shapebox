@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"strconv"
 	"sync"
 	"time"
 
@@ -22,6 +23,7 @@ type upgradeSupervisor struct {
 	mu              sync.Mutex
 	socket, process *os.File
 	parent          int
+	image           upgradeJournalStamp
 	lifetime        context.Context
 	until           time.Time
 	stopped, lost   bool
@@ -213,6 +215,17 @@ func (s *upgradeSupervisor) checkChannel(ctx context.Context, thaw bool) error {
 	// Async preemption can interrupt a zero-timeout poll.
 	for retry := 0; err == unix.EINTR && retry < 8; retry++ {
 		n, err = unix.Poll(fds, 0)
+	}
+	// A pidfd survives exec. Once the launcher image is bound, require
+	// both processes to keep it even while unwinding a freezer request.
+	if s.image != (upgradeJournalStamp{}) {
+		var parent, child unix.Stat_t
+		if unix.Stat("/proc/"+strconv.Itoa(s.parent)+"/exe", &parent) != nil ||
+			unix.Stat("/proc/self/exe", &child) != nil ||
+			interruptedStamp(parent) != s.image || interruptedStamp(child) != s.image {
+			s.lost = true
+			return ErrRecoveryRequired
+		}
 	}
 	if err != nil || n != 0 || os.Getppid() != s.parent || !time.Now().Before(s.until) {
 		s.lost = true

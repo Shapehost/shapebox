@@ -41,32 +41,37 @@ func CheckUpgradeLauncherChild(args []string, out io.Writer) error {
 	}
 	unix.CloseOnExec(3)
 	unix.CloseOnExec(4)
-	file := os.NewFile(3, "launcher executable")
-	stamp, err := upgradeLauncherStamp(file)
-	if file.Close() != nil || err != nil {
-		unix.Close(4)
-		return ErrRecoveryRequired
-	}
-	supervisor, err := acceptUpgradeSupervisor(ctx, os.NewFile(4, "launcher child"), reviewed, boot)
+	supervisor, err := acceptUpgradeLauncher(ctx, os.NewFile(3, "launcher executable"), os.NewFile(4, "launcher child"), reviewed, boot)
 	if err != nil {
-		return ErrRecoveryRequired
-	}
-	// Peer credentials and the pidfd identify the launcher. Require it to
-	// still be executing the same pinned binary through our acknowledgement.
-	parent := "/proc/" + strconv.Itoa(supervisor.parent) + "/exe"
-	matches := func() bool {
-		var current unix.Stat_t
-		return unix.Stat(parent, &current) == nil && interruptedStamp(current) == stamp && supervisor.check(ctx) == nil
-	}
-	if !matches() {
-		supervisor.Close()
 		return ErrRecoveryRequired
 	}
 	reply := upgradeLauncherReply(reviewed, boot, deadline, os.Getpid())
 	n, err := io.WriteString(out, reply)
-	ok := err == nil && n == len(reply) && matches()
+	ok := err == nil && n == len(reply) && supervisor.check(ctx) == nil
 	if supervisor.Close() != nil || !ok || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
 	return nil
+}
+
+// Both rehearsal and installed preflight consume the same two inherited
+// descriptors exactly once. Never accept a channel alone for either path.
+func acceptUpgradeLauncher(ctx context.Context, binary, channel *os.File, reviewed, boot string) (*upgradeSupervisor, error) {
+	stamp, err := upgradeLauncherStamp(binary)
+	if binary == nil || binary.Close() != nil || err != nil {
+		if channel != nil {
+			channel.Close()
+		}
+		return nil, ErrRecoveryRequired
+	}
+	s, err := acceptUpgradeSupervisor(ctx, channel, reviewed, boot)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	s.image = stamp
+	if s.check(ctx) != nil {
+		s.Close()
+		return nil, ErrRecoveryRequired
+	}
+	return s, nil
 }

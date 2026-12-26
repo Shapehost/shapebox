@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const upgradeSupervisorChild = "SHAPEBOX_TEST_UPGRADE_SUPERVISOR"
@@ -33,7 +35,10 @@ func TestUpgradeSupervisor(t *testing.T) {
 		journalOK(t, err)
 		defer parent.Close()
 		defer child.Close()
-		a := installedUpgradeAttempt{supervision: child}
+		image, err := os.Open("/proc/self/exe")
+		journalOK(t, err)
+		defer image.Close()
+		a := installedUpgradeAttempt{supervision: child, launcherImage: image}
 		result, err := a.run(ctx, "", upgradeIssuerWitness{}, upgradeCurrentSource{}, upgradeIssuerHead{}, nil, upgradeProposal{}, reviewed, upgradeProjectionApproval{})
 		if !errors.Is(err, ErrRecoveryRequired) || result.Valid() {
 			t.Fatal("malformed proposal reached installer")
@@ -41,13 +46,16 @@ func TestUpgradeSupervisor(t *testing.T) {
 		if _, err := child.Stat(); !errors.Is(err, os.ErrClosed) {
 			t.Fatal("malformed proposal retained channel", err)
 		}
+		if _, err := image.Stat(); !errors.Is(err, os.ErrClosed) {
+			t.Fatal("malformed proposal retained launcher image", err)
+		}
 	})
 	t.Run("unbounded", func(t *testing.T) {
 		if parent, child, err := newUpgradeSupervisor(context.Background(), reviewed, boot); err == nil || parent != nil || child != nil {
 			t.Fatal("created an unbounded supervisor")
 		}
 	})
-	for _, name := range []string{"live", "eof", "launcher_cancel", "unexpected_data", "canceled", "wrong_plan", "wrong_boot", "expired", "non_parent", "extended_deadline", "short_margin", "thaw_eof", "thaw_data", "thaw_overrun"} {
+	for _, name := range []string{"live", "eof", "launcher_cancel", "unexpected_data", "canceled", "wrong_plan", "wrong_boot", "expired", "non_parent", "extended_deadline", "short_margin", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "late_cleanup"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
@@ -59,7 +67,16 @@ func TestUpgradeSupervisor(t *testing.T) {
 			defer child.Close()
 			exe, err := os.Executable()
 			journalOK(t, err)
-			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestUpgradeSupervisor$")
+			forward := time.Now().Add(25 * time.Second)
+			if name == "late_cleanup" {
+				forward = time.Now().Add(100 * time.Millisecond)
+			}
+			lifetime, finish := upgradeChildLifetime(ctx, forward)
+			defer finish()
+			if end, ok := lifetime.Deadline(); !ok || !end.Equal(forward.Add(30*time.Second)) {
+				t.Fatal("missing reserved cleanup interval")
+			}
+			cmd := exec.CommandContext(lifetime, exe, "-test.run=^TestUpgradeSupervisor$")
 			cmd.Env = []string{upgradeSupervisorChild + "=" + name}
 			cmd.ExtraFiles = []*os.File{child}
 			var log bytes.Buffer
@@ -89,12 +106,19 @@ func TestUpgradeSupervisor(t *testing.T) {
 			journalOK(t, signal.Close())
 			journalOK(t, resume.Close())
 			switch name {
-			case "live", "eof", "launcher_cancel", "unexpected_data", "canceled", "expired", "thaw_eof", "thaw_data", "thaw_overrun":
+			case "live", "eof", "launcher_cancel", "unexpected_data", "canceled", "expired", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "late_cleanup":
 				var b [1]byte
 				if _, err := io.ReadFull(ready, b[:]); err != nil || b[0] != 'R' {
 					t.Fatal("child did not accept supervisor", err)
 				}
 				switch name {
+				case "late_cleanup":
+					// Keep the real child blocked until forward time is gone.
+					// Its final check must still be able to authorize thaw.
+					expired, stop := context.WithDeadline(ctx, forward)
+					defer stop()
+					<-expired.Done()
+					journalOK(t, lifetime.Err())
 				case "launcher_cancel":
 					revoke()
 					select {
@@ -161,11 +185,16 @@ func testUpgradeSupervisorChild(t *testing.T, mode, reviewed, boot string) {
 		return
 	}
 	journalOK(t, err)
+	if mode == "image_drift" || mode == "thaw_image_drift" {
+		var st unix.Stat_t
+		journalOK(t, unix.Stat("/proc/self/exe", &st))
+		supervisor.image = interruptedStamp(st)
+	}
 	journalOK(t, supervisor.check(ctx))
 	ready, resume := os.NewFile(4, "ready"), os.NewFile(5, "resume")
 	defer ready.Close()
 	defer resume.Close()
-	if mode == "thaw_eof" || mode == "thaw_data" {
+	if mode == "thaw_eof" || mode == "thaw_data" || mode == "thaw_image_drift" {
 		cancel()
 		cleanup, stop := context.WithTimeout(t.Context(), 5*time.Second)
 		defer stop()
@@ -187,7 +216,7 @@ func testUpgradeSupervisorChild(t *testing.T, mode, reviewed, boot string) {
 		return
 	case "canceled":
 		cancel()
-	case "expired":
+	case "expired", "late_cleanup":
 		expired, done := context.WithDeadline(ctx, time.Now().Add(-time.Second))
 		defer done()
 		ctx = expired
@@ -195,7 +224,21 @@ func testUpgradeSupervisorChild(t *testing.T, mode, reviewed, boot string) {
 	fresh, done := context.WithTimeout(t.Context(), time.Second)
 	defer done()
 	switch mode {
-	case "canceled", "expired":
+	case "image_drift", "thaw_image_drift":
+		check := supervisor.check
+		if mode == "thaw_image_drift" {
+			check = supervisor.checkThaw
+		}
+		original := supervisor.image
+		supervisor.image.Ino++
+		if check(fresh) == nil {
+			t.Fatal("accepted a changed launcher image")
+		}
+		supervisor.image = original
+		if supervisor.checkThaw(fresh) == nil {
+			t.Fatal("restoring the image revived thaw authority")
+		}
+	case "canceled", "expired", "late_cleanup":
 		if supervisor.check(ctx) == nil {
 			t.Fatal("expired forward step accepted")
 		}

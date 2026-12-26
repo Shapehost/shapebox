@@ -1199,7 +1199,7 @@ synchronously before relinquishing control. The channel carries no
 administrator session.
 
 The [installer](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
-consumes the inherited descriptor even on refusal. It requires the socket
+consumes both inherited descriptors even on refusal. It requires the socket
 creator and packet sender to be its direct root parent, pins that process
 with a pidfd and checks both descriptors without waiting. Unexpected
 traffic, disconnect or parent exit invalidates the attempt. Checks bracket
@@ -1237,6 +1237,18 @@ after its bounded reply. The parent compares the reply with the
 reviewed digest, boot, deadline and PID from the launch. It refuses
 an unsuccessful exit or any diagnostic output and waits for every
 started child. The forward exchange has at most 30 seconds.
+
+The rehearsal and private installed attempt share one acceptance
+function. Each consumes an executable descriptor and the channel.
+A pidfd stays live across exec, so every subsequent channel check also
+compares both running executables with the original device, inode,
+change time and size. An image mismatch permanently invalidates the
+channel, including for thaw.
+
+The parent rejects late success. It allows up to 30 additional seconds
+for cleanup before killing a stalled child, bounded by the original
+supervisor deadline. Revoking supervision ends that interval immediately.
+The read-only rehearsal itself has no freezer authority.
 
 This [operator check](../operator/upgrade.md#check-the-local-supervisor-channel)
 cannot enter the installed writer. That path still requires a trusted

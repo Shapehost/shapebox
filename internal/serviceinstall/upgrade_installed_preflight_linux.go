@@ -19,32 +19,32 @@ import (
 type installedUpgradeAttempt struct {
 	operator *installedOperator
 	// Consumed by run. A live launcher cannot substitute for exclusive.
-	supervision                           *os.File
+	launcherImage, supervision            *os.File
 	opt, units, config, freezeDir, source *os.File
 	exclusive                             func(context.Context) error
 }
 
 func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval) (terminal upgradegrant.Terminal, resultErr error) {
 	var zero upgradegrant.Terminal
-	if a.supervision == nil {
-		return zero, ErrRecoveryRequired
-	}
 	// Refuse malformed proposals without leaving an inherited endpoint open.
 	defer func() {
+		if a.launcherImage != nil {
+			a.launcherImage.Close()
+		}
 		if a.supervision != nil {
 			a.supervision.Close()
 		}
 	}()
 	var plan upgradeJournalPlan
 	var e upgradePlanEvidence
-	if upgradeReviewExpired(ctx) || a.exclusive == nil || !a.operator.available() || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
+	if a.launcherImage == nil || a.supervision == nil || upgradeReviewExpired(ctx) || a.exclusive == nil || !a.operator.available() || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
 		return zero, ErrRecoveryRequired
 	}
 	if !s.boundedPins() || len(rows) > 1024 {
 		return zero, ErrRecoveryRequired
 	}
-	supervisor, err := acceptUpgradeSupervisor(ctx, a.supervision, reviewed, e.Generation.BootID)
-	a.supervision = nil
+	supervisor, err := acceptUpgradeLauncher(ctx, a.launcherImage, a.supervision, reviewed, e.Generation.BootID)
+	a.launcherImage, a.supervision = nil, nil
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
