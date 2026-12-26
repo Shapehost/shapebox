@@ -506,3 +506,25 @@ delivery 44.6 ms, start refusal and import 2,463.3 ms, journal checks and
 close 0.6 ms and reopen through authorization 59.3 ms. These intervals
 overlap the table totals. Authorization ends the measurement before
 launch. A live recovery time objective still needs an installed trial.
+
+### Startup refusals with matching receipt pins on 26 December
+
+The [startup fixture](../../internal/cprecovery/scheduled_startup_integration_test.go)
+passed under the race detector in 21.59 seconds with separate PostgreSQL
+16.16 clusters on one machine. For each of four restore attempts, the
+current receipt first matched the restored database. A copy with a changed
+migration plan digest and a fresh pin passed receipt loading. The binary
+then refused the database comparison before migration or the owner-role
+warning.
+
+For attempts 1 through 3, the previous receipt with its original pin
+passed loading and the migration comparison. The current keys matched
+the current receipt and failed the earlier one. The binary emitted the
+expected preparation warning and refused the installed keys. The last
+two attempts used the same recovery point under different signer policies.
+
+All seven negative launches required exit status 1, empty stdout and the
+exact diagnostic for that stage. Each valid startup still reached readiness
+and exercised enrollment. No extra databases remained and both clusters
+were removed. This test exercises receipt binding on loopback. Independent
+target and custody evidence remain open.

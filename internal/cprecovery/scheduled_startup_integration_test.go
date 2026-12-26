@@ -31,6 +31,7 @@ import (
 
 const keyRefusal = "control plane failed: restored installation keys are missing, do not match the restored metadata, or are the source installation's keys\n"
 const scheduledReceiptRefusal = "control plane failed: restored installation receipt is missing, incomplete or does not match configuration\n"
+const scheduledDatabaseRefusal = "control plane failed: restored installation database does not match its receipt\n"
 
 // Require the exact startup stage. A timeout or unrelated failure cannot
 // prove refusal. Run waits for the child even if the deadline kills it.
@@ -51,7 +52,7 @@ func refuseScheduledStartup(t *testing.T, binary string, cfg config.Config, refu
 	err = cmd.Run()
 	exit, ok := err.(*exec.ExitError)
 	log := stderr.String()
-	if refusal != scheduledReceiptRefusal {
+	if refusal != scheduledReceiptRefusal && refusal != scheduledDatabaseRefusal {
 		// Receipt failures precede database preparation. A key mismatch
 		// is checked after this fixture's owner-role startup warning.
 		line, rest, found := strings.Cut(log, "\n")
@@ -138,11 +139,33 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 	cfg, roots, now := prepareScheduledStartup(t, fresh)
 	refusalStart := time.Now()
 	// Each point has a positive startup below. A previous receipt is valid
-	// for this origin and schema but belongs to a different recovery point.
+	// for this origin and schema but belongs to a different restore attempt.
 	t.Run("missing_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
 		missing := cfg
 		missing.RecoveryReceiptFile = filepath.Join(privateDir(t), "absent.json")
 		refuseScheduledStartup(t, binary, missing, scheduledReceiptRefusal)
+	})
+	t.Run("wrong_plan_"+strconv.Itoa(attempt), func(t *testing.T) {
+		r, err := LoadConfiguredReceipt(cfg)
+		if err != nil || r.CheckDatabase(t.Context(), db) != nil {
+			t.Fatal("expected the installed migration plan to match")
+		}
+		// Pin the changed bytes so the refusal must come from the database
+		// comparison, before migrations or the owner-role warning.
+		r.Migrations.PlanSHA256 = strings.Repeat("0", 64)
+		raw, err := privateJSON(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := cfg
+		changed.RecoveryReceiptFile = filepath.Join(privateDir(t), "wrong-plan.json")
+		changed.RecoveryReceiptSHA256 = sha256Hex(raw)
+		writeSecret(t, changed.RecoveryReceiptFile, raw)
+		wrong, err := LoadConfiguredReceipt(changed)
+		if err != nil || wrong.Migrations != r.Migrations || wrong.CheckDatabase(t.Context(), db) != errStartup {
+			t.Fatal("expected a valid receipt with a mismatched migration plan")
+		}
+		refuseScheduledStartup(t, binary, changed, scheduledDatabaseRefusal)
 	})
 	warning := (migrations.SecurityFloorObservation{Epoch: securityepoch.Current, Floor: floor}).Message()
 	if warning != "" {
@@ -191,8 +214,6 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 			}
 			refuseScheduledStartup(t, binary, stale, scheduledReceiptRefusal)
 		})
-		// The current receipt passes configuration and database checks.
-		// Substitute only one usable authority from the previous restore.
 		old, err := LoadConfiguredReceipt(priorReceipt)
 		if err != nil {
 			t.Fatal("missing previous recovery receipt")
@@ -202,6 +223,26 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 			t.Fatal("expected independent restore authorities")
 		}
 
+		t.Run("stale_pinned_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
+			stale := cfg
+			stale.RecoveryReceiptFile = priorReceipt.RecoveryReceiptFile
+			stale.RecoveryReceiptSHA256 = priorReceipt.RecoveryReceiptSHA256
+			r, err := LoadConfiguredReceipt(stale)
+			if err != nil || r.Keys != old.Keys || r.CheckDatabase(t.Context(), db) != nil {
+				t.Fatal("previous pinned receipt failed before the installed key check")
+			}
+			material, got, err := loadInstallationKeys(stale)
+			if err != nil || got != current.Keys || len(stale.NodeCAVerifyCertFiles) != 0 {
+				t.Fatal("expected only the current restore authorities")
+			}
+			ca := []byte(material.NodeCACertPEM)
+			if current.CheckKeySet(ca, nil, got.ExecutionSigningPublicKey) != nil || r.CheckKeySet(ca, nil, got.ExecutionSigningPublicKey) != errStartup {
+				t.Fatal("expected the installed keys to match only the current receipt")
+			}
+			refuseScheduledStartup(t, binary, stale, warning+keyRefusal)
+		})
+
+		// Substitute only one usable authority from the previous restore.
 		for _, name := range []string{"stale_ca_", "stale_execution_"} {
 			t.Run(name+strconv.Itoa(attempt), func(t *testing.T) {
 				mixed := cfg

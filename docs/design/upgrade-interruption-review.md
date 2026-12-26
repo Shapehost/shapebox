@@ -1076,3 +1076,30 @@ publication. A repeated write must leave the original record intact.
 The kernel remains running and can retain unsynced writes. These fixtures
 cannot prove persistence after power loss, recovery of live services or
 safe execution of the complete upgrade command.
+
+## Interruption while publishing the original service files
+
+The [backup supervisor](../../internal/serviceinstall/upgrade_backup_exit_linux_test.go)
+starts a separate writer in a disposable root-owned Linux fixture.
+It checks that the writer exclusively holds DATA, the unit directory
+and the configuration directory before sending SIGKILL. After observing
+the signal exit it reacquires all three locks and checks the live files
+and the backup directory.
+
+| Managed forwarding | Backup order | File boundaries | Directory sync |
+| --- | --- | ---: | ---: |
+| On | Network, helper, node, preflight | 8 | 1 |
+| Off | Helper, node, preflight | 6 | 1 |
+
+Each file has two cases. The first stops after writing and setting the
+mode, before file sync. The second stops immediately after file sync.
+The final case stops after syncing the backup directory. The supervisor
+expects exactly the files written through the selected boundary, with
+the original contents and modes and the identities reported by the writer.
+The live originals must remain unchanged. Even a complete set left by
+the final case must refuse another publication in that directory before
+any new sync. The supervisor repeats the inspection after refusal.
+
+The [Linux runner](../../scripts/ci/service-lock-tests.sh) requires each
+named pass. This covers process death with a running kernel. A power loss
+or a live service handoff requires separate evidence.

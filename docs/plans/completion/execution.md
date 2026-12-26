@@ -11587,3 +11587,15 @@ also passed. These checks cover log classification, replay, lock loss
 and unit bytes. The [reboot procedure](../../runbooks/r8-fresh-install-drill.md#8-node-reboot-10-min)
 still needs first-invocation evidence from an authorized installed boot,
 followed by qualification and a fresh heartbeat. No host was rebooted.
+
+### Backup publication and restored startup on 26 December
+
+**S08.** The [backup writer cases](../../design/upgrade-interruption-review.md#interruption-while-publishing-the-original-service-files)
+compiled for Linux AMD64. The runner accepted all 19 synthetic pass names
+and rejected each single skip, including both layout parents and the
+top-level test. The 16 process deaths still require hosted Linux results.
+
+**S32.** The [startup drill](../../reports/scheduled-fenced-2026-12-16.md#startup-refusals-with-matching-receipt-pins-on-26-december)
+passed all four migration mismatch and three previous-attempt receipt
+cases on PostgreSQL 16.16. Both use a pin matching the supplied receipt.
+The runner now requires all seven cases by name.

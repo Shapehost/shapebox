@@ -81,6 +81,10 @@ require_pass TestRetainedWitnessOriginalVerify/{busy_DATA,cancelled,extra_journa
 require_pass TestRetainedWitnessOriginalVerify/{missing_proof,unsigned_original,failed_recheck,second_installation}
 
 require_pass TestUpgradeJournalProcessDeath TestUpgradeJournalProcessDeath/{plan,intent,staged,admission_closed,helper_quiescent,helper_stopped,swap_intent,swapped,helper_started,helper_verified,admission_reopen_intent,node_started,node_verified,completed,receipt,rollback_swap,rollback_swapped,rollback_helper,rollback_verified,swap_restored,swap_failed,helper_restored,helper_failed}/{before,written,file_sync,dir_sync}
+require_pass TestUpgradeBackupProcessDeath TestUpgradeBackupProcessDeath/{managed,unmanaged}
+require_pass TestUpgradeBackupProcessDeath/{managed,unmanaged}/{helper,node,preflight}_{written,file_sync}
+require_pass TestUpgradeBackupProcessDeath/managed/forwarding_{written,file_sync}
+require_pass TestUpgradeBackupProcessDeath/{managed,unmanaged}/dir_sync
 require_pass TestUpgradeSwapProcessDeath TestUpgradeSwapProcessDeath/{swap,restore}
 require_pass TestUpgradeSwapProcessDeath/{swap,restore}/{helper,node,forwarding,preflight}_{written,file_sync,renamed}
 require_pass TestUpgradeSwapProcessDeath/{swap,restore}/{units_sync,config_sync}
