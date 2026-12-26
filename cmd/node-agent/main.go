@@ -20,6 +20,7 @@ import (
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
 	"github.com/shapehost/shapebox/internal/telemetry"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -71,6 +72,28 @@ func exitStatus(args []string, err error, stderr io.Writer) int {
 	fmt.Fprintln(stderr, "node agent failed:", err)
 	return 1
 }
+
+// The managed network oneshot finishes before the helper starts. Report
+// only the path type at this instant. Neither a directory nor a failed
+// lookup establishes whether any namespaces exist.
+func reportNetworkPreparation(preparationErr error, path string, logger *slog.Logger) error {
+	if preparationErr != nil {
+		return preparationErr
+	}
+	info, err := os.Lstat(path)
+	state := "unexpected_type"
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		state = "absent"
+	case err != nil:
+		state = "unavailable"
+	case info.IsDir():
+		state = "directory"
+	}
+	logger.Info("network preparation complete", "netns_path_state", state)
+	return nil
+}
+
 func run(args []string) error {
 	component := "node-agent"
 	if len(args) > 0 && (args[0] == "helper" || args[0] == "helper-recovery") {
@@ -121,7 +144,8 @@ func run(args []string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		return serviceinstall.PrepareIPv4Forwarding(ctx, args[2])
+		err := serviceinstall.PrepareIPv4Forwarding(ctx, args[2])
+		return reportNetworkPreparation(err, "/run/netns", slog.Default())
 	}
 
 	if len(args) > 0 && (args[0] == "helper" || args[0] == "helper-recovery" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence") {

@@ -11575,3 +11575,15 @@ Both swap and restore covered write, file sync and rename for helper,
 node, forwarding and preflight, then unit and configuration directory
 sync. The job had 32 other skips. This evidence covers fixture process
 death and leaves installed upgrade and rollback open.
+
+### Managed network observation on 26 December
+
+**S05 · LAB-09.** The [agent test](../../../cmd/node-agent/network_prepare_test.go)
+passed under the race detector for a missing path, a nonempty directory,
+a regular file, a symlink, a failed lookup and a failed preparation.
+Three forwarding tests and the generated network, helper and node
+[unit comparison](../../../internal/serviceinstall/m5_delivery_units_test.go)
+also passed. These checks cover log classification, replay, lock loss
+and unit bytes. The [reboot procedure](../../runbooks/r8-fresh-install-drill.md#8-node-reboot-10-min)
+still needs first-invocation evidence from an authorized installed boot,
+followed by qualification and a fresh heartbeat. No host was rebooted.
