@@ -133,7 +133,7 @@ func TestModernRollbackHold(t *testing.T) {
 					}
 					return nil
 				},
-				confirm: func(step context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error) {
+				confirm: func(step context.Context, _ runningUpgradeUnits) (upgradegrant.RollbackHeartbeatConfirmation, error) {
 					if !authorized || confirmed || step.Err() != nil {
 						t.Fatal("unexpected confirmation")
 					}

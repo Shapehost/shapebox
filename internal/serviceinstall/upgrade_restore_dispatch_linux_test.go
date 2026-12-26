@@ -41,7 +41,7 @@ func (p *dispatchTestPeer) Close() error { p.closed = true; return nil }
 // reply at any boundary must not start another node or retire an uncertain hold.
 func TestModernRestartDispatch(t *testing.T) {
 	phases := []string{"prepare", "listen", "publish", "unlock", "start", "accept", "authorize", "confirm", "release", "operator", "retain", "load", "retire"}
-	for _, fault := range []string{"swap", "helper", "prepare", "observer_registration", "listen", "publish", "selector", "stopped", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"} {
+	for _, fault := range []string{"swap", "helper", "prepare", "observer_registration", "listen", "publish", "selector", "stopped", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
@@ -124,6 +124,31 @@ func TestModernRestartDispatch(t *testing.T) {
 			}
 			if fault == "observer_registration" {
 				observer.registration.Sequence++
+			}
+			// Only the independent reader sees drift. Each individual sample
+			// remains stable across the generation read, including after confirm.
+			drifted := false
+			observer.live.observe = func(context.Context, Plan, string) (runningUpgradeUnits, error) {
+				sample := f.units
+				if fault == "observer_invocation_before" && confirmation.AcceptedAt.IsZero() {
+					sample.node.invocation = "bb55bb55bb55bb55bb55bb55bb55bb55"
+					drifted = true
+				}
+				if fault == "observer_process_before" || fault == "observer_process_after" && !confirmation.AcceptedAt.IsZero() {
+					sample.nodeProcess.start++
+					drifted = true
+				}
+				return sample, nil
+			}
+			observer.live.generation = func(step context.Context, pid int) (hostruntime.GenerationObservation, error) {
+				g, err := live.generation(step, pid)
+				before := confirmation.AcceptedAt.IsZero()
+				if fault == "observer_generation_before" && before || fault == "observer_generation_after" && !before {
+					g.Generation.WorkspaceInode++
+					g.SHA256 = g.Generation.SHA256()
+					drifted = true
+				}
+				return g, err
 			}
 			review := modernRestartReview{observer: observer,
 				confirm: func(_ context.Context, id string) (upgradegrant.RollbackHeartbeatConfirmation, error) {
@@ -249,6 +274,16 @@ func TestModernRestartDispatch(t *testing.T) {
 			}
 			if i := slices.Index(phases, fault); i >= 0 && len(events) != i+1 {
 				t.Fatal("did not stop at injected failure", events)
+			}
+			switch fault {
+			case "observer_process_before", "observer_invocation_before", "observer_generation_before":
+				if !drifted || !slices.Equal(events, phases[:slices.Index(phases, "confirm")]) {
+					t.Fatal("expected observer refusal before confirmation", events)
+				}
+			case "observer_process_after", "observer_generation_after":
+				if !drifted || !slices.Equal(events, phases[:slices.Index(phases, "release")]) {
+					t.Fatal("expected one confirmation and no release after observer drift", events)
+				}
 			}
 			forbidden := map[string]string{"exhausted_sequence": "prepare", "stopped": "prepare", "observer_registration": "publish", "selector": "unlock", "canceled": "accept", "peer_pid": "authorize", "identity": "authorize", "posted_identity": "release", "confirmation": "release", "late_selector": "retire"}
 			if bad := forbidden[fault]; bad != "" && slices.Contains(events, bad) {

@@ -139,10 +139,22 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 			invocation = id
 			return peer.Authorize(current, pid, id)
 		},
-		confirm: func(current context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error) {
-			c, err := review.confirm(current, invocation)
-			posted = err == nil
-			return c, err
+		confirm: func(current context.Context, pinned runningUpgradeUnits) (upgradegrant.RollbackHeartbeatConfirmation, error) {
+			var zero upgradegrant.RollbackHeartbeatConfirmation
+			before, err := witness.sample(current)
+			if err != nil || before != pinned || before.node.MainPID != pid || before.node.invocation != invocation || prefix(current) != nil {
+				return zero, ErrRecoveryRequired
+			}
+			c, err := review.confirm(current, before.node.invocation)
+			if err != nil || !c.Matches(reg, invocation) {
+				return zero, ErrRecoveryRequired
+			}
+			after, err := witness.sample(current)
+			if err != nil || after != before || prefix(current) != nil {
+				return zero, ErrRecoveryRequired
+			}
+			posted = true
+			return c, nil
 		},
 		release: peer.Release}
 	units, err := hold.verify(step, proof, plan, reg, pid)

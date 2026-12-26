@@ -12453,3 +12453,13 @@ detector. Forward and rollback returned the recorded acceptance time.
 Custody refusal and restart changes before confirmation and after
 retention returned no release result. Hosted integration and installed
 recovery remain open.
+
+### S08 process checks around confirmation on 26 December
+
+The [restart observer](../../design/upgrade-report.md#restored-process-checks-around-confirmation)
+now samples the restored processes and generation on both sides of
+operator confirmation. The Linux AMD64 service installation test binary
+compiled and the CI script passed shell syntax validation. Hosted Linux
+execution must verify three refusals before confirmation and two after
+confirmation with no peer release. These checks use fixture readers.
+Independent installed observation and the rollback rehearsal remain open.

@@ -21,7 +21,7 @@ type modernRollbackHold struct {
 	live         runningReportReview
 	protected    func(context.Context) error
 	authorize    func(context.Context, int, string) error
-	confirm      func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error)
+	confirm      func(context.Context, runningUpgradeUnits) (upgradegrant.RollbackHeartbeatConfirmation, error)
 	release      func(context.Context, upgradegrant.RollbackHeartbeatConfirmation) error
 	window       nodeJournalWindow
 	journal      string
@@ -108,7 +108,7 @@ func (h *modernRollbackHold) verify(ctx context.Context, proof upgradeHistorical
 	if h.authorize(step, pid, invocation) != nil || !intact() {
 		return zero, ErrRecoveryRequired
 	}
-	c, err := h.confirm(step)
+	c, err := h.confirm(step, pinned)
 	if err != nil || !c.Matches(r, invocation) || c.AcceptedAt.Before(authorized) || c.AcceptedAt.After(time.Now()) ||
 		!sample() || h.release(step, c) != nil || !sample() {
 		return zero, ErrRecoveryRequired

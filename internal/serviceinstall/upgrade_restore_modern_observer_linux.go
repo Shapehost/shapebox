@@ -102,6 +102,52 @@ func (o *modernObservation) beforeStart(ctx context.Context, from uint64) bool {
 	return true
 }
 
+// Use the observer's own process and generation readers. A later journal
+// review must see the same units as any earlier confirmation samples.
+func (o *modernObservation) compareRestored(ctx context.Context, inspect func(runningUpgradeUnits) error) (string, error) {
+	proof, helper := o.evidence.proof, o.helper
+	accept := func(g hostruntime.GenerationObservation) bool {
+		want := proof.Generation
+		if g.SHA256 != o.record.generation || g.Generation.CgroupInode == want.CgroupInode || !g.Generation.ValidQualificationGeneration() {
+			return false
+		}
+		want.CgroupInode = g.Generation.CgroupInode
+		return reflect.DeepEqual(want, g.Generation)
+	}
+
+	return o.live.compareProcesses(ctx, proof.Installed, helper.bootID, helper.process.executable, accept, func(u runningUpgradeUnits) error {
+		if u.node.started < o.record.dispatch || u.helper != helper.helper || u.forwarding != helper.forwarding ||
+			u.process != helper.process || u.nodeProcess.start <= helper.process.start || o.units.node.MainPID != 0 && o.units != u {
+			return ErrRecoveryRequired
+		}
+		return inspect(u)
+	})
+}
+
+// Sample without reading the committed confirmation. The operator may
+// still be waiting for the restored node's first heartbeat.
+func (o *modernObservation) sample(ctx context.Context) (runningUpgradeUnits, error) {
+	var zero, units runningUpgradeUnits
+	if o == nil || !o.started || o.reviewed || o.record.dispatch == 0 || upgradeReviewExpired(ctx) {
+		return zero, ErrRecoveryRequired
+	}
+	now, err := o.reader.clock()
+	if err != nil || now < o.record.dispatch || o.record.baseline.remaining(now) == 0 {
+		return zero, ErrRecoveryRequired
+	}
+	step, cancel := context.WithTimeout(ctx, o.record.baseline.remaining(now))
+	defer cancel()
+	step, stop := context.WithDeadline(step, o.registration.Expires)
+	defer stop()
+	digest, err := o.compareRestored(step, func(u runningUpgradeUnits) error { units = u; return nil })
+	end, clockErr := o.reader.clock()
+	if err != nil || digest != o.registration.Generation || clockErr != nil || end < now || o.record.baseline.remaining(end) == 0 || upgradeReviewExpired(step) {
+		return zero, ErrRecoveryRequired
+	}
+	o.units = units
+	return units, nil
+}
+
 // Read the operator confirmation inside the process observations. The journal
 // contributes restart evidence only and cannot stand in for the confirmation.
 func (o *modernObservation) review(ctx context.Context) error {
@@ -111,16 +157,8 @@ func (o *modernObservation) review(ctx context.Context) error {
 	o.reviewed = true
 	step, cancel := context.WithDeadline(ctx, o.registration.Expires)
 	defer cancel()
-	proof, helper, capture := o.evidence.proof, o.helper, o.record
+	proof, capture := o.evidence.proof, o.record
 	var units runningUpgradeUnits
-	accept := func(g hostruntime.GenerationObservation) bool {
-		want := proof.Generation
-		if g.SHA256 != capture.generation || g.Generation.CgroupInode == want.CgroupInode || !g.Generation.ValidQualificationGeneration() {
-			return false
-		}
-		want.CgroupInode = g.Generation.CgroupInode
-		return reflect.DeepEqual(want, g.Generation)
-	}
 	check := func(current context.Context, b nodeHealthBaseline, w nodeJournalWindow) (uint64, error) {
 		return o.reader.checkWindow(current, b, w, func(checked nodeJournalWindow, raw []byte) error {
 			if checked.verify(raw) != nil {
@@ -131,11 +169,7 @@ func (o *modernObservation) review(ctx context.Context) error {
 		})
 	}
 	got, err := capture.baseline.reviewWindow(step, proof, o.plan, o.reader, check, func(current context.Context, inspect func(runningUpgradeUnits) error) (string, error) {
-		return o.live.compareProcesses(current, proof.Installed, helper.bootID, helper.process.executable, accept, func(u runningUpgradeUnits) error {
-			if u.node.started < capture.dispatch || u.helper != helper.helper || u.forwarding != helper.forwarding ||
-				u.process != helper.process || u.nodeProcess.start <= helper.process.start {
-				return ErrRecoveryRequired
-			}
+		return o.compareRestored(current, func(u runningUpgradeUnits) error {
 			c, err := o.operator(current)
 			if err != nil || !c.Matches(o.registration, u.node.invocation) || c.AcceptedAt.After(time.Now()) || upgradeReviewExpired(current) {
 				return ErrRecoveryRequired

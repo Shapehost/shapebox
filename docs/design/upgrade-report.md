@@ -1816,3 +1816,19 @@ The journal, service invocation, installed process observations and
 enrollment client identity are fixtures. The test uses loopback sockets
 and separate directories on one host. Installed service supervision,
 independent observation and separate custody still need a rehearsal.
+
+### Restored process checks around confirmation
+
+Before requesting operator confirmation, the installer asks the restart
+observer to sample both processes around a fresh generation read. The
+observer receives no proposed invocation. The installer compares the
+result with the units pinned before authorizing the kernel peer. This
+includes process start times, executable identities, forwarding and
+cgroup observations. The observer repeats the check after confirmation
+and before release. Its subsequent journal review must still see those
+units. The samples share the original startup and certificate deadlines.
+
+The observer reads the archived confirmation only during journal review.
+An earlier sample cannot depend on an archive entry the operator has yet
+to create. The separate operator still requires its own trusted source
+for the invocation. No installer reply supplies that observation.
