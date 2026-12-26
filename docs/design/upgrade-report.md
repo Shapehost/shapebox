@@ -1688,3 +1688,18 @@ The operator polls with the original session. Losing the observer invalidates
 outstanding polls even after the heartbeat arrives. The default handler
 still has no reviewer. The enrolled node uses its existing heartbeat route.
 This constructor does not provision the observer or open a listener.
+
+### Live review before proposing rollback inventory
+
+The [proposal reader](../../internal/serviceinstall/upgrade_rollback_proposal_linux.go)
+uses the authenticated predecessor of the interrupted attempt to select
+the source protocol. A modern source requires an approved manifest and
+agent pair. A missing approval or observation stops the review.
+
+With DATA locked, the [live review](../../internal/serviceinstall/upgrade_rollback_review_linux.go)
+compares the boot, invocation, PID and start time to the retained restart
+window. It checks the exact receipt and historical proof against that
+window and the issuer head against the independent operator confirmation.
+Both readers must agree again after journal replay. The pending marker,
+acknowledgement and rollback selector must remain absent. A proposal
+cannot sign or advance the inventory, authorize a retry or release a node.

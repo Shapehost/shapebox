@@ -12296,3 +12296,15 @@ rejected two calls named `Claim` under the outbox consumer guard.
 At `9562cf523`, the TLS method is named `ReserveRegistration`. The
 unchanged guard passed locally along with the focused operator race tests,
 Linux AMD64 installer compilation and vet.
+
+### S08 modern rollback proposals, 26 December
+
+The [live review](../../design/upgrade-report.md#live-review-before-proposing-rollback-inventory)
+now checks the restored process against independently retained restart
+and operator evidence around replay. Issuer witness, cancellation,
+rollback snapshot and modern history tests passed under the race
+detector. The local run skipped the root ownership case. Linux AMD64
+compilation, vet and shell syntax checks passed. The Linux service
+lock job requires 24 new proposal cases, including a prior compact
+rollback, loss of either observation and refusal of legacy fallback.
+Hosted execution and installed qualification remain outstanding.

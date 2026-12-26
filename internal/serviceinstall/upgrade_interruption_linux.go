@@ -174,7 +174,8 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		settled = h
 		return consumedUpgradeAuthorizations(h, snapshot.HeadSHA256)
 	}
-	if err := w.verifyIntent(ctx, s, scan, prior, rows, records["plan.json"], reviewed, proof); err != nil || result == upgradeRetainUnknown {
+	pins, head, err := w.verifyIntentHistory(ctx, s, scan, prior, rows, records["plan.json"], reviewed, proof)
+	if err != nil || result == upgradeRetainUnknown {
 		return refuse()
 	}
 	if observe != nil && (result != upgradeInspectBackups || releases == nil || !initial.targetPresent) {
@@ -267,7 +268,7 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		return refuse()
 	}
 	if retained != nil && retained.rollback != nil {
-		if retained.rollback.confirm(ctx, data, s, before, tail, initial.installed[1], unchanged) != nil || !unchanged() {
+		if retained.rollback.confirm(ctx, data, s, pins, head, historical, before, tail, initial.installed[1], unchanged) != nil || !unchanged() {
 			return refuse()
 		}
 	}

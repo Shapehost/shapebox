@@ -9,8 +9,21 @@ import (
 // The caller holds DATA and excludes service changes throughout. The supplied
 // latest digest covers both the prior signed envelope and its ordered proofs.
 func (w upgradeIssuerWitness) proposeRollbackLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, files upgradeFormFiles, source legacyNodeSource, digest, generation string, live runningReportReview, latest string) (rollbackSnapshotProposal, error) {
+	if source != s.rollbackSource {
+		return rollbackSnapshotProposal{}, ErrRecoveryRequired
+	}
+	return w.proposeReviewedRollbackLocked(ctx, data, opt, s, prior, rows, reviewed, historical, files, digest, latest, rollbackReview{source: source, generation: generation, live: live})
+}
+
+// A rollback from a compatible source requires both independent restart
+// observations. Never retry a failed modern review through the legacy path.
+func (w upgradeIssuerWitness) proposeModernRollbackLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, files upgradeFormFiles, modern modernRollbackReview, digest, generation string, live runningReportReview, latest string) (rollbackSnapshotProposal, error) {
+	return w.proposeReviewedRollbackLocked(ctx, data, opt, s, prior, rows, reviewed, historical, files, digest, latest, rollbackReview{modern: &modern, generation: generation, live: live})
+}
+
+func (w upgradeIssuerWitness) proposeReviewedRollbackLocked(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, reviewed, historical string, files upgradeFormFiles, digest, latest string, rollback rollbackReview) (rollbackSnapshotProposal, error) {
 	var zero, next rollbackSnapshotProposal
-	if !validHash(latest) || source != s.rollbackSource || s.Fetch == nil || s.firstReportSHA256 != "" || !s.boundedPins() {
+	if !validHash(latest) || s.Fetch == nil || s.firstReportSHA256 != "" || !s.boundedPins() {
 		return zero, ErrRecoveryRequired
 	}
 	s = s.clonePins()
@@ -24,7 +37,6 @@ func (w upgradeIssuerWitness) proposeRollbackLocked(ctx context.Context, data, o
 		}
 		return r, nil
 	}
-	rollback := rollbackReview{source: source, generation: generation, live: live}
 	// Run before the final process, file, lock, revocation and journal rechecks.
 	rollback.finish = func(step context.Context) error {
 		current, _, err := s.current(step)
@@ -42,7 +54,7 @@ func (w upgradeIssuerWitness) proposeRollbackLocked(ctx context.Context, data, o
 			return ErrRecoveryRequired
 		}
 		history, err := s.replaySnapshot(step, snapshot, current.Proofs, upgradeJournalScanner(data))
-		if err != nil || history.pins.restoredGeneration != generation {
+		if err != nil || history.pins.restoredGeneration != rollback.generation {
 			return ErrRecoveryRequired
 		}
 		next = rollbackSnapshotProposal{previous: latest, snapshot: snapshot, proofs: current.Proofs}
