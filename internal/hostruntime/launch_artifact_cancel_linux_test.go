@@ -341,3 +341,83 @@ func TestLaunchArtifactOwnershipBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestLaunchArtifactTimerCancellation(t *testing.T) {
+	for _, name := range []string{"clone", "sync", "verify", "metadata_sync"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "source"), filepath.Join(dir, "disk")
+			data := []byte("synthetic staged disk")
+			if err := os.WriteFile(src, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var timer *launchStageTimer
+			var cloned bool
+			var held *os.File
+			timer = (&LaunchStageMetrics{}).begin(false, func() time.Time {
+				if timer != nil {
+					switch name {
+					case "clone":
+						if _, err := os.Lstat(dst); err == nil {
+							cancel()
+						}
+					case "verify":
+						if timer.artifactPart == artifactSync {
+							if err := os.Rename(dst, dst+".held"); err != nil {
+								t.Fatal(err)
+							}
+							cancel()
+						}
+					case "sync", "metadata_sync":
+						if held != nil {
+							if err := held.Close(); err != nil {
+								t.Fatal(err)
+							}
+							cancel()
+						}
+					}
+				}
+				return time.Now()
+			})
+			timer.enter("runtime_artifacts")
+			if name == "sync" || name == "metadata_sync" {
+				previous := artifactClone
+				if name == "metadata_sync" {
+					previous = artifactSetup
+				}
+				timer.artifact(previous, itemRoot)
+				var err error
+				held, err = os.Create(dst)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer held.Close()
+				// A sync attempted after the clock callback would return a closed-file error.
+				if err = syncLaunchClone(ctx, timer, itemRoot, held); err != context.Canceled {
+					t.Fatal("sync started despite cancellation", err)
+				}
+				return
+			}
+			clone := func(out, _ int) error {
+				cloned = true
+				_, err := unix.Pwrite(out, data, 0)
+				return err
+			}
+			err := reflinkPinnedTimed(ctx, Artifact{Path: src, SHA256: generationDigest(data)}, dst, uint32(os.Geteuid()), uint32(os.Getegid()), clone, timer, artifactRootVerify)
+			if err != context.Canceled || cloned != (name == "verify") {
+				t.Fatal("unexpected work after expiry", cloned, err)
+			}
+			if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+				t.Fatal("unexpected destination", err)
+			}
+			if name == "verify" {
+				got, err := os.ReadFile(dst + ".held")
+				if err != nil || !bytes.Equal(got, data) {
+					t.Fatal("lost staged data", err)
+				}
+			}
+		})
+	}
+}

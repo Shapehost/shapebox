@@ -306,3 +306,11 @@ private file. They cancel when the open descriptor first shows the new
 owner and require the original read-only mode to survive. Hosted results
 are pending. These checks do not prove installed cleanup or real reflink
 performance.
+
+The clone path also checks the context after recording the transition
+to cloning, either file sync and verification. Cancellation before
+cloning invokes the existing empty-file identity and cleanup checks.
+The fixture closes a test descriptor at each sync boundary and moves
+a synthetic disk before verification. A late sync or verification
+would return a file error instead of cancellation. The launcher checks
+again before opening the jail directory after the final setup transition.

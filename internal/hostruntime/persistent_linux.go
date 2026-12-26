@@ -269,6 +269,9 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		return nil, e
 	}
 	launch.artifact(artifactSetup, itemWorkspace)
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
 	s.jailfd, e = unix.Open(s.jail, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return nil, e
