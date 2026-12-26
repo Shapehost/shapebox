@@ -21,6 +21,12 @@ require inventory. The [four-owner rehearsal](../../reports/joint-inventory-2026
 refused swapped stop or deletion evidence and loss of administrator authority.
 The preview kept both blockers. It issued no request.
 
+The [final callback checks](execution.md#cold-review-after-the-final-callback)
+covered changes to either administrator during local observation.
+[Independent reconstruction](execution.md#independent-online-approval-review-on-27-december)
+also checks the precommitted digest before online collection. These
+fixtures leave installed custody and the final locked check open.
+
 For [INS-46](../../security/findings-register.md#ins-46), review the
 [proposed issuer](../../design/teardown-inventory-issuer.md#decisions-and-release-gates)
 before enabling output.

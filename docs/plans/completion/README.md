@@ -121,6 +121,10 @@ The [two-host summary](../../reports/g0-decision-inputs-2026-12-16.md#selected-a
 distinguishes an earlier completed campaign from the latest attempt.
 Installed runs and the four M0-12 decisions remain outstanding.
 
+The [private upgrade and fork tests](execution.md#private-launch-and-fork-admission-on-27-december)
+separate completion reports from receipt verification and HTTP admission
+from booting a restored guest. Both installed checks remain open.
+
 The [combined checks at `0e3667a78`](execution.md#combined-local-checks-on-26-december)
 covered Android fork isolation and literal text submission, pending node
 reports after a database outage and the operation IDs recorded for

@@ -13735,3 +13735,28 @@ Both the ordinary assignment and paired-only HTTPS cases must match
 the precommitted digest and produce one attributed export. Hosted
 PostgreSQL results are pending. This does not authorize removal of any
 retained installation.
+
+## Private launch and fork admission on 27 December
+
+At `1c3ea63b3` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52024151183/job/160855123631)
+passed the four begin cases covering success, digest mismatch, a marker
+and a replaced root. At `96b64574c` the [supervisor tests](https://github.com/Shapehost/shapebox/actions/runs/52024747570/job/160857036818)
+also passed owner loss, concurrent cancellation, owner cancellation
+before and after success, the cleanup limit and late cleanup.
+
+At `2a6a88ad5` the [private parent](../../../internal/serviceinstall/upgrade_parent_linux.go)
+checks a canonical completed report only after observation admission
+and child exit. The [child adapter](../../../internal/serviceinstall/upgrade_installed_child_linux.go)
+compares its independently derived scope with the public ticket.
+CI must confirm 24 child cases and eight response cases. Matching
+a report still requires independent receipt comparison. No installed
+command is enabled. Service exclusion, external provisioning, custody
+and installed interruption evidence remain open.
+
+For M4-03 the [HTTP fixture](../../../internal/httpapi/snapshot_fork_integration_test.go)
+uses synthetic shutdown and disk reports. PostgreSQL CI must confirm
+202 admission, replay, project and role isolation, disclosure of copied
+credentials and reset keys, and the durable queued command for the pair.
+It cannot verify guest boot, actual credential resets or Android isolation.
+The findings summary now compares all 55 accepted IDs against the
+[S43 table](beyond-beta.md). No disposition or gate changed.
