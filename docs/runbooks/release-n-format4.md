@@ -91,6 +91,66 @@ production signing authority, image or kernel provenance, or freshness.
 This lab release omits `compat.json` and counts as security epoch 0. Keep
 upgrade decisions and [release signing](../signed-release-archives.md) separate.
 
+### Relocate a Linux AMD64 build
+
+Use the [Linux verifier profile](release-n-lab02-install-tooling.md#disposable-linux-verifier)
+on both hosts. Keep the original successful build stdout, its SHA-256,
+full revision and UTC build day independently of the transfer. Never
+derive the expected digest from the received files.
+
+Copy exactly 19 regular files over a private channel into a fresh
+`release-n-<rev8>-<day>` under the destination's absolute `TOOLS` path.
+Keep directories private and exclude other writers. Preserve the verifier's
+execute bit. Each file must have one link, including identical outputs.
+
+| Directory | Files |
+| --- | --- |
+| Release root | `release-n-build.json`, `release-signing-test.pub.pem`, `build-a.result.json`, `build-b.result.json`, `upgrade-check-dry.txt`, `guest-bootstrap`, `reboot-inventory-inspect`, `build.sh`, `src.pack`, `migrations.json` |
+| `tools/` | `shapebox-linux-amd64` |
+| `build-a/` and `build-b/` | Four files each with basename `shapebox-v0.0.0-lab+m5.<rev8>-linux-amd64` and suffixes `.tar.gz`, `.manifest.json`, `.manifest.sig`, `.shapebox` |
+
+Stage the 19 files in their own directory on the sender. Set the release
+directory and its three subdirectories to mode 0700. Use a trusted
+checkout on both hosts. On the sender, set `RELEASE` to the staging
+directory and retain the following stdout independently of the files.
+
+```bash
+python3 -IB scripts/lab/release_n_transfer.py --release "$RELEASE" \
+  --rev "$REV" --record-sha256 "$RECORD_SHA256"
+```
+
+Require exit zero. Repeat on the receiver with `RELEASE` pointing to the
+destination. Compare the entire sorted checksum list byte for byte with
+the sender's copy before running the transferred verifier. The inventory
+checks layout, record digest and verifier permissions. The following
+release check authenticates the artifacts and full revision.
+
+On the destination, use the same trusted checkout revision. Set `LINUX_GO`
+to the absolute Go 1.27.3 path and `record` to the independent stdout copy.
+
+```bash
+set -euo pipefail
+common=(--tools "$TOOLS" --rev "$REV" --day "$DAY" --linux-go "$LINUX_GO"
+        --record-sha256 "$RECORD_SHA256")
+python3 -IB scripts/lab/release_n_build.py check "${common[@]}" \
+  --checkout "$PWD" --key-mode disposable-lab | cmp - "$record"
+python3 -IB scripts/lab/release_n_extract.py "${common[@]}"
+```
+
+Before retiring the source, require a byte match and successful extraction
+of 17 files, wrong-version refusal and scratch removal. This verifies
+release replay only. Keep any Android plan, its independent receipt and
+disk evidence separately. Rechecking grants no installation or signing authority.
+
+Use the same explicit `--linux-go "$LINUX_GO"` option for
+`release_n_lab02_install_v4.py`, Android qualification replay,
+`specs-v4`, `template-v4` and the [DR identity check](../reports/s32-current-dr-identity-2026-12-14.md).
+The Linux profile defaults to `/usr/bin/openssl`. Omitting the flag
+selects Darwin ARM64. Rebuild and independently pin the native
+[service plan verifier](#optional-comparison-with-the-generated-service-plan)
+on the review host. A changed verifier requires a new approval and replay
+digest. Keep the candidate and approval pins tied to the same build.
+
 ## Rehearse extraction on the Mac
 
 Keep the protected tools directory free of other writers. The
@@ -161,6 +221,63 @@ A top-level `.incoming-` prefix blocks review. Preserve the failed stage
 and retry in a fresh directory. Always check the receiver's successful
 exit and the source of the inputs independently. See the
 [staged binary replay checks](../reports/s05-staged-binary-replay-2026-12-14.md).
+
+## Replay control-plane file evidence offline
+
+The [reader](../../scripts/lab/release_n_cp_replay.py) compares a private
+file journal with an independently collected inventory for the same
+control-plane host. It does not assume the node runs on that host.
+Use an exclusive physical directory with mode `0700` and exactly three
+single-link regular files owned by the reviewer, each `0400` or `0600`.
+
+* Save the exact successful format 4 installer review as `installer.json`.
+  Retain its `review_sha256` independently. The reader checks the review
+  and package layout without rerunning the release verifier.
+* In `journal.json`, record `review_sha256`, the control-plane
+  `machine_id_hash`, `config_sha256` for the intended configuration,
+  `account` and `files`. Keep the actual configuration and secrets out.
+  Use lowercase SHA-256 hex. Record the actual `uid` and `gid`, even if
+  sysusers allocated a fallback. Both `name` and `group` are `shapebox-cp`,
+  with `home` set to `/nonexistent` and `shell` to `/usr/sbin/nologin`.
+* In `observed.json`, supply the same fields from the independent check.
+  Include `absent`, a list of the exact paths confirmed missing, empty
+  if all four files exist. A failed or partial read cannot prove absence.
+  Pin each evidence file separately by its exact bytes.
+
+The journal records completed files in this order under
+`/opt/shapebox/bin/` — `control-plane`, `control-plane-recovery`, then
+`shapebox`. The last path is `/etc/systemd/system/shapebox-control-plane.service`.
+Use the [fixture](../../scripts/lab/test_release_n_cp_replay.py) for the
+JSON representation. Each entry has an absolute `path`, release `sha256`,
+`kind` of `regular`, numeric `uid` and `gid` of zero, `nlink` of one,
+a distinct `device` and `inode` pair and integer `mode` of 493 for a
+binary or 420 for the unit. Observations may be unordered.
+
+```sh
+python3.12 -IB scripts/lab/release_n_cp_replay.py --fixture "$DIR" \
+  --review-sha256 "$REVIEW" --journal-sha256 "$JOURNAL" --observed-sha256 "$OBSERVED"
+```
+
+The three files establish a snapshot. For each continuation, add a fourth
+file named `previous.json` containing the exact journal from the last
+successful review. Apply the same ownership, mode and link rules. Supply
+its independently retained pin with `--previous-journal-sha256 "$PREVIOUS"`.
+Keep that pin outside the new evidence directory. The reader accepts
+the same entries or one additional path in order. It refuses regression,
+skipped steps, changes to prior file identities and changes to the host,
+configuration, release review or account. Retain the current journal and
+its pin for the next step. The reader cannot establish whether an operator
+supplied the latest journal.
+
+For identical evidence, repeat with `--replay-sha256` and the retained
+`replay_sha256`. Any difference requires a fresh review. Preserve unexpected
+files for investigation even if their bytes match. A null `next_path`
+means all four file records matched. The output always has `applicable`
+set to false. The reader cannot establish observation completeness on
+the host, create the account, write a durable journal, check migrations
+or drop-ins, or verify service activation. Follow the separate
+[installation procedure](../operator/install.md#control-plane-service-unit)
+only within an authorized window.
 
 ## Review the lab02 reinstall baseline offline
 

@@ -111,12 +111,12 @@ type publicationRestorePairHarness struct {
 	openFails             atomic.Bool
 	// cp simulates the control plane's failure count (SNP-56 (a)); off, the
 	// failure route answers 404 like a control plane without it.
-	cp          bool
-	refused     int
-	reports     []machines.PublicationRestoreFailureReport
-	counted     map[string]int
-	lastAttempt map[string]string
-	terminal    map[string]bool
+	cp                     bool
+	refused                int
+	reports                []machines.PublicationRestoreFailureReport
+	counted                map[string]int
+	lastAttempt, lastClass map[string]string
+	terminal               map[string]bool
 	// reportFails answers the next n reports of an operation 503 before
 	// (lostReply) or without (reportFails) committing them.
 	reportFails, lostReply map[string]int
@@ -154,7 +154,13 @@ func (h *publicationRestorePairHarness) failureReport(w http.ResponseWriter, r *
 		http.Error(w, "unavailable", 503)
 		return
 	}
-	if h.lastAttempt[in.OperationID] != in.AttemptID && !h.terminal[in.OperationID] {
+	if h.lastAttempt[in.OperationID] == in.AttemptID {
+		if h.lastClass[in.OperationID] != in.Class {
+			http.Error(w, "conflict", 409)
+			return
+		}
+	} else if !h.terminal[in.OperationID] {
+		h.lastClass[in.OperationID] = in.Class
 		h.lastAttempt[in.OperationID] = in.AttemptID
 		if in.Class == "integrity_mismatch" || in.Class == "store_missing" {
 			h.counted[in.OperationID]++
@@ -170,12 +176,16 @@ func (h *publicationRestorePairHarness) failureReport(w http.ResponseWriter, r *
 		http.Error(w, "unavailable", 503)
 		return
 	}
-	json.NewEncoder(w).Encode(machines.PublicationRestoreFailureState{LastClass: in.Class, TerminalFailures: h.counted[in.OperationID], Terminal: h.terminal[in.OperationID]})
+	state := machines.PublicationRestoreFailureState{LastClass: h.lastClass[in.OperationID], TerminalFailures: h.counted[in.OperationID], Terminal: h.terminal[in.OperationID]}
+	if state.Terminal {
+		state.TerminalClass = state.LastClass
+	}
+	json.NewEncoder(w).Encode(state)
 }
 
 func newPublicationRestorePairHarness(t *testing.T, backend snapshotpublication.Backend, commands ...machines.Command) (*Client, *publicationRestorePairHarness) {
 	t.Helper()
-	h := &publicationRestorePairHarness{t: t, commands: map[string]machines.Command{}, abortGetFails: map[string]bool{}, abortFor: map[string]*machines.PublicationRestoreAbort{}, writeFails: map[string]bool{}, helper: map[string]*hostruntime.PublicationImportStatus{}, written: map[string][]byte{}, sealed: map[string][]byte{}, begins: map[string]int{}, seals: map[string]int{}, aborts: map[string]int{}, now: time.Now(), counted: map[string]int{}, lastAttempt: map[string]string{}, terminal: map[string]bool{}, reportFails: map[string]int{}, lostReply: map[string]int{}}
+	h := &publicationRestorePairHarness{t: t, commands: map[string]machines.Command{}, abortGetFails: map[string]bool{}, abortFor: map[string]*machines.PublicationRestoreAbort{}, writeFails: map[string]bool{}, helper: map[string]*hostruntime.PublicationImportStatus{}, written: map[string][]byte{}, sealed: map[string][]byte{}, begins: map[string]int{}, seals: map[string]int{}, aborts: map[string]int{}, now: time.Now(), counted: map[string]int{}, lastAttempt: map[string]string{}, lastClass: map[string]string{}, terminal: map[string]bool{}, reportFails: map[string]int{}, lostReply: map[string]int{}}
 	for _, command := range commands {
 		h.commands[command.OperationID] = command
 	}
@@ -1051,5 +1061,260 @@ func TestPublicationRestoreInterruptedManifestNeverCountsTowardAbort(t *testing.
 				}
 			})
 		}
+	}
+}
+
+// A sealed pair is still unavailable for start until its exact receipt
+// reaches the node journal. Seed the simulated control plane one counted
+// failure below abort, then keep the same node and backoff clock throughout.
+func TestPublicationRestoreLostSealReportAndLookup(t *testing.T) {
+	for _, version := range []int{snapshotexport.Version, snapshotexport.VersionV2} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			command, _, backend := publicationRestorePairVersion(t, version)
+			id := command.OperationID
+			c, h := newPublicationRestorePairHarness(t, backend, command)
+			const prior = machines.PublicationRestoreTerminalAttempts - 1
+			h.mu.Lock()
+			h.cp = true
+			h.counted[id] = prior
+			h.lostReply[id] = 1 // Commit the first report, then answer 503.
+			h.mu.Unlock()
+
+			runtime := c.publicationRestoreRuntime
+			seal, lookup := runtime.Seal, runtime.Lookup
+			lost := errors.New("lost seal reply")
+			runtime.Seal = func(ctx context.Context, socket string, cmd machines.Command, grant executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
+				if _, err := seal(ctx, socket, cmd, grant); err != nil {
+					t.Fatal(err)
+				}
+				return hostruntime.PublicationImportStatus{}, lost
+			}
+			lookups := 0
+			runtime.Lookup = func(ctx context.Context, socket string, cmd machines.Command) (hostruntime.PublicationImportStatus, bool, error) {
+				lookups++
+				status, found, err := lookup(ctx, socket, cmd)
+				if lookups == 2 {
+					spec := status.Spec
+					status.Spec.Source.PublicationManifestSHA256 = strings.Repeat("0", 64)
+					if !found || err != nil || status.State != "prepared" || !status.ValidFor(status.Spec) || status.ValidFor(spec) {
+						t.Fatal("expected a well-formed receipt for a different manifest")
+					}
+				}
+				return status, found, err
+			}
+			if err := c.SetPublicationRestoreRuntime(runtime); err != nil {
+				t.Fatal(err)
+			}
+			pass := func() {
+				t.Helper()
+				if err := c.ReconcilePublicationRestores(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			failed := func(attempt, counted int) {
+				t.Helper()
+				err := c.ReconcilePublicationRestores(t.Context())
+				if attempt == 1 && !errors.Is(err, lost) {
+					t.Fatal("missing lost seal error", err)
+				}
+				want := PublicationRestoreFailure{OperationID: id, Class: PublicationRestoreHelper, Attempt: attempt,
+					RetryAfter: publicationRestoreBackoff(attempt), Counted: counted}
+				if got := publicationRestoreFailuresOf(err); len(got) != 1 || got[0] != want {
+					t.Fatalf("got %+v, want %+v", got, want)
+				}
+				state, found, err := c.readPublicationRestore(command)
+				if err != nil || !found || state.Prepared != nil || state.Abort != nil {
+					t.Fatal("expected only a durable restore intent", err)
+				}
+				if _, err := c.RuntimeCommand(t.Context(), id, "start"); err == nil || err.Error() != "publication restore import not prepared" {
+					t.Fatal("start was not blocked before authorization", err)
+				}
+			}
+			failed(1, 0) // The node has no acknowledged count yet.
+			writes := h.writeCalls
+			if writes == 0 || !bytes.Equal(h.sealed[id], []byte("rooAdatA")) {
+				t.Fatal("seal did not retain the reconstructed pair")
+			}
+			h.advance(publicationRestoreBackoff(1) - time.Nanosecond)
+			pass()
+			reports := h.reportSnapshot()
+			if len(reports) != 2 || reports[0].Class != "helper" || reports[0] != reports[1] || lookups != 1 {
+				t.Fatal("expected only the identical pending report during backoff", reports, lookups)
+			}
+			h.advance(time.Nanosecond)
+			failed(2, prior)
+			h.advance(publicationRestoreBackoff(2) - time.Nanosecond)
+			pass()
+			if lookups != 2 {
+				t.Fatal("retried the rejected lookup early", lookups)
+			}
+			h.advance(time.Nanosecond)
+			pass()
+			pass() // The prepared journal now suffices without another lookup.
+			state, found, err := c.readPublicationRestore(command)
+			spec, specErr := command.PublicationRestoreSpec()
+			if err != nil || specErr != nil || !found || state.Prepared == nil || state.Prepared.State != "prepared" ||
+				!state.Prepared.ValidFor(spec) || state.Abort != nil || c.publicationRestoreFailures[id] != nil {
+				t.Fatal("exact prepared receipt did not settle the import", err, specErr)
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if len(h.reports) != 3 || h.reports[2].Class != "helper" || h.reports[2].AttemptID == reports[0].AttemptID ||
+				h.counted[id] != prior || h.terminal[id] || h.abortFor[id] != nil || h.drains.Load() != 0 || h.aborts[id] != 0 {
+				t.Fatal("helper failures changed accounting or triggered abort", h.reports, h.counted[id])
+			}
+			if lookups != 3 || h.opens.Load() != 1 || h.begins[id] != 1 || h.writeCalls != writes || h.seals[id] != 1 {
+				t.Fatal("prepared recovery repeated import work", lookups, h.opens.Load(), h.begins[id], h.writeCalls, h.seals[id])
+			}
+		})
+	}
+}
+
+func TestPublicationRestoreDelayedTerminal(t *testing.T) {
+	for lost, name := range []string{"before_abort", "after_abort_error"} {
+		t.Run(name, func(t *testing.T) {
+			low, _, backend := publicationRestorePairFixture(t)
+			corruptPublicationChunk(t, backend, "rooA")
+			c, h := newPublicationRestorePairHarness(t, backend, low)
+			id := low.OperationID
+			h.mu.Lock()
+			h.cp = true
+			h.mu.Unlock()
+			const bound = machines.PublicationRestoreTerminalAttempts
+			for attempt := 1; attempt < bound; attempt++ {
+				f := h.passUntilImport(c, id)
+				if len(f) != 1 || f[0].Counted != attempt || f[0].Terminal {
+					t.Fatalf("before terminal: %+v", f)
+				}
+			}
+			h.mu.Lock()
+			h.lostReply[id] = 1 + lost
+			h.mu.Unlock()
+			fifth := h.passUntilImport(c, id)
+			want := PublicationRestoreFailure{OperationID: id, Class: PublicationRestoreIntegrityMismatch, Attempt: bound, RetryAfter: publicationRestoreBackoff(bound)}
+			if len(fifth) != 1 || fifth[0] != want {
+				t.Fatalf("unconfirmed: %+v", fifth)
+			}
+			want.Terminal, want.Counted = true, bound
+			opens := h.opens.Load()
+			var recovered []PublicationRestoreFailure
+			for pass := 1; pass <= 2; pass++ {
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				var failures []PublicationRestoreFailure
+				c.RunPublicationRestoreWorkerWithRecovery(ctx, func(f []PublicationRestoreFailure) {
+					failures = append(failures, f...)
+					cancel()
+				}, func(f PublicationRestoreFailure) {
+					if !c.publicationRestoreMu.TryLock() {
+						t.Fatal("notification under restore lock")
+					}
+					c.publicationRestoreMu.Unlock()
+					recovered = append(recovered, f)
+				})
+				cancel()
+				if len(recovered) != 1 || recovered[0] != want {
+					t.Fatalf("pass %d recovered %+v", pass, recovered)
+				}
+				if len(failures) != 1 || failures[0] != (PublicationRestoreFailure{OperationID: id, Class: PublicationRestoreAbortFailed, Attempt: pass}) {
+					t.Fatalf("pass %d failures %+v", pass, failures)
+				}
+			}
+			reports := h.reportSnapshot()
+			if len(reports) != bound+1+lost || h.opens.Load() != opens || h.drains.Load() != 2 {
+				t.Fatalf("reports %d opens %d drains %d", len(reports), h.opens.Load(), h.drains.Load())
+			}
+			for _, r := range reports[bound:] {
+				if r != reports[bound-1] {
+					t.Fatal("changed fifth report")
+				}
+			}
+		})
+	}
+}
+
+func TestPublicationRestoreTerminalAcknowledgement(t *testing.T) {
+	f := PublicationRestoreFailure{Class: PublicationRestoreStoreMissing}
+	const missing = "store_missing"
+	const mismatch = "integrity_mismatch"
+	for _, reply := range []machines.PublicationRestoreFailureState{
+		{LastClass: missing, TerminalClass: missing, Terminal: true, TerminalFailures: 4},
+		{LastClass: missing, TerminalClass: missing, TerminalFailures: 5},
+		{LastClass: mismatch, TerminalClass: missing, Terminal: true, TerminalFailures: 5},
+		{LastClass: missing, TerminalClass: mismatch, Terminal: true, TerminalFailures: 5},
+		{LastClass: mismatch, TerminalClass: mismatch, Terminal: true, TerminalFailures: 5},
+	} {
+		if f.withAcknowledgement(reply).Terminal {
+			t.Fatalf("unrelated terminal %+v", reply)
+		}
+	}
+	for _, class := range []PublicationRestoreFailureClass{PublicationRestoreStoreMissing, PublicationRestoreIntegrityMismatch, PublicationRestoreHelper} {
+		f.Class = class
+		reply := machines.PublicationRestoreFailureState{LastClass: string(class), TerminalClass: string(class), Terminal: true, TerminalFailures: 5}
+		if f.withAcknowledgement(reply).Terminal != (class != PublicationRestoreHelper) {
+			t.Fatalf("terminal class %s", class)
+		}
+	}
+}
+
+func TestPublicationRestoreTerminalAfterRelease(t *testing.T) {
+	low, _, backend := publicationRestorePairFixture(t)
+	corruptPublicationChunk(t, backend, "rooA")
+	c, h := newPublicationRestorePairHarness(t, backend, low)
+	id := low.OperationID
+	h.mu.Lock()
+	h.cp = true
+	h.counted[id] = 4
+	h.lostReply[id] = 2
+	h.mu.Unlock()
+	fifth := h.passUntilImport(c, id)
+	if len(fifth) != 1 || fifth[0].Terminal {
+		t.Fatalf("unconfirmed: %+v", fifth)
+	}
+	h.mu.Lock()
+	requested := h.abortFor[id]
+	h.mu.Unlock()
+	if requested == nil {
+		t.Fatal("missing abort")
+	}
+	// Resume at the durable removal receipt. Release succeeds on the pass
+	// where the first retry of the failure report still receives a 503.
+	now := time.Now().UTC()
+	drained := *requested
+	drained.State, drained.DrainedAt = "drained", &now
+	receipt := hostruntime.PublicationImportAbortReceipt{Version: 1, Abort: drained.Abort, RemovedAt: now}
+	state := publicationRestoreState{Version: 1, Spec: drained.Abort.Spec, Abort: &drained.Abort, Drained: true, AbortCompletion: &drained, AbortReceipt: &receipt}
+	if err := c.savePublicationRestore(low, state); err != nil {
+		t.Fatal(err)
+	}
+	var completions atomic.Int32
+	h.mu.Lock()
+	h.abortHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/nodes/publication-restores/abort-get":
+			json.NewEncoder(w).Encode(map[string]any{"abort": drained})
+		case "/v1/nodes/publication-restores/abort-complete":
+			completions.Add(1)
+			released := drained
+			released.State, released.ReleasedAt, released.Receipt = "released", &now, &receipt
+			json.NewEncoder(w).Encode(released)
+		default:
+			t.Error("unexpected request", r.URL.Path)
+		}
+	})
+	h.mu.Unlock()
+	opens := h.opens.Load()
+	var recovered []PublicationRestoreFailure
+	for pass, want := range []int{0, 1, 1} {
+		if err := c.reconcilePublicationRestores(t.Context(), &recovered); err != nil {
+			t.Fatal(err)
+		}
+		saved, _, err := c.readPublicationRestore(low)
+		if err != nil || saved.AbortReleased == nil || completions.Load() != 1 || h.opens.Load() != opens || len(recovered) != want {
+			t.Fatalf("pass %d release or notification: %v %+v", pass, err, recovered)
+		}
+	}
+	reports := h.reportSnapshot()
+	if len(reports) != 3 || reports[0] != reports[1] || reports[1] != reports[2] || !recovered[0].Terminal || recovered[0].Counted != 5 || recovered[0].Class != fifth[0].Class {
+		t.Fatal("terminal replay after release")
 	}
 }

@@ -80,7 +80,7 @@ func (s *Store) releaseTeardownPairsWithRefresh(ctx context.Context, reader *Sto
 
 func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, authority teardownAssignmentAuthority, p teardownExportPins, source teardownReviewSource, inv teardownSignedReview, approve teardownExportApprover, handoff *coldTeardownHandoff) (*teardownSignedReview, *pairedRevalidation, error) {
 	if ctx == nil || assignmentReviewExpired(ctx) || s == nil || s.db == nil || reader == nil || reader.db == nil || reader.db == s.db ||
-		source == nil || approve == nil || !authority.validForRead() || !p.valid() || !teardownRequesterMatches(ctx, p.Scope.Actor) ||
+		source == nil || !hasTeardownApprover(ctx, p, approve) || !authority.validForRead() || !p.valid() || !teardownRequesterMatches(ctx, p.Scope.Actor) ||
 		len(inv.Body) > 4<<20 || len(inv.Signature) != ed25519.SignatureSize {
 		return nil, nil, ErrConflict
 	}
@@ -122,7 +122,7 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 	if err = s.checkTeardownApprovers(ctx, p); err != nil || !live() {
 		return nil, nil, ErrConflict
 	}
-	sigs, err := approve(ctx, statement)
+	releaseCtx, sigs, err := collectTeardownApprovals(ctx, p, statement, approve)
 	if err != nil || !live() {
 		return nil, nil, ErrConflict
 	}
@@ -140,7 +140,7 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 	if err != nil || tip != p.Tip || !refresh() {
 		return nil, nil, ErrConflict
 	}
-	released, err := s.releaseTeardownExport(ctx, p, review, sigs)
+	released, err := s.releaseTeardownExport(releaseCtx, p, review, sigs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -152,7 +152,7 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 		if !live() {
 			return nil, nil, ErrConflict
 		}
-		retained, err = handoff.successor(ctx)
+		retained, err = handoff.custody.resolve(ctx, approved, witness)
 		if err != nil || !live() || !exactColdSuccessor(p.Tip, retained) {
 			return nil, nil, ErrConflict
 		}
@@ -167,6 +167,12 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if handoff != nil {
+		final, err := handoff.custody.resolve(ctx, approved, witness)
+		if err != nil || final != retained || !live() {
+			return nil, nil, ErrConflict
+		}
 	}
 	return released, &pairedRevalidation{
 		pins: p, candidate: review, approvals: sigs, witness: witness, expected: approved.pairedObservation(successor),
