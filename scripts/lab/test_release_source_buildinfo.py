@@ -1,6 +1,8 @@
 """Offline build-info comparison, using synthetic module and executable data."""
+import contextlib
 from copy import deepcopy
 import hashlib
+import io
 import json
 from pathlib import Path
 import stat
@@ -102,6 +104,49 @@ class BuildInfo(unittest.TestCase):
             stream.side_effect = ValueError('incomplete archive')
             with self.assertRaisesRegex(ValueError, 'incomplete archive'):
                 review.compare(manifest, 'pin', None, None, archive=archive)
+
+    def test_browser_comparison_uses_verified_files_in_both_modes(self):
+        entries, documents = fixture.program_documents()
+        self.files.update(documents)
+        manifest = json.dumps(dict(version='v1.0.0', files=entries,
+                                   archive=dict(size=123, sha256='a' * 64))).encode()
+        checks = {'browser_licences': 4, 'vendor_payloads': 63}
+        with patch.object(review, 'check_manifest', return_value=(fixture.REV, self.files)), \
+                patch.object(review, 'git', return_value=fixture.SUMS), \
+                patch.object(review, 'inspect_binaries', return_value=self.embedded), \
+                patch.object(review, '_go_inspector') as go, \
+                patch.object(review, 'inspect_archive', return_value=self.embedded):
+            go.return_value.__enter__.return_value = (None, 'inspect')
+            for archive in (None, Path('/private/release.tar.gz')):
+                with self.subTest(archive=archive), \
+                        patch.object(review, 'check_local_browser', return_value=checks) as browser:
+                    default = review.compare(manifest, 'pin', None, None, archive=archive)
+                    self.assertNotIn('browser_checks', default)
+                    browser.assert_not_called()
+                    self.assertNotIn('packaging_sha256', default)
+                    with patch.object(review, 'check_packaging', return_value={'unit': 'digest'}) as units:
+                        result = review.compare(manifest, 'pin', None, None, archive=archive, packaging=True)
+                        units.assert_called_once_with(fixture.REV, {e['path']: e for e in entries})
+                        self.assertEqual(result, dict(default, packaging_sha256={'unit': 'digest'}))
+                    result = review.compare(manifest, 'pin', None, None, archive=archive, browser=True)
+                    browser.assert_called_once_with(fixture.REV, self.files)
+                    self.assertEqual(result, dict(default, browser_checks=checks))
+                    browser.side_effect = ValueError('vendor digest mismatch')
+                    with self.assertRaisesRegex(ValueError, 'vendor digest mismatch'):
+                        review.compare(manifest, 'pin', None, None, archive=archive, browser=True)
+
+    def test_browser_cli_failure_emits_no_report(self):
+        args = ['--manifest', 'manifest', '--manifest-sha256', 'pin', '--extracted', 'tree',
+                '--go', '/trusted/go', '--browser', '--packaging']
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(review, 'read_manifest', return_value=b'manifest'), \
+                patch.object(review, 'compare', side_effect=ValueError('vendor digest mismatch')) as compare, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(review.main(args), 1)
+        self.assertIs(compare.call_args.kwargs['browser'], True)
+        self.assertIs(compare.call_args.kwargs['packaging'], True)
+        self.assertEqual(out.getvalue(), '')
+        self.assertTrue(err.getvalue())
 
     def test_programs_match_manifest_before_binary_inspection(self):
         entries, documents = fixture.program_documents()

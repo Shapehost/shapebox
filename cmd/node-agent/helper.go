@@ -47,16 +47,15 @@ func helperCommand(args []string, out io.Writer) error {
 		if cfg.HistoricalRecovery != nil {
 			return errors.New("historical recovery configuration requires helper-recovery command")
 		}
+		if cfg.RuntimeCapacity != nil {
+			return localhelper.ServeDelegatedFleet(ctx, cfg)
+		}
 		if cfg.SmokeProfileFile != "" {
 			profile, e := hostruntime.LoadProfileForInspection(cfg.SmokeProfileFile)
 			if e != nil {
 				return e
 			}
-			var limits []hostruntime.FleetLimits
-			if cfg.RuntimeCapacity != nil {
-				limits = append(limits, *cfg.RuntimeCapacity)
-			}
-			if e = hostruntime.PrepareDelegatedCgroups(ctx, profile, limits...); e != nil {
+			if e = hostruntime.PrepareDelegatedCgroups(ctx, profile); e != nil {
 				return fmt.Errorf("prepare delegated cgroups: %w", e)
 			}
 		}
