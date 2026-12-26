@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -150,6 +151,24 @@ func TestFleetHolder(t *testing.T) {
 			check, owner := ctx, pid
 			switch name {
 			case "exclusive":
+				// Inject a stale entry without racing descriptor reuse.
+				dir, err := os.Open("/proc/" + strconv.Itoa(pid) + "/fd")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer dir.Close()
+				names, err := dir.Readdirnames(-1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				missing := []string{"2147483647"}
+				if _, ok := fleetHolderFD(ctx, int(dir.Fd()), missing); ok {
+					t.Fatal("missing lease accepted")
+				}
+				if _, ok := fleetHolderFD(ctx, int(dir.Fd()), append(missing, names...)); !ok {
+					t.Fatal("unrelated close hid lease")
+				}
+
 				command('u')
 				if h.Claim() != nil || h.Release() != nil {
 					t.Fatal("failed handoff")

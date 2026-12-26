@@ -160,7 +160,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	if err != nil {
 		return zero, err
 	}
-	if !h.terminal.Valid() || !lease.Intact() {
+	if !h.terminal.Valid() || intact(ctx) != nil {
 		return zero, ErrRecoveryRequired
 	}
 	return h.terminal, nil

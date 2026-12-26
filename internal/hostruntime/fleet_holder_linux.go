@@ -76,27 +76,8 @@ func (h *FleetHandoff) scanFleetHolder(ctx context.Context, pid int) bool {
 	if err != nil || len(names) == 0 || len(names) > limit {
 		return false
 	}
-	// Select only the canonical lease. Do not follow unrelated descriptors
-	// to devices, sockets or remote filesystems. Refuse ambiguous copies.
-	var candidate string
-	var buf [len(fleetIdentityPath) + 1]byte
-	for _, name := range names {
-		n, err := strconv.ParseUint(name, 10, 31)
-		if ctx.Err() != nil || err != nil || strconv.FormatUint(n, 10) != name {
-			return false
-		}
-		size, err := unix.Readlinkat(dir, name, buf[:])
-		if err != nil {
-			return false
-		}
-		if size == len(fleetIdentityPath) && string(buf[:size]) == fleetIdentityPath {
-			if candidate != "" {
-				return false
-			}
-			candidate = name
-		}
-	}
-	if candidate == "" || ctx.Err() != nil {
+	candidate, ok := fleetHolderFD(ctx, dir, names)
+	if !ok {
 		return false
 	}
 	defer runtime.KeepAlive(h.file)
@@ -182,4 +163,36 @@ func fleetHolderInfo(raw []byte, pid int, mount, inode uint64, major, minor uint
 		}
 	}
 	return seenMount && seenInode && seenLock
+}
+
+func fleetHolderFD(ctx context.Context, dir int, names []string) (string, bool) {
+	// Select only the canonical lease. Do not follow unrelated descriptors
+	// to devices, sockets or remote filesystems. Refuse ambiguous copies.
+	var candidate string
+	var buf [len(fleetIdentityPath) + 1]byte
+	for _, name := range names {
+		n, err := strconv.ParseUint(name, 10, 31)
+		if ctx.Err() != nil || err != nil || strconv.FormatUint(n, 10) != name {
+			return "", false
+		}
+		size, err := unix.Readlinkat(dir, name, buf[:])
+		// An unrelated descriptor may close after enumeration. A vanished
+		// lease still fails the required match and subsequent stat checks.
+		if err == unix.ENOENT {
+			continue
+		}
+		if err != nil {
+			return "", false
+		}
+		if size == len(fleetIdentityPath) && string(buf[:size]) == fleetIdentityPath {
+			if candidate != "" {
+				return "", false
+			}
+			candidate = name
+		}
+	}
+	if candidate == "" || ctx.Err() != nil {
+		return "", false
+	}
+	return candidate, true
 }

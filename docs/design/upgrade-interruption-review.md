@@ -1172,7 +1172,9 @@ It requires one descriptor for the canonical file, matching mount,
 device and inode on both sides of the descriptor information read, and
 a granted exclusive whole-file lock naming the expected PID. The scan
 refuses more than 16,384 descriptors or over 4 KiB of lock information.
-Unreadable or changing descriptors can cause a conservative refusal.
+The scan skips a vanished descriptor and still requires one matching
+lease. Other read errors cause a conservative refusal. The final result
+also requires the original deadline, roots and independent exclusion.
 The installer also checks start ticks, executable identity and credentials
 before and after each scan.
 
