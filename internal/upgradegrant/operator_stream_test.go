@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"math/big"
 	"net"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,8 +32,8 @@ func (p *operatorPipe) signal() {
 func (p *operatorPipe) Read(b []byte) (int, error)  { p.signal(); return p.Conn.Read(b) }
 func (p *operatorPipe) Write(b []byte) (int, error) { p.signal(); return p.Conn.Write(b) }
 
-func TestOperatorStream(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
+func streamTestCertificates(t *testing.T, now time.Time) (*x509.CertPool, tls.Certificate, tls.Certificate, tls.Certificate) {
+	t.Helper()
 	key := func() ed25519.PrivateKey {
 		_, priv, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
@@ -63,6 +64,12 @@ func TestOperatorStream(t *testing.T) {
 	serverCert := leaf(2, serverKey, x509.ExtKeyUsageServerAuth)
 	clientCert := leaf(3, key(), x509.ExtKeyUsageClientAuth)
 	shared := leaf(4, serverKey, x509.ExtKeyUsageClientAuth)
+	return roots, serverCert, clientCert, shared
+}
+
+func TestOperatorStream(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	roots, serverCert, clientCert, shared := streamTestCertificates(t, now)
 	for _, name := range []string{"enrolled_peer", "enrolled_local", "duplicate_claim", "round_trip", "limit", "wrong_pin", "alpn", "tls12", "no_client_certificate", "unverified_client", "shared_key", "resumed", "expired", "zero_pin", "no_deadline", "canceled", "empty", "oversize", "empty_header", "oversize_header", "truncated", "read_cancel", "write_cancel", "parent_cancel", "closed"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -162,7 +169,7 @@ func TestOperatorStream(t *testing.T) {
 				} else {
 					at = state.PeerCertificates[0].NotAfter
 				}
-				if _, ok := operatorDeadline(state, serverPin, at, at.Add(time.Minute)); ok {
+				if _, ok := operatorDeadline(state, serverPin, at, at.Add(time.Minute), OperatorALPN); ok {
 					t.Fatal("invalid TLS session")
 				}
 				return
@@ -246,6 +253,94 @@ func TestOperatorStream(t *testing.T) {
 			}
 			if got, err := l.Read(ctx); err == nil || got != nil {
 				t.Fatal("read after terminal failure")
+			}
+		})
+	}
+}
+
+func TestCustodyStream(t *testing.T) {
+	roots, serverCert, clientCert, _ := streamTestCertificates(t, time.Now().UTC().Truncate(time.Second))
+	t.Run("separate_api", func(t *testing.T) {
+		c, o := reflect.TypeOf((*CustodyStream)(nil)), reflect.TypeOf((*OperatorStream)(nil))
+		if _, ok := c.MethodByName("ReserveRegistration"); ok || c.ConvertibleTo(o) || o.ConvertibleTo(c) || c.Elem().ConvertibleTo(o.Elem()) || o.Elem().ConvertibleTo(c.Elem()) {
+			t.Fatal("custody and installer APIs overlap")
+		}
+	})
+	for _, name := range []string{"round_trip", "operator_as_custody", "custody_as_operator", "wrong_pin", "oversize", "closed"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			protocol := CustodyALPN
+			if name == "operator_as_custody" {
+				protocol = OperatorALPN
+			}
+			server := &tls.Config{Certificates: []tls.Certificate{serverCert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots, NextProtos: []string{protocol}, SessionTicketsDisabled: true}
+			client := &tls.Config{Certificates: []tls.Certificate{clientCert}, RootCAs: roots, ServerName: "installer.test", NextProtos: []string{protocol}, SessionTicketsDisabled: true}
+			a, b := net.Pipe()
+			defer a.Close()
+			defer b.Close()
+			left, right := tls.Client(a, client), tls.Server(b, server)
+			serverPin, clientPin := sha256.Sum256(serverCert.Certificate[0]), sha256.Sum256(clientCert.Certificate[0])
+			if name == "wrong_pin" {
+				serverPin[0] ^= 1
+			}
+			if name == "custody_as_operator" {
+				done := make(chan bool, 1)
+				go func() { s, e := OpenOperatorStream(ctx, right, clientPin); done <- s == nil && e != nil; s.Close() }()
+				s, e := OpenOperatorStream(ctx, left, serverPin)
+				defer s.Close()
+				if !<-done || s != nil || e == nil {
+					t.Fatal("installer accepted custody connection")
+				}
+				return
+			}
+			type result struct {
+				stream *CustodyStream
+				err    error
+			}
+			opened := make(chan result, 1)
+			go func() { s, e := OpenCustodyStream(ctx, right, clientPin); opened <- result{s, e} }()
+			l, le := OpenCustodyStream(ctx, left, serverPin)
+			r := <-opened
+			defer l.Close()
+			defer r.stream.Close()
+			if name == "operator_as_custody" {
+				if l != nil || le == nil || r.stream != nil || r.err == nil {
+					t.Fatal("custodian accepted installer connection")
+				}
+				return
+			}
+			if name == "wrong_pin" {
+				if l != nil || le == nil {
+					t.Fatal("custody peer pin ignored")
+				}
+				return
+			}
+			if le != nil || r.err != nil {
+				t.Fatal("custody handshake", le, r.err)
+			}
+			switch name {
+			case "round_trip":
+				send := func(sender, receiver *CustodyStream, data string) {
+					done := make(chan error, 1)
+					go func() { done <- sender.Write(ctx, []byte(data)) }()
+					raw, err := receiver.Read(ctx)
+					if e := <-done; e != nil || err != nil || string(raw) != data {
+						t.Fatal("custody frame mismatch", e, err)
+					}
+				}
+				send(l, r.stream, "custody request")
+				send(r.stream, l, "custody reply")
+				return
+			case "closed":
+				l.Close()
+			case "oversize":
+				if l.Write(ctx, make([]byte, operatorFrameLimit+1)) == nil {
+					t.Fatal("oversized custody frame accepted")
+				}
+			}
+			if l.Write(ctx, []byte("retry")) == nil {
+				t.Fatal("terminal custody stream reused")
 			}
 		})
 	}

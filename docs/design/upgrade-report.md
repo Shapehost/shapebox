@@ -1714,3 +1714,30 @@ window and the issuer head against the independent operator confirmation.
 Both readers must agree again after journal replay. The pending marker,
 acknowledgement and rollback selector must remain absent. A proposal
 cannot sign or advance the inventory, authorize a retry or release a node.
+
+### Independent custody of rollback confirmation digests
+
+Use a separate custodian for the digest of each operator confirmation.
+The [operator client](../../internal/serviceinstall/upgrade_operator_custody.go)
+binds both archive callbacks to one reviewed node and plan. Each call
+opens a new mutually authenticated TLS 1.3 connection using
+`shapebox-upgrade-custody/1`. Pin the peer certificates separately from
+the installer connection. A fresh request nonce and the hash of the
+canonical request bind each response to one operation. Each call has a
+ten-second limit within the caller's remaining budget.
+
+Provision the custodian with its own protected directory, node and plan.
+The custodian supervisor grants publication to the authenticated writer
+only. A later reader needs no write authority. The [store](../../internal/serviceinstall/upgrade_operator_pin.go)
+reserves the plan filename once, syncs the record and directory and reads
+the result back under an exclusive lock. A lost reply leaves the attempt
+uncertain. Preserve any files and never retry publication. Reviewers read
+the remote pin before and after reopening the local confirmation.
+
+The custodian receives only the request metadata and digest. Keep the
+confirmation, authentication session and administrator credentials on the
+operator host. The custodian must protect the directory against deletion
+and rollback independently of the installation and operator. The file
+checks cannot detect restoration of an entire older directory. The
+loopback tests establish protocol behavior. Live deployment still needs
+separate hosts, provisioned identities and supervised endpoints.

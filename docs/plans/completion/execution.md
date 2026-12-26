@@ -12374,3 +12374,15 @@ The Linux test binary compiled and targeted native service tests passed.
 Hosted execution of the 30 Linux cases is pending. Both resource envelope
 holds remain. An ambiguous stopped-stack failure cannot authorize stopping
 the candidate. Installed rollback still requires independent confirmation.
+
+### S08 independent digest custody on 26 December
+
+The [confirmation digest exchange](../../design/upgrade-report.md#independent-custody-of-rollback-confirmation-digests)
+passed 43 cases with Go's race detector. Seven checked protocol separation,
+28 checked the private store and eight used mutually authenticated TCP
+loopback connections. A reader reopened the archive with fresh directory
+descriptors and independently retrieved the digest on both sides of the
+read. Duplicate publication, changed scope, read-only publication and
+incorrect acknowledgements failed. The Linux service and grant test
+binaries compiled. Hosted execution and independent installed custody
+remain open. Neither envelope hold changed.

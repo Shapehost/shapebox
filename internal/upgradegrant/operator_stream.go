@@ -14,6 +14,7 @@ import (
 )
 
 const OperatorALPN = "shapebox-upgrade-operator/1"
+const CustodyALPN = "shapebox-upgrade-custody/1"
 const operatorFrameLimit = 16 << 10
 
 var errOperatorStream = errors.New("upgrade operator stream unavailable")
@@ -23,6 +24,12 @@ var errOperatorStream = errors.New("upgrade operator stream unavailable")
 // Never reuse the connection or send administrator credentials over this link.
 type OperatorStream struct {
 	session *operatorSession
+}
+
+// CustodyStream carries the operator's separate pin custodian exchange.
+// Distinct fields prevent a conversion to an installer registration stream.
+type CustodyStream struct {
+	custody *operatorSession
 }
 
 type operatorSession struct {
@@ -36,6 +43,24 @@ type operatorSession struct {
 // OpenOperatorStream takes ownership even on failure. The original observation
 // window bounds the handshake and every frame, including blocked reads.
 func OpenOperatorStream(ctx context.Context, conn *tls.Conn, peer [32]byte) (*OperatorStream, error) {
+	session, err := openPinnedSession(ctx, conn, peer, OperatorALPN)
+	if err != nil {
+		return nil, err
+	}
+	return &OperatorStream{session: session}, nil
+}
+
+// OpenCustodyStream takes ownership even on failure. Supply a dedicated
+// connection and the independently provisioned peer pin for custody.
+func OpenCustodyStream(ctx context.Context, conn *tls.Conn, peer [32]byte) (*CustodyStream, error) {
+	session, err := openPinnedSession(ctx, conn, peer, CustodyALPN)
+	if err != nil {
+		return nil, err
+	}
+	return &CustodyStream{custody: session}, nil
+}
+
+func openPinnedSession(ctx context.Context, conn *tls.Conn, peer [32]byte, protocol string) (*operatorSession, error) {
 	if conn == nil {
 		return nil, errOperatorStream
 	}
@@ -62,12 +87,12 @@ func OpenOperatorStream(ctx context.Context, conn *tls.Conn, peer [32]byte) (*Op
 		return nil, errOperatorStream
 	}
 	state := conn.ConnectionState()
-	until, valid := operatorDeadline(state, peer, time.Now(), until)
+	until, valid := operatorDeadline(state, peer, time.Now(), until, protocol)
 	if !valid || handshake.Err() != nil || conn.SetDeadline(until) != nil {
 		return nil, errOperatorStream
 	}
 	window, cancel := context.WithDeadline(ctx, until)
-	stream := &OperatorStream{session: &operatorSession{conn: conn, window: window, cancel: cancel, peer: peer, local: sha256.Sum256(state.LocalCertificate[0])}}
+	stream := &operatorSession{conn: conn, window: window, cancel: cancel, peer: peer, local: sha256.Sum256(state.LocalCertificate[0])}
 	context.AfterFunc(window, func() { stream.Close() })
 	if window.Err() != nil {
 		cancel()
@@ -77,8 +102,8 @@ func OpenOperatorStream(ctx context.Context, conn *tls.Conn, peer [32]byte) (*Op
 	return stream, nil
 }
 
-func operatorDeadline(state tls.ConnectionState, peer [32]byte, now, until time.Time) (time.Time, bool) {
-	if !state.HandshakeComplete || state.DidResume || state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != OperatorALPN ||
+func operatorDeadline(state tls.ConnectionState, peer [32]byte, now, until time.Time, protocol string) (time.Time, bool) {
+	if !state.HandshakeComplete || state.DidResume || state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != protocol ||
 		len(state.LocalCertificate) == 0 || len(state.PeerCertificates) == 0 || len(state.VerifiedChains) == 0 ||
 		sha256.Sum256(state.PeerCertificates[0].Raw) != peer {
 		return time.Time{}, false
@@ -114,44 +139,43 @@ func operatorDeadline(state tls.ConnectionState, peer [32]byte, now, until time.
 	return time.Time{}, false
 }
 
-func (s *OperatorStream) Close() error {
-	if s == nil || s.session == nil || !s.session.closed.CompareAndSwap(false, true) {
+func (s *operatorSession) Close() error {
+	if s == nil || !s.closed.CompareAndSwap(false, true) {
 		return nil
 	}
-	s.session.cancel()
+	s.cancel()
 	// An uncertain exchange is terminal. Do not block on a TLS close alert
 	// when interrupting a peer that has stopped reading.
-	return s.session.conn.NetConn().Close()
+	return s.conn.NetConn().Close()
 }
 
-func (s *OperatorStream) transfer(ctx context.Context, exchange func(*tls.Conn) error) error {
-	if s == nil || s.session == nil {
+func (s *operatorSession) transfer(ctx context.Context, exchange func(*tls.Conn) error) error {
+	if s == nil {
 		return errOperatorStream
 	}
-	p := s.session
-	if ctx == nil || !p.busy.CompareAndSwap(false, true) {
+	if ctx == nil || !s.busy.CompareAndSwap(false, true) {
 		s.Close()
 		return errOperatorStream
 	}
-	defer p.busy.Store(false)
-	until, _ := p.window.Deadline()
+	defer s.busy.Store(false)
+	until, _ := s.window.Deadline()
 	if end, ok := ctx.Deadline(); ok && end.Before(until) {
 		until = end
 	}
-	if p.closed.Load() || ctx.Err() != nil || p.window.Err() != nil || !time.Now().Before(until) || p.conn.SetDeadline(until) != nil {
+	if s.closed.Load() || ctx.Err() != nil || s.window.Err() != nil || !time.Now().Before(until) || s.conn.SetDeadline(until) != nil {
 		s.Close()
 		return errOperatorStream
 	}
 	stop := context.AfterFunc(ctx, func() { s.Close() })
-	err := exchange(p.conn)
-	if !stop() || err != nil || p.closed.Load() || ctx.Err() != nil || p.window.Err() != nil || !time.Now().Before(until) {
+	err := exchange(s.conn)
+	if !stop() || err != nil || s.closed.Load() || ctx.Err() != nil || s.window.Err() != nil || !time.Now().Before(until) {
 		s.Close()
 		return errOperatorStream
 	}
 	return nil
 }
 
-func (s *OperatorStream) Read(ctx context.Context) ([]byte, error) {
+func (s *operatorSession) Read(ctx context.Context) ([]byte, error) {
 	var raw []byte
 	err := s.transfer(ctx, func(conn *tls.Conn) error {
 		var header [4]byte
@@ -172,7 +196,7 @@ func (s *OperatorStream) Read(ctx context.Context) ([]byte, error) {
 	return raw, nil
 }
 
-func (s *OperatorStream) Write(ctx context.Context, raw []byte) error {
+func (s *operatorSession) Write(ctx context.Context, raw []byte) error {
 	return s.transfer(ctx, func(conn *tls.Conn) error {
 		if len(raw) == 0 || len(raw) > operatorFrameLimit {
 			return errOperatorStream
@@ -185,6 +209,48 @@ func (s *OperatorStream) Write(ctx context.Context, raw []byte) error {
 		}
 		return nil
 	})
+}
+
+func (s *OperatorStream) Close() error {
+	if s == nil {
+		return nil
+	}
+	return s.session.Close()
+}
+
+func (s *OperatorStream) Read(ctx context.Context) ([]byte, error) {
+	if s == nil {
+		return nil, errOperatorStream
+	}
+	return s.session.Read(ctx)
+}
+
+func (s *OperatorStream) Write(ctx context.Context, raw []byte) error {
+	if s == nil {
+		return errOperatorStream
+	}
+	return s.session.Write(ctx, raw)
+}
+
+func (s *CustodyStream) Close() error {
+	if s == nil {
+		return nil
+	}
+	return s.custody.Close()
+}
+
+func (s *CustodyStream) Read(ctx context.Context) ([]byte, error) {
+	if s == nil {
+		return nil, errOperatorStream
+	}
+	return s.custody.Read(ctx)
+}
+
+func (s *CustodyStream) Write(ctx context.Context, raw []byte) error {
+	if s == nil {
+		return errOperatorStream
+	}
+	return s.custody.Write(ctx, raw)
 }
 
 // ReserveRegistration reserves this stream for exactly one registration. Neither endpoint

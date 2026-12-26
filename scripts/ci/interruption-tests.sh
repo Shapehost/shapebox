@@ -32,8 +32,9 @@ case "${1:-}" in
               TestServeUpgradeOperator/{poll_lost,wrong_id,missing_invocation,extra_invocation,wrong_invocation,confirm,retain,changed_process,demoted,canceled,reply})
     ;;
   upgradegrant)
-    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackSelectorRetire|RollbackChannel|OperatorStream|OperatorAttempt)$'
-    required=(TestOperatorStream TestOperatorStream/{enrolled_peer,enrolled_local,duplicate_claim,round_trip,limit,wrong_pin,alpn,tls12,no_client_certificate,unverified_client,shared_key,resumed,expired,zero_pin,no_deadline}
+    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackSelectorRetire|RollbackChannel|OperatorStream|CustodyStream|OperatorAttempt)$'
+    required=(TestCustodyStream TestCustodyStream/{separate_api,round_trip,operator_as_custody,custody_as_operator,wrong_pin,oversize,closed}
+              TestOperatorStream TestOperatorStream/{enrolled_peer,enrolled_local,duplicate_claim,round_trip,limit,wrong_pin,alpn,tls12,no_client_certificate,unverified_client,shared_key,resumed,expired,zero_pin,no_deadline}
               TestOperatorStream/{canceled,empty,oversize,empty_header,oversize_header,truncated,read_cancel,write_cancel,parent_cancel,closed}
               TestOperatorAttempt TestOperatorAttempt/{forward,rollback,invalid,unbounded,expired,future,wrong_arm,early,supply_invocation,missing_invocation,invalid_invocation}
               TestOperatorAttempt/{lost_poll,lost_result,wrong_id,wrong_direction,pending,wrong_generation,wrong_restart,stale,future_reply,cancel,late_cancel,closed,pins_changed}
