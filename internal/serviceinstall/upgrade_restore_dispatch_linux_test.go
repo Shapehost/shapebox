@@ -130,6 +130,7 @@ func TestModernRestartDispatch(t *testing.T) {
 				},
 			}
 			observer := modernRestartObserver{state: f.state, source: f.source, registration: reg, reader: reader, live: live, helper: f.helper, evidence: f.evidence, records: f.records,
+				liveGuard: func(context.Context) error { return nil },
 				operator: func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error) {
 					return confirmation, record("operator")
 				},

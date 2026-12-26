@@ -23,6 +23,10 @@ func TestRestoredObservationListener(t *testing.T) {
 	}{
 		{"success", 3, 3},
 		{"ready_refused", 0, 0},
+		{"guard_ready", 0, 0},
+		{"guard_first", 1, 1},
+		{"guard_second", 2, 2},
+		{"guard_third", 3, 3},
 		{"missing_owner", 0, 0},
 		{"lost_before_ready", 0, 0},
 		{"lost_during_ready", 0, 0},
@@ -60,7 +64,14 @@ func TestRestoredObservationListener(t *testing.T) {
 				checks++
 				return !lost.Load()
 			}
+			var guardLost bool
 			observer := modernRestartObserver{
+				liveGuard: func(context.Context) error {
+					if guardLost {
+						return ErrRecoveryRequired
+					}
+					return nil
+				},
 				state: f.state, source: f.source, registration: f.reg, helper: f.helper,
 				records: f.records, evidence: f.evidence,
 				reader: nodeHealthReader{
@@ -96,6 +107,8 @@ func TestRestoredObservationListener(t *testing.T) {
 						g := f.proof.Generation
 						g.CgroupInode = f.units.cgroupInode
 						switch tc.name {
+						case "guard_first", "guard_second", "guard_third":
+							guardLost = probes == tc.requests
 						case "lost_during_first", "lost_during_second", "lost_during_third":
 							if probes == tc.requests {
 								lost.Store(true)
@@ -196,6 +209,9 @@ func TestRestoredObservationListener(t *testing.T) {
 				readyCalls++
 				if checks != 1 || lost.Load() || step.Err() != nil || reads != 0 || probes != 0 || readyCalls != 1 {
 					t.Fatal("unexpected readiness notification")
+				}
+				if tc.name == "guard_ready" {
+					guardLost = true
 				}
 				if tc.name == "lost_during_ready" {
 					lost.Store(true)

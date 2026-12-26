@@ -103,6 +103,9 @@ func (in *pinnedObservationInput) observe(ctx context.Context, source restoredFl
 	if err != nil || !verify(false) {
 		return modernRestartObserver{}, ErrRecoveryRequired
 	}
+	// Keep the independent roots and supervision live after the stopped
+	// capture. The agent lock and original sequence can change on restart.
+	observer.liveGuard = guard
 	return observer, nil
 }
 

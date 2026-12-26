@@ -198,7 +198,7 @@ func (o *modernObservation) serveObservations(ctx context.Context, l UpgradeList
 		return ErrRecoveryRequired
 	}
 	o.serving = true
-	if ready == nil || owns == nil || upgradeReviewExpired(ctx) || !o.state.intact(o.evidence.proof) {
+	if ready == nil || owns == nil || !o.intact(ctx) {
 		return ErrRecoveryRequired
 	}
 	now, err := o.reader.clock()
@@ -215,7 +215,7 @@ func (o *modernObservation) serveObservations(ctx context.Context, l UpgradeList
 	}
 	// Only now can the supervisor allow the installer to dispatch the node.
 	if l.ServeObservationReady(step, o.registration, func(current context.Context) error {
-		if !o.state.intact(o.evidence.proof) || !owns(current, o.helper.process) || ready(current) != nil || !owns(current, o.helper.process) || !o.state.intact(o.evidence.proof) {
+		if !o.intact(current) || !owns(current, o.helper.process) || ready(current) != nil || !owns(current, o.helper.process) || !o.intact(current) {
 			return ErrRecoveryRequired
 		}
 		at, err := o.reader.clock()
@@ -223,7 +223,7 @@ func (o *modernObservation) serveObservations(ctx context.Context, l UpgradeList
 			return ErrRecoveryRequired
 		}
 		return nil
-	}) != nil || upgradeReviewExpired(step) {
+	}) != nil || !o.intact(step) {
 		return ErrRecoveryRequired
 	}
 	read := func(current context.Context) (string, error) {
@@ -231,13 +231,13 @@ func (o *modernObservation) serveObservations(ctx context.Context, l UpgradeList
 			return "", ErrRecoveryRequired
 		}
 		units, err := o.sample(current)
-		if err != nil || !owns(current, units.process) || !o.state.intact(o.evidence.proof) || upgradeReviewExpired(current) {
+		if err != nil || !owns(current, units.process) || !o.intact(current) {
 			return "", ErrRecoveryRequired
 		}
 		return units.node.invocation, nil
 	}
 	for range 3 {
-		if l.ServeObservation(step, o.registration, read) != nil {
+		if l.ServeObservation(step, o.registration, read) != nil || !o.intact(step) {
 			return ErrRecoveryRequired
 		}
 	}

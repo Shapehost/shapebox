@@ -98,8 +98,8 @@ func bindWitnessOperator(ctx context.Context, channels witnessChannels, await fu
 			return zero, ErrRecoveryRequired
 		}
 		restored, err := expectedUpgradeGeneration(sample.plan, proof, true, ino)
-		if err != nil || !restored.ValidQualificationGeneration() || restored.SHA256() != r.Generation || !sample.state.intact(proof) ||
-			!archive.ready(step) || !time.Now().Before(r.Expires) || upgradeReviewExpired(step) {
+		if err != nil || !restored.ValidQualificationGeneration() || restored.SHA256() != r.Generation || !archive.ready(step) ||
+			!sample.intact(step) || !time.Now().Before(r.Expires) || upgradeReviewExpired(step) {
 			return zero, ErrRecoveryRequired
 		}
 		o = sample.modernRestartObserver
