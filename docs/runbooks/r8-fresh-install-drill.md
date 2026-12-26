@@ -919,6 +919,10 @@ This synthetic example illustrates the format.
   helper. Only legacy records omit all five. In the example the earlier
   Firecracker copy took 80 ms and the interrupted jailer copy took 11 ms.
   This does not establish the cause. Use `artifact: null` for a missing event.
+  The reviewer checks work through the latest possible occurrence of
+  the interrupted item. For example, a root clone cannot include time
+  verifying data or copying the optional initrd. Repeated items and
+  legacy records can leave the exact interruption point ambiguous.
 - Record the direct result, watch, inventory, journal and reservation
   before any cleanup stop. Require verified absence for a negative field.
   Check that compute was released and disk ownership remains.
@@ -1096,7 +1100,11 @@ root before any manual intervention. Keep the journal and identifiers private.
 ```sh
 cat /proc/sys/kernel/random/boot_id
 TZ=UTC uptime -s
-systemctl show -p After -p Requires shapebox-helper.service
+systemctl show -p Id -p After -p Requires -p InvocationID -p Result \
+  -p ExecMainStartTimestampMonotonic -p ExecMainExitTimestampMonotonic \
+  shapebox-network.service shapebox-helper.service shapebox-node.service
+journalctl -b --no-pager -o json -u shapebox-network.service \
+  --output-fields=MESSAGE,_SYSTEMD_UNIT,_SYSTEMD_INVOCATION_ID,_EXE,_BOOT_ID
 journalctl -b --utc --no-pager -u shapebox-network -u shapebox-helper -u shapebox-node
 cat /proc/sys/net/ipv4/ip_forward
 sha256sum /etc/shapebox-services/network.json
@@ -1121,6 +1129,20 @@ ip -j netns list
   Match `before.boot_id` and `after.boot_id` to this boot. Record
   `before.values.ip_forward`, `after.values.ip_forward` and the live value.
   Only `0 → 1 → 1` demonstrates restoration. `1 → 1 → 1` shows preservation.
+- For a candidate with the [preparation observation](../../cmd/node-agent/main.go),
+  locate the first managed network invocation of this boot. Check that it
+  succeeded and that its executable matches the pinned node agent. Match
+  the journal boot, unit and invocation IDs to systemd. Look for exactly
+  one `network preparation complete` message with `netns_path_state`.
+  Verify the network oneshot exited before the first helper start and the
+  helper started before the first node start. Check the complete boot log
+  for earlier starts or retries. Current systemd timestamps alone describe
+  the latest invocation. A manual run or later restart cannot replace
+  missing boot evidence.
+- `absent` records a missing path at that instant. `directory` describes
+  only the type. Neither value establishes a namespace count.
+  Stop on `unexpected_type` or `unavailable`. If ordering or attribution
+  cannot be established, leave prequalification absence unverified.
 - An absent `/run/netns` can be normal before the first namespace creation.
   Record an explicit missing path separately from an empty directory.
   On a drained node require a successful empty namespace listing (zero

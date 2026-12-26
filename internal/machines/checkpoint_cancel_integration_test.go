@@ -59,7 +59,7 @@ func testCheckpointDiscoveryCancellation(t *testing.T, inject bool) {
 		t.Fatal("unexpected cancellation result", done.ID, done.State)
 	}
 	canceled := wantAudit(t, ctx, db, "checkpoint.discovery.cancel", "operator", execProject, r.ID, "")
-	if canceled.Outcome != "succeeded" || canceled.Operation == "" || detail(canceled, "machine_id") != current.MachineID || detail(canceled, "suspend_operation_id") != r.Discovery.Source.SuspendOperationID {
+	if canceled.Outcome != "succeeded" || canceled.Operation == "" || done.AdmissionOperationID != canceled.Operation || detail(canceled, "machine_id") != current.MachineID || detail(canceled, "suspend_operation_id") != r.Discovery.Source.SuspendOperationID {
 		t.Fatal("discovery cancel event", canceled)
 	}
 	proof, err := s.CheckpointDiscoveryCancellation(ctx, cert, r.ID, oldHash)
@@ -100,7 +100,7 @@ func testCheckpointDiscoveryCancellation(t *testing.T, inject bool) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, replay, e := s.CancelCheckpointDiscovery(ctx, "operator", execProject, r.ID, "cancel"); e != nil || !replay {
+	if again, replay, e := s.CancelCheckpointDiscovery(ctx, "operator", execProject, r.ID, "cancel"); e != nil || !replay || again.AdmissionOperationID != canceled.Operation {
 		t.Fatal("historical replay", e)
 	}
 	if _, _, e = s.CancelCheckpointDiscovery(ctx, "operator", execProject, newer.ID, "cancel"); !errors.Is(e, ErrConflict) {

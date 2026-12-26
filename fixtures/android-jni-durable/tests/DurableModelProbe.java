@@ -15,6 +15,13 @@ public final class DurableModelProbe {
         check(none.state == DurableModel.NONE && none.bits() == 0 && none.next() == 1, "none");
         DurableModel ok = DurableModel.decode((1 << 16) | (1 << 8) | 220);
         check(ok.state == DurableModel.OK && ok.generation == 1 && ok.check == 220 && ok.bits() == 0x01dc && ok.next() == 2, "ok");
+        DurableModel.WriteStatus writes = new DurableModel.WriteStatus();
+        writes.record(0);
+        check(writes.read((1 << 16) | (1 << 8) | 220).next() == 2, "successful write");
+        int renamed = (1 << 16) | (2 << 8) | 115;
+        writes.record(-5); // EIO after rename
+        check(writes.read(renamed).state == DurableModel.BAD, "readable after failed fsync");
+        check(writes.read(renamed).next() == -1, "failed fsync stays visible on resume");
         check(DurableModel.decode(2 << 16).state == DurableModel.BAD, "bad");
         check(DurableModel.decode(2 << 16).next() == -1, "no write over BAD");
         check(DurableModel.decode((1 << 16) | 7).state == DurableModel.BAD, "ok with generation 0");

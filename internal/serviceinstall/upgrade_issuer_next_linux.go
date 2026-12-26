@@ -35,14 +35,7 @@ func (w upgradeIssuerWitness) checkLockedProjectedNext(ctx context.Context, path
 // Keep the same DATA lock across projection reconstruction, both witness
 // challenges, the live probe and the final journal comparison.
 func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path string, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval *upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error)) error {
-	if upgradeReviewExpired(ctx) || observe == nil || next.Clock == nil || len(next.Observation) > 128<<10 || len(next.Plan) > maxJSON {
-		return ErrRecoveryRequired
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	var plan upgradeJournalPlan
-	var evidence upgradePlanEvidence
-	if !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &evidence) != nil || evidence.Host.DataDir != path {
+	if upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
 	data, err := lockData(path)
@@ -50,6 +43,33 @@ func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path stri
 		return ErrRecoveryRequired
 	}
 	defer data.Close()
+	return w.withLockedProposal(ctx, data, opt, s, prior, rows, next, reviewed, approval, observe, nil)
+}
+
+// A write continuation requires both operator pins. It borrows the same
+// DATA lock synchronously and uses the caller's separate apply deadline.
+func (w upgradeIssuerWitness) withLockedProposal(ctx context.Context, data, opt *os.File, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval *upgradeProjectionApproval, observe func(context.Context) (upgradeGenesisObservation, error), run func(*upgradeJournalSnapshot, upgradePlanEvidence, upgradeHistoryPins) error) error {
+	if data == nil || next.history != nil || run != nil && (approval == nil || next.Review == "") {
+		return ErrRecoveryRequired
+	}
+	var history upgradeHistoryPins
+	if run != nil {
+		next.history = &history
+	}
+	if approval != nil {
+		owned := *approval
+		approval = &owned
+	}
+	if upgradeReviewExpired(ctx) || observe == nil || next.Clock == nil || len(next.Observation) > 128<<10 || len(next.Plan) > maxJSON {
+		return ErrRecoveryRequired
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var plan upgradeJournalPlan
+	var evidence upgradePlanEvidence
+	if !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &evidence) != nil || evidence.Host.DataDir != data.Name() {
+		return ErrRecoveryRequired
+	}
 	root, err := lockedUpgradeDataStamp(data)
 	if err != nil || root.Dev != evidence.Host.DataDevice || root.Ino != evidence.Host.DataInode {
 		return ErrRecoveryRequired
@@ -120,5 +140,14 @@ func (w upgradeIssuerWitness) checkLockedProposal(ctx context.Context, path stri
 	if err != nil || statErr != nil || root != final || !reflect.DeepEqual(before, after) || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
-	return timer.check(ctx, plan.Authorization.Payload.ExpiresAt, evidence.CertificateExpires)
+	if timer.check(ctx, plan.Authorization.Payload.ExpiresAt, evidence.CertificateExpires) != nil {
+		return ErrRecoveryRequired
+	}
+	if run == nil {
+		return nil
+	}
+	if !history.matches(evidence) {
+		return ErrRecoveryRequired
+	}
+	return run(after, evidence, history)
 }
