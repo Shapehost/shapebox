@@ -12880,3 +12880,17 @@ installer now requests JobType for the job and retains Type for the
 service. Linux amd64 vet passed for both packages. CI also requires a
 sixth case that forces contention during the transfer. Installed
 interruption recovery and external exclusion remain open.
+
+### Systemd job verification and release relocation on 26 December
+
+At 078f75e6b the [live activation test](https://github.com/Shapehost/shapebox/actions/runs/51956590169/job/160640201940)
+passed with the corrected job property. The fleet exclusion step in the
+[Linux guard](https://github.com/Shapehost/shapebox/actions/runs/51956590107/job/160640297482)
+passed including forced contention. The next revision checks that the
+original socket remains after refusal and caps diagnostic time at two
+seconds to preserve cleanup time. This fixture uses a temporary sleeper.
+
+The Linux release rehearsal now exercises the
+[19-file relocation procedure](../../runbooks/release-n-format4.md#relocate-a-linux-amd64-build).
+Both copies must reproduce the original record. Extraction and plan replay
+use the second copy. No release or disk is retained by this workflow.

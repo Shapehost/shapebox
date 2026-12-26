@@ -71,7 +71,10 @@ The [Linux lab release workflow](../.github/workflows/release-lab-linux.yml)
 checks the exact PR head on a hosted VM when its build or planning inputs
 change. The [script](../scripts/ci/release-lab-linux.sh) uses Go from
 the pinned image to build a separate host CLI. It checks B.1 twice-built
-outputs, verifies extraction and compares the Android builder plan receipt
+outputs and copies the 19 required files to a fresh private directory.
+It checks that copy against the original stdout digest and compares
+the records byte for byte. From the copy it verifies extraction and
+compares the Android builder plan receipt
 with its replay. Only disposable signing is allowed. No guest runs and
 the workflow uploads no artifacts.
 

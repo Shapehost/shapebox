@@ -64,7 +64,9 @@ WantedBy=multi-user.target
 		}
 		if started {
 			if t.Failed() {
-				status, _ := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=ExecMainCode,ExecMainStatus,Result,ActiveState,SubState")
+				diagnostic, finish := context.WithTimeout(ctx, 2*time.Second)
+				status, _ := command(diagnostic, ctl, "show", name, "--all", "--no-pager", "--property=ExecMainCode,ExecMainStatus,Result,ActiveState,SubState")
+				finish()
 				logActivationFields(t, status)
 			}
 			stop, done := context.WithTimeout(ctx, 10*time.Second)

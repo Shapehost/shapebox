@@ -257,6 +257,9 @@ func runFleetGateCase(t *testing.T, name string, limits FleetLimits) {
 		if !errors.Is(err, ErrRecoveryRequired) || !errors.Is(closeErr, ErrRecoveryRequired) || before != 1 || after != 0 || rival == nil && !fleetIdentityIntact(h.file, limits) || rival != nil && !fleetIdentityIntact(rival, limits) {
 			t.Fatal("unexpected progress or lock loss after refusal", err, closeErr)
 		}
+		if current, err := os.Lstat(fleetStartPath); err != nil || !os.SameFile(socket, current) {
+			t.Fatal("refused transfer lost the original start gate", err)
+		}
 		return
 	}
 	if err != nil || closeErr != nil || before != 1 || after != 1 {

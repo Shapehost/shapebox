@@ -91,6 +91,41 @@ production signing authority, image or kernel provenance, or freshness.
 This lab release omits `compat.json` and counts as security epoch 0. Keep
 upgrade decisions and [release signing](../signed-release-archives.md) separate.
 
+### Relocate a Linux AMD64 build
+
+Use the [Linux verifier profile](release-n-lab02-install-tooling.md#disposable-linux-verifier)
+on both hosts. Keep the original successful build stdout, its SHA-256,
+full revision and UTC build day independently of the transfer. Never
+derive the expected digest from the received files.
+
+Copy exactly 19 regular files over a private channel into a fresh
+`release-n-<rev8>-<day>` under the destination's absolute `TOOLS` path.
+Keep directories private and exclude other writers. Preserve the verifier's
+execute bit. Each file must have one link, including identical outputs.
+
+| Directory | Files |
+| --- | --- |
+| Release root | `release-n-build.json`, `release-signing-test.pub.pem`, `build-a.result.json`, `build-b.result.json`, `upgrade-check-dry.txt`, `guest-bootstrap`, `reboot-inventory-inspect`, `build.sh`, `src.pack`, `migrations.json` |
+| `tools/` | `shapebox-linux-amd64` |
+| `build-a/` and `build-b/` | Four files each with basename `shapebox-v0.0.0-lab+m5.<rev8>-linux-amd64` and suffixes `.tar.gz`, `.manifest.json`, `.manifest.sig`, `.shapebox` |
+
+On the destination, use the same trusted checkout revision. Set `LINUX_GO`
+to the absolute Go 1.27.3 path and `record` to the independent stdout copy.
+
+```bash
+set -euo pipefail
+common=(--tools "$TOOLS" --rev "$REV" --day "$DAY" --linux-go "$LINUX_GO"
+        --record-sha256 "$RECORD_SHA256")
+python3 -IB scripts/lab/release_n_build.py check "${common[@]}" \
+  --checkout "$PWD" --key-mode disposable-lab | cmp - "$record"
+python3 -IB scripts/lab/release_n_extract.py "${common[@]}"
+```
+
+Before retiring the source, require a byte match and successful extraction
+of 17 files, wrong-version refusal and scratch removal. This verifies
+release replay only. Keep any Android plan, its independent receipt and
+disk evidence separately. Rechecking grants no installation or signing authority.
+
 ## Rehearse extraction on the Mac
 
 Keep the protected tools directory free of other writers. The
