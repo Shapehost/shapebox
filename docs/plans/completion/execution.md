@@ -13400,3 +13400,22 @@ The Linux wrapper checks both subtests and the observed counts from
 the previous full comparisons. The machines package took 492 seconds
 before adding the two disclosures. Its aggregate timeout is now 16
 minutes within the existing 25-minute job. Child deadlines are unchanged.
+
+The [Linux comparison](https://github.com/Shapehost/shapebox/actions/runs/51984108034/job/160727100173)
+on `499c01318` passed both additional disclosures. The extended case
+repeated the 228 and 226 plan counts, 202 direct and 64 qualified
+enrollments, and service counts of 72, 74 and 122. The fixture still
+requires independently controlled custody for installed use.
+
+| Probe | Issuer | Direct | First plan | Second plan | Qualified |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `selector_custody` | 239 | 162 | 96 | 94 | 0 |
+| `qualified_issuer` | 105 | 38 | 14 | 12 | 64 |
+
+## S08 and Android verification on 26 December
+
+The [Linux rollback job](https://github.com/Shapehost/shapebox/actions/runs/51982436257/job/160721777666)
+on `24de56d5d` passed 24 stage observer, 11 clock and 16 restored
+capture cases. Dispatch timing and installed continuity remain open.
+The [fresh Android build and independent receiver](../../reports/android-builder-2026-12-26.md)
+verified the same revision through offline disk readback. L15 remains held.
