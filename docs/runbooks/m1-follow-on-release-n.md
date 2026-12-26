@@ -222,6 +222,12 @@ optional helper observation needs an advancing heartbeat sequence after
 restart. As with the control-plane and node restarts, require Ready,
 current Linux smoke, approved artifact policy and the `linux_microvm`
 readiness scope even when the generation stays unchanged.
+Both the precheck and post-helper maintenance plans must show Ready,
+a current heartbeat and a valid heartbeat timestamp. The helper step
+reads the node before the plan, so the plan heartbeat may equal or
+follow the node heartbeat. Reject an earlier one. The writer stores
+only the node ID at the top level of the precheck. That record cannot
+support the same timestamp comparison.
 The original create remains the current operation on the
 deleted machine. The writer omits the lifecycle operation ID, the settled
 operation ID and the plan's machine list. Compare those separately and

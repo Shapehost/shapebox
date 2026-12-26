@@ -11973,3 +11973,20 @@ ran on test merge `da03969f67d09367401363058958b2778de3ad04` for #1436.
 All 15 `TestTeardownColdInstallationSource` subtests passed, including
 `late_actor_demoted`, `late_admin_demoted` and `late_append`. These are
 fixture results. They grant no authority to alter retained records.
+
+## Installation, Linux and browser findings on 26 December
+
+The [G1, G2 and G3 reviews](../../reports/g1-g3-review-2026-12-26.md)
+at `62fe6a5cc` cover 16 tasks and 154 findings. The reviews retain
+three bounded passes and recommend holding all three gates. BRW-17 now
+distinguishes the historical installation from later browser simulations.
+The LW4 runbook identifies the source tool while keeping both release
+pins outstanding.
+
+At `094b0f49e` the [offline cleanup reviewer](../../../scripts/lab/m1_restart_cleanup_review.py)
+accepted 21 inconsistent precheck and helper observations. It now
+requires a Ready plan and current heartbeat at both steps. The helper
+plan cannot predate the node read. All eight restart tests passed,
+including equal and advancing heartbeat times for changed and unchanged
+generations. Three lab payload pin tests passed. The pinned writer and
+payloads are unchanged. R2 remains held.

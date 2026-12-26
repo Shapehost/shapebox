@@ -192,7 +192,7 @@ BRW-13,low,open,S20,L02,G3,../../security/findings-register.md#brw-13,Loopback t
 BRW-14,low,fixed,G3,,G3,../../security/findings-register.md#brw-14,verify on impact,
 BRW-15,low,open,S21,L17,G3,../../security/findings-register.md#brw-15,fixed for installed private warm wake only at 21481528e,execution.md#private-preview-and-release-evidence
 BRW-16,blocker,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-16,Pre-issued tickets and active sessions rejected locally after removal. Installed L03 pending. 7bb8adecd checked project-scoped exec removal with the same session on PostgreSQL.,../../reports/s20-membership-revocation-2026-12-14.md
-BRW-17,high,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-17,pending,
+BRW-17,high,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-17,Installed W1 passed only at 85718976. Synthetic desktop phases passed 18/19/3 at 55baff0dc. Repeat installed W1 on the selected release.,../../reports/m3-lab02-step3-rerun9-2026-11-19.md
 BRW-18,medium,needs-lab-evidence,S19,L02 L13,G3,../../security/findings-register.md#brw-18,pending,
 BRW-19,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-19,Separate B1 run approved. Immediate recovery counts. Prove expiry independently.,../../reports/s20-browser-lifecycle-2026-12-14.md#browser-closure-and-lease-expiry
 BRW-20,medium,needs-lab-evidence,S19,L02,G3,../../security/findings-register.md#brw-20,pending,
