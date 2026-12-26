@@ -11441,3 +11441,28 @@ It checks staged files, live names, backup identity and reacquisition of
 three directory locks. Both Linux test binaries cross-compiled for amd64.
 Hosted execution of both fixtures remains pending. Process exit cannot
 establish power-loss durability or installed rollback readiness.
+
+### Hosted case verification on 26 December
+
+- **S04.** The [isolated Linux inventory log](https://github.com/Shapehost/shapebox/actions/runs/51883489150/job/160408124479)
+  at `b52838fe4` records 29 enrollment challenges each for process restart,
+  lost reply and joint lost reply. Each verified cold enrollment revisions
+  and refused missing approval. The later pre-apply administrator checks
+  still need their own results.
+- **S08.** The [unit log](https://github.com/Shapehost/shapebox/actions/runs/51882160820/job/160403802482)
+  at `043a8efc5` records all twelve terminal writer deaths from receipt
+  sync to cleanup sync. Other tests skipped in the same job. This evidence
+  excludes the later swap and restore interruption cases.
+- **S22.** The [Linux client log](https://github.com/Shapehost/shapebox/actions/runs/51884507586/job/160411410610)
+  at `fa66d0d25` records eight decoder contract cases, seven runtime cases
+  and collection stopping at the first gap. The package passed without
+  individual output for the other collector cases. The [runner](../../../scripts/ci/interruption-tests.sh)
+  now requires 14 named collector tests and 28 subtests. Local selection
+  matched the Go test inventory and all twelve acknowledgement variants
+  passed under the race detector. Both lost reply cases, large plans and
+  full journals still need explicit hosted results.
+- **S32.** The [separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51885248693/job/160413814361)
+  at `572f8422d` passed scheduled fenced startup and disk restore admission
+  including the worker after origin comparison changed. The earlier unit
+  log at `043a8efc5` shows all six newest-backup retention cases. These
+  fixtures leave independent installation and external routing open.

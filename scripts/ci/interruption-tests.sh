@@ -40,8 +40,9 @@ case "${1:-}" in
     required=(TestRecoveryProcessInterruptedPut{,/before_publish,/before_receipt,/receipt_renamed} TestRecoveryProcessRefusedPut{,/before_refusal,/before_unlink,/before_release})
     ;;
   nodeclient)
-    pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|DecoderRuntime|DecoderSessionPinsAndOrdering|PublicationDecoderEvidenceContract|PublicationCollectionStopsFetchingAtFirstGap|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
+    pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|DecoderRuntime|DecoderSessionPinsAndOrdering|PublicationDecoderEvidenceContract|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
     pattern+='|^Test(UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
+    pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
@@ -73,6 +74,20 @@ case "${1:-}" in
       TestFirstUpgradeHeartbeat/{identity_changed,identity_missing,identity_replaced}_at_{file,directory}_sync
       TestAuthorizedStopRequiresAssignmentBeforeSavingProof{,/network,/explicit_profile}
       TestCheckpointRuntimeObservationBinding{,/ordinary,/transition}
+      TestPublicationCollectionAcknowledgement{,/exact,/publication,/operation,/project,/collector,/revoked}
+      TestPublicationCollectionAcknowledgement/{revocation_operation,uncollected,zero_timestamp,missing_result,plan,different_accounting}
+      TestPublicationCollectionWorkerReplaysLostAcknowledgement{,/before_commit,/after_commit}
+      TestPublicationCollectionWorkerRejectsForeignBinding{,/node,/backend,/digest}
+      TestPublicationCollectionWorkerSweepsCanceledUploadDebtAndReportsIdentity{,/lister,/no-lister}
+      TestPublicationCollectionWorkBudget{,/work_deadline,/host_resumed_after_expiry}
+      TestPublicationCollectionRemoverStopsAtWallClockDeadline
+      TestPublicationCollectionPagedPlanExceedingOneResponseCompletes
+      TestPublicationCollectionRefusesDiscontinuousPages{,/offset_gap,/target_changed,/attempt_changed,/protector_replaced,/protector_dropped,/progress_on_page,/page_reordered}
+      TestPublicationCollectionResumesAcrossRunsFromRecordedProgress
+      TestPublicationCollectionStopsWhenProgressRefused
+      TestPublicationCollectionRunsWhenJournalIsFull
+      TestPublicationCollectionRunsWhenFullJournalRefusesCancellation
+      TestPublicationFullJournalRefusalKeepsCollectionError
       TestPublicationCollectionStopsFetchingAtFirstGap
       TestPublicationObjectStoreOutageNeverMarksDurableAndResumes{,/before_first_put,/mid_upload,/at_manifest}
       TestPublicationImportExportContention{,/backoff,/cancellation}
