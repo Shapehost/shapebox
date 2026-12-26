@@ -23,7 +23,8 @@ const (
 )
 
 // Spec is the registry entry of one action (design §2.2). Outcomes and
-// Reasons are closed; Details lists every key an event may carry.
+// Reasons are closed. A refusal uses RefusalReasons and only a suppression
+// count, never the successful action's reasons or details.
 //
 // Completion marks the action completion-audited (§4.1): besides the
 // admission by one of Actors, the node that settles the operation records
@@ -31,12 +32,13 @@ const (
 // by operation_id. A node event takes its outcome and details from
 // Completion, never from Outcomes and Details.
 type Spec struct {
-	TargetKind string
-	Actors     []ActorKind
-	Outcomes   []Outcome
-	Reasons    []string
-	Details    map[string]Kind
-	Completion *Completion
+	TargetKind     string
+	Actors         []ActorKind
+	Outcomes       []Outcome
+	Reasons        []string
+	RefusalReasons []string
+	Details        map[string]Kind
+	Completion     *Completion
 }
 
 // Completion is the node-actor terminal event of a completion-audited action.
@@ -111,13 +113,25 @@ var Actions = map[string]Spec{
 	// The two administrators approved this exact cross-project disclosure.
 	"node.inventory.export": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"second_admin_id": String, "install_plan_sha256": String, "inventory_sha256": String, "approval_sha256": String}},
 
-	// Node-service upgrade §4.3. All four events target the node and link
-	// by the exact envelope digest. A successful report records the receipt
+	// Node-service upgrade §4.3. Issuance and follow-up events link by the
+	// exact envelope digest. A refusal has no grant. A report records the receipt
 	// even for a failed rollback or an already voided authorization.
-	"node.upgrade.authorize": {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"authorization_sha256": String, "class": String, "generation_sha256": String, "target_artifacts_sha256": String, "expires_at": String}},
-	"node.upgrade.reported":  {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"authorization_sha256": String, "outcome": String, "receipt_sha256": String, "generation_sha256": String, "authorization_state": String}},
-	"node.upgrade.expired":   {TargetKind: "node", Actors: []ActorKind{ActorSystem}, Outcomes: succeeded, Details: map[string]Kind{"authorization_sha256": String}},
-	"node.upgrade.voided":    {TargetKind: "node", Actors: []ActorKind{ActorSystem}, Outcomes: succeeded, Reasons: []string{"uncordoned", "placement", "generation_changed"}, Details: map[string]Kind{"authorization_sha256": String}},
+	"node.upgrade.authorize": {
+		TargetKind: "node", Actors: userActor, Outcomes: []Outcome{OutcomeSucceeded, OutcomeRefused},
+		RefusalReasons: []string{"unauthorized", "conflict"},
+		Details:        map[string]Kind{"authorization_sha256": String, "class": String, "generation_sha256": String, "target_artifacts_sha256": String, "expires_at": String},
+	},
+	"node.upgrade.heartbeat.register": {
+		TargetKind: "node", Actors: userActor, Outcomes: succeeded,
+		Details: map[string]Kind{"direction": String, "authorization_sha256": String, "plan_sha256": String, "generation_sha256": String},
+	},
+	"node.upgrade.heartbeat.confirm": {
+		TargetKind: "node", Actors: userActor, Outcomes: succeeded,
+		Details: map[string]Kind{"direction": String, "authorization_sha256": String, "plan_sha256": String, "generation_sha256": String},
+	},
+	"node.upgrade.reported": {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"authorization_sha256": String, "outcome": String, "receipt_sha256": String, "generation_sha256": String, "authorization_state": String}},
+	"node.upgrade.expired":  {TargetKind: "node", Actors: []ActorKind{ActorSystem}, Outcomes: succeeded, Details: map[string]Kind{"authorization_sha256": String}},
+	"node.upgrade.voided":   {TargetKind: "node", Actors: []ActorKind{ActorSystem}, Outcomes: succeeded, Reasons: []string{"uncordoned", "placement", "generation_changed"}, Details: map[string]Kind{"authorization_sha256": String}},
 
 	"enrollment.ticket.issue":  {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"reserved_node_id": String, "ttl_seconds": Int}},
 	"enrollment.ticket.cancel": {TargetKind: "ticket", Actors: userActor, Outcomes: succeeded, Reasons: []string{"issuance_reply_lost", "withdrawn", "compromised"}},
@@ -283,6 +297,15 @@ func validate(e Event) (Spec, error) {
 	if !ok || len(e.Action) > 64 || !actionPattern.MatchString(e.Action) {
 		return Spec{}, fmt.Errorf("%w: unknown action", ErrInvalidEvent)
 	}
+	if e.Outcome == OutcomeRefused {
+		// Select the refusal contract on the local copy. Do not extend the
+		// grant contract with optional refusal fields or vice versa.
+		if e.ReasonCode == "" || len(e.Details) != 1 {
+			return Spec{}, fmt.Errorf("%w: %s refusal", ErrInvalidEvent, e.Action)
+		}
+		spec.Reasons = spec.RefusalReasons
+		spec.Details = map[string]Kind{"suppressed": Int}
+	}
 	outcomes, details := spec.Outcomes, spec.Details
 	if e.ActorKind == ActorNode && spec.Completion != nil && !slices.Contains(spec.Actors, ActorNode) {
 		outcomes, details = spec.Completion.Outcomes, spec.Completion.Details
@@ -345,7 +368,7 @@ func validate(e Event) (Spec, error) {
 			default:
 				return Spec{}, fmt.Errorf("%w: %s details %q", ErrInvalidEvent, e.Action, k)
 			}
-			if n > maxSafeInt || n < -maxSafeInt {
+			if n > maxSafeInt || n < -maxSafeInt || (e.Outcome == OutcomeRefused && n < 0) {
 				return Spec{}, fmt.Errorf("%w: %s details %q", ErrInvalidEvent, e.Action, k)
 			}
 		case Bool:
@@ -391,6 +414,9 @@ func validUpgradeEvent(e Event, spec Spec) bool {
 	}
 	switch e.Action {
 	case "node.upgrade.authorize":
+		if e.Outcome == OutcomeRefused {
+			return len(e.TargetID) <= 128 && e.AuthnMethod == AuthnSession && e.AuthSessionID != "" && e.OperationID == ""
+		}
 		switch e.AuthnMethod {
 		case AuthnSession:
 			if e.AuthSessionID == "" {
@@ -407,6 +433,9 @@ func validUpgradeEvent(e Event, spec Spec) bool {
 		raw := e.Details["expires_at"].(string)
 		expiry, err := time.Parse(time.RFC3339Nano, raw)
 		return e.Details["class"] == "ii" && err == nil && !expiry.IsZero() && expiry.UTC().Format(time.RFC3339Nano) == raw
+	case "node.upgrade.heartbeat.register", "node.upgrade.heartbeat.confirm":
+		return e.AuthnMethod == AuthnSession && e.AuthSessionID != "" && e.OperationID == "" &&
+			(e.Details["direction"] == "forward" || e.Details["direction"] == "rollback")
 	case "node.upgrade.reported":
 		if e.AuthnMethod != AuthnNodeMTLS || e.ActorID != e.TargetID || e.AuthSessionID != "" ||
 			(e.Details["authorization_state"] != "open" && e.Details["authorization_state"] != "voided") {

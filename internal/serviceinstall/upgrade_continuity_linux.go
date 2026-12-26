@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"io"
+	"maps"
 	"os"
 	"runtime"
 	"strconv"
@@ -54,6 +55,61 @@ type upgradeResourceReview struct {
 	original upgradeHelperProcess
 	observe  func(context.Context) (stoppedUpgradeUnits, error)
 	clock    func() time.Time
+	restored *restoredResourcePin
+}
+
+// The active writer supplies the original, authenticated rollback tail
+// under the DATA lock and independently checks the live files, journal and
+// marker absence around every callback. Keep this separate from interruption
+// diagnostics, where helper_started always refers to the target.
+type restoredResourcePin struct {
+	first    stoppedUpgradeUnits
+	dev, ino uint64
+}
+
+func restoredResourceContinuity(root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess) func(context.Context, stoppedUpgradeUnits, uint64, uint64) error {
+	var records map[string]string
+	if len(tail.Records) == 8 || len(tail.Records) == 10 {
+		records = maps.Clone(tail.Records)
+	}
+	return func(ctx context.Context, first stoppedUpgradeUnits, dev, ino uint64) error {
+		if records == nil || !maps.Equal(records, tail.Records) {
+			return ErrRecoveryRequired
+		}
+		installed := tail.Proof.Installed
+		r := upgradeResourceReview{
+			original: original, clock: time.Now, probe: installedWorkspaceProbe(installed),
+			restored: &restoredResourcePin{first, dev, ino},
+			observe: func(step context.Context) (stoppedUpgradeUnits, error) {
+				return observeStoppedUpgrade(step, tail.Proof.Generation.HelperSHA256, installed)
+			},
+		}
+		return r.review(ctx, root, prior, tail)
+	}
+}
+
+// Only the two rollback branches taken by the active writer can reach
+// Stage 1. The historical rollback reader also recognizes other prefixes.
+func (r upgradeResourceReview) checkPrefix(prior upgradeReplayHistory, tail upgradeInterruptedTail) error {
+	if r.restored != nil {
+		n := len(tail.Records) - 2 // Exclude the plan and rollback intent.
+		if n != 6 && n != 8 {
+			return ErrRecoveryRequired
+		}
+		return checkUpgradeRollbackIntent(prior, tail)
+	}
+	disposition, err := classifyUpgradeInterruption(prior, tail)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	if _, started := tail.Records["helper_started.json"]; started {
+		if disposition != upgradeInspectBackups || len(tail.Records) != 9 {
+			return ErrRecoveryRequired
+		}
+	} else if disposition != upgradeInspectAdmission || len(tail.Records) != 4 {
+		return ErrRecoveryRequired
+	}
+	return nil
 }
 
 // The operator must independently protect and pin the unified hierarchy,
@@ -86,24 +142,26 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 	defer cancel()
 	// The historical classifier checks the entire prefix and the exact
 	// grant at intent. Do not select the phase from observer input.
-	disposition, err := classifyUpgradeInterruption(prior, tail)
 	var plan upgradeJournalPlan
 	g := tail.Proof.Generation
 	env := g.ResourceEnvelope
-	if err != nil || !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) ||
+	if r.checkPrefix(prior, tail) != nil || !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) ||
 		env == nil || len(env.Cgroups) != 7 || r.original.digest != g.HelperSHA256 {
 		return ErrRecoveryRequired
 	}
 	groups := [7]hostruntime.ResourceCgroup(env.Cgroups)
 	hostTotal := env.HostTotalBytes
-	records := len(tail.Records)
-	_, started := tail.Records["helper_started.json"]
-	if started {
-		if disposition != upgradeInspectBackups || records != 9 {
+	records := maps.Clone(tail.Records)
+	_, started := records["helper_started.json"]
+	if pin := r.restored; pin != nil {
+		p := pin.first.process
+		if pin.dev != g.CgroupDevice || !pin.first.helper.validInvocation() ||
+			p.start <= r.original.start || p.digest != r.original.digest || p.executable != r.original.executable {
 			return ErrRecoveryRequired
 		}
-	} else if disposition != upgradeInspectAdmission || records != 4 {
-		return ErrRecoveryRequired
+		if _, err := expectedUpgradeGeneration(plan, tail.Proof, true, pin.ino); err != nil {
+			return ErrRecoveryRequired
+		}
 	}
 	if limit, ok := helperMemoryLimit(tail.Proof.Installed); ok && groups[2].MemoryMax != strconv.FormatUint(limit, 10) {
 		return ErrRecoveryRequired
@@ -122,6 +180,21 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 		if err != nil || upgradeReviewExpired(ctx) || o.bootID != g.BootID || !o.process.pinned() || len(o.meminfo) > 65536 || len(o.nodeMemory) > 4096 {
 			return ErrRecoveryRequired
 		}
+		if pin := r.restored; pin != nil {
+			// Each sample must match the restored source, even if
+			// the failed candidate left a helper_started record.
+			if !o.sameStoppedStart(pin.first, hostTotal) {
+				return ErrRecoveryRequired
+			}
+		} else if started {
+			// systemd may retain or recreate the helper cgroup. The
+			// process, however, must be newer and use the exact target.
+			if o.process.start <= r.original.start || o.process.digest != plan.Binding.TargetAgentSHA256 {
+				return ErrRecoveryRequired
+			}
+		} else if o.process != r.original {
+			return ErrRecoveryRequired
+		}
 		total, err := memoryTotal([]byte(o.meminfo))
 		o.meminfo = "" // Other /proc/meminfo counters change between reads.
 		if err != nil || total != hostTotal || (pass == 1 && o != first) {
@@ -131,21 +204,19 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 		if !o.validServices(tail.Proof.Installed, o.process.pid) {
 			return ErrRecoveryRequired
 		}
-		if started {
-			// systemd may retain or recreate the helper cgroup. The
-			// process, however, must be newer and use the exact target.
-			if o.process.start <= r.original.start || o.process.digest != plan.Binding.TargetAgentSHA256 {
-				return ErrRecoveryRequired
-			}
-		} else if o.process != r.original {
-			return ErrRecoveryRequired
-		}
 		properties, err := memoryProperties([]byte(o.nodeMemory))
 		if err != nil || properties["MainPID"] != "0" || properties["ControlGroup"] != o.node.control || properties["MemoryMax"] != groups[6].MemoryMax || properties["MemorySwapMax"] != "0" {
 			return ErrRecoveryRequired
 		}
 		current, err := readStoppedUpgradeGroups(root, groups, g.CgroupDevice, o.process.pid, properties["ControlGroup"])
-		if err != nil || (!started && current[2] != g.CgroupInode) || (pass == 1 && current != identities) {
+		if err != nil || (pass == 1 && current != identities) {
+			return ErrRecoveryRequired
+		}
+		if pin := r.restored; pin != nil {
+			if current[2] != pin.ino {
+				return ErrRecoveryRequired
+			}
+		} else if !started && current[2] != g.CgroupInode {
 			return ErrRecoveryRequired
 		}
 		forwarding, err := readForwardingGroup(root, g.CgroupDevice, current[1], tail.Proof.Installed.Forwarding != nil, o.forwarding.control)
@@ -174,8 +245,7 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 	if timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil || window.sample().IsZero() {
 		return ErrRecoveryRequired
 	}
-	again, err := classifyUpgradeInterruption(prior, tail)
-	if err != nil || again != disposition || len(tail.Records) != records || window.check(ctx, grant, tail.Proof.CertificateExpires) != nil || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
+	if !maps.Equal(records, tail.Records) || r.checkPrefix(prior, tail) != nil || window.check(ctx, grant, tail.Proof.CertificateExpires) != nil || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
 		return ErrRecoveryRequired
 	}
 	return nil
