@@ -303,12 +303,18 @@ the service is published on the runner's loopback only (`127.0.0.1:5432:5432`),
 and the tests run in the pinned `golang:1.27.3` image with `--network host`, as
 root without `--privileged` and with the same tmpfs `/tmp`. The guard is
 unchanged. The job requires a recorded pass for each of those four tests
-and for `TestAuditCheckRetentionPostgreSQL`. The latter creates disposable
+and for `TestDBMigrateCommand`, the checksum and future-version cases of
+`TestInstallPreflightRefusesIncompatibleBootstrap`, and
+`TestAuditCheckRetentionPostgreSQL`. The latter creates disposable
 roles and a database on the test server. It can skip without a superuser,
 so a successful package exit alone cannot establish that it ran.
 
 The job also runs `TestLocalRecoveryDatabaseGuardRejectsOverrides`,
 which is integration-tagged and needs no database.
+
+The Linux unit job requires the two ownership handoff cases of
+`TestInitializationCanceledWithRealOwnership`. They transfer temporary
+volume ownership, cancel initialization and check cleanup and retry.
 
 The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
@@ -507,6 +513,33 @@ and `TestReleaseNServices`, `TestReleaseNPlanReview` and
 The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
 A skip or missing test fails the step even when `go test` exits successfully.
 The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
+
+The unit job requires explicit Linux passes for the inherited upgrade
+observer socket pair and refusal of named, abstract, unconnected and
+sequenced-packet sockets.
+
+The PostgreSQL `httpapi` job runs the upgrade review routing tests
+under the race detector. It requires explicit passes for concurrent
+offers, cancellation, mixed capacity and stale review cleanup, alongside
+the constructor, HTTP and handle tests.
+
+The same job checks the private stream handshake, malformed frames,
+unexpected data and cancellation before and after the offer receipt.
+
+The PostgreSQL `machines` job requires both packet directions and
+eleven explicit passes from
+[the upgrade operator flow](../internal/machines/upgrade_operator_flow_integration_test.go)
+under the race detector before running the full package. The forward
+and rollback success cases launch the compiled operator CLI with the
+existing test profile and a pinned review directory. Login, registration
+and polling use the same HTTPS handler. The fixture pairs the reviewed
+administrator with the login event before registration. The CLI runs
+outside the race detector with no database settings inherited. The
+inherited stream cases repeat both successes and drop the supervisor
+after a rollback heartbeat. The two readiness refusals check the
+installer and custodian sockets, the
+heartbeat slot and audit events. The fixture uses simulated restart
+observations and loopback TLS connections.
 
 The PostgreSQL `other` job also runs `TestPendingRegistrationIssuerHandoff`
 with the race detector and the pinned image's Python interpreter. It
@@ -733,7 +766,11 @@ non-root user for `initdb` and a local Docker socket. This job runs on
 GitHub-hosted Ubuntu 24.04 directly. It verifies the Go 1.27.3 archive,
 uses PostgreSQL 16 over a private Unix socket and pulls the pinned
 Alpine image before starting the tests. The Linux children have no
-network or host mounts. Two additional containers exercise ordinary
+network or host mounts. The [approval container](design/teardown-freshness.md#linux-approval-accounts-on-26-december)
+uses two separate unprivileged accounts. Both swapped roles and an
+extra environment variable must fail before key generation. The SQL
+parent must verify a pair from the expected accounts. Two additional
+containers exercise ordinary
 inventory review with a standalone configuration mount and with the
 installation planner's shared configuration filesystem. For both initial
 and restarted workspaces, the stable review must pass and the reviewer
