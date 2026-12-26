@@ -170,7 +170,12 @@ func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, 
 	u := stageUnitsFixture()
 	u.bootID = boot
 	u.process = source.process
-	u.helper.MainPID, u.helper.invocation = source.process.pid, source.invocation
+	u.cgroupDevice, u.cgroupInode = e.Generation.CgroupDevice, e.Generation.CgroupInode
+	source.captured = u.node.changed + 1
+	u.helper.MainPID, source.invocation = source.process.pid, u.helper.invocation
+	if e.Installed.Forwarding == nil {
+		u.forwarding = upgradeUnitObservation{}
+	}
 	u.nodeProcess.digest, u.nodeProcess.executable = u.process.digest, u.process.executable
 	switch mode {
 	case "source_mismatch":

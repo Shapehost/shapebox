@@ -13703,3 +13703,8 @@ at `88a8bc956` vary 54 fields individually. The isolated transport test
 also changes only the node start ticks while keeping the helper fixed.
 Hosted runs are pending. Agreement at admission cannot guarantee
 continuous service exclusion or establish installed upgrade safety.
+
+The [replacement integration job](https://github.com/Shapehost/shapebox/actions/runs/52023050897/job/160851713114)
+at `3da87c595` passed. Its main serviceinstall suite completed in 84.838
+seconds. That job reports package results only. It cannot identify the
+cause of the earlier probe failure at `794e45df6`.
