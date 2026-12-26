@@ -148,6 +148,10 @@ func CheckpointCommandHash(kind string, raw []byte) (CommandHash, error) {
 // decodeAdmission accepts exactly {"<field>": {...}} with an optional boolean
 // "replayed". A machine restore may also include the additive fork disclosure.
 func decodeAdmission(raw []byte, field string, value any) error {
+	return decodeAdmissionEnvelope(raw, field, value, nil)
+}
+
+func decodeAdmissionEnvelope(raw []byte, field string, value any, requiredReplay *bool) error {
 	if len(raw) == 0 || len(raw) > maxDocument+1 {
 		return errors.New("admission response must be 1..2097153 bytes")
 	}
@@ -163,6 +167,9 @@ func decodeAdmission(raw []byte, field string, value any) error {
 	if d.Decode(&extra) != io.EOF {
 		return errors.New("trailing admission response data")
 	}
+	if requiredReplay != nil && envelope["replayed"] == nil {
+		return errors.New("missing admission replay flag")
+	}
 	body, ok := envelope[field]
 	if !ok || bytes.Equal(bytes.TrimSpace(body), []byte("null")) {
 		return errors.New("admission response lacks its " + field)
@@ -174,6 +181,9 @@ func decodeAdmission(raw []byte, field string, value any) error {
 		var replayed *bool
 		if k != field && (k != "replayed" || json.Unmarshal(v, &replayed) != nil || replayed == nil) {
 			return errors.New("unexpected admission response field")
+		}
+		if requiredReplay != nil && k == "replayed" {
+			*requiredReplay = *replayed
 		}
 	}
 	d = json.NewDecoder(bytes.NewReader(body))

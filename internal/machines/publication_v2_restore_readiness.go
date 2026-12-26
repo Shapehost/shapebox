@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-
-	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
 // Private placement comparison for a historical compressed publication. Pins
@@ -18,9 +16,13 @@ type publicationV2RestorePins struct {
 }
 
 // A single read-only snapshot, without placement locks or authority to import.
-// This checks target fit only. Project authorization, quota, provider contents
+// Access and capacity must be rechecked under lock. Provider contents
 // and actual decoder memory use require separate evidence.
-func (s *Store) checkPublicationV2RestoreTarget(ctx context.Context, pins publicationV2RestorePins) error {
+func (s *Store) checkPublicationV2RestoreFit(ctx context.Context, actor string, pins publicationV2RestorePins) (err error) {
+	defer unknownIsUnauthorized(&err)
+	if !text(actor, 128) {
+		return ErrInvalid
+	}
 	target := pins.Target
 	if !text(pins.ProjectID, 128) || !commandID.MatchString(pins.PublicationID) || !commandHash.MatchString(pins.ManifestSHA256) ||
 		!pins.Backend.Enabled || !pins.Backend.valid() || !text(target.NodeID, 128) || !target.Format.Valid() ||
@@ -32,11 +34,15 @@ func (s *Store) checkPublicationV2RestoreTarget(ctx context.Context, pins public
 		return err
 	}
 	defer tx.Rollback()
-	pub, err := scanPublication(tx.QueryRowContext(ctx, `SELECT `+publicationColumns+` FROM snapshot_publications WHERE id=$1 AND project_id=$2`, pins.PublicationID, pins.ProjectID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNoCapacity
+	if err = checkMember(ctx, tx, actor, pins.ProjectID, true, false); err != nil {
+		return err
 	}
+	pub, err := scanPublication(tx.QueryRowContext(ctx, `SELECT `+publicationColumns+` FROM snapshot_publications WHERE id=$1 AND project_id=$2`, pins.PublicationID, pins.ProjectID))
 	if err != nil {
+		return err
+	}
+	var quota Quota
+	if err = tx.QueryRowContext(ctx, `SELECT machines,vcpus,memory_mib,disk_mib,pool FROM project_quotas WHERE project_id=$1`, pins.ProjectID).Scan(&quota.Machines, &quota.VCPUs, &quota.MemoryMiB, &quota.DiskMiB, &quota.Pool); err != nil {
 		return err
 	}
 	if pub.NodeID == target.NodeID || !samePublicationFormat(pub.PublicationFormat, &target.Format) ||
@@ -64,9 +70,8 @@ func (s *Store) checkPublicationV2RestoreTarget(ctx context.Context, pins public
 	if snap.Manifest == nil || snap.ManifestSHA256 != pub.SourceManifestSHA256 || done.Decision.ManifestSHA256 != pins.ManifestSHA256 || snap.Command.SourceNodeID != pub.NodeID {
 		return ErrConflict
 	}
-	source := hostruntime.PublicationRestoreSource{PublicationFormat: pub.PublicationFormat, PublicationID: pub.ID, PublicationManifestSHA256: pins.ManifestSHA256, BackendID: pub.Backend.ID, BackendConfigSHA256: pub.Backend.ConfigSHA256, BackendScope: pub.Backend.Scope, Snapshot: *snap.Manifest}
-	if !source.Valid() || source.SourceSpec() != pub.Source {
-		return ErrConflict
+	if _, err = verifiedRestoreSource(pub, snap.Manifest, done); err != nil {
+		return err
 	}
 	template, err := scanTemplate(tx.QueryRowContext(ctx, `SELECT `+templateColumns+` FROM machine_templates WHERE id=$1`, snap.TemplateID))
 	if err != nil {
@@ -80,6 +85,12 @@ func (s *Store) checkPublicationV2RestoreTarget(ctx context.Context, pins public
 	// Preserve the distinction between omitted and explicit legacy profiles.
 	if spec.ArtifactPolicyID != snap.Command.ArtifactPolicyID || spec.RuntimeProfileSHA256 != snap.Command.RuntimeProfileSHA256 {
 		return ErrNoCapacity
+	}
+	if !spec.QualifiedRuntimeProfile() || spec.Pool != quota.Pool {
+		return ErrNoCapacity
+	}
+	if _, err = publicationRestoreCandidates(ctx, tx, pins.ProjectID, quota, spec); err != nil {
+		return err
 	}
 	if err = qualifiedRuntimeProfile(ctx, tx, target.NodeID, spec); err != nil {
 		return err

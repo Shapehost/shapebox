@@ -142,16 +142,23 @@ class LinuxPathUnchanged(unittest.TestCase):
 
 
 class Pins(unittest.TestCase):
-    def test_unfilled_android_pins_are_all_listed(self):
-        self.assertEqual(ra.missing_android_pins(), ['ANDROID_CANDIDATE_NAME'] + ['ANDROID_CANDIDATE_PINS[%s]' % k for k in
-                         ra.ANDROID_PIN_NAMES] + ['ANDROID_INITRD_SHA'])
+    def test_reviewed_android_pins_are_complete(self):
+        self.assertEqual(ra.missing_android_pins(), [])
+        self.assertRegex(ra.ANDROID_RECORD_SHA, ra.SHA)
+        self.assertRegex(ra.ANDROID_INITRD_SHA, ra.SHA)
+        with self.assertRaisesRegex(ra.Refused, 'RELEASE_VERSION'):
+            ra.require_pins()
 
     def test_require_pins_needs_both_install_and_android_pins(self):
-        with self.assertRaisesRegex(ra.Refused, 'RELEASE_VERSION.*ANDROID_CANDIDATE_NAME'):
-            ra.require_pins()
-        with patched(install, **fill_install_pins()):
-            with self.assertRaisesRegex(ra.Refused, 'ANDROID_CANDIDATE_NAME'):
+        with patched(ra, ANDROID_CANDIDATE_NAME=ra.PLACEHOLDER, ANDROID_INITRD_SHA=ra.PLACEHOLDER,
+                     ANDROID_CANDIDATE_PINS=dict.fromkeys(ra.ANDROID_PIN_NAMES, ra.PLACEHOLDER)):
+            self.assertEqual(ra.missing_android_pins(), ['ANDROID_CANDIDATE_NAME'] +
+                             ['ANDROID_CANDIDATE_PINS[%s]' % k for k in ra.ANDROID_PIN_NAMES] + ['ANDROID_INITRD_SHA'])
+            with self.assertRaisesRegex(ra.Refused, 'RELEASE_VERSION.*ANDROID_CANDIDATE_NAME'):
                 ra.require_pins()
+            with patched(install, **fill_install_pins()):
+                with self.assertRaisesRegex(ra.Refused, 'ANDROID_CANDIDATE_NAME'):
+                    ra.require_pins()
         with patched(ra, **fill_android_pins()):
             with self.assertRaisesRegex(ra.Refused, 'RELEASE_VERSION'):
                 ra.require_pins()
@@ -264,7 +271,7 @@ class Specs(unittest.TestCase):
         with self.assertRaisesRegex(ra.Refused, 'pins not filled'):
             self.write()
         self.assertFalse(self.out.exists())
-        with patched(install, **fill_install_pins()):
+        with patched(install, **fill_install_pins()), patched(ra, ANDROID_INITRD_SHA=ra.PLACEHOLDER):
             with self.assertRaisesRegex(ra.Refused, 'ANDROID_'):
                 self.write()
         self.assertFalse(self.out.exists())
@@ -656,7 +663,7 @@ class Format4Registration(unittest.TestCase):
                          artifacts={k: dict(sha256=v) for k, v in ra.expected_artifacts(NODE_AGENT).items()
                                     if k not in ('architecture', 'helper')},
                          guest_agent_sha256=AGENT, restore=True, service_plan={'plan_sha256': H('f')},
-                         record_sha256=H('a'), review_sha256=H('b'))
+                         record_sha256=ra.ANDROID_RECORD_SHA, review_sha256=H('b'))
         # Exercise the registration boundary with the real local metadata parser.
         # Full service replay, including the Go verifier, has its own fixture suite.
         import release_n_lab02_install_v4 as v4
@@ -698,6 +705,11 @@ class Format4Registration(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(ra.sha_text(path.read_bytes()), result['spec_sha256'][path.name])
         return result
+
+    def test_same_artifacts_from_another_record_refuse(self):
+        self.plan['record_sha256'] = H('a')
+        for command in ('specs-v4', 'template-v4'):
+            self.invoke(command, refused=True)
 
     def test_replay_drives_specs_and_template_without_legacy_pins(self):
         self.assertTrue(install.missing_pins())
