@@ -12323,3 +12323,10 @@ Linux AMD64 test compilation, vet and shell syntax checks passed.
 Hosted execution remains pending. Installed envelope apply stays disabled.
 The current helper protocol has no distinct authenticated negative result.
 An unavailable observation cannot authorize a candidate stop.
+
+The [administrator audit checks](https://github.com/Shapehost/shapebox/actions/runs/51922769186/job/160533713890)
+flagged the missing registration for the in-memory snapshot constructor.
+At `6f13a0a69` both guards passed locally in unit and integration mode.
+The authenticated PostgreSQL fixture again verified one registration
+event and one confirmation event per session and direction under the
+race detector. The constructor performs no database writes.
