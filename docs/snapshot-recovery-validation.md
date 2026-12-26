@@ -189,8 +189,18 @@ The driver must confirm API, CLI, desktop, mobile, stale-action and
 writing completion. On desktop and mobile the ready snapshot and released
 publication must both show a disabled Restore button and explain the
 missing immutable initramfs. The driver reports `restore_blocked` after
-checking both layouts. The server verifies that no restore reference
-or operation was created and both reservations remain charged.
+checking both layouts. The server verifies that neither target acquired a
+restore reference, no restore operation was admitted and both reservations
+remain charged.
+
+The final history check seeds 1,025 released references for a separate
+publication under synthetic fixture operations. The original API must
+return a conflict. The paged API and dashboard must show the same 1,024
+latest rows in order. The CLI must advertise the same boundary and fetch
+the single older import. Refresh must preserve the older window, Latest
+must return to the newest window, and selecting another project must
+start without a cursor. Completion requires `restore_paging` and an
+independent database check of all 1,025 released fixture references.
 
 The server removes credential handoff/control files,
 closes its listener and drops only its generated schema. `fixture-result.json` contains sanitized completion and schema

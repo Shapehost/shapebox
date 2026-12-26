@@ -11344,3 +11344,15 @@ reply still used nine predecessor and eleven successor issuer processes.
 All ten restart probes passed. No temporary role or extra database
 remained before shutdown. Joint runner syntax passed. The isolated Linux
 lost reply must separately show 29 enrollment challenges. L01 stays held.
+
+### Chromium import history on 26 December
+
+The [recovery browser fixture](../../snapshot-recovery-validation.md)
+passed on loopback with PostgreSQL 16, Chromium and race builds of the
+HTTP test and CLI. The history seed test and ten driver tests passed.
+The browser returned `restore_paging=true` after API and CLI comparisons,
+Older, Refresh and Latest. Switching projects cleared the cursor.
+The server verified that neither protected target acquired a restore
+reference and no restore command was admitted. Schema and credential
+cleanup passed. The database stopped after a separate check found zero
+fixture schemas. This exercise used seeded control-plane rows only.
