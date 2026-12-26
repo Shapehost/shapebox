@@ -230,16 +230,15 @@ template, placement or admission.
 
 ## Viewer: RFB or scrcpy (**OWNER**, new question)
 
-M6-02 in the plan says "scrcpy-in-desktop phone viewing". The product instead ships a
-signed native RFB viewer (`android-rfb3.8-raw-v1`,
-[viewer design](../android-viewer-input.md)), and the managed runbook says "scrcpy is
-not exercised" (`docs/runbooks/android-managed-acceptance.md:66`). The question is
-not in the decisions brief yet.
+M6-02 calls for scrcpy. The [native RFB viewer](../android-viewer-input.md)
+uses the signed `android-rfb3.8-raw-v1` policy. The [managed drill](../runbooks/android-managed-acceptance.md)
+tests this viewer. The [decision](../decisions-brief.md#still-open-after-5-december)
+remains open.
 
 **Question.** Accept the native RFB viewer as M6-02's phone viewer for beta, or
 require scrcpy?
 
-**Recommendation: accept RFB for beta, and add its frame rate to the limitations.**
+**Recommendation: accept RFB for beta subject to installed measurements.**
 
 Why RFB:
 
@@ -273,8 +272,8 @@ What the owner accepts with RFB:
 - no audio, no clipboard, no text through the viewer (managed text is a separate
   action), and no multi-touch.
 
-These must be stated to users. M6-S1, the limitations work, should add a statement
-about the viewer's frame cadence. Revisit scrcpy, or a faster capture path, after
+The [template limitations](../android-limitations-and-fork.md#limitations-block-m6-05)
+now state the capture interval and viewer input limits. Revisit scrcpy, or a faster capture path, after
 beta if the M6-S3 graphics profile (frame interval and CPU) shows RFB is not enough.
 
 ## Owner decisions, in order

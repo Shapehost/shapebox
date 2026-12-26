@@ -39,11 +39,11 @@ always runs, unless `--keep-on-failure` is given.
 | Template discovery | `M6-01.template` (exactly one matching ID), `M6-01.template_shape` (pinned Android shape), `M6-05.limitations` (complete decoded limitations match the driver release, including guest-only ADB, x86_64 only, no Google services and the reviewed acceptance label), `M6-03.template_disclosure` (exact snapshot disks, writable mounts and Android fork disclosure in the Android block and at top level when present) |
 | Create and cold readiness | `M6-01.create`, `M6-01.cold_readiness`: the CP reports running, then the node observer reports typed stages `agent → container → storage → android → binder → adb → display → ready`. Each stage's first-seen and completed time is recorded. |
 | Describe and first frame | `M6-01.describe`, `M6-01.binding_matches_node` (API boot/container equals the node's), `M6-02.first_frame` (complete native 720×1280 RFB frame through the gateway) |
-| APK | `M6-02.apk_upload` (file stream), `M6-02.apk_install` (installed base APK hash equals the pinned probe), `M6-02.apk_list`, `M6-02.apk_launch` |
+| APK | `M6-02.apk_upload` (committed transfer matching the machine, transfer ID, filename, length and pinned hash, also required for every M6-04 upload), `M6-02.apk_install` (installed base APK hash equals the pinned probe), `M6-02.apk_list`, `M6-02.apk_launch` |
 | Device operations | `M6-02.logcat` (≤1 KiB, bound to the incarnation), `M6-02.text_no_focus_refused` (a definite refusal: a typed admission rejection or a guest command that exited non-zero within bounds; a transport, read or deadline failure fails it), `M6-02.orientation_landscape`/`_frame` (1280×720), `M6-02.orientation_stale_epoch_refused` (same definite-refusal rule), `M6-02.orientation_portrait`/`_frame` (720×1280 with an epoch distinct from both the original portrait and landscape epochs) |
 | Input and screenshot | `M6-02.viewer`, `M6-02.input.probe_visible`, `.tap` (button text changes), `.swipe_left` (green), `.swipe_right` (amber), `.screenshot` (native PNG, SHA-256 recorded), `.button_retained` |
 | Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.privilege_inside_microvm` (observer `privilege` evidence, judged by `PrivilegeVerdict`: the owned runtime process is `firecracker`, verified against the helper ownership records, alone in its operation's helper cgroup; every VMM thread runs with all four UIDs and GIDs equal to the per-VM identity (≥ 65536), seccomp mode 2 and empty effective and permitted capability sets; the runtime network mode is `isolated_no_nic`; no `dockerd`, `containerd`, shim, `runc`, `docker-proxy` or other container runtime runs on the node host, and no host process names the Android container ID, name or image; the guest's own Docker reports the container and `HostConfig.Privileged=true`), `M6-05.no_public_adb` (TCP connect to every configured external target must fail) |
-| Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must return to the initial swipe colour and button image, then reproduce the first launch’s single-tap image. |
+| Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `M6-02.apk_uninstall` (remove only the fork's probe), `M6-02.apk_removed` (new list confirms absence), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must return to the initial swipe colour and button image, then reproduce the first launch’s single-tap image. |
 | N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume` of this cycle's checkpoint, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same guest boot, agent epoch, profile digest, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed by ordered host readings. All three readings must be positive and guest seconds must fit in milliseconds), `M0-10.display`, `M0-10.app_state` (same button-region digest and recognized swipe colour), `M0-10.input_after_resume` (swipe flips colour for the next cycle without changing the tap count), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
 | Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no runtime process (in the operation's helper cgroup, or a `jailer`/`firecracker` naming the operation; the observer and its ancestors are excluded), persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed: each machine's creation operation and every runtime (current) operation seen after create, start and each resume) |
 
@@ -64,7 +64,13 @@ Known limits of the evidence. Record these in the report; do not paper over them
   separate Binder service call.
 - Public ADB reachability is tested only from the driver's vantage point and only
   for the configured targets.
-- scrcpy is not exercised. The viewer is the signed native RFB policy.
+- This drill exercises the signed native RFB viewer. It supplies no scrcpy
+  evidence. Allow at least two seconds between screen captures on one
+  connection. Record observed delays separately from application frame rate.
+  Use an acceptance driver and control plane from the same revision.
+  The driver compares all nine template statements before creation.
+  Mixing the earlier eight-statement version with this version in either
+  direction fails `M6-05.limitations`. Keep the original result intact.
 - `M6-05.privilege_inside_microvm` is a node-side observation at one moment of the
   negative step. It shows where the privileged container runs; it is not a VMM
   escape test, and a host container runtime used for an unrelated purpose fails it
@@ -94,16 +100,18 @@ set (absolute paths, SHA-256 pins). The supported set is an owner decision; see
 | Fork (inside the stop/fork/start step, on the fork) | For each durable app: `M6-04.fork.NAME.launch`, `.viewer`, `.durable_retained` (the fork shows generation 1), `.durable_write` (tap once on the fork and read generation 2 with its expected check byte), `.screenshot` on capture failure |
 | Cold restart (after `M0-10.cold_package_retained`) | For each durable app: `M6-04.cold.NAME.launch`, `.viewer`, `.durable_retained` (the original source still shows generation 1 after the fork wrote generation 2 and the source cold booted), `.screenshot`. Then the probe is relaunched as before. |
 | Graphics profile (after stop/fork/start) | `M6-04.graphics_viewer`, `M6-04.graphics_probe_visible`, `M6-04.graphics_script` (`graphics_swipes` alternating swipes on the probe, each visible within the UI timeout with the original tap count), `M6-04.graphics_cpu` (runtime helper cgroup `cpu.stat` read before and after, on the same cgroup). Measurements: `graphics_swipe_to_frame`, `graphics_frame_interval`, `graphics_node_cpu_cores`. **There is no pass line.** These values describe software rendering on this host; the reviewer reads them, and the driver judges nothing from them. |
-| Concurrent viewers (before the cycles) | `M6-04.concurrent_open` and `M6-04.concurrent_same_state`, once per viewer (`concurrent_viewers` control viewers open at once, all showing the same probe state). `M6-04.concurrent_input_visible`, once per viewer (a swipe through viewer 1 shows on every viewer without changing the tap count). `M6-04.concurrent_limit_refused`: one more viewer is refused with a typed 429. This is recorded without stopping the run. |
+| Concurrent viewers (before the cycles) | `M6-04.concurrent_open` and `M6-04.concurrent_same_state`, once per viewer (`concurrent_viewers` control viewers open at once, all showing the same probe state). `M6-04.concurrent_input_visible`, once per viewer (a swipe through viewer 1 shows on every viewer without changing the tap count). `M6-04.concurrent_limit_refused`: one extra attachment receives HTTP 429 with `desktop_capacity` and `scope=user`. This is recorded without stopping the run. |
 | Source readback (after every requested cycle has passed, before teardown) | Once per durable app, require `M6-04.resumed.NAME.launch`, `.viewer` and `.durable_retained`. Save `screenshots/app-NAME-resumed.png`. A capture error fails `.screenshot`. |
 
-Choose `concurrent_viewers` as the installed **per-user** desktop stream limit:
-the desktop pool of 8 times `stream_shares.user_percent` (default 25 %, so 2).
-The control plane also allows at most 4 live desktop sessions per sign-in and
-per machine, so values above 4 are refused at config load. If the configured
-value is below the real limit, the extra viewer is admitted and
-`M6-04.concurrent_limit_refused` fails. That is the intended signal that the
-configured value is not the limit.
+Use an otherwise idle desktop pool. Set `concurrent_viewers` to the installed
+per-user stream limit, `max(1, floor(8 × stream_shares.user_percent / 100))`.
+The project limit must be higher because the pool checks project capacity
+before user capacity. The defaults give two user streams and four project
+streams. Only values 1 through 3 leave room for the extra probe under the
+four-session limit per sign-in and machine. A ticket refusal, rate limit,
+project or global refusal, or admission of the extra stream fails the assertion.
+Historical clock replay still accepts four viewers for cycle timing alone.
+Review the attachment refusal and all APK assertions separately.
 
 Config block (add it to the config below; the APK paths are private files):
 
@@ -124,6 +132,12 @@ Config block (add it to the config below; the APK paths are private files):
   "concurrent_viewers": 2
 }
 ```
+
+Build and pin both durable APKs from the reviewed fixture sources. Earlier
+APKs can show a readable record after a failed commit or directory sync.
+The updated apps display `bad` for the rest of that activity after a failed
+write. Two identical `bad` readings for the expected app fail the assertion
+even if a later activity can read the new generation.
 
 The [fork and viewer regression cases](../reports/s31-android-fork-write-2026-12-14.md)
 give the per-package generation and check bytes for comparing screenshots.
@@ -478,7 +492,16 @@ and privilege verdict. The guest container name remains unchanged.
 Compare the button SHA-256 values in `M6-02.input.probe_visible` and
 `M0-10.cold.probe_visible`. Both should show the original untapped image.
 The two `.tap` assertions must show a different, matching pair of digests.
+On each launch, require `swipe left button <digest>` in the
+`.swipe_left` observation. Compare it with the tapped digest before
+checking the right swipe's `.button_retained`. Older direction-only
+observations cannot establish retention during the left swipe.
 Each `M0-10.app_state` assertion must retain that second digest.
+
+A passing report must have no skipped steps. If the dwell is interrupted,
+preserve the `M0-10.dwell` failure with its cycle number and cause. Verify
+teardown separately and investigate the interrupted cycle before retrying.
+
 The driver compares settled button pixels and samples the swipe colour.
 It does not read the number from the text or establish process continuity
 from pixels alone. A rendering change can also cause a mismatch.
@@ -546,6 +569,14 @@ the tolerance. The separate `clock_skew_ms` equals guest milliseconds minus
 the host midpoint rounded down. Its magnitude can exceed the tolerance
 when the interval is wide.
 
+Check the first node binding before the initial input probe. Across
+successive cycles the same node reads the host clock after another
+suspend and dwell. Require the next `host_before_unix_ms` to exceed the
+previous `host_after_unix_ms`. Overlap, equality or regression leaves
+the sequence unverified even if the operation IDs and individual skews
+agree. Investigate host clock adjustments before repeating the run.
+Verify dwell separately using the controller's elapsed times.
+
 The driver repeats these checks before issuing a pass. Older version 1
 reports without the sample remain readable, but the skew alone cannot
 reconstruct the host interval. See the [clock tests](../reports/m0-10-checkpoint-identity-2026-12-14.md#resume-clock-evidence).
@@ -594,6 +625,11 @@ A recorded source stop must precede checkpoint retirement and report
 receipt assertion and no stop attempt. Both paths require a retired
 checkpoint and an empty leak scan that echoes the full operation list,
 including transient runtimes.
+
+Review the M6-04 app assertions separately. The clock reviewer checks
+the cycle sequence and its viewer baseline. It cannot certify the app
+set. For each ABI refusal, check the typed refusal and the subsequent
+`.not_installed` package-list result for the same app.
 
 The reviewer cannot replay the observer scan. A two-cycle pilot
 reports `m0_10_count_met=false`. Even a consistent 100-cycle report yields
