@@ -1,6 +1,6 @@
 # Shapebox completion plan
 
-**26 December 2026 · Execution continues.** The installed disk test
+**27 December 2026 · Execution continues.** The installed disk test
 passed [100 cycles and cleanup](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification),
 closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
 remain held. No release gate has closed. The next installation on lab02 cannot
@@ -94,7 +94,7 @@ with that digest before registration. Keep the two disk generations separate.
 [Readback of the retained 15 December image](../../reports/android-builder-2026-12-15.md#readback-against-the-updated-guest)
 confirmed the old agent and rejected the current one. The [26 December Amsterdam drill](../../reports/android-qualification-2026-12-26.md)
 matched the replacement initrd in a current Linux smoke receipt. The
-node was revoked and cleanup passed. All 100 installed Android cycles remain outstanding.
+node was revoked and cleanup passed. The [new disk build](../../reports/android-builder-2026-12-26.md#viewer-measurement-scope) passed offline readback. Its driver predates the per-swipe viewer measurements. All 100 installed Android cycles remain outstanding.
 
 The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026-12-16.md)
 matched two builds and both network inventories. The full inventory

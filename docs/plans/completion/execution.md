@@ -13621,3 +13621,26 @@ passed all nine stage exchanges and the compiled launcher rehearsal,
 including missing, aliased and ordinary-file stage descriptors.
 The Android acceptance and documentation packages also passed. This
 run predates the new installed observer and targeted logout cases.
+
+## Independent installer review on 27 December
+
+The modern installer now constructs its own observer under the launcher's
+deadline. The [installer pins](../../../internal/serviceinstall/upgrade_installer_observation_linux.go)
+must match the writer's initial installation, release keys, source identities
+and ordered issuer history. The supervisor and installer compare a digest
+that also covers the reviewed observation, original fleet identity, node CA
+and enrolled certificate. Each reader retains its own paths and callbacks.
+A missing stage socket cannot select legacy operation for a modern source.
+
+The independent reader rechecks its directory pins and supervision through
+dispatch, the three process comparisons, authorization, confirmation and
+receipt retention. A failed check after a side effect requires recovery.
+The new Linux cases await CI. External provisioning, continuous service
+exclusion, installed dispatch and interruption evidence remain open.
+
+The [Linux unit job at a106624dc](https://github.com/Shapehost/shapebox/actions/runs/52020825447/job/160844539847)
+passed 14 listener preflight cases, nine process exchanges and all five
+poll cases. The earlier [integration job at 794e45df6](https://github.com/Shapehost/shapebox/actions/runs/52020106180/job/160842339467)
+failed in the stage probe. The child reported a refused exchange with no
+syscall detail. The bounded interrupted-poll retry is now also present at
+`3da87c595`. The earlier error does not establish its cause.

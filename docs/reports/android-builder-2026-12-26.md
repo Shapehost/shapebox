@@ -127,3 +127,14 @@ The final inventory found no temporary servers or project SSH keys.
 Building the tools did not exercise the installed timing tests, issue a
 reservation or register a template. A fresh qualification and review of
 the effective initrd are still required.
+
+## Viewer measurement scope
+
+The retained driver at `24de56d5d` predates the per-swipe
+`graphics_windows` field. Keep it paired with the matching control plane.
+It cannot provide the complete frame count and elapsed time per successful
+solo swipe required by the [current measurement procedure](../runbooks/android-managed-acceptance.md#reading-the-m6-04-measurements).
+Do not combine separate interval samples into a viewer rate. Collect the
+windows with a later matching driver and control plane, recording the
+candidate identity alongside the measurements. The build alone supplies
+no installed cycles or graphics acceptance.
