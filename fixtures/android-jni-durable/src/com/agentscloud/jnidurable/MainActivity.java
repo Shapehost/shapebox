@@ -9,11 +9,12 @@ import java.io.File;
 /**
  * x86_64 JNI durable-data fixture. A tap on the top band asks native code to
  * write the next generation (temporary file, fsync, rename, directory fsync);
- * the screen always shows the native read-back of files/ac-durable/record.
+ * a failed write overrides the native read-back of files/ac-durable/record.
  */
 public final class MainActivity extends Activity {
     static { System.loadLibrary("jnidurable"); }
     private DurableScreen screen;
+    private final DurableModel.WriteStatus writes = new DurableModel.WriteStatus();
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -31,11 +32,11 @@ public final class MainActivity extends Activity {
 
     private String dir() { return new File(getFilesDir(), "ac-durable").getPath(); }
 
-    private DurableModel read() { return DurableModel.decode(Native.read(dir(), getPackageName())); }
+    private DurableModel read() { return writes.read(Native.read(dir(), getPackageName())); }
 
     private void write() {
         int next = read().next();
-        if (next > 0) Native.write(dir(), getPackageName(), next);
+        if (next > 0) writes.record(Native.write(dir(), getPackageName(), next));
         screen.setModel(read());
     }
 }

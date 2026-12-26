@@ -274,7 +274,7 @@ It reads the migration ledger, table-size estimates (`pg_class.reltuples` and
 `pg_stat_user_tables.n_live_tup`, no table scan) and the index catalog in one
 read-only snapshot, and never applies, creates or repairs anything. Its JSON
 lists `pending_migrations`, and for each pending migration whose build time
-grows with table size (`0080` and `0101`, below): `estimated_rows` and
+grows with table size (`0080`, `0101` and `0111`, below): `estimated_rows` and
 `row_threshold` per table, each index's `state` (`absent`, `prebuilt`, or
 `invalid_or_differs`, which the migration would refuse), `advice`, and the
 proposed `statements`. When `prebuild_recommended` is true, inspect the
@@ -1151,3 +1151,41 @@ prove a running machine stopped or release its reservation.
 A schema 108 binary refuses the upgraded ledger. Roll back by restoring
 the verified backup into a fresh matching installation. Reconcile live
 node state before resuming placement.
+
+## Upgrade heartbeat observation (0110)
+
+[Migration 0110](../../migrations/0110_upgrade_heartbeat.sql) adds one
+nullable 49-byte field per node for the first heartbeat during a service
+upgrade. Existing nodes start with no observation. This field cannot
+qualify a node or establish upgrade completion. Installed service upgrades
+remain unsupported.
+
+Follow the [control plane procedure](#control-plane) with a signed release
+declaring a minimum schema of at least 110. Verify a backup and stop
+control plane writers before migrating as owner. Allow time for the
+exclusive lock and constraint scan on the nodes table. Verify existing
+runtime grants after migration. No additional grants are required.
+
+A schema 109 binary refuses the upgraded ledger. Restore the verified
+backup into a fresh matching installation for rollback. Reconcile node
+state before resuming placement. Never use a restored observation as
+confirmation of a live attempt.
+
+## Publication restore history (0111)
+
+[Migration 0111](../../migrations/0111_publication_restore_history.sql)
+indexes both active and released imports by project, creation time and
+operation ID. It preserves all history. The normal build blocks writers
+and shares the 30 second migration limit. At one million estimated rows
+or on a busy installation, plan a concurrent prebuild with the migration
+owner in the target schema outside a transaction.
+
+```sql
+CREATE INDEX CONCURRENTLY publication_restore_history ON publication_restore_references(project_id, created_at, operation_id);
+```
+
+Rerun `upgrade-check` before applying the migration. A conflicting or
+invalid index blocks the upgrade. Inspect its definition and dependencies
+before repair. Declare a minimum schema of 111 for this release. Verify
+a pre-upgrade backup before rollout. The previous binary refuses a ledger
+containing 0111. Rollback requires the previous database and configuration.

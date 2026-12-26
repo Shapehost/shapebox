@@ -26,7 +26,13 @@ func (h *Handler) checkpointOrdinaryDisposalRepairRequest(w http.ResponseWriter,
 	if e != nil {
 		machineError(w, e)
 	} else {
+		annotateOrdinaryDisposalRepair(r, &v)
 		writeJSON(w, 202, map[string]any{"repair": v, "replayed": replay})
 	}
 	return true
+}
+
+func annotateOrdinaryDisposalRepair(r *http.Request, v *machines.OrdinaryDisposalRepairOperation) {
+	source := &v.Command.Recovery.Command.Resume.Manifest.Source
+	annotateRecovery(r, "machine.checkpoint.ordinary-disposal-repair", v.Repair.OperationID, source.MachineID, source.NodeID)
 }
