@@ -33,14 +33,20 @@ func stageInstant(s string) (time.Time, bool) {
 }
 
 func parseStageRequest(raw []byte, reviewed, boot, attempt string, seq uint64, limit time.Time) (stagePacket, time.Time, error) {
+	return decodeStageRequest(raw, reviewed, boot, attempt, seq, limit, false)
+}
+
+// The CLI check can only exchange one probe. It cannot start a real
+// observation or obtain any evidence from an installed stage server.
+func decodeStageRequest(raw []byte, reviewed, boot, attempt string, seq uint64, limit time.Time, probe bool) (stagePacket, time.Time, error) {
 	var p stagePacket
 	if len(raw) <= stagePacketLimit && canonicalUpgradeRecord(string(raw), &p) && p.Version == 1 && p.Value == "" &&
 		validHash(reviewed) && p.Plan == reviewed && fsidentity.ValidUUID(boot) && p.Boot == boot &&
 		upgradeID.MatchString(p.Attempt) && p.Attempt != "00000000000000000000000000000000" &&
-		seq >= 1 && seq <= 13 && p.Sequence == seq && (seq == 1) == (p.Operation == "begin") &&
+		seq >= 1 && seq <= 13 && p.Sequence == seq && ((probe && seq == 1 && p.Operation == "probe") || (!probe && (seq == 1) == (p.Operation == "begin"))) &&
 		((seq == 1 && attempt == "") || (seq > 1 && attempt == p.Attempt)) && (p.From != 0) == (p.Operation == "release") {
 		until, ok := stageInstant(p.Until)
-		allowed := slices.Contains(upgradegrant.CompletedStages()[:8], p.Operation) || slices.Contains([]string{"begin", "plan", "rollback_intent", "boundary", "release", "forward"}, p.Operation)
+		allowed := probe || slices.Contains(upgradegrant.CompletedStages()[:8], p.Operation) || slices.Contains([]string{"begin", "plan", "rollback_intent", "boundary", "release", "forward"}, p.Operation)
 		if ok && allowed && time.Now().Before(until) && !until.After(limit) {
 			return p, until, nil
 		}
@@ -62,7 +68,7 @@ func (p stagePacket) response(raw []byte) (string, error) {
 	switch p.Operation {
 	case "begin":
 		ok = validHash(v)
-	case "release", "forward":
+	case "probe", "release", "forward":
 		ok = v == "ok"
 	case "boundary":
 		n, e := strconv.ParseUint(v, 10, 64)
@@ -79,6 +85,19 @@ func (p stagePacket) response(raw []byte) (string, error) {
 // The launcher retains the child until this returns. A pidfd alone
 // cannot detect exec, and the socket creator is not the packet sender.
 func serveStagePackets(ctx context.Context, socket *os.File, pid int, image upgradeJournalStamp, reviewed, boot string, handle func(context.Context, string, uint64) (string, error)) error {
+	return serveStageSession(ctx, socket, pid, image, reviewed, boot, false, handle)
+}
+
+func serveStageProbe(ctx context.Context, socket *os.File, pid int, image upgradeJournalStamp, reviewed, boot string) error {
+	return serveStageSession(ctx, socket, pid, image, reviewed, boot, true, func(step context.Context, op string, from uint64) (string, error) {
+		if op != "probe" || from != 0 || !stagePeerLive(step) {
+			return "", ErrRecoveryRequired
+		}
+		return "ok", nil
+	})
+}
+
+func serveStageSession(ctx context.Context, socket *os.File, pid int, image upgradeJournalStamp, reviewed, boot string, probe bool, handle func(context.Context, string, uint64) (string, error)) error {
 	limit, ok := supervisorDeadline(ctx, reviewed, boot)
 	if !ok || pid <= 1 || pid == os.Getpid() || handle == nil {
 		return ErrRecoveryRequired
@@ -100,7 +119,7 @@ func serveStagePackets(ctx context.Context, socket *os.File, pid int, image upgr
 		if err != nil || !live() {
 			return ErrRecoveryRequired
 		}
-		p, until, err := parseStageRequest(raw, reviewed, boot, attempt, seq, limit)
+		p, until, err := decodeStageRequest(raw, reviewed, boot, attempt, seq, limit, probe)
 		if err != nil {
 			return ErrRecoveryRequired
 		}
@@ -114,7 +133,7 @@ func serveStagePackets(ctx context.Context, socket *os.File, pid int, image upgr
 		if failed {
 			return ErrRecoveryRequired
 		}
-		if p.Operation == "release" || p.Operation == "forward" {
+		if probe || p.Operation == "release" || p.Operation == "forward" {
 			return nil
 		}
 	}
@@ -155,7 +174,9 @@ func separateStageFiles(files ...*os.File) bool {
 		if fd < 3 || unix.Fstat(fd, &st) != nil {
 			return false
 		}
-		unix.CloseOnExec(fd)
+		if _, err := unix.FcntlInt(f.Fd(), unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
+			return false
+		}
 		key := [2]uint64{uint64(st.Dev), st.Ino}
 		if seen[key] {
 			return false
@@ -200,7 +221,7 @@ func (c *stageClient) exchange(ctx context.Context, op string, from uint64) (str
 		return refuse()
 	}
 	defer c.mu.Unlock()
-	if c.terminal || c.failed.Load() || c.socket == nil || c.supervisor.check(ctx) != nil {
+	if op == "probe" && (c.seq != 0 || c.local != nil) || c.terminal || c.failed.Load() || c.socket == nil || c.supervisor.check(ctx) != nil {
 		return refuse()
 	}
 	until, ok := ctx.Deadline()
@@ -221,11 +242,14 @@ func (c *stageClient) exchange(ctx context.Context, op string, from uint64) (str
 	if e != nil || c.failed.Load() || c.supervisor.check(ctx) != nil {
 		return refuse()
 	}
-	if c.local != nil && !c.local.confirmPacket(ctx, op, from, v) {
+	// Include parent liveness in each local scan, especially the last
+	// check immediately before publishing a restored timeline.
+	step := context.WithValue(ctx, stagePeerKey{}, func() bool { return c.supervisor.check(ctx) == nil })
+	if c.local != nil && !c.local.confirmPacket(step, op, from, v) {
 		c.local.fail()
 		return refuse()
 	}
-	c.terminal = op == "release" || op == "forward"
+	c.terminal = op == "probe" || op == "release" || op == "forward"
 	return v, nil
 }
 
@@ -246,9 +270,11 @@ func (o *stageObserver) confirmPacket(ctx context.Context, op string, from uint6
 	case "release":
 		return o.release(ctx, from) == nil
 	case "forward":
-		ok := o.forwardStages(ctx)
-		o.fail()
-		return ok
+		if !o.forwardStages(ctx) {
+			return false
+		}
+		o.retire()
+		return true
 	default:
 		at, ok := stageInstant(value)
 		if !ok {

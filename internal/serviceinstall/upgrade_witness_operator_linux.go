@@ -4,18 +4,35 @@ import (
 	"context"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // The supervisor supplies independent restored-source pins and a reader for
 // the operator's committed confirmation. The installer never selects the
 // archive path or supplies proposed heartbeat values to either callback.
-func newInstalledOperator(ctx context.Context, channels witnessChannels, source restoredFleetSource, input installedObservationInput) (*installedOperator, error) {
-	if upgradeReviewExpired(ctx) || source.reviewed != channels.plan || input.catalog.NodeID != channels.node || input.enrolled != channels.enrolled || !source.process.pinned() || source.captured == 0 || !validHash(source.generation) {
+func newInstalledOperator(ctx context.Context, channels witnessChannels, input installedObservationInput) (*installedOperator, error) {
+	if upgradeReviewExpired(ctx) || input.catalog.NodeID != channels.node || input.enrolled != channels.enrolled {
 		return nil, ErrRecoveryRequired
 	}
 	pinned, err := input.pin(channels.plan)
 	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	// Obtain a fresh sample here. A sample from the supervisor cannot
+	// substitute for this process checking the original lease holder.
+	e := pinned.stages.evidence
+	if e.Installed.Config.Runtime == nil || ValidatePlan(e.Installed) != nil || pinned.protected(ctx) != nil {
+		return nil, ErrRecoveryRequired
+	}
+	lease, err := hostruntime.PinFleetHandoff(e.Installed.Config.Runtime.Capacity)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	source, err := captureRestoredFleetSource(ctx, e.Installed, channels.plan, e.Generation.SHA256(), runningReportReview{observeRunningUpgrade, runningHelperGeneration}, func(step context.Context, process upgradeHelperProcess) bool {
+		return process.holdsFleet(step, lease.HeldBy)
+	}, nodeHealthUsec)
+	if lease.Close() != nil || err != nil || upgradeReviewExpired(ctx) || pinned.protected(ctx) != nil {
 		return nil, ErrRecoveryRequired
 	}
 	op, err := bindWitnessOperator(ctx, channels, func(step context.Context) (modernRestartObserver, error) {

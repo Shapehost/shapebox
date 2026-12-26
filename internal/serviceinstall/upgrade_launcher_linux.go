@@ -93,6 +93,13 @@ func checkUpgradeLauncher(ctx context.Context, binary *os.File, reviewed, boot s
 		return err == nil && stamp == before && live && current.Equal(until)
 	}
 
+	socket, stage, err := newStageSocketPair()
+	if err != nil {
+		child.Close()
+		return ErrRecoveryRequired
+	}
+	defer socket.Close()
+	defer stage.Close()
 	// Forward expiry disallows success, but the supervisor retains its
 	// independent cleanup interval. Only its revocation kills the child.
 	lifetime, revoke := upgradeChildLifetime(ctx, deadline)
@@ -101,7 +108,7 @@ func checkUpgradeLauncher(ctx context.Context, binary *os.File, reviewed, boot s
 		reviewed, boot, deadline.UTC().Format(time.RFC3339Nano))
 	cmd.Dir = "/"
 	cmd.Env = []string{}
-	cmd.ExtraFiles = []*os.File{binary, child}
+	cmd.ExtraFiles = []*os.File{binary, child, stage}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 0, Gid: 0, Groups: []uint32{}}}
 	cmd.WaitDelay = time.Second
 	var out, diagnostics boundedOutput
@@ -112,11 +119,13 @@ func checkUpgradeLauncher(ctx context.Context, binary *os.File, reviewed, boot s
 	}
 	// The launcher must not keep the installer endpoint alive. Always reap
 	// the child, including when a post-start identity check fails.
-	if child.Close() != nil || !intact() {
+	controlErr, stageErr := child.Close(), stage.Close()
+	verified := controlErr == nil && stageErr == nil && intact() && serveStageProbe(forward, socket, cmd.Process.Pid, before, reviewed, boot) == nil
+	if !verified {
 		revoke()
 	}
 	err = cmd.Wait()
-	if err != nil || !intact() || diagnostics.buf.Len() != 0 ||
+	if !verified || err != nil || !intact() || diagnostics.buf.Len() != 0 ||
 		out.buf.String() != upgradeLauncherReply(reviewed, boot, deadline, cmd.Process.Pid) {
 		return ErrRecoveryRequired
 	}

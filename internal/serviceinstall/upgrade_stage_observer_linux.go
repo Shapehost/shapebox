@@ -31,6 +31,7 @@ type observedRollbackStages struct {
 type stageObserver struct {
 	mu              sync.Mutex
 	serving         atomic.Bool
+	retired         atomic.Bool
 	readySource     atomic.Pointer[stageReadiness]
 	failed          atomic.Bool
 	admissionClosed atomic.Bool
@@ -117,6 +118,17 @@ func (o *stageObserver) signal() {
 	if o.done != nil {
 		o.notify.Do(func() { close(o.done) })
 	}
+}
+
+func (o *stageObserver) retire() {
+	o.retired.Store(true)
+	o.signal()
+}
+
+// Retirement is only a clean outcome for a listener which was already
+// waiting for this attempt. It never grants access to rollback evidence.
+func (o *stageObserver) forwardDone(ctx context.Context, waiting bool) bool {
+	return waiting && o.retired.Load() && !o.failed.Load() && !upgradeReviewExpired(ctx)
 }
 
 func (o *stageObserver) fail() {
@@ -392,7 +404,7 @@ func (o *stageObserver) release(ctx context.Context, from uint64) error {
 }
 
 // wait is for independent consumers of this reviewed plan. The supervisor
-// cancels the caller's context when the forward path wins. A guard cannot
+// retires unused readers when the forward path wins. A guard cannot
 // wait for its own callback to finish.
 func (o *stageObserver) wait(ctx context.Context, reviewed string) (observedRollbackStages, error) {
 	var zero observedRollbackStages
@@ -491,7 +503,7 @@ func (o *stageObserver) serveStages(ctx context.Context, socket *os.File, pid in
 	if o == nil || !o.pending(o.reviewed) || !o.serving.CompareAndSwap(false, true) {
 		return ErrRecoveryRequired
 	}
-	var begun, terminal bool
+	var begun, terminal, forward bool
 	handle := func(step context.Context, op string, from uint64) (string, error) {
 		if terminal || begun == (op == "begin") || (op != "release" && from != 0) {
 			return "", ErrRecoveryRequired
@@ -519,7 +531,7 @@ func (o *stageObserver) serveStages(ctx context.Context, socket *os.File, pid in
 			if !o.forwardStages(step) {
 				return "", ErrRecoveryRequired
 			}
-			o.fail()
+			forward = true
 			terminal = true
 		default:
 			at, err := o.sample(step, op)
@@ -531,9 +543,14 @@ func (o *stageObserver) serveStages(ctx context.Context, socket *os.File, pid in
 		return "ok", nil
 	}
 	err := serveStagePackets(ctx, socket, pid, image, o.reviewed, o.evidence.Generation.BootID, handle)
-	if !terminal {
+	if !terminal || forward && err != nil {
 		o.fail()
 		return ErrRecoveryRequired
+	}
+	// Wake unused readers only after the forward reply was sent. A
+	// release may already have published even when its reply is lost.
+	if forward {
+		o.retire()
 	}
 	return err
 }

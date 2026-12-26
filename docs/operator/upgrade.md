@@ -114,7 +114,11 @@ shapebox node upgrade-supervisor-check --plan-sha256 "$PLAN_SHA256"
 
 A successful check prints `supervisor_channel_verified`. This means a
 child running the same CLI received the digest and boot identity from
-its live parent and replied before the deadline. The check never reads
+its live parent and replied before the deadline. It also exchanged a
+single probe over the separate stage socket. The launcher checks the
+sender and executable identity on that exchange. The stage server
+rejects rehearsal packets and the rehearsal rejects installation requests.
+The check never reads
 the plan itself, accesses the installation, contacts the control plane
 or changes a service. It cannot certify the digest, release signature,
 independent service control or readiness to apply an upgrade. If the

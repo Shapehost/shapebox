@@ -74,6 +74,9 @@ func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, g
 		})
 	}
 	o, err := observeAfterCapture(ctx, source, signal, intact, pinned.observe)
+	if err == ErrRecoveryRequired && pinned.stages.forwardDone(ctx, pinned.used.Load()) && intact() {
+		return nil
+	}
 	if err != nil || o.operator != nil || o.retain != nil || upgradeReviewExpired(ctx) || !intact() {
 		return ErrRecoveryRequired
 	}

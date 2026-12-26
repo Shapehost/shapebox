@@ -13509,3 +13509,20 @@ and 12 source readiness cases. At `79caa23df` the [PostgreSQL machines job](http
 passed the required checkpoint ownership step under race detection,
 including claimed, advanced and missing ownership. These checks do
 not establish installed rollback or a disposal policy.
+
+
+## Installer stage transport and viewer measurements
+
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/52016349213/job/160830180785)
+on `5677db9b7` passed 24 packet I/O cases, 14 valid packet cases,
+29 request refusals, 24 reply refusals and five process exchanges.
+The latter used a fixture handler and included wrong plan, wrong image,
+refused boundary and invalid reply. These results predate independent
+source comparison and the compiled CLI probe. Installed supervision,
+exclusion and interruption testing remain open.
+
+For M6-02 the [Android acceptance driver](../../../internal/androidacceptance/m604.go)
+now retains the count and duration for each confirmed solo swipe.
+The [reading guide](../../runbooks/android-managed-acceptance.md#reading-the-m6-04-measurements)
+describes the viewer rate. Installed measurements and the operator's
+interaction assessment are outstanding.

@@ -431,7 +431,13 @@ their nearest-rank convention. Older reports lack the cycle totals.
 
 - Swipe latency starts before the paced drag and ends at the first of two
   matching frames. Frame intervals cover only consecutive reads after the
-  same drag. They describe the viewer path. Application FPS remains unknown.
+  same drag. Each row of `graphics_windows` in the JSON report and the
+  RFB viewer windows table covers one successful solo drag. It counts
+  complete reads from the first frame after the drag through the second
+  consecutive matching frame. Divide `frames - 1` by `elapsed_seconds`
+  to reproduce `viewer_fps`. Failed drags can contribute raw intervals
+  but have no completed window. Concurrent viewers have separate metrics.
+  Application FPS remains unknown.
 - The CPU window opens after the initial probe state settles and closes
   after the final swipe. The node observer samples the runtime cgroup on
   either side of the script, so observer communication can add overhead.

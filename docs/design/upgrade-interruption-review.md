@@ -1493,8 +1493,9 @@ release checks those identities again.
 
 The [reader](../../internal/serviceinstall/upgrade_restore_input_linux.go)
 waits for the reviewed plan under a deadline. Terminal failure wakes
-waiters without exposing a partial journal. On forward success the
-supervisor must cancel the attempt context. Each reader receives a
+waiters without exposing a partial journal. After sending the forward reply the
+supervisor retires the waiting listener without publishing a rollback.
+A failed send still requires recovery. Each reader receives a
 private copy of the timeline and journal and uses its own directory
 descriptors to reopen backups, hash both executables and compare
 restored files. It repeats the identity checks after deriving the

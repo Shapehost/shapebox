@@ -76,7 +76,7 @@ func TestUpgradeLauncher(t *testing.T) {
 	t.Run("malformed_order", func(t *testing.T) {
 		run(t, nil, false, "node", command, reviewed, flag)
 	})
-	for _, name := range []string{"direct_child", "lost_channel", "wrong_parent"} {
+	for _, name := range []string{"direct_child", "lost_channel", "wrong_parent", "missing_stage", "aliased_stage", "stage_file"} {
 		t.Run(name, func(t *testing.T) {
 			var files []*os.File
 			if name != "direct_child" {
@@ -92,6 +92,19 @@ func TestUpgradeLauncher(t *testing.T) {
 					journalOK(t, parent.Close())
 				}
 				files = []*os.File{cli, child}
+				switch name {
+				case "missing_stage":
+				case "aliased_stage":
+					files = append(files, child)
+				case "stage_file":
+					files = append(files, cli)
+				default:
+					socket, stage, err := newStageSocketPair()
+					journalOK(t, err)
+					defer socket.Close()
+					defer stage.Close()
+					files = append(files, stage)
+				}
 			}
 			deadline := time.Now().UTC().Add(10 * time.Second).Format(time.RFC3339Nano)
 			run(t, files, false, "__upgrade-supervisor-child", reviewed, boot, deadline)
@@ -145,13 +158,20 @@ func TestUpgradeStageExec(t *testing.T) {
 		c, err := newStageClient(ctx, stage, supervisor, reviewed, boot)
 		journalOK(t, err)
 		defer func() {
-			if err := c.close(); name == "success" && err != nil {
+			if err := c.close(); (name == "success" || name == "probe") && err != nil {
 				t.Fatal("stage close", err)
 			}
 			journalOK(t, ctx.Err())
 		}()
+		if name == "probe" || name == "probe_to_installer" {
+			_, err = c.exchange(ctx, "probe", 0)
+			if (err == nil) != (name == "probe") {
+				t.Fatal("probe protocol confusion", err)
+			}
+			return
+		}
 		err = c.begin(ctx, hash([]byte("source")))
-		if name == "wrong_plan" || name == "wrong_image" || name == "wrong_source" {
+		if name == "installer_to_probe" || name == "wrong_plan" || name == "wrong_image" || name == "wrong_source" {
 			if err != ErrRecoveryRequired {
 				t.Fatal("accepted mismatched peer or plan", err)
 			}
@@ -184,7 +204,7 @@ func TestUpgradeStageExec(t *testing.T) {
 		return
 	}
 
-	for _, name := range []string{"success", "wrong_plan", "wrong_image", "wrong_source", "refused_boundary", "wrong_reply"} {
+	for _, name := range []string{"success", "probe", "probe_to_installer", "installer_to_probe", "wrong_plan", "wrong_image", "wrong_source", "refused_boundary", "wrong_reply"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -222,6 +242,8 @@ func TestUpgradeStageExec(t *testing.T) {
 			journalOK(t, stage.Close())
 			plan, want := reviewed, 4
 			switch name {
+			case "probe", "probe_to_installer", "installer_to_probe":
+				want = 0
 			case "wrong_plan":
 				plan, want = strings.Repeat("cd", 32), 0
 			case "wrong_image":
@@ -264,11 +286,15 @@ func TestUpgradeStageExec(t *testing.T) {
 					return "ok", nil
 				}
 			}
-			err = serveStagePackets(ctx, socket, cmd.Process.Pid, image, plan, boot, handle)
+			if name == "probe" || name == "installer_to_probe" {
+				err = serveStageProbe(ctx, socket, cmd.Process.Pid, image, plan, boot)
+			} else {
+				err = serveStagePackets(ctx, socket, cmd.Process.Pid, image, plan, boot, handle)
+			}
 			journalOK(t, socket.Close())
 			journalOK(t, cmd.Wait())
 			journalOK(t, ctx.Err())
-			if calls != want || (err == nil) != (name == "success") {
+			if calls != want || (err == nil) != (name == "success" || name == "probe") {
 				t.Fatal("unexpected stage exchange result", calls, err)
 			}
 		})

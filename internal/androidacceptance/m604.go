@@ -304,7 +304,8 @@ func (d *Driver) verifyDurable(ctx context.Context, machine, phase string) bool 
 func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button string, solo bool) (ProbeScreen, time.Time, error) {
 	start := d.Now()
 	end := start.Add(d.Config.UITimeout)
-	var first, last time.Time
+	var first, last, windowStart time.Time
+	var frames int
 	var got ProbeScreen
 	matched := 0
 	for {
@@ -318,13 +319,27 @@ func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button strin
 		if f.ReceivedAt.After(end) {
 			return got, first, fmt.Errorf("deadline %s exceeded waiting for swipe %s", d.Config.UITimeout, next)
 		}
-		if solo && !last.IsZero() {
-			d.r.sample("graphics_frame_interval", f.ReceivedAt.Sub(last).Seconds())
+		if solo {
+			if frames == 0 {
+				windowStart = f.ReceivedAt
+			} else {
+				d.r.sample("graphics_frame_interval", f.ReceivedAt.Sub(last).Seconds())
+			}
+			frames++
 		}
 		last = f.ReceivedAt
 		s, le := LocateProbe(f)
 		switch {
 		case le == nil && s.Swipe == next && s.ButtonSHA256 == button && matched > 0:
+			if solo {
+				// Count every complete read through confirmation, including
+				// frames before the new colour first appeared.
+				elapsed := last.Sub(windowStart).Seconds()
+				d.r.GraphicsWindows = append(d.r.GraphicsWindows, GraphicsWindow{
+					Swipe: len(d.r.GraphicsWindows) + 1, Frames: frames,
+					ElapsedSeconds: elapsed, ViewerFPS: float64(frames-1) / elapsed,
+				})
+			}
 			return s, first, nil
 		case le == nil && s.Swipe == next && s.ButtonSHA256 == button:
 			got, first, matched = s, f.ReceivedAt, 1

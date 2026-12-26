@@ -430,3 +430,56 @@ func TestStagePacketIO(t *testing.T) {
 		})
 	}
 }
+
+func TestStageDescriptors(t *testing.T) {
+	for _, name := range []string{"cloexec", "same_file", "duplicate_socket", "reopened_image", "closed", "nil"} {
+		t.Run(name, func(t *testing.T) {
+			image, err := os.Open("/proc/self/exe")
+			journalOK(t, err)
+			defer image.Close()
+			control, stage, err := newStageSocketPair()
+			journalOK(t, err)
+			defer control.Close()
+			defer stage.Close()
+			files := []*os.File{image, control, stage}
+			switch name {
+			case "cloexec":
+				// Model inherited descriptors using private fixture files only.
+				for _, file := range files {
+					_, err := unix.FcntlInt(file.Fd(), unix.F_SETFD, 0)
+					journalOK(t, err)
+					flags, err := unix.FcntlInt(file.Fd(), unix.F_GETFD, 0)
+					if err != nil || flags&unix.FD_CLOEXEC != 0 {
+						t.Fatal("expected an inherited descriptor", err)
+					}
+				}
+			case "same_file":
+				files[2] = control
+			case "duplicate_socket":
+				fd, err := unix.FcntlInt(control.Fd(), unix.F_DUPFD_CLOEXEC, 3)
+				journalOK(t, err)
+				files[2] = os.NewFile(uintptr(fd), "duplicated control")
+				defer files[2].Close()
+			case "reopened_image":
+				files[2], err = os.Open("/proc/self/exe")
+				journalOK(t, err)
+				defer files[2].Close()
+			case "closed":
+				journalOK(t, stage.Close())
+			case "nil":
+				files[2] = nil
+			}
+			if separateStageFiles(files...) != (name == "cloexec") {
+				t.Fatal("incorrect descriptor separation")
+			}
+			if name == "cloexec" {
+				for _, file := range files {
+					flags, err := unix.FcntlInt(file.Fd(), unix.F_GETFD, 0)
+					if err != nil || flags&unix.FD_CLOEXEC == 0 {
+						t.Fatal("missing close-on-exec protection", err)
+					}
+				}
+			}
+		})
+	}
+}

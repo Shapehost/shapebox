@@ -55,7 +55,7 @@ require_pass() {
   done
 }
 
-require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent}
+require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent,/missing_stage,/aliased_stage,/stage_file}
 require_pass TestUpgradeSupervisor{,/late_cleanup,/image_drift,/thaw_image_drift,/rejected_attempt,/launcher_cancel,/live,/eof,/unexpected_data,/canceled,/wrong_plan,/wrong_boot,/expired,/non_parent,/unbounded,/extended_deadline,/short_margin,/thaw_eof,/thaw_data,/thaw_overrun}
 require_pass TestUpgradeThawLimit{,/partial,/spent}
 require_pass TestUpgradeFreezeWindow{,/cancel_during_inventory,/lost_ownership,/cancel_during_thaw}
@@ -157,7 +157,9 @@ require_pass TestRestoredFleetStageDigest TestRestoredFleetStageDigest/{capture_
 require_pass TestStagePacketIO TestStagePacketIO/{pair,roundtrip,maximum,reply_close,empty_send,oversize_send,empty_receive,oversize_receive,wrong_pid,invalid_pid,rights,many_rights,passcred,stream,closed,nil_socket,peer_closed,unbounded,nil_context,expired,canceled,cancel_wait,deadline,backpressure}
 require_pass TestUpgradeStageRequestRefusal TestUpgradeStageRequestRefusal/{empty,oversize,whitespace,duplicate,unknown,version,plan,boot,attempt,bad_plan,bad_boot,zero_attempt,upper_attempt,short_attempt,missing_attempt,sequence_zero,sequence_high,replay,early_plan,late_begin,verified,operation,missing_from,extra_from,expired,over_limit,zone,fraction,value}
 require_pass TestUpgradeStageResponseRefusal TestUpgradeStageResponseRefusal/{empty,oversize,whitespace,version,plan,boot,attempt,sequence,operation,from,until,missing,zero_time,zone,fraction,instant_ok,begin,forward,release,zero,signed,leading_zero,overflow,boundary_ok}
-require_pass TestUpgradeStageExec TestUpgradeStageExec/{success,wrong_plan,wrong_image,wrong_source,refused_boundary,wrong_reply}
+require_pass TestStageRetirement TestStageRetirement/{forward,not_waiting,failed,canceled,lost_reply}
+require_pass TestStageDescriptors TestStageDescriptors/{cloexec,same_file,duplicate_socket,reopened_image,closed,nil}
+require_pass TestUpgradeStageExec TestUpgradeStageExec/{success,probe,probe_to_installer,installer_to_probe,wrong_plan,wrong_image,wrong_source,refused_boundary,wrong_reply}
 require_pass TestUpgradeStagePacket TestUpgradeStagePacket/{begin,plan,intent,staged,admission_closed,helper_quiescent,helper_stopped,swap_intent,swapped,helper_started,rollback_intent,boundary,release,forward}
 require_pass TestUpgradeStageClock TestUpgradeStageClock/{fresh,confirmed,changed,stale,future,zero,zone,error,lost,canceled,missing}
 require_pass TestUpgradeStageObserver TestUpgradeStageObserver/{swap,helper,retry_swap,retry_helper,wrong_review,omitted_consumption,skipped,duplicate,early_rollback,adjacent,unlinked,extra,plan_replaced,stage_replaced,install_replaced,receipt_replaced,late_replacement,identity_replaced,marker,guard,canceled,backwards,reentrant,after_rollback}
