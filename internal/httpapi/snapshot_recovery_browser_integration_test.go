@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -301,13 +302,14 @@ func TestSnapshotRecoveryBrowserFixture(t *testing.T) {
 				StaleActions   bool `json:"stale_actions"`
 				RestoreBlocked bool `json:"restore_blocked"`
 				ManifestDamage bool `json:"manifest_damage"`
+				RestorePaging  bool `json:"restore_paging"`
 			}
 			present, err := recoveryBrowserRead(filepath.Join(work, "completion.json"), &completion)
 			if err != nil {
 				t.Fatal("invalid completion")
 			}
 			if present {
-				if !completion.Completed || !completion.Desktop || !completion.Mobile || !completion.API || !completion.CLI || !completion.StaleActions || !completion.RestoreBlocked || !completion.ManifestDamage {
+				if !completion.Completed || !completion.Desktop || !completion.Mobile || !completion.API || !completion.CLI || !completion.StaleActions || !completion.RestoreBlocked || !completion.ManifestDamage || !completion.RestorePaging {
 					t.Fatal("browser acceptance incomplete")
 				}
 				var intact bool
@@ -315,9 +317,11 @@ func TestSnapshotRecoveryBrowserFixture(t *testing.T) {
  NOT EXISTS(SELECT FROM snapshot_restore_references WHERE snapshot_id=$1)
  AND NOT EXISTS(SELECT FROM publication_restore_references WHERE publication_id=$2)
  AND NOT EXISTS(SELECT FROM operations WHERE project_id=$3 AND action IN ('machine.restore','machine.restore.publication'))
+ AND (SELECT count(*) FROM publication_restore_references r JOIN operations o ON o.id=r.operation_id
+      WHERE r.project_id=$3 AND r.publication_id=$4 AND r.released_at IS NOT NULL AND o.action='fixture.history')=1025
  AND EXISTS(SELECT FROM snapshot_reservations WHERE snapshot_id=$1 AND disk_mib=256 AND released_at IS NULL)
  AND EXISTS(SELECT FROM snapshot_publication_reservations WHERE publication_id=$2 AND remote_mib=256 AND remote_released_at IS NULL)`,
-					ids["ready_snapshot"], ids["released_publication"], project).Scan(&intact)
+					ids["ready_snapshot"], ids["released_publication"], project, ids["stale_publication"]).Scan(&intact)
 				if err != nil || !intact {
 					t.Fatal("browser fixture admitted a restore or changed a retained reservation")
 				}
@@ -363,6 +367,8 @@ func TestSnapshotRecoveryBrowserFixture(t *testing.T) {
 				// Exercise a refresh with two damaged records: one still held by
 				// a transfer, the other deleted locally but published remotely.
 				exec(`UPDATE disk_snapshots SET manifest='{"fixture":"damaged"}' WHERE project_id=$1 AND id IN ($2,$3)`, project, ids["stale_snapshot"], ids["deleted_snapshot"])
+			case "seed_restore_history":
+				seedRecoveryBrowserHistory(t, ctx, db, project, ids["stale_publication"])
 			case "revoke_operator":
 				exec(`DELETE FROM project_memberships WHERE user_id=$1 AND project_id=$2`, login.User.ID, project)
 			default:
@@ -407,5 +413,80 @@ func TestSnapshotRecoveryBrowserPrivateHandoff(t *testing.T) {
 	}
 	if _, e := recoveryBrowserRead(path, &got); e == nil {
 		t.Fatal("oversized input accepted")
+	}
+}
+
+// Seed released imports only after the driver checks the original small view.
+// A distinct fixture action preserves the final assertion that no actual
+// restore was admitted. All references share a timestamp to exercise ties.
+func seedRecoveryBrowserHistory(t *testing.T, ctx context.Context, db *sql.DB, project, publication string) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal("begin history seed")
+	}
+	defer tx.Rollback()
+	insert := func(query string, args ...any) {
+		t.Helper()
+		result, err := tx.ExecContext(ctx, query, args...)
+		if err != nil {
+			t.Fatal("insert browser restore history", err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1025 {
+			t.Fatal("incomplete browser restore history", n, err)
+		}
+	}
+	insert(`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status)
+ SELECT repeat('a',28)||lpad(n::text,4,'0'),$1,'fixture.history','history-'||n,decode(repeat('a',64),'hex'),'{}','succeeded'
+ FROM generate_series(1,1025) n`, project)
+	insert(`INSERT INTO machines(id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,current_operation_id)
+ SELECT repeat('9',28)||right(o.id,4),o.project_id,m.template_id,o.id,repeat('b',28)||right(o.id,4),m.node_id,m.node_generation_sha256,1,1,'deleted','deleted',o.id
+ FROM operations o JOIN snapshot_publications p ON p.project_id=o.project_id
+ JOIN disk_snapshots d ON d.id=p.snapshot_id JOIN machines m ON m.id=d.source_machine_id
+ WHERE o.project_id=$1 AND o.action='fixture.history' AND p.id=$2`, project, publication)
+	insert(`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256)
+ SELECT o.id,m.id,m.node_id,m.assignment_id,1,1,m.node_generation_sha256
+ FROM operations o JOIN machines m ON m.operation_id=o.id
+ WHERE o.project_id=$1 AND o.action='fixture.history'`, project)
+	insert(`INSERT INTO publication_restore_references(operation_id,publication_id,machine_id,node_id,project_id,issuer_user_id,staging_mib,created_at,released_at)
+ SELECT o.id,p.id,m.id,m.node_id,o.project_id,p.issuer_user_id,40,transaction_timestamp(),transaction_timestamp()
+ FROM operations o JOIN machines m ON m.operation_id=o.id JOIN snapshot_publications p ON p.project_id=o.project_id
+ WHERE o.project_id=$1 AND o.action='fixture.history' AND p.id=$2`, project, publication)
+	if err := tx.Commit(); err != nil {
+		t.Fatal("commit browser restore history")
+	}
+}
+
+func TestSnapshotRecoveryBrowserHistory(t *testing.T) {
+	db, ctx := httpDatabase(t)
+	const actor, project = "operator", "project"
+	for _, query := range []string{
+		`INSERT INTO auth_users(id,email,password_hash) VALUES('operator','operator@example.test','unused')`,
+		`INSERT INTO projects(id,name) VALUES('project','History')`,
+		`INSERT INTO project_memberships(project_id,user_id,role) VALUES('project','operator','owner')`,
+	} {
+		if _, err := db.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := seedRecoveryBrowser(t, ctx, db, project, actor)
+	seedRecoveryBrowserHistory(t, ctx, db, project, ids["stale_publication"])
+	store := machines.NewStore(db)
+	backend := machines.PublicationBackend{ID: "seeded-local", ConfigSHA256: strings.Repeat("a", 64), Scope: "local", Enabled: true}
+	latest, err := store.SnapshotRecoveryPage(ctx, actor, project, backend, "")
+	if err != nil || len(latest.Restores) != 1024 || latest.NextRestoreBefore != strings.Repeat("a", 28)+"0002" {
+		t.Fatal("unexpected browser history window", err)
+	}
+	older, err := store.SnapshotRecoveryPage(ctx, actor, project, backend, latest.NextRestoreBefore)
+	if err != nil || len(older.Restores) != 1 || older.NextRestoreBefore != "" {
+		t.Fatal("unexpected browser history continuation", err)
+	}
+	for i, item := range append(older.Restores, latest.Restores...) {
+		suffix := fmt.Sprintf("%04d", i+1)
+		if item.OperationID != strings.Repeat("a", 28)+suffix || item.MachineID != strings.Repeat("9", 28)+suffix ||
+			item.PublicationID != ids["stale_publication"] || item.State != "reference_released" || item.ReferenceHeld ||
+			item.StagingReservedMiB != 0 || item.Actions["abort"].Eligible {
+			t.Fatal("invalid released import", i+1)
+		}
 	}
 }
