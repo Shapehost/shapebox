@@ -67,6 +67,14 @@ byte. The build reports contain different output paths and are excluded.
 This checks repeatability on one runner. The lint job keeps a single
 build on pull requests and pushes.
 
+The [Linux lab release workflow](../.github/workflows/release-lab-linux.yml)
+checks the exact PR head on a hosted VM when its build or planning inputs
+change. The [script](../scripts/ci/release-lab-linux.sh) uses Go from
+the pinned image to build a separate host CLI. It checks B.1 twice-built
+outputs, verifies extraction and compares the Android builder plan receipt
+with its replay. Only disposable signing is allowed. No guest runs and
+the workflow uploads no artifacts.
+
 The [release reproduction workflow](../.github/workflows/release-reproduction.yml)
 runs separately on manual dispatch and on same-repository pull requests
 that change the listed build or verification inputs. Two GitHub-hosted

@@ -12718,3 +12718,21 @@ host path inventory, outbox and fleet dispatch passed locally. The two
 image mismatch cases and delayed cleanup case require hosted Linux.
 Neither the launcher check nor these fixtures perform an installed
 freeze, update or rollback. The service exclusion requirement remains open.
+
+### S08 service job conflicts on 26 December
+
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51947099904/job/160610412563)
+passed all 40 observer listener, source capture and restart comparison
+subtests at 18fd78a62. The [dispatch tests](../../design/upgrade-interruption-review.md#conflicting-systemd-jobs-on-26-december)
+used an injected command runner. Conflict propagation, argument checks,
+deadlines, fleet dispatch, outbox, host path inventory and Linux AMD64 vet
+passed locally. These results leave live service exclusion and rollback open.
+
+### Linux release rehearsal on 26 December
+
+The [Linux verifier](../../runbooks/release-n-lab02-install-tooling.md#disposable-linux-verifier)
+uses a separate binary and record field. Test fixtures cover both profiles,
+changed files, extraction, Android planning and receipt replay. The hosted
+job must still prove a real double build and extraction. A retained release,
+new disks, qualification, registration and installed viewer measurements
+remain outstanding. Disposable CI signing cannot satisfy REL-02.

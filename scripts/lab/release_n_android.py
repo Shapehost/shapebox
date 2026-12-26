@@ -13,9 +13,10 @@ install tool, its payloads, the Linux candidate and every M5 pin are unchanged.
 Nothing here runs unless an operator calls it.
 
 Subcommands, in order:
-  plan-v4          Mac, read-only: verify the disposable format 4 release
+  plan-v4          Read-only: verify the disposable format 4 release
                    against the independently retained record hash, then
-                   print the B.3a build commands. Executes the Mac verifier.
+                   print the B.3a build commands. Runs the pinned Darwin verifier
+                   by default. Select Linux amd64 explicitly with --linux-go.
   plan             Historical records only, read-only: from B.1's R/release-n-build.json, print the B.3a
                    host commands (input pins, build-android-rootfs.sh
                    --persistent-android with release N's guest agent, then
@@ -211,7 +212,7 @@ def dumps(value):
     return json.dumps(value, indent=2) + '\n'
 
 
-# ---- plan (B.3a, Mac) ------------------------------------------------------------
+# ---- plan (B.3a) ------------------------------------------------------------
 
 def release_guest_agent(release_dir):
     """Read agent pins for an offline inventory of a previously checked release."""
@@ -229,15 +230,15 @@ def agent_pins(record):
     return record['version'], agent, helper
 
 
-def checked_release(rev, day, tools, key_mode, record_sha256, openssl=None, runner=None):
-    """Use B.1's check on the Mac. Candidate verification on Linux needs no builder imports."""
+def checked_release(rev, day, tools, key_mode, record_sha256, openssl=None, runner=None, linux_go=None):
+    """Use B.1's selected verifier. Candidate verification needs no builder imports."""
     import subprocess
     import tarfile
     import release_n_build as build
 
     try:
         cfg = build.Config(Path(__file__).resolve().parents[2], rev, day, tools, key_mode,
-                           openssl=build.MAC_OPENSSL if openssl is None else openssl)
+                           openssl=openssl, linux_go=linux_go)
         record = build.check_release(cfg, runner or build.Runner(), record_sha256)
     except (build.Refused, OSError, ValueError, tarfile.TarError, subprocess.TimeoutExpired) as exc:
         raise Refused(str(exc)) from exc
@@ -527,6 +528,7 @@ def main(argv=None, validator=default_validator, runner=None):
     current.add_argument('--tools', required=True, help='absolute TOOLS directory from B.1')
     current.add_argument('--key-mode', required=True, help='only disposable-lab proceeds')
     current.add_argument('--record-sha256', required=True, help='independently retained B.1 record digest')
+    current.add_argument('--linux-go', help='absolute trusted Go path to select the Linux amd64 verifier')
     current.add_argument('--openssl', help='absolute trusted OpenSSL path, defaults to B.1 selection')
     for planning in (p, current):
         planning.add_argument('--host', required=True, help='build VM hostname: ' + ' '.join(BUILD_HOSTS))
@@ -573,7 +575,7 @@ def main(argv=None, validator=default_validator, runner=None):
         elif args.command == 'plan-v4':
             require(args.host in BUILD_HOSTS, 'build host not admitted')
             _, record = checked_release(args.rev, args.day, args.tools, args.key_mode,
-                                        args.record_sha256, args.openssl, runner)
+                                        args.record_sha256, args.openssl, runner, linux_go=args.linux_go)
             # Derive the entire plan from the verified object, without reopening the record.
             out = render_plan(record, args.host, args.guest_agent, args.archive, args.text_ime)
             out['release'] = {'format': 4, 'rev': record['rev'], 'record_sha256': args.record_sha256,

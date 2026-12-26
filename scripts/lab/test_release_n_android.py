@@ -616,6 +616,31 @@ class Format4Plan(unittest.TestCase):
         with self.assertRaisesRegex(ra.Refused, 'pins not filled'):
             ra.require_pins()
 
+    def test_plan_v4_linux_verifier_and_openssl_selection(self):
+        tools = self.cfg.tools / 'linux'
+        tools.mkdir()
+        self.cfg = fixtures.tool.Config(self.cfg.checkout, self.cfg.rev, self.cfg.day, tools,
+                                        fixtures.tool.KEY_MODE, linux_go=fixtures.LINUX_GO)
+        self.host = fixtures.FakeHost(self.cfg)
+        record = fixtures.tool.build(self.cfg, self.host)
+        self.pin = fixtures.sha(fixtures.tool.record_text(record).encode())
+        self.host.argvs.clear()
+        self.invoke('shapebox-darwin')
+        self.invoke('absolute', linux_go='relative/go')
+        self.invoke('build record differs', linux_go=fixtures.LINUX_GO, record_sha256='0' * 64)
+        self.assertEqual(self.host.argvs, [])
+        for extra, expected in (({}, '/usr/bin/openssl'), ({'openssl': '/trusted/openssl'}, '/trusted/openssl')):
+            result = self.invoke(linux_go=fixtures.LINUX_GO, **extra)
+            self.assertEqual(result['release']['record_sha256'], self.pin)
+            self.assertEqual(result['inputs']['/root/guest-agent'], record['manifest_files']['bin/guest-agent'])
+            bootstrap, = self.host.ran('--openssl')
+            self.assertEqual(bootstrap[bootstrap.index('--openssl') + 1], expected)
+            self.assertEqual([Path(cmd[0]).name for cmd in self.host.ran('verify')], ['shapebox-linux-amd64'] * 2)
+            self.host.argvs.clear()
+        self.cfg.verifier.write_bytes(b'changed')
+        self.invoke('build digest', linux_go=fixtures.LINUX_GO)
+        self.assertEqual(self.host.argvs, [])
+
     def test_format_4_cannot_use_historical_plan(self):
         with self.assertRaisesRegex(ra.Refused, 'plan-v4'):
             ra.plan(self.cfg.release, ra.BUILD_HOSTS[1], '/guest', '/archive', '/ime')

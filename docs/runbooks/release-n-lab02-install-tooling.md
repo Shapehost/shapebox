@@ -49,7 +49,7 @@ with the LW1 B.1 values:
      bare `SHA256` that `migrate.go` uses for the newest migration) or SQL variable
      is not its own file's. This is what `apply()` checks at start-up, done here
      on the source before any container.
-4. **Mac vmctl.** Built twice and compared with `cmp`; its build info must name
+4. **Host verifier.** Build `shapebox` twice and compare with `cmp`. Its build info must name
    `REV`, unmodified, built with go1.27.3.
 5. **Container build.** A module volume with network and no key, then a git pack of
    exactly `REV`. One network-less container then:
@@ -63,13 +63,33 @@ with the LW1 B.1 values:
    `PRIVATE KEY` bytes or the Ed25519 PKCS#8 DER prefix anywhere in a file, stops
    the run. The two builds must be identical file by file.
    The manifest must name `REV`, the version and all five binaries (including
-   `bin/control-plane-recovery`). The unit and sysusers files must keep G3's pins.
-7. **Verify.** `vmctl release verify` with the Mac vmctl and the public key passes,
+   `bin/control-plane-recovery`). The unit and sysusers files must match `FORMAT4_UNIT_PINS`.
+7. **Verify.** `shapebox release verify` with the host verifier and the public key passes,
    and a wrong version is refused.
 8. **Record.** `release-n-build.json` holds every hash: archive, manifest,
    signature, companion, public key, each manifest file, `guest-bootstrap`,
-   `reboot-inventory-inspect`, `build.sh`, `src.pack` and the Mac vmctl. It also holds the migration list's
+   `reboot-inventory-inspect`, `build.sh`, `src.pack` and the host verifier. It also holds the migration list's
    count and `list_sha256`.
+
+### Disposable Linux verifier
+
+On a Linux AMD64 builder pass `--linux-go /absolute/path/to/go` to
+`release_n_build.py` for plan, build and check. Use the same option for
+`release_n_extract.py`, Android `plan-v4` and both disposable planner
+commands. The host needs Go 1.27.3 and OpenSSL with Ed25519 support.
+Linux defaults to `/usr/bin/openssl`. The verifier lives at
+`tools/shapebox-linux-amd64` and the record pins `linux_amd64_shapebox_sha256`.
+Omitting the flag selects the existing Darwin ARM64 profile. Keep the
+original stdout digest separately. A profile mismatch stops verification
+before executing the CLI.
+
+The [Linux CI rehearsal](../../.github/workflows/release-lab-linux.yml)
+checks the full source revision on an ephemeral runner. It compares build
+stdout with the offline recheck, exercises extraction, and replays one
+disposable builder plan. It retains no release artifacts and starts no
+guest. A real disk build needs its own retained and reviewed inputs.
+The two M6-S5 script hashes below track the current planning tools only.
+The historical candidate and qualification pins remain unchanged.
 
 The real `upgrade-check` needs the installed database, so it runs on lab02 in D.3b
 and D.3d. B.4 of the LW1 runbook (H-SLOT = S0) still applies: the LW8 disk run
@@ -672,8 +692,8 @@ needs its own current qualification and an independent plan review.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/release_n_android.py` (M6-S5) | `fc61b4ef0ddd6f171cfb7a96b1629934d29d203ee89a294bb751ae749b1fec03` |
-| `scripts/lab/test_release_n_android.py` (M6-S5) | `b433555cfe19579e87eb80068e8673baf7f6a81f33cbc12cf770c490d116f9d0` |
+| `scripts/lab/release_n_android.py` (M6-S5) | `22afe9c0c4c91edf9d7121c7a716f0885b35d71cf12225a70f3d8fdb05af7931` |
+| `scripts/lab/test_release_n_android.py` (M6-S5) | `5adbfad85d977dfde05e96f53e766ceaa895057078c8ec17c37ebb65d53670f5` |
 
 ## Tests
 

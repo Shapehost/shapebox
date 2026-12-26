@@ -205,6 +205,8 @@ exercises the compiled launcher without changing a service. The
 compares the restored helper with a live sample taken before shutdown.
 The [installed preflight](execution.md#s08-supervisor-image-continuity-on-26-december)
 also checks the launcher executable through cleanup.
+[Upgrade dispatch](execution.md#s08-service-job-conflicts-on-26-december)
+refuses to replace a conflicting systemd job.
 Installed service exclusion and rehearsal remain open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
@@ -325,7 +327,8 @@ action or installed evidence.
    registration and the reviewed probe APK. Verify two cycles before the
    100-cycle campaign. The [composition review](../../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
    reproduced the historical agents and found changed binaries in the
-   current source. Build fresh disks. The Amsterdam receipt cannot be reused.
+   current source. The [Linux build rehearsal](execution.md#linux-release-rehearsal-on-26-december)
+   covers release and plan verification. Build fresh disks. The Amsterdam receipt cannot be reused.
 
 The release owner still needs to establish offline signing custody and
 independent verification. The [G0 decisions](../../reports/g0-decision-inputs-2026-12-16.md)
