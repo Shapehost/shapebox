@@ -341,3 +341,47 @@ func TestUpgradeStageExec(t *testing.T) {
 		})
 	}
 }
+
+func TestInstalledObservationPreflight(t *testing.T) {
+	for _, name := range []string{"canceled", "unbounded", "self", "injected", "no_state"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			socket, stage, err := newStageSocketPair()
+			journalOK(t, err)
+			defer socket.Close()
+			defer stage.Close()
+			binary, err := os.Open("/proc/self/exe")
+			journalOK(t, err)
+			defer binary.Close()
+			peer := installedStagePeer{socket: socket, binary: binary, pid: os.Getpid() + 1}
+			input := installedObservationInput{}
+			switch name {
+			case "canceled":
+				cancel()
+			case "unbounded":
+				ctx = context.Background()
+			case "self":
+				peer.pid = os.Getpid()
+			case "injected":
+				input.stages = &stageObserver{}
+			}
+			err = serveInstalledObservations(ctx, peer, hash(nil), "{}", "{}", input, func(context.Context, bool) error {
+				t.Fatal("guard before admission")
+				return ErrRecoveryRequired
+			}, UpgradeListener{}, func(context.Context) error {
+				t.Fatal("dispatch before admission")
+				return ErrRecoveryRequired
+			})
+			if err != ErrRecoveryRequired || socket.Fd() != ^uintptr(0) {
+				t.Fatal("failed admission retained stage endpoint", err)
+			}
+			if _, err := binary.Stat(); err != nil {
+				t.Fatal("lost launcher image", err)
+			}
+			if _, err := stage.Stat(); err != nil {
+				t.Fatal("closed installer endpoint", err)
+			}
+		})
+	}
+}

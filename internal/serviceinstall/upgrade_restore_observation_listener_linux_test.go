@@ -353,7 +353,7 @@ func TestStageProposal(t *testing.T) {
 			case "wrong_node":
 				node += "other"
 			case "expired":
-				now = now.Add(24 * time.Hour)
+				now = f.a.ExpiresAt
 			case "interrupted":
 				f.e.Interrupted = true
 			case "version":

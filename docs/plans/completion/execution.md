@@ -13615,3 +13615,9 @@ The [independent client](../../design/independent-client-review.md#operation-rep
 now exercises HTTP logout and tests the revoked session alongside a
 second session for the same account across process replacements.
 Hosted verification remains pending.
+
+At `3368d613d` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52020098396/job/160842243784)
+passed all nine stage exchanges and the compiled launcher rehearsal,
+including missing, aliased and ordinary-file stage descriptors.
+The Android acceptance and documentation packages also passed. This
+run predates the new installed observer and targeted logout cases.
