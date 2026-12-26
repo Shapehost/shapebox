@@ -76,6 +76,10 @@ func completionMatchesGrant(c *upgradegrant.Completion, envelope []byte, observe
 // pinned installation and execution trust. A match neither establishes first
 // acceptance nor authorizes delivery, marker removal or another audit event.
 func matchCompletedUpgradeRetry(ctx context.Context, db *sql.DB, node string, leaf *x509.Certificate, install, publicKey string, report upgradeReportRetry) error {
+	return checkCompletedUpgradeRetry(ctx, db, node, leaf, install, publicKey, report, nil)
+}
+
+func checkCompletedUpgradeRetry(ctx context.Context, db *sql.DB, node string, leaf *x509.Certificate, install, publicKey string, report upgradeReportRetry, pin *upgradeInventoryPin) error {
 	if ctx == nil || db == nil || !commandID.MatchString(node) || leaf == nil || len(leaf.Raw) == 0 ||
 		!commandHash.MatchString(install) || len(publicKey) != base64.RawURLEncoding.EncodedLen(ed25519.PublicKeySize) || !report.valid() {
 		return ErrInvalid
@@ -97,6 +101,11 @@ func matchCompletedUpgradeRetry(ctx context.Context, db *sql.DB, node string, le
 	}
 	if err := authenticateUpgradeReporter(ctx, tx, peer, node); err != nil {
 		return err
+	}
+	if pin != nil {
+		if err := pin.check(ctx, tx, node); err != nil {
+			return err
+		}
 	}
 	var count int
 	err = tx.QueryRowContext(ctx, `SELECT sequence FROM node_upgrade_heads
