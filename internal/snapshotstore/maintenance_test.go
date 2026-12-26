@@ -62,6 +62,8 @@ type maintenanceFixture struct {
 	// unprefixed listing in key order from key-marker (a hypothetical
 	// provider with broken prefix matching).
 	prefixIgnored bool
+	// Return a truncated fallback page whose continuation precedes the installation.
+	earlierFallbackMarker bool
 }
 
 func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
@@ -120,7 +122,7 @@ func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
 		if prefix != "" && f.emptyTruncatedPrefixed > 0 {
 			f.emptyTruncatedPrefixed--
 			w.Header().Set("Content-Type", "application/xml")
-			fmt.Fprintf(w, `<ListMultipartUploadsResult><Bucket>snapshot-test</Bucket><IsTruncated>true</IsTruncated><NextKeyMarker>%s%04d</NextKeyMarker><NextUploadIdMarker>e</NextUploadIdMarker></ListMultipartUploadsResult>`, prefix, f.emptyTruncatedPrefixed)
+			fmt.Fprintf(w, `<ListMultipartUploadsResult><Bucket>snapshot-test</Bucket><IsTruncated>true</IsTruncated><NextKeyMarker>%s%04d</NextKeyMarker><NextUploadIdMarker>e</NextUploadIdMarker></ListMultipartUploadsResult>`, prefix, len(f.uploadLists))
 			return
 		}
 		if f.prefixIgnored && prefix != "" {
@@ -154,7 +156,9 @@ func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
 		if f.urlEncodedKeys {
 			fmt.Fprint(w, `<EncodingType>url</EncodingType>`)
 		}
-		if truncated {
+		if truncated && prefix == "" && f.earlierFallbackMarker {
+			fmt.Fprint(w, `<NextKeyMarker>earlier/key</NextKeyMarker><NextUploadIdMarker>other</NextUploadIdMarker>`)
+		} else if truncated {
 			fmt.Fprintf(w, `<NextKeyMarker>%s</NextKeyMarker><NextUploadIdMarker>%s</NextUploadIdMarker>`, page[len(page)-1].key, page[len(page)-1].id)
 		}
 		for _, u := range page {
@@ -672,6 +676,75 @@ func TestAbortStaleMultipartRequiresNoSuchUploadForAbsence(t *testing.T) {
 				}
 			} else if !errors.Is(err, ErrUnavailable) || report.AlreadyAbsent != 0 {
 				t.Fatalf("unexpected absence: %+v, %v", report, err)
+			}
+		})
+	}
+}
+
+func TestMultipartResumedFallback(t *testing.T) {
+	const prefix = "lab/snapshots/"
+	old := time.Now().Add(-48 * time.Hour)
+	owned := prefix + "projects/q/chunks/raw/" + strings.Repeat("a", 64)
+	t.Run("empty_prefixed_windows", func(t *testing.T) {
+		s, f := newMaintenanceFixture(t)
+		f.prefixIgnored = true
+		f.emptyTruncatedPrefixed = 2 * maxMultipartPages
+		f.uploads = []multipartUpload{
+			{owned, "stale", old},
+			{owned, "recent", time.Now()},
+			{prefix + "scratch", "foreign", old},
+		}
+		var cursor MultipartCursor
+		for i := 1; i <= 2; i++ {
+			r, err := s.SweepMultipart(t.Context(), 24*time.Hour, &cursor)
+			if err != nil || !r.Truncated || r.Unprefixed || r.Listed != 0 || cursor.key == "" || len(f.uploadLists) != i*maxMultipartPages {
+				t.Fatal("unexpected empty window", i, r, err)
+			}
+		}
+		before := len(f.uploadLists)
+		marker := cursor.key
+		r, err := s.SweepMultipart(t.Context(), 24*time.Hour, &cursor)
+		if err != nil || r != (MultipartCleanup{Unprefixed: true, Listed: 3, SkippedForeign: 1, SkippedRecent: 1, Aborted: 1}) ||
+			cursor != (MultipartCursor{}) || len(f.aborted) != 1 || f.aborted[0] != owned || len(f.uploads) != 2 || f.uploads[0].id != "recent" {
+			t.Fatal("missing or unsafe fallback", r, err)
+		}
+		if len(f.uploadLists) != before+2 || f.uploadLists[before] != prefix+"|"+marker || f.uploadLists[before+1] != "|"+prefix {
+			t.Fatal("expected one fresh fallback", f.uploadLists)
+		}
+	})
+
+	for _, mode := range []string{"nonempty_prefix", "empty_fallback_tail", "earlier_fallback_marker"} {
+		t.Run(mode, func(t *testing.T) {
+			s, f := newMaintenanceFixture(t)
+			fallback := mode != "nonempty_prefix"
+			f.prefixIgnored, f.pageSize = fallback, 1
+			for i := 0; i < maxMultipartPages; i++ {
+				f.uploads = append(f.uploads, multipartUpload{fmt.Sprintf("%sprojects/p/scratch/%03d", prefix, i), "ignored", old})
+			}
+			f.uploads = append(f.uploads, multipartUpload{owned, "stale", old})
+			var cursor MultipartCursor
+			r, err := s.SweepMultipart(t.Context(), 24*time.Hour, &cursor)
+			if err != nil || !r.Truncated || r.Unprefixed != fallback || r.SkippedForeign != maxMultipartPages || cursor.key == "" {
+				t.Fatal("failed to establish continuation", r, err)
+			}
+			before := len(f.uploadLists)
+			if mode == "earlier_fallback_marker" {
+				f.earlierFallbackMarker = true
+				f.uploads = append(f.uploads, multipartUpload{"zz/other", "other", old})
+			} else {
+				// The outstanding upload completes before the next request.
+				f.uploads = nil
+			}
+			r, err = s.SweepMultipart(t.Context(), 24*time.Hour, &cursor)
+			if mode == "earlier_fallback_marker" {
+				if !errors.Is(err, ErrUnavailable) {
+					t.Fatal("accepted a regressing fallback marker", r, err)
+				}
+			} else if err != nil || r != (MultipartCleanup{Unprefixed: fallback}) {
+				t.Fatal("unexpected terminal pass", r, err)
+			}
+			if len(f.uploadLists) != before+1 || len(f.aborted) != 0 || cursor != (MultipartCursor{}) {
+				t.Fatal("repeated fallback or advanced past inconsistent listing", f.uploadLists, r)
 			}
 		})
 	}
