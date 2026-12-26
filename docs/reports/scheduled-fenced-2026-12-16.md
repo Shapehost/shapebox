@@ -303,3 +303,45 @@ verification included refusal and target setup. Takeover passed separately.
 The store and both PostgreSQL servers stopped. Cleanup found no target
 database, temporary source database or test roles. The [worker cases](m4-recovery-2026-12-16.md#worker-recovery-from-disposable-s3-on-25-december)
 ran on the same host. Independent recovery remains open.
+
+## Two CA replacements after fenced recovery on 26 December
+
+The [startup fixture](../../internal/cprecovery/scheduled_ca_switch_integration_test.go)
+exercised [restored installation trust](../runbooks/node-ca-replacement.md#7-restored-installations)
+on each of three restores from two copied points. Each restore kept its
+receipt and execution key through four successful loopback TLS startups.
+The fixture deliberately kept a receipt-issued test node active to check
+the verify-only slot. It had no capacity or workloads.
+
+| Listener | Active CA | Verify-only CA | Verified heartbeat sequences |
+| --- | --- | --- | --- |
+| Initial restore | Receipt | None | Receipt node 1 |
+| First switch | A | Receipt | Receipt node 2, A node 1 |
+| Second switch | B | Receipt | Receipt node 3, B node 1 |
+| Restart after retiring A | B | Receipt | Receipt node 4, B node 2 |
+
+The control plane rejected the fenced source ticket at all three
+enrollments. It issued each fresh certificate under the active CA.
+The test checked the certificate signature, fingerprint, issuer digest
+and heartbeat sequence against PostgreSQL. The shared address limit
+survived listener restart. On an explicit HTTP 429 with `try_later` and
+`Retry-After: 2`, the test waited two seconds and retried the same
+enrollment request once.
+
+The fixture administrator revoked A's node before switching to B.
+The next listener rejected its certificate during the TLS handshake
+with unknown authority. Its database sequence stayed at one.
+The enrollment store refused retirement of the loaded receipt CA. It
+accepted retirement of A twice and recorded only A as retired among
+the three target authorities. Startup refused each of these configurations.
+
+- The source CA loaded alongside the receipt CA.
+- A in the verify-only slot instead of the receipt CA at the second switch.
+- Retired A as active or verify-only after retirement.
+
+The original recovery interval ends before these replacement probes.
+The local PostgreSQL 16 race run confirmed cleanup of temporary databases
+and roles and stopped both servers. The fixture used disposable keys on
+one machine and called the store directly for administrative actions.
+Installed node evacuation, replacement, qualification, workload recovery
+and independent operator custody remain open.

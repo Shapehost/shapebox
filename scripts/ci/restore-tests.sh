@@ -68,12 +68,12 @@ run_cases() {
     }
   done
 }
-run_cases ./internal/cprecovery 'ClientMajorPreflight|ManagedRoleRestore|ManagedRolePublicSchemaVariants|ScheduledCopyAfterLocalRetention' \
+run_cases ./internal/cprecovery 'ClientMajorPreflight|ManagedRoleRestore|ManagedRolePublicSchemaVariants|ScheduledCopyAfterLocalRetention|ScheduledHookPayloadChange|ScheduledHookProcessExit' \
   ClientMajorPreflight ManagedRoleRestore \
   ManagedRoleRestore/restore_equals_the_superuser_restore/{public,named} \
   ManagedRoleRestore/missing_privileges_are_refused_before_any_write \
   ManagedRoleRestore/restore_check_as_a_CREATEDB_non-superuser \
-  ManagedRolePublicSchemaVariants{,/grant_then_retry} ScheduledCopyAfterLocalRetention
+  ManagedRolePublicSchemaVariants{,/grant_then_retry} ScheduledCopyAfterLocalRetention ScheduledHookPayloadChange ScheduledHookProcessExit
 # Each capture uses a new private PostgreSQL server and the real psql client.
 for attempt in 1 2 3; do
   echo "Android qualification capture replay $attempt"
@@ -100,6 +100,7 @@ run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
 SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeoverAcrossClusters|ScheduledFencedStartup' \
   Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule} \
   ScheduledTakeoverAcrossClusters/{missing_receipt,changed_receipt,contradictory_receipt,wrong_signer,ready} \
+  ScheduledFencedStartup/ca_switch_{0,1,2}{,/source_verify,/displaced_receipt,/first,/second,/retirement,/restart} \
   ScheduledFencedStartup/{missing_receipt,retired_conflict}_{0,1,2} ScheduledFencedStartup/stale_{receipt,ca,execution}_{1,2}
 run_cases ./internal/cprecovery 'SealedMetadataAcrossClusters|SealedRecoveryAfterKeyCollision' \
   Sealed{MetadataAcrossClusters,RecoveryAfterKeyCollision}{,/source} \

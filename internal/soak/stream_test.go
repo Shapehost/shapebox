@@ -191,18 +191,18 @@ func TestStreamActionWithoutStreamAPI(t *testing.T) {
 func TestStreamSessionsCheckWhenNoneRan(t *testing.T) {
 	info := RunInfo{Mix: Mix{Create: 1, Stream: 1}}
 	rep := Report{Pass: true}
-	addStreams(&rep, info, nil)
+	addStreams(&rep, info, nil, nil)
 	if rep.Pass || check(rep, "stream_sessions").Status != "fail" {
 		t.Fatalf("%+v", rep)
 	}
 	rep = Report{Pass: true}
-	addStreams(&rep, RunInfo{Mix: Mix{Create: 1}}, nil)
+	addStreams(&rep, RunInfo{Mix: Mix{Create: 1}}, nil, nil)
 	if !rep.Pass || len(rep.Checks) != 0 || rep.Streams != nil {
 		t.Fatalf("%+v", rep)
 	}
 	// An earlier failed check keeps the report failed.
 	rep = Report{Pass: false, Checks: []Check{{Name: "x", Status: "fail"}}}
-	addStreams(&rep, info, []StreamRecord{{Result: streamdriver.Result{Kind: "terminal"}}})
+	addStreams(&rep, info, nil, []StreamRecord{{Result: streamdriver.Result{Kind: "terminal"}}})
 	if rep.Pass {
 		t.Fatal("failed check ignored")
 	}
@@ -666,5 +666,78 @@ func TestStreamFileReservationCannotBorrowPeerSlots(t *testing.T) {
 	b.unpin()
 	if api.requests != 2 {
 		t.Fatal("used slots returned", api.requests)
+	}
+}
+
+func TestStreamCreditMatchesRunner(t *testing.T) {
+	a, b := overlapping()
+	a.finalReserved = a.baselineReserved
+	a.streamKinds = []string{"terminal"}
+	b.streamKinds = []string{"desktop"}
+	good := StreamRecord{Time: at(6), Phase: PhaseSteady, Worker: 2, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1}}
+	b.streams = []StreamRecord{good}
+	b.streams[0].Kind = streamdriver.Desktop
+	peer := writeRun(t, b)
+	for name, mutate := range map[string]func(*StreamRecord){
+		"configured":          nil,
+		"other tenant kind":   func(s *StreamRecord) { s.Kind = streamdriver.Desktop },
+		"guest exec worker":   func(s *StreamRecord) { s.Worker = -1 },
+		"drain worker":        func(s *StreamRecord) { s.Worker = 0 },
+		"unconfigured worker": func(s *StreamRecord) { s.Worker = 3 },
+		"missing machine":     func(s *StreamRecord) { s.Machine = "" },
+		"invalid machine":     func(s *StreamRecord) { s.Machine = "m00000" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := a
+			r.streams = []StreamRecord{good}
+			want := mutate == nil
+			if !want {
+				mutate(&r.streams[0])
+			}
+			dir := writeRun(t, r)
+			single, err := BuildReport(dir)
+			if c := check(single, "stream_sessions"); err != nil || c == nil || single.Pass != want || c.Status != statusOf(want) {
+				t.Fatalf("single: %v %+v", err, single.Checks)
+			}
+			both, err := Combine([]string{peer, dir})
+			if c := check(both, "run_stream_sessions"); err != nil || c == nil || c.Target != "A" || both.Pass != want || c.Status != statusOf(want) || check(both, "stream_sessions").Final != 1+check(single, "stream_sessions").Final {
+				t.Fatalf("combined: %v %+v", err, both.Checks)
+			}
+		})
+	}
+}
+
+func TestStreamIntegrityEvidence(t *testing.T) {
+	for name, line := range map[string]string{
+		"missing":   `{}`,
+		"negative":  `{"integrity_failures":-1}`,
+		"null":      `{"integrity_failures":null}`,
+		"duplicate": `{"integrity_failures":1,"integrity_failures":0}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, StreamsFile), []byte(line+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ReadStreams(dir); err == nil {
+				t.Fatal("accepted invalid integrity evidence")
+			}
+		})
+	}
+	maxInt := int(^uint(0) >> 1)
+	for name, records := range map[string][]StreamRecord{
+		"overflow":                {{Result: streamdriver.Result{IntegrityFailures: maxInt}}, {Result: streamdriver.Result{IntegrityFailures: maxInt}}, {Result: streamdriver.Result{IntegrityFailures: 2}}},
+		"error without increment": {{Result: streamdriver.Result{Error: "integrity"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rep := Report{Pass: true}
+			addStreams(&rep, RunInfo{}, nil, records)
+			if name == "overflow" && (!rep.Streams[0].IntegrityOverflow || rep.Streams[0].IntegrityFailures != maxInt) {
+				t.Fatal("wrapped stream mismatch total")
+			}
+			if rep.Pass || check(rep, "stream_integrity").Status != "fail" {
+				t.Fatalf("integrity: %+v", rep.Checks)
+			}
+		})
 	}
 }
