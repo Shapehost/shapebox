@@ -21,7 +21,12 @@ func TestNodeCertificateRecoveryUpgradePreservesVersion40(t *testing.T) {
 	snapshot := func() [3]string {
 		var out [3]string
 		for i, table := range []string{"nodes", "node_certificates", "node_rotation_receipts"} {
-			if e := db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(r)-'superseded_at'-'issuer_sha256' ORDER BY (to_jsonb(r)-'issuer_sha256')::text)::text FROM `+table+` r`).Scan(&out[i]); e != nil {
+			row := `to_jsonb(r)-'superseded_at'-'issuer_sha256'`
+			if table == "nodes" {
+				// Version 40 has no registration. An upgrade must leave it NULL.
+				row = `jsonb_build_object('upgrade_heartbeat',NULL) || (` + row + `)`
+			}
+			if e := db.QueryRowContext(ctx, `SELECT jsonb_agg(v ORDER BY v::text)::text FROM (SELECT `+row+` AS v FROM `+table+` r) snapshot`).Scan(&out[i]); e != nil {
 				t.Fatal(e)
 			}
 		}
