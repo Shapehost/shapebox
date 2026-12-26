@@ -522,6 +522,18 @@ jobs:
         env:
           TMPDIR: /tmp/w
         run: go test -count=1 -timeout 40m -v -run "$GUARD_PATTERN" ./internal/hostruntime
+      - name: Verify fleet exclusion before delegated cgroup preparation
+        env:
+          TMPDIR: /tmp/w
+          SHAPEBOX_TEST_FLEET_STARTUP: '1'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -count=1 -timeout 2m -v -run '^TestDelegatedFleetStartup$' ./internal/hostruntime 2>&1 | tee "$result"
+          for name in TestDelegatedFleetStartup{,/prepare_refused,/alias_during_preparation,/cancel_before,/cancel_during}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Verify cancellation during partial launch artifact copies
         env:
           TMPDIR: /tmp/w

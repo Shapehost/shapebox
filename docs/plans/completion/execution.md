@@ -12610,3 +12610,19 @@ Integration vet passed for the machine package.
 The tests seed the node certificate inventory and use disposable
 PostgreSQL schemas. They do not prove installed enrollment, process
 ownership, independent host measurement or recovery after power loss.
+
+### S08 fleet startup on 26 December
+
+The [Linux descriptor job](https://github.com/Shapehost/shapebox/actions/runs/51938778228/job/160584302928)
+passed all ten inherited socket cases at 1fa1ca799. The
+[compiled operator step](https://github.com/Shapehost/shapebox/actions/runs/51939713592/job/160587248669)
+passed at 4d1ecff7e. It required three mutual TLS node heartbeats
+and three clean child exits. Neither run exercised delegated startup.
+
+For [fleet exclusion](../../design/upgrade-interruption-review.md#fleet-exclusion-before-delegated-setup-on-26-december)
+the local host path inventory, both teardown specifications, runtime
+open checks and owner lock fence checks passed. Linux AMD64 vet passed
+for hostruntime, the helper and node command. The new two-process
+contention and cancellation cases require the disposable Linux CI job.
+Installed service ownership, real cgroup transitions and rollback
+across a power interruption remain open.

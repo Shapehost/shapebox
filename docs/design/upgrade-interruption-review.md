@@ -1114,3 +1114,25 @@ writer returns `ErrRecoveryRequired` with the swap journal unchanged.
 The Linux suite requires both `TestRestoreStoppedSwap/units_pin` and
 `TestRestoreStoppedSwap/config_pin`. Each compares the interrupted files,
 backups and journal again and checks that no reload occurred.
+
+## Fleet exclusion before delegated setup on 26 December
+
+The installed [helper command](../../cmd/node-agent/helper.go) now
+routes a configured fleet through
+[NewDelegatedPersistentFleet](../../internal/hostruntime/fleet.go).
+Previously, the helper could create cgroup directories, move itself
+to the supervisor group and enable controllers before discovering
+that another helper held the host-wide fleet identity lock.
+
+The new path takes that lock before delegated setup. It checks the
+reboot recovery fence again under the lock and verifies the original
+open file description, named inode, owner, mode, link count and reserved
+identity range around preparation. The fleet receives the same descriptor
+without an unlock and reacquisition. A startup refusal closes it.
+Historical recovery still skips cgroup preparation.
+
+An older running fleet already holds this lock. An older binary starting
+during an upgrade can still attempt setup before it checks the lock.
+Single-manager helpers and smoke-only profiles do not use the fleet
+identity range. The installer must still exclude competing service
+starts and independent cgroup changes throughout the handoff.

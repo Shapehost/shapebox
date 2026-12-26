@@ -453,6 +453,15 @@ The job prepares the environment from
 warning. A new source guard is picked up when its name matches the pattern;
 otherwise add its name to `GUARD_PATTERN`.
 
+The job also runs
+[TestDelegatedFleetStartup](../internal/hostruntime/fleet_startup_linux_test.go)
+in its disposable Linux container. A second process tries to acquire
+the real fleet identity lock while the first is in a simulated preparation
+callback. The step requires explicit passes for contention, a second
+link to the lock file and cancellation before and during preparation.
+It performs no cgroup writes. Use only a fresh container with its own
+`/run` and no existing fleet identity lock.
+
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
 the existing Linux jobs. The unit job requires the six newest-backup
 retention cases, including sparse files up to 5 GiB, and checks both

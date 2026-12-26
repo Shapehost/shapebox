@@ -35,7 +35,18 @@ func (l credentialListener) Accept() (net.Conn, error) {
 }
 
 // Serve exposes bounded operations from a fixed, trusted configuration.
-func Serve(ctx context.Context, c Config) (resultErr error) {
+func Serve(ctx context.Context, c Config) error { return serveConfigured(ctx, c, false) }
+
+// ServeDelegatedFleet is the installed fleet helper entry point. The fleet
+// must acquire its global identity lock before preparing delegated cgroups.
+func ServeDelegatedFleet(ctx context.Context, c Config) error {
+	if c.RuntimeCapacity == nil || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "" {
+		return hostruntime.ErrInvalid
+	}
+	return serveConfigured(ctx, c, true)
+}
+
+func serveConfigured(ctx context.Context, c Config, delegated bool) (resultErr error) {
 	if c.HistoricalRecovery != nil {
 		return errors.New("historical recovery configuration requires helper-recovery command")
 	}
@@ -87,7 +98,12 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 				return e
 			}
 			if c.RuntimeCapacity != nil {
-				manager, e := hostruntime.NewPersistentFleet(ctx, profile, *c.RuntimeCapacity)
+				var manager *hostruntime.PersistentFleet
+				if delegated {
+					manager, e = hostruntime.NewDelegatedPersistentFleet(ctx, profile, *c.RuntimeCapacity)
+				} else {
+					manager, e = hostruntime.NewPersistentFleet(ctx, profile, *c.RuntimeCapacity)
+				}
 				if e != nil {
 					return e
 				}
