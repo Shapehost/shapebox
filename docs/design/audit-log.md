@@ -672,6 +672,21 @@ window increment a counter in the next event's `details.suppressed`. Throttled r
 (`429`) are never written individually. The existing request-limit counters already cover
 them.
 
+For `node.upgrade.authorize`, the [staged recorder](../../internal/audit/upgrade_refusal.go)
+requires the verified administrator's session, a node ID and either
+`conflict` or `unauthorized`. The only detail is `suppressed`. The issuer
+must share one recorder per administrator across sessions and nodes.
+Reservation starts a 60-second window per reason. A two-second write
+budget is independent of request cancellation. If no transaction starts,
+the count carries forward. A failed recording after begin can lose the
+count because the commit outcome may be unknown. The recorder counts
+failures and never retries the same reservation.
+
+This process-local implementation loses state on restart. A production
+issuer still needs a single writer or coordination across replicas and
+must export the failure metric. Only the authenticated policy layer can
+classify a refusal. Internal storage errors and retries do not qualify.
+
 ### 4.3 Storage and retention
 
 - **Size.** About 350 bytes of row plus about 250 bytes of indexes, roughly 0.6 KiB per

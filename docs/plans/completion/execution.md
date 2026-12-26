@@ -11864,3 +11864,52 @@ HTTP 403. The [job at `6a165a48f`](https://github.com/Shapehost/shapebox/actions
 verified both archive and executable hashes and passed the missing store,
 integrity mismatch and control cases in both publication formats on
 disposable S3. The earlier revision requires its own result.
+
+### Combined local checks on 26 December
+
+At `0e3667a7877528384d0c61e907c35750d126ee06`, all eleven named Go
+tests below ran under the race detector with integration tags on macOS
+ARM64 and disposable PostgreSQL 16.16. No case skipped. The [hosted
+machines job for #1426](https://github.com/Shapehost/shapebox/actions/runs/51899626723/job/160459800446)
+reported a package pass only. The named results here are local.
+
+| Scope | Tests |
+| --- | --- |
+| Store recovery and scheduling | `TestDatabaseOutagePendingAckAndReportReplay`, `TestUnconfirmedStartGrantRetryThroughDelete`, `TestSchedulingRestartBehindUnconfirmedCreate`, `TestTeardownMixedSnapshotOwners` |
+| Checkpoint and recovery traces | `TestCheckpointAdmissionCorrelation`, `TestColdAdmissionCorrelation`, `TestCheckpointDisposalAdmissionCorrelation`, `TestOrdinaryCheckpointAdmissionCorrelation` |
+| Snapshot and publication | `TestPublicationAdmissionCorrelation`, `TestSnapshotDeleteAdmissionCorrelation`, `TestRestoreResponseCarriesAndroidForkDisclosure` |
+
+The [Android UI and Chromium checks](../../android-managed-text.md#literal-text-in-chromium-on-26-december)
+passed again with 28 tests and zero skips. Six Go tests passed on the same
+revision without the race detector. They covered upload continuity, fork
+uninstall, desktop refusal scope, the passing app set, invalid swipe
+timestamps and every M6-04 assertion failure case. The simulated apps
+and API responses provide no installed guest, focused field or soak time.
+
+The [restore retry for #1430](https://github.com/Shapehost/shapebox/actions/runs/51903455346/job/160477100557)
+on the unchanged `cab98bfb4` verified both SeaweedFS hashes and passed
+`TestPublicationRestoreOnDisposableS3` in both formats, including
+missing store, integrity mismatch and control. This closes the earlier
+download failure for that revision.
+
+The [paired Linux builds](../../reports/merged-build-2026-12-14.md#linux-test-merge-on-26-december)
+matched for the #1434 test merge. The comparison covers the archive
+and companion with disposable publishers. REL-02 remains open.
+
+## Upgrade authorization refusals
+
+**S03 and S37.** The [registry](../../../internal/audit/actions.go)
+separates refused administrator requests from successful grants.
+The [window tests](../../../internal/audit/upgrade_refusal_test.go)
+covered 64 concurrent requests, administrator and reason isolation,
+session and target changes, and the exact 60-second boundary.
+The audit package passed under the race detector. Both ordinary and
+integration vet passed. The [PostgreSQL 16.16 test](../../../internal/audit/upgrade_refusal_integration_test.go)
+passed under the race detector after correcting the absent operation ID
+assertion to match migration 0078. It verified the chain after rollback
+and cancellation, suppression across sessions, count recovery when no
+database is available and failure accounting on a closed pool.
+
+The [deployment work](../../design/upgrade-issuer-storage.md#remaining-deployment-work)
+includes authenticated policy decisions, suppression coordination and
+metric export. No production issuer is enabled. SEC-07 remains open.

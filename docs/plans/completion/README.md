@@ -109,6 +109,12 @@ The [two-host summary](../../reports/g0-decision-inputs-2026-12-16.md#selected-a
 distinguishes an earlier completed campaign from the latest attempt.
 Installed runs and the four M0-12 decisions remain outstanding.
 
+The [combined checks at `0e3667a78`](execution.md#combined-local-checks-on-26-december)
+covered Android fork isolation and literal text submission, pending node
+reports after a database outage and the operation IDs recorded for
+checkpoint recovery. The installed Android run needs new durable APKs.
+The browser test leaves delivery to a focused field open.
+
 ## Local verification through 25 December
 
 The [terminal reconnect test](../../reports/s18-early-reconnect-2026-12-14.md#uncertain-open-after-a-busy-reconnect-on-25-december)
