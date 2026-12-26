@@ -13526,3 +13526,18 @@ now retains the count and duration for each confirmed solo swipe.
 The [reading guide](../../runbooks/android-managed-acceptance.md#reading-the-m6-04-measurements)
 describes the viewer rate. Installed measurements and the operator's
 interaction assessment are outstanding.
+
+## Inventory exit verification on 26 December
+
+At `02a258230` the [isolated Linux inventory job](https://github.com/Shapehost/shapebox/actions/runs/52016088609/job/160829352845)
+passed all four paired cases. The extended case ran for 121.87 seconds
+and completed after both custodians exited under their original
+two-minute limits. The detached, selector custody and qualified issuer
+cases took 93.35, 72.52 and 30.31 seconds. The full paired fixture
+ran for 318.05 seconds. This verifies the changed fixture lifetime.
+The retained installation still requires independent authority and
+the original evidence before teardown.
+
+The [rerun at the original revision](https://github.com/Shapehost/shapebox/actions/runs/52013512481/job/160830359355)
+passed in 87.06 seconds for the extended case. That run stayed below
+the process limit, so it did not exercise the longer fixture lifetime.

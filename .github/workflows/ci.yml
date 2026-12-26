@@ -339,6 +339,16 @@ jobs:
             /root/.cache/go-build
           key: go-pg-${{ matrix.suite }}-${{ hashFiles('go.sum') }}
           restore-keys: go-pg-${{ matrix.suite }}-
+      - name: Require independent operation replay across API restarts
+        if: matrix.suite == 'httpapi'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestIndependent(ClientPreviewMatrix|OperationRestart)$' ./internal/httpapi 2>&1 | tee "$result"
+          for name in TestIndependentOperationRestart TestIndependentClientPreviewMatrix{,/terminal_{true,false}/preview_{true,false}}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Require independent upgrade review routing
         if: matrix.suite == 'httpapi'
         run: |
