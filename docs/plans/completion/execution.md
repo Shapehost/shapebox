@@ -12736,3 +12736,18 @@ changed files, extraction, Android planning and receipt replay. The hosted
 job must still prove a real double build and extraction. A retained release,
 new disks, qualification, registration and installed viewer measurements
 remain outstanding. Disposable CI signing cannot satisfy REL-02.
+
+### Supervisor test isolation on 26 December
+
+At 09d3d1f1c the [integration job](https://github.com/Shapehost/shapebox/actions/runs/51947638738/job/160612099226)
+reported EOF before readiness in both executable drift cases. An earlier
+[helper fixture](../../../internal/serviceinstall/upgrade_process_linux_test.go)
+changes its filesystem group. Linux can reset process dumpability during
+that change, affecting later procfs reads even after group restoration.
+The fixture now runs in a separate process and must report an explicit
+pass. The installer and both drift assertions are unchanged. Linux CI
+must verify this diagnosis.
+
+The [unit job](https://github.com/Shapehost/shapebox/actions/runs/51947638738/job/160612099279)
+on that same revision reproduced both failures and passed the delayed
+cleanup case in 0.10 seconds.
