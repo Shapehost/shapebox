@@ -206,3 +206,60 @@ cycle and cleanup succeeded. Both live and archived reviews at 2 and
 100 cycles rejected a missing or malformed original binding and a cold
 restart that reused the original boot. The acceptance package passed
 under the race detector. No installed Android run was performed.
+
+## Setup and clock ordering on 26 December
+
+At `01cc31736` two changes to otherwise passing reports escaped both
+the live and archived checks at 2 and 100 simulated cycles. One moved
+the first visible probe ahead of the initial node binding while keeping
+assertion times ordered. The other copied the previous clock bracket
+and guest time into the final cycle and updated the runtime ID and skew
+assertion to match.
+
+The [shared review](../../internal/androidacceptance/cycle_completion.go)
+now requires binding before the probe and a later host bracket for each
+new cycle. The [regressions](../../internal/androidacceptance/clock_review_test.go)
+also exercise equality at the previous endpoint and a one-millisecond
+advance. Only the latter establishes ordering. The full acceptance package
+passed under the race detector in 271.980 seconds. A wall clock adjustment
+can invalidate this evidence. The checks cannot authenticate clock readings
+or substitute for installed cycles.
+
+## Left swipe and interrupted dwell on 26 December
+
+At `38350dc92` a settled left frame with a changed button followed by
+a correct right frame passed both launch scenarios. Both reviewers
+accepted a skipped checkpoint step in otherwise passing two-cycle and
+100-cycle simulations. Cancelling during the second dwell left an empty
+cycle failure list and only a generic step error.
+
+The [driver](../../internal/androidacceptance/driver.go) now compares
+the left frame with the tapped image on both launches. The shared
+[review](../../internal/androidacceptance/cycle_completion.go) checks the
+digest in that observation and rejects skipped steps. Cancellation
+records the cause on cycle two, allows no second resume and still runs
+cleanup. The full Android acceptance package passed. Seven focused
+tests and the Android CLI package passed with the race detector. Both
+vet configurations passed. These simulations do not establish device
+readiness, tap counts from text, or 100 installed cycles.
+
+## Launch screenshots and readiness on 26 December
+
+At `d69126a94`, both the live and archived reviews accepted an initial
+PNG digest copied from the post-input frame on either launch. The two
+frames must show different swipe and button states. Each launch now
+requires different before and after digests. The same state can recur
+on another launch.
+
+Both reviews also accepted readiness two nanoseconds before the measured
+dwell and resume could finish. Moving the input assertion by the same
+amount preserved the verification interval. The [shared check](../../internal/androidacceptance/cycle_completion.go)
+now requires the elapsed time from the suspend assertion to readiness
+to cover both timers, allowing one nanosecond for conversion. The
+resume assertion can precede the end of its timer.
+
+The [regressions](../../internal/androidacceptance/clock_review_test.go)
+passed at two and 100 simulated cycles, including acceptance at the
+exact timing boundary. Eight focused tests passed with race detection
+and both vet configurations passed. These comparisons cannot authenticate
+screenshots or replace 100 installed cycles.
