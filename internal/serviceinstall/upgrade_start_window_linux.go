@@ -118,6 +118,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	// has moved to the installer. After dispatch, bind the first observed
 	// helper before accepting any health probe, including a failed probe.
 	holder := original
+	var invocation string
 	independent := exclusive
 	fleet := &upgradeFleetWindow{pin: lease}
 	fleet.authority = func(step context.Context) error {
@@ -126,6 +127,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		if fleet.held {
 			holder = upgradeHelperProcess{}
+			invocation = ""
 		} else if holder != (upgradeHelperProcess{}) && !holder.holdsFleet(step, lease.HeldBy) {
 			return ErrRecoveryRequired
 		}
@@ -133,7 +135,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	}
 	observeHolder := func(step context.Context, digest string, p Plan) (stoppedUpgradeUnits, error) {
 		now, e := observeStoppedUpgrade(step, digest, p)
-		if e != nil || fleet.held || now.helper.MainPID != now.process.pid || !now.process.pinned() || (holder != (upgradeHelperProcess{}) && holder != now.process) {
+		if e != nil || fleet.held || now.helper.MainPID != now.process.pid || !now.process.pinned() || (holder != (upgradeHelperProcess{}) && holder != now.process) || invocation == "" || now.helper.invocation != invocation {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
 		holder = now.process
@@ -141,6 +143,41 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
 		return now, nil
+	}
+	// A legacy helper that never contacts the gate cannot obtain the
+	// installer-held lease. Pin both the process and invocation before
+	// releasing it, then prove ownership before delegated setup.
+	startHelper := func(step context.Context, expected string, stamp upgradeJournalStamp, dispatched *bool) error {
+		return fleet.start(step, func(current context.Context, release func(context.Context) error) error {
+			gate, err := lease.BeginStartGate()
+			if err != nil {
+				return ErrRecoveryRequired
+			}
+			var selected upgradeHelperProcess
+			var id string
+			before := func(c context.Context, pid int) error {
+				p, inv, err := observeActivatingHelper(c, pid, expected, proof.Generation.BootID)
+				if err != nil || p.executable != stamp || release(c) != nil {
+					return ErrRecoveryRequired
+				}
+				selected, id = p, inv
+				return nil
+			}
+			after := func(c context.Context, pid int) error {
+				p, inv, err := observeActivatingHelper(c, pid, expected, proof.Generation.BootID)
+				if err != nil || p != selected || inv != id || !p.pinned() || fleet.held {
+					return ErrRecoveryRequired
+				}
+				holder, invocation = p, inv
+				return fleet.check(c)
+			}
+			if dispatched != nil {
+				*dispatched = true
+			}
+			return dispatchGatedHelper(current, gate, func(c context.Context) error {
+				return runUpgradeUnitJob(c, "start", helperUnitName)
+			}, before, after)
+		})
 	}
 	exclusive = fleet.check
 	owned := func(step context.Context) error {
@@ -221,10 +258,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 				return protected(current)
 			},
 			start: func(current context.Context) error {
-				return fleet.start(current, func(ctx context.Context) error {
-					dispatched = true
-					return runUpgradeUnitJob(ctx, "start", helperUnitName)
-				})
+				return startHelper(current, original.digest, original.executable, &dispatched)
 			},
 		}
 		health := helperHealthReview{clock: nodeHealthUsec, observe: observeHolder, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
@@ -324,7 +358,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return protected(step)
 		},
 		start: func(step context.Context) error {
-			return fleet.start(step, func(ctx context.Context) error { return runUpgradeUnitJob(ctx, "start", helperUnitName) })
+			return startHelper(step, digest, target, nil)
 		},
 		record: func(step context.Context) error {
 			var e error

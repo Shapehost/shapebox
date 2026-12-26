@@ -12836,3 +12836,24 @@ An incorrect digest never reached the signer. Each export event recorded
 the precommitted digest. The fixture shares the scope, signing authority
 and database with the issuer. Independent installed custody, distribution
 and the final locked host review remain open.
+
+### S08 helper admission on 26 December
+
+Both the candidate and the restored source now use the same
+[two-step handoff](../../design/upgrade-interruption-review.md#helper-startup-admission-on-26-december).
+The dispatch, release and transition tests passed three runs under the
+Go race detector. These covered withheld or repeated release, expired
+authority, command failure before and after the grant, refusal at each
+check and uncertain cleanup. The Linux AMD64 test binaries for the
+installer and host runtime compiled and passed vet. These local runs
+exercised the dispatch protocol with a substitute gate.
+
+The [Linux fixtures](../../ci.md) separately require actual child
+processes in a disposable container and a notify service on a hosted
+runner. Neither substitutes for the installed fault drill. Both releases
+need compatible helpers and independent service control remains required.
+
+At 70045b356 the [unit job](https://github.com/Shapehost/shapebox/actions/runs/51952944433/job/160628797672)
+passed with the fixed request buffer. The [formatting check](https://github.com/Shapehost/shapebox/actions/runs/51953373896/job/160630037074)
+at f196488f3 flagged one line in the operator hard-link test. The changed
+Go files passed a local formatting check at ce4ee64c8.

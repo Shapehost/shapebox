@@ -1,0 +1,38 @@
+name: Helper activation on systemd
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/helper-activation.yml
+      - internal/serviceinstall/upgrade_activating*.go
+      - internal/serviceinstall/upgrade_rollback_units_linux.go
+      - internal/serviceinstall/upgrade_running_linux.go
+      - internal/serviceinstall/units.go
+
+permissions:
+  contents: read
+
+jobs:
+  activation:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check notify activation and its start job on an isolated runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          tmp=$(mktemp -d "$RUNNER_TEMP/activation.XXXXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          image=mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
+          docker run --rm -v "$PWD:/src:ro" -w /src -v "$tmp:/out" -e CGO_ENABLED=0 "$image" \
+            go test -buildvcs=false -mod=readonly -c -o /out/activation ./internal/serviceinstall
+          sudo env SHAPEBOX_TEST_ACTIVATING=github-hosted-ubuntu-24.04 GITHUB_ACTIONS="$GITHUB_ACTIONS" ImageOS="$ImageOS" \
+            "$tmp/activation" -test.v -test.timeout=90s -test.run '^TestUpgradeActivatingHelperLive$' | tee "$tmp/result"
+          grep -q '^--- PASS: TestUpgradeActivatingHelperLive (' "$tmp/result"

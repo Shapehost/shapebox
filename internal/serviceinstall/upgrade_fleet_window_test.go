@@ -35,7 +35,7 @@ func TestUpgradeFleetWindow(t *testing.T) {
 	// Even when a helper command fails, the journal writer needs to
 	// distinguish an attempted dispatch from a failure of its authority.
 	check := []string{"intact", "authority", "intact"}
-	cycle := slices.Concat(check, []string{"stop", "claim"}, check, check, []string{"release"}, check, []string{"start"}, check)
+	cycle := slices.Concat(check, []string{"stop", "claim"}, check, check, check, []string{"release"}, check, []string{"start"}, check)
 	for _, tc := range []struct {
 		name string
 		fail int
@@ -50,12 +50,12 @@ func TestUpgradeFleetWindow(t *testing.T) {
 		{"claim", 5},
 		{"authority_after_claim", 7},
 		{"pin_before_release", 11},
-		{"release", 12},
-		{"cancel_after_release", 12},
-		{"authority_after_release", 14},
-		{"start", 16},
-		{"authority_after_start", 18},
-		{"pin_after_start", 19},
+		{"release", 15},
+		{"cancel_after_release", 15},
+		{"authority_after_release", 17},
+		{"start", 19},
+		{"authority_after_start", 21},
+		{"pin_after_start", 22},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -87,7 +87,13 @@ func TestUpgradeFleetWindow(t *testing.T) {
 				}
 				return step("stop")
 			}
-			start := func(context.Context) error {
+			start := func(stepCtx context.Context, release func(context.Context) error) error {
+				if !pin.held {
+					t.Fatal("dispatch without lease")
+				}
+				if err := release(stepCtx); err != nil {
+					return err
+				}
 				if pin.held {
 					t.Fatal("start before lease release")
 				}
@@ -134,6 +140,34 @@ func TestUpgradeFleetWindow(t *testing.T) {
 			events = nil
 			if window.stop(fresh, stop) == nil || window.start(fresh, start) == nil || slices.Contains(events, "stop") || slices.Contains(events, "start") || slices.Contains(events, "claim") || slices.Contains(events, "release") {
 				t.Fatal("dispatched again after failure", events)
+			}
+		})
+	}
+}
+
+func TestUpgradeFleetReleaseOnce(t *testing.T) {
+	for _, name := range []string{"missing", "repeated", "expired", "late"} {
+		t.Run(name, func(t *testing.T) {
+			pin := &testFleetPin{held: true, step: func(string) error { return nil }}
+			w := upgradeFleetWindow{pin: pin, held: true, authority: func(context.Context) error { return nil }}
+			var later func(context.Context) error
+			err := w.start(t.Context(), func(ctx context.Context, release func(context.Context) error) error {
+				later = release
+				switch name {
+				case "repeated":
+					if release(ctx) != nil {
+						t.Fatal("initial release failed")
+					}
+					_ = release(ctx)
+				case "expired":
+					expired, cancel := context.WithCancel(ctx)
+					cancel()
+					_ = release(expired)
+				}
+				return nil
+			})
+			if err == nil || w.check(t.Context()) == nil || later == nil || later(t.Context()) == nil || pin.held != (name != "repeated") {
+				t.Fatal("uncertain handoff did not fail closed")
 			}
 		})
 	}

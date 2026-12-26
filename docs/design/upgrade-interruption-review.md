@@ -1148,16 +1148,36 @@ installer must acquire the original file's exclusive lock without waiting
 before it can record the stop or swap files. The same rule protects
 restoration after stopping a failed candidate.
 
-The [dispatch checks](../../internal/serviceinstall/upgrade_fleet_window.go)
-release the lock immediately before starting the candidate or restored
-source. A failed command cannot be retried. After a dispatched source
-start fails, the writer can still verify ownership to record the failure.
-Losing the pin or independent authority invalidates further checks.
+## Helper startup admission on 26 December
 
-A competitor can win between stop and claim or between release and start.
-The former blocks the claim if the competitor still holds the lock.
-The latter requires independent service exclusion and verification of
-the running holder. The pin alone cannot identify that process.
+The [dispatch checks](../../internal/serviceinstall/upgrade_fleet_window.go)
+keep the installer claim through the start request. While it holds the
+lock the installer binds a root-only [Unix socket](../../internal/hostruntime/fleet_start_gate_linux.go)
+at `/run/shapebox-fleet-start.sock`. A separate bounded systemctl call
+waits for readiness. Only the installer thread checks the lease.
+
+1. Before attempting the lock the helper connects to the socket. The
+   installer checks the peer PID and credentials, the pinned executable
+   and boot, the [activating unit and running start job](../../internal/serviceinstall/upgrade_activating_linux.go)
+   and the original supervisor. An older helper that only attempts the
+   lock cannot cause its release.
+2. The installer releases once and sends a fresh challenge. The helper
+   acquires the original lock without waiting and echoes the challenge.
+   The installer repeats the activation checks and verifies that the same
+   process holds that exact lease before permitting delegated setup.
+3. The helper acknowledges the grant. After the start job succeeds the
+   installer removes only the original socket. The running observation
+   must match the admitted invocation and process. Restoration uses a
+   fresh socket and the original executable.
+
+An uncertain admission or failed job leaves the socket for recovery.
+Do not remove it or retry a start to bypass a failed review. Ordinary
+starts check absence on both sides of lock acquisition. The socket is
+volatile across reboot. It cannot replace the persistent journal or
+independent control of systemd, namespaces and the freezer. A legacy
+competitor may still race the released lock. Loss of the expected holder
+blocks the grant. Require support in both releases before an installed
+attempt. Installed rollback remains unverified.
 
 ## Running fleet holder on 26 December
 
@@ -1205,7 +1225,7 @@ with a pidfd and checks both descriptors without waiting. Unexpected
 traffic, disconnect or parent exit invalidates the attempt. Checks bracket
 the independent service authority callback and verify the original DATA
 lock. They run again after releasing the fleet lock before either helper
-start. The final result also requires successful descriptor cleanup.
+receives permission to prepare delegated cgroups. The final result also requires successful descriptor cleanup.
 
 The launcher's deadline must cover the entire forward deadline plus
 the existing 30-second freezer cleanup budget. Only the deferred owner

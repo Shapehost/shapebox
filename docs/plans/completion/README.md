@@ -206,7 +206,10 @@ compares the restored helper with a live sample taken before shutdown.
 The [installed preflight](execution.md#s08-supervisor-image-continuity-on-26-december)
 also checks the launcher executable through cleanup.
 [Upgrade dispatch](execution.md#s08-service-job-conflicts-on-26-december)
-refuses to replace a conflicting systemd job.
+refuses to replace a conflicting systemd job. The
+[helper admission checks](execution.md#s08-helper-admission-on-26-december)
+keep the installer claim until the starting process has been identified.
+Installed service exclusion and interruption evidence remain open.
 Installed service exclusion and rehearsal remain open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)

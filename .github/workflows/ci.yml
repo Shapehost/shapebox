@@ -542,6 +542,10 @@ jobs:
           for name in TestFleetHolder{,Info,/exclusive,/released,/wrong_process,/shared,/canceled,/claimed}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
+          go test -count=1 -timeout 2m -v -run '^TestFleetStartGate$' ./internal/hostruntime 2>&1 | tee "$result"
+          for name in TestFleetStartGate{,/admission,/refusal,/legacy,/stale,/competitor}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Verify cancellation during partial launch artifact copies
         env:
           TMPDIR: /tmp/w
