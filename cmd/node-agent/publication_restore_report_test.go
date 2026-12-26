@@ -43,3 +43,12 @@ func TestPublicationRestoreReportNamesTerminalFailure(t *testing.T) {
 		t.Fatalf("report:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
+
+func TestPublicationRestoreReportDelayedTerminal(t *testing.T) {
+	op := strings.Repeat("3", 32)
+	var out bytes.Buffer
+	reportPublicationRestoreTerminal(&out, nodeclient.PublicationRestoreFailure{OperationID: op, Class: nodeclient.PublicationRestoreStoreMissing, Attempt: 1, RetryAfter: 4 * time.Minute, Counted: 5, Terminal: true})
+	if out.String() != "Publication restore failed terminally; releasing through abort: operation="+op+" class=store_missing attempt=1 retry_after=4m0s counted=5\n" {
+		t.Fatalf("delayed notice: %q", out.String())
+	}
+}

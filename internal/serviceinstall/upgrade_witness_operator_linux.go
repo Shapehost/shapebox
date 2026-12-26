@@ -1,0 +1,69 @@
+package serviceinstall
+
+import (
+	"context"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+)
+
+// The supervisor supplies independent restored-source pins and a reader for
+// the operator's committed confirmation. The installer never selects the
+// archive path or supplies proposed heartbeat values to either callback.
+func newInstalledOperator(ctx context.Context, listener UpgradeListener, await func(context.Context) (modernRestartObserver, error), confirmation func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error), archive rollbackWitnessArchive) (*installedOperator, error) {
+	if upgradeReviewExpired(ctx) || await == nil || confirmation == nil || !archive.ready(ctx) {
+		return nil, ErrRecoveryRequired
+	}
+	cfg, err := listener.config(upgradegrant.OperatorALPN)
+	if err != nil || upgradeReviewExpired(ctx) {
+		return nil, ErrRecoveryRequired
+	}
+	listener.Identity, listener.Roots = cfg.Certificates[0], cfg.ClientCAs
+	op := &installedOperator{listener: listener, witness: archive, load: archive.load}
+	op.observer = func(step context.Context) (modernRestartObserver, error) {
+		var zero modernRestartObserver
+		if upgradeReviewExpired(step) || !archive.ready(step) {
+			return zero, ErrRecoveryRequired
+		}
+		o, err := await(step)
+		r := o.registration
+		if err != nil || upgradeReviewExpired(step) || o.operator != nil || o.retain != nil ||
+			!r.Valid() || r.Node != archive.node || r.Binding.PlanSHA256 != archive.plan ||
+			!op.separate(r.Certificate) || !archive.ready(step) {
+			return zero, ErrRecoveryRequired
+		}
+		// Check the stopped source before arming. Dispatch takes its own
+		// fresh baseline after the operator accepts the registration.
+		o.reader = nodeHealthReader{readNodeHealthJournal, nodeHealthUsec}
+		o.live = runningReportReview{observeRunningUpgrade, runningHelperGeneration}
+		sample, err := o.beginSampling(step)
+		if err != nil {
+			return zero, ErrRecoveryRequired
+		}
+		proof := sample.evidence.proof
+		stopped, err := observeStoppedUpgrade(step, sample.helper.process.digest, proof.Installed)
+		if err != nil || !sample.helper.sameStoppedStart(stopped, proof.Host.MemoryTotalBytes) || upgradeReviewExpired(step) {
+			return zero, ErrRecoveryRequired
+		}
+		dev, ino, err := runningUpgradeCgroup()
+		if err != nil || dev != proof.Generation.CgroupDevice {
+			return zero, ErrRecoveryRequired
+		}
+		restored, err := expectedUpgradeGeneration(sample.plan, proof, true, ino)
+		if err != nil || !restored.ValidQualificationGeneration() || restored.SHA256() != r.Generation || !sample.state.intact(proof) ||
+			!archive.ready(step) || !time.Now().Before(r.Expires) || upgradeReviewExpired(step) {
+			return zero, ErrRecoveryRequired
+		}
+		o = sample.modernRestartObserver
+		o.operator, o.retain = confirmation, archive.retain
+		return o, nil
+	}
+	return op, nil
+}
+
+// Check the locked, authenticated node and plan before allowing shutdown.
+// The independent registration does not exist until rollback is selected.
+func (o *installedOperator) rollbackReady(ctx context.Context, node, plan string) bool {
+	return o != nil && o.observer != nil && o.load != nil && o.witness.node == node &&
+		o.witness.plan == plan && o.available() && o.witness.ready(ctx)
+}
