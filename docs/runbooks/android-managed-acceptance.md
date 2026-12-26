@@ -64,7 +64,13 @@ Known limits of the evidence. Record these in the report; do not paper over them
   separate Binder service call.
 - Public ADB reachability is tested only from the driver's vantage point and only
   for the configured targets.
-- scrcpy is not exercised. The viewer is the signed native RFB policy.
+- This drill exercises the signed native RFB viewer. It supplies no scrcpy
+  evidence. Allow at least two seconds between screen captures on one
+  connection. Record observed delays separately from application frame rate.
+  Use an acceptance driver and control plane from the same revision.
+  The driver compares all nine template statements before creation.
+  Mixing the earlier eight-statement version with this version in either
+  direction fails `M6-05.limitations`. Keep the original result intact.
 - `M6-05.privilege_inside_microvm` is a node-side observation at one moment of the
   negative step. It shows where the privileged container runs; it is not a VMM
   escape test, and a host container runtime used for an unrelated purpose fails it
@@ -611,6 +617,11 @@ A recorded source stop must precede checkpoint retirement and report
 receipt assertion and no stop attempt. Both paths require a retired
 checkpoint and an empty leak scan that echoes the full operation list,
 including transient runtimes.
+
+Review the M6-04 app assertions separately. The clock reviewer checks
+the cycle sequence and its viewer baseline. It cannot certify the app
+set. For each ABI refusal, check the typed refusal and the subsequent
+`.not_installed` package-list result for the same app.
 
 The reviewer cannot replay the observer scan. A two-cycle pilot
 reports `m0_10_count_met=false`. Even a consistent 100-cycle report yields

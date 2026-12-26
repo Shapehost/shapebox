@@ -1,4 +1,4 @@
-# Owner decisions brief (27 November 2026, updated 14 December)
+# Owner decisions brief (27 November 2026, updated 26 December)
 
 Status: **advice only.** This page decides nothing and changes no code. It gathers
 every owner decision that is still pending from the
@@ -527,6 +527,12 @@ is accepted as is (members-visible) and CKP-116 as not reachable. Each can be re
 
 ## Still open after 5 December
 
+- **M6-02 Android viewer.** The tracker requires scrcpy. Decide whether
+  the signed native RFB viewer can qualify for beta after installed
+  acceptance and measurement. It waits at least two seconds between
+  captures and has no audio, clipboard or multi-touch. Typing uses
+  a separate action. See the [viewer tradeoffs](design/android-host-capacity-plan.md#owner-decisions-in-order).
+  The updated disclosure leaves this decision open.
 - **A1 IdP name.** The owner confirmed on 13 December that there is no shared login provider. Choose one and verify MFA claims before requiring it.
 - **G6 Q9 name clearance: done** ([Shapebox rename](#shapebox-rename-7-dec)): the owner confirmed the checks for "Shapebox" on 2026-12-09; the repository was transferred to `Shapehost/shapebox` and made public on 2026-12-10.
 - **N4 domain name.** Each operator supplies their own domain. Verify site separation before DNS or public exposure.

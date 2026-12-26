@@ -382,6 +382,14 @@ must have a new prefix digest at every observation. An unchanged sequence
 can repeat while polling only if the observation is identical. A correct
 count alone cannot establish that the middle of a long run is consistent.
 
+Each resumed machine must report `running`. The host boot ID must
+stay constant and the VMM must change at every resume. Compare each
+PID and start tick pair with the original VMM and every earlier resume.
+A reused PID is valid only with a different start tick. Preserve the
+complete runtime records, including cgroup identity and each source
+exit receipt digest. The initial operation must stay the machine owner.
+Each resume must have its own current operation.
+
 Keep the [managed RAM counter observations](../reports/s29-network-cycle-evidence-2026-12-14.md#managed-ram-counter-continuity)
 before and after every resume, including their host execution times.
 The same process must advance on the guest boot identified by the network

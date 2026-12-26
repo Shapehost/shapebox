@@ -11780,3 +11780,23 @@ The [capacity comparison](../../reports/s34-recording-accounting-2026-12-14.md#m
 checked running counts, resident memory and garbage collection pauses.
 OPS-01 and OPS-02 still need the approved uninterrupted soak, installed
 capacity ladder and owner review.
+
+### Viewer limits and VMM identity on 26 December
+
+**S30 and S31.** The [template](../../android-limitations-and-fork.md#limitations-block-m6-05)
+now discloses the native viewer's two-second minimum capture interval.
+The Go template output retained all nine statements in the JavaScript
+panel reader and kept acceptance pending. All 27 UI tests passed.
+The display, acceptance and Android machine tests passed under the race
+detector. Both vet configurations passed. The [managed driver](../../runbooks/android-managed-acceptance.md)
+refused a template missing the new statement before creation. Require
+matching releases. The [viewer decision](../../decisions-brief.md#still-open-after-5-december)
+and installed application evidence remain open.
+
+**S29.** The [network replay](../../reports/s29-network-cycle-evidence-2026-12-14.md#host-runtime-continuity-on-26-december)
+requires distinct host VMM identities on one boot across all cycles.
+
+**S13 and S23.** The [Linux job at `7abeef95d`](https://github.com/Shapehost/shapebox/actions/runs/51899626723/job/160459800342)
+passed both new cancellation cases. The opt-in real boot was skipped.
+The [node job at `a3f26094a`](https://github.com/Shapehost/shapebox/actions/runs/51896105237/job/160448525642)
+passed both formats of `TestPublicationRestoreLostSealReportAndLookup`.

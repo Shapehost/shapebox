@@ -272,7 +272,10 @@ The helper checks the deadline when workspace creation returns, before
 the kernel copy starts. Copy and clone check again after changing file
 ownership and before changing mode. A blocking call can still overrun.
 The launch timing race tests passed and the Linux tests compiled.
-The new Linux executable and disk cases await execution. They check
+At `7abeef95d` the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51899626723/job/160459800342)
+passed both executable and disk cases. The separate opt-in
+`TestTransitionSpawnGuardRefusalSettlesOnRealBoot` was skipped.
+The two completed cases check
 that cancellation preserves the original mode using the same owner.
 They cannot independently confirm the ownership syscall ran.
 

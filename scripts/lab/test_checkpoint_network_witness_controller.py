@@ -130,13 +130,20 @@ def fixture(count=2):
         cycle = copy.deepcopy(base)
         cycle.update(before=counter(i), after=counter(i+1))
         runtime = cycle['resume_runtime']
+        runtime.update(pid=123+i, start_ticks=456+i, cgroup_device=10, cgroup_inode=500+i,
+                       host_boot_id='11111111-1111-4111-8111-111111111111')
         if i:
             runtime.update(operation_id=f'{i:032x}', command_sha256=f'{i:064x}')
             cycle['source_exit'] = dict(runtime=copy.deepcopy(managed['cycles'][-1]['resume_runtime']))
         else:
-            cycle['source_exit'] = dict(runtime=dict(operation_id='e'*32, command_sha256='f'*64))
+            initial = dict(runtime, operation_id='e'*32, command_sha256='f'*64, pid=122,
+                           start_ticks=455, cgroup_inode=499)
+            cycle['source_exit'] = dict(runtime=initial)
+        cycle['source_exit']['receipt_sha256'] = f'{4000+i:064x}'
+        cycle['machine']['operation_id'] = 'e'*32
         cycle['checkpoint_id'] = f'{1000-i:032x}'
-        cycle['machine'].update(generation=i+2, assignment_id=f'{500+i:032x}', current_operation_id=runtime['operation_id'])
+        cycle['machine'].update(generation=i+2, assignment_id=f'{500+i:032x}', observed_state='running',
+                                current_operation_id=runtime['operation_id'])
         cycle['backing_rehashed'] = True
         cycle.setdefault('timing_seconds', {})['backing_rehash'] = 1.0
         managed['cycles'].append(cycle)

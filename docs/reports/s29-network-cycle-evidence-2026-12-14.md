@@ -228,3 +228,22 @@ the exchange size in Python. Both interoperability tests passed with the
 race detector. The Python network suite passed 113 tests and skipped
 five Linux bundle cases. No installed checkpoint, separate storage,
 independent witness or live command approval is established.
+
+## Host runtime continuity on 26 December
+
+At `f01235a2e`, controller acceptance passed two inconsistent final
+resumes in both two-cycle and 100-cycle fixtures. One machine was
+stopped. The other repeated the previous VMM's PID and start tick.
+The [joint checks](../../scripts/lab/checkpoint_network_cycle_count.py)
+now require a running machine on each resume, an unchanged host boot,
+the previous runtime at the next source exit and a fresh VMM identity.
+The guest counter and witness client must still retain their identities.
+
+The [tests](../../scripts/lab/test_checkpoint_network_cycle_count.py)
+also refuse reuse of the initial or first resumed VMM, missing state,
+changed host boot, a boolean start tick, changed machine owner and a
+malformed source exit digest even when all copies agree. The receipt
+check validates digest syntax only. A repeated PID with a new
+start tick passed. The Python network suite passed 115 tests and
+skipped five Linux bundle cases. All 12 joint tests passed.
+L08N and M0-09 still require installed evidence.
