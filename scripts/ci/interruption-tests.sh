@@ -167,11 +167,13 @@ case "${1:-}" in
               TestStoreCancellationAtArtifactSync{,/root.ext4,/state.bin})
     ;;
   hostruntime)
-    pattern='^Test(AuthorizedStopLifecyclePublicationFailure|AuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown|PersistentTerminalPublication|TeardownInventoryInstallerLock|LaunchArtifactOwnershipBoundary|LaunchArtifactCancelAfterChown|LaunchArtifactCancelPartialCopy|LaunchArtifactCancelClone|LaunchStageArtifactLongestInterval|GenerationHelperDigest|GenerationHelperReadFailure)$'
+    pattern='^Test(AuthorizedStopLifecyclePublicationFailure|AuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown|PersistentTerminalPublication|TeardownInventoryInstallerLock|LaunchArtifactCancelCopy|LaunchArtifactCancelAfterCreate|LaunchArtifactOwnershipBoundary|LaunchArtifactCancelAfterChown|LaunchArtifactCancelPartialCopy|LaunchArtifactCancelClone|LaunchStageArtifactLongestInterval|GenerationHelperDigest|GenerationHelperReadFailure)$'
     pattern+='|^TestCheckpointClockSampleOrder$'
     required=(TestCheckpointClockSampleOrder{,/same_time,/same_ack_observation,/observation_before_ack,/exact_budget,/over_budget}
               TestLaunchStageArtifactLongestInterval{,/earlier_slow_copy,/exact_tie_keeps_first,/compare_before_rounding}
               TestLaunchArtifactCancelAfterChown{,/executable,/disk}
+              TestLaunchArtifactCancelCopy TestLaunchArtifactCancelAfterCreate
+              TestLaunchArtifactCancelAfterCreate/{root.ext4,data.ext4,vmlinux}/{unchanged,replacement,nonempty,hardlink,symlink,missing}
               TestLaunchArtifactOwnershipBoundary{,/before_root,/before_data,/after_executable,/after_disk}
               TestLaunchArtifactCancelClone{,/root_verify,/data_verify})
     required+=(TestAuthorizedStopLifecyclePublicationFailure{,/cleanup_failure,/occupied_intent,/occupied_terminal,/visible_intent,/visible_terminal,/displaced_intent,/displaced_terminal}
