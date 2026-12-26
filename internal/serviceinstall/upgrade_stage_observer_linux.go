@@ -1,0 +1,214 @@
+package serviceinstall
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"reflect"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+)
+
+// One supervisor owns the clock for an attempt. The writer requests a
+// boundary by name only. It never supplies the observation or timestamp.
+type upgradeStageClock func(context.Context, string) (time.Time, error)
+
+type observedRollbackStages struct {
+	historical string
+	times      []time.Time
+	identity   observerIdentity
+	journal    *upgradeJournalSnapshot
+}
+
+type stageObserver struct {
+	mu        sync.Mutex
+	failed    atomic.Bool
+	state     restoredObserverState
+	reviewed  string
+	evidence  upgradePlanEvidence
+	protected func(context.Context, bool) error
+	now       func() time.Time
+	previous  string
+	last      time.Time
+	complete  bool
+	observedRollbackStages
+}
+
+// Begin from an independently reviewed immutable proposal. The supervisor
+// guards DATA throughout and the stopped agent from admission closure.
+func newStageObserver(state restoredObserverState, reviewed, observation string, protected func(context.Context, bool) error) (*stageObserver, error) {
+	o := &stageObserver{state: state, reviewed: reviewed, protected: protected, now: time.Now}
+	if !validHash(reviewed) || protected == nil || len(observation) > 128<<10 || decode([]byte(observation), &o.evidence) != nil {
+		return nil, ErrRecoveryRequired
+	}
+	raw, err := json.Marshal(o.evidence)
+	if err != nil || string(raw) != observation || !state.intact(upgradeHistoricalProof{upgradePlanEvidence: o.evidence}) {
+		return nil, ErrRecoveryRequired
+	}
+	return o, nil
+}
+
+// Only the new record and the existing attempt directory's metadata
+// may differ. Never normalize a replaced file with identical content.
+func (o *stageObserver) acceptsAppend(next *upgradeJournalSnapshot, dir, stage string) bool {
+	before := o.journal
+	name := stage + ".json"
+	path := o.state.data.Name() + "/service-upgrade/" + dir
+	raw := next.records[dir][name]
+	var rec upgradeJournalStage
+	var plan upgradeJournalPlan
+	if !canonicalUpgradeRecord(next.records[dir]["plan.json"], &plan) || !canonicalUpgradeRecord(raw, &rec) {
+		return false
+	}
+	binding := upgradeReplayBinding{FromReceiptSHA256: plan.Binding.FromReceiptSHA256, PlanSHA256: o.reviewed, AuthorizationSHA256: plan.Binding.AuthorizationSHA256}
+	if rec != (upgradeJournalStage{stage, binding, o.previous}) {
+		return false
+	}
+	parent := next.stamps[path]
+	old := before.stamps[path]
+	if parent.Dev != old.Dev || parent.Ino != old.Ino || parent.Ino == 0 || before.records[dir][name] != "" {
+		return false
+	}
+	expected := *before
+	expected.stamps = maps.Clone(before.stamps)
+	expected.records = maps.Clone(before.records)
+	expected.records[dir] = maps.Clone(before.records[dir])
+	expected.records[dir][name] = raw
+	expected.stamps[path] = parent
+	expected.stamps[path+"/"+name] = next.stamps[path+"/"+name]
+	expected.remaining -= int64(len(raw))
+	return reflect.DeepEqual(&expected, next)
+}
+
+func (o *stageObserver) sample(ctx context.Context, stage string) (time.Time, error) {
+	if o == nil {
+		return time.Time{}, ErrRecoveryRequired
+	}
+	refuse := func() (time.Time, error) { o.failed.Store(true); return time.Time{}, ErrRecoveryRequired }
+	if !o.mu.TryLock() {
+		return refuse()
+	}
+	defer o.mu.Unlock()
+	if o.failed.Load() || o.complete || o.now == nil || o.protected == nil || upgradeReviewExpired(ctx) {
+		return refuse()
+	}
+	n := len(o.times)
+	rollback := stage == "rollback_intent"
+	if o.journal == nil {
+		if stage != "plan" {
+			return refuse()
+		}
+	} else if rollback {
+		if n != 6 && n != 8 {
+			return refuse()
+		}
+	} else if n >= 8 || stage != upgradegrant.CompletedStages()[n] {
+		return refuse()
+	}
+	stopped := n >= 2
+	proof := upgradeHistoricalProof{upgradePlanEvidence: o.evidence}
+	intact := func() bool {
+		if upgradeReviewExpired(ctx) || o.protected(ctx, stopped) != nil || !o.state.intact(proof) || upgradeReviewExpired(ctx) {
+			return false
+		}
+		if stopped {
+			pin, err := o.state.identityPin()
+			if err != nil {
+				return false
+			}
+			if o.identity == (observerIdentity{}) {
+				o.identity = pin
+			}
+			return o.identity == pin
+		}
+		return true
+	}
+	if !intact() {
+		return refuse()
+	}
+	current, err := scanUpgradeRecords(o.state.data)
+	if err != nil || len(current.attempts) == 0 {
+		return refuse()
+	}
+	dir := current.attempts[len(current.attempts)-1]
+	if dir[5:] != o.reviewed {
+		return refuse()
+	}
+	at := o.now().UTC()
+	if at.IsZero() || at.Before(o.last) {
+		return refuse()
+	}
+	if stage == "plan" {
+		raw := current.records[dir]["plan.json"]
+		var plan upgradeJournalPlan
+		if len(current.records[dir]) != 1 || hash([]byte(raw)) != o.reviewed || !canonicalUpgradeRecord(raw, &plan) || plan.Version != 1 {
+			return refuse()
+		}
+		auth, err := json.Marshal(plan.Authorization)
+		prior := *current
+		prior.attempts = prior.attempts[:len(prior.attempts)-1]
+		if err != nil || !prior.readyForFreeze(o.evidence, plan.Binding) || validateUpgradePlanAuthority(plan.Binding, auth, o.evidence, at) != nil {
+			return refuse()
+		}
+		proof.IntentTime = at
+		body, err := json.Marshal(proof)
+		if err != nil || len(body) > 128<<10 {
+			return refuse()
+		}
+		o.historical = string(body)
+		o.previous = o.reviewed
+	} else {
+		if !o.acceptsAppend(current, dir, stage) {
+			return refuse()
+		}
+		o.previous = hash([]byte(current.records[dir][stage+".json"]))
+	}
+	if !intact() {
+		return refuse()
+	}
+	confirm, err := scanUpgradeRecords(o.state.data)
+	if err != nil || !reflect.DeepEqual(current, confirm) || !intact() || upgradeReviewExpired(ctx) || o.failed.Load() {
+		return refuse()
+	}
+	o.journal = current
+	// The pre-append reservation is the actual intent timestamp. Confirmation
+	// checks the durable bytes and must never replace it with a later time.
+	stamp := at
+	if stage == "intent" {
+		stamp = o.last
+	}
+	if stage != "plan" {
+		o.times = append(o.times, stamp)
+	}
+	o.last = at
+	o.complete = rollback
+	return stamp, nil
+}
+
+// Each independent consumer gets an isolated timeline. The sealed journal
+// remains private to this package and is only compared with fresh scans.
+func (o *stageObserver) result() (observedRollbackStages, error) {
+	if o == nil || !o.mu.TryLock() {
+		return observedRollbackStages{}, ErrRecoveryRequired
+	}
+	defer o.mu.Unlock()
+	if !o.complete || o.failed.Load() {
+		return observedRollbackStages{}, ErrRecoveryRequired
+	}
+	r := o.observedRollbackStages
+	r.times = slices.Clone(r.times)
+	j := *r.journal
+	j.attempts = slices.Clone(j.attempts)
+	j.install = maps.Clone(j.install)
+	j.stamps = maps.Clone(j.stamps)
+	j.records = maps.Clone(j.records)
+	for dir, records := range j.records {
+		j.records[dir] = maps.Clone(records)
+	}
+	r.journal = &j
+	return r, nil
+}

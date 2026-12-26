@@ -86,8 +86,13 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
 
 ## Gaps before this window can run
 
-- **G1: trigger payload `create-kill-at`.** It does not exist. Required
-  behaviour, which its tests must pin:
+The [lab-create-kill source](lw4-create-kill-tool.md) implements both
+payloads. P-3 and P-4 still require independent review and a
+[reproducible build pin](lw4-create-kill-tool.md#build-and-pin) for
+the selected release. A historical build digest cannot clear either
+prerequisite. The following describes the review criteria.
+
+- **G1 trigger.** Compare `lab-create-kill trigger` with these requirements.
   1. Inputs: the target unit (`helper` or `node`), the marker (one path
      pattern from the table in [§C](#c-kill-points)), and the operation ID once
      known. It refuses every other path.
@@ -132,9 +137,10 @@ No human input is needed (plan, LW4 row). The standing operator rule applies
      node unit's `MainPID` and thaws.
   7. cgroup v2 delivers a fatal signal to a frozen task, so the SIGKILL in
      step 4 lands while the cgroup is still frozen.
-- **G2: absence-observation payload.** It runs the read set below, and it must
-  not write. Precedent: `scripts/lab/observe_network_d03_absence.py`, which is
-  bound to its own run and cannot be reused as is.
+- **G2 absence observation.** Review the read-only
+  [absence report](lw4-create-kill-tool.md#absence-g2) and its control
+  plane evidence. The manual read set supplements this report. An
+  observation bound to a different run cannot substitute for it.
 - **G3: workspace path.** `$WS` and the node state directory are release N
   install values. LW1 does not record them yet. Read them from the installed
   helper profile and from `<data_dir>/service-agent`
@@ -153,8 +159,8 @@ the same ID:
 
 | Resource | Path or name | Source |
 |---|---|---|
-| fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:156`, `internal/hostruntime/fleet.go:557` |
-| owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:865` |
+| fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:203`, `internal/hostruntime/fleet.go:604` |
+| owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:912` |
 | lifecycle records | `$WS/fleet/<OWN>/persistent/<OP>.{intent,started,stopped}.json` | step map rows 5, 6, 12 |
 | disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:144`, `internal/hostruntime/persistent_linux.go:231-232` |
 | ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{kernel-intent,prepared,launched,receipt}.json` | `internal/hostruntime/persistent_ownership_linux.go:203-230` |
@@ -223,9 +229,11 @@ which is LNX-02). None runs here.
 
 1. Read set before (G2). Start the create:
    `shapebox user create …` / `shapebox user start …`, with a fresh `--request`.
-2. Send `create-kill-at` (G1) with the row's target and marker. Keep its
-   output: trigger time, frozen record set, decision (`killed` or
-   `missed:<W1|W2>`), systemd kill proof, step reached.
+2. Once authorized and pinned, use the [G1 trigger](lw4-create-kill-tool.md#trigger-g1)
+   for the reviewed row. Retain the trigger time, frozen record set,
+   exact decision, systemd proof and step reached. Preserve the full
+   reason for every missed or refused observation. A refusal supplies
+   no kill evidence.
 3. A `missed` row is not a failure. Let that create finish, delete the
    machine, and run the row again on a new machine, at most three times. Three
    misses: record the row as not reached.
@@ -247,7 +255,7 @@ which is LNX-02). None runs here.
    ```
 
    (`cmd/shapebox/runtime_recovery.go:21-33`; the dispatch is at
-   `cmd/shapebox/main.go:43-45`; the request shape is
+   `cmd/shapebox/main.go:49-51`; the request shape is
    `internal/hostruntime/persistent_recovery.go:25-27`.) Expected receipt:
    `scope` `persistent_linux_recovery`, `cause` `create_interrupted`
    (K5–K9, `internal/hostruntime/persistent_recovery.go:52`) or
@@ -266,14 +274,14 @@ which is LNX-02). None runs here.
 
 The CP admits a create against the node's reported capacity. It never reads
 the host's free memory. The helper checks that itself before anything of the
-create exists. Fleet admission (`internal/hostruntime/fleet.go:549`, function
-at `internal/hostruntime/fleet.go:371-434`) sums the memory budget
+create exists. Fleet admission (`internal/hostruntime/fleet.go:596`, function
+at `internal/hostruntime/fleet.go:418-481`) sums the memory budget
 (`memory_mib + overhead_mib`) of every active runtime, adds the new one and the
 qualification reserve, checks the ancestor cgroups, and refuses with `ErrBusy`
 when `MemAvailable` is below that sum plus 256 MiB
 (`internal/hostruntime/qualification_lane.go:139-169`,
-`internal/hostruntime/fleet_linux.go:15-41`). This happens before the route
-record is written (`internal/hostruntime/fleet.go:557`). `ErrBusy`'s text is
+`internal/hostruntime/fleet_linux.go:17-43`). This happens before the route
+record is written (`internal/hostruntime/fleet.go:604`). `ErrBusy`'s text is
 `smoke busy` (`internal/hostruntime/journal.go:16`). If fleet admission
 passes, `persistentAdmission` checks the one runtime again before the start
 intent (`internal/hostruntime/persistent_linux.go:34-75`, called at

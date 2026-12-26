@@ -12,6 +12,7 @@ import (
 )
 
 func TestRetirementNonAdmissionSameDurableKey(t *testing.T) {
+	p, m := strings.Repeat("a", 32), strings.Repeat("b", 32)
 	calls := 0
 	var bodies []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +32,7 @@ func TestRetirementNonAdmissionSameDurableKey(t *testing.T) {
 			io.WriteString(w, `{"error":"exec_retirement_pending","admission_status":"not_admitted","retryable":true}`)
 			return
 		}
-		io.WriteString(w, `{"operation_id":"accepted"}`)
+		io.WriteString(w, strings.NewReplacer("project1", p, "target1", m).Replace(checkpointAdmissionFixture("suspend")))
 	}))
 	defer server.Close()
 	dir := privateDir(t)
@@ -40,7 +41,6 @@ func TestRetirementNonAdmissionSameDurableKey(t *testing.T) {
 	if e := c.Login(ctx, "a@example.com", "password123"); e != nil {
 		t.Fatal(e)
 	}
-	p, m := strings.Repeat("a", 32), strings.Repeat("b", 32)
 	_, e := c.Mutate(ctx, "same-lifecycle", p, "suspend", m)
 	var pending *AdmissionPendingError
 	if !errors.As(e, &pending) || calls != 1 {
