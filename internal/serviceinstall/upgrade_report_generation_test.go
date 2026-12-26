@@ -116,3 +116,98 @@ func TestUpgradeReportGeneration(t *testing.T) {
 		})
 	}
 }
+
+func TestUpgradeStoppedStackComparison(t *testing.T) {
+	for _, direction := range []string{"forward", "restored"} {
+		t.Run(direction, func(t *testing.T) {
+			restored := direction == "restored"
+			f := newUpgradeFixture(t)
+			var auth upgradeAuthorization
+			if !canonicalUpgradeRecord(string(f.sign(t)), &auth) {
+				t.Fatal("invalid fixture authorization")
+			}
+			plan := upgradeJournalPlan{Version: 1, Binding: f.b, Authorization: auth}
+			proof := upgradeHistoricalProof{f.e, f.now}
+			before := proof.Generation.SHA256()
+			source := proof.Generation
+			source.CgroupInode++
+			var target hostruntime.HostGeneration
+			if !canonicalUpgradeRecord(string(upgradeJSON(t, source)), &target) {
+				t.Fatal("invalid fixture generation")
+			}
+			target.HelperSHA256 = f.a.Artifacts.Helper
+			*target.Artifacts = f.a.Artifacts
+			target.ResourceEnvelope.NodeExecutableSHA256 = target.HelperSHA256
+			want, opposite := target, source
+			if restored {
+				want, opposite = source, target
+			}
+			for _, name := range []string{
+				"exact", "direction", "full_digest", "wrong_scope", "wrong_version", "boot", "policy",
+				"wrong_device", "zero_inode", "reused_inode", "different_inode", "changed_target",
+				"expired_at_intent", "missing_envelope", "changed_envelope", "disabled",
+			} {
+				t.Run(name, func(t *testing.T) {
+					p, h := plan, proof
+					dev, ino := want.CgroupDevice, want.CgroupInode
+					stack := hostruntime.StoppedStackObservation{Version: 1, Scope: "stopped_stack_observation", SHA256: want.StoppedStackSHA256()}
+					switch name {
+					case "direction":
+						stack.SHA256 = opposite.StoppedStackSHA256()
+					case "full_digest":
+						stack.SHA256 = want.SHA256()
+					case "wrong_scope":
+						stack.Scope = "generation_observation"
+					case "wrong_version":
+						stack.Version++
+					case "boot":
+						other := want
+						other.BootID = hiBootB
+						stack.SHA256 = other.StoppedStackSHA256()
+					case "policy":
+						other := want
+						other.PreflightPolicySHA256 = hash([]byte("other"))
+						stack.SHA256 = other.StoppedStackSHA256()
+					case "wrong_device":
+						dev++
+					case "zero_inode":
+						ino = 0
+					case "reused_inode":
+						ino = proof.Generation.CgroupInode
+						other := want
+						other.CgroupInode = ino
+						stack.SHA256 = other.StoppedStackSHA256()
+					case "different_inode":
+						ino++
+					case "changed_target":
+						p.Binding.TargetAgentSHA256 = hash([]byte("other"))
+					case "expired_at_intent":
+						h.IntentTime = f.a.ExpiresAt
+					case "missing_envelope":
+						h.Generation.ResourceEnvelope = nil
+					case "changed_envelope":
+						env := *h.Generation.ResourceEnvelope
+						env.HostTotalBytes++
+						h.Generation.ResourceEnvelope = &env
+					case "disabled":
+						h.Installed.Config.ResourceEnvelope = false
+					}
+					if stack.SHA256 == "" {
+						t.Fatal("invalid fixture projection")
+					}
+					got, err := compareUpgradeStoppedStack(p, h, restored, dev, ino, stack)
+					if proof.Generation.SHA256() != before {
+						t.Fatal("comparison mutated historical generation")
+					}
+					if name == "exact" {
+						if err != nil || got != want.SHA256() || got == stack.SHA256 {
+							t.Fatal("expected full running generation digest", err)
+						}
+					} else if err != ErrRecoveryRequired || got != "" {
+						t.Fatal("expected recovery without a digest", err)
+					}
+				})
+			}
+		})
+	}
+}
