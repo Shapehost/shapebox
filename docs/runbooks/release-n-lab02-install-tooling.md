@@ -647,16 +647,19 @@ separately. No output establishes runtime qualification.
 
 ### Pins of the release-N Android files (M6-S5)
 
-These rows are filled by the Android pin PR, from that PR's merge. While
-`ANDROID_AWAITING` in `scripts/lab/test_release_n_install_pins.py` is true, every
-row is `<pinned at merge>` and the Android pins are unfilled. In that state `specs`,
-`template`, `specs-v4` and `template-v4` refuse. `plan-v4`, `plan`, `candidate-verify` and `check-templates` are
-read-only and still run.
+The [B.3a build](../reports/android-builder-2026-12-16.md#replacement-disk-verification)
+provided candidate `candidate-1USfkXJO` and its four file digests.
+The [installed smoke receipt](../reports/android-qualification-2026-12-26.md)
+confirmed the rendered initrd. The offline commands require the exact
+format 4 build record for `099cfea86`, even when another build shares
+the guest agent. Historical `specs` and `template` still refuse while
+G-N1 pins remain unfilled. Keep registration on hold. Any new installation
+needs its own current qualification and an independent plan review.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/release_n_android.py` (M6-S5) | `<pinned at merge>` |
-| `scripts/lab/test_release_n_android.py` (M6-S5) | `<pinned at merge>` |
+| `scripts/lab/release_n_android.py` (M6-S5) | `fc61b4ef0ddd6f171cfb7a96b1629934d29d203ee89a294bb751ae749b1fec03` |
+| `scripts/lab/test_release_n_android.py` (M6-S5) | `b433555cfe19579e87eb80068e8673baf7f6a81f33cbc12cf770c490d116f9d0` |
 
 ## Tests
 

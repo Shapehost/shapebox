@@ -84,11 +84,18 @@ func canonicalUpgradeRecord(raw string, dst any) bool {
 // Verify links back from the receipt to the plan. Authentication is complete
 // only after readUpgradeJournal checks the whole chain against the signed head.
 func (inv upgradeInventory) verifyRecords(records map[string]string) (upgradeReplayAttempt, error) {
+	var receipt upgradeJournalReceipt
+	if !canonicalUpgradeRecord(records["receipt.json"], &receipt) {
+		return upgradeReplayAttempt{}, ErrRecoveryRequired
+	}
+	return inv.verifyLinkedRecords(records, receipt)
+}
+
+func (inv upgradeInventory) verifyLinkedRecords(records map[string]string, receipt upgradeJournalReceipt) (upgradeReplayAttempt, error) {
 	var zero upgradeReplayAttempt
 	var plan upgradeJournalPlan
-	var receipt upgradeJournalReceipt
 	if !canonicalUpgradeRecord(records["plan.json"], &plan) || plan.Version != 1 ||
-		!canonicalUpgradeRecord(records["receipt.json"], &receipt) || len(records) != len(receipt.Stages)+2 {
+		len(records) != len(receipt.Stages)+2 {
 		return zero, ErrRecoveryRequired
 	}
 	_, reopened := records["admission_reopen_intent.json"]

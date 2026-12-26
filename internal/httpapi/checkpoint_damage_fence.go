@@ -47,7 +47,7 @@ func (h *Handler) checkpointDamageFenceRequest(w http.ResponseWriter, r *http.Re
 		machineError(w, e)
 		return true
 	}
-	telemetry.Annotate(r.Context(), telemetry.Correlation{Machine: v.MachineID, Node: v.NodeID}, "checkpoint.damage_fence")
+	telemetry.Annotate(r.Context(), telemetry.Correlation{Operation: v.OperationID, Machine: v.MachineID, Node: v.NodeID}, "checkpoint.damage_fence")
 	writeJSON(w, 202, map[string]any{"fence": checkpointDamageFenceTicket{OperationID: v.OperationID, CheckpointID: v.CheckpointID, MachineID: v.MachineID, Reason: v.Notice.Reason, DiskDataPreserved: v.Notice.DiskDataPreserved, OperatorDisposal: v.OperatorDisposal, Completed: v.Result != nil}, "replayed": replay})
 	return true
 }
