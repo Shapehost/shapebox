@@ -260,7 +260,7 @@ is written up, not drilled, as the interim
 | A key replaced for suspected compromise must not be listed. Its retained records then fail closed | `internal/machines/execution_key_rotation.go:22-24` |
 | The CP refuses an execution key equal to the node CA key | `cmd/control-plane/main.go:174-176`; `internal/cprecovery/keys.go:165-169` |
 | The helper's `RuntimeTrust` pins one `public_key` and up to four `retired_public_keys`, and picks the verifier by the grant's `key_id` | `internal/localhelper/runtime.go:23-31`, `:44-51` |
-| The helper reads runtime trust once, at start | `internal/localhelper/server.go:83-84` |
+| The helper reads runtime trust once, at start | `internal/localhelper/server.go:94-95` |
 | `runtime-trust.json` is a pinned installer input, checked on replay | `internal/serviceinstall/runtime_config.go:76`, `:93-94`; `internal/serviceinstall/plan.go:65`; `internal/serviceinstall/replay.go:284` |
 | Helper requests are decoded strictly: an unknown field is refused | `internal/localhelper/runtime.go:226-227` |
 
@@ -536,7 +536,7 @@ ready.
 
 - **Reload in place.** The helper re-reads `RuntimeTrust` on a typed local request from root,
   never from the node agent's UID. The helper's main socket admits only the agent's UID
-  (`internal/localhelper/server.go:431`). The reload therefore goes on a root-only socket,
+  (`internal/localhelper/server.go:447`). The reload therefore goes on a root-only socket,
   like the operator recovery socket (`internal/localhelper/operator_recovery.go:89`). A
   tenant, a guest or a compromised node agent cannot trigger or shape it. (The one exception
   is the optional K7 promotion in §5.1. It is authorized by a signature, not by the caller.)

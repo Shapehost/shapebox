@@ -159,8 +159,8 @@ the same ID:
 
 | Resource | Path or name | Source |
 |---|---|---|
-| fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:156`, `internal/hostruntime/fleet.go:557` |
-| owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:865` |
+| fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:203`, `internal/hostruntime/fleet.go:604` |
+| owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:912` |
 | lifecycle records | `$WS/fleet/<OWN>/persistent/<OP>.{intent,started,stopped}.json` | step map rows 5, 6, 12 |
 | disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:144`, `internal/hostruntime/persistent_linux.go:231-232` |
 | ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{kernel-intent,prepared,launched,receipt}.json` | `internal/hostruntime/persistent_ownership_linux.go:203-230` |
@@ -274,14 +274,14 @@ which is LNX-02). None runs here.
 
 The CP admits a create against the node's reported capacity. It never reads
 the host's free memory. The helper checks that itself before anything of the
-create exists. Fleet admission (`internal/hostruntime/fleet.go:549`, function
-at `internal/hostruntime/fleet.go:371-434`) sums the memory budget
+create exists. Fleet admission (`internal/hostruntime/fleet.go:596`, function
+at `internal/hostruntime/fleet.go:418-481`) sums the memory budget
 (`memory_mib + overhead_mib`) of every active runtime, adds the new one and the
 qualification reserve, checks the ancestor cgroups, and refuses with `ErrBusy`
 when `MemAvailable` is below that sum plus 256 MiB
 (`internal/hostruntime/qualification_lane.go:139-169`,
-`internal/hostruntime/fleet_linux.go:15-41`). This happens before the route
-record is written (`internal/hostruntime/fleet.go:557`). `ErrBusy`'s text is
+`internal/hostruntime/fleet_linux.go:17-43`). This happens before the route
+record is written (`internal/hostruntime/fleet.go:604`). `ErrBusy`'s text is
 `smoke busy` (`internal/hostruntime/journal.go:16`). If fleet admission
 passes, `persistentAdmission` checks the one runtime again before the start
 intent (`internal/hostruntime/persistent_linux.go:34-75`, called at

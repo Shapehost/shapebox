@@ -1189,11 +1189,11 @@ nor a new release.
 | Every start re-checks the installed leaf against the same pin, in `EnsureEnrolled`. Historical recovery does the same at open | `internal/nodeclient/client.go:1002-1022`; `internal/nodeclient/rotation.go:109-113` at `52e1c54b`; `internal/nodeclient/client.go:484` |
 | Expired-certificate recovery requires the pinned CA to be currently valid, and the replacement's `ca_pem` to equal the whole file | `internal/nodeclient/certificate_recovery.go:80-81` at `52e1c54b`, `:199-200` at `52e1c54b` |
 | The node unit receives `node-ca.pem` as a systemd credential. A changed file reaches the agent only through a node-unit restart | `internal/serviceinstall/units.go:27` |
-| The helper loads runtime trust once, in `Serve`, and copies it by value into the runtime handler. The reboot-recovery policy copies `PublicKey` again | `internal/localhelper/server.go:83-84`, `:130`, `:137`, `:141`; `internal/localhelper/runtime.go:96` |
+| The helper loads runtime trust once, in `Serve`, and copies it by value into the runtime handler. The reboot-recovery policy copies `PublicKey` again | `internal/localhelper/server.go:94-95`, `:146`, `:153`, `:157`; `internal/localhelper/runtime.go:96` |
 | `ServeHistoricalRecovery` loads its own copy once | `internal/localhelper/historical_recovery.go:51` |
 | Runtime trust is decoded strictly: an unknown field, trailing bytes or an invalid key refuses | `internal/localhelper/runtime.go:104-121`; `:53-68` |
 | The verifier is chosen by the grant's `key_id`; an unknown `key_id` falls back to the current key, which then refuses | `internal/localhelper/runtime.go:44-51` |
-| The helper's main socket admits only the node agent's UID. The operator-recovery socket is owned by root, mode 0600, and admits only UID 0 | `internal/localhelper/server.go:431`; `internal/localhelper/operator_recovery.go:57`, `:61`, `:89` |
+| The helper's main socket admits only the node agent's UID. The operator-recovery socket is owned by root, mode 0600, and admits only UID 0 | `internal/localhelper/server.go:447`; `internal/localhelper/operator_recovery.go:57`, `:61`, `:89` |
 | The installer pins `node-ca.pem` and `runtime-trust.json` in the plan, writes them under the config root (root, mode 0600) and compares their hashes on replay. It reads runtime trust through its own strict mirror of the helper's type | `internal/serviceinstall/plan.go:65`, `:74-75`; `internal/serviceinstall/apply.go:419-420`, `:429-430`, `:522`; `internal/serviceinstall/replay.go:284-292`; `internal/serviceinstall/runtime_config.go:55-59`, `:68-87` |
 | No upgrade class exists in code. `service-apply` refuses any existing installation path | `internal/serviceinstall/apply.go:181-185` |
 | The ordinary CP heartbeat checks `host_generation_sha256`, `host_stack` and known node CA trust reports. It stores the capabilities as JSONB with a 16 KiB input bound. A malformed checked field refuses the whole heartbeat | `internal/enrollment/store.go:335`, `:343-349`, `:352-356`, `:362-366`, `:403` |
@@ -1400,7 +1400,7 @@ each decoded strictly:
   after `swapped` and loaded the new file. Any other in-memory hash refuses.
 - `trust-status`: the current document's digest, version, `key_id`s and revoked ids.
 
-The node agent's UID cannot reach this socket (`internal/localhelper/server.go:431`). A
+The node agent's UID cannot reach this socket (`internal/localhelper/server.go:447`). A
 tenant, a guest or a compromised agent can neither trigger a reload nor choose its bytes.
 (K7's signed promotion is the one future exception, OPS-05 §5.1. It is not in this
 amendment.)
@@ -1408,7 +1408,7 @@ amendment.)
 **Snapshot rule.** Each request takes the trust snapshot once and uses it for every
 verification, including retained-record re-verification (OPS-05 §3.4). A request that started
 before a commit finishes under the old snapshot. Today the handler and the reboot-recovery
-policy hold copies (`internal/localhelper/server.go:130`, `:137`, `:141`), and handlers read
+policy hold copies (`internal/localhelper/server.go:146`, `:153`, `:157`), and handlers read
 `h.trust` on 142 lines in 45 non-test files. K4 moves all of them to the snapshot.
 `ServeHistoricalRecovery` keeps its read at start (`internal/localhelper/historical_recovery.go:51`)
 and gets the new trust by its own restart, because it runs only in recovery mode.
