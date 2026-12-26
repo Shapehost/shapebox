@@ -13577,3 +13577,18 @@ The [Linux fixtures](../../../internal/serviceinstall/upgrade_restore_observatio
 cover invalid sockets and keys, reuse of the enrolled identity, callback
 failure, cancellation and changes to the caller's trust material.
 Installed supervision, interruption and recovery still require proof.
+
+## S04 approval times and X13 disconnected replay on 27 December
+
+Online inventory export now reads database time after locking both
+admin sessions. The audit window begins at the latest of statement
+issuance and the two session creation times. The
+[session cases](../../../internal/machines/teardown_sessions_integration_test.go)
+require future timestamps on either session to leave the reviewed tip
+unchanged and return no inventory. The fresh pair must still commit
+one attributed successor. Independent evidence custody remains open.
+
+The [restart fixture](../../design/independent-client-review.md#operation-replay-across-process-exits)
+now commits both transitions while the API and client processes are
+absent. The PostgreSQL fixture stays online. Hosted verification of
+both changes is pending.

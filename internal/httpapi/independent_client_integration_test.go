@@ -121,12 +121,6 @@ func TestIndependentClientPreviewMatrix(t *testing.T) {
 func TestIndependentOperationRestart(t *testing.T) {
 	f := newEventFixture(t)
 	f.server.Close()
-	store := operations.Store{DB: f.db}
-	for i, state := range []string{"running", "succeeded"} {
-		if _, _, err := store.Transition(f.ctx, operations.TransitionRequest{ProjectID: f.project, OperationID: f.operation, Key: state, ExpectedRevision: int64(i), Status: state}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	var cursor string
 	run := func(phase string) {
 		t.Helper()
@@ -161,6 +155,17 @@ func TestIndependentOperationRestart(t *testing.T) {
 		})
 	}
 	run("initial")
+	if t.Failed() {
+		return
+	}
+	// Both processes have exited. The replacement must replay changes
+	// committed while the consumer and the API were disconnected.
+	store := operations.Store{DB: f.db}
+	for i, state := range []string{"running", "succeeded"} {
+		if _, _, err := store.Transition(f.ctx, operations.TransitionRequest{ProjectID: f.project, OperationID: f.operation, Key: state, ExpectedRevision: int64(i), Status: state}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	run("resume")
 	// A restart cannot repair missing durable history. Keep the operation
 	// itself intact so the client can reconcile against its snapshot.

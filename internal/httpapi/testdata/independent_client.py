@@ -45,9 +45,9 @@ def event_scope(f):
                     for key in ("project", "operation"))
 
 
-def check_history(f, history, start):
+def check_history(f, history, start, stop=3):
     scope = event_scope(f)
-    assert len(history) == 3 - start
+    assert len(history) == stop - start
     for revision, (cursor, event) in enumerate(history, start):
         assert cursor == f"v1:{scope}:{revision}"
         assert set(event) == {"operation_id", "type", "revision", "created_at"}
@@ -71,6 +71,18 @@ def restart_probe(f, get, cookie):
         assert response.getheader("Content-Type") == "application/json"
         return json.load(response)
 
+    def check_snapshot(revision, status):
+        snapshot = get(operation)
+        assert snapshot["ID"] == f["operation"] and snapshot["ProjectID"] == f["project"]
+        assert type(snapshot["Revision"]) is int and snapshot["Revision"] == revision
+        assert snapshot["Status"] == status
+
+    if phase == "initial":
+        # Disconnect after the first complete frame without waiting for terminal EOF.
+        initial = get(path, decode=lambda r: next(operation_events(r, strict=True)))
+        check_history(f, [initial], 0, stop=1)
+        check_snapshot(0, "pending")
+        return {"cursor": initial[0]}
     if phase == "revoked":
         assert get(path, 401, headers, refusal) == {"error": "unauthorized"}
         assert get(operation, 401, decode=refusal) == {"error": "unauthorized"}
@@ -79,15 +91,8 @@ def restart_probe(f, get, cookie):
         assert get(path, 409, headers, refusal) == {"error": "event_history_unavailable"}
     else:
         history = get(path, headers=headers, decode=lambda r: list(operation_events(r, strict=True)))
-        check_history(f, history, 0 if phase == "initial" else 1)
-        if phase == "initial":
-            return {"cursor": history[0][0]}
-        return
-
-    snapshot = get(operation)
-    assert snapshot["ID"] == f["operation"] and snapshot["ProjectID"] == f["project"]
-    assert type(snapshot["Revision"]) is int and snapshot["Revision"] == 2
-    assert snapshot["Status"] == "succeeded"
+        check_history(f, history, 1)
+    check_snapshot(2, "succeeded")
 
 
 def main():

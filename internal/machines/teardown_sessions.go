@@ -141,29 +141,32 @@ func collectTeardownApprovals(ctx context.Context, p teardownExportPins, stateme
 	return bound, [2][]byte{a.signatures[0][:], a.signatures[1][:]}, nil
 }
 
-func (e *approvedTeardownExport) lockSessions(ctx context.Context, tx *sql.Tx, signatures [2][]byte) (time.Time, error) {
-	end := time.Unix(e.expires, 0)
+func (e *approvedTeardownExport) lockSessions(ctx context.Context, tx *sql.Tx, signatures [2][]byte) (time.Time, time.Time, error) {
+	start, end := time.Unix(e.issued, 0), time.Unix(e.expires, 0)
 	req, online := audit.RequestFrom(ctx)
 	a, bound := ctx.Value(teardownSessionsKey{}).(teardownSessionApprovals)
 	if !online && !bound {
-		return end, nil
+		return start, end, nil
 	}
 	if !online || !bound || !teardownRequesterMatches(ctx, e.pins.Scope.Actor) || req.AuthSessionID != a.sessions[0] ||
 		a.sessions[0] == a.sessions[1] || hex.EncodeToString(a.digest[:]) != e.approval {
-		return time.Time{}, ErrUnauthorized
+		return time.Time{}, time.Time{}, ErrUnauthorized
 	}
 	if err := lockTeardownTables(ctx, tx, e.pins.Scope.Schema, []string{"auth_sessions"}); err != nil {
-		return time.Time{}, err
+		return time.Time{}, time.Time{}, err
 	}
 	for i, user := range []string{e.pins.Scope.Actor, e.pins.SecondAdmin} {
 		var created, expires time.Time
 		if !bytes.Equal(signatures[i], a.signatures[i][:]) || !commandID.MatchString(a.sessions[i]) {
-			return time.Time{}, ErrUnauthorized
+			return time.Time{}, time.Time{}, ErrUnauthorized
 		}
 		err := tx.QueryRowContext(ctx, `SELECT created_at,expires_at FROM auth_sessions WHERE id=$1 AND user_id=$2
  AND revoked_at IS NULL AND expires_at>pg_catalog.clock_timestamp() FOR SHARE`, a.sessions[i], user).Scan(&created, &expires)
 		if err != nil || !expires.Equal(a.expires[i]) {
-			return time.Time{}, ErrUnauthorized
+			return time.Time{}, time.Time{}, ErrUnauthorized
+		}
+		if created.After(start) {
+			start = created
 		}
 		if age := a.maxAge[i]; age > 0 && created.Add(age).Before(end) {
 			end = created.Add(age)
@@ -172,8 +175,14 @@ func (e *approvedTeardownExport) lockSessions(ctx context.Context, tx *sql.Tx, s
 			end = expires
 		}
 	}
-	if !time.Now().Before(end) {
-		return time.Time{}, ErrUnauthorized
+	// Sample the database clock after both row locks. Carry the intersection
+	// into the audit append so a later clock rollback cannot predate either login.
+	var now time.Time
+	if err := tx.QueryRowContext(ctx, "SELECT pg_catalog.clock_timestamp()").Scan(&now); err != nil {
+		return time.Time{}, time.Time{}, err
 	}
-	return end, nil
+	if now.Before(start) || !now.Before(end) || !time.Now().Before(end) {
+		return time.Time{}, time.Time{}, ErrUnauthorized
+	}
+	return start, end, nil
 }

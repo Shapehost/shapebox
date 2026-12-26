@@ -178,7 +178,7 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
 			return nil, err
 		}
 	}
-	end, err := approved.lockSessions(ctx, tx, approvals)
+	start, end, err := approved.lockSessions(ctx, tx, approvals)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +197,7 @@ func (s *Store) releaseTeardownExport(ctx context.Context, p teardownExportPins,
 
 	event := audit.Admin(scope.Actor, "node.inventory.export", audit.OutcomeSucceeded).Target("", scope.NodeID).Operation(scope.Challenge).
 		With("second_admin_id", p.SecondAdmin, "install_plan_sha256", scope.InstallPlanSHA256, "inventory_sha256", approved.inventory, "approval_sha256", approved.approval).
-		WithExpectedHead(scope.Schema, p.Tip.Seq, p.Tip.Hash).WithCommitWindow(time.Unix(approved.issued, 0), end)
+		WithExpectedHead(scope.Schema, p.Tip.Seq, p.Tip.Hash).WithCommitWindow(start, end)
 	if err = audit.RecordAndCommit(ctx, tx, event); err != nil {
 		return nil, err
 	}

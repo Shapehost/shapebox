@@ -111,7 +111,7 @@ func TestTeardownApprovalSessions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"no_signatures", "requester_only", "swapped_signatures", "revoked_second", "expired_second", "stale_authentication", "fresh_pair"} {
+		for _, name := range []string{"no_signatures", "requester_only", "swapped_signatures", "revoked_second", "expired_second", "stale_authentication", "future_requester", "future_second", "fresh_pair"} {
 			t.Run(name, func(t *testing.T) {
 				f := newTeardownSessionFixture(t, ctx, s, pins, review)
 				request := f.requests[0]
@@ -131,6 +131,16 @@ func TestTeardownApprovalSessions(t *testing.T) {
 					}
 					if _, err := f.round.context(request); err == nil {
 						t.Fatal("issued a context before both approvals")
+					}
+				case "future_requester", "future_second":
+					i := 0
+					if name == "future_second" {
+						i = 1
+						f.requests[i] = WithTeardownApprovalAge(f.requests[i], time.Minute)
+					}
+					request = f.approve(t, pair)
+					if _, err := s.db.ExecContext(ctx, "UPDATE auth_sessions SET created_at=clock_timestamp()+interval '2 minutes' WHERE id=$1", f.principals[i].SessionID); err != nil {
+						t.Fatal(err)
 					}
 				case "stale_authentication":
 					f.requests[1] = WithTeardownApprovalAge(f.requests[1], time.Minute)
