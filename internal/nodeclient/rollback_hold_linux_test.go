@@ -21,7 +21,7 @@ import (
 // transport. A deferred qualification makes the release ordering observable.
 func TestHeldRollbackHeartbeat(t *testing.T) {
 	for _, name := range []string{
-		"released", "lost_channel", "lost_selector", "missing_release", "no_deadline", "long_deadline", "wrong_node", "wrong_sequence",
+		"released", "retired_after_confirmation", "lost_before_confirmation", "lost_channel", "lost_selector", "missing_release", "no_deadline", "long_deadline", "wrong_node", "wrong_sequence",
 		"wrong_certificate", "wrong_expiry", "wrong_generation", "failed_probe", "changed_invocation",
 		"pending", "ack", "temp", "lost_reply", "wrong_echo", "wrong_echo_generation", "pending_echo",
 		"wrong_reply_sequence", "release_error", "canceled", "late_marker", "late_identity",
@@ -128,6 +128,7 @@ func TestHeldRollbackHeartbeat(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
+			live := true
 			h := &rollbackHold{registration: reg, invocation: id, release: func(step context.Context, intact func() error) error {
 				if releases.Add(1) != 1 || posts.Load() != 1 || challenges.Load() != 0 || step.Err() != nil || intact == nil || intact() != nil {
 					t.Fatal("unverified release or wrong order")
@@ -141,6 +142,13 @@ func TestHeldRollbackHeartbeat(t *testing.T) {
 					t.Fatal("release before persistence or after qualification")
 				}
 				switch name {
+				case "lost_before_confirmation":
+					live = false
+					return intact()
+				case "retired_after_confirmation":
+					released.Store(true)
+					live = false
+					return nil
 				case "release_error":
 					return errors.New("no control-plane confirmation")
 				case "canceled":
@@ -191,12 +199,12 @@ func TestHeldRollbackHeartbeat(t *testing.T) {
 				writeMarker(upgradeAckTemp)
 			case "lost_reply", "wrong_echo", "wrong_echo_generation", "pending_echo", "wrong_reply_sequence":
 				wantPosts = 1
-			case "released", "release_error", "canceled", "late_marker", "late_identity":
+			case "released", "retired_after_confirmation", "lost_before_confirmation", "release_error", "canceled", "late_marker", "late_identity":
 				wantPosts, wantReleases = 1, 1
 			}
-			if name == "released" || name == "lost_channel" || name == "lost_selector" {
+			success := name == "released" || name == "retired_after_confirmation"
+			if success || name == "lost_before_confirmation" || name == "lost_channel" || name == "lost_selector" {
 				c.Close()
-				live := true
 				h.selected = func() bool { return live }
 				release := h.release
 				h.release = nil
@@ -225,7 +233,7 @@ func TestHeldRollbackHeartbeat(t *testing.T) {
 				c.rollbackHold = h
 				err = c.Heartbeat(ctx)
 			}
-			if name == "released" {
+			if success {
 				if !HeartbeatAccepted(err) || challenges.Load() != 1 || !released.Load() {
 					t.Fatal("released heartbeat failed to reach qualification", err)
 				}

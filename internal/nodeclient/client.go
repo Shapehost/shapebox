@@ -1032,7 +1032,9 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 			return err
 		}
 		err := hold.release(ctx, intact)
-		if check := intact(); check != nil {
+		// AwaitRelease checks the selector immediately before confirming.
+		// The installer may retire it as soon as it receives that reply.
+		if check := hold.restartIntact(ctx, c); check != nil {
 			return check
 		}
 		if err != nil {

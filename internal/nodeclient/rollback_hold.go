@@ -37,8 +37,18 @@ func (h *rollbackHold) matchesLocked(c *Client) bool {
 }
 
 func (h *rollbackHold) intact(ctx context.Context, c *Client) error {
+	if err := h.restartIntact(ctx, c); err != nil {
+		return err
+	}
+	if h.selected != nil && !h.selected() {
+		return errUpgradeHeartbeat
+	}
+	return nil
+}
+
+func (h *rollbackHold) restartIntact(ctx context.Context, c *Client) error {
 	r := h.registration
-	if (h.selected != nil && !h.selected()) || !c.restartIntact(ctx, r.Node, r.Sequence, h.invocation) || time.Now().Before(r.RollbackIntent) || !time.Now().Before(r.Expires) {
+	if !c.restartIntact(ctx, r.Node, r.Sequence, h.invocation) || time.Now().Before(r.RollbackIntent) || !time.Now().Before(r.Expires) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.revoked {

@@ -240,3 +240,58 @@ func (p selectorPolicy) publish(r RollbackHeartbeatRegistration, syncFile func(i
 	}
 	return s, nil
 }
+
+// Retire removes only the live selector for a successful rollback. The
+// installer must hold exclusive control of the root-owned directory and
+// service transaction throughout, having independently verified the restart,
+// control-plane confirmation and durable terminal receipt. An error after
+// unlink means durability is uncertain. Enter recovery without retrying.
+func (s *RollbackSelector) Retire(receipt RollbackReceipt) error {
+	return s.retire(receipt, unix.Fsync)
+}
+
+func (s *RollbackSelector) retire(receipt RollbackReceipt, syncDir func(int) error) error {
+	if s == nil || s.policy.clock == nil || syncDir == nil || os.Geteuid() != int(s.policy.owner) ||
+		os.Getegid() != int(s.policy.group) || !receipt.Valid() {
+		return errRollbackSelector
+	}
+	r, e := s.registration, receipt.Evidence
+	if receipt.Binding != r.Binding || receipt.LastStageSHA256 != r.RollbackIntentSHA256 ||
+		e.FromGenerationSHA256 != r.SourceGeneration || e.ToGenerationSHA256 != r.Generation ||
+		!e.StageTimes[0].Equal(r.Intent) || !e.StageTimes[len(e.StageTimes)-1].Equal(r.RollbackIntent) ||
+		!receipt.VerifiedAt.Before(r.Expires) || receipt.VerifiedAt.After(s.policy.clock()) {
+		return errRollbackSelector
+	}
+	dir, d, err := s.policy.openDirectory()
+	if err != nil {
+		return errRollbackSelector
+	}
+	defer unix.Close(dir)
+	if d != s.directory {
+		return errRollbackSelector
+	}
+	fd, err := openSelectorFile(dir, unix.O_PATH, 0)
+	if err != nil {
+		return errRollbackSelector
+	}
+	defer unix.Close(fd)
+	if !s.Intact() || !s.policy.sameDirectory(dir, d) {
+		return errRollbackSelector
+	}
+	if stamp, err := s.policy.fileStamp(fd, d); err != nil || stamp != s.file {
+		return errRollbackSelector
+	}
+	var st unix.Stat_t
+	if unix.Fstatat(dir, rollbackSelectorName, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		return errRollbackSelector
+	}
+	if named, err := s.policy.stamp(st, d); err != nil || named != s.file {
+		return errRollbackSelector
+	}
+	if unix.Unlinkat(dir, rollbackSelectorName, 0) != nil || syncDir(dir) != nil ||
+		unix.Fstat(fd, &st) != nil || st.Nlink != 0 || !s.policy.sameDirectory(dir, d) ||
+		unix.Fstatat(dir, rollbackSelectorName, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
+		return errRollbackSelector
+	}
+	return nil
+}

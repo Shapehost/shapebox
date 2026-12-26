@@ -1543,3 +1543,24 @@ Selector retirement needs a durable terminal decision and an exact
 identity check under service exclusion. Do not publish a selector on a
 live installation yet. The installer does not dispatch this path and
 older agents may ignore it.
+
+The [stopped registration](../../internal/serviceinstall/upgrade_restore_registration_linux.go)
+requires independent manifest and executable pins for a source known to
+support this protocol. The active writer must provide the current issuer
+head and its original locked identity. The next sequence comes from the
+reopened identity. The reviewed attempt and exact rollback intent bind
+the request to the source generation and its replacement cgroup inode.
+
+The [running review](../../internal/serviceinstall/upgrade_restore_hold_linux.go)
+compares both services, the full generation and the journal before the
+POST, after independent confirmation and again after release. All three
+reads use the original cursor and deadline. A changed PID, invocation,
+executable or generation ends the attempt. Failure after release requires
+recovery even though the agent may already be running.
+
+The agent checks the selector immediately before confirming release.
+After that reply it still checks identity, invocation, expiry and marker
+absence. The installer may retire the exact selector only after verifying
+a durable successful receipt under continued exclusion. A directory sync
+failure after removal leaves durability uncertain. Never repeat the start
+or infer successful retirement from absence alone.

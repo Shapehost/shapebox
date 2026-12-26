@@ -26,8 +26,10 @@ case "${1:-}" in
     required=(TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
     ;;
   upgradegrant)
-    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackChannel)$'
-    required=(TestRollbackSelector TestRollbackSelector/{absent,round_trip,exclusive,invalid,future,expired,stale,partial,oversize,noncanonical}
+    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackSelectorRetire|RollbackChannel)$'
+    required=(TestRollbackSelectorRetire TestRollbackSelectorRetire/{swap_intent,helper_started,nil,zero,wrong_installer,failed,binding,journal,source,generation,intent_time,rollback_time}
+              TestRollbackSelectorRetire/{future,expired,missing,replacement,hard_link,symlink,parent,sync_failure,recreated,moved}
+              TestRollbackSelector TestRollbackSelector/{absent,round_trip,exclusive,invalid,future,expired,stale,partial,oversize,noncanonical}
               TestRollbackSelector/{unknown_field,duplicate,wrong_mode,wrong_owner,wrong_group,hard_link,symlink,fifo,parent_symlink,parent_writable}
               TestRollbackSelector/{parent_changed,parent_churn,replaced,change_time,removed,file_sync,directory_sync,replace_during_sync}
               TestRollbackChannel TestRollbackChannel/{round_trip,invalid,unbounded,expired,occupied,wrong_node,wrong_installer,wrong_pid,wrong_invocation}
@@ -67,7 +69,7 @@ case "${1:-}" in
       TestUpgradeHeartbeatAcknowledgement/{preflight_changed,wrong_status,lost_reply,publish_failure}
       TestPublishUpgradeAck{,/publish,/replay,/temp,/canceled,/invalid,/wrong_owner,/state_mode,/missing}
       TestPublishUpgradeAck/{mode,hardlink,symlink,fifo,malformed,mismatch,replaced}
-      TestRollbackHeartbeatEcho TestHeldRollbackHeartbeat TestHeldRollbackHeartbeat/{released,lost_channel,lost_selector,missing_release,no_deadline,long_deadline,wrong_node,wrong_sequence,wrong_certificate,wrong_expiry}
+      TestRollbackHeartbeatEcho TestHeldRollbackHeartbeat TestHeldRollbackHeartbeat/{released,retired_after_confirmation,lost_before_confirmation,lost_channel,lost_selector,missing_release,no_deadline,long_deadline,wrong_node,wrong_sequence,wrong_certificate,wrong_expiry}
       TestHeldRollbackHeartbeat/{wrong_generation,failed_probe,changed_invocation,pending,ack,temp,lost_reply,wrong_echo,wrong_echo_generation}
       TestHeldRollbackHeartbeat/{pending_echo,wrong_reply_sequence,release_error,canceled,late_marker,late_identity}
       TestInstalledRestartHeartbeat TestInstalledRestartHeartbeat/{ordinary,non_service,no_invocation,zero_invocation,changed_invocation,late_marker,orphan,temp,failed_probe,lost_reply,terminal}

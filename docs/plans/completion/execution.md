@@ -12208,3 +12208,22 @@ for `c2a2759` passed all 18 target continuity cases, all eight locked
 journal cases, both restored dispatch checks and replacement before
 replay. Its sole failed subtest was the same first refresh assertion
 reported by the PostgreSQL job. The updated assertion awaits CI.
+
+### S08 modern source restart review, 26 December
+
+At `97353fedb` the replacement [PostgreSQL other job](https://github.com/Shapehost/shapebox/actions/runs/51918005398/job/160518423614)
+and [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51918005398/job/160518423731)
+both passed. The Linux log explicitly recorded a pass for
+`TestUpgradeIssuerLockedNext/first_refresh`.
+
+The [modern rollback review](../../design/upgrade-report.md#holding-a-modern-rollback-before-qualification)
+now has separate stopped registration, running confirmation and exact
+selector retirement checks. The agent permits retirement after its final
+reply and still rejects loss before confirmation. Portable race tests for
+both heartbeat echoes, confirmation and capability parsing passed.
+Linux AMD64 test binaries for serviceinstall, nodeclient and upgradegrant
+compiled and vet passed for those packages and the node command. Hosted
+execution of the 23 registration, 27 running review, 22 retirement and
+two selector timing cases remains pending. Live dispatch, the operator
+connection, terminal receipt integration and installed trials remain open.
+No installed service or lab state changed.
