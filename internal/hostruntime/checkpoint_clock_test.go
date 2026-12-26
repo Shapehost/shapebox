@@ -13,7 +13,7 @@ import (
 )
 
 func TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation(t *testing.T) {
-	for _, kind := range []string{"valid", "mixed", "wrong_ack", "stale_ack", "stale_clock", "bad_exec"} {
+	for _, kind := range []string{"valid", "mixed", "wrong_ack", "early_ack", "stale_ack", "stale_clock", "bad_exec"} {
 		t.Run(kind, func(t *testing.T) {
 			instant := time.Date(2026, 11, 14, 20, 0, 0, 123, time.UTC)
 			clock := instant
@@ -32,6 +32,8 @@ func TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation(t *te
 						r.Exec = &guestprotocol.ExecResult{}
 					case "wrong_ack":
 						r.Clock.UnixSeconds--
+					case "early_ack":
+						clock = clock.Add(-time.Nanosecond)
 					case "stale_ack":
 						clock = clock.Add(4 * time.Second)
 					}
@@ -57,12 +59,62 @@ func TestCheckpointClockSyncRequiresFreshPureAcknowledgementAndObservation(t *te
 			} else if err == nil {
 				t.Fatal("unsafe clock evidence accepted")
 			}
-			if (kind == "mixed" || kind == "wrong_ack" || kind == "stale_ack") && calls != 1 {
+			if (kind == "mixed" || kind == "wrong_ack" || kind == "early_ack" || kind == "stale_ack") && calls != 1 {
 				t.Fatal("continued after invalid acknowledgement")
 			}
 		})
 	}
 }
+
+// Synthetic UTC samples exercise wall-clock order and the full two-request
+// budget. They do not simulate a host clock step under a Go monotonic clock.
+func TestCheckpointClockSampleOrder(t *testing.T) {
+	const limit = 3 * time.Second
+	for _, tc := range []struct {
+		name             string
+		ack, observation time.Duration
+		want             error
+	}{
+		{"same_time", 0, 0, nil},
+		{"same_ack_observation", time.Second, time.Second, nil},
+		{"observation_before_ack", 2 * time.Second, 2*time.Second - time.Nanosecond, ErrRecoveryRequired},
+		{"exact_budget", time.Second, limit, nil},
+		{"over_budget", time.Second, limit + time.Nanosecond, ErrRecoveryRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent := time.Unix(1794700000, 0).UTC()
+			now := sent
+			calls := 0
+			err := checkpointSyncClock(t.Context(), func(_ context.Context, q guestprotocol.Request) (guestprotocol.Response, error) {
+				calls++
+				r := guestprotocol.Response{Version: guestprotocol.Version, ID: q.ID}
+				switch calls {
+				case 1:
+					if q.Op != "clock_sync" || q.Clock == nil {
+						t.Fatal("expected clock setter")
+					}
+					now = sent.Add(tc.ack)
+					r.Clock = q.Clock
+				case 2:
+					if q.Op != "exec" {
+						t.Fatal("expected clock observation")
+					}
+					now = sent.Add(tc.observation)
+					// Keep the guest sample fresh even when the host sequence
+					// is invalid, so only the sampling window can refuse it.
+					r.Exec = &guestprotocol.ExecResult{Stdout: []byte(fmt.Sprintf("%d\n", now.Unix()))}
+				default:
+					t.Fatal("unexpected clock retry")
+				}
+				return r, nil
+			}, func() time.Time { return now })
+			if !errors.Is(err, tc.want) || calls != 2 {
+				t.Fatalf("got %v in %d calls, want %v in two calls", err, calls, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheckpointClockCapabilityRejectsMixedResponse(t *testing.T) {
 	r := guestprotocol.Response{Version: 1, ID: "ready", Capabilities: []string{"exec-v1", "clock-sync-v1"}}
 	if !checkpointClockReady(r, "ready", "12345678-1234-1234-1234-123456789abc") {

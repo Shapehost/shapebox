@@ -274,7 +274,7 @@ It reads the migration ledger, table-size estimates (`pg_class.reltuples` and
 `pg_stat_user_tables.n_live_tup`, no table scan) and the index catalog in one
 read-only snapshot, and never applies, creates or repairs anything. Its JSON
 lists `pending_migrations`, and for each pending migration whose build time
-grows with table size (`0080` and `0101`, below): `estimated_rows` and
+grows with table size (`0080`, `0101` and `0111`, below): `estimated_rows` and
 `row_threshold` per table, each index's `state` (`absent`, `prebuilt`, or
 `invalid_or_differs`, which the migration would refuse), `advice`, and the
 proposed `statements`. When `prebuild_recommended` is true, inspect the
@@ -1151,3 +1151,114 @@ prove a running machine stopped or release its reservation.
 A schema 108 binary refuses the upgraded ledger. Roll back by restoring
 the verified backup into a fresh matching installation. Reconcile live
 node state before resuming placement.
+
+## Upgrade heartbeat observation (0110)
+
+[Migration 0110](../../migrations/0110_upgrade_heartbeat.sql) adds one
+nullable 49-byte field per node for the first heartbeat during a service
+upgrade. Existing nodes start with no observation. This field cannot
+qualify a node or establish upgrade completion. Installed service upgrades
+remain unsupported.
+
+Follow the [control plane procedure](#control-plane) with a signed release
+declaring a minimum schema of at least 110. Verify a backup and stop
+control plane writers before migrating as owner. Allow time for the
+exclusive lock and constraint scan on the nodes table. Verify existing
+runtime grants after migration. No additional grants are required.
+
+A schema 109 binary refuses the upgraded ledger. Restore the verified
+backup into a fresh matching installation for rollback. Reconcile node
+state before resuming placement. Never use a restored observation as
+confirmation of a live attempt.
+
+### Attach the control-plane observer for a rehearsal
+
+On Linux or macOS a trusted supervisor can launch the control plane
+with `--upgrade-observer-fd=3`. Give the child one end of a new unnamed
+Unix stream socket pair at descriptor 3. Keep the other end exclusively
+in the supervisor. Close duplicate descriptors immediately. Never hand
+either endpoint to the installer, operator client or node. The option
+requires dashboard TLS, enrollment authority and an execution signer.
+It is unavailable in historical recovery.
+
+After administrator login, independently review the actor and exact
+login event, issuer head, installation state and direction. For rollback
+also review the prior journal and intent. Use
+[SendUpgradeObservation](../../internal/httpapi/upgrade_observer.go)
+with the original deadlines and a context covering the full observation.
+Wait for the receipt before starting coordination. Keep measuring
+through confirmation. Cancel and close on any gap, including an aborted
+start. The control plane accepts one frame per inherited stream.
+A lost receipt requires reconciliation. Never resend the frame.
+
+This interface requires a trusted launcher and independent measurement
+source. A socket alone cannot verify the host or establish custody.
+
+### Coordinate a supervised upgrade rehearsal
+
+This command is for controlled rehearsals on a separate Linux or macOS
+operator host. Installed service upgrades remain unsupported. Keep the
+administrator profile and the client keys on the operator host. Use the
+existing administrator login and complete the required step-up. The
+control plane must have a reviewer bound to that session and attempt.
+Never use a registration or trust settings supplied by the installer.
+
+```sh
+shapebox user upgrade-coordinate --origin "$ORIGIN" --state-dir "$PROFILE" \
+  --review-dir "$REVIEW" --review-sha256 "$APPROVED_SHA256"
+```
+
+Use the same HTTPS origin and optional `--ca-file` as the existing
+profile. Supply clean absolute directory paths without symlinks. Get
+the lowercase SHA-256 digest of the exact reviewed document through an
+independent channel. A digest computed only from the incoming directory
+does not establish approval.
+
+Prepare a private directory owned by the operator with mode 0700.
+All input files must be owned by that user, have mode 0600 and have
+only one link. The operator reads fixed names relative to that directory.
+
+| Entry | Contents |
+| --- | --- |
+| `review.json` | Exact Go JSON encoding of [UpgradeReview](../../internal/userclient/upgrade_review.go), at most 256 KiB with no trailing newline |
+| `installer.key` | Operator client key for the installer connection |
+| `observer.key`, `custodian.key` | Separate client keys for rollback only |
+| `archive/` | Private 0700 directory for rollback only. Preserve existing records and use a fresh attempt with no prior confirmation for this plan |
+
+Version 1 uses the fields `version`, `origin`, `registration` and
+`installer`, followed by `observer` and `custodian` for rollback.
+The [registration](../../internal/upgradegrant/coordination.go) selects
+one direction. Each peer specifies an `address` with port, `server_name`,
+`ca` containing one trusted CA certificate, `certificate` containing one
+operator client certificate and `peer_sha256` containing the lowercase
+SHA-256 of the server leaf DER. Use distinct identities. Each key must
+match its certificate. Use standard PEM encoding with a final newline,
+PKCS #8 for the private keys and at most 64 KiB per key.
+
+The command has a three-minute upper bound. Rollback requires
+[observer readiness](../design/upgrade-report.md#observer-readiness-before-installer-contact)
+and three independent restart samples. A successful command prints
+`{"upgrade_coordination":"completed"}`. This confirms the exchange only.
+Verify the installer receipt and service state separately. After an
+interruption or lost reply, preserve the archive, check the control
+plane audit events and reconcile the attempt before taking further
+action. Never automatically repeat a registration.
+
+## Publication restore history (0111)
+
+[Migration 0111](../../migrations/0111_publication_restore_history.sql)
+indexes both active and released imports by project, creation time and
+operation ID. It preserves all history. The normal build blocks writers
+and shares the 30 second migration limit. At one million estimated rows
+or on a busy installation, plan a concurrent prebuild with the migration
+owner in the target schema outside a transaction.
+
+```sql
+CREATE INDEX CONCURRENTLY publication_restore_history ON publication_restore_references(project_id, created_at, operation_id);
+```
+
+Rerun `upgrade-check` before applying the migration. A conflicting or
+invalid index blocks the upgrade. Inspect its definition and dependencies
+before repair. Declare a minimum schema of 111 for this release. Verify
+a pre-upgrade backup before rollout. The previous binary refuses a ledger
+containing 0111. Rollback requires the previous database and configuration.
