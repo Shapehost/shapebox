@@ -28,6 +28,34 @@ type installedUpgradeAttempt struct {
 	exclusive                             func(context.Context) error
 }
 
+// Check independent exclusion even after the installer releases DATA and
+// fleet pins. Losing the owner invalidates the whole attempt, including
+// thaw. Forward cancellation alone still allows a fresh bounded thaw check.
+func (a installedUpgradeAttempt) checkOwner(ctx context.Context, s *upgradeSupervisor) error {
+	check := s.check
+	if ctx != nil && ctx.Value(upgradeThawOnly{}) == true {
+		check = s.checkThaw
+	}
+	if check(ctx) != nil {
+		return ErrRecoveryRequired
+	}
+	err := ErrRecoveryRequired
+	if a.exclusive != nil {
+		err = a.exclusive(ctx)
+	}
+	if err != nil {
+		s.mu.Lock()
+		if err == ctx.Err() {
+			s.stopped = true
+		} else {
+			s.lost = true
+		}
+		s.mu.Unlock()
+		return ErrRecoveryRequired
+	}
+	return check(ctx)
+}
+
 // Only a modern installer has the stage socket. Never fall back to a
 // prebuilt operator if its independent input is missing or invalid.
 func (a installedUpgradeAttempt) validOperatorMode() bool {
@@ -70,7 +98,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	ctx = context.WithValue(ctx, upgradeThawLimit{}, supervisor.until)
 	// Check again after the install and fleet descriptors have closed.
 	defer func() {
-		final := supervisor.check(ctx)
+		final := a.checkOwner(ctx, supervisor)
 		if supervisor.Close() != nil || final != nil {
 			terminal, resultErr = zero, ErrRecoveryRequired
 		}
@@ -117,7 +145,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		if step != nil && step.Value(upgradeThawOnly{}) == true {
 			check = supervisor.checkThaw
 		}
-		if check(step) != nil || a.exclusive(step) != nil || !lease.Intact() || !rollbackRootMatches(a.opt, "/opt") || !rollbackRootMatches(a.units, TeardownUnitDir) || !rollbackRootMatches(a.config, configRoot) || !rollbackRootMatches(data, path) {
+		if a.checkOwner(step, supervisor) != nil || !lease.Intact() || !rollbackRootMatches(a.opt, "/opt") || !rollbackRootMatches(a.units, TeardownUnitDir) || !rollbackRootMatches(a.config, configRoot) || !rollbackRootMatches(data, path) {
 			return ErrRecoveryRequired
 		}
 		if _, err := lockedUpgradeDataStamp(data); err != nil || check(step) != nil {

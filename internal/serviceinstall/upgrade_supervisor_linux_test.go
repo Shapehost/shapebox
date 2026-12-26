@@ -62,7 +62,7 @@ func TestUpgradeSupervisor(t *testing.T) {
 			t.Fatal("created an unbounded supervisor")
 		}
 	})
-	for _, name := range []string{"live", "eof", "launcher_cancel", "unexpected_data", "canceled", "wrong_plan", "wrong_boot", "expired", "non_parent", "extended_deadline", "short_margin", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "cleanup_limit", "late_cleanup"} {
+	for _, name := range []string{"live", "eof", "launcher_cancel", "unexpected_data", "canceled", "wrong_plan", "wrong_boot", "expired", "non_parent", "extended_deadline", "short_margin", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "owner_loss", "owner_canceled", "owner_expired_during_check", "cleanup_limit", "late_cleanup"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
@@ -113,7 +113,7 @@ func TestUpgradeSupervisor(t *testing.T) {
 			journalOK(t, signal.Close())
 			journalOK(t, resume.Close())
 			switch name {
-			case "live", "eof", "launcher_cancel", "unexpected_data", "canceled", "expired", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "cleanup_limit", "late_cleanup":
+			case "live", "eof", "launcher_cancel", "unexpected_data", "canceled", "expired", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "owner_loss", "owner_canceled", "owner_expired_during_check", "cleanup_limit", "late_cleanup":
 				var b [1]byte
 				if _, err := io.ReadFull(ready, b[:]); err != nil || b[0] != 'R' {
 					t.Fatal("child did not accept supervisor", err)
@@ -245,6 +245,35 @@ func testUpgradeSupervisorChild(t *testing.T, mode, reviewed, boot string) {
 	fresh, done := context.WithTimeout(t.Context(), time.Second)
 	defer done()
 	switch mode {
+	case "owner_loss", "owner_canceled", "owner_expired_during_check":
+		calls := 0
+		a := installedUpgradeAttempt{exclusive: func(step context.Context) error {
+			calls++
+			if calls == 1 {
+				switch mode {
+				case "owner_loss":
+					return ErrRecoveryRequired
+				case "owner_canceled":
+					cancel()
+					return step.Err()
+				case "owner_expired_during_check":
+					cancel()
+				}
+			}
+			return nil
+		}}
+		if a.checkOwner(ctx, supervisor) == nil || calls != 1 {
+			t.Fatal("continued after owner check failed or expired")
+		}
+		cleanup := context.WithValue(fresh, upgradeThawOnly{}, true)
+		err := a.checkOwner(cleanup, supervisor)
+		if mode == "owner_loss" {
+			if err == nil || calls != 1 || supervisor.checkThaw(cleanup) == nil {
+				t.Fatal("reacquired ownership revived a lost attempt")
+			}
+		} else if err != nil || calls != 2 {
+			t.Fatal("forward cancellation prevented bounded owner recheck")
+		}
 	case "image_drift", "thaw_image_drift":
 		check := supervisor.check
 		if mode == "thaw_image_drift" {

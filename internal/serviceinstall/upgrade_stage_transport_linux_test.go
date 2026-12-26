@@ -38,6 +38,9 @@ func TestInstalledStageTransport(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		image, control, stage := os.NewFile(3, "image"), os.NewFile(4, "supervisor"), os.NewFile(5, "stage")
+		if !separateStageFiles(image, control, stage) {
+			t.Fatal("aliased stage descriptors")
+		}
 		supervisor, err := acceptUpgradeLauncher(ctx, image, control, reviewed, boot)
 		journalOK(t, err)
 		client, err := newStageClient(ctx, stage, supervisor, reviewed, boot)
