@@ -46,7 +46,10 @@ func (s upgradeCurrentSource) withReleaseCatalog(ctx context.Context, index io.R
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	s.Witness = bytes.Clone(s.Witness)
+	if !s.boundedPins() {
+		return zero, ErrRecoveryRequired
+	}
+	s = s.clonePins()
 	// Reuse the responder's separation check for the entire catalog,
 	// including historical publishers and retired execution keys.
 	roles := upgradeIssuerResponder{
@@ -103,7 +106,9 @@ func (s upgradeCurrentSource) withReleaseCatalog(ctx context.Context, index io.R
 		}
 		a := s.Releases[entry.ManifestSHA256]
 		m, compat, err := release.VerifyWithCompat(ctx, a.Manifest, a.Signature, a.Archive, a.Key, release.Expectation{Version: entry.Version, OS: "linux", Arch: "amd64"})
-		if err != nil || compat == nil || compat.Record.PreflightDigestVersion != 2 {
+		// Only the independently pinned initial archive may omit the
+		// declaration. A present record must always specify digest v2.
+		if err != nil || (compat == nil && entry.ManifestSHA256 != s.Initial.ManifestSHA256) || (compat != nil && compat.Record.PreflightDigestVersion != 2) {
 			return zero, ErrRecoveryRequired
 		}
 		raw, err := release.Canonical(m)

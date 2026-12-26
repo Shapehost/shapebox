@@ -134,13 +134,7 @@ func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, 
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if err = out.Chown(int(uid), int(gid)); err != nil {
-		return err
-	}
-	if err = out.Chmod(mode); err != nil {
-		return err
-	}
-	if err = ctx.Err(); err != nil {
+	if err = setArtifactOwnerAndMode(ctx, out, uid, gid, mode); err != nil {
 		return err
 	}
 	if err = out.Sync(); err != nil {
@@ -148,6 +142,22 @@ func copyPinned(ctx context.Context, a Artifact, dest string, mode os.FileMode, 
 	}
 	return ctx.Err()
 }
+
+// Both copy and clone check the launch budget before handing off ownership.
+// A slow ownership change must not start another metadata operation on expiry.
+func setArtifactOwnerAndMode(ctx context.Context, out *os.File, uid, gid uint32, mode os.FileMode) error {
+	if err := out.Chown(int(uid), int(gid)); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := out.Chmod(mode); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
 func absent(path string) error {
 	_, err := os.Lstat(path)
 	if !errors.Is(err, os.ErrNotExist) {
