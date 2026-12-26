@@ -162,6 +162,63 @@ and retry in a fresh directory. Always check the receiver's successful
 exit and the source of the inputs independently. See the
 [staged binary replay checks](../reports/s05-staged-binary-replay-2026-12-14.md).
 
+## Replay control-plane file evidence offline
+
+The [reader](../../scripts/lab/release_n_cp_replay.py) compares a private
+file journal with an independently collected inventory for the same
+control-plane host. It does not assume the node runs on that host.
+Use an exclusive physical directory with mode `0700` and exactly three
+single-link regular files owned by the reviewer, each `0400` or `0600`.
+
+* Save the exact successful format 4 installer review as `installer.json`.
+  Retain its `review_sha256` independently. The reader checks the review
+  and package layout without rerunning the release verifier.
+* In `journal.json`, record `review_sha256`, the control-plane
+  `machine_id_hash`, `config_sha256` for the intended configuration,
+  `account` and `files`. Keep the actual configuration and secrets out.
+  Use lowercase SHA-256 hex. Record the actual `uid` and `gid`, even if
+  sysusers allocated a fallback. Both `name` and `group` are `shapebox-cp`,
+  with `home` set to `/nonexistent` and `shell` to `/usr/sbin/nologin`.
+* In `observed.json`, supply the same fields from the independent check.
+  Include `absent`, a list of the exact paths confirmed missing, empty
+  if all four files exist. A failed or partial read cannot prove absence.
+  Pin each evidence file separately by its exact bytes.
+
+The journal records completed files in this order under
+`/opt/shapebox/bin/` — `control-plane`, `control-plane-recovery`, then
+`shapebox`. The last path is `/etc/systemd/system/shapebox-control-plane.service`.
+Use the [fixture](../../scripts/lab/test_release_n_cp_replay.py) for the
+JSON representation. Each entry has an absolute `path`, release `sha256`,
+`kind` of `regular`, numeric `uid` and `gid` of zero, `nlink` of one,
+a distinct `device` and `inode` pair and integer `mode` of 493 for a
+binary or 420 for the unit. Observations may be unordered.
+
+```sh
+python3.12 -IB scripts/lab/release_n_cp_replay.py --fixture "$DIR" \
+  --review-sha256 "$REVIEW" --journal-sha256 "$JOURNAL" --observed-sha256 "$OBSERVED"
+```
+
+The three files establish a snapshot. For each continuation, add a fourth
+file named `previous.json` containing the exact journal from the last
+successful review. Apply the same ownership, mode and link rules. Supply
+its independently retained pin with `--previous-journal-sha256 "$PREVIOUS"`.
+Keep that pin outside the new evidence directory. The reader accepts
+the same entries or one additional path in order. It refuses regression,
+skipped steps, changes to prior file identities and changes to the host,
+configuration, release review or account. Retain the current journal and
+its pin for the next step. The reader cannot establish whether an operator
+supplied the latest journal.
+
+For identical evidence, repeat with `--replay-sha256` and the retained
+`replay_sha256`. Any difference requires a fresh review. Preserve unexpected
+files for investigation even if their bytes match. A null `next_path`
+means all four file records matched. The output always has `applicable`
+set to false. The reader cannot establish observation completeness on
+the host, create the account, write a durable journal, check migrations
+or drop-ins, or verify service activation. Follow the separate
+[installation procedure](../operator/install.md#control-plane-service-unit)
+only within an authorized window.
+
 ## Review the lab02 reinstall baseline offline
 
 This check covers only the existing lab02 mount identified by `LAB_DATA`

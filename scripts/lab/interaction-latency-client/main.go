@@ -658,11 +658,12 @@ type display struct {
 type rect struct{ x, y, w, h int }
 
 type update struct {
-	size   int64
-	header time.Time
-	done   time.Time
-	rects  []rect
-	err    error
+	size    int64
+	started time.Time
+	header  time.Time
+	done    time.Time
+	rects   []rect
+	err     error
 }
 
 func readFull(c net.Conn, n int) ([]byte, error) {
@@ -744,8 +745,9 @@ func (d *display) pointer(x, y int) error {
 	return e
 }
 
-// reader parses server messages and stamps each FramebufferUpdate when its
-// header arrives and when its last pixel byte has been read.
+// reader stamps each FramebufferUpdate at its type byte, complete header
+// and last pixel byte. The type can arrive before a pointer event even if
+// the rest of the header arrives afterward.
 func (d *display) reader() {
 	defer close(d.events)
 	for {
@@ -756,12 +758,13 @@ func (d *display) reader() {
 		}
 		switch t[0] {
 		case 0:
+			started := d.now()
 			h, e := readFull(d.conn, 3)
 			if e != nil {
 				d.events <- update{err: e}
 				return
 			}
-			u := update{header: d.now(), size: 4}
+			u := update{started: started, header: d.now(), size: 4}
 			n := int(binary.BigEndian.Uint16(h[1:]))
 			for i := 0; i < n; i++ {
 				rh, e := readFull(d.conn, 12)
@@ -823,7 +826,7 @@ func near(r rect, x, y int) bool {
 // rectangle near (x, y). An update already arriving before the event cannot
 // show it, whatever it covers.
 func hits(u update, t0 time.Time, x, y int) bool {
-	if u.header.Before(t0) {
+	if u.started.Before(t0) || u.header.Before(u.started) {
 		return false
 	}
 	for _, r := range u.rects {

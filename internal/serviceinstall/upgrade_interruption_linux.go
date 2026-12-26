@@ -25,9 +25,15 @@ func scanInterruptedJournal(data *os.File) (*interruptedJournal, error) {
 		return nil, ErrRecoveryRequired
 	}
 	defer state.Close()
+	if !upgradeAgentRecordAbsent(state, nodeHealthAckName+".tmp") {
+		return nil, ErrRecoveryRequired
+	}
 	var st unix.Stat_t
 	err = unix.Fstatat(int(state.Fd()), upgradeReportMarkerName, &st, unix.AT_SYMLINK_NOFOLLOW)
 	if err == unix.ENOENT {
+		if !upgradeAgentRecordAbsent(state, nodeHealthAckName) {
+			return nil, ErrRecoveryRequired
+		}
 		return &interruptedJournal{s, ""}, nil
 	}
 	if err != nil {
@@ -124,6 +130,16 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 	}
 	// Sample identities before the witness calls. Hash executable bytes only
 	// after authenticating the interrupted plan and historical installation.
+	var retained *retainedReceiptReview
+	if releases != nil && releases.retained != nil {
+		retained = releases.retained
+		if rollingBack || observe != nil || releases.stopped != nil || releases.confirmRollback != nil {
+			return refuse()
+		}
+		if retained.capture(ctx, tail) != nil {
+			return refuse()
+		}
+	}
 	var initial interruptedReleaseStamps
 	if releases != nil {
 		initial, err = releases.scan(ctx, tail, false)
@@ -142,7 +158,9 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		if err != nil {
 			return nil, ErrRecoveryRequired
 		}
-		if rollingBack {
+		if retained != nil {
+			result, err = retained.classify(h, tail, s.Initial, before)
+		} else if rollingBack {
 			if observe == nil || checkUpgradeRollbackIntent(h, tail) != nil {
 				return nil, ErrRecoveryRequired
 			}
@@ -170,6 +188,9 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 		if err != nil || verified != initial {
 			return refuse()
 		}
+	}
+	if retained != nil && (!initial.targetPresent || retained.compare(ctx, tail, s.Initial, initial.target[1]) != nil) {
+		return refuse()
 	}
 	if releases != nil && releases.stopped != nil {
 		// Only the two authenticated prefixes with a stopped node and a
@@ -233,12 +254,22 @@ func (w upgradeIssuerWitness) reviewInterruption(ctx context.Context, data *os.F
 				return false
 			}
 		}
+		if retained != nil {
+			if _, _, err := retained.files.confirm(ctx, retained.forms); err != nil {
+				return false
+			}
+		}
 		after, err := scanInterruptedJournal(data)
 		final, statErr := lockedUpgradeDataStamp(data)
 		return err == nil && statErr == nil && root == final && reflect.DeepEqual(before, after) && !upgradeReviewExpired(ctx)
 	}
 	if !unchanged() {
 		return refuse()
+	}
+	if retained != nil && retained.rollback != nil {
+		if retained.rollback.confirm(ctx, data, s, before, tail, initial.installed[1], unchanged) != nil || !unchanged() {
+			return refuse()
+		}
 	}
 	if releases != nil && releases.confirmRollback != nil {
 		if !rollingBack || observe == nil || releases.confirmRollback(ctx) != nil || !unchanged() {
