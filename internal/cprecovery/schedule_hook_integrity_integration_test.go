@@ -32,18 +32,7 @@ func TestScheduledHookPayloadChange(t *testing.T) {
 
 	// Overwrite the opening brace of the sealed JSON header in place.
 	// Keep the inode, length, permissions and modification time intact.
-	hook := filepath.Join(secrets, "copy")
-	const script = `#!/bin/sh
-set -eu
-umask 077
-cd "${0%/*}"
-touch -r "$SHAPEBOX_BACKUP_SEALED" stamp
-printf X | dd of="$SHAPEBOX_BACKUP_SEALED" bs=1 count=1 conv=notrunc 2>/dev/null
-touch -r stamp "$SHAPEBOX_BACKUP_SEALED"
-`
-	if err := os.WriteFile(hook, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	hook := damagingCopyHook(t, secrets)
 	now = now.Add(24 * time.Hour)
 	job.Config.Offsite = &OffsiteHook{Command: hook, Timeout: "1m"}
 	failed, err := job.Run(t.Context())
@@ -70,4 +59,21 @@ touch -r stamp "$SHAPEBOX_BACKUP_SEALED"
 	if err != nil || got != prior.ManifestSHA256 || scratchDatabases(t, admin) != before {
 		t.Fatal("prior sealed recovery point could not be reopened or scratch database leaked", err)
 	}
+}
+
+func damagingCopyHook(t *testing.T, secrets string) string {
+	t.Helper()
+	hook := filepath.Join(secrets, "copy")
+	const script = `#!/bin/sh
+set -eu
+umask 077
+cd "${0%/*}"
+touch -r "$SHAPEBOX_BACKUP_SEALED" stamp
+printf X | dd of="$SHAPEBOX_BACKUP_SEALED" bs=1 count=1 conv=notrunc 2>/dev/null
+touch -r stamp "$SHAPEBOX_BACKUP_SEALED"
+`
+	if err := os.WriteFile(hook, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return hook
 }

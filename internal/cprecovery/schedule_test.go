@@ -1471,3 +1471,75 @@ func TestRecheckSealAfterHook(t *testing.T) {
 		})
 	}
 }
+
+func TestOffsitePendingMarker(t *testing.T) {
+	for _, mode := range []string{"success", "failed", "occupied", "replaced", "edited", "late"} {
+		t.Run(mode, func(t *testing.T) {
+			root := privateDir(t)
+			name := fakeEntry(t, root, day0, day0, true, 32).Name
+			dir := filepath.Join(root, name)
+			record := inspectEntry(dir).Record
+			want := FileDigest{SHA256: sha256Hex(make([]byte, 32)), Bytes: 32}
+			record.Files[sealedFile] = want
+			raw, err := privateJSON(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeSecret(t, filepath.Join(dir, recordFile), raw)
+			e := inspectEntry(dir)
+			marker := copyPendingPath(dir)
+			if mode == "late" {
+				if err := os.Symlink("missing", marker); err != nil {
+					t.Fatal(err)
+				}
+				if deleteEntry(e) == nil || !inspectEntry(dir).Foreign || !inspectEntryFiles(dir).Verified {
+					t.Fatal("late marker failed to protect entry")
+				}
+				return
+			}
+			hook := filepath.Join(privateDir(t), "hook")
+			script := `#!/bin/sh
+set -eu
+umask 077
+marker="${1%/*}/.$SHAPEBOX_BACKUP_NAME.copy-pending"
+test -f "$marker"
+`
+			switch mode {
+			case "failed":
+				script += "exit 17\n"
+			case "occupied":
+				writeSecret(t, marker, []byte("existing"))
+			case "replaced":
+				script += `mv "$marker" "$marker.old" && cp "$marker.old" "$marker"`
+			case "edited":
+				script += `printf changed > "$marker"`
+			}
+			if err := os.WriteFile(hook, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			job := ScheduleRun{Config: ScheduleConfig{BackupRoot: root, Offsite: &OffsiteHook{Command: hook, timeout: time.Minute}}}
+			status := OffsiteStatus{Result: "skipped"}
+			err = job.copyAndRecheck(t.Context(), e, want, &status, &stageClock{})
+			switch mode {
+			case "success", "failed":
+				if err != nil || copyPending(dir) || !inspectEntry(dir).Verified {
+					t.Fatal("local verification failed", err)
+				}
+				if mode == "success" && status.Result != "succeeded" || mode == "failed" && status.ExitCode != 17 {
+					t.Fatal(status)
+				}
+			default:
+				if err == nil || !inspectEntry(dir).Foreign || !copyPending(dir) {
+					t.Fatal("unexpected marker removal")
+				}
+				if mode == "occupied" {
+					if data, err := os.ReadFile(marker); err != nil || string(data) != "existing" || status.Result != "skipped" {
+						t.Fatal("reused pending marker")
+					}
+				} else if status.Result != "succeeded" {
+					t.Fatal(status)
+				}
+			}
+		})
+	}
+}

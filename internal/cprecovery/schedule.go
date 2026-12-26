@@ -517,19 +517,14 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		st.KeyIdentity = &ki
 	}
 	if c.Offsite != nil {
+		st.Offsite.Result = "skipped"
 		if ok {
 			clock.begin("offsite")
-			st.Offsite = s.offsite(ctx, entry, st.Backup, st.Offsite.LastSuccessAt)
-			// Hook exit status only describes the copy. Never prune on the
-			// strength of a local seal that changed while the hook ran.
-			clock.begin("recheck_seal")
-			if err := current.recheckSeal(ctx, record.Files[sealedFile]); err != nil {
-				current.Verified = false // exclude this name from the retention inventory
+			if err := s.copyAndRecheck(ctx, current, record.Files[sealedFile], &st.Offsite, clock); err != nil {
+				current.Verified = false
 				fail("record", err)
 				ok = false
 			}
-		} else {
-			st.Offsite.Result = "skipped"
 		}
 	}
 	clock.begin("retention")
@@ -563,10 +558,57 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 	return st, nil
 }
 
+// Keep the pending marker outside the directory passed to the hook.
+// An interrupted handoff must remain visible after the root lock is lost.
+func copyPendingPath(entry string) string {
+	return filepath.Join(filepath.Dir(entry), "."+filepath.Base(entry)+".copy-pending")
+}
+
+func copyPending(entry string) bool {
+	_, err := os.Lstat(copyPendingPath(entry))
+	return !os.IsNotExist(err)
+}
+
+func (s ScheduleRun) copyAndRecheck(ctx context.Context, e backupEntry, want FileDigest, status *OffsiteStatus, clock *stageClock) error {
+	root := s.Config.BackupRoot
+	if !e.Verified || !e.Record.Encrypted || e.Record.Files[sealedFile] != want || guardBackupRoot(root) != nil {
+		return errors.New("local entry unavailable before off-site copy")
+	}
+	marker := copyPendingPath(e.Path)
+	content := []byte(want.SHA256 + "\n")
+	if err := createPrivateFile(marker, content); err != nil {
+		return errors.New("pending copy marker could not be published")
+	}
+	pin, info, err := openProtected(marker)
+	if err != nil {
+		return errors.New("pending copy marker unavailable")
+	}
+	defer pin.Close()
+	*status = s.offsite(ctx, e.Path, e.Name, status.LastSuccessAt)
+	clock.begin("recheck_seal")
+	if err := guardBackupRoot(root); err != nil {
+		return errors.New("backup root changed during off-site copy")
+	}
+	if err := e.recheckSeal(ctx, want); err != nil {
+		return err
+	}
+	// A failed copy can leave a good local backup. Only the local
+	// integrity check authorizes clearing this run's own marker.
+	raw, err := readProtected(marker, int64(len(content)))
+	current, statErr := os.Lstat(marker)
+	if err != nil || statErr != nil || !bytes.Equal(raw, content) || !sameEntryObject(info, current) {
+		return errors.New("pending copy marker changed")
+	}
+	if syscall.Unlink(marker) != nil || syncDir(root) != nil {
+		return errors.New("pending copy marker removal unconfirmed")
+	}
+	return nil
+}
+
 // A same-size edit with preserved timestamps is invisible to the normal
 // retention scan. Only reread the current seal, never the whole archive.
 func (e backupEntry) recheckSeal(ctx context.Context, want FileDigest) error {
-	after := inspectEntry(e.Path)
+	after := inspectEntryFiles(e.Path)
 	if !e.Verified || !e.Record.Encrypted || e.Record.Files[sealedFile] != want ||
 		!after.Verified || len(e.files) != len(after.files) || !sameEntryObject(e.dir, after.dir) || !reflect.DeepEqual(e.Record, after.Record) {
 		return errors.New("local entry changed during off-site copy")
@@ -579,7 +621,7 @@ func (e backupEntry) recheckSeal(ctx context.Context, want FileDigest) error {
 		}
 	}
 	sum, n, err := hashProtectedContext(ctx, filepath.Join(e.Path, sealedFile))
-	if err != nil || !after.unchanged(inspectEntry(e.Path)) {
+	if err != nil || !after.unchanged(inspectEntryFiles(e.Path)) {
 		return errors.New("local seal could not be verified after off-site copy")
 	}
 	if sum == want.SHA256 && n == want.Bytes {
@@ -680,6 +722,15 @@ func scanEntries(root string) ([]backupEntry, error) {
 }
 
 func inspectEntry(path string) backupEntry {
+	e := inspectEntryFiles(path)
+	if copyPending(path) {
+		e.Foreign, e.Verified = true, false
+	}
+	return e
+}
+
+// Only the running hook's local recheck may look past its pending marker.
+func inspectEntryFiles(path string) backupEntry {
 	e := backupEntry{Name: filepath.Base(path), Path: path}
 	e.dir, _ = os.Lstat(path)
 	files, err := entryListing(path)
@@ -1152,7 +1203,7 @@ func deleteEntry(e backupEntry) error {
 // Removing a child changes directory size and modification time. Check
 // identity and protection again, and require every remaining file unchanged.
 func (e backupEntry) remainingFilesMatch(want []entryFile) bool {
-	if guardBackupRoot(filepath.Dir(e.Path)) != nil {
+	if guardBackupRoot(filepath.Dir(e.Path)) != nil || copyPending(e.Path) {
 		return false
 	}
 	got, err := entryListing(e.Path)

@@ -11025,3 +11025,21 @@ test roles and stopped both servers. Eighteen focused unit tests passed
 under the race detector. Native and Linux amd64 vet passed. The large
 sparse-file retention cases require the hosted Linux job. D-06 and L12
 remain open.
+
+### Restart after the scheduled copy hook on 26 December
+
+The [PostgreSQL process test](../../../internal/cprecovery/schedule_hook_exit_integration_test.go)
+stopped the scheduler at the successful hook event, before the local
+seal recheck. The hook had changed a byte without changing file size or
+modification time. The first run reproduced an incorrect inventory.
+With the [pending marker](../../runbooks/control-plane-backup-schedule.md#off-site-hook),
+the parent reacquired the backup lock and found one foreign entry and
+one verified entry. It checked the digest mismatch, confirmed the
+retention plan had no deletions and reopened the prior seal.
+
+Nineteen focused race tests passed, including occupied, edited, replaced
+and late markers. Native and Linux amd64 vet passed. PostgreSQL 16
+repeated the interrupted hook, damaged seal, retained copy and three
+fenced startups under the race detector. Both servers stopped after
+database and role cleanup. This covers process exit on a single machine.
+Power loss, independent custody and installed recovery remain open.

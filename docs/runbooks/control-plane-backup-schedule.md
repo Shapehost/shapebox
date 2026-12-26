@@ -403,6 +403,21 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
 - A hook failure or timeout alone leaves local backup success intact.
   The job records the hook result in `status.json` and uses it for
   `ShapeboxBackupOffsiteStale`. The destination manages its own retention.
+- Before starting the hook the scheduler writes and syncs a private
+  `.cp-<timestamp>.copy-pending` file beside the entry in the backup
+  root. The hook still receives the two-file entry. Leave the marker
+  alone. It records the expected sealed file digest. The scheduler
+  clears its own marker only after rechecking the local seal and file
+  identities. This also applies when the hook reports a failed copy.
+- If the scheduler exits before that check, later retention scans treat
+  the corresponding entry as foreign. They neither rank nor delete it.
+  Stop the timer and confirm no copy or backup process is running.
+  Preserve the entry, marker and independent original pins together
+  for review. Check both copies against those pins and rehearse a
+  restore in isolated storage before relying on either. Keep unresolved
+  entries outside the active backup root before a downgrade. Older
+  schedulers ignore the sibling marker. Never clear a marker to make
+  an entry count as verified.
 - Allow time for one more sequential read of the current sealed file
   after the hook exits. The job checks the seal against the original
   digest before pruning, even when the hook failed. If the local check
