@@ -23,6 +23,7 @@ type teardownApprovalRound struct {
 	statement []byte
 	approvals teardownSessionApprovals
 	sealed    bool
+	current   func() bool
 }
 
 type teardownSessionApprovals struct {
@@ -59,7 +60,7 @@ func (r *teardownApprovalRound) submit(ctx context.Context, principal auth.Princ
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	a := &r.approvals
-	if r.sealed || a.sessions[i] != "" || a.sessions[1-i] == principal.SessionID ||
+	if r.sealed || r.current != nil && !r.current() || a.sessions[i] != "" || a.sessions[1-i] == principal.SessionID ||
 		!ed25519.Verify(r.pins.Keys[i][:], r.statement, signature[:]) || !time.Now().Before(principal.ExpiresAt) || assignmentReviewExpired(ctx) {
 		return ErrUnauthorized
 	}
@@ -82,7 +83,7 @@ func (r *teardownApprovalRound) context(ctx context.Context) (context.Context, e
 	defer r.mu.Unlock()
 	req, ok := audit.RequestFrom(ctx)
 	a := r.approvals
-	if !ok || r.sealed || !teardownRequesterMatches(ctx, r.pins.Scope.Actor) || req.AuthSessionID != a.sessions[0] ||
+	if !ok || r.sealed || r.current != nil && !r.current() || !teardownRequesterMatches(ctx, r.pins.Scope.Actor) || req.AuthSessionID != a.sessions[0] ||
 		!time.Now().Before(a.expires[0]) || !time.Now().Before(a.expires[1]) || assignmentReviewExpired(ctx) {
 		return nil, ErrUnauthorized
 	}
@@ -142,8 +143,19 @@ func collectTeardownApprovals(ctx context.Context, p teardownExportPins, stateme
 	expected, err := review.verify(step, inv)
 	actual := sha256.Sum256(round.statement)
 	if err != nil || expected != hex.EncodeToString(actual[:]) || !window.live(step) ||
-		review.commit(step, expected) != nil || !window.live(step) ||
-		collector(step, bytes.Clone(round.statement), round.submit) != nil || !window.live(step) {
+		review.commit(step, expected) != nil || !window.live(step) {
+		return ctx, zero, ErrUnauthorized
+	}
+	// A commitment may block while the source, witness or administrator
+	// state changes. Never offer an inventory that no longer reconstructs.
+	current, err := review.verify(step, inv)
+	if err != nil || current != expected || !window.live(step) {
+		return ctx, zero, ErrUnauthorized
+	}
+	// A retained submit callback must expire with this collection even
+	// if the caller later supplies a fresh authenticated request.
+	round.current = func() bool { return window.live(step) }
+	if collector(step, bytes.Clone(round.statement), round.submit) != nil || !window.live(step) {
 		return ctx, zero, ErrUnauthorized
 	}
 	bound, err := round.context(ctx)

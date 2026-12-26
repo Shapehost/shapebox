@@ -313,6 +313,34 @@ func TestTeardownSessionHandoff(t *testing.T) {
 				if attempts != 1 {
 					t.Fatal("expected one commitment attempt")
 				}
+				drift := review
+				changedScope := false
+				drift.source = func(context.Context) (teardownReviewScope, error) {
+					if changedScope {
+						return teardownReviewScope{}, ErrConflict
+					}
+					return scope, nil
+				}
+				drift.commit = func(context.Context, string) error { changedScope = true; return nil }
+				block("scope changed during commitment", withTeardownApprovalReview(request, drift), statement)
+				if !changedScope {
+					t.Fatal("commitment callback not reached")
+				}
+				aborted := review
+				aborted.commit = func(context.Context, string) error { return nil }
+				var late func() error
+				abandon := WithTeardownSessionCollector(request, func(step context.Context, body []byte, submit func(context.Context, auth.Principal, []byte) error) error {
+					pair, err := approve(step, body)
+					if err != nil {
+						t.Fatal(err)
+					}
+					late = func() error { return submit(admins.requests[0], admins.principals[0], pair[0]) }
+					return ErrConflict
+				})
+				block("aborted collector", withTeardownApprovalReview(abandon, aborted), statement)
+				if late == nil || late() == nil {
+					t.Fatal("abandoned round accepted a new approval")
+				}
 				request = withTeardownApprovalReview(request, review)
 				if history == "authorized" {
 					signed, err := s.reviewTeardownJournal(request, source, sign, time.Now)
