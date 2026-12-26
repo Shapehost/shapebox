@@ -16,7 +16,7 @@ import (
 )
 
 func TestRestoreStoppedSwap(t *testing.T) {
-	for _, fault := range []string{"mixed", "reopen", "backup", "authority", "late_journal", "late_files", "verify", "reload", "transition",
+	for _, fault := range []string{"mixed", "reopen", "backup", "units_pin", "config_pin", "authority", "late_journal", "late_files", "verify", "reload", "transition",
 		"reload_authority", "reload_marker", "reload_files", "reload_transition"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx := t.Context()
@@ -137,8 +137,25 @@ func TestRestoreStoppedSwap(t *testing.T) {
 			for i := range 6 {
 				in.prior = append(in.prior, tail.Proof.IntentTime.Add(time.Duration(i)*time.Second))
 			}
+			input := *files
+			changedPin := fault == "units_pin" || fault == "config_pin"
+			var interrupted upgradeFormScan
+			if changedPin {
+				// The same directory through another descriptor passes the file
+				// review, but cannot be used by the locked replacement writer.
+				interrupted, err = files.scan(ctx)
+				journalOK(t, err)
+				pin := &input.units
+				if fault == "config_pin" {
+					pin = &input.config
+				}
+				other, e := os.Open((*pin).Name())
+				journalOK(t, e)
+				defer other.Close()
+				*pin = other
+			}
 			start := time.Now().UTC()
-			after, err := restoreStoppedSwap(ctx, roots, *files, before, in, tail.Proof, plan, held, stopped, check, revalidate, manager)
+			after, err := restoreStoppedSwap(ctx, roots, input, before, in, tail.Proof, plan, held, stopped, check, revalidate, manager)
 			if fault == "mixed" {
 				journalOK(t, err)
 				current, e := scanUpgradeRecords(data)
@@ -180,7 +197,16 @@ func TestRestoreStoppedSwap(t *testing.T) {
 				t.Fatal("reloads", reloads)
 			}
 			_, e := os.Stat(intent)
-			wantIntent := fault != "reopen" && fault != "backup" && fault != "authority"
+			if changedPin {
+				_, _, confirmErr := files.confirm(ctx, interrupted)
+				journalOK(t, confirmErr)
+				current, scanErr := scanUpgradeRecords(data)
+				journalOK(t, scanErr)
+				if !reflect.DeepEqual(current, held) {
+					t.Fatal("journal changed after directory pin mismatch")
+				}
+			}
+			wantIntent := !changedPin && fault != "reopen" && fault != "backup" && fault != "authority"
 			if wantIntent && e != nil || !wantIntent && !os.IsNotExist(e) {
 				t.Fatal("intent", e)
 			}

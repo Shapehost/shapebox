@@ -11622,3 +11622,25 @@ compiled for Linux AMD64. The local worker run stopped at the Linux
 [ordering errors](../../reports/m0-10-checkpoint-identity-2026-12-14.md#setup-and-clock-ordering-on-26-december)
 reproduced in simulation. Installed Android and two-host runs still
 require separate authorized capacity.
+
+### Installer continuity and restart checks on 26 December
+
+**S05.** The [hosted Python job](https://github.com/Shapehost/shapebox/actions/runs/51890683259/job/160431167529)
+at `e85eb6280` passed the original ten replay tests. All twelve local
+tests passed after adding [previous journal checks](../../runbooks/release-n-format4.md#replay-control-plane-file-evidence-offline).
+Of 25 length pairs, five allow the same prefix and four advance a single
+file. The other sixteen refuse. The operator still supplies the prior
+journal and its pin. No host files were installed.
+
+**S08.** Two [directory checks](../../design/upgrade-interruption-review.md#directory-checks-before-rollback-intent)
+compiled for Linux AMD64. The service lock runner requires both by name.
+Linux execution remains pending.
+
+**S12.** Four inventory and three cleanup tests passed locally. Twelve
+helper observations with inconsistent approval or scope refused across
+both generation outcomes. The [R2 procedure](../../runbooks/m1-follow-on-release-n.md)
+still requires independent installed observations.
+
+**S32.** The [separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51891717156/job/160434464088)
+at `01cc31736` passed all four wrong-plan and three stale-receipt startup
+cases by name. The authorized recovery drill remains open.

@@ -2,7 +2,8 @@
 
 Supply an absolute private fixture directory containing installer.json,
 journal.json and observed.json, plus their independently retained pins.
-The installer pin is its review_sha256. The other two pins cover the raw files.
+The installer pin is its review_sha256. All evidence pins cover raw files.
+For a single step also supply previous.json and --previous-journal-sha256.
 """
 import argparse
 import os
@@ -18,7 +19,7 @@ from release_n_backup_plan import checked_installer, decode  # noqa: E402
 from release_n_build import Refused, SHA_RE, record_text, require  # noqa: E402
 
 
-def check_replay(cp, journal, observed):
+def check_replay(cp, journal, observed, previous=None):
     """Return the next path in a validated release layout without adopting files."""
     targets = {}
     for name in ('control-plane', 'control-plane-recovery', 'shapebox'):
@@ -77,15 +78,24 @@ def check_replay(cp, journal, observed):
     paths = list(targets)
     completed = len(recorded)
     require(list(recorded) == paths[:completed], 'journal is not an installation prefix')
+    if previous is not None:
+        # Validate types first. JSON booleans compare equal to integers in Python.
+        prior = inventory(previous, 'previous journal')
+        require(completed in (len(prior), len(prior) + 1)
+                and previous == dict(journal, files=journal['files'][:len(prior)]),
+                'journal did not preserve the previous step')
     # Even a byte-identical next file lacks a completed journal entry.
     require(current == recorded, 'managed inventory differs from journal')
     return dict(completed=completed, next_path=paths[completed] if completed < len(paths) else None)
 
 
-def review(directory, review_pin, journal_pin, observed_pin):
+def review(directory, review_pin, journal_pin, observed_pin, previous_pin=None):
     with stage.private_directory(directory, os.geteuid()) as fd:
         before = os.fstat(fd).st_ctime_ns
-        require(set(os.listdir(fd)) == {'installer.json', 'journal.json', 'observed.json'},
+        expected = {'installer.json', 'journal.json', 'observed.json'}
+        if previous_pin is not None:
+            expected.add('previous.json')
+        require(set(os.listdir(fd)) == expected,
                 'unexpected files')
         plan = checked_installer(sweep.read(fd, 'installer.json', 1 << 20), review_pin)
         cp = plan['control_plane']
@@ -99,12 +109,16 @@ def review(directory, review_pin, journal_pin, observed_pin):
             require(record.pop('review_sha256') == review_pin, 'different installer review')
             return record
 
+        previous = bound_record('previous.json', previous_pin) if previous_pin is not None else None
         decision = check_replay(cp, bound_record('journal.json', journal_pin),
-                                bound_record('observed.json', observed_pin))
+                                bound_record('observed.json', observed_pin), previous)
         require(os.fstat(fd).st_ctime_ns == before, 'fixture changed')
     result = dict(scope='offline-control-plane-file-replay', applicable=False,
                   review_sha256=review_pin, journal_sha256=journal_pin,
                   observed_sha256=observed_pin, **decision)
+    if previous_pin is not None:
+        result['previous_journal_sha256'] = previous_pin
+        result['previous_completed'] = len(previous['files'])
     result['replay_sha256'] = installer.digest(record_text(result).encode())
     return result
 
@@ -113,10 +127,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for name in ('fixture', 'review-sha256', 'journal-sha256', 'observed-sha256'):
         parser.add_argument('--' + name, required=True)
+    parser.add_argument('--previous-journal-sha256')
     parser.add_argument('--replay-sha256')
     args = parser.parse_args(argv)
     try:
-        result = review(args.fixture, args.review_sha256, args.journal_sha256, args.observed_sha256)
+        result = review(args.fixture, args.review_sha256, args.journal_sha256, args.observed_sha256,
+                        args.previous_journal_sha256)
         if args.replay_sha256 is not None:
             require(result['replay_sha256'] == args.replay_sha256, 'replay changed')
     except (Refused, stage.Refused, OSError, ValueError, KeyError, TypeError, RecursionError):

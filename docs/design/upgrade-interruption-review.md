@@ -1103,3 +1103,14 @@ any new sync. The supervisor repeats the inspection after refusal.
 The [Linux runner](../../scripts/ci/service-lock-tests.sh) requires each
 named pass. This covers process death with a running kernel. A power loss
 or a live service handoff requires separate evidence.
+
+## Directory checks before rollback intent
+
+After a stopped swap fails, the writer must hold the original locked
+unit and configuration directory descriptors before recording rollback
+intent. Reopening the same paths can reproduce the file inventory while
+failing the replacement writer's descriptor check. In that case the
+writer returns `ErrRecoveryRequired` with the swap journal unchanged.
+The Linux suite requires both `TestRestoreStoppedSwap/units_pin` and
+`TestRestoreStoppedSwap/config_pin`. Each compares the interrupted files,
+backups and journal again and checks that no reload occurred.

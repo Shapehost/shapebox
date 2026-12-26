@@ -198,6 +198,17 @@ python3.12 -IB scripts/lab/release_n_cp_replay.py --fixture "$DIR" \
   --review-sha256 "$REVIEW" --journal-sha256 "$JOURNAL" --observed-sha256 "$OBSERVED"
 ```
 
+The three files establish a snapshot. For each continuation, add a fourth
+file named `previous.json` containing the exact journal from the last
+successful review. Apply the same ownership, mode and link rules. Supply
+its independently retained pin with `--previous-journal-sha256 "$PREVIOUS"`.
+Keep that pin outside the new evidence directory. The reader accepts
+the same entries or one additional path in order. It refuses regression,
+skipped steps, changes to prior file identities and changes to the host,
+configuration, release review or account. Retain the current journal and
+its pin for the next step. The reader cannot establish whether an operator
+supplied the latest journal.
+
 For identical evidence, repeat with `--replay-sha256` and the retained
 `replay_sha256`. Any difference requires a fresh review. Preserve unexpected
 files for investigation even if their bytes match. A null `next_path`

@@ -64,9 +64,11 @@ class ControlPlaneReplay(unittest.TestCase):
             observation = {'absent': missing, **observation}
         self.observed = write(self.directory / 'observed.json', encoded(observation))
 
-    def check(self, accepted=False, *, review=None, journal=None, observed=None, replay=None):
+    def check(self, accepted=False, *, review=None, journal=None, observed=None, replay=None, previous=None):
         argv = ['--fixture', str(self.directory), '--review-sha256', review or self.review,
                 '--journal-sha256', journal or self.journal, '--observed-sha256', observed or self.observed]
+        if previous is not None:
+            argv.extend(['--previous-journal-sha256', previous])
         if replay is not None:
             argv.extend(['--replay-sha256', replay])
         out, err = io.StringIO(), io.StringIO()
@@ -78,6 +80,38 @@ class ControlPlaneReplay(unittest.TestCase):
             return json.loads(out.getvalue())
         self.assertEqual((result, out.getvalue()), (2, ''))
         self.assertEqual(err.getvalue(), 'offline control-plane replay refused\n')
+
+    def test_step_continuity(self):
+        for old in range(5):
+            pin = write(self.directory / 'previous.json', encoded(dict(self.state, files=self.files[:old])))
+            for new in range(5):
+                with self.subTest(old=old, new=new):
+                    self.inputs(dict(self.state, files=self.files[:new]))
+                    if new not in (old, old + 1):
+                        self.check(previous=pin)
+                        continue
+                    result = self.check(True, previous=pin)
+                    self.assertEqual(result['previous_completed'], old)
+                    self.assertEqual(result['previous_journal_sha256'], pin)
+                    self.assertEqual(result['completed'], new)
+                    self.assertEqual(self.check(True, previous=pin, replay=result['replay_sha256']), result)
+
+    def test_previous_identity_and_pin(self):
+        path = self.directory / 'previous.json'
+        self.check(previous=self.journal)
+        original = self.check(True)['replay_sha256']
+        pin = write(path, encoded(self.state))
+        self.check()
+        self.check(previous='0'*64)
+        self.check(previous=pin, replay=original)
+        for key in ('machine_id_hash', 'config_sha256', 'review_sha256'):
+            self.check(previous=write(path, encoded(dict(self.state, **{key: 'f'*64}))))
+        for item, key, value in (('account', 'uid', 61004), ('files', 'inode', 999),
+                                 ('files', 'device', 12), ('files', 'uid', False)):
+            prior = copy.deepcopy(self.state)
+            target = prior[item] if item == 'account' else prior[item][0]
+            target[key] = value
+            self.check(previous=write(path, encoded(prior)))
 
     def test_every_prefix_and_replay(self):
         for count in range(len(self.files)+1):
