@@ -30,8 +30,16 @@ func admin(ctx context.Context, tx *sql.Tx, actor string) error {
 	return e
 }
 func member(ctx context.Context, tx *sql.Tx, actor, project string, write bool) error {
+	return checkMember(ctx, tx, actor, project, write, true)
+}
+
+func checkMember(ctx context.Context, tx *sql.Tx, actor, project string, write, lock bool) error {
 	var role string
-	e := tx.QueryRowContext(ctx, `SELECT m.role FROM project_memberships m JOIN auth_users u ON u.id=m.user_id JOIN projects p ON p.id=m.project_id WHERE u.id=$1 AND p.id=$2 AND u.disabled_at IS NULL FOR SHARE OF m,u,p`, actor, project).Scan(&role)
+	query := `SELECT m.role FROM project_memberships m JOIN auth_users u ON u.id=m.user_id JOIN projects p ON p.id=m.project_id WHERE u.id=$1 AND p.id=$2 AND u.disabled_at IS NULL`
+	if lock {
+		query += ` FOR SHARE OF m,u,p`
+	}
+	e := tx.QueryRowContext(ctx, query, actor, project).Scan(&role)
 	if errors.Is(e, sql.ErrNoRows) {
 		return ErrUnauthorized
 	}

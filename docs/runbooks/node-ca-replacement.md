@@ -283,7 +283,7 @@ Choose per machine. Both choices end in the same typed teardown
 | **Evacuate**: stop, snapshot, publish to the remote destination, delete; after [§5](#5-per-host-after-the-switch), restore from the publication | The machine's **disks**, as a verified remote publication | Running processes and RAM. A **new** machine ID, OS identity and SSH identity on restore ([managed restore](../publication-managed-restore.md)). Publication time and remote storage for every disk. Needs a publication destination on the node and on the target, and a Ready node: capture requires the machine `stopped` and the node at its qualified generation (`internal/machines/snapshot.go:207-223`) |
 | **Accept the loss**: stop, delete, delete its checkpoints and snapshots | Nothing | All of the machine's data on that node. Fastest |
 
-Evacuate, per machine (`cmd/shapebox/user.go:90` lists the commands; each
+Evacuate, per machine (`cmd/shapebox/user.go:93` lists the commands; each
 mutation takes a stable `--request`):
 
 ```sh
@@ -568,7 +568,7 @@ workspace. This is read from the source and not yet observed on a host (the
   checks drain, profile binding and retained top-level fleet routes.
   Keep runtime UID and GID allocations compatible with those routes.
 - The helper opens the workspace without a node ID
-  (`internal/hostruntime/fleet.go:81-145`). It binds the workspace to the
+  (`internal/hostruntime/fleet.go:81-193`). It binds the workspace to the
   exact smoke profile in `runtime-base-profile.json` for explicit shapes.
   **Re-install with the same smoke profile.** The helper repeats the
   [binding check](../../internal/hostruntime/workspace_profile.go)
@@ -670,7 +670,7 @@ shapebox user publication-collection-reassign … --project P --publication PUB 
 ```
 
 ([collector lost](../operator/publications.md#collection-when-the-collector-node-is-lost);
-flags at `cmd/shapebox/user.go:111-112`.)
+flags at `cmd/shapebox/user.go:141-142`.)
 
 ## 6. After the last host
 
@@ -740,11 +740,11 @@ receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:51-65
   before the switch. No margin is left.
 - **After a fenced restore, never load the source installation's CA**, active
   or verify-only, nor any CA with its key, when the receipt records
-  `node_ca_spki_sha256`. Startup refuses it (`internal/cprecovery/receipt.go:294-300`,
+  `node_ca_spki_sha256`. Startup refuses it (`internal/cprecovery/receipt.go:307-313`,
   `internal/cprecovery/receipt_ca_set.go:39-41`). A CA made by `node-ca-init`
   has a fresh key.
 - **The execution key does not change.** It must stay the receipt's
-  (`internal/cprecovery/receipt.go:291`).
+  (`internal/cprecovery/receipt.go:304`).
 - **A restored `REV_S3` control plane cannot replace its CA at all.** It
   requires the loaded CA to equal the receipt's ([§9](#9-rev_s3-control-planes-and-nodes)).
   Upgrade the control plane first.
