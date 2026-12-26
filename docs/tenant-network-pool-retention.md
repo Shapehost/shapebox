@@ -396,7 +396,7 @@ fixed `class` words: `owner_busy`, `pool_lock`, `in_flight_session`,
   - Its drain verifier passes: unknown owner subdirectories and non-journal
     file names are ignored.
 - The implementation PR adds this to `docs/operator/upgrade.md` under
-  "Rollback limits" (`docs/operator/upgrade.md:833-834`). The release notes say: do not roll back below
+  "Rollback limits" (`docs/operator/upgrade.md:876-897`). The release notes say: do not roll back below
   this release on a node that may need reboot registration.
 - No CP or wire change, and no migration. The CP never reads pool files.
 

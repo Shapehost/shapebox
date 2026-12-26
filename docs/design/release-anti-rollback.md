@@ -53,8 +53,8 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/shapebox/release.go:95-103`, `docs/design/node-service-upgrade.md:717-718` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:770-776` |
 | F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:109` |
-| F11 | The control plane applies migrations at startup or checks the migrated schema when roles are split. Unknown migrations block startup. The database security floor at startup is report-only. | `cmd/control-plane/main.go:107-111`, `cmd/control-plane/database_role.go:38-50`, `migrations/migrate.go:528`, `docs/operator/upgrade.md:214-219` |
-| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:251-256` |
+| F11 | The control plane applies migrations at startup or checks the migrated schema when roles are split. Unknown migrations block startup. The database security floor at startup is report-only. | `cmd/control-plane/main.go:107-111`, `cmd/control-plane/database_role.go:38-50`, `migrations/migrate.go:528`, `docs/operator/upgrade.md:237-251`, `docs/operator/upgrade.md:267-276` |
+| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:314-318` |
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:62-72`, `:291` |
 | F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:440`, `internal/nodeclient/revocation.go:35-39`, `internal/nodeclient/client.go:393` |
 | F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/runtimeartifacts/artifacts.go:14`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:152-158` |
@@ -214,7 +214,7 @@ Nothing lowers the floor implicitly. The proposed override:
   (#682, #726). The floor row is ordinary data in the backup, so a restore brings back the
   floor at backup time. A `pg_dump` archive loads table data before it creates
   triggers, so the "only rises" trigger does not block the restore. A backup taken with the
-  current release before an upgrade (`docs/operator/upgrade.md:251-255`) therefore holds
+  current release before an upgrade (`docs/operator/upgrade.md:314-318`) therefore holds
   the lower floor, and a DR restore of it runs the older CP, as today. Starting a newer CP on the
   restored database raises the row again. A fenced restore also revokes every node and
   writes fresh authority keys (K1, #698), so every node re-enrolls and starts at floor 0
