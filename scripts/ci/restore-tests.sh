@@ -72,6 +72,7 @@ run_cases ./internal/cprecovery 'ClientMajorPreflight|ManagedRoleRestore|Managed
   ClientMajorPreflight ManagedRoleRestore \
   ManagedRoleRestore/restore_equals_the_superuser_restore/{public,named} \
   ManagedRoleRestore/missing_privileges_are_refused_before_any_write \
+  ManagedRoleRestore/scratch_cleanup_waits_for_privileged_disconnect \
   ManagedRoleRestore/restore_check_as_a_CREATEDB_non-superuser \
   ManagedRolePublicSchemaVariants{,/grant_then_retry} ScheduledCopyAfterLocalRetention ScheduledHookPayloadChange ScheduledHookProcessExit
 # Each capture uses a new private PostgreSQL server and the real psql client.

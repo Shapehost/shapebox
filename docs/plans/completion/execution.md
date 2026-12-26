@@ -13104,3 +13104,25 @@ endpoint and review regressions, Linux AMD64 vet and test compilation
 passed. The Linux constructor tests still require hosted execution. The
 private constructor has no production launcher yet. This leaves service
 exclusion, real provisioning and the installed rollback drill open.
+
+## S08 witness verification and S32 cleanup on 26 December
+
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51966785416/job/160672275773)
+on `45e1e4283` recorded 56 modern restart dispatch passes, including
+the helper and swap paths and both custody failures. It also passed
+27 constructor, 24 archive, 12 witness custody and two listener cases.
+These predate the installed channel binding in `88abdbc72`.
+
+The [separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51967311182/job/160673932056)
+on `d9e42361b` refused scheduled verification because cleanup of a known
+scratch database was unverified. The job did not retain the PostgreSQL
+error code. A privileged session is one reproducible cause. With a
+privileged client connected, the former forced drop returned before
+disconnect in a disposable PostgreSQL 16.16 fixture. The managed owner
+now uses a [plain drop](../../runbooks/control-plane-backup-schedule.md)
+under the existing cleanup deadline. The regression observed the active
+drop before disconnecting the client and checked the absence of both
+identifiers. The scheduled verification, refusal before writes, rename
+and reuse checks passed. Both schema comparisons matched 132 tables and
+both temporary clusters stopped. This covers scratch restore verification
+only. Installed recovery remains held.

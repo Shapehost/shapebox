@@ -117,7 +117,13 @@ CREATE ROLE shapebox_backup_verify LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOREP
 
 That is enough on a managed PostgreSQL service too (OPS-09, OPS-18). The role
 owns each scratch database it creates, which gives it everything the restore
-needs there. It drops that database `WITH (FORCE)` as its owner. The check
+needs there. After the restore clients close, the owner issues a plain
+`DROP DATABASE`. PostgreSQL can wait for departing clients without asking
+the verifier to signal privileged sessions. If a connection persists,
+cleanup can fail. The job reports success only after verifying that both
+the scratch name and the original OID are absent. Investigate remaining
+connections and verify the identity before any manual cleanup. Keep the
+verifier unprivileged. The check
 runs the same privilege pre-flight as a real restore (see
 [managed PostgreSQL role](disaster-recovery.md#managed-postgresql-role)), so
 a passing check also proves the restore's statements apply as a
