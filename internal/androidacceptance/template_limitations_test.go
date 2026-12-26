@@ -2,6 +2,8 @@ package androidacceptance
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/androidruntime"
@@ -30,7 +32,10 @@ func TestTemplateLimitationsBeforeAdmission(t *testing.T) {
 		"network":             func(l *androidruntime.Limitations) { l.GuestNetwork = "bridged" },
 		"missing_abi_refusal": func(l *androidruntime.Limitations) { l.PreinstallABIRefusal = "" },
 		"missing_disclosures": func(l *androidruntime.Limitations) { l.Statements = nil },
-		"unknown_version":     func(l *androidruntime.Limitations) { l.Version++ },
+		"missing_viewer_limit": func(l *androidruntime.Limitations) {
+			l.Statements = slices.DeleteFunc(l.Statements, func(s string) bool { return strings.Contains(s, "RFB viewer") })
+		},
+		"unknown_version": func(l *androidruntime.Limitations) { l.Version++ },
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld()
