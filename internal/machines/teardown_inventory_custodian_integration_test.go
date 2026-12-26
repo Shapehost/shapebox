@@ -75,10 +75,10 @@ func (c *restartCustodian) requestPin(t *testing.T) {
 
 // The responder can request a challenge only. The supervisor answers
 // the custodian's two independent scope reads over this separate pipe.
-func (c *restartCustodian) challenge(t *testing.T, ctx context.Context, nonce [32]byte, scope teardownReviewScope, source teardownReviewSource, late bool) restartFrame {
+func (c *restartCustodian) challenge(t *testing.T, ctx context.Context, nonce [32]byte, scope teardownReviewScope, sources [2]teardownReviewSource, late bool) restartFrame {
 	t.Helper()
 	if c.reopened != nil {
-		if late || source == nil || scope.Installation != c.reopened.restart.Installation {
+		if late || sources[0] == nil || scope.Installation != c.reopened.restart.Installation {
 			t.Fatal("unexpected service custody input")
 		}
 		return c.reopened.challenge(t, ctx, nonce)
@@ -102,6 +102,10 @@ func (c *restartCustodian) challenge(t *testing.T, ctx context.Context, nonce [3
 		}
 		if reply.Kind != "observe" || reads >= 2 {
 			t.Fatal("unexpected custody stage")
+		}
+		source := sources[reads]
+		if source == nil && sources[1-reads] != nil {
+			t.Fatal("missing paired enrollment observer")
 		}
 		reads++
 		current := scope
