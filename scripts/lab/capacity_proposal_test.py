@@ -83,7 +83,7 @@ class RecordedRunTests(unittest.TestCase):
         records = {name: {"rows": 10, "sha256": "a" * 64}
                    for name in ("samples.jsonl", "events.jsonl", "streams.jsonl")}
         records["events.jsonl"]["rows"] = 30
-        self.run.update(record_version=1, records=records, duration="20m0s",
+        self.run.update(record_version=1, records=records, duration="20m0s", targets=["control-plane"],
                         mix=dict(create=3, checkpoint_cycle=0, storage_pressure=0, stream=1),
                         steady_start="2026-12-10T10:01:00.123456789Z",
                         drain_start="2026-12-10T10:21:00.123456900Z")
@@ -92,6 +92,8 @@ class RecordedRunTests(unittest.TestCase):
         self.rep.update(samples_by_phase={"baseline": 1, "steady": 8, "final": 1},
                         streams=[dict(kind="terminal", sessions=10, failures=0, streams=10, steps=20, integrity_failures=0)])
         self.rep["actions"].append(dict(action="stream_terminal", count=10, failures=0, p99_seconds=1))
+        self.rep["trends"][0].update(baseline=500, final=800)
+        self.rep["checks"].append(dict(name="process_evidence", target="control-plane", status="pass"))
         self.rep["checks"].append(dict(name="stream_integrity", status="pass"))
         self.rep["checks"].append(dict(name="stream_sessions", status="pass", final=10))
         for a in self.rep["actions"]:
@@ -105,6 +107,66 @@ class RecordedRunTests(unittest.TestCase):
         lad = Ladder(self)
         lad.put(0, 1, rep or self.rep, run or self.run)
         return lad.build()[1]
+
+    def test_recorded_process_targets_and_rss(self):
+        for targets in ([], None, ["node"], ["control-plane"] * 2, ["control-plane", "node"]):
+            with self.subTest(targets=targets), self.assertRaises(cp.ReceiptError):
+                self.build(run=dict(self.run, targets=targets))
+        for name in ("process_evidence", "gc_pause_p99"):
+            check = next(c for c in self.rep["checks"] if c["name"] == name)
+            other = [c for c in self.rep["checks"] if c is not check]
+            for extra in ([], [check, check], [dict(check, target="node")], [dict(check, status="skipped")]):
+                with self.subTest(name=name, extra=extra), self.assertRaises(cp.ReceiptError):
+                    self.build(rep=dict(self.rep, checks=other + extra))
+        trend = self.rep["trends"][0]
+        for trends in (None, {}, [None], [], [trend, trend], [dict(trend, target="node")],
+                       [dict(trend, baseline=1001)], [dict(trend, final=1001)], [dict(trend, baseline=0)],
+                       [dict(trend, final=0)], [dict(trend, max=2000.5)], [dict(trend, max="2000")],
+                       [dict(trend, max=-1)], [dict(trend, final=True)]):
+            with self.subTest(trends=trends), self.assertRaises(cp.ReceiptError):
+                self.build(rep=dict(self.rep, trends=trends))
+
+    def test_recorded_gc_uses_zero_and_checks_tolerance(self):
+        gc = next(c for c in self.rep["checks"] if c["name"] == "gc_pause_p99")
+        del gc["final"]
+        lad = Ladder(self)
+        lad.put(0, 1, self.rep, self.run)
+        text, have = lad.build()
+        self.assertTrue(have)
+        self.assertIn("0.000 s at the final sample", rows(text)["`gc_pause_p99`, `control-plane`"])
+        for tol in (None, {}, {"gc_pause_p99_seconds": False}, {"gc_pause_p99_seconds": "0.1"}):
+            with self.subTest(tolerance=tol), self.assertRaises(cp.ReceiptError):
+                self.build(run=dict(self.run, tolerances=tol))
+        for pause in (None, True, "0.05", -1, 0.101):
+            gc["final"] = pause
+            with self.subTest(pause=pause), self.assertRaises(cp.ReceiptError):
+                self.build()
+        gc["final"] = 0.1
+        self.assertTrue(self.build())
+        gc["status"], self.rep["pass"] = "fail", False
+        with self.assertRaises(cp.ReceiptError):
+            self.build()
+        gc["final"] = 0.101
+        self.assertFalse(self.build())
+
+    def test_failed_process_and_missing_endpoints_end_ladder(self):
+        self.rep["pass"] = False
+        self.rep["checks"] = [c for c in self.rep["checks"] if c["name"] != "gc_pause_p99"]
+        self.rep["checks"].append(dict(name="leak_checks", target="control-plane", status="fail",
+                                       detail="no successful baseline or final sample"))
+        self.rep["trends"][0]["baseline"] = 0
+        self.assertFalse(self.build())
+        self.rep["checks"].pop()
+        next(c for c in self.rep["checks"] if c["name"] == "process_evidence")["status"] = "fail"
+        self.rep["trends"] = None
+        self.assertFalse(self.build())
+
+    def test_recorded_running_peak(self):
+        for peak in (None, True, -1, 0.5, "1", 2**63):
+            with self.subTest(peak=peak), self.assertRaisesRegex(cp.ReceiptError, "peak_running_machines"):
+                self.build(rep=dict(self.rep, capacity=dict(peak_running_machines=peak)))
+        for peak in (0, 4.0):
+            self.assertTrue(self.build(rep=dict(self.rep, capacity=dict(peak_running_machines=peak))))
 
     def test_workload_verdicts_belong_to_this_recording(self):
         for weight, name in (("storage_pressure", "run_storage_pressure"),

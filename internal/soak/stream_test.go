@@ -38,7 +38,17 @@ func (s *streamCluster) Stream(ctx context.Context, spec streamdriver.Spec) stre
 	var h streamdriver.Histogram
 	h.Observe(0.004)
 	h.Observe(0.2)
-	return streamdriver.Result{Kind: spec.Kind, Seconds: 0.01, Streams: 1, Steps: 2, Bytes: 100, Latency: h, Close: streamdriver.ClientClosed, Closes: map[string]int{"client_closed": 1}}
+	res := streamdriver.Result{Kind: spec.Kind, Seconds: 0.21, Streams: 1, Steps: 2, Bytes: 100, Latency: h, Close: streamdriver.ClientClosed, Closes: map[string]int{"client_closed": 1}}
+	if spec.Kind == streamdriver.File {
+		if err := spec.Validate(); err != nil {
+			return streamdriver.Result{Kind: spec.Kind, Error: "invalid_spec"}
+		}
+		res.Streams = 2
+		res.Bytes = 2 * int64(spec.PayloadBytes)
+		res.Close = streamdriver.Close{Category: "session_ended"}
+		res.Closes = map[string]int{"session_ended": 2}
+	}
+	return res
 }
 
 func runStreams(t *testing.T, api API, f *fakeCluster, mutate func(*Config)) (Report, Config) {
@@ -123,7 +133,11 @@ func TestStreamActionRecordsSessions(t *testing.T) {
 	total := 0
 	for _, s := range rep.Streams {
 		total += s.Sessions
-		if s.Steps != 2*s.Sessions || s.P50 != 0.005 || s.P99 != 0.2 || s.Max != 0.2 || s.Closes["client_closed"] != s.Sessions || s.Failures != 0 {
+		closed := s.Closes["client_closed"] == s.Sessions
+		if s.Kind == "file" {
+			closed = s.Closes["session_ended"] == 2*s.Sessions && s.Bytes == int64(s.Sessions)*(128<<10)
+		}
+		if s.Steps != 2*s.Sessions || s.P50 != 0.005 || s.P99 != 0.2 || s.Max != 0.2 || !closed || s.Failures != 0 {
 			t.Fatalf("stats %+v", s)
 		}
 	}
@@ -144,7 +158,7 @@ func TestStreamActionRecordsSessions(t *testing.T) {
 func TestStreamFailuresFailTheRun(t *testing.T) {
 	f := newFakeCluster()
 	api := &streamCluster{fakeCluster: f, result: func(spec streamdriver.Spec) streamdriver.Result {
-		return streamdriver.Result{Kind: spec.Kind, Steps: 1, IntegrityFailures: 1, Error: "integrity"}
+		return streamdriver.Result{Kind: spec.Kind, Streams: 2, Steps: 1, Bytes: 64 << 10, Latency: testStepLatency(1), IntegrityFailures: 1, Error: "integrity"}
 	}}
 	rep, c := runStreams(t, api, f, func(c *Config) { c.Stream = &StreamConfig{Kinds: []string{"file"}} })
 	if rep.Pass || check(rep, "stream_integrity").Status != "fail" || check(rep, "stream_integrity").Final == 0 || check(rep, "action_failure_ratio").Status != "fail" {
@@ -674,7 +688,7 @@ func TestStreamCreditMatchesRunner(t *testing.T) {
 	a.finalReserved = a.baselineReserved
 	a.streamKinds = []string{"terminal"}
 	b.streamKinds = []string{"desktop"}
-	good := StreamRecord{Time: at(6), Phase: PhaseSteady, Worker: 2, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1}}
+	good := StreamRecord{Time: at(6), Phase: PhaseSteady, Worker: 2, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1, Latency: testStepLatency(1)}}
 	b.streams = []StreamRecord{good}
 	b.streams[0].Kind = streamdriver.Desktop
 	peer := writeRun(t, b)
@@ -702,6 +716,36 @@ func TestStreamCreditMatchesRunner(t *testing.T) {
 			both, err := Combine([]string{peer, dir})
 			if c := check(both, "run_stream_sessions"); err != nil || c == nil || c.Target != "A" || both.Pass != want || c.Status != statusOf(want) || check(both, "stream_sessions").Final != 1+check(single, "stream_sessions").Final {
 				t.Fatalf("combined: %v %+v", err, both.Checks)
+			}
+		})
+	}
+}
+
+func TestRecordedStepLatencyFields(t *testing.T) {
+	dir := t.TempDir()
+	h := testStepLatency(2)
+	h.Sum, h.Max = 0, 0
+	raw, err := json.Marshal(StreamRecord{Result: streamdriver.Result{Steps: 2, Latency: h}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, line := range map[string]string{
+		"explicit zero": string(raw),
+		"no max":        strings.Replace(string(raw), `,"max":0`, "", 1),
+		"no sum":        strings.Replace(string(raw), `,"sum":0`, "", 1),
+		"null bucket":   strings.Replace(string(raw), `[2,0,`, `[2,null,`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(dir, StreamsFile), []byte(line+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := ReadStreams(dir)
+			if name == "explicit zero" {
+				if err != nil || len(rows) != 1 || !rows[0].validStepLatency() {
+					t.Fatalf("zero reading: %v %+v", err, rows)
+				}
+			} else if err == nil {
+				t.Fatal("accepted incomplete latency")
 			}
 		})
 	}

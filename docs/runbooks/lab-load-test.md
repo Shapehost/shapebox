@@ -361,6 +361,13 @@ The harness can omit a zero weight. Passing requires at least one attempt
 and verification of every attempt. One unverified restore fails the run
 even when the verified count is positive.
 
+For version 1, retain the process verdict for every target. Compare
+the resident memory peak with both endpoints and the final garbage
+collection pause with the recorded tolerance. Go omits the final value
+when the pause is zero. Keep the check itself. Review the running
+machine count on every successful control-plane scrape and investigate
+any extra labels before using the peak for a proposal.
+
 A failed verdict stops the ladder even if another tenant passes. Missing,
 skipped, duplicate or contradictory evidence gives exit 2. If a version 1
 report predates these checks, regenerate it from that tenant's original

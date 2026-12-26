@@ -422,6 +422,68 @@ def _check_workloads(rel, run, report):
             all_attempts=attempts)
 
 
+def _check_processes(rel, run, report):
+    # A successful recorded_run includes steady scrapes for every target.
+    # processEvidence checks the gauges on every successful scrape.
+    targets = run.get("targets")
+    if (not isinstance(targets, list) or not targets
+            or not all(isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", t) for t in targets)
+            or len(set(targets)) != len(targets)):
+        raise ReceiptError(f"{rel}: invalid process targets")
+    targets = set(targets)
+    checks = report["checks"]
+
+    def by_target(rows, key, name):
+        result = {}
+        for row in rows:
+            if row.get(key) != name:
+                continue
+            target = row.get("target")
+            if not isinstance(target, str) or target not in targets or target in result:
+                raise ReceiptError(f"{rel}: unknown or repeated {name} target")
+            result[target] = row
+        return result
+
+    processes = by_target(checks, "name", "process_evidence")
+    if processes.keys() != targets or any(c["status"] == "skipped" for c in processes.values()):
+        raise ReceiptError(f"{rel}: incomplete process_evidence checks")
+    gc = by_target(checks, "name", "gc_pause_p99")
+    trends = report.get("trends")
+    if trends is None:  # nil Go slice when all process observations failed
+        trends = []
+    if not isinstance(trends, list) or not all(isinstance(row, dict) for row in trends):
+        raise ReceiptError(f"{rel}: invalid process trends")
+    rss = by_target(trends, "metric", RSS_METRIC)
+    tolerances = run.get("tolerances")
+    tol = tolerances.get("gc_pause_p99_seconds") if isinstance(tolerances, dict) else None
+    for target, process in processes.items():
+        if process["status"] == "fail":
+            if target in gc:
+                raise ReceiptError(f"{rel}: gc_pause_p99 despite failed process_evidence")
+            continue
+        # evaluate skips the GC check without both leak endpoints. trends
+        # still includes steady RSS and leaves an absent baseline at zero.
+        missing = any(c["name"] == "leak_checks" and c.get("target") == target
+                      and c["status"] == "fail" and c.get("detail") == "no successful baseline or final sample"
+                      for c in checks)
+        trend = rss.get(target, {})
+        baseline, maximum, final = (trend.get(k) for k in ("baseline", "max", "final"))
+        if (not all(type(v) in (int, float) and 0 <= v <= sys.float_info.max / RSS_ALERT_MARGIN
+                    and int(v) == v for v in (baseline, maximum, final))
+                or (not missing and baseline == 0) or not baseline <= maximum or not 0 < final <= maximum):
+            raise ReceiptError(f"{rel}: inconsistent RSS trend for {target}")
+        if missing:
+            if target in gc:
+                raise ReceiptError(f"{rel}: gc_pause_p99 without leak endpoints")
+            continue
+        check = gc.get(target, {})
+        pause = check.get("final", 0)  # Check.Final is omitted at zero.
+        if (type(tol) not in (int, float) or not -sys.float_info.max <= tol <= sys.float_info.max
+                or type(pause) not in (int, float) or not 0 <= pause <= sys.float_info.max
+                or check.get("status") != ("pass" if pause <= tol else "fail")):
+            raise ReceiptError(f"{rel}: inconsistent gc_pause_p99 for {target}")
+
+
 def _steady_window(rel, run):
     start, steady, drain, end = (_timestamp_ns(run.get(k), rel, k) for k in ("started", "steady_start", "drain_start", "finished"))
     if run.get("interrupted") or not start <= steady < drain <= end:
@@ -464,6 +526,11 @@ def _check_recording(rel, run, report):
         return
     _check_totals(rel, records, report)
     _check_workloads(rel, run, report)
+    _check_processes(rel, run, report)
+    capacity = report.get("capacity")
+    peak = capacity.get("peak_running_machines") if isinstance(capacity, dict) else None
+    if type(peak) not in (int, float) or not 0 <= peak < 2**63 or int(peak) != peak:
+        raise ReceiptError(f"{rel}: invalid peak_running_machines")
     steady, drain = _steady_window(rel, run)
     elapsed = report.get("steady_seconds")
     # Go renders duration.Seconds() as a float, but the configured minimum
@@ -639,7 +706,7 @@ def _gc(tenants):
         for c in t.report.get("checks") or []:
             if c.get("name") != "gc_pause_p99":
                 continue
-            target, v = c.get("target"), c.get("final")
+            target, v = c.get("target"), c.get("final", 0 if "record_version" in t.run else None)
             if v is None:
                 continue
             v = float(v)

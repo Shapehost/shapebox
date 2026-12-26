@@ -177,3 +177,22 @@ The 108 Python proposal tests passed with warnings treated as errors.
 The Go guest session, snapshot budget and reconciliation tests passed
 three times with the race detector. These synthetic reports supply no
 installed capacity point or soak duration.
+
+## Machine and process readings on 26 December
+
+At `4d5d131de` an additional labeled running series could inflate the
+peak. Duplicate samples could overwrite one another and negative or
+fractional counts could pass. The [scrape tests](../../internal/soak/accounting_scrape_test.go)
+and [replay tests](../../internal/soak/capacity_evidence_test.go) now
+reject these cases. The peak uses only the exact running series. When
+machine states appear, every successful scrape of that target must
+include running, even at zero. Legacy recordings without the entire
+family remain readable.
+
+A temporary comparison passed 17 Go fixture reports to the Python
+process checker. Removing the process verdict or garbage collection
+check in turn caused 34 refusals. The version 1 recording preserved the
+zero pause omitted by Go during serialization. The other 16 reports
+were unversioned and retained the earlier treatment of absent readings.
+The proposal suite passed 112 tests with warnings treated as errors.
+No installed measurement or D-06 decision follows from this comparison.

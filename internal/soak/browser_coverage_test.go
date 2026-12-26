@@ -10,13 +10,14 @@ import (
 func TestSharedBrowserCoverage(t *testing.T) {
 	a, b := overlapping()
 	rec := func(m int) StreamRecord {
-		return StreamRecord{Time: at(m), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1}}
+		return StreamRecord{Time: at(m), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1, Latency: testStepLatency(1)}}
 	}
 	a.streamKinds = []string{"terminal"}
 	b.streamKinds = []string{"terminal", "file"}
 	a.streams = []StreamRecord{rec(3), rec(5), rec(8)}
 	b.streams = []StreamRecord{rec(7), rec(9), rec(10), rec(12)}
 	b.streams[1].Steps = 0
+	b.streams[1].Latency = streamdriver.Histogram{}
 	da, db := writeRun(t, a), writeRun(t, b)
 	one, err := BuildReport(da)
 	if err != nil || one.Observation == nil || len(one.Observation.Browser) != 1 || one.Observation.Browser[0].Completions != 3 {
@@ -48,7 +49,7 @@ func TestSharedBrowserCoverage(t *testing.T) {
 
 func TestBrowserCoverageRequiresMatchedTraffic(t *testing.T) {
 	a, _ := overlapping()
-	a.streams = []StreamRecord{{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1}}}
+	a.streams = []StreamRecord{{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1, Latency: testStepLatency(1)}}}
 	a.explicitStreamEvents = true
 	r, err := BuildReport(writeRun(t, a))
 	if err != nil || r.Observation == nil || len(r.Observation.Browser) != 3 {

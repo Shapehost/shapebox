@@ -396,6 +396,12 @@ func checkIncidentCounter(target string, t *targetSamples, name, metric string, 
 	add(c)
 }
 
+const runningGauge = `shapebox_machines{state="running"}`
+
+func validMachineCount(n float64) bool {
+	return n >= 0 && n < 1<<63 && math.Trunc(n) == n
+}
+
 // Unlike operation counts, the control plane emits all resource gauges
 // even when idle. A missing value cannot establish a zero reservation.
 func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
@@ -409,7 +415,10 @@ func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
 		holdKeys[`shapebox_storage_holds_disk_mib{kind="`+kind+`"}`] = "holds_disk_mib_" + kind
 	}
 	holdsValid := true
-	var scrapes, snapshots int
+	// countStates emits a running gauge even at zero. Older recordings
+	// can omit the entire family, but partial coverage loses the peak.
+	var statesObserved bool
+	var scrapes, snapshots, running int
 	valid := true
 	for _, s := range t.all {
 		if !s.OK {
@@ -451,6 +460,18 @@ func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
 					}
 					continue
 				}
+				if k == "shapebox_machines" || strings.HasPrefix(k, "shapebox_machines{") {
+					statesObserved = true
+					state := parseKey(k).labels["state"]
+					if k != `shapebox_machines{state="`+state+`"}` ||
+						(state != "other" && !slices.Contains(machines.MachineStates, state)) || !validMachineCount(value) {
+						observed, valid = true, false
+					}
+					if k == runningGauge {
+						running++
+					}
+					continue
+				}
 				// Reject extra label variants that sum or byLabel would pool.
 				if strings.HasPrefix(k, "shapebox_capacity_") || strings.HasPrefix(k, timestamp) || strings.HasPrefix(k, "shapebox_storage_holds") {
 					switch parseKey(k).name {
@@ -468,6 +489,9 @@ func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
 		}
 		valid = valid && count == 7
 		holdsValid = holdsValid && holds == len(holdKeys)
+	}
+	if statesObserved && running != scrapes {
+		observed, valid = true, false
 	}
 	if observed {
 		valid = valid && (snapshots == 0 || snapshots == scrapes)
@@ -1061,7 +1085,7 @@ func capacity(names []string, targets map[string]*targetSamples) Capacity {
 				c.PeakReserved = byLabel(v, "shapebox_capacity_reserved", "resource")
 				c.AllocatableAtPeak = byLabel(v, "shapebox_capacity_allocatable", "resource")
 			}
-			if m, ok := sum(v, "shapebox_machines", func(l map[string]string) bool { return l["state"] == "running" }); ok {
+			if m, ok := v[runningGauge]; ok && validMachineCount(m) {
 				c.PeakRunningMachines = math.Max(c.PeakRunningMachines, m)
 			}
 			for k, x := range byLabel(v, "shapebox_storage_holds", "kind") {

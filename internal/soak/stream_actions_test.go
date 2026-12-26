@@ -10,7 +10,7 @@ import (
 func TestStreamActionReconciliation(t *testing.T) {
 	a, b := overlapping()
 	a.finalReserved = a.baselineReserved
-	ok := StreamRecord{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1}}
+	ok := StreamRecord{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1, Latency: testStepLatency(1)}}
 	failed := StreamRecord{Time: at(6), Phase: PhaseSteady, Worker: 2, Machine: "m00002", Result: streamdriver.Result{Kind: streamdriver.File, Error: "capacity"}}
 	b.streams = []StreamRecord{ok}
 	peer := writeRun(t, b)

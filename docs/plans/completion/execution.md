@@ -11771,3 +11771,12 @@ and LNX-17 still require installed proof. No cleanup was authorized.
 **S23.** The [node job at `a8c25555a`](https://github.com/Shapehost/shapebox/actions/runs/51897140065/job/160451832389)
 passed both lost seal report formats, both delayed reply positions,
 terminal acknowledgement and recovery after release.
+
+### Soak and capacity replay on 26 December
+
+**S35 and S34.** The [stream checks](../../reports/s35-soak-evidence-2026-12-14.md#file-transfers-and-step-latency-on-26-december)
+verify transfer bytes and latency evidence before crediting sessions.
+The [capacity comparison](../../reports/s34-recording-accounting-2026-12-14.md#machine-and-process-readings-on-26-december)
+checked running counts, resident memory and garbage collection pauses.
+OPS-01 and OPS-02 still need the approved uninterrupted soak, installed
+capacity ladder and owner review.
