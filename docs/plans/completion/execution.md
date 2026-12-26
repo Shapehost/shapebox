@@ -13350,3 +13350,17 @@ on `d987987ee` passed both localhelper runs. The [Linux job](https://github.com/
 on `a4a9b4fd5` passed all 17 hierarchy transitions, three dispatch
 refusals, 12 startup generation rechecks and 20 candidate limit cases.
 These are fixture results. Installed interruption proof remains open.
+
+## S08 listener integration on 26 December
+
+The [startup job](https://github.com/Shapehost/shapebox/actions/runs/51976157533/job/160701931970)
+on `268e605e6` passed both localhelper runs and all twelve generation
+rechecks. The [release review job](https://github.com/Shapehost/shapebox/actions/runs/51976950338/job/160704389797)
+on `91df349c6` passed all 22 release support cases.
+
+Both [listener paths](../../design/upgrade-interruption-review.md#two-rollback-readiness-signals-on-26-december)
+now derive registration using the stopped observer. Linux AMD64 vet
+and test compilation passed. Eight source readiness and four single-use
+capture cases await Linux execution. The registration fixture now scans
+the same underlying replacement files on both sides and requires the
+complete attempt to match. No installed supervisor or restart was run.

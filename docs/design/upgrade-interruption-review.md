@@ -1427,3 +1427,25 @@ receives no proposed registration. The operator must still confirm the
 running restart independently. A supervisor must supply exclusion,
 trusted stage times and captured file identities before either installed
 listener can use this path. No installed hold changes.
+
+## Two rollback readiness signals on 26 December
+
+Before shutdown, the invocation listener checks the running source
+against its own fleet lease and signals source capture. Only then can
+the supervisor proceed to shutdown. On forward success it must cancel
+the waiting listener. On rollback, each supervisor waits independently
+for the stopped observations. Neither wait may depend on the operator
+connection, selector publication or node dispatch.
+
+The [installed inputs](../../internal/serviceinstall/upgrade_restore_input_linux.go)
+freeze issuer, catalog, enrollment and CA pins before waiting. A single
+wait can supply stage evidence and original file identities. Its result
+has no registration, fleet sample, enrolled certificate or CA field.
+Each path uses its original source sample, real helper probes and the
+authenticated journal prefix to derive the registration. The invocation
+listener can then answer the coordinator's separate readiness request.
+The coordinator checks this response before contacting the installer.
+
+The supervisor still needs to capture stage events and enforce service
+exclusion for the lifetime of the attempt. The entry points remain
+internal. Installed resource-envelope upgrades remain disabled.

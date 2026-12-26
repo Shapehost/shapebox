@@ -31,20 +31,25 @@ func (s restoredObserverState) identityPin() (observerIdentity, error) {
 // node, writer ownership, fleet, and replacement files for the whole call.
 type restoredCapture struct {
 	fleet       restoredFleetSource
-	identity    observerIdentity
 	certificate [32]byte
 	nodeCA      []byte
-	historical  string
-	times       []time.Time
-	target      upgradeJournalStamp
-	forms       upgradeFormFiles
-	helperFrom  uint64
+	stoppedEvidence
 }
 
-func (s restoredObserverState) prepareObserver(ctx context.Context, c restoredCapture, w upgradeIssuerWitness, catalog upgradeCurrentSource, prior upgradeIssuerHead, rows []string, health helperHealthReview, protected func(context.Context) error) (modernRestartObserver, error) {
+// Only fields that become available after source capture cross the wait.
+type stoppedEvidence struct {
+	identity   observerIdentity
+	historical string
+	times      []time.Time
+	target     upgradeJournalStamp
+	forms      upgradeFormFiles
+	helperFrom uint64
+}
+
+func (s restoredObserverState) prepareObserver(ctx context.Context, c restoredCapture, w upgradeIssuerWitness, catalog upgradeCurrentSource, prior upgradeIssuerHead, rows []string, healthFor func(restoredPrefix) helperHealthReview, protected func(context.Context) error) (modernRestartObserver, error) {
 	var zero modernRestartObserver
 	n := len(c.times)
-	if upgradeReviewExpired(ctx) || protected == nil || s.data == nil || s.agent == nil || n != 7 && n != 9 || len(c.nodeCA) > nodepki.MaxPEMBytes || c.certificate == [32]byte{} || c.helperFrom <= c.fleet.captured || !validHash(c.identity.digest) {
+	if upgradeReviewExpired(ctx) || healthFor == nil || protected == nil || s.data == nil || s.agent == nil || n != 7 && n != 9 || len(c.nodeCA) > nodepki.MaxPEMBytes || c.certificate == [32]byte{} || c.helperFrom <= c.fleet.captured || !validHash(c.identity.digest) {
 		return zero, ErrRecoveryRequired
 	}
 	c.nodeCA = slices.Clone(c.nodeCA)
@@ -89,6 +94,7 @@ func (s restoredObserverState) prepareObserver(ctx context.Context, c restoredCa
 		}
 		return nil
 	}
+	health := healthFor(prefix)
 	helper, generation, err := health.verifyRestored(ctx, p, plan, c.fleet.process, c.helperFrom, check)
 	if err != nil || !c.fleet.matches(p, c.fleet.reviewed, helper) || check(ctx) != nil {
 		return zero, ErrRecoveryRequired

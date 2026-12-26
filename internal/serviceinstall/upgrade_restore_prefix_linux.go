@@ -14,6 +14,8 @@ import (
 // Historical evidence, including intent time, comes from independent
 // capture. No stage timestamps can be recovered from the journal.
 type restoredPrefix struct {
+	settled upgradeReplayHistory
+	tail    upgradeInterruptedTail
 	journal *interruptedJournal
 	proof   upgradeHistoricalProof
 	plan    upgradeJournalPlan
@@ -55,11 +57,13 @@ func (state restoredObserverState) reviewPrefix(ctx context.Context, w upgradeIs
 		return zero, ErrRecoveryRequired
 	}
 	tail := upgradeInterruptedTail{NodeID: s.NodeID, Reviewed: reviewed, Directory: dir, Proof: proof, Records: records, Exhaustive: true, Reopen: upgradeMarkerAbsent, Pending: upgradeMarkerAbsent}
+	var settled upgradeReplayHistory
 	scan := func(snapshot upgradeSnapshot, verify verifyUpgradeRecords) (upgradeConsumption, error) {
 		h, err := before.settledPrefix(snapshot, proof.HeadReceiptSHA256, verify)
 		if err != nil || checkUpgradeRollbackIntent(h, tail) != nil {
 			return nil, ErrRecoveryRequired
 		}
+		settled = h
 		return consumedUpgradeAuthorizations(h, snapshot.HeadSHA256)
 	}
 	pins, head, err := w.verifyIntentHistory(ctx, s, scan, prior, rows, records["plan.json"], reviewed, proof)
@@ -71,5 +75,5 @@ func (state restoredObserverState) reviewPrefix(ctx context.Context, w upgradeIs
 	if err != nil || !reflect.DeepEqual(before, after) || !intact() {
 		return zero, ErrRecoveryRequired
 	}
-	return restoredPrefix{journal: before, proof: proof, plan: plan, records: records, pins: pins, head: head, source: source}, nil
+	return restoredPrefix{settled: settled, tail: tail, journal: before, proof: proof, plan: plan, records: records, pins: pins, head: head, source: source}, nil
 }

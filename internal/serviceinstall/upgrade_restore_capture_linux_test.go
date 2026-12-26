@@ -50,7 +50,10 @@ func TestRestoredCapture(t *testing.T) {
 			journalOK(t, err)
 			files := pinnedUpgradeFormFixture(t, f.r.forms.files[0], f.r.forms.files[1])
 			files.forwarding = f.proof.Installed.Forwarding != nil
-			capture := restoredCapture{fleet: fleet, identity: pin, certificate: pins.certificate, nodeCA: pins.nodeCA, historical: string(upgradeJSON(t, f.proof)), times: f.evidence.times, target: f.in.target, forms: *files, helperFrom: f.window.from - 250}
+			f.r.forms, err = files.scan(ctx)
+			journalOK(t, err)
+			f.in.backups = files.backups
+			capture := restoredCapture{fleet: fleet, certificate: pins.certificate, nodeCA: pins.nodeCA, stoppedEvidence: stoppedEvidence{identity: pin, historical: string(upgradeJSON(t, f.proof)), times: f.evidence.times, target: f.in.target, forms: *files, helperFrom: f.window.from - 250}}
 			c.s.modernSources = map[string]string{f.source.manifest: f.source.agent}
 			g := f.proof.Generation
 			g.CgroupInode = f.units.cgroupInode
@@ -103,7 +106,12 @@ func TestRestoredCapture(t *testing.T) {
 				}
 				return nil
 			}
-			got, err := f.state.prepareObserver(ctx, capture, c.w, c.s, c.prior, c.rows, health, guard)
+			got, err := f.state.prepareObserver(ctx, capture, c.w, c.s, c.prior, c.rows, func(prefix restoredPrefix) helperHealthReview {
+				if len(prefix.settled.Attempts) != 0 || prefix.tail.Reviewed != f.in.reviewed || len(prefix.tail.Records) != n+2 {
+					t.Fatal("unbound journal")
+				}
+				return health
+			}, guard)
 			if name != "swap" && name != "helper" {
 				if err == nil || got.registration.Valid() || got.records != nil {
 					t.Fatal("accepted uncertain capture")
@@ -114,6 +122,9 @@ func TestRestoredCapture(t *testing.T) {
 			issuer := upgradeIssuerHead{len(c.rows), hash([]byte(c.rows[len(c.rows)-1]))}
 			want, err := f.r.rollbackRegistration(ctx, f.in, f.proof, f.plan, pins, agent, f.source, issuer, g.CgroupInode, g.SHA256(), guard)
 			journalOK(t, err)
+			if !(&modernObservation{modernRestartObserver: got}).matchesAttempt(f.r, f.in, f.attempt) {
+				t.Fatal("observer does not match writer attempt")
+			}
 			if !sampled || got.registration != want || want.Sequence != 18 || got.helper != f.helper || got.operator != nil || got.retain != nil || !agent.intact() || !upgradeAgentRecordAbsent(identity.state, upgradeReportMarkerName) {
 				t.Fatal("registration or custody mismatch")
 			}
