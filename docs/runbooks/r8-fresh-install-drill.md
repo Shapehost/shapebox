@@ -919,6 +919,10 @@ This synthetic example illustrates the format.
   helper. Only legacy records omit all five. In the example the earlier
   Firecracker copy took 80 ms and the interrupted jailer copy took 11 ms.
   This does not establish the cause. Use `artifact: null` for a missing event.
+  The reviewer checks work through the latest possible occurrence of
+  the interrupted item. For example, a root clone cannot include time
+  verifying data or copying the optional initrd. Repeated items and
+  legacy records can leave the exact interruption point ambiguous.
 - Record the direct result, watch, inventory, journal and reservation
   before any cleanup stop. Require verified absence for a negative field.
   Check that compute was released and disk ownership remains.

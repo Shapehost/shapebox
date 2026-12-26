@@ -11740,3 +11740,11 @@ passed all nine managed and seven unmanaged cases of
 `TestUpgradeBackupProcessDeath`. The [host runtime job at `5303fe4dd`](https://github.com/Shapehost/shapebox/actions/runs/51895458274/job/160446456593)
 passed all five clock order cases including reversed observations and
 the exact duration boundary. Installed restart and clock checks remain open.
+
+### Interrupted launch on 26 December
+
+**S13.** The [create review](../../reports/launch-cancellation-2026-12-16.md#interrupted-create-on-26-december)
+now rejects work after interruption. The helper checks cancellation
+after workspace creation and ownership changes. PostgreSQL 16 verified
+reservation accounting through authorization retries, stop and deletion
+with simulated runtime observations. LNX-25 remains open.
