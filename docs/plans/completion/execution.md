@@ -11957,3 +11957,19 @@ readiness that precedes the measured resume. M0-10 needs installed
 cycles. The [paired Linux builds for the #1437 test merge](../../reports/merged-build-2026-12-14.md#cleanup-and-teardown-test-merge-on-26-december)
 matched before these changes. Their disposable signatures provide no
 production signing approval.
+
+## Gate recommendations and Linux verification on 26 December
+
+At `62fe6a5cc` the [G0 and G4 reviewers](../../reports/g0-g4-review-2026-12-26.md)
+recommended holding both gates. A separate recount of the disk campaign
+matched all 100 cycle IDs, 99 collections and zero failed events.
+The current register and the baseline ledger differ on eight of 117
+assigned findings. LAB-12, LAB-17, LAB-57, SNP-21 and SNP-24 now have
+fixed status, SNP-25 is an accepted risk and SNP-59 and SNP-60 require
+lab evidence. The baseline columns remain unchanged.
+
+**S04.** The [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51907847990/job/160486020530)
+ran on test merge `da03969f67d09367401363058958b2778de3ad04` for #1436.
+All 15 `TestTeardownColdInstallationSource` subtests passed, including
+`late_actor_demoted`, `late_admin_demoted` and `late_append`. These are
+fixture results. They grant no authority to alter retained records.
