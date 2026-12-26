@@ -11681,3 +11681,15 @@ The clock and guest transport selection passed ten shuffled race runs.
 accepted the real Go client's loopback output and refused incorrect
 byte counts. Five Linux bundle tests remain unverified in this run.
 Neither result supplies an installed cycle for M0-08 or M0-09.
+
+### Restore accounting and applied shutdown replay on 26 December
+
+**S23.** All fourteen pinned worker recovery cases passed on Linux
+at `4dc38acc6`. The [accounting test](../../reports/m4-recovery-2026-12-16.md#helper-failure-accounting-on-26-december)
+passed three times with PostgreSQL. Linux execution of the two new
+worker backoff cases is pending.
+
+**S13.** The [node job](https://github.com/Shapehost/shapebox/actions/runs/51894706269/job/160444047092)
+at `d9a3cd92c` passed all seven `TestRuntimeReportAppliedStopAfterRestart`
+cases, including recovery of the original applied receipt while flushing
+a pending report. The host journal checks run in a separate job.
