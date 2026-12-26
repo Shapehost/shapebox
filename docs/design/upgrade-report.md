@@ -1254,6 +1254,17 @@ encoding, the receipt chain link, source and restored generations, anchor
 and heartbeat window. The signed inventory review still verifies the
 complete history and release authority.
 
+For modern rollback the [witness archive](../../internal/serviceinstall/upgrade_witness_archive.go)
+publishes the health digest to an independent custodian after local
+sync and readback. Reserve a separate namespace for these digests.
+Keep the operator confirmation, witness file and signed inventory
+in separate stores. Read the digest twice
+around each reopen and check file and directory identity again after
+the second read. If publication loses its reply, keep the file and
+require recovery. A missing pin cannot be inferred from local bytes.
+Historical reads may outlive certificate expiry. Live observation
+still has to finish within the original attempt deadline.
+
 The [process test](../../internal/serviceinstall/upgrade_rollback_cold_test.go)
 sends synthetic evidence to a writer through a pipe. The writer returns
 only a digest and exits. The parent compares that digest with the original
@@ -1619,6 +1630,16 @@ failure. A retained journal cannot initiate another start. The private
 operator integration must supply an independent observer, an authenticated
 confirmation waiter and a reader for the retained observation. Administrator
 credentials stay on the operator side.
+
+The [operator constructor](../../internal/serviceinstall/upgrade_witness_operator_linux.go)
+binds the private witness directory to the reviewed node and plan.
+The locked preflight checks that binding before shutdown. When rollback
+is selected, the supervisor must provide an independent stopped observation
+and a reader for the operator's committed confirmation. The constructor
+installs the local journal, process and generation readers and checks
+the stopped helper and delegated cgroup before arming. The observer
+captures a fresh baseline after registration. No operator credentials
+or raw confirmation archive belong on the node.
 
 The [dispatch sequence](../../internal/serviceinstall/upgrade_restore_dispatch_linux.go)
 uses one deadline for registration, observation, node startup and receipt

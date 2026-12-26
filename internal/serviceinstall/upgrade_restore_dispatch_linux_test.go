@@ -56,7 +56,7 @@ func TestModernRestartDispatch(t *testing.T) {
 		"return_regression":    "accept",
 		"return_expired":       "accept",
 	}
-	faults := []string{"swap", "helper", "prepare", "observer_registration", "observer_identity_rename", "listen", "publish", "selector", "stopped", "missing_continuity", "registration_drift", "selector_drift", "selector_during_check", "late_cgroup", "late_helper", "late_lock", "continuity_cancel", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_marker_after", "observer_replaced_state", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"}
+	faults := []string{"archive_ack", "archive_pin", "swap", "helper", "prepare", "observer_registration", "observer_identity_rename", "listen", "publish", "selector", "stopped", "missing_continuity", "registration_drift", "selector_drift", "selector_during_check", "late_cgroup", "late_helper", "late_lock", "continuity_cancel", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_marker_after", "observer_replaced_state", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"}
 	faults = append(faults, slices.Sorted(maps.Keys(stopBefore))...)
 	for _, fault := range faults {
 		t.Run(fault, func(t *testing.T) {
@@ -222,6 +222,49 @@ func TestModernRestartDispatch(t *testing.T) {
 					}
 					return retained, nil
 				},
+			}
+			// Run successful dispatches through the durable store as well.
+			// Simulate only the external digest custodian, with no view of
+			// the receipt or journal. Each writer check must reload the file.
+			if fault == "swap" || fault == "helper" || fault == "archive_ack" || fault == "archive_pin" {
+				path := t.TempDir()
+				journalOK(t, os.Chmod(path, 0700))
+				dir, err := os.Open(path)
+				journalOK(t, err)
+				defer dir.Close()
+				var pin string
+				archive := rollbackWitnessArchive{dir: dir, node: reg.Node, plan: reg.Binding.PlanSHA256,
+					publish: func(_ context.Context, digest string) error {
+						if pin != "" {
+							t.Fatal("duplicate witness publication")
+						}
+						pin = digest
+						if fault == "archive_ack" {
+							return ErrRecoveryRequired
+						}
+						return nil
+					},
+					current: func(context.Context) (string, error) {
+						if fault == "archive_pin" && loads > 0 {
+							return "", ErrRecoveryRequired
+						}
+						return pin, nil
+					},
+				}
+				retain := review.observer.retain
+				review.observer.retain = func(step context.Context, e rollbackWitnessEvidence) error {
+					if err := retain(step, e); err != nil {
+						return err
+					}
+					return archive.retain(step, e)
+				}
+				review.load = func(step context.Context) (rollbackWitnessEvidence, error) {
+					loads++
+					if loads == 1 {
+						journalOK(t, record("load"))
+					}
+					return archive.load(step)
+				}
 			}
 			peer := &dispatchTestPeer{
 				authorize: func(_ context.Context, pid int, id string) error {
@@ -465,6 +508,14 @@ func TestModernRestartDispatch(t *testing.T) {
 				t.Fatal("did not stop at injected failure", events)
 			}
 			switch fault {
+			case "archive_ack", "archive_pin":
+				expect := slices.Index(phases, "load")
+				if fault == "archive_pin" {
+					expect++
+				}
+				if _, err := os.Lstat(filepath.Join(f.dir, "receipt.json")); !os.IsNotExist(err) || !selector.Intact() || !slices.Equal(events, phases[:expect]) {
+					t.Fatal("lost witness advanced publication", events, err)
+				}
 			case "missing_continuity":
 				if len(events) != 0 || checks != 0 || stops != 1 {
 					t.Fatal("operator contacted without continuity", events)

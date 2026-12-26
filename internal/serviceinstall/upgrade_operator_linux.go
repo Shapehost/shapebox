@@ -14,6 +14,7 @@ import (
 // This type carries no control-plane session or operator credentials.
 type installedOperator struct {
 	listener UpgradeListener
+	witness  rollbackWitnessArchive
 	observer func(context.Context) (modernRestartObserver, error)
 	load     func(context.Context) (rollbackWitnessEvidence, error)
 	used     atomic.Bool

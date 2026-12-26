@@ -13052,3 +13052,19 @@ clock errors and regressions, observer ordering and expiry. Linux AMD64
 vet, test compilation and shell syntax checks passed locally. Only the
 fixture calls this window. Installed legacy rollback still stops at the
 restored helper and has no node restart acceptance.
+
+### S08 independent rollback evidence on 26 December
+
+At 243327db8 the [Linux service lock job](https://github.com/Shapehost/shapebox/actions/runs/51964588387/job/160665315162)
+passed all ten additional modern dispatch cases, including rejection of
+a process that began after the job returned.
+
+The [modern archive](../../design/upgrade-report.md#retaining-restart-observations-across-process-exit)
+checks an independently published digest on both sides of each read.
+The local archive tests passed 24 cases with synthetic evidence, including
+cold reopen, lost publication reply and replacement by identical bytes.
+Linux AMD64 vet and test compilation passed. The Linux suite now requires
+the operator constructor cases and checks the real local archive in the
+dispatch fixture with simulated digest custody. Installed dispatch still
+needs an independently provisioned witness and operator confirmation
+reader, service exclusion and a trusted launcher. No lab state changed.
