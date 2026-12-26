@@ -11281,3 +11281,19 @@ passed at `d2074f28e` before the adapter. At `42cf74c56` the
 records passes for `TestScheduledCopyAfterLocalRetention`,
 `TestScheduledHookProcessExit` and `TestScheduledHookPayloadChange`.
 Independent copy custody and installed recovery remain open.
+
+### Cold handoff approvals on 26 December
+
+The [cold process handoff](../../design/teardown-freshness.md#cold-handoff-approvals-on-26-december)
+passed under the PostgreSQL 16 race detector with separate signing
+processes for restart, lost reply, pin drift and seed drift. All ten
+restart probes passed. The lost reply recorded nine predecessor and
+eleven successor witness processes. The seven paired handoff cases
+also passed. Paired issuer restart recorded 127 witness processes for
+custody and 161 for signing. Both clusters stopped after temporary role
+and database cleanup.
+
+Native and Linux amd64 integration vet, Linux test compilation and
+joint runner syntax passed. The isolated Linux job must still verify
+the two approval accounts in the extended cold comparison and joint
+lost reply. This work grants no authority to remove retained records.

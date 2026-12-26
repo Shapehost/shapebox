@@ -280,6 +280,10 @@ for name in TestColdSuccessorStream{,/verified,/zero,/short,/long,/missing_reque
   TestTeardownColdProcessHandoff{,/process_restart,/lost_reply,/pin_drift,/seed_drift} TestTeardownJointColdProcessHandoff; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
+for scenario in process_restart lost_reply pin_drift seed_drift; do
+  [[ $(grep -c "cold handoff verified detached approvals scenario=$scenario joint=false$" "$tmp/result") == 1 ]]
+done
+[[ $(grep -c 'cold handoff verified detached approvals scenario=lost_reply joint=true$' "$tmp/result") == 1 ]]
 for joint in false true; do
   grep -q "cold witness processes before=9 after=11 joint=$joint$" "$tmp/result"
 done
@@ -347,6 +351,7 @@ for restart in false true; do
 done
 grep -q 'detached enrollment observer verified both phases and withheld evidence without approval$' "$tmp/result"
 for scenario in detached extended; do
+  [[ $(grep -c "cold pair released with detached approvals for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointPairedInventory/$scenario [(]" "$tmp/result"
 done
 grep -q 'paired Linux review used 221 witness processes for TestTeardownJointPairedFixture$' "$tmp/result"

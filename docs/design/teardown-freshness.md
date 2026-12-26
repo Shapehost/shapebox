@@ -1614,10 +1614,10 @@ the pair. The existing database checks still determine whether the
 administrators remain eligible for disclosure.
 
 The Unix assignment and paired issuer restart tests use this path.
-The joint Linux comparisons use it with detached witnesses. The
-extended cold fault case retains its simulated approval pair. The
-coordinator still controls the expected digest and both processes run
-under the same account. Independent administrator authentication,
+The joint Linux comparisons use it even when the extended cold case
+simulates the assignment witness. The coordinator still controls the
+expected digest. In the local process fixture both signers run under
+the same account. Independent administrator authentication,
 retention and an installed review remain open.
 
 ### Linux approval accounts on 26 December
@@ -1641,8 +1641,7 @@ The parent checks the four-byte big-endian UID before reading the
 public key and requires the signature in that slot. Each child
 re-encodes the statement and checks the exact fields before comparing
 the digest. Only the local process fixture runs without separate
-accounts. The simulated approval path for the extended cold faults
-is unchanged. The UID check depends on the trusted fixture launcher.
+accounts. The UID check depends on the trusted fixture launcher.
 It provides no independent evidence of human authorization or custody.
 
 ### Retaining the approval statement before release on 26 December
@@ -1667,3 +1666,21 @@ original digest must still prevail. The fixture also tests each slot
 refusing separately and rejects reuse after every attempt. The coordinator
 still selects the initial inputs. Independent provisioning and installed
 review remain open.
+
+### Cold handoff approvals on 26 December
+
+The [cold process handoff](../../internal/machines/teardown_cold_source_integration_test.go)
+retains the approval statement after signing the inventory. Missing
+custody must stop release before either signer is called. The single
+release verifies both signatures again at the first custody observation
+and checks that exactly one export advanced the audit chain. Recovery
+uses the retained signatures after both signer processes have exited.
+
+The [Linux paired comparison](../../internal/machines/teardown_inventory_joint_integration_test.go)
+uses detached approvals for both cold scenarios. The extended fault
+probes still use the simulated assignment witness and main enrollment
+observer. Separating approval signing does not extend the replay budget
+of the witness. The runner requires distinct release records for both
+scenarios and one approval record for each process handoff. These are
+disposable fixtures. Retained installations still require independent
+custody and administrator review.

@@ -364,8 +364,8 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 		var approved *approvedTeardownExport
 		var authority teardownAssignmentAuthority
 		var nonces, serviceNonces map[[32]byte]bool
-		detached := !cold || detachedCold
-		if detached {
+		detachedWitness := !cold || detachedCold
+		if detachedWitness {
 			authority, nonces = restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
 		} else {
 			authority, _, nonces = testAssignmentAuthority(t, db, pool, ctx, scope)
@@ -409,17 +409,13 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 			serviceSource, serviceNonces = fresh()
 		}
 		review := signJointPairs(t, ctx, s, scope, key, pairs, source)
-		var pins teardownExportPins
-		var signApprovals teardownExportApprover
-		if detached {
-			var freeze func()
-			pins, freeze, signApprovals = detachedExportApprovals(t, db, pool, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
-				return teardownAssignmentReview{inventory: review.Signed}
-			}, -1)
-			freeze()
-		} else {
-			pins, signApprovals = testExportApprovals(t, db, scope, tip)
-		}
+		// The extended cold case uses an in-process assignment witness to
+		// stay within its replay budget. The two one-shot approval processes
+		// are independent of that witness and apply to every paired release.
+		pins, freeze, signApprovals := detachedExportApprovals(t, db, pool, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
+			return teardownAssignmentReview{inventory: review.Signed}
+		}, -1)
+		freeze()
 		approve := func(ctx context.Context, statement []byte) ([2][]byte, error) {
 			if approved != nil {
 				return [2][]byte{}, ErrConflict
@@ -434,6 +430,9 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 		released, refresh, err := s.releaseTeardownPairsWithRefresh(ctx, NewStore(pool), authority, pins, source, review.Signed, approve)
 		if err != nil || released == nil || refresh == nil || !bytes.Equal(released.Body, review.Signed.Body) || !bytes.Equal(released.Signature, review.Signed.Signature) {
 			t.Fatal("paired approval", err)
+		}
+		if cold {
+			t.Logf("cold pair released with detached approvals for %s", t.Name())
 		}
 		review.Signed = *released
 		exportSHA = review.ExportSHA256
@@ -758,7 +757,7 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 			}
 			send(jointtest.PairedRefreshResponse{Observation: observation, Signature: sig})
 		}
-		if detached {
+		if detachedWitness {
 			// Five for release, two for recovery, seven plain replies
 			// and nine reopened plans. Cold adds three plan replies,
 			// nine service walks and three service issuer exchanges.

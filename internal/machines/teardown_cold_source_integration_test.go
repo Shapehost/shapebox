@@ -254,7 +254,8 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	var issuer teardownAssignmentAuthority
 	var tip teardownAssignmentAnchor
 	var allNonces map[[32]byte]bool
-	if fixture != nil && fixture.publish != nil {
+	processHandoff := fixture != nil && fixture.publish != nil
+	if processHandoff {
 		_, tip = testAssignmentHeads(t, s.db, ctx, scope)
 		fixture.provision(ctx, reader, scope, tip, tip, nil)
 		issuer = fixture.assignment
@@ -279,7 +280,6 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 		return fetch(step, id, nonce)
 	}
 	issuer.Retained = tip
-	export, approve := testExportApprovals(t, s.db, scope, tip)
 	idle := func(step context.Context) {
 		t.Helper()
 		if step.Err() != nil || reader.db.Stats().InUse != 0 || s.db.Stats().InUse != 0 {
@@ -295,6 +295,17 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	}, time.Now)
 	if err != nil || signed == nil {
 		t.Fatal("paired review", err)
+	}
+	var export teardownExportPins
+	var approve teardownExportApprover
+	if processHandoff {
+		var freeze func()
+		export, freeze, approve = detachedExportApprovals(t, s.db, reader.db, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
+			return teardownAssignmentReview{inventory: *signed}
+		}, -1)
+		freeze()
+	} else {
+		export, approve = testExportApprovals(t, s.db, scope, tip)
 	}
 
 	// Simulate custody observing the committed export separately from
@@ -393,7 +404,8 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 				t.Fatal(err)
 			}
 			head := committed()
-			if fixture != nil && fixture.publish != nil {
+			if processHandoff {
+				t.Logf("cold handoff verified detached approvals scenario=%s joint=%t", name, node.directory != nil)
 				// Simulate a separately retained commit observation. Never adopt the
 				// response to a publisher challenge as the retained successor.
 				publisher.Retained = head
