@@ -431,11 +431,18 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	if in.prior[len(in.prior)-1].Before(in.prior[len(in.prior)-2]) {
 		return zero, ErrRecoveryRequired
 	}
+	observeStopped := func(step context.Context, id string, p Plan) (stoppedUpgradeUnits, error) {
+		sample, err := observeStoppedUpgrade(step, id, p)
+		if err != nil || proof.Generation.ResourceEnvelope != nil && (health.stack.hierarchy == nil || health.stack.hierarchy(step, sample, nil) != nil) {
+			return stoppedUpgradeUnits{}, ErrRecoveryRequired
+		}
+		return sample, nil
+	}
 	check := func(step context.Context) error {
 		if protected(step) != nil {
 			return ErrRecoveryRequired
 		}
-		sample, err := observeStoppedUpgrade(step, digest, installed)
+		sample, err := observeStopped(step, digest, installed)
 		if err != nil || !sample.sameStoppedStart(verified, proof.Host.MemoryTotalBytes) || !sample.validServices(installed, sample.process.pid) || !sample.process.pinned() || sample.process.digest != digest || sample.process.executable != target || sample.bootID != proof.Generation.BootID || exclusive(step) != nil || !roots.intact() {
 			return ErrRecoveryRequired
 		}
@@ -522,7 +529,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		},
 		recordStarted:  record(pin.record, true),
 		recordVerified: record(pin.recordVerified, false),
-		stopped:        observeStoppedUpgrade,
+		stopped:        observeStopped,
 		capture: func(step context.Context) (nodeHealthAttempt, error) {
 			return captureNodeHealth(step, roots.data, proof, plan, nodeConfig, nodeCA, certificate, lock)
 		},
@@ -534,6 +541,9 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		live: runningReportReview{func(step context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
 			sample, err := observeRunningUpgrade(step, installed, digest)
 			if err == nil && !released.Valid() {
+				if proof.Generation.ResourceEnvelope != nil && (health.stack.hierarchy == nil || health.stack.hierarchy(step, verified, &sample) != nil) {
+					return runningUpgradeUnits{}, ErrRecoveryRequired
+				}
 				selected = sample
 			}
 			return sample, err

@@ -28,6 +28,7 @@ type modernListener interface {
 	Close() error
 }
 type modernRestartDispatch struct {
+	hierarchy                         func(context.Context, stoppedUpgradeUnits, *runningUpgradeUnits) error
 	source                            modernNodeSource
 	agent                             upgradeJournalStamp
 	helper                            stoppedUpgradeUnits
@@ -50,7 +51,7 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 	if upgradeReviewExpired(ctx) || r.journal == nil || len(r.journal.attempts) == 0 || !in.stage.intact() || !reg.Valid() || reg.Sequence == math.MaxInt64 ||
 		!d.source.matches(in.pins, proof, plan) || !reg.RollbackIntent.Equal(r.intentAt) || reg.Binding.PlanSHA256 != in.reviewed ||
 		d.reader.clock == nil || d.reader.read == nil || d.live.observe == nil || d.live.generation == nil || d.prepare == nil || d.listen == nil || d.publish == nil ||
-		d.protected == nil || d.stopped == nil || d.unlock == nil || d.start == nil || d.identity == nil {
+		(proof.Generation.ResourceEnvelope != nil && d.hierarchy == nil) || d.protected == nil || d.stopped == nil || d.unlock == nil || d.start == nil || d.identity == nil {
 		return ErrRecoveryRequired
 	}
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
@@ -127,10 +128,11 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 		return ErrRecoveryRequired
 	}
 	defer peer.Close()
+	released := false
 	observe := d.live.observe
 	d.live.observe = func(current context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
 		units, err := observe(current, installed, digest)
-		if err != nil || units.node.started < dispatch || units.node.started > returned {
+		if err != nil || units.node.started < dispatch || units.node.started > returned || !released && proof.Generation.ResourceEnvelope != nil && d.hierarchy(current, d.helper, &units) != nil {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
 		return units, nil
@@ -174,7 +176,14 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 			posted = true
 			return c, nil
 		},
-		release: peer.Release}
+		release: func(ctx context.Context, c upgradegrant.RollbackHeartbeatConfirmation) error {
+			if err := peer.Release(ctx, c); err != nil {
+				return err
+			}
+			// Qualification may now populate the previously empty workload groups.
+			released = true
+			return nil
+		}}
 	units, err := hold.verify(step, proof, plan, reg, pid)
 	if err != nil || witness.review(step) != nil || running(step) != nil {
 		return ErrRecoveryRequired

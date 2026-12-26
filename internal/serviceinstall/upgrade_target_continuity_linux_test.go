@@ -24,6 +24,7 @@ func TestTargetResourceContinuity(t *testing.T) {
 		"source", "stamp", "changed_process", "invocation", "device", "original_group", "other_group",
 		"advance_during_probe", "regress_during_probe", "late_limit", "late_invocation",
 		"replaced_supervisor", "replaced_persistent",
+		"transition_retained", "transition_created", "transition_stopped_drift", "transition_device", "transition_node_inode", "transition_helper_inode", "transition_supervisor_inode", "transition_root", "transition_slice", "transition_forwarding", "transition_persistent", "transition_smoke", "transition_supervisor", "transition_limit", "transition_extra_member", "transition_missing_node", "transition_frozen",
 		"failed_advance", "failed_missing_target", "failed_missing_identity", "failed_zero_identity",
 		"failed_verified", "failed_wrong_link", "failed_pending", "failed_reopen",
 		"failed_replaced_supervisor", "failed_changed_invocation", "failed_intent_during_probe",
@@ -126,6 +127,70 @@ func TestTargetResourceContinuity(t *testing.T) {
 						Snapshot: installer.Snapshot{BootID: g.BootID, DataDir: f.e.Installed.Config.Installer.DataDir, ObservedAt: f.now, Status: "Blocked"},
 					}, nil
 				},
+			}
+			if strings.HasPrefix(name, "transition_") {
+				nodePath := dir + nodeMemoryCgroup
+				if name == "transition_created" {
+					journalOK(t, os.Rename(nodePath, dir+"/saved"))
+					sample.node.control = ""
+					sample.nodeMemory = strings.Replace(sample.nodeMemory, nodeMemoryCgroup, "", 1)
+				}
+				r.target = &targetResourcePin{sample, dev, ino, target}
+				journalOK(t, r.compare(t.Context(), root, prior, tail))
+				pinned = *r.identity
+				journalOK(t, pinned.checkTransition(root, tail.Proof, sample, nil))
+				if name == "transition_stopped_drift" {
+					replaceContinuityLeaf(t, dir, "replaced_persistent", pinned)
+					if pinned.checkTransition(root, tail.Proof, sample, nil) != ErrRecoveryRequired {
+						t.Fatal("replaced stopped group accepted")
+					}
+					return
+				}
+				if name == "transition_created" {
+					journalOK(t, os.Rename(dir+"/saved", nodePath))
+				}
+				journalOK(t, unix.Stat(nodePath, &st))
+				live := runningUpgradeUnits{helper: sample.helper, forwarding: sample.forwarding, process: sample.process, bootID: sample.bootID, cgroupDevice: dev, cgroupInode: ino, supervisorInode: pinned.groups[5], nodeInode: st.Ino}
+				live.node.MainPID, live.nodeProcess.pid, live.node.control = 8503, 8503, nodeMemoryCgroup
+				write(nodePath+"/cgroup.events", "populated 1\nfrozen 0\n")
+				write(nodePath+"/cgroup.procs", "8503\n")
+				want := error(ErrRecoveryRequired)
+				switch name {
+				case "transition_created", "transition_retained":
+					want = nil
+				case "transition_device":
+					live.cgroupDevice++
+				case "transition_node_inode":
+					live.nodeInode++
+				case "transition_helper_inode":
+					live.cgroupInode++
+				case "transition_supervisor_inode":
+					live.supervisorInode++
+				case "transition_root":
+					pinned.groups[0]++
+				case "transition_slice":
+					pinned.groups[1]++
+				case "transition_forwarding":
+					pinned.forwarding++
+				case "transition_persistent":
+					replaceContinuityLeaf(t, dir, "replaced_persistent", pinned)
+				case "transition_smoke":
+					replaceContinuityLeaf(t, dir, "replaced_smoke", pinned)
+				case "transition_supervisor":
+					replaceContinuityLeaf(t, dir, "replaced_supervisor", pinned)
+				case "transition_limit":
+					write(nodePath+"/memory.max", "1\n")
+				case "transition_extra_member":
+					write(nodePath+"/cgroup.procs", "8503\n8504\n")
+				case "transition_missing_node":
+					journalOK(t, os.Rename(nodePath, dir+"/missing"))
+				case "transition_frozen":
+					write(dir+helperMemoryCgroup+"/smoke/cgroup.freeze", "1\n")
+				}
+				if got := pinned.checkTransition(root, tail.Proof, sample, &live); got != want {
+					t.Fatal("unexpected hierarchy result", got)
+				}
+				return
 			}
 			if strings.HasPrefix(name, "failed_") {
 				// Pin the target hierarchy under the ordinary forward review.
@@ -291,6 +356,8 @@ func replaceContinuityLeaf(t *testing.T, dir, name string, pinned stoppedResourc
 	leaf := "supervisor"
 	if name == "replaced_persistent" {
 		leaf = "persistent"
+	} else if name == "replaced_smoke" {
+		leaf = "smoke"
 	}
 	path := dir + helperMemoryCgroup + "/" + leaf
 	var before, after unix.Stat_t

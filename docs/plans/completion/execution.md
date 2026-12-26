@@ -13252,3 +13252,34 @@ The [Linux manager job](https://github.com/Shapehost/shapebox/actions/runs/51971
 passed 11 freshness cases and 24 reload cases at `18e31160f`, including
 the missing reader and stale manager. These fixtures do not demonstrate
 installed exclusion.
+
+## S08 hierarchy through startup on 26 December
+
+Linux AMD64 vet and test compilation passed for the [startup hierarchy
+checks](../../design/upgrade-interruption-review.md#cgroup-identities-through-controlled-startup-on-26-december).
+Seventeen transition cases and three rollback dispatch refusals await
+Linux execution. The tests include an initially absent node group,
+replacement of apparently identical helper subgroups and loss of
+continuity immediately before rollback release. Installed action remains
+disabled for resource envelopes.
+
+The [operator integration job](https://github.com/Shapehost/shapebox/actions/runs/51969538169/job/160681042853)
+on `de9488df2` passed all 11 flow cases including observer rollback.
+Three compiled control planes confirmed mutual TLS heartbeats and
+stopped cleanly.
+
+The [route guard](https://github.com/Shapehost/shapebox/actions/runs/51972881784/job/160691578536)
+failed on the new candidate limits GET. The same failure occurred on
+`5de9dc75e` and reproduced locally. The corrected inventory accounts
+for 121 routes. The JSON body harness covers 114. The candidate limits
+query has a separate [fuzz test](../../../internal/localhelper/candidate_limits_test.go)
+that passed seven seeds and 34,593 local executions. Hosted confirmation
+remains pending.
+
+## S32 scratch cleanup diagnostics on 26 December
+
+The [PostgreSQL 16 restore job](https://github.com/Shapehost/shapebox/actions/runs/51973946852/job/160694931663)
+on `5de9dc75e` passed both 132-table comparisons, privileged disconnect
+and managed owner verification with CREATEDB. The name and OID test
+passed in 5.57 seconds including the active-client diagnostic. Both
+temporary clusters stopped. This fixture leaves installed recovery open.

@@ -89,7 +89,8 @@ func (m installedModernRollback) restart(ctx context.Context, r *restoredSwap, i
 	}
 	identity := agent.identity
 	dispatch := modernRestartDispatch{
-		source: m.source, agent: identity.stateStamp, helper: helper, prepare: m.prepare, protected: stable,
+		hierarchy: health.stack.hierarchy,
+		source:    m.source, agent: identity.stateStamp, helper: helper, prepare: m.prepare, protected: stable,
 		reader: nodeHealthReader{readNodeHealthJournal, nodeHealthUsec},
 		live:   runningReportReview{observeRunningUpgrade, runningHelperGeneration},
 		stopped: func(step context.Context) error {

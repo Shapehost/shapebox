@@ -13,6 +13,7 @@ import (
 // observer must authenticate the current journal phase and bind both
 // resource samples to the supplied process and cgroup at that phase.
 type stoppedStackReview struct {
+	hierarchy          func(context.Context, stoppedUpgradeUnits, *runningUpgradeUnits) error
 	incompatibleLimits func(context.Context, int, upgradeJournalPlan, upgradeHistoricalProof, uint64, uint64) (bool, error)
 	failedResources    func(context.Context, *upgradeJournalSnapshot, stoppedUpgradeUnits, uint64, uint64) error
 	probe              func(context.Context, int) (hostruntime.StoppedStackObservation, error)

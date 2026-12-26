@@ -56,7 +56,7 @@ func TestModernRestartDispatch(t *testing.T) {
 		"return_regression":    "accept",
 		"return_expired":       "accept",
 	}
-	faults := []string{"archive_ack", "archive_pin", "swap", "helper", "prepare", "observer_registration", "observer_identity_rename", "listen", "publish", "selector", "stopped", "missing_continuity", "registration_drift", "selector_drift", "selector_during_check", "late_cgroup", "late_helper", "late_lock", "continuity_cancel", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_marker_after", "observer_replaced_state", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"}
+	faults := []string{"missing_hierarchy", "hierarchy_before", "hierarchy_after", "archive_ack", "archive_pin", "swap", "helper", "prepare", "observer_registration", "observer_identity_rename", "listen", "publish", "selector", "stopped", "missing_continuity", "registration_drift", "selector_drift", "selector_during_check", "late_cgroup", "late_helper", "late_lock", "continuity_cancel", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_marker_after", "observer_replaced_state", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"}
 	faults = append(faults, slices.Sorted(maps.Keys(stopBefore))...)
 	for _, fault := range faults {
 		t.Run(fault, func(t *testing.T) {
@@ -354,7 +354,18 @@ func TestModernRestartDispatch(t *testing.T) {
 					return nil
 				}
 			}
+			hierarchyReads := 0
 			d := modernRestartDispatch{
+				hierarchy: func(step context.Context, s stoppedUpgradeUnits, u *runningUpgradeUnits) error {
+					hierarchyReads++
+					if step.Err() != nil || s != f.helper || u == nil || slices.Contains(events, "release") {
+						t.Fatal("unbound resource check")
+					}
+					if fault == "hierarchy_before" && hierarchyReads == 1 || fault == "hierarchy_after" && hierarchyReads == 4 {
+						return ErrRecoveryRequired
+					}
+					return nil
+				},
 				source: f.source, agent: f.agent, helper: f.helper, reader: reader, live: live,
 				protected: func(step context.Context) error {
 					if windowCase && (lowerRead && !jobReturned || jobReturned && !upperRead) {
@@ -485,11 +496,14 @@ func TestModernRestartDispatch(t *testing.T) {
 					}
 				}
 			}
+			if fault == "missing_hierarchy" {
+				d.hierarchy = nil
+			}
 			dispatch := func(step context.Context) error { return f.r.dispatchModern(step, f.in, f.proof, f.plan, reg, d) }
 			err := dispatch(ctx)
 			success := fault == "same_tick" || fault == "swap" || fault == "helper" || fault == "observer_identity_rename"
 			if success {
-				if err != nil || !slices.Equal(events, phases) {
+				if err != nil || hierarchyReads != 4 || !slices.Equal(events, phases) {
 					t.Fatal("incomplete dispatch", err, events)
 				}
 			} else if err != ErrRecoveryRequired {
@@ -515,6 +529,18 @@ func TestModernRestartDispatch(t *testing.T) {
 				}
 				if _, err := os.Lstat(filepath.Join(f.dir, "receipt.json")); !os.IsNotExist(err) || !selector.Intact() || !slices.Equal(events, phases[:expect]) {
 					t.Fatal("lost witness advanced publication", events, err)
+				}
+			case "missing_hierarchy":
+				if len(events) != 0 {
+					t.Fatal("started without hierarchy check", events)
+				}
+			case "hierarchy_before", "hierarchy_after":
+				until := "authorize"
+				if fault == "hierarchy_after" {
+					until = "release"
+				}
+				if !slices.Equal(events, phases[:slices.Index(phases, until)]) || !selector.Intact() {
+					t.Fatal("unexpected hierarchy refusal", events)
 				}
 			case "missing_continuity":
 				if len(events) != 0 || checks != 0 || stops != 1 {

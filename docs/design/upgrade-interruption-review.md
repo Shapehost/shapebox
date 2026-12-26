@@ -1351,3 +1351,21 @@ protocol. The installed entry point still refuses envelopes. Verify
 release support and test interruption under exclusive service control
 before enabling it. Full running generation and independent heartbeat
 checks remain required.
+
+## Cgroup identities through controlled startup on 26 December
+
+The [writer](../../internal/serviceinstall/upgrade_writer_stack_linux.go)
+keeps the stopped helper's original hierarchy across the change in
+journal phase. The [transition check](../../internal/serviceinstall/upgrade_continuity_linux.go)
+compares all seven group identities and the separate forwarding group
+with fresh reads through the original cgroup root. The pending marker
+and journal belong to the start writer at this point.
+
+The node group may appear if it was absent throughout the stopped
+checks. If it already existed it must retain its inode. Once running,
+the controlled node must be the sole member of that group. The helper
+supervisor must retain its original process and inode. The persistent
+and smoke groups must remain empty until release. Forward and modern
+rollback observations repeat these checks on both sides of the full
+generation probe. Release permits qualification to populate workload
+groups. The existing process and generation checks continue afterwards.

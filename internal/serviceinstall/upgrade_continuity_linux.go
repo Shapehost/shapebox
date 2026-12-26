@@ -362,6 +362,15 @@ func readStoppedUpgradeGroups(root *os.File, groups [7]hostruntime.ResourceCgrou
 // readUpgradeGroups reads through the pinned hierarchy. ENOENT on the
 // node directory itself is distinct from a missing controller file.
 func readUpgradeGroups(root *os.File, groups [7]hostruntime.ResourceCgroup, device uint64, pid int, control string, frozenHelper bool) ([7]uint64, error) {
+	return readUpgradeGroupMembers(root, groups, device, pid, control, frozenHelper, 0)
+}
+
+// A running node is permitted only while its controlled start is held.
+// Persistent and smoke groups must still be empty until release.
+func readUpgradeGroupMembers(root *os.File, groups [7]hostruntime.ResourceCgroup, device uint64, pid int, control string, frozenHelper bool, nodePID int) ([7]uint64, error) {
+	if nodePID != 0 && (nodePID <= 1 || nodePID == pid || control != nodeMemoryCgroup || frozenHelper) {
+		return [7]uint64{}, ErrRecoveryRequired
+	}
 	defer runtime.KeepAlive(root)
 	var ids [7]uint64
 	var st unix.Stat_t
@@ -412,7 +421,7 @@ func readUpgradeGroups(root *os.File, groups [7]hostruntime.ResourceCgroup, devi
 		// A freeze request can precede the frozen event. Check both even
 		// on the slice, where a freeze affects all descendants.
 		populated := "0"
-		if group.Path == "/system.slice" || group.Path == helperMemoryCgroup || group.Path == helperMemoryCgroup+"/supervisor" {
+		if group.Path == "/system.slice" || group.Path == helperMemoryCgroup || group.Path == helperMemoryCgroup+"/supervisor" || group.Path == nodeMemoryCgroup && nodePID != 0 {
 			populated = "1"
 		}
 		if !stoppedGroupValue(fd, "cgroup.events", "populated "+populated+"\nfrozen "+frozen+"\n") {
@@ -424,6 +433,8 @@ func readUpgradeGroups(root *os.File, groups [7]hostruntime.ResourceCgroup, devi
 		want := ""
 		if group.Path == helperMemoryCgroup+"/supervisor" {
 			want = strconv.Itoa(pid) + "\n"
+		} else if group.Path == nodeMemoryCgroup && nodePID != 0 {
+			want = strconv.Itoa(nodePID) + "\n"
 		}
 		if (group.Path == nodeMemoryCgroup && control != nodeMemoryCgroup) ||
 			!stoppedGroupValue(fd, "cgroup.procs", want) || !stoppedGroupChildren(fd, group.Path == helperMemoryCgroup) {
@@ -516,4 +527,38 @@ func expectedStoppedUnits(installed Plan) (node, helper, forwarding ServiceState
 		forwarding = ServiceState{LoadState: "loaded", ActiveState: "active", SubState: "exited", FragmentPath: unitPath(networkUnitName), UnitFileState: "static"}
 	}
 	return node, helper, forwarding
+}
+
+// checkTransition carries the last verified stopped hierarchy into the
+// controlled start. Only an absent node group may appear. Subsequent
+// running samples pin that new inode as part of runningUpgradeUnits.
+func (pin stoppedResourceIdentity) checkTransition(root *os.File, proof upgradeHistoricalProof, stopped stoppedUpgradeUnits, live *runningUpgradeUnits) error {
+	g := proof.Generation
+	env := g.ResourceEnvelope
+	if root == nil || !proof.Installed.Config.ResourceEnvelope || env == nil || !env.Valid() || g.CgroupDevice == 0 || stopped.bootID != g.BootID || !stopped.process.pinned() || stopped.process.pid != stopped.helper.MainPID || pin.groups[2] == 0 || pin.groups[2] == g.CgroupInode {
+		return ErrRecoveryRequired
+	}
+	control, pid := stopped.node.control, 0
+	if live != nil {
+		if !stopped.sameStartHelper(*live) || live.cgroupDevice != g.CgroupDevice || live.cgroupInode != pin.groups[2] || live.supervisorInode != pin.groups[5] || live.nodeInode == 0 || live.node.MainPID <= 1 || live.nodeProcess.pid != live.node.MainPID {
+			return ErrRecoveryRequired
+		}
+		control, pid = live.node.control, live.node.MainPID
+		if pin.groups[6] == 0 {
+			pin.groups[6] = live.nodeInode
+		}
+		if pin.groups[6] != live.nodeInode {
+			return ErrRecoveryRequired
+		}
+	}
+	groups := [7]hostruntime.ResourceCgroup(env.Cgroups)
+	ids, err := readUpgradeGroupMembers(root, groups, g.CgroupDevice, stopped.process.pid, control, false, pid)
+	if err != nil || ids != pin.groups {
+		return ErrRecoveryRequired
+	}
+	forwarding, err := readForwardingGroup(root, g.CgroupDevice, ids[1], proof.Installed.Forwarding != nil, stopped.forwarding.control)
+	if err != nil || forwarding != pin.forwarding {
+		return ErrRecoveryRequired
+	}
+	return nil
 }

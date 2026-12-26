@@ -77,6 +77,15 @@ func (in upgradeCompletionInput) writerStack(root *os.File, proof upgradeHistori
 		identity = pending
 		return nil
 	}}
+	// The next journal phase can include a reopen marker. Carry only the
+	// resource identity across that boundary. The start writer verifies
+	// the new journal and marker independently.
+	stack.hierarchy = func(ctx context.Context, stopped stoppedUpgradeUnits, running *runningUpgradeUnits) error {
+		if upgradeReviewExpired(ctx) || !stoppedUpgradeRoot(root) || identity.checkTransition(root, proof, stopped, running) != nil || !stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
 	if !restored {
 		stack.incompatibleLimits = probeCandidateLimits
 		// This callback only rechecks continuity. It cannot classify a probe
