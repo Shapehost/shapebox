@@ -13481,3 +13481,14 @@ and include the final journal scan in the release deadline. For L15,
 can compare the loose service review with a prior compressed review.
 The retained build still needs fresh installed qualification, effective
 initrd review and independently approved registration pins.
+
+## Android and rollback verification on 26 December
+
+At `d46bca9bc` the [Python job](https://github.com/Shapehost/shapebox/actions/runs/52013512555/job/160821212839)
+passed all 50 Android registration tests and 11 install checksum tests
+after both tool checksums were updated. The registration pins remain
+unchanged. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/52013512555/job/160821212845)
+reported 3,387 distinct required passes, including 21 dispatch boundary,
+26 restored helper and 56 stage observer cases. This predates the
+independent reader file checks. Installed qualification and rollback
+remain open.
