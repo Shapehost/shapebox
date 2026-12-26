@@ -15,7 +15,8 @@ import android_guest_inventory as reader
 
 OLD = '2026-12-14'
 NEW = '2026-12-15'
-BUILDS = (OLD, NEW, '2026-12-16')
+SORTED = '2026-12-26'
+BUILDS = (OLD, NEW, '2026-12-16', SORTED)
 
 
 class AndroidInventory(unittest.TestCase):
@@ -27,14 +28,21 @@ class AndroidInventory(unittest.TestCase):
         self.rows.update(reader.PINS)
         self.tsv = ''.join(f'{name}\t{version}\n' for name, version in sorted(self.rows.items())).encode()
 
-    def fixture(self, *, date=OLD, root=None, data=None, symlink=False, name='packages.tsv'):
+    def fixture(self, *, date=OLD, root=None, data=None, symlink=False, name='packages.tsv', layout=None):
         expected = reader.TRANSFERS[date]
         pins = {'root.ext4': root or expected.root, 'packages.tsv': reader.sha(self.tsv)}
         pins.update({f'file-{i}': '0' * 64 for i in range(12)})
         manifest = ''.join(f'{digest}  {key}\n' for key, digest in pins.items()).encode()
+        members = [('base.tar.gz', b'x'), ('docker.asc', b'y'), ('guest-agent', b'z'),
+                   (name, data if data is not None else self.tsv)]
+        if (layout or date) == SORTED:
+            members.extend((key, b'x') for key in (
+                'android-adb.service', 'android-desktop.service', 'android-file-stream.service',
+                'android-profile.json', 'android-startup.service', 'android-text-ime.apk',
+                'build-script.sh', 'busybox', 'data.ext4'))
+            members.sort()
         with tarfile.open(self.path, mode='w:gz') as archive:
-            for label, raw in [('SHA256SUMS', manifest), ('base.tar.gz', b'x'), ('docker.asc', b'y'),
-                               ('guest-agent', b'z'), (name, data if data is not None else self.tsv)]:
+            for label, raw in [('SHA256SUMS', manifest), *members]:
                 entry = tarfile.TarInfo(label)
                 if label == name and symlink:
                     entry.type = tarfile.SYMTYPE
@@ -124,6 +132,13 @@ class AndroidInventory(unittest.TestCase):
                        dict(name='../packages.tsv'), dict(name='docker.asc')]:
             with self.subTest(kwargs=kwargs), self.fixture(**kwargs), self.assertRaises(ValueError):
                 reader.inventory(self.path)
+
+    def test_layout_is_bound_to_selected_build(self):
+        for date, layout in ((OLD, SORTED), (SORTED, OLD)):
+            with self.subTest(date=date), self.fixture(date=date, layout=layout), self.assertRaises(ValueError):
+                reader.inventory(self.path, date)
+        with self.fixture(date=SORTED, data=b'changed'), self.assertRaises(ValueError):
+            reader.inventory(self.path, SORTED)
 
     def test_invalid_packages(self):
         mutations = [self.tsv[:-1], self.tsv + b'adb\t2\n', self.tsv + b'invalid\t1\tamd64\tii \n',

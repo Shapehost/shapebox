@@ -74,3 +74,17 @@ Recheck capacity and runtime pins before L15. Measure installed RFB frame
 rate and interaction latency under the beta limits, including the two-second
 update interval and separate typing path. Audio, clipboard and multi-touch
 remain unsupported. No retained lab records changed.
+
+## Ubuntu package inventory
+
+Select this transfer explicitly with the [inventory reader](../../scripts/release/android_guest_inventory.py).
+The manifest comes first and the payloads follow in name order. The reader
+checks the entire compressed digest before streaming past the data disk
+to reach `packages.tsv`. It writes neither disk to storage.
+
+```sh
+python3 -IB scripts/release/android_guest_inventory.py --build-date 2026-12-26 "$transfer"
+```
+
+The unsigned SPDX document describes the build-time package table.
+It does not establish final installation status or ReDroid contents.
