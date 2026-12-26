@@ -594,21 +594,23 @@ cannot establish who produced the receipt or verify disk contents.
 Older manifest-only checks omit the receipt digest.
 
 For the second check, keep the image unmounted and free of writers on
-the disposable build guest. Use Bash with `debugfs` from the trusted
-e2fsprogs package. Set `ROOT_SHA256` from the verified `root.ext4` pin
-and `AGENT_SHA256` from the independent B.1 release. Stop on any error
-or unexpected diagnostic. The version banner is normal.
+the disposable build guest. Use a trusted Linux build guest with
+a complete view of loop devices and the distribution's e2fsprogs.
+Set `ROOT_SHA256` from the verified `root.ext4` pin and `AGENT_SHA256`
+from the independent B.1 release. Run as the disk owner.
 
 ```bash
-set -euo pipefail
-disk="${ANDROID_IMAGE_DIR:?}/root.ext4"
-[[ ${AGENT_SHA256:?} =~ ^[0-9a-f]{64}$ ]]
-[[ ${ROOT_SHA256:?} =~ ^[0-9a-f]{64}$ ]]
-printf '%s  %s\n' "$ROOT_SHA256" "$disk" | sha256sum --strict -c -
-actual=$(debugfs -R 'cat /usr/local/bin/guest-agent' "$disk" | sha256sum)
-test "$actual" = "$AGENT_SHA256  -"
-printf '%s\n' "$AGENT_SHA256"
+python3 -IB scripts/lab/android_agent_readback.py \
+  --root "${ANDROID_IMAGE_DIR:?}/root.ext4" \
+  --root-sha256 "${ROOT_SHA256:?}" --agent-sha256 "${AGENT_SHA256:?}"
 ```
+
+Require exit zero, both input digests in the output and `qualified: false`.
+The reader hashes the 4 GiB disk before using read-only `debugfs` to
+stream `/usr/local/bin/guest-agent` through the same file descriptor.
+It checks disk identity and loop attachments before and after readback.
+Any diagnostic beyond the version banner stops the check. Keep other
+writers excluded even when both observations agree.
 
 Retain both comparisons, the receipt, build log and verified candidate
 evidence for the separate pin review. Preserve all required artifacts

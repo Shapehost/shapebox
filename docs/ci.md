@@ -77,7 +77,10 @@ the records byte for byte. From the copy it verifies extraction and
 compares the Android builder plan receipt with its replay. It checks the
 exported guest agent against the signed inventory and plan. GNU cpio
 lists the restore initrd and streams its init program for a byte comparison
-with the release bootstrap. Only disposable signing is allowed. No guest runs and
+with the release bootstrap. The workflow also places the release agent
+in an unmounted 4 GiB ext4 fixture, checks the embedded bytes and
+requires refusal of a wrong agent digest. This exercises the readback
+tool without building an Android candidate. Only disposable signing is allowed. No guest runs and
 the workflow uploads no artifacts.
 
 The [release reproduction workflow](../.github/workflows/release-reproduction.yml)

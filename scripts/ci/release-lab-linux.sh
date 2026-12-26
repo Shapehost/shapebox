@@ -129,3 +129,32 @@ if encoding['bootstrap_sha256'] != record['guest_bootstrap_sha256'] or encoding[
 print('verified guest_agent_sha256=' + agent)
 PYTHON
 printf 'revision=%s record_sha256=%s plan_sha256=%s\n' "$REV" "$pin" "$plan"
+
+# Independent readback against an unmounted ext4 fixture. This is not
+# an Android build. Only the release guest agent is copied into it.
+mkdir -p "$root/fixture/usr/local/bin"
+install -m 0755 "$root/stage/guest-agent" "$root/fixture/usr/local/bin/guest-agent"
+disk="$root/fixture.ext4"
+truncate -s 4G "$disk"
+/usr/sbin/mkfs.ext4 -q -F -d "$root/fixture" "$disk"
+disk_pin=$(sha256sum "$disk" | cut -d' ' -f1)
+agent_pin=$(sha256sum "$root/stage/guest-agent" | cut -d' ' -f1)
+readback=(python3 -IB scripts/lab/android_agent_readback.py --root "$disk" --root-sha256 "$disk_pin")
+"${readback[@]}" --agent-sha256 "$agent_pin" >"$root/readback"
+python3 -IB - "$root/readback" "$disk_pin" "$agent_pin" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+result = json.loads(Path(sys.argv[1]).read_bytes())
+if result != dict(root_sha256=sys.argv[2], guest_agent_sha256=sys.argv[3], qualified=False) or result['qualified'] is not False:
+    sys.exit('unexpected ext4 readback result')
+PYTHON
+if "${readback[@]}" --agent-sha256 "$(printf '%064d' 0)" >"$root/rejected"; then
+  echo 'incorrect guest agent accepted' >&2
+  exit 1
+else
+  test "$?" -eq 2
+fi
+test ! -s "$root/rejected"
+rm "$disk"
+echo 'Verified release agent in offline ext4 fixture and rejected wrong agent digest'

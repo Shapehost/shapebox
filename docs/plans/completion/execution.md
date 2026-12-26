@@ -13007,3 +13007,17 @@ candidate and release approvals remain unchanged.
 Eight local tests covered the [transfer inventory](../../runbooks/release-n-format4.md#relocate-a-linux-amd64-build)
 with synthetic inputs. The Linux rehearsal now compares against GNU
 sha256sum before release replay and requires refusal of an extra file.
+
+The [corrected tooling job](https://github.com/Shapehost/shapebox/actions/runs/51962141574/job/160657605823)
+passed at fc0cf2caf. At ba251c653 the [Linux rehearsal](https://github.com/Shapehost/shapebox/actions/runs/51962641850/job/160659173644)
+matched all 19 GNU checksums, refused the unexpected file and verified
+the relocated release. Both builder files reproduced. The guest agent
+matched the two earlier comparisons.
+
+### Android disk readback on 26 December
+
+Eleven synthetic tests passed for the [offline reader](../../../scripts/lab/android_agent_readback.py).
+They covered pin mismatch, file replacement, loop attachments, size limits
+and diagnostics. The hosted check uses the exported agent in a disposable
+ext4 fixture. Installed acceptance still needs the actual B.3a disks,
+independent comparison of the receipt and manifest, and qualification.
