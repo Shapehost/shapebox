@@ -208,7 +208,7 @@ func TestUserTeardownApproval(t *testing.T) {
 			t.Fatal(err)
 		}
 		runCase("hardlink_"+input, base)
-		if err := os.Remove(path+".hard"); err != nil {
+		if err := os.Remove(path + ".hard"); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chmod(path, 0644); err != nil {
