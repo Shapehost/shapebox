@@ -657,11 +657,19 @@ cgroup identity. Only then can it append `helper_verified` and sync the
 attempt directory. The running generation must match again before the
 startup grant.
 
-This path currently requires an installation without a resource envelope.
-The [resource measurement](../../internal/hostruntime/resource_envelope_linux.go)
-requires a running node. The stopped continuity diagnostic cannot supply
-that measurement. The installer refuses this case before recording helper
-verification. A separate stopped-node design awaits an owner decision.
+For resource envelopes the owner requires a separate stopped stack
+check plus resource continuity. The [original helper](../../internal/serviceinstall/upgrade_forward_observe_linux.go)
+must still have the same PID, executable and delegated cgroup after thaw.
+The installer compares its stopped stack between resource samples.
+The replacement or restored helper must pass its own stopped stack and
+continuity checks. Only the running node can supply the full
+[resource measurement](../../internal/hostruntime/resource_envelope_linux.go).
+Require the complete generation before releasing that node.
+
+Installed envelope apply remains disabled. The probe currently cannot
+distinguish an unavailable observation from a failed candidate. An
+uncertain result cannot authorize stopping the candidate or appending
+a verified record. Keep the original journal and require recovery.
 
 ### Controlled node start
 

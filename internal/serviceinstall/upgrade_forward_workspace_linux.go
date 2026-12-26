@@ -124,7 +124,7 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	}
 	control := upgradeFreezerControl{state: state, write: pin.write, verify: verify}
 	w := control.window()
-	observed, err := bindForwardObservations(root, evidence, controls, runningHelperGeneration, helper, observe, inventory, stoppedHelperProbe, installer.Observe, time.Now, w)
+	observed, err := bindForwardObservations(root, evidence, controls, runningHelperGeneration, stoppedHelperStack, helper, observe, inventory, stoppedHelperProbe, installer.Observe, time.Now, w)
 	if err != nil {
 		return ErrRecoveryRequired
 	}

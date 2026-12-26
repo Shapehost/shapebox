@@ -12308,3 +12308,18 @@ compilation, vet and shell syntax checks passed. The Linux service
 lock job requires 24 new proposal cases, including a prior compact
 rollback, loss of either observation and refusal of legacy fallback.
 Hosted execution and installed qualification remain outstanding.
+
+### S08 original helper after thaw, 26 December
+
+At `9562cf523`, [PostgreSQL integration](https://github.com/Shapehost/shapebox/actions/runs/51922601323/job/160533261513)
+passed with the outbox guard unchanged. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51922601323/job/160533261161)
+passed all 11 installed operator adapter cases.
+
+The [post-thaw check](../../../internal/serviceinstall/upgrade_forward_observe_linux.go)
+now compares the original helper's stopped stack between service and
+resource observations. Ten new cases cover the probe and its authority.
+Ten more require refusal for uncertain target and restored helper results.
+Linux AMD64 test compilation, vet and shell syntax checks passed.
+Hosted execution remains pending. Installed envelope apply stays disabled.
+The current helper protocol has no distinct authenticated negative result.
+An unavailable observation cannot authorize a candidate stop.

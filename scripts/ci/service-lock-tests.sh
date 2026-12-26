@@ -324,6 +324,8 @@ require_pass TestTargetResourceContinuity TestTargetResourceContinuity/{advance,
 require_pass TestRestoredResourceContinuity TestRestoredResourceContinuity/{swap_intent,helper_started,swapped,helper_verified,pending,reopen,broken_link} \
   TestRestoredResourceContinuity/{missing_intent,forward_reader,old_group,device,other_group,candidate,old_process} \
   TestRestoredResourceContinuity/{copied_source,changed_stamp,other_invocation,other_process,late_process,late_limit,late_journal}
+require_pass TestUpgradeForwardObservations/authority_before_stack TestUpgradeForwardObservations/stack_{missing,error,invalid,full,inode,cancel,restart,replacement,limit}
+require_pass TestStoppedStackUncertainty TestStoppedStackUncertainty/{target,restored}/{unavailable,empty,wrong_scope,digest_with_error,canceled}
 require_pass TestUpgradeForwardObservations/policy_{only,drift,invalid,limit}
 require_pass TestUpgradeForwardObservations/unmanaged_group
 require_pass TestUpgradeForwardObservations/forwarding_{present,absent,missing,unexpected,wrong_path,busy,frozen,appeared,replaced,thread}

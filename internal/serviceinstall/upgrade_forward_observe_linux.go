@@ -14,17 +14,23 @@ import (
 // One window, one observed hierarchy. The helper must never be probed on
 // its socket while frozen. Cleanup uses the independent ownership check
 // even when a service observation fails or the caller cancels.
-func bindForwardObservations(root *os.File, e upgradePlanEvidence, controls *hostruntime.ResourceEnvelope, generation func(context.Context, int) (hostruntime.GenerationObservation, error), helper upgradeHelperProcess, observe func(context.Context) (stoppedUpgradeUnits, error), frozen func(context.Context, string) error, probe upgradeNodeProbe, host func(context.Context, installer.Config) (installer.Snapshot, error), clock func() time.Time, w upgradeFreezeWindow) (upgradeFreezeWindow, error) {
+func bindForwardObservations(root *os.File, e upgradePlanEvidence, controls *hostruntime.ResourceEnvelope, generation func(context.Context, int) (hostruntime.GenerationObservation, error), stack func(context.Context, int) (hostruntime.StoppedStackObservation, error), helper upgradeHelperProcess, observe func(context.Context) (stoppedUpgradeUnits, error), frozen func(context.Context, string) error, probe upgradeNodeProbe, host func(context.Context, installer.Config) (installer.Snapshot, error), clock func() time.Time, w upgradeFreezeWindow) (upgradeFreezeWindow, error) {
 	g := e.Generation
 	cfg := e.Installed.Config
 	if cfg.ResourceEnvelope != (g.ResourceEnvelope != nil) || cfg.ResourcePolicy == nil || cfg.Runtime == nil || controls == nil || !controls.Valid() ||
 		controls.NodeExecutableSHA256 != g.HelperSHA256 || controls.Policy != *cfg.ResourcePolicy || controls.Fleet != cfg.Runtime.Capacity || controls.HostTotalBytes != e.Host.MemoryTotalBytes ||
-		!reflect.DeepEqual(controls.QualificationReserve, cfg.Runtime.QualificationReserve) || g.ResourceEnvelope != nil && controls != g.ResourceEnvelope || g.ResourceEnvelope == nil && generation == nil {
+		!reflect.DeepEqual(controls.QualificationReserve, cfg.Runtime.QualificationReserve) || g.ResourceEnvelope != nil && (controls != g.ResourceEnvelope || stack == nil) || g.ResourceEnvelope == nil && generation == nil {
 		return upgradeFreezeWindow{}, ErrRecoveryRequired
 	}
 	if root == nil || observe == nil || frozen == nil || probe == nil || host == nil || clock == nil || !helper.pinned() || helper.digest != g.HelperSHA256 ||
 		!g.ValidQualificationGeneration() || g.CgroupDevice == 0 || g.CgroupInode == 0 ||
 		w.freeze == nil || w.thaw == nil || w.owner == nil || w.check != nil || w.inventory != nil || w.revalidate != nil || w.drained != nil || w.intent != nil {
+		return upgradeFreezeWindow{}, ErrRecoveryRequired
+	}
+	// Pin the original helper stack before any callbacks. The original
+	// delegated cgroup must survive thaw with its inode unchanged.
+	expectedStack := g.StoppedStackSHA256()
+	if g.ResourceEnvelope != nil && expectedStack == "" {
 		return upgradeFreezeWindow{}, ErrRecoveryRequired
 	}
 	groups := [7]hostruntime.ResourceCgroup(controls.Cgroups)
@@ -105,6 +111,17 @@ func bindForwardObservations(root *os.File, e upgradePlanEvidence, controls *hos
 			}
 			observed, err := generation(ctx, helper.pid)
 			if err != nil || upgradeReviewExpired(ctx) || !observed.Valid() || observed.SHA256 != g.SHA256() {
+				return ErrRecoveryRequired
+			}
+		} else {
+			// A stopped node cannot supply the running envelope. Compare the
+			// original stack between two readings of the same stopped units
+			// and resource hierarchy before proceeding to helper shutdown.
+			if sample(ctx, false) != nil || !w.forwardAllowed(ctx) {
+				return ErrRecoveryRequired
+			}
+			observed, err := stack(ctx, helper.pid)
+			if err != nil || upgradeReviewExpired(ctx) || !observed.Valid() || observed.SHA256 != expectedStack || sample(ctx, false) != nil {
 				return ErrRecoveryRequired
 			}
 		}
