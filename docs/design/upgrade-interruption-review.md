@@ -1254,3 +1254,16 @@ This [operator check](../operator/upgrade.md#check-the-local-supervisor-channel)
 cannot enter the installed writer. That path still requires a trusted
 launcher with independent control of the service manager, namespaces
 and freezer, separately reviewed inputs and installed interruption tests.
+
+## Conflicting systemd jobs on 26 December
+
+Every private installed upgrade [start or stop](../../internal/serviceinstall/upgrade_unit_job.go)
+requests `--job-mode=fail`. A conflicting pending job must survive the
+request. The installer sends the command once and propagates failure
+to the existing recovery checks. It preserves the helper readiness
+allowance, the node start limit and the caller's stop deadline.
+
+Systemd can merge compatible jobs. The flag cannot prevent a later
+request, a direct start or a separate freezer write. Independent
+service control remains required throughout the attempt. The installed
+unit restart policy and ordinary installation commands are unchanged.

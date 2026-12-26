@@ -223,7 +223,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			start: func(current context.Context) error {
 				return fleet.start(current, func(ctx context.Context) error {
 					dispatched = true
-					return runSystemctl(ctx, "start", helperUnitName)
+					return runUpgradeUnitJob(ctx, "start", helperUnitName)
 				})
 			},
 		}
@@ -324,7 +324,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return protected(step)
 		},
 		start: func(step context.Context) error {
-			return fleet.start(step, func(ctx context.Context) error { return runSystemctl(ctx, "start", helperUnitName) })
+			return fleet.start(step, func(ctx context.Context) error { return runUpgradeUnitJob(ctx, "start", helperUnitName) })
 		},
 		record: func(step context.Context) error {
 			var e error
@@ -494,7 +494,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		},
 		start: func(step context.Context) error {
 			mayRecordFailure = true
-			return runSystemctl(step, "start", nodeUnitName)
+			return runUpgradeUnitJob(step, "start", nodeUnitName)
 		},
 		reader: nodeHealthReader{readNodeHealthJournal, nodeHealthUsec},
 		live: runningReportReview{func(step context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {

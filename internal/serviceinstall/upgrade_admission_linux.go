@@ -74,8 +74,7 @@ func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServic
 		},
 		clock: nodeHealthUsec, check: check, after: observe,
 		stop: func(step context.Context) error {
-			_, e := runBoundedServiceCommand(step, "/usr/bin/systemctl", "stop", nodeUnitName)
-			return e
+			return runUpgradeUnitJob(step, "stop", nodeUnitName)
 		},
 		record: func(step context.Context, stable func(context.Context) error) error {
 			var e error

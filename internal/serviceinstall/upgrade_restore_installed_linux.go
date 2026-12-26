@@ -86,7 +86,7 @@ func (m installedModernRollback) restart(ctx context.Context, r *restoredSwap, i
 			}
 			return agent.lock.close()
 		},
-		start: func(step context.Context) error { return runSystemctl(step, "start", nodeUnitName) },
+		start: func(step context.Context) error { return runUpgradeUnitJob(step, "start", nodeUnitName) },
 		listen: func(step context.Context, reg upgradegrant.RollbackHeartbeatRegistration) (modernListener, error) {
 			channel, err := upgradegrant.ListenRollback(step, reg)
 			if err != nil {

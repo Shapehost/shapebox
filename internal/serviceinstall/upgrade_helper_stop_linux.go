@@ -117,8 +117,7 @@ func stopBeforeSwap(ctx context.Context, freezer *upgradeFreezerPin, original up
 		stop: func(step context.Context) error {
 			return fleet.stop(step, func(step context.Context) error {
 				dispatched = true
-				_, err := runBoundedServiceCommand(step, "/usr/bin/systemctl", "stop", helperUnitName)
-				return err
+				return runUpgradeUnitJob(step, "stop", helperUnitName)
 			})
 		},
 		after: func(step context.Context) (stoppedGroupSample, error) {
@@ -196,8 +195,7 @@ func candidateStop(pin *upgradeFreezerPin, proof upgradeHistoricalProof, install
 		},
 		stop: func(step context.Context) error {
 			return fleet.stop(step, func(step context.Context) error {
-				_, err := runBoundedServiceCommand(step, "/usr/bin/systemctl", "stop", helperUnitName)
-				return err
+				return runUpgradeUnitJob(step, "stop", helperUnitName)
 			})
 		},
 		after: func(step context.Context) (stoppedGroupSample, error) {
