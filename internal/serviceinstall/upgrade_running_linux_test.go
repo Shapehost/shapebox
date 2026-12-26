@@ -9,8 +9,10 @@ import (
 
 func TestRunningUpgradeUnits(t *testing.T) {
 	const invocation = "0123456789abcdef0123456789abcdef"
-	const properties = "NRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
+	const properties = "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
 	invalid := map[string][2]string{
+		"result_failure":       {"Result=success", "Result=exit-code"},
+		"result_missing":       {"Result=success\n", ""},
 		"restarted":            {"NRestarts=0", "NRestarts=1"},
 		"restart_format":       {"NRestarts=0", "NRestarts=00"},
 		"restart_missing":      {"NRestarts=0\n", ""},
@@ -33,6 +35,8 @@ func TestRunningUpgradeUnits(t *testing.T) {
 		"node_transition", "helper_transition", "forwarding_transition", "pending_job", "boot_change",
 		"health_pid", "wrong_digest", "wrong_executable", "canceled", "cgroup_change",
 		"start_equal", "late_restart", "invocation_drift", "start_drift",
+		"helper_missing", "helper_failed", "helper_restarted",
+		"helper_invocation_drift", "helper_start_drift", "helper_late_restart",
 	}
 	for name := range invalid {
 		cases = append(cases, name)
@@ -87,6 +91,26 @@ func TestRunningUpgradeUnits(t *testing.T) {
 							changed++
 						}
 					case helperUnitName:
+						const helperID = "abcdef0123456789abcdef0123456789"
+						extra = strings.Replace(properties, invocation, helperID, 1)
+						switch name {
+						case "helper_missing":
+							extra = ""
+						case "helper_failed":
+							extra = strings.Replace(extra, "Result=success", "Result=exit-code", 1)
+						case "helper_restarted":
+							extra = strings.Replace(extra, "NRestarts=0", "NRestarts=1", 1)
+						}
+						if calls == 2 {
+							switch name {
+							case "helper_invocation_drift":
+								extra = strings.Replace(extra, helperID, strings.Repeat("b", 32), 1)
+							case "helper_start_drift":
+								extra = strings.Replace(extra, "=90\n", "=91\n", 1)
+							case "helper_late_restart":
+								extra = strings.Replace(extra, "NRestarts=0", "NRestarts=1", 1)
+							}
+						}
 						if name != "shared_pid" {
 							pid = 234
 						}
@@ -122,7 +146,8 @@ func TestRunningUpgradeUnits(t *testing.T) {
 				return o, nil
 			}
 			first, err := read()
-			if _, bad := invalid[name]; bad || name == "node_stopped" || name == "no_node_group" || name == "shared_pid" {
+			if _, bad := invalid[name]; bad || name == "node_stopped" || name == "no_node_group" || name == "shared_pid" ||
+				name == "helper_missing" || name == "helper_failed" || name == "helper_restarted" {
 				if err != ErrRecoveryRequired || first != (runningUpgradeUnits{}) {
 					t.Fatal("accepted invalid units", first, err)
 				}
@@ -152,7 +177,8 @@ func TestRunningUpgradeUnits(t *testing.T) {
 				if err != nil || got != first || calls != 2 || (got.forwarding.changed != 0) != (installed.Forwarding != nil) {
 					t.Fatal("lost running service observation", got, err)
 				}
-			} else if (name == "late_restart" || name == "invocation_drift" || name == "start_drift") && calls != 2 {
+			} else if (name == "late_restart" || name == "invocation_drift" || name == "start_drift" ||
+				name == "helper_invocation_drift" || name == "helper_start_drift" || name == "helper_late_restart") && calls != 2 {
 				t.Fatal("did not reach second observation")
 			} else if err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) {
 				t.Fatal("released changed observation", got, err)
@@ -172,5 +198,31 @@ func TestUpgradeNodeStart(t *testing.T) {
 	}
 	if _, err := upgradeProcessStart(731, stat, []byte(strings.Replace(string(status), "61002", "0", 1)), UID); err != ErrRecoveryRequired {
 		t.Fatal("inconsistent node credentials")
+	}
+}
+
+func TestActiveHelperPin(t *testing.T) {
+	const invocation = "0123456789abcdef0123456789abcdef"
+	base := fmt.Sprintf("Id=%s\nLoadState=loaded\nActiveState=active\nSubState=running\nFragmentPath=%s\nDropInPaths=\nMainPID=234\nUnitFileState=enabled\nControlPID=0\nJob=\nTriggeredBy=\nControlGroup=%s\nStateChangeTimestampMonotonic=100\n", helperUnitName, unitPath(helperUnitName), helperMemoryCgroup)
+	raw := base + "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
+	initial, err := parseUpgradeUnitState([]byte(raw), helperUnitName, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string][2]string{
+		"invocation_drift": {invocation, strings.Repeat("a", 32)},
+		"start_drift":      {"=90\n", "=91\n"},
+		"stable":           {"234", "234"}, "pid": {"234\n", "235\n"}, "invocation": {invocation, strings.Repeat("0", 32)}, "changed": {"=100\n", "=101\n"}, "failure": {"Result=success", "Result=exit-code"}, "restart": {"NRestarts=0", "NRestarts=1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := checkActiveHelper(initial, []byte(strings.Replace(raw, change[0], change[1], 1)))
+			if name == "stable" {
+				if err != nil || initial.invocation != invocation || initial.started != 90 {
+					t.Fatal("helper pin", err)
+				}
+			} else if err != ErrRecoveryRequired {
+				t.Fatal("accepted changed helper", err)
+			}
+		})
 	}
 }
