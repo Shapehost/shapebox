@@ -1270,11 +1270,14 @@ class Record(unittest.TestCase):
                 'startup_refusals': {p: {'result': 'refused', 'exit': 1,
                                          'reason': KEY_REASON if p in ('wrong_execution_key', 'source_keys') else RECEIPT_REASON}
                                      for p in record.PROBES},
-                'restored_state': {'marker_rows_target': 0, 'marker_after_snapshot_original': 1, 'projects_missing_in_target': 0,
+                'volume': {'artifact_references': 0},
+                'restored_state': {'manifest_artifact_references': 0, 'restorable_publications': 0,
+                                   'marker_rows_target': 0, 'marker_after_snapshot_original': 1, 'projects_missing_in_target': 0,
                                    'projects_at_snapshot_original': 3, 'nodes_not_revoked': 0, 'unrevoked_sessions': 0},
                 'receipt': {'mode': 'fenced', 'completed': True, 'keys_differ_from_source': True, 'sha256': 'f' * 64,
                             'source_execution_key': 'retained', 'backup_manifest_sha256': msha, 'source_snapshot_at': backup['snapshot_at'],
-                            'total_ms': 1500, 'stages': [], 'artifacts': {'logical_mib': 0}},
+                            'total_ms': 1500, 'stages': [],
+                            'artifacts': {'references': 0, 'verified': 0, 'logical_mib': 0, 'duration_ms': 1}},
                 'entry_record': {'manifest_sha256': msha, 'encrypted': backup['encrypted'],
                                  'snapshot_at': '2026-12-14T%02d:03:20+02:00' % (5 - index)},
                 'key_bundle': {'result': 'verified' if key_custody == 'onhost' else 'offhost: attach'},
@@ -1306,6 +1309,59 @@ class Record(unittest.TestCase):
         md = record.markdown(s)
         self.assertIn('| r1 | `cp-20261214T030320Z` |', md)
         self.assertIn('Objectives: not judged', md)
+
+    def test_publication_evidence(self):
+        d = self.evidence()
+        path = d / 'r2.json'
+        doc = doc_of(path.read_text())
+        artifacts, state = doc['receipt']['artifacts'], doc['restored_state']
+        counts = ((doc['volume'], 'artifact_references'), (artifacts, 'references'), (artifacts, 'verified'),
+                  (state, 'manifest_artifact_references'), (state, 'restorable_publications'))
+
+        def check(valid):
+            path.write_text(json.dumps(doc) + '\n')
+            result = self.evaluate(d, objectives={'rpo_s': 90000, 'rto_s': 60, 'decided_by': 'fixture'})
+            self.assertEqual(result['drill'], 'pass' if valid else 'fail')
+            self.assertEqual(result['objectives']['status'] == 'judged', valid)
+            self.assertEqual(result['runs'][1]['pass'], valid)
+            for name in ('rpo_s', 'rto_s'):
+                self.assertEqual(result['runs'][1][name] is not None, valid)
+                self.assertIsNotNone(result['runs'][0][name])
+
+        check(True)
+        artifacts['logical_mib'] = 1
+        check(False)
+        artifacts['logical_mib'] = 0
+        for parent, key in counts + ((artifacts, 'logical_mib'), (artifacts, 'duration_ms')):
+            original = parent.pop(key)
+            with self.subTest(missing=key):
+                check(False)
+            mismatched = (1,) if key not in ('logical_mib', 'duration_ms') else ()
+            for value in (None, False, 0.0, '0', -1, 2**63) + mismatched:
+                with self.subTest(field=key, value=value):
+                    parent[key] = value
+                    check(False)
+            parent[key] = original
+        for parent, key in ((doc, 'volume'), (doc, 'restored_state'), (doc['receipt'], 'artifacts')):
+            original = parent[key]
+            parent[key] = [1]
+            with self.subTest(malformed=key):
+                check(False)
+            parent[key] = original
+        before = d / 'observe-before.json'
+        inventory = doc_of(before.read_text())
+        for encrypted in (False, True):
+            inventory['entries'][1]['encrypted'] = doc['entry_record']['encrypted'] = encrypted
+            before.write_text(json.dumps(inventory) + '\n')
+            for n in (0, 3, 100000, 100001):
+                with self.subTest(encrypted=encrypted, count=n):
+                    for parent, key in counts:
+                        parent[key] = n
+                    artifacts['logical_mib'] = n * 4
+                    check(n <= 100000)
+                    if n == 3:
+                        artifacts.update(logical_mib=0, duration_ms=0)
+                        check(True)
 
     def test_restore_evidence_requires_manifest_and_receipt_pins(self):
         for case, mutate in (

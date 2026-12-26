@@ -11700,7 +11700,7 @@ a pending report. The host journal checks run in a separate job.
 passed all fourteen pinned import recovery cases. The new
 [terminal reporting checks](../../reports/m4-recovery-2026-12-16.md#delayed-terminal-replies-on-26-december)
 cover a separate A6 failure mode. PostgreSQL replay and release passed
-three race runs. The delayed worker cases await Linux execution.
+three race runs. The delayed worker cases later passed at `a8c25555a`.
 Installed provider acceptance and release gates remain open.
 
 ### Schedule evidence and hosted recovery checks on 26 December
@@ -11748,3 +11748,26 @@ now rejects work after interruption. The helper checks cancellation
 after workspace creation and ownership changes. PostgreSQL 16 verified
 reservation accounting through authorization retries, stop and deletion
 with simulated runtime observations. LNX-25 remains open.
+
+### Recovery and reservation checks on 26 December
+
+**S32.** The [drill evaluator](../../reports/s32-recovery-timing-2026-12-14.md#publication-evidence-on-26-december)
+rejects contradictory publication counts even when every summary check
+passes. The installed restore and owner decisions remain open.
+
+**S04 and S14.** Five PostgreSQL 16.16 tests passed three times with
+the race detector. The [mixed history test](../../../internal/machines/teardown_inventory_mixed_integration_test.go)
+first reproduced acceptance of a shutdown received one microsecond
+before the stop request it named. The reader now checks that order
+while allowing spontaneous reports. It requires terminal revision two
+for stop and delete and the exact compute release time at the last
+stop or, without one, deletion. Restart, implicit stop and four-owner
+fixtures also passed. The [capacity test](../../../internal/machines/scheduling_restart_capacity_integration_test.go)
+raced a cold restart and a create for one compute slot. Rollback let
+the restart proceed. A lost reply after commit preserved the create.
+Replaying the old stop kept the successor's charges intact. INS-46
+and LNX-17 still require installed proof. No cleanup was authorized.
+
+**S23.** The [node job at `a8c25555a`](https://github.com/Shapehost/shapebox/actions/runs/51897140065/job/160451832389)
+passed both lost seal report formats, both delayed reply positions,
+terminal acknowledgement and recovery after release.

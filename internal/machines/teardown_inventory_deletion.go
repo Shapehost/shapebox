@@ -19,6 +19,10 @@ func (evidence *teardownInventoryEvidence) teardownOwnerDeletion(ctx context.Con
 	var r rebootDeletedOwnerRow
 	var completion []byte
 	var completedAt time.Time
+	// CompleteStop and CompleteDelete each advance a pending operation twice.
+	// Restart clears the prior compute release. For a successful boot only
+	// the head stop can release compute before deletion. Without a stop row
+	// the spontaneous terminal keeps compute until CompleteDelete.
 	request := sha256.Sum256(deleteRequestBytes(owner.MachineID))
 	err := tx.QueryRowContext(ctx, `
  SELECT m.project_id,m.operation_id,m.node_id,m.desired_state,m.observed_state,m.current_operation_id,
@@ -31,10 +35,12 @@ func (evidence *teardownInventoryEvidence) teardownOwnerDeletion(ctx context.Con
    d.receipt_sha256,d.runtime_receipt,o.status,o.action,o.project_id
  FROM machines m JOIN machine_reservations h ON h.machine_id=m.id
  JOIN machine_deletions d ON d.machine_id=m.id
- JOIN operations o ON o.id=d.operation_id AND o.observed_state=d.runtime_receipt
+ LEFT JOIN machine_stops head_stop ON head_stop.machine_id=m.id AND head_stop.create_operation_id=d.create_operation_id
+ JOIN operations o ON o.id=d.operation_id AND o.revision=2 AND o.observed_state=d.runtime_receipt
    AND o.desired_state=jsonb_build_object('machine_id',m.id) AND o.request_sha256=$5
    AND o.created_at<=d.requested_at AND d.requested_at<=d.completed_at
    AND d.completed_at=h.released_at
+   AND h.compute_released_at=CASE WHEN head_stop.operation_id IS NULL THEN d.completed_at ELSE head_stop.completed_at END
  WHERE m.id=$1 AND (SELECT count(*) FROM disk_snapshots WHERE source_machine_id=m.id)=$3
  AND NOT EXISTS(SELECT FROM operations op WHERE op.project_id=m.project_id AND op.action='machine.stop'
    AND op.desired_state->>'machine_id'=m.id AND NOT EXISTS(
@@ -90,7 +96,7 @@ func (evidence *teardownInventoryEvidence) teardownOrdinaryCommands(ctx context.
  SELECT i.operation_id,i.assignment_id,i.generation,e.payload,COALESCE(a.command_sha256,''),
    COALESCE(o.action,''),v.report,v.request_sha256,COALESCE(v.report_key,''),v.receipt,v.received_at,
    COALESCE(v.applied_revision,0),m.observed_revision,
-   s.operation_id,s.runtime_receipt,s.receipt_sha256,s.completion,s.completed_at,
+   s.operation_id,s.runtime_receipt,s.receipt_sha256,s.completion,s.requested_at,s.completed_at,
    LEAD(a.received_at,1,d.completed_at) OVER (ORDER BY i.generation),
    s.completed_at IS NOT NULL AND s.command_sha256 IS NOT DISTINCT FROM a.command_sha256 AND so.id IS NOT NULL
  FROM machine_incarnations i JOIN machines m ON m.id=i.machine_id
@@ -114,7 +120,7 @@ func (evidence *teardownInventoryEvidence) teardownOrdinaryCommands(ctx context.
        AND so.desired_state=jsonb_build_object('machine_id',s.machine_id,'delete_operation_id',d.operation_id)
        AND so.request_sha256=$5))
    AND so.created_at<=s.requested_at AND s.requested_at<=s.completed_at
-   AND so.status='succeeded' AND so.observed_state=s.runtime_receipt
+   AND so.status='succeeded' AND so.revision=2 AND so.observed_state=s.runtime_receipt
  WHERE i.machine_id=$1 ORDER BY i.generation`, owner.MachineID, fork.SnapshotID, request[:], deletion.DeleteOperationID, implicit[:])
 	if err != nil {
 		return err
@@ -129,10 +135,10 @@ func (evidence *teardownInventoryEvidence) teardownOrdinaryCommands(ctx context.
 		var stopID sql.NullString
 		var number, revision, deletedRevision int64
 		var command, report, reportHash, receipt, result, resultHash []byte
-		var received, completedAt, stopDeadline sql.NullTime
+		var received, requestedAt, completedAt, stopDeadline sql.NullTime
 		var completion []byte
 		var completed bool
-		if err := rows.Scan(&id, &assignment, &number, &command, &ack, &action, &report, &reportHash, &key, &receipt, &received, &revision, &deletedRevision, &stopID, &result, &resultHash, &completion, &completedAt, &stopDeadline, &completed); err != nil {
+		if err := rows.Scan(&id, &assignment, &number, &command, &ack, &action, &report, &reportHash, &key, &receipt, &received, &revision, &deletedRevision, &stopID, &result, &resultHash, &completion, &requestedAt, &completedAt, &stopDeadline, &completed); err != nil {
 			return err
 		}
 		var c Command
@@ -175,6 +181,11 @@ func (evidence *teardownInventoryEvidence) teardownOrdinaryCommands(ctx context.
 		// or, on the last incarnation, before deletion completed.
 		stop := stopID.String
 		if stopID.Valid || fork.OperationID != "" {
+			// A spontaneous report may precede Stop. A shutdown naming
+			// this request cannot have reached the store before it.
+			if status.Shutdown != nil && (!requestedAt.Valid || !received.Valid || received.Time.Before(requestedAt.Time)) {
+				return ErrConflict
+			}
 			var done StopCompletion
 			if !completedAt.Valid || !received.Valid || completedAt.Time.Before(received.Time) ||
 				!stopDeadline.Valid || completedAt.Time.After(stopDeadline.Time) ||

@@ -97,6 +97,8 @@ func TestTeardownOwnerRestart(t *testing.T) {
 	for _, tc := range []struct{ name, query, id string }{
 		{"deleted snapshot", `INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,deleted_at)
  SELECT repeat('a',32),project_id,id,node_id,template_id,operation_id,'deleted','{}','{}',repeat('a',64),now() FROM machines WHERE id=$1`, first.MachineID},
+		{"delete revision", `UPDATE operations SET revision=revision+1 WHERE id=$1`, d.OperationID},
+		{"spontaneous head compute release", `UPDATE machine_reservations SET compute_released_at=compute_released_at-interval '1 microsecond' WHERE machine_id=$1`, first.MachineID},
 		{"delete digest", `UPDATE machine_deletions SET receipt_sha256=decode(repeat('00',32),'hex') WHERE operation_id=$1`, d.OperationID},
 		{"delete request digest", `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE id=$1`, d.OperationID},
 		{"delete extra target field", `UPDATE operations SET desired_state=desired_state || '{"extra":true}'::jsonb WHERE id=$1`, d.OperationID},
@@ -121,6 +123,7 @@ func TestTeardownOwnerRestart(t *testing.T) {
 		{"wrong observation node", `UPDATE machine_runtime_observations SET node_id='node-b' WHERE operation_id=$1`, head.OperationID},
 		{"missing ack", `DELETE FROM machine_command_receipts WHERE operation_id=$1`, head.OperationID},
 		{"missing predecessor stop", `DELETE FROM machine_stops WHERE operation_id=$1`, stop.OperationID},
+		{"predecessor stop revision", `UPDATE operations SET revision=revision+1 WHERE id=$1`, stop.OperationID},
 		{"stop before admission", `UPDATE machine_stops s SET requested_at=o.created_at-interval '1 microsecond' FROM operations o WHERE s.operation_id=$1 AND o.id=s.operation_id`, stop.OperationID},
 		{"stop after completion", `UPDATE machine_stops SET requested_at=completed_at+interval '1 microsecond' WHERE operation_id=$1`, stop.OperationID},
 		{"empty stop ID on spontaneous head", `WITH op AS (
