@@ -11842,3 +11842,25 @@ covered eight actions with and without command details. The store tests
 checked cancellation and damaged deletion IDs against audit and operation
 records. Telemetry, HTTP API and control-plane tests and integration vet
 passed. Installed log collection, retention and soak evidence remain open.
+
+### Recovery and repair traces on 26 December
+
+**S34.** The [cold response writer](../../../internal/httpapi/checkpoint_cold.go)
+now distinguishes launch, contained recovery, uncertain launch recovery
+and disposal. Six ordinary recovery and repair actions and three retirement
+and disposal actions also identify the admitted operation. Tests used
+distinct IDs for earlier commands and the new action. Missing cold or
+retirement commands retained request correlation without borrowing a
+different command ID.
+
+The HTTP API, control-plane and telemetry suites passed. Focused race
+tests included PostgreSQL 16.16 route checks and synthetic response
+records for the 13 mappings. Integration vet passed. The mapping tests
+do not establish installed delivery or retention of the logs.
+
+**S35.** The [first restore job at `cab98bfb4`](https://github.com/Shapehost/shapebox/actions/runs/51903455346/job/160472053076)
+passed the disaster recovery tests before the SeaweedFS download returned
+HTTP 403. The [job at `6a165a48f`](https://github.com/Shapehost/shapebox/actions/runs/51903936500/job/160473578510)
+verified both archive and executable hashes and passed the missing store,
+integrity mismatch and control cases in both publication formats on
+disposable S3. The earlier revision requires its own result.

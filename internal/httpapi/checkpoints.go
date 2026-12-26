@@ -614,3 +614,9 @@ func annotateCheckpointAdmission(r *http.Request, p []string, v *machines.Checkp
 	}
 	telemetry.Annotate(r.Context(), c, "checkpoint."+action)
 }
+
+// annotateRecovery accepts the store action constant and the operation
+// admitted by this request. A prior operation may share the same machine.
+func annotateRecovery(r *http.Request, action, operation, machine, node string) {
+	telemetry.Annotate(r.Context(), telemetry.Correlation{Operation: operation, Machine: machine, Node: node}, action)
+}
