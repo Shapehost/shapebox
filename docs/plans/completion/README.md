@@ -279,7 +279,11 @@ action or installed evidence.
    digest lock across both witnesses. [Terminal retirement](execution.md#terminal-retirement-after-rollback-on-25-december)
    replays the prior rollback and the later completion. [Lost reply
    recovery](execution.md#rollback-promotion-recovery-on-25-december)
-   needs independent confirmation of the current digest. Custody remains open.
+   needs independent confirmation of the current digest. The
+   [operator exchange](execution.md#s08-operator-exchange-26-december)
+   and [control-plane review](execution.md#s08-independent-control-plane-review-26-december)
+   passed separate fixture checks. The [modern rollback proposal](execution.md#s08-modern-rollback-proposals-26-december)
+   requires both retained observations. Custody remains open.
    Verify source node restart and an independent heartbeat on an installed
    host before claiming successful rollback.
 3. **M0-10** needs an available approved qualification host and verified

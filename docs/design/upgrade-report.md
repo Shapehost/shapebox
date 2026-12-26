@@ -1111,14 +1111,16 @@ records that inode and the UTC health verification time separately from
 the journal stage times. It makes no Ready claim.
 
 Only the authenticated snapshot path can accept this format in history.
-The installed path still needs independent source evidence, a decision on
-modern heartbeat proof and an installed recovery drill.
+Modern sources require independent control-plane confirmation bound to
+the restored generation and service restart with the pending marker absent.
+The installed path still needs independent source evidence and a recovery drill.
 
 ## Read-only review of successful rollback
 
 The [rollback reader](../../internal/serviceinstall/upgrade_rollback_review_linux.go)
-takes independent digests for the approved legacy manifest and executable,
-the receipt and the restored generation. The operator must protect the
+takes independent digests for the approved source manifest and executable,
+the receipt and the restored generation. Modern sources also require
+[retained restart evidence](#live-review-before-proposing-rollback-inventory). The operator must protect the
 installation and exclude service changes while holding the DATA lock.
 The reader checks the journal links, the original signed archive, both
 witnesses, the retained candidate, the restored files and their backups.
@@ -1140,8 +1142,9 @@ receipt and health evidence remains necessary.
 ## Signed rollback history
 
 The [history reader](../../internal/serviceinstall/upgrade_rollback_history.go)
-and challenge responder each need independent approval of the original
-legacy manifest and executable. Each verifies the signed snapshot against
+and challenge responder each need independent approval of the manifest
+and executable in effect at the attempt. The legacy exception is limited
+to the original approved source. Each verifies the signed snapshot against
 the full receipt bytes, then checks the authorization, stage links,
 publisher archives, original service files and staged target. A matching
 receipt alone cannot establish approval.
