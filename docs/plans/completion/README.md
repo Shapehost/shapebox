@@ -285,7 +285,9 @@ action or installed evidence.
    [operator exchange](execution.md#s08-operator-exchange-26-december)
    and [control-plane review](execution.md#s08-independent-control-plane-review-26-december)
    passed separate fixture checks. The [modern rollback proposal](execution.md#s08-modern-rollback-proposals-26-december)
-   requires both retained observations. Custody remains open.
+   requires both retained observations. The [operator connections](execution.md#s08-operator-connections-on-26-december)
+   passed loopback checks with independent digest storage. Installed
+   custody remains open.
    Verify source node restart and an independent heartbeat on an installed
    host before claiming successful rollback.
 3. **M0-10** needs an independent managed run with fresh qualification,

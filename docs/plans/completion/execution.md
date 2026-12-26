@@ -12399,3 +12399,18 @@ custodian synced its pin also prevented release. A new reader recovered
 the exact confirmation after that lost reply. The user client CI script
 passed locally and both Linux test binaries compiled. The control plane
 was a fixture. No installed restart or production custody was exercised.
+
+### S08 operator connections on 26 December
+
+At `1a2da1800` the [hosted source guard](https://github.com/Shapehost/shapebox/actions/runs/51930246249/job/160557456151)
+accepted the custodian directory lock. The guard checks the exact single
+nonblocking acquisition and rejects a different descriptor or mode.
+
+The [operator client](../../design/upgrade-report.md#operator-connections-for-one-startup)
+passed 50 preflight cases including two connection controls and five TCP
+exchanges with the race detector. Forward and rollback succeeded against
+the test endpoints. A wrong installer certificate pin, refusal by the
+custodian and a lost acknowledgement withheld success. The user client
+CI script reported 89 passes including parent tests. The Linux client
+test binary compiled. Installed endpoint provisioning, independent
+observation and a real service restart remain open.

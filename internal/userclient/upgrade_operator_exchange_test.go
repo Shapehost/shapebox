@@ -115,6 +115,77 @@ func runUpgradeOperatorExchange(t *testing.T, name string, prepare prepareExchan
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+	ex := newOperatorExchange(t, ctx, name)
+	client, request, reviewed, poll := ex.client, ex.request, ex.reviewed, ex.poll
+	registrations, polls, sessions := ex.registrations, ex.polls, ex.sessions
+	var retain func(context.Context, upgradegrant.RollbackHeartbeatConfirmation) error
+	if prepare != nil {
+		var err error
+		retain, err = prepare(ctx, *reviewed.Rollback)
+		if err != nil || retain == nil {
+			t.Fatal("failed to prepare operator custody", err)
+		}
+	}
+	operator, installer := exchangeStreams(t, ctx)
+	done := make(chan exchangeOutcome, 1)
+	go func() { done <- ex.install(ctx, installer) }()
+	var retained upgradegrant.RollbackHeartbeatConfirmation
+	reads, writes := 0, 0
+	err := client.ServeUpgradeOperator(ctx, operator, reviewed, func(context.Context) (string, error) {
+		reads++
+		return poll.Invocation, nil
+	}, func(step context.Context, c upgradegrant.RollbackHeartbeatConfirmation) error {
+		writes++
+		if retain != nil {
+			if err := retain(step, c); err != nil {
+				return err
+			}
+		} else if name == "retention_failure" {
+			return errors.New("retention unavailable")
+		}
+		retained = c
+		return nil
+	})
+	got := <-done
+	if ctx.Err() != nil {
+		t.Fatal("exchange timed out")
+	}
+	if name == "review_mismatch" {
+		if err == nil || got.err == nil || got.armed || registrations.Load() != 0 || polls.Load() != 0 || writes != 0 {
+			t.Fatal("operator accepted mismatched pins")
+		}
+		return
+	}
+	if !got.armed || registrations.Load() != 1 || polls.Load() != 1 || sessions.Load() < 4 {
+		t.Fatal("missing authenticated registration or consumption", err, got.err)
+	}
+	if name == "retention_failure" {
+		if err == nil || got.err == nil || got.result != (upgradegrant.CoordinationResult{}) || writes != 1 {
+			t.Fatal("released unretained confirmation")
+		}
+		return
+	}
+	if err != nil || got.err != nil || got.result.ID == poll.ID {
+		t.Fatal("exchange failed or exposed issuer handle", err, got.err)
+	}
+	if name == "forward" {
+		if got.result.Forward == nil || !got.result.Forward.Matches(request.Forward.HeartbeatAttempt) || got.result.Rollback != nil || writes != 0 || reads != 0 {
+			t.Fatal("wrong forward confirmation")
+		}
+	} else if got.result.Rollback == nil || got.result.Forward != nil || !retained.Matches(*request.Rollback, poll.Invocation) || *got.result.Rollback != retained || reads < 3 || writes != 1 {
+		t.Fatal("missing independent retained rollback confirmation")
+	}
+}
+
+type operatorExchange struct {
+	client                         *Client
+	request, reviewed              upgradegrant.CoordinationRegistration
+	poll                           upgradegrant.CoordinationPoll
+	registrations, polls, sessions *atomic.Int32
+}
+
+func newOperatorExchange(t *testing.T, ctx context.Context, name string) operatorExchange {
+	t.Helper()
 	f := coordinatorFixture()
 	rollback := upgradegrant.RollbackHeartbeatRegistration{
 		Node: f.Node, Certificate: f.Certificate, Expires: f.Expires, Sequence: f.Sequence, Generation: f.Generation, SourceGeneration: f.SourceGeneration,
@@ -194,76 +265,22 @@ func runUpgradeOperatorExchange(t *testing.T, name string, prepare prepareExchan
 	if err := client.Login(ctx, "a@example.test", "password"); err != nil {
 		t.Fatal(err)
 	}
-	var retain func(context.Context, upgradegrant.RollbackHeartbeatConfirmation) error
-	if prepare != nil {
-		var err error
-		retain, err = prepare(ctx, rollbackPin)
-		if err != nil || retain == nil {
-			t.Fatal("failed to prepare operator custody", err)
-		}
+	return operatorExchange{client, request, reviewed, poll, &registrations, &polls, &sessions}
+}
+
+type exchangeOutcome struct {
+	armed  bool
+	result upgradegrant.CoordinationResult
+	err    error
+}
+
+func (ex operatorExchange) install(ctx context.Context, installer *upgradegrant.OperatorStream) exchangeOutcome {
+	defer installer.Close()
+	attempt, err := upgradegrant.ArmOperator(ctx, installer, ex.request)
+	if err != nil {
+		return exchangeOutcome{err: err}
 	}
-	operator, installer := exchangeStreams(t, ctx)
-	type outcome struct {
-		armed  bool
-		result upgradegrant.CoordinationResult
-		err    error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		defer installer.Close()
-		attempt, err := upgradegrant.ArmOperator(ctx, installer, request)
-		if err != nil {
-			done <- outcome{err: err}
-			return
-		}
-		defer attempt.Close()
-		got, err := attempt.Confirm(ctx, poll.Invocation)
-		done <- outcome{true, got, err}
-	}()
-	var retained upgradegrant.RollbackHeartbeatConfirmation
-	reads, writes := 0, 0
-	err := client.ServeUpgradeOperator(ctx, operator, reviewed, func(context.Context) (string, error) {
-		reads++
-		return poll.Invocation, nil
-	}, func(step context.Context, c upgradegrant.RollbackHeartbeatConfirmation) error {
-		writes++
-		if retain != nil {
-			if err := retain(step, c); err != nil {
-				return err
-			}
-		} else if name == "retention_failure" {
-			return errors.New("retention unavailable")
-		}
-		retained = c
-		return nil
-	})
-	got := <-done
-	if ctx.Err() != nil {
-		t.Fatal("exchange timed out")
-	}
-	if name == "review_mismatch" {
-		if err == nil || got.err == nil || got.armed || registrations.Load() != 0 || polls.Load() != 0 || writes != 0 {
-			t.Fatal("operator accepted mismatched pins")
-		}
-		return
-	}
-	if !got.armed || registrations.Load() != 1 || polls.Load() != 1 || sessions.Load() < 4 {
-		t.Fatal("missing authenticated registration or consumption", err, got.err)
-	}
-	if name == "retention_failure" {
-		if err == nil || got.err == nil || got.result != (upgradegrant.CoordinationResult{}) || writes != 1 {
-			t.Fatal("released unretained confirmation")
-		}
-		return
-	}
-	if err != nil || got.err != nil || got.result.ID == id {
-		t.Fatal("exchange failed or exposed issuer handle", err, got.err)
-	}
-	if name == "forward" {
-		if got.result.Forward == nil || !got.result.Forward.Matches(f.HeartbeatAttempt) || got.result.Rollback != nil || writes != 0 || reads != 0 {
-			t.Fatal("wrong forward confirmation")
-		}
-	} else if got.result.Rollback == nil || got.result.Forward != nil || !retained.Matches(rollback, poll.Invocation) || *got.result.Rollback != retained || reads < 3 || writes != 1 {
-		t.Fatal("missing independent retained rollback confirmation")
-	}
+	defer attempt.Close()
+	got, err := attempt.Confirm(ctx, ex.poll.Invocation)
+	return exchangeOutcome{true, got, err}
 }

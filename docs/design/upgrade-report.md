@@ -1757,3 +1757,24 @@ withhold installer success. Keep the original confirmation for independent
 review. A fresh reader can use `Archive(dir).Load` with a read-only
 custodian connection. A later successful read cannot authorize resuming
 that installer exchange.
+
+### Operator connections for one startup
+
+Call [RunUpgradeOperator](../../internal/userclient/upgrade_endpoint.go)
+on the operator host with exclusive use of the current administrator
+client. Supply the reviewed registration independently of the installer.
+For each endpoint provision a TCP address, TLS server name, trusted
+roots, immutable client identity and SHA-256 of the remote leaf DER.
+Use distinct certificates for the enrolled node and each endpoint role.
+The operator checks administrator status before opening the installer
+connection. It limits the initial connection and handshake to the
+review deadline. The original startup window continues through the
+exchange and cannot outlive the session or enrolled certificate.
+
+Forward review uses only the installer endpoint. For rollback supply
+the independent invocation observer, open private confirmation directory
+and separate custodian endpoint. Keep the directory open until return.
+The operator checks local retention eligibility before dialing the
+installer. Each custody operation opens a fresh authenticated connection.
+Neither peer receives the administrator session. A failed exchange
+requires review even if the custodian retained the digest.

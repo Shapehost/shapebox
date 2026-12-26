@@ -26,8 +26,15 @@ case "${1:-}" in
     required=(TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
     ;;
   userclient)
-    pattern='^Test(UpgradeOperatorExchange|UpgradeOperatorCustody|ServeUpgradeOperator)$'
-    required=(TestUpgradeOperatorCustody TestUpgradeOperatorCustody/{retained,refused,lost_ack}
+    pattern='^Test(UpgradeOperatorEndpointExchange|UpgradeEndpointRefusal|UpgradeOperatorExchange|UpgradeOperatorCustody|ServeUpgradeOperator)$'
+    required=(TestUpgradeOperatorEndpointExchange TestUpgradeOperatorEndpointExchange/{forward,wrong_peer,rollback,refused,lost_ack}
+              TestUpgradeEndpointRefusal
+              TestUpgradeEndpointRefusal/{rollback_control,forward_control,nil_roots,empty_roots,bad_name,empty_address,empty_pin,bad_leaf,missing_key,wrong_key}
+              TestUpgradeEndpointRefusal/{short_key,nil_key_pointer,short_key_pointer,server_eku,custody_roots,custody_pin,custody_key,same_peer,same_local,cross_peer}
+              TestUpgradeEndpointRefusal/{cross_local,self_peer,custody_self,node_installer,node_operator,node_custodian,node_publisher,archive_missing,archive_closed,archive_unsafe}
+              TestUpgradeEndpointRefusal/{archive_existing,archive_dangling,observe_missing,logged_out,expired_session,demoted,stale_csrf,wrong_user,origin,invalid_review}
+              TestUpgradeEndpointRefusal/{ambiguous,missing_review,expired,future,canceled,forward_archive,forward_observer,forward_custodian,forward_enrolled,forward_future}
+              TestUpgradeOperatorCustody TestUpgradeOperatorCustody/{retained,refused,lost_ack}
               TestUpgradeOperatorExchange TestUpgradeOperatorExchange/{forward,rollback,retention_failure,review_mismatch}
               TestServeUpgradeOperator TestServeUpgradeOperator/{forward,rollback,read,invalid,wrong_direction,changed_review,wrong_plan,missing_observer,missing_store,register,arm}
               TestServeUpgradeOperator/{poll_lost,wrong_id,missing_invocation,extra_invocation,wrong_invocation,confirm,retain,changed_process,demoted,canceled,reply})
