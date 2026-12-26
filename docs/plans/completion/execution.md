@@ -13492,3 +13492,20 @@ reported 3,387 distinct required passes, including 21 dispatch boundary,
 26 restored helper and 56 stage observer cases. This predates the
 independent reader file checks. Installed qualification and rollback
 remain open.
+
+## Custodian lifetime and independent checks
+
+At `d46bca9bc` the [extended inventory test](https://github.com/Shapehost/shapebox/actions/runs/52013512481/job/160821242222)
+ran for 137.57 seconds. Both custodians reached their two-minute
+limit during later SQL probes. The fixture now closes their inputs
+and checks both exits immediately after the final custody challenge.
+Cleanup remains a fallback on early return. The process limits and
+witness counts are unchanged. A passing rerun alone would miss this
+lifetime mismatch.
+
+At `ecf8bce42` the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/52014146173/job/160823200969)
+reported 3,456 distinct required passes including 61 stage observer
+and 12 source readiness cases. At `79caa23df` the [PostgreSQL machines job](https://github.com/Shapehost/shapebox/actions/runs/52014905442/job/160825705377)
+passed the required checkpoint ownership step under race detection,
+including claimed, advanced and missing ownership. These checks do
+not establish installed rollback or a disposal policy.

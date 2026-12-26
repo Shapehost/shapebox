@@ -995,6 +995,13 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 				}
 			}
 		}
+		// The remaining SQL probes use the retained commitments directly.
+		// Reap both custodians while their two-minute process limit is
+		// still live, even when the extended fixture runs for longer.
+		if cold {
+			input.custodian.finish()
+			qualifiedInput.custodian.finish()
+		}
 		noSign := func(context.Context, []byte) ([]byte, error) {
 			t.Fatal("missing or changed custody reached signer")
 			return nil, nil
