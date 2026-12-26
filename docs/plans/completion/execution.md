@@ -11670,3 +11670,14 @@ both new journal cases and seven new node restart cases. Both test
 binaries compiled for Linux AMD64. Hosted execution remains pending.
 LNX-24 still needs the installed interruption drill. Automatic retry
 and helper restart repair remain disabled.
+
+### Checkpoint timing and network progress on 26 December
+
+**S28.** The [guest clock checks](../../reports/s28-clock-replies-2026-12-14.md#clock-sample-order-on-26-december)
+rejected a reversed reply order previously accepted at `d9a3cd92c`.
+The clock and guest transport selection passed ten shuffled race runs.
+
+**S29.** The [ledger reader](../../reports/s29-network-cycle-evidence-2026-12-14.md#network-ledger-byte-counts-on-26-december)
+accepted the real Go client's loopback output and refused incorrect
+byte counts. Five Linux bundle tests remain unverified in this run.
+Neither result supplies an installed cycle for M0-08 or M0-09.
