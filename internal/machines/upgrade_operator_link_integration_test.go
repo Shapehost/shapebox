@@ -20,7 +20,7 @@ import (
 )
 
 // Each link has its own in-memory authority and independently pinned peers.
-func newUpgradeLink(t *testing.T, ctx context.Context, host string) (userclient.UpgradeEndpoint, serviceinstall.UpgradeListener) {
+func newUpgradeLink(t *testing.T, ctx context.Context, host string) (userclient.UpgradeEndpoint, serviceinstall.UpgradeListener, []byte) {
 	t.Helper()
 	now := time.Now()
 	_, caKey, err := ed25519.GenerateKey(rand.Reader)
@@ -75,5 +75,5 @@ func newUpgradeLink(t *testing.T, ctx context.Context, host string) (userclient.
 	}, serviceinstall.UpgradeListener{
 		Listener: listener, Identity: remote, Roots: pool.Clone(),
 		Peer: sha256.Sum256(operator.Certificate[0]),
-	}
+	}, ca.Raw
 }

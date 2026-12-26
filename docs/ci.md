@@ -516,7 +516,10 @@ The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
 
 The PostgreSQL `machines` job requires eight explicit passes from
 [the upgrade operator flow](../internal/machines/upgrade_operator_flow_integration_test.go)
-under the race detector before running the full package. The two
+under the race detector before running the full package. The forward
+and rollback success cases launch the compiled operator CLI with the
+existing test profile and a pinned review directory. The CLI runs
+outside the race detector with no database settings inherited. The two
 readiness refusals check the installer and custodian sockets, the
 heartbeat slot and audit events. The fixture uses simulated restart
 observations and loopback TLS connections.

@@ -182,7 +182,9 @@ extended this to six with a mismatched registration. The restart
 observations are still fixtures. The [Linux observation service](execution.md#s08-linux-restart-observation-service-on-26-december)
 requires separate provisioning and an installed rehearsal. The
 [readiness exchange](execution.md#s08-observer-readiness-on-26-december)
-brought the local PostgreSQL flow to eight cases.
+brought the local PostgreSQL flow to eight cases. The
+[operator command](execution.md#s08-operator-command-on-26-december)
+also completed both successful exchanges in separate processes.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery

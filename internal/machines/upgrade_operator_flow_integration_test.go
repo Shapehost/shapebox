@@ -42,8 +42,9 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				return nil
 			}
 			var remote *os.File
-			client, principal := newUpgradeAdmin(t, ctx, f)
-			endpoint, installer := newUpgradeLink(t, ctx, "installer.test")
+			client, principal, profile := newUpgradeAdmin(t, ctx, f)
+			endpoint, installer, ca := newUpgradeLink(t, ctx, "installer.test")
+			roots := upgradeReviewRoots{installer: ca}
 			cfg := userclient.UpgradeOperatorConfig{Installer: endpoint}
 			reviewed := upgradegrant.CoordinationRegistration{Forward: f.Evidence.Forward}
 			private := func() *os.File {
@@ -70,7 +71,9 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 			if e := f.Evidence.Rollback; e != nil {
 				r := e.Registration
 				reviewed.Rollback = &r
-				cfg.Archive = private()
+				if name != "rollback" {
+					cfg.Archive = private()
+				}
 				wantSamples = 3
 				if beforeConsumption {
 					wantSamples = 1
@@ -78,7 +81,7 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 					wantSamples = 2
 				}
 				var observer serviceinstall.UpgradeListener
-				cfg.Observer, observer = newUpgradeLink(t, ctx, "observer.test")
+				cfg.Observer, observer, roots.observer = newUpgradeLink(t, ctx, "observer.test")
 				readyRegistration := r
 				if name == "wrong_readiness_registration" {
 					readyRegistration.Sequence++
@@ -113,7 +116,7 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 					}
 				})
 				remote = private()
-				cfg.Custodian, listener = newUpgradeLink(t, ctx, "custodian.test")
+				cfg.Custodian, listener, roots.custodian = newUpgradeLink(t, ctx, "custodian.test")
 				if !beforeConsumption && !preflightFailure {
 					workers.Go(func() {
 						for i := 0; i < 3; i++ {
@@ -177,7 +180,19 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				return
 			}
 			done := make(chan error, 1)
-			workers.Go(func() { done <- client.RunUpgradeOperator(ctx, reviewed, cfg) })
+			var directory string
+			if name == "forward" || name == "rollback" {
+				var pin string
+				directory, pin = writeUpgradeReview(t, profile.Origin, reviewed, cfg, roots)
+				if exe := os.Getenv("SHAPEBOX_UPGRADE_CLI"); exe != "" {
+					client.Close()
+					workers.Go(func() { done <- runUpgradeCLI(ctx, exe, profile, directory, pin) })
+				} else {
+					workers.Go(func() { done <- client.RunReviewedUpgrade(ctx, directory, pin) })
+				}
+			} else {
+				workers.Go(func() { done <- client.RunUpgradeOperator(ctx, reviewed, cfg) })
+			}
 			if direction == "rollback" {
 				if err := receive(readiness); err != nil || readyCalls != 1 {
 					t.Fatal("observer readiness", err, readyCalls)
@@ -219,6 +234,7 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				if confirmErr != nil || operatorErr != nil || got.Forward != nil || got.Rollback == nil || !got.Rollback.Matches(*f.Request.Rollback, f.Invocation) || !got.Rollback.AcceptedAt.Equal(accepted) {
 					t.Fatal("rollback", confirmErr, operatorErr)
 				}
+				checkUpgradeReviewArchive(t, directory, *got.Rollback)
 			default:
 				if confirmErr == nil || operatorErr == nil || got != (upgradegrant.CoordinationResult{}) {
 					t.Fatal("unexpected release")

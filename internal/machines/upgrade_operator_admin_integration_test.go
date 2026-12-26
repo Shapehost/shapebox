@@ -20,7 +20,7 @@ import (
 	"github.com/shapehost/shapebox/internal/userclient"
 )
 
-func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFixture) (*userclient.Client, auth.Principal) {
+func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFixture) (*userclient.Client, auth.Principal, userclient.Config) {
 	t.Helper()
 	svc := auth.NewService(f.DB)
 	const email = "issuer@example.test"
@@ -51,7 +51,8 @@ func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFi
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := userclient.Open(userclient.Config{Origin: server.URL, CAFile: ca, StateDirectory: filepath.Join(dir, "operator")})
+	profile := userclient.Config{Origin: server.URL, CAFile: ca, StateDirectory: filepath.Join(dir, "operator")}
+	client, err := userclient.Open(profile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,5 +84,5 @@ func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFi
 		t.Fatal(err)
 	}
 	mux.Handle("/", h)
-	return client, p
+	return client, p, profile
 }

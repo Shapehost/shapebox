@@ -1171,6 +1171,56 @@ backup into a fresh matching installation for rollback. Reconcile node
 state before resuming placement. Never use a restored observation as
 confirmation of a live attempt.
 
+### Coordinate a supervised upgrade rehearsal
+
+This command is for controlled rehearsals on a separate Linux or macOS
+operator host. Installed service upgrades remain unsupported. Keep the
+administrator profile and the client keys on the operator host. Use the
+existing administrator login and complete the required step-up. The
+control plane must have a reviewer bound to that session and attempt.
+Never use a registration or trust settings supplied by the installer.
+
+```sh
+shapebox user upgrade-coordinate --origin "$ORIGIN" --state-dir "$PROFILE" \
+  --review-dir "$REVIEW" --review-sha256 "$APPROVED_SHA256"
+```
+
+Use the same HTTPS origin and optional `--ca-file` as the existing
+profile. Supply clean absolute directory paths without symlinks. Get
+the lowercase SHA-256 digest of the exact reviewed document through an
+independent channel. A digest computed only from the incoming directory
+does not establish approval.
+
+Prepare a private directory owned by the operator with mode 0700.
+All input files must be owned by that user, have mode 0600 and have
+only one link. The operator reads fixed names relative to that directory.
+
+| Entry | Contents |
+| --- | --- |
+| `review.json` | Exact Go JSON encoding of [UpgradeReview](../../internal/userclient/upgrade_review.go), at most 256 KiB with no trailing newline |
+| `installer.key` | Operator client key for the installer connection |
+| `observer.key`, `custodian.key` | Separate client keys for rollback only |
+| `archive/` | Private 0700 directory for rollback only. Preserve existing records and use a fresh attempt with no prior confirmation for this plan |
+
+Version 1 uses the fields `version`, `origin`, `registration` and
+`installer`, followed by `observer` and `custodian` for rollback.
+The [registration](../../internal/upgradegrant/coordination.go) selects
+one direction. Each peer specifies an `address` with port, `server_name`,
+`ca` containing one trusted CA certificate, `certificate` containing one
+operator client certificate and `peer_sha256` containing the lowercase
+SHA-256 of the server leaf DER. Use distinct identities. Each key must
+match its certificate. Use standard PEM encoding with a final newline,
+PKCS #8 for the private keys and at most 64 KiB per key.
+
+The command has a three-minute upper bound. Rollback requires
+[observer readiness](../design/upgrade-report.md#observer-readiness-before-installer-contact)
+and three independent restart samples. A successful command prints
+`{"upgrade_coordination":"completed"}`. This confirms the exchange only.
+Verify the installer receipt and service state separately. After an
+interruption or lost reply, preserve the archive, check the control
+plane audit events and reconcile the attempt before taking further
+action. Never automatically repeat a registration.
+
 ## Publication restore history (0111)
 
 [Migration 0111](../../migrations/0111_publication_restore_history.sql)

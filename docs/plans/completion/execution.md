@@ -12513,3 +12513,26 @@ the archives empty and the audit log free of registration and
 confirmation events for the node. Linux AMD64 compilation and vet
 passed. Hosted readiness tests, installed supervision and the
 interruption rehearsal remain open.
+
+### S08 operator command on 26 December
+
+The [hosted job at 6f0c2353b](https://github.com/Shapehost/shapebox/actions/runs/51934110007/job/160569589505)
+passed 18 observation stream, 55 endpoint preflight and seven operator
+exchange cases. It predates the readiness and command changes.
+
+The [operator command](../../operator/upgrade.md#coordinate-a-supervised-upgrade-rehearsal)
+now reads a pinned review document and private role keys on the
+administrator host. All 24 document and file cases and the flag,
+profile and coordination tests passed under the race detector. The
+user client CI script produced 121 named passes including parents.
+Linux AMD64 vet passed for the CLI, user client and machine packages
+with integration tests enabled.
+
+Both local PostgreSQL 16.16 runs passed eight cases under the race
+detector. One used the reviewed client directly. The second started
+the compiled CLI as a separate process for forward and rollback. It
+reopened the existing profile, returned the fixed coordination result
+and preserved the exact rollback confirmation. The child binary ran
+without the race detector. These runs used loopback peers and fixture
+process readings. Hosted CLI execution, independent provisioning,
+installed service ownership and recovery remain open.
