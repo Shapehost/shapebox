@@ -13687,3 +13687,19 @@ refuse further work, even if cancellation arrives at the same time.
 Cancellation alone permits a bounded cleanup recheck. These checks await
 CI. The external service exclusion mechanism, installed interruption
 rehearsal and rollback proof remain outstanding.
+
+## Running service agreement on 27 December
+
+At `30d219990` both upgrade readers bind the [running service observations](../../../internal/serviceinstall/upgrade_restore_fleet_linux.go)
+to the private stage exchange. A matching helper alone could previously
+hide a different node invocation. The comparison now includes both unit
+observations, both process start and executable identities, the forwarding
+unit when present and the cgroup device and inodes. The installer compares
+the result with its live sample before requesting admission. Capture times
+can differ but cannot precede an observed service change.
+
+The [field checks](../../../internal/serviceinstall/upgrade_running_digest_linux_test.go)
+at `88a8bc956` vary 54 fields individually. The isolated transport test
+also changes only the node start ticks while keeping the helper fixed.
+Hosted runs are pending. Agreement at admission cannot guarantee
+continuous service exclusion or establish installed upgrade safety.

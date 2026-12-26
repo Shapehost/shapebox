@@ -151,7 +151,7 @@ require_pass TestRunningStageDigest{,/boot,/cgroup_device,/cgroup_inode,/node_in
 require_pass TestRunningStageDigest/{node,helper,forwarding}/{load,active,sub,fragment,dropins,pid,file,control,changed,invocation,started}
 require_pass TestRunningStageDigest/{node_process,helper_process}/{pid,start,digest,device,inode,size,seconds,nanoseconds}
 require_pass TestRestoredFleetStageDigest/{units,missing_units}
-require_pass TestCaptureRestoredFleetSource{,/node_drift,/node_missing,/node_clock,/success,/wrong_generation,/drift,/first_owner,/second_owner,/stale_clock,/canceled}
+require_pass TestCaptureRestoredFleetSource{,/node_drift,/node_missing,/node_clock,/forwarding_clock,/success,/wrong_generation,/drift,/first_owner,/second_owner,/stale_clock,/canceled}
 require_pass TestRestoredFleetSource{,/reused_pid,/installation,/plan,/generation,/boot,/capacity,/executable,/digest,/unpinned,/invocation,/invalid_invocation}
 require_pass TestRestoredFleetSource/{zero_capture,capture_at_start,capture_after_start,equal_ticks,older_restart}
 require_pass TestObservationListenerPreflight TestObservationListenerPreflight/{valid,nil_socket,closed,wrong_key,missing_peer,no_node,node_server,node_client}

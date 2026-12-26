@@ -74,7 +74,7 @@ func TestCaptureRestoredFleetSource(t *testing.T) {
 		units: u.stageUnitsDigest(), capacity: installed.Config.Runtime.Capacity, process: u.process,
 		invocation: u.helper.invocation, captured: u.node.changed + 1,
 	}
-	for _, name := range []string{"success", "wrong_generation", "drift", "node_drift", "node_missing", "node_clock", "first_owner", "second_owner", "stale_clock", "canceled"} {
+	for _, name := range []string{"success", "wrong_generation", "drift", "node_drift", "node_missing", "node_clock", "forwarding_clock", "first_owner", "second_owner", "stale_clock", "canceled"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -88,6 +88,9 @@ func TestCaptureRestoredFleetSource(t *testing.T) {
 					}
 					reads++
 					sample := u
+					if name == "forwarding_clock" {
+						sample.forwarding.changed = want.captured + 1
+					}
 					if name == "node_drift" && reads == 2 {
 						sample.nodeProcess.start++
 					}
