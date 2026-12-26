@@ -11559,3 +11559,19 @@ missing from the earlier run at `fa66d0d25`.
 **S32.** The [hosted disk fixture](../../reports/scheduled-fenced-2026-12-16.md#hosted-disk-fixture-at-0c1eeb32d)
 reached the final checks in 5.343 seconds. Guest launch remains outside
 that measurement.
+
+### Control-plane file replay and upgrade interruption on 26 December
+
+**S05.** The [offline replay](../../runbooks/release-n-format4.md#replay-control-plane-file-evidence-offline)
+passed ten synthetic tests covering all five journal lengths, explicit
+absence, fallback account IDs, changed file identity and an unjournaled
+next file with correct bytes. The 56 installer and five backup planner
+tests passed with the shared installer review check. INS-07 stays open
+for account and file installation, durable journaling and installed replay.
+
+**S08.** At `ad488e4ba` the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51887475494/job/160420916781)
+recorded the exact 28 leaf cases of `TestUpgradeSwapProcessDeath`.
+Both swap and restore covered write, file sync and rename for helper,
+node, forwarding and preflight, then unit and configuration directory
+sync. The job had 32 other skips. This evidence covers fixture process
+death and leaves installed upgrade and rollback open.
