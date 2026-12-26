@@ -206,3 +206,21 @@ cycle and cleanup succeeded. Both live and archived reviews at 2 and
 100 cycles rejected a missing or malformed original binding and a cold
 restart that reused the original boot. The acceptance package passed
 under the race detector. No installed Android run was performed.
+
+## Setup and clock ordering on 26 December
+
+At `01cc31736` two changes to otherwise passing reports escaped both
+the live and archived checks at 2 and 100 simulated cycles. One moved
+the first visible probe ahead of the initial node binding while keeping
+assertion times ordered. The other copied the previous clock bracket
+and guest time into the final cycle and updated the runtime ID and skew
+assertion to match.
+
+The [shared review](../../internal/androidacceptance/cycle_completion.go)
+now requires binding before the probe and a later host bracket for each
+new cycle. The [regressions](../../internal/androidacceptance/clock_review_test.go)
+also exercise equality at the previous endpoint and a one-millisecond
+advance. Only the latter establishes ordering. The full acceptance package
+passed under the race detector in 271.980 seconds. A wall clock adjustment
+can invalidate this evidence. The checks cannot authenticate clock readings
+or substitute for installed cycles.

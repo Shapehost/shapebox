@@ -149,6 +149,21 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 			t.Fatal("unrecognized qualification input", endpoint, status)
 		}
 	}
+	// None of these may consume the first sequence. RawMessage preserves
+	// duplicate names that a Go map cannot represent.
+	for name, body := range map[string]string{
+		"sequence":     `{"sequence":2,"sequence":1,"capabilities":{}}`,
+		"case":         `{"Sequence":1,"capabilities":{}}`,
+		"capabilities": `{"sequence":1,"capabilities":{"host_stack":null},"capabilities":{}}`,
+		"stack":        `{"sequence":1,"capabilities":{"host_stack":null,"host_\u0073tack":{"version":1,"state":"unbaselined"}}}`,
+		"state":        `{"sequence":1,"capabilities":{"host_stack":{"version":1,"state":"unverified","state":"unbaselined"}}}`,
+		"stack_alias":  `{"sequence":1,"capabilities":{"hostStack":{"version":1,"state":"unverified"}}}`,
+		"wrong_case":   `{"sequence":1,"capabilities":{"host_stack":{"version":1,"State":"unbaselined"}}}`,
+	} {
+		if status, _ := request(nodeClient, "/v1/nodes/heartbeat", json.RawMessage(body), false); status != 400 {
+			t.Fatal("ambiguous heartbeat", name, status)
+		}
+	}
 	status, node := request(nodeClient, "/v1/nodes/heartbeat", heartbeat, false)
 	if status != 200 || node["state"] != "Validating" {
 		t.Fatalf("heartbeat/Ready escalation %d %v", status, node)

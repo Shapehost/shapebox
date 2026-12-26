@@ -546,6 +546,14 @@ the tolerance. The separate `clock_skew_ms` equals guest milliseconds minus
 the host midpoint rounded down. Its magnitude can exceed the tolerance
 when the interval is wide.
 
+Check the first node binding before the initial input probe. Across
+successive cycles the same node reads the host clock after another
+suspend and dwell. Require the next `host_before_unix_ms` to exceed the
+previous `host_after_unix_ms`. Overlap, equality or regression leaves
+the sequence unverified even if the operation IDs and individual skews
+agree. Investigate host clock adjustments before repeating the run.
+Verify dwell separately using the controller's elapsed times.
+
 The driver repeats these checks before issuing a pass. Older version 1
 reports without the sample remain readable, but the skew alone cannot
 reconstruct the host interval. See the [clock tests](../reports/m0-10-checkpoint-identity-2026-12-14.md#resume-clock-evidence).

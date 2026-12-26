@@ -67,6 +67,14 @@ func SlowMigrations() []SlowMigration {
 			Statement: "CREATE INDEX CONCURRENTLY outbox_runtime_age ON outbox_events(created_at) WHERE event_type = 'machine.runtime_observed';",
 			Predicate: " WHERE (event_type = 'machine.runtime_observed'::text)",
 		}},
+	}, {
+		Version: 111,
+		Doc:     "docs/operator/upgrade.md#publication-restore-history-0111 (migration 0111)",
+		Tables:  []SlowTable{{Name: "publication_restore_references", RowThreshold: 1_000_000}},
+		Indexes: []PrebuildIndex{{
+			Name: "publication_restore_history", Table: "publication_restore_references", Columns: "project_id, created_at, operation_id",
+			Statement: "CREATE INDEX CONCURRENTLY publication_restore_history ON publication_restore_references(project_id, created_at, operation_id);",
+		}},
 	}}
 }
 

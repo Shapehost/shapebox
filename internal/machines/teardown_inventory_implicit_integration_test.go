@@ -48,6 +48,8 @@ func TestTeardownOwnerImplicitStop(t *testing.T) {
 		name, query string
 		args        []any
 	}{
+		{"stop compute held", `UPDATE machine_stops SET completion=jsonb_set(completion,'{compute_released}','false') WHERE operation_id=$1`, nil},
+		{"stop completion time", `UPDATE machine_stops SET completion=jsonb_set(completion,'{completed_at}',to_jsonb(completed_at+interval '1 microsecond')) WHERE operation_id=$1`, nil},
 		{"wrong delete ID", `UPDATE operations SET desired_state=$2,request_sha256=$3,idempotency_key=$4 WHERE id=$1`, []any{string(wrong), hash[:], "delete:" + c.OperationID}},
 		{"wrong key", `UPDATE operations SET idempotency_key='other' WHERE id=$1`, nil},
 		{"wrong digest", `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE id=$1`, nil},
