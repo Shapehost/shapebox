@@ -13293,3 +13293,16 @@ to change the manifest. The test now changes archive size. Candidate
 limits and modern rollback history tests passed twice. Linux AMD64 vet
 and test compilation passed. The installation still needs reviewed
 release evidence, independent observation and exclusive service control.
+
+## S08 independent prefix review on 26 December
+
+Linux AMD64 vet and test compilation passed for the [journal reader](../../design/upgrade-interruption-review.md#independent-rollback-journal-review-on-26-december).
+Fourteen cases await Linux execution, including a second attempt after
+rollback, identical-byte replacement of the prior receipt during issuer
+refresh, and attempted repair of an invalid issuer key or row by the
+first guard callback. These checks do not authorize a restart.
+
+The full hosted runs for `af840206a`, `de9488df2` and `dae77682c`
+each finished with 21 successes and one skipped infrastructure check.
+The required checks on `18e31160f` passed. Installed recovery and real
+systemd interruption tests remain open.

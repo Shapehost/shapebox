@@ -1391,3 +1391,20 @@ intent publication, while staging before shutdown and after thaw.
 This comparison assumes trusted provisioning of the review digest.
 It cannot authenticate the reviewer or establish observed behavior.
 No release pair has been qualified here. Both installed holds remain.
+
+## Independent rollback journal review on 26 December
+
+The [observer reader](../../internal/serviceinstall/upgrade_restore_prefix_linux.go)
+uses its own DATA and service-agent descriptors while the supervisor
+protects the writer's locks and stopped services. It copies issuer and
+catalog pins and rows before callbacks. Both witnesses must authenticate
+the install, settled attempts, consumed grants and reviewed plan. Only
+rollback intent immediately following swap intent or helper start is
+eligible. The reader checks the entire journal again, including file
+identity, and rejects pending, acknowledgement and reopen records.
+
+This reader supplies one input to the future stopped observer. Independent
+capture must still supply the historical proof, stage times, backup and
+executable identities. Journal file times cannot establish those facts.
+The installed path still lacks a supervisor proving exclusion and a
+producer binding the restored identity and generation to the restart.
