@@ -11376,3 +11376,9 @@ reply after commit must leave the completed collection off the queue.
 At `c1afff76b` the [node client log](https://github.com/Shapehost/shapebox/actions/runs/51879566591/job/160395541373)
 records six passing decoder evidence cases including Unix worker and
 missing index. This run predates the collector acknowledgement change.
+
+The [isolated Linux log](https://github.com/Shapehost/shapebox/actions/runs/51881190299/job/160400660749)
+at `499d31d61` confirms detached approvals in both paired comparisons
+and the joint cold lost reply. The latter recorded nine predecessor
+and eleven successor witness processes. Enrollment revision checks
+were added later and require their own job evidence.
