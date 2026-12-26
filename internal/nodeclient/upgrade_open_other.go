@@ -10,3 +10,7 @@ func OpenService(Config) (*Client, bool, error) { return nil, false, errJournalR
 type terminalSource struct{}
 
 func (*Client) addTerminalReport(context.Context, string, int64, map[string]any) {}
+
+type restartSource struct{}
+
+func (*Client) addRestartObservation(context.Context, string, int64, string, map[string]any) {}

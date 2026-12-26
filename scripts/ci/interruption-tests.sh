@@ -41,7 +41,7 @@ case "${1:-}" in
     ;;
   nodeclient)
     pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|DecoderRuntime|DecoderSessionPinsAndOrdering|PublicationDecoderEvidenceContract|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
-    pattern+='|^Test(UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
+    pattern+='|^Test(InstalledRestartHeartbeat|UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
     pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate|RestoreLostSealReportAndLookup|RestoreDelayedTerminal|RestoreTerminalAfterRelease|RestoreTerminalAcknowledgement)$'
     pattern+='|^TestRuntimeReport(StopBinding(Compatible)?|AppliedStopAfterRestart)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
@@ -61,6 +61,7 @@ case "${1:-}" in
       TestUpgradeHeartbeatAcknowledgement/{preflight_changed,wrong_status,lost_reply,publish_failure}
       TestPublishUpgradeAck{,/publish,/replay,/temp,/canceled,/invalid,/wrong_owner,/state_mode,/missing}
       TestPublishUpgradeAck/{mode,hardlink,symlink,fifo,malformed,mismatch,replaced}
+      TestInstalledRestartHeartbeat TestInstalledRestartHeartbeat/{ordinary,non_service,no_invocation,zero_invocation,changed_invocation,late_marker,orphan,temp,failed_probe,lost_reply,terminal}
       TestOpenService TestOpenService/{ordinary,pending,completed,malformed,partial,duplicate,wrong_outcome,orphan,temp,existing_ack,missing_lock,missing_identity,wrong_node,missing_node,trust_change,revoked,marker_exchange,identity_exchange,state_exchange}
       TestUpgradeTerminalHeartbeat TestUpgradeTerminalHeartbeat/{completed,non_service,late_marker,pending,malformed,duplicate,replaced,changed_receipt,missing,mode,hardlink,symlink}
       TestUpgradeTerminalHeartbeat/release_{absent,ack,deferred,failure,replaced,temp,wrong_ack,wrong_grant,wrong_plan}

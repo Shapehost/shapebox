@@ -120,6 +120,12 @@ func openService(cfg Config, uid, gid uint32, open func(Config, bool, *os.File, 
 		source.node = client.state.NodeID
 		client.terminalSource = source
 	}
+	if source == nil && client.state.NodeID == cfg.ExpectedNodeID && validNodeID(cfg.ExpectedNodeID) && len(client.state.CertificatePEM) > 0 {
+		id := os.Getenv("INVOCATION_ID")
+		if upgradegrant.ValidServiceInvocation(id) {
+			client.restartSource = &restartSource{initial, client.state.NodeID, id, client.state.Sequence, client.upgradeHeartbeatIdentityLocked()}
+		}
+	}
 	client.serviceUpgradePending = pending
 	return client, pending, nil
 }

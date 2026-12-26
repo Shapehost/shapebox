@@ -183,7 +183,7 @@ func (s *Store) armHeartbeat(ctx context.Context, a heartbeatTarget, authorize, 
 		step, cancel := context.WithDeadline(step, limit)
 		defer cancel()
 		for {
-			at, err := s.consumeUpgradeHeartbeat(step, a, armed, accepted, baseline, now, time.UnixMicro(deadline), matches)
+			at, err := s.consumeUpgradeHeartbeat(step, a, armed, accepted, baseline, now, time.UnixMicro(deadline), matches, authorize)
 			if err != nil {
 				return zero, err
 			}
@@ -205,13 +205,23 @@ func (s *Store) armHeartbeat(ctx context.Context, a heartbeatTarget, authorize, 
 // A zero time with no error means the original registration is still pending.
 // Take the row lock before sampling the clock so a blocked reader cannot
 // consume a confirmation using a timestamp from before the lock wait.
-func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a heartbeatTarget, armed, accepted []byte, baseline int64, from, until time.Time, matches func([]byte) bool) (time.Time, error) {
+func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a heartbeatTarget, armed, accepted []byte, baseline int64, from, until time.Time, matches func([]byte) bool, authorize func(context.Context, *sql.Tx) error) (time.Time, error) {
 	var zero time.Time
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return zero, err
 	}
 	defer tx.Rollback()
+	// Do not consume a registration on behalf of a former administrator.
+	// Preserve the same lock order on each poll, including the final one.
+	if authorize != nil {
+		if err := migrations.LockUpgradeSchema(ctx, tx); err != nil {
+			return zero, err
+		}
+		if err := authorize(ctx, tx); err != nil {
+			return zero, err
+		}
+	}
 	var slot []byte
 	var sequence int64
 	err = tx.QueryRowContext(ctx, `SELECT upgrade_heartbeat,last_sequence FROM nodes

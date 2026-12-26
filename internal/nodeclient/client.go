@@ -97,6 +97,7 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
+	restartSource                 *restartSource  // immutable after installed service startup
 	terminalSource                *terminalSource // guarded by mu, installed service only
 	serviceUpgradePending         bool            // guarded by mu, consumed before the startup exchange
 	qualificationProvenanceLookup QualificationProvenanceLookup
@@ -956,6 +957,7 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 		reply = &raw
 	} else {
 		c.addTerminalReport(ctx, node, sequence, caps)
+		c.addRestartObservation(ctx, node, sequence, generation, caps)
 	}
 	// The sequence was persisted before posting. Ordinary heartbeats may
 	// advance after a lost reply. An upgrade requires this exact sequence.

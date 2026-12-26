@@ -12049,3 +12049,22 @@ that configuration and lacks the independent NVMe device required by
 [L18](../../runbooks/lw18-two-host-lab.md). The available Amsterdam
 EPYC 8434P had low stock at €1.562 per hour. This observation establishes
 neither two-host availability nor runtime qualification. No order was placed.
+
+## Installed restart evidence and operator checks on 26 December
+
+At base `ad2615637` the [restart path](../../design/upgrade-report.md#first-ordinary-heartbeat-of-the-installed-service)
+separates the first ordinary service invocation from the pending upgrade
+acknowledgement. The operator tests used a loopback session server and
+test registration callbacks. All 19 forward and restored cases passed
+under race detection, including changed sessions, demotions, lost
+replies and a second restart.
+
+PostgreSQL 16.16 ran both enrollment confirmation and both issuer
+registration suites under race detection. Both permitted rollback
+prefixes confirmed. Removing the administrator role between heartbeat
+and consumption prevented consumption. The disposable database was
+stopped and removed. The grant parser tests and Linux AMD64 node-client
+vet passed. Local host-stack reporting and generation deadline tests
+require Linux openat2 and could not run on macOS. The Linux interruption
+job requires eleven installed restart cases. Hosted execution, production
+transport, installed rollback and running resource continuity remain open.

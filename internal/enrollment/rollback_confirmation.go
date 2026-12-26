@@ -68,7 +68,7 @@ func confirmRollbackPost(slot []byte, previous int64, fingerprint []byte, leaf *
 }
 
 // PrepareRollbackHeartbeat is internal to the trusted operator coordinator.
-// authorize must lock current administrator authority. review authenticates
+// authorize must lock current administrator authority at registration and on every poll. review authenticates
 // the exact rollback intent, issuer history and restored generation under
 // the node lock. Neither function may be selected by the reporting node.
 func (s *Store) PrepareRollbackHeartbeat(ctx context.Context, r upgradegrant.RollbackHeartbeatRegistration, authorize, review func(context.Context, *sql.Tx) error) (func(context.Context, string) (upgradegrant.RollbackHeartbeatConfirmation, error), error) {

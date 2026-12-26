@@ -55,11 +55,13 @@ func (c RollbackHeartbeatConfirmation) Matches(r RollbackHeartbeatRegistration, 
 	// Compare instants without local time zones or monotonic clock readings.
 	r.Expires, r.Intent, r.RollbackIntent = r.Expires.UTC(), r.Intent.UTC(), r.RollbackIntent.UTC()
 	b.Expires, b.Intent, b.RollbackIntent = b.Expires.UTC(), b.Intent.UTC(), b.RollbackIntent.UTC()
-	return r.Valid() && b == r && validRollbackInvocation(invocation) && c.Invocation == invocation &&
+	return r.Valid() && b == r && ValidServiceInvocation(invocation) && c.Invocation == invocation &&
 		!c.AcceptedAt.IsZero() && !c.AcceptedAt.Before(r.RollbackIntent) && c.AcceptedAt.Before(r.Expires)
 }
 
-func validRollbackInvocation(invocation string) bool {
+// ValidServiceInvocation checks the systemd invocation identifier shared by
+// the installed service and the independent rollback observer.
+func ValidServiceInvocation(invocation string) bool {
 	return heartbeatID.MatchString(invocation) && invocation != "00000000000000000000000000000000"
 }
 
@@ -82,7 +84,7 @@ func ParseRollbackCapabilities(raw []byte) (generation, invocation string, ok bo
 		}
 	}
 	if jsonv2.Unmarshal(fields["host_generation_sha256"], &generation) != nil || !receiptDigest.MatchString(generation) ||
-		jsonv2.Unmarshal(fields["service_invocation_id"], &invocation) != nil || !validRollbackInvocation(invocation) {
+		jsonv2.Unmarshal(fields["service_invocation_id"], &invocation) != nil || !ValidServiceInvocation(invocation) {
 		return "", "", false
 	}
 	return generation, invocation, true

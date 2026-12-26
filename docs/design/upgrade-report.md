@@ -786,8 +786,8 @@ change of generation. Confirmation cannot authorize another apply or
 mark the upgrade complete.
 
 The [offline apply design](node-service-upgrade.md#42-two-step-where-destructive)
-still needs an owner decision on how the independent installer review
-reaches this private operation. A node certificate authenticates the
+uses a [separate operator coordinator](#operator-coordination-on-26-december)
+with existing administrator authentication. A node certificate authenticates the
 heartbeat sender only. The grant cannot independently attest to a plan
 created after issuance. No new credential or network route is enabled.
 
@@ -1411,4 +1411,36 @@ agree on the generation and `service_invocation_id`. Even a null
 commitment using independent restart observations and consumes it once.
 An unmatched commitment stays reserved until superseded by a later
 heartbeat or expiry. None of these transitions grants readiness.
-The installed agent and administrator transport still need integration.
+The installed service supplies restart evidence on its first ordinary
+heartbeat. The administrator transport and installed trial remain open.
+
+### First ordinary heartbeat of the installed service
+
+[OpenService](../../internal/nodeclient/upgrade_open_linux.go) captures
+the startup invocation only for an already enrolled, expected node with
+no marker. The [first ordinary heartbeat](../../internal/nodeclient/restart_linux.go)
+can send that invocation alongside a measured generation. It must still
+hold the original state lock and identity. The pending marker, final
+acknowledgement and temporary acknowledgement must all be absent. A
+failed first observation or lost reply cannot move this evidence to the
+next sequence. Omit optional evidence if the request would exceed 16 KiB.
+
+The [operator component](../../internal/userclient/upgrade_coordinator.go)
+uses the administrator's current session before and after registration
+and consumption. Match the installer request to independently reviewed
+pins. A waiter is single-use, even on an uncertain reply. Its deadline
+cannot outlive the session, certificate or original startup window.
+Registration has a 30-second ceiling and the whole window has a
+180-second ceiling. The operator and control plane require synchronized
+clocks for the acceptance timestamp comparison. For rollback, independently
+observe the invocation on both sides of consumption.
+
+The [issuer review](../../internal/machines/upgrade_rollback_registration.go)
+requires the canonical rollback intent after swap intent or helper start,
+the prior resolved journal and the pinned issuer history. The store
+rechecks administrator authority before taking the node lock on every
+rollback poll. Operator callbacks still need a production transport
+with authenticated session and step-up enforcement. Use short requests
+for registration and consumption within the original startup deadline.
+The observer must continuously protect the restored process, files,
+marker absence and full running generation through release.
