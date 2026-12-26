@@ -36,8 +36,22 @@ mkdir "$dest"
     build-{a,b}.result.json upgrade-check-dry.txt guest-bootstrap reboot-inventory-inspect
     build.sh src.pack migrations.json build-{a,b}/"$base".{tar.gz,manifest.json,manifest.sig,shapebox})
   [[ ${#files[@]} == 19 ]]
+  printf '%s\n' "${files[@]}" | LC_ALL=C sort | xargs sha256sum >"$root/sender.sums"
   cp --parents --no-dereference -- "${files[@]}" "$dest/"
 )
+transfer=(python3 -IB scripts/lab/release_n_transfer.py --release "$dest" --rev "$REV" --record-sha256 "$pin")
+"${transfer[@]}" | cmp - "$root/sender.sums"
+touch "$dest/tools/unexpected"
+if "${transfer[@]}" >"$root/refused" 2>"$root/reason"; then
+  echo 'unexpected transfer entry accepted' >&2
+  exit 1
+else
+  test "$?" -eq 2
+fi
+grep -Fxq 'transfer refused: unexpected transfer contents' "$root/reason"
+test ! -s "$root/refused"
+rm "$dest/tools/unexpected"
+echo 'Verified transfer against GNU sha256sum and refused an extra file'
 common+=(--tools "$root/retained")
 "${build[@]}" check "${source_args[@]}" "${common[@]}" >"$root/relocated"
 cmp "$root/record" "$root/relocated"

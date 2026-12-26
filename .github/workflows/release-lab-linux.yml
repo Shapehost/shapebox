@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/release-lab-linux.yml
       - scripts/ci/release-lab-linux.sh
+      - scripts/lab/release_n_transfer.py
+      - scripts/lab/test_release_n_transfer.py
       - scripts/lab/release_n_build.py
       - scripts/lab/release_n_extract.py
       - scripts/lab/release_n_dr_review.py

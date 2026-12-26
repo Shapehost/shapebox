@@ -109,6 +109,22 @@ execute bit. Each file must have one link, including identical outputs.
 | `tools/` | `shapebox-linux-amd64` |
 | `build-a/` and `build-b/` | Four files each with basename `shapebox-v0.0.0-lab+m5.<rev8>-linux-amd64` and suffixes `.tar.gz`, `.manifest.json`, `.manifest.sig`, `.shapebox` |
 
+Stage the 19 files in their own directory on the sender. Set the release
+directory and its three subdirectories to mode 0700. Use a trusted
+checkout on both hosts. On the sender, set `RELEASE` to the staging
+directory and retain the following stdout independently of the files.
+
+```bash
+python3 -IB scripts/lab/release_n_transfer.py --release "$RELEASE" \
+  --rev "$REV" --record-sha256 "$RECORD_SHA256"
+```
+
+Require exit zero. Repeat on the receiver with `RELEASE` pointing to the
+destination. Compare the entire sorted checksum list byte for byte with
+the sender's copy before running the transferred verifier. The inventory
+checks layout, record digest and verifier permissions. The following
+release check authenticates the artifacts and full revision.
+
 On the destination, use the same trusted checkout revision. Set `LINUX_GO`
 to the absolute Go 1.27.3 path and `record` to the independent stdout copy.
 

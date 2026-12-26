@@ -12977,5 +12977,33 @@ The child previously imposed a one-second timer on both enrollment reads
 and signing. It now shares the parent exchange deadline, capped at 20
 seconds. The fixture still checks export expiry and both observations.
 The deadline boundary test passed locally and the Linux AMD64 integration
-test executable compiled. The new fixture needs a full hosted run.
-Production custody and release checks are unchanged.
+test executable compiled. Production custody
+and release checks are unchanged.
+
+The [same-revision rerun](https://github.com/Shapehost/shapebox/actions/runs/51958535323/job/160652516623)
+passed both paired cases, including 72 enrollment challenges. The
+[revised test](https://github.com/Shapehost/shapebox/actions/runs/51961241140/job/160654780228)
+at ddb404e20 passed the deadline test, all 72 challenges and both
+paired cases before a checksum correction superseded the job. The job
+was cancelled. The [replacement run](https://github.com/Shapehost/shapebox/actions/runs/51962339110/job/160658317527)
+must finish separately. Neither result identifies the original cause.
+
+### Linux release transfer on 26 December
+
+The [first Linux recovery comparison](https://github.com/Shapehost/shapebox/actions/runs/51960558214/job/160652607096)
+at 157643898 and [second comparison](https://github.com/Shapehost/shapebox/actions/runs/51961241135/job/160654779850)
+at ddb404e20 both verified the relocated 19 files, accepted a synthetic
+DR identity and reproduced both Android builder files. The guest agent
+matched across runs at SHA-256
+`1da9864b85f05b22dda09e26155f3e51969aeb0d41eb07595646ae3ad4f48930`.
+Each run had its own release record and plan. Neither retained a build
+or tested installed recovery.
+
+The [tooling test](https://github.com/Shapehost/shapebox/actions/runs/51960558202/job/160652607861)
+found an outdated checksum for the Android registration script. The
+corrected runbook passed all 11 local installation pin tests. The
+candidate and release approvals remain unchanged.
+
+Eight local tests covered the [transfer inventory](../../runbooks/release-n-format4.md#relocate-a-linux-amd64-build)
+with synthetic inputs. The Linux rehearsal now compares against GNU
+sha256sum before release replay and requires refusal of an extra file.
