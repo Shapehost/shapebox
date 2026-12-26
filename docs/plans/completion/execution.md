@@ -11401,3 +11401,23 @@ identities prevented persistence or release of partial results. The
 driver issued zero cleanup requests for a duplicate replay flag during
 a simulated pin failure. The validated fresh admission still issued
 one cleanup request. These checks use an HTTP fixture.
+
+### Restore history index on 26 December
+
+**S22, S24 and S36.** On PostgreSQL 16.16 the [page plans](../../../internal/machines/snapshot_recovery_page_integration_test.go)
+used a 647,168 byte index for 8,192 released references with equal timestamps
+and one active import. Both automatic and forced generic plans scanned
+1,025 rows once with zero filtered rows. The latest scan touched 47 blocks
+and the older scan below operation 2049 touched 46. These numbers cover
+the reference scan only. The full older query used 12,346 block accesses
+under automatic planning and 796 with the forced generic plan. Production
+latency and fleet capacity remain unmeasured.
+
+Race tests refused a mismatched project or original machine operation
+on the extra row. The HTTP isolation checks and Chromium paging case
+passed, including browser fixture schema and credential cleanup.
+The [110 to 111 upgrade](../../../migrations/publication_restore_history_integration_test.go)
+refused three conflicting definitions without advancing the ledger,
+preserved the concurrently built index across replay and rejected the
+older migration plan. Interrupted prebuild and repair also passed.
+See [upgrade and rollback](../../operator/upgrade.md#publication-restore-history-0111).

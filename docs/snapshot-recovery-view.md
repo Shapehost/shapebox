@@ -62,6 +62,12 @@ objects per category. The original route without a query returns a conflict
 when any category exceeds this limit. Snapshot and publication limits apply
 on every request.
 
+[Schema 111](operator/upgrade.md#publication-restore-history-0111) indexes
+both active and released references. The query selects up to 1025 references
+before joining the associated records. The extra row determines whether
+there is an older page. A missing project link or a machine whose original
+operation differs from the restore causes a conflict even on that extra row.
+
 The dashboard and CLI request `?restore_page=1` to read the latest 1024
 imports. Each page displays imports oldest first, ordered by creation time
 and then operation ID. When older imports exist, `next_restore_before`

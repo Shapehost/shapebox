@@ -141,7 +141,7 @@ func (s *Store) snapshotRecovery(ctx context.Context, actor, project string, bac
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return SnapshotRecoveryView{}, e
 	}
-	var beforeTime *time.Time
+	var beforeTime time.Time
 	if before != "" {
 		if !commandID.MatchString(before) {
 			return SnapshotRecoveryView{}, ErrInvalid
@@ -337,20 +337,26 @@ func (s *Store) snapshotRecovery(ctx context.Context, actor, project string, bac
 	if len(out.Publications) > 1024 {
 		return SnapshotRecoveryView{}, ErrConflict
 	}
-	rows, e = tx.QueryContext(ctx, `SELECT r.machine_id,r.operation_id,r.publication_id,CASE WHEN a.released_at IS NOT NULL AND f.abort_operation_id=a.abort_operation_id THEN 'failed' WHEN a.released_at IS NOT NULL THEN 'aborted' WHEN a.superseded_at IS NOT NULL THEN 'abort_superseded' WHEN f.terminal_at IS NOT NULL THEN 'failed_releasing' WHEN a.drained_at IS NOT NULL THEN 'abort_drained' WHEN a.operation_id IS NOT NULL THEN 'abort_requested' WHEN r.released_at IS NOT NULL THEN 'reference_released' ELSE m.observed_state END,CASE WHEN r.released_at IS NULL THEN r.staging_mib ELSE 0 END,r.released_at IS NULL,(r.released_at IS NULL AND a.operation_id IS NULL AND m.current_operation_id=r.operation_id AND m.generation=1 AND m.desired_state='running' AND m.observed_state='pending' AND m.runtime_started_at IS NULL AND o.status='pending' AND o.revision=0 AND EXISTS(SELECT 1 FROM machine_reservations q WHERE q.machine_id=r.machine_id AND q.released_at IS NULL AND q.compute_released_at IS NULL)),r.released_at,f.last_class,COALESCE(f.terminal_failures,0),COALESCE(f.terminal_class,''),f.terminal_at IS NOT NULL FROM publication_restore_references r JOIN machines m ON m.id=r.machine_id AND m.project_id=r.project_id JOIN operations o ON o.id=r.operation_id LEFT JOIN publication_restore_aborts a ON a.operation_id=r.operation_id LEFT JOIN publication_restore_failures f ON f.operation_id=r.operation_id WHERE r.project_id=$1
- AND ($2::timestamptz IS NULL OR (r.created_at,r.operation_id) < ($2,$3))
- ORDER BY r.created_at DESC,r.operation_id DESC LIMIT $4`, project, beforeTime, before, restorePageSize+1)
+	if before == "" {
+		rows, e = tx.QueryContext(ctx, restoreHistorySQL(false), project)
+	} else {
+		rows, e = tx.QueryContext(ctx, restoreHistorySQL(true), project, beforeTime, before)
+	}
 	if e != nil {
 		return SnapshotRecoveryView{}, e
 	}
 	for rows.Next() {
 		var v ImportRecoveryItem
-		var eligible bool
+		var eligible, consistent bool
 		var failure PublicationRestoreFailureState
 		var lastClass sql.NullString
-		if e = rows.Scan(&v.MachineID, &v.OperationID, &v.PublicationID, &v.State, &v.StagingReservedMiB, &v.ReferenceHeld, &eligible, &v.ReleasedAt, &lastClass, &failure.TerminalFailures, &failure.TerminalClass, &failure.Terminal); e != nil {
+		if e = rows.Scan(&v.MachineID, &v.OperationID, &v.PublicationID, &v.State, &v.StagingReservedMiB, &v.ReferenceHeld, &eligible, &v.ReleasedAt, &lastClass, &failure.TerminalFailures, &failure.TerminalClass, &failure.Terminal, &consistent); e != nil {
 			rows.Close()
 			return SnapshotRecoveryView{}, e
+		}
+		if !consistent {
+			rows.Close()
+			return SnapshotRecoveryView{}, ErrConflict
 		}
 		if lastClass.Valid {
 			failure.LastClass = lastClass.String
@@ -377,4 +383,42 @@ func (s *Store) snapshotRecovery(ctx context.Context, actor, project string, bac
 		return SnapshotRecoveryView{}, e
 	}
 	return out, nil
+}
+
+// Keep the cursor comparison in the index condition even when PostgreSQL
+// reuses a generic plan. Bound references before joining, and keep broken
+// links visible so they cannot silently shorten a page or hide a successor.
+func restoreHistorySQL(older bool) string {
+	bound := ""
+	if older {
+		bound = " AND (created_at,operation_id) < ($2,$3)"
+	}
+	return `SELECT r.machine_id,r.operation_id,r.publication_id,
+ CASE WHEN a.released_at IS NOT NULL AND f.abort_operation_id=a.abort_operation_id THEN 'failed'
+      WHEN a.released_at IS NOT NULL THEN 'aborted'
+      WHEN a.superseded_at IS NOT NULL THEN 'abort_superseded'
+      WHEN f.terminal_at IS NOT NULL THEN 'failed_releasing'
+      WHEN a.drained_at IS NOT NULL THEN 'abort_drained'
+      WHEN a.operation_id IS NOT NULL THEN 'abort_requested'
+      WHEN r.released_at IS NOT NULL THEN 'reference_released'
+      ELSE COALESCE(m.observed_state,'') END,
+ CASE WHEN r.released_at IS NULL THEN r.staging_mib ELSE 0 END,r.released_at IS NULL,
+ (r.released_at IS NULL AND a.operation_id IS NULL AND m.current_operation_id=r.operation_id
+  AND m.generation=1 AND m.desired_state='running' AND m.observed_state='pending'
+  AND m.runtime_started_at IS NULL AND o.status='pending' AND o.revision=0
+  AND EXISTS(SELECT 1 FROM machine_reservations q WHERE q.machine_id=r.machine_id
+             AND q.released_at IS NULL AND q.compute_released_at IS NULL)) IS TRUE,
+ r.released_at,f.last_class,COALESCE(f.terminal_failures,0),COALESCE(f.terminal_class,''),f.terminal_at IS NOT NULL,
+ (m.id IS NOT NULL AND o.id IS NOT NULL AND p.id IS NOT NULL
+  AND (a.operation_id IS NULL OR a.machine_id=r.machine_id)
+  AND (f.operation_id IS NULL OR f.machine_id=r.machine_id))
+ FROM (SELECT machine_id,operation_id,publication_id,project_id,created_at,released_at,staging_mib
+       FROM publication_restore_references WHERE project_id=$1` + bound + `
+       ORDER BY created_at DESC,operation_id DESC LIMIT 1025) r
+ LEFT JOIN machines m ON m.id=r.machine_id AND m.project_id=r.project_id AND m.operation_id=r.operation_id
+ LEFT JOIN operations o ON o.id=r.operation_id AND o.project_id=r.project_id
+ LEFT JOIN snapshot_publications p ON p.id=r.publication_id AND p.project_id=r.project_id
+ LEFT JOIN publication_restore_aborts a ON a.operation_id=r.operation_id
+ LEFT JOIN publication_restore_failures f ON f.operation_id=r.operation_id
+ ORDER BY r.created_at DESC,r.operation_id DESC`
 }
