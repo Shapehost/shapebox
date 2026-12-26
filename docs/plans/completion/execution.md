@@ -11693,3 +11693,12 @@ worker backoff cases is pending.
 at `d9a3cd92c` passed all seven `TestRuntimeReportAppliedStopAfterRestart`
 cases, including recovery of the original applied receipt while flushing
 a pending report. The host journal checks run in a separate job.
+
+### Delayed restore acknowledgements on 26 December
+
+**S23.** The [Linux job at `a93b7dc4e`](https://github.com/Shapehost/shapebox/actions/runs/51892865550/job/160438127148)
+passed all fourteen pinned import recovery cases. The new
+[terminal reporting checks](../../reports/m4-recovery-2026-12-16.md#delayed-terminal-replies-on-26-december)
+cover a separate A6 failure mode. PostgreSQL replay and release passed
+three race runs. The delayed worker cases await Linux execution.
+Installed provider acceptance and release gates remain open.

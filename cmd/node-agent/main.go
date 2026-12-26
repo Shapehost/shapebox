@@ -541,9 +541,11 @@ func run(args []string) error {
 		go func() {
 			defer close(workerDone)
 			report := observability.onWorkerError("publication_restore", func() {})
-			client.RunPublicationRestoreWorker(workerCtx, func(failures []nodeclient.PublicationRestoreFailure) {
+			client.RunPublicationRestoreWorkerWithRecovery(workerCtx, func(failures []nodeclient.PublicationRestoreFailure) {
 				report()
 				reportPublicationRestoreFailures(os.Stderr, failures)
+			}, func(f nodeclient.PublicationRestoreFailure) {
+				reportPublicationRestoreTerminal(os.Stderr, f)
 			})
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
