@@ -341,6 +341,25 @@ func TestTeardownSessionHandoff(t *testing.T) {
 				if late == nil || late() == nil {
 					t.Fatal("abandoned round accepted a new approval")
 				}
+				changedScope = false
+				drift.commit = aborted.commit
+				moved := WithTeardownSessionCollector(request, func(step context.Context, body []byte, submit func(context.Context, auth.Principal, []byte) error) error {
+					pair, err := approve(step, body)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for i := range pair {
+						if err := submit(admins.requests[i], admins.principals[i], pair[i]); err != nil {
+							t.Fatal(err)
+						}
+					}
+					changedScope = true
+					return nil
+				})
+				block("independent scope changed after signatures", withTeardownApprovalReview(moved, drift), statement)
+				if !changedScope {
+					t.Fatal("missing paired submissions before independent drift")
+				}
 				request = withTeardownApprovalReview(request, review)
 				if history == "authorized" {
 					signed, err := s.reviewTeardownJournal(request, source, sign, time.Now)

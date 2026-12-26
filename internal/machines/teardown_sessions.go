@@ -162,6 +162,12 @@ func collectTeardownApprovals(ctx context.Context, p teardownExportPins, stateme
 	if err != nil {
 		return ctx, zero, err
 	}
+	// The issuer rechecks its own inputs before disclosure. Recheck the
+	// independent reader too, after both signatures are sealed.
+	current, err = review.verify(step, inv)
+	if err != nil || current != expected || !window.live(step) {
+		return ctx, zero, ErrUnauthorized
+	}
 	a := bound.Value(teardownSessionsKey{}).(teardownSessionApprovals)
 	return bound, [2][]byte{a.signatures[0][:], a.signatures[1][:]}, nil
 }
