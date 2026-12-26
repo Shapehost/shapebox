@@ -195,7 +195,10 @@ func dropScratch(ctx context.Context, admin *sql.DB, name string, oid uint32) bo
 	case err != nil || now != oid:
 		return false
 	default:
-		if _, err := admin.ExecContext(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+		// Both restore clients have closed. Let PostgreSQL wait for departing
+		// backends. FORCE can require signaling a privileged session even
+		// when the managed verifier owns this database.
+		if _, err := admin.ExecContext(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
 			return false
 		}
 	}

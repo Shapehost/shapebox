@@ -30,6 +30,8 @@ import (
 )
 
 type Handler struct {
+	teardownApprovals                           *teardownApprovalInbox
+	upgradeHeartbeats                           *heartbeatRegistry
 	oidc                                        *oidcLogin
 	policy                                      *authpolicy.Policy
 	previewBroker                               *previewrelay.Broker
@@ -169,7 +171,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" && !machineInventoryQuery(r) && !nodeInventoryQuery(r) && !publicationHolderQuery(r) && !adminInventoryQuery(r) {
+	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" && !machineInventoryQuery(r) && !nodeInventoryQuery(r) && !publicationHolderQuery(r) && !adminInventoryQuery(r) && !snapshotRecoveryQuery(r) {
 		failure(w, http.StatusBadRequest, "query_not_supported")
 		return
 	}
@@ -362,6 +364,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// SEC-07: audit events of this user carry the authorizing session.
 	r = r.WithContext(audit.WithRequest(r.Context(), audit.Request{UserID: principal.User.ID, AuthSessionID: principal.SessionID, AuthnMethod: audit.AuthnSession}))
 	ctx = r.Context()
+	if h.teardownApprovalRequest(w, r, principal) || h.upgradeHeartbeatRequest(w, r, principal) {
+		return
+	}
 	if h.rebootRequest(w, r, principal.User.ID, principal.User.PlatformAdmin) || h.checkpointDamageRequest(w, r, principal.User.ID) || h.checkpointTransitionCheckpointRequest(w, r, principal.User.ID) || h.checkpointTransitionRecoveryRequest(w, r, principal.User.ID) || h.checkpointTransitionRequest(w, r, principal.User.ID) || h.provisioningRequest(w, r, token, principal.User.ID) || h.androidRequest(w, r, principal) || h.idleRequest(w, r, principal) || h.checkpointRequest(w, r, principal.User.ID) || h.previewRequest(w, r, principal) || h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.guestExecJobRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.nodeMaintenanceRequest(w, r, principal.User.ID) || h.nodeCARotationRequest(w, r, principal.User.ID) || h.publicationHolderRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}

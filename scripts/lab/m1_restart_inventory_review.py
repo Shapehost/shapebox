@@ -59,6 +59,12 @@ def positive(n):
     return n
 
 
+def check_ready_node(node):
+    # All restart paths must agree with the node_inventory Ready projection.
+    require(node['state'] == 'Ready' and node['linux_smoke_current'] is True
+            and node['artifact_policy_approved'] is True and node['readiness_scope'] == 'linux_microvm')
+
+
 def check_machine(m, args):
     require(m['id'] == args.machine and m['project_id'] == args.project and m['template_id'] == args.template
             and m['node_id'] == args.node and m['current_operation_id'] == args.operation
@@ -98,8 +104,7 @@ def review(directory, args):
         check_machine(machine, args)
         for key in ('assignment_id', 'assignment_epoch', 'generation', 'node_generation_sha256', 'runtime_started_at'):
             require(machine[key] == baseline[key])
-        require(node['state'] == 'Ready' and node['linux_smoke_current'] is True
-                and node['artifact_policy_approved'] is True and node['readiness_scope'] == 'linux_microvm')
+        check_ready_node(node)
         observed, heartbeat = stamp(machine['observed_at']), stamp(node['last_heartbeat'])
         require(min(observed, heartbeat) >= restart + SECOND and heartbeat < stamp(node['certificate_expires_at']))
         require(machine['observed_revision'] > revision and positive(node['sequence']) > sequence)
