@@ -103,7 +103,7 @@ func (s restoredObserverState) prepareObserver(ctx context.Context, c restoredCa
 	}
 	health := healthFor(prefix)
 	helper, generation, err := health.verifyRestored(ctx, p, plan, c.fleet.process, c.helperFrom, check)
-	if err != nil || !c.fleet.matches(p, c.fleet.reviewed, helper) || check(ctx) != nil {
+	if err != nil || helper.helper.started < c.helperFrom || !c.fleet.matches(p, c.fleet.reviewed, helper) || check(ctx) != nil {
 		return zero, ErrRecoveryRequired
 	}
 	dev, ino, err := health.cgroup()

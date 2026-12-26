@@ -278,17 +278,9 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 				return ErrRecoveryRequired
 			}
 			dispatch.boundary = in.stageClock.boundary
-			release = func(current context.Context, from uint64) error {
-				// Publication failure after a healthy start is not a failed
-				// source invocation. Preserve the journal for recovery.
-				if in.stageClock.release(current, from) != nil {
-					lost = true
-					return ErrRecoveryRequired
-				}
-				return nil
-			}
+			release = in.stageClock.release
 		}
-		helper, generation, e := startRestoredHelper(step, proof, plan, original, expected.units, dispatch, health, protected, release)
+		helper, generation, healthy, e := startRestoredHelper(step, proof, plan, original, expected.units, dispatch, health, protected, release)
 		if e == nil && rollback.prepare != nil {
 			// During node startup the lock passes to the agent and the sequence
 			// advances. Keep checking the other roots, releases and files through
@@ -307,7 +299,9 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			}
 			return rollback.restart(step, restored, in, proof, plan, pins, agent, helper, generation, health, protected, stable)
 		}
-		if e != nil && dispatched && !lost {
+		// Do not append a source failure if health passed but the
+		// supervisor could not publish the timeline.
+		if e != nil && dispatched && !lost && !healthy {
 			// The append checks the journal on both sides of the write.
 			// Check the remaining pins independently of its changing prefix.
 			checkFailure := func(current context.Context) error {

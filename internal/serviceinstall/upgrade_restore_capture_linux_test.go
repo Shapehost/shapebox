@@ -12,7 +12,7 @@ import (
 )
 
 func TestRestoredCapture(t *testing.T) {
-	for _, name := range []string{"swap", "helper", "identity", "certificate", "ca", "missing_target", "forms", "time", "old_inode", "drift", "marker", "guard", "stack", "invocation", "missing_journal", "replaced_journal", "equal_dispatch", "earlier_dispatch"} {
+	for _, name := range []string{"swap", "helper", "identity", "certificate", "ca", "missing_target", "forms", "time", "old_inode", "drift", "marker", "guard", "stack", "invocation", "missing_journal", "replaced_journal", "equal_dispatch", "earlier_dispatch", "prior_invocation"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			var pins upgradeStartPins
@@ -89,6 +89,9 @@ func TestRestoredCapture(t *testing.T) {
 					}},
 			}
 			switch name {
+			case "prior_invocation":
+				// State changed after dispatch, but the invocation predates it.
+				f.helper.helper.started = capture.helperFrom - 1
 			case "equal_dispatch":
 				capture.helperFrom = fleet.captured
 			case "earlier_dispatch":

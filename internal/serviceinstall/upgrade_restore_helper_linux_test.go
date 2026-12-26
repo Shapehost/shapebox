@@ -206,7 +206,7 @@ func TestStartRestoredHelper(t *testing.T) {
 				}
 				return nil
 			}
-			got, digest, err := startRestoredHelper(ctx, proof, plan, original, stopped, dispatch, health, check, release)
+			got, digest, healthy, err := startRestoredHelper(ctx, proof, plan, original, stopped, dispatch, health, check, release)
 			wantStarts, wantProbes := 1, 0
 			switch name {
 			case "missing_continuity", "wrong_stop", "changed_stop", "prepare", "canceled",
@@ -229,6 +229,10 @@ func TestStartRestoredHelper(t *testing.T) {
 				wantBoundaries = 0
 			}
 			success := name == "envelope" || name == "modern" || name == "released"
+			wantHealthy := success || name == "stable" || name == "release_error" || name == "release_cancel" || name == "release_guard" || name == "release_deadline"
+			if healthy != wantHealthy {
+				t.Fatal("wrong source failure classification", healthy, err)
+			}
 			wantReleases := 0
 			if success || name == "release_error" {
 				wantReleases = 1
