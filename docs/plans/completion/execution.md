@@ -12463,3 +12463,22 @@ compiled and the CI script passed shell syntax validation. Hosted Linux
 execution must verify three refusals before confirmation and two after
 confirmation with no peer release. These checks use fixture readers.
 Independent installed observation and the rollback rehearsal remain open.
+
+### S08 independent observation channel on 26 December
+
+The [observation channel](../../design/upgrade-report.md#independent-observation-channel)
+passed 18 stream tests under the race detector. Cancellation initially
+exposed a return before socket closure completed. The stream now waits
+for the concurrent close. The cancellation case passed 20 consecutive
+runs. The user client CI script produced 96 named passes including
+parents. Go vet passed for the grant and user client packages.
+
+All six PostgreSQL 16.16 flow cases passed locally under the race
+detector with separate installer, observer and custodian connections
+for rollback. A different sequence at the observer produced no
+confirmation audit event or release. Linux CI and independent installed
+provisioning remain open.
+
+The [hosted Python job at 97c926621](https://github.com/Shapehost/shapebox/actions/runs/51931582541/job/160561630707)
+also passed all 14 Android probe bundle tests. L15 still requires
+installed measurements.

@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -37,6 +38,7 @@ type operatorSession struct {
 	window                context.Context
 	cancel                context.CancelFunc
 	busy, closed, claimed atomic.Bool
+	closeOnce             sync.Once
 	local, peer           [32]byte
 }
 
@@ -140,13 +142,19 @@ func operatorDeadline(state tls.ConnectionState, peer [32]byte, now, until time.
 }
 
 func (s *operatorSession) Close() error {
-	if s == nil || !s.closed.CompareAndSwap(false, true) {
+	if s == nil {
 		return nil
 	}
-	s.cancel()
-	// An uncertain exchange is terminal. Do not block on a TLS close alert
-	// when interrupting a peer that has stopped reading.
-	return s.conn.NetConn().Close()
+	// Cancellation may already be closing the socket. Join that close
+	// before returning ownership to the supervisor.
+	var err error
+	s.closeOnce.Do(func() {
+		s.closed.Store(true)
+		s.cancel()
+		// Avoid blocking on a TLS close alert from a stalled peer.
+		err = s.conn.NetConn().Close()
+	})
+	return err
 }
 
 func (s *operatorSession) transfer(ctx context.Context, exchange func(*tls.Conn) error) error {

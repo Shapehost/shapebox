@@ -135,3 +135,18 @@ func (l UpgradeListener) ServePin(ctx context.Context, dir *os.File, node, plan 
 	}
 	return ServeOperatorPin(ctx, stream, dir, node, plan, allowPublish)
 }
+
+// ServeObservation accepts one request on a dedicated observer socket.
+// Provision the registration and read-only sampler independently of the installer.
+func (l UpgradeListener) ServeObservation(ctx context.Context, r upgradegrant.RollbackHeartbeatRegistration, observe func(context.Context) (string, error)) error {
+	if observe == nil || !r.Valid() || upgradeReviewExpired(ctx) || time.Now().Before(r.RollbackIntent) || !time.Now().Before(r.Expires) {
+		return ErrRecoveryRequired
+	}
+	step, cancel := context.WithDeadline(ctx, r.Expires)
+	defer cancel()
+	conn, err := l.accept(step, upgradegrant.ObservationALPN)
+	if err != nil || upgradegrant.ServeObservation(step, conn, l.Peer, r, observe) != nil {
+		return ErrRecoveryRequired
+	}
+	return nil
+}

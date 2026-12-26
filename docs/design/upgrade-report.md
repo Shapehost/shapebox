@@ -1832,3 +1832,26 @@ The observer reads the archived confirmation only during journal review.
 An earlier sample cannot depend on an archive entry the operator has yet
 to create. The separate operator still requires its own trusted source
 for the invocation. No installer reply supplies that observation.
+
+### Independent observation channel
+
+Configure one invocation source for rollback. Use a separately pinned
+observer endpoint or an independent reader already trusted by the
+operator. Providing both fails before the installer connection. A remote
+failure ends the attempt without switching to a local reader.
+
+The [observation protocol](../../internal/upgradegrant/observation_stream.go)
+uses a new mutually authenticated TLS 1.3 connection for each read. Both
+peers select the registration independently and normalize its times to
+UTC. The request contains the SHA-256 digest of the JSON registration
+and a fresh 32-byte challenge. The observer checks the digest before
+sampling. Its reply must echo the request followed by the 32-character
+service invocation. The operator reads before and after confirmation
+and again after retention. No administrator credential or proposed
+invocation travels to the observer.
+
+The supervisor must independently provision the approved registration,
+the observer identity and a live reader that verifies the restored
+generation and process. The socket alone cannot establish those facts.
+The PostgreSQL fixture uses an independent loopback endpoint with a
+simulated reader and includes a mismatched registration case.

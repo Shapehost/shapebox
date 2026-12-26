@@ -30,10 +30,12 @@ type UpgradeEndpoint struct {
 
 // UpgradeOperatorConfig belongs to one startup. Only rollback needs the
 // private archive, custodian connection and independent invocation observer.
+// Provide either a pinned Observer endpoint or a trusted local Observe
+// function for rollback. There is no fallback between the two.
 type UpgradeOperatorConfig struct {
-	Installer, Custodian UpgradeEndpoint
-	Archive              *os.File
-	Observe              func(context.Context) (string, error)
+	Installer, Custodian, Observer UpgradeEndpoint
+	Archive                        *os.File
+	Observe                        func(context.Context) (string, error)
 }
 
 var upgradeDNSLabel = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
@@ -117,15 +119,16 @@ func (c *Client) RunUpgradeOperator(ctx context.Context, reviewed upgradegrant.C
 	}
 	var enrolled [32]byte
 	var intent, expires time.Time
+	remote := !reflect.ValueOf(cfg.Observer).IsZero()
 	if reviewed.Forward != nil {
-		if cfg.Observe != nil || cfg.Archive != nil || !reflect.ValueOf(cfg.Custodian).IsZero() {
+		if remote || cfg.Observe != nil || cfg.Archive != nil || !reflect.ValueOf(cfg.Custodian).IsZero() {
 			return errCoordinator
 		}
 		r := *reviewed.Forward
 		reviewed.Forward = &r
 		enrolled, intent, expires = r.Certificate, r.Intent, r.Expires
 	} else {
-		if cfg.Observe == nil || cfg.Archive == nil {
+		if remote == (cfg.Observe != nil) || cfg.Archive == nil {
 			return errCoordinator
 		}
 		r := *reviewed.Rollback
@@ -133,7 +136,7 @@ func (c *Client) RunUpgradeOperator(ctx context.Context, reviewed upgradegrant.C
 		enrolled, intent, expires = r.Certificate, r.RollbackIntent, r.Expires
 	}
 	pins := map[[32]byte]bool{enrolled: true}
-	if cfg.Installer.prepare(pins) != nil || reviewed.Rollback != nil && cfg.Custodian.prepare(pins) != nil {
+	if cfg.Installer.prepare(pins) != nil || reviewed.Rollback != nil && cfg.Custodian.prepare(pins) != nil || remote && cfg.Observer.prepare(pins) != nil {
 		return errCoordinator
 	}
 	window, review, done, err := c.operatorReview(ctx, intent, expires)
@@ -145,6 +148,15 @@ func (c *Client) RunUpgradeOperator(ctx context.Context, reviewed upgradegrant.C
 	defer cancel()
 	var retain func(context.Context, upgradegrant.RollbackHeartbeatConfirmation) error
 	if r := reviewed.Rollback; r != nil {
+		if remote {
+			cfg.Observe = func(step context.Context) (string, error) {
+				conn, err := cfg.Observer.dial(step, upgradegrant.ObservationALPN)
+				if err != nil {
+					return "", errCoordinator
+				}
+				return upgradegrant.ReadObservation(step, conn, cfg.Observer.Peer, *r)
+			}
+		}
 		client := serviceinstall.OperatorPinClient{Node: r.Node, Plan: r.Binding.PlanSHA256, Open: cfg.Custodian.openCustody}
 		retain, err = client.PrepareRetention(start, cfg.Archive, *r)
 		if err != nil {

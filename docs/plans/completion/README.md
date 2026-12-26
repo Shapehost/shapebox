@@ -177,7 +177,9 @@ The [restored generation review](execution.md#restored-generation-review-on-25-d
 awaits hosted verification.
 
 The [authenticated operator flow](execution.md#s08-authenticated-operator-integration-on-26-december)
-passed five local PostgreSQL cases with fixture restart observations.
+passed five local PostgreSQL cases. The [independent observation channel](execution.md#s08-independent-observation-channel-on-26-december)
+extended this to six with a mismatched registration. The restart
+observations are still fixtures.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery

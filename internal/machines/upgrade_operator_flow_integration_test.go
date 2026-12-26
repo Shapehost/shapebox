@@ -16,11 +16,11 @@ import (
 )
 
 // The installed journal and restart observation are fixture inputs. The
-// operator, installer and custodian communicate via independent TLS links.
+// operator connects separately to the installer, custodian and observer over TLS.
 // The control plane checks the signed grant and consumes the actual first
 // enrollment heartbeat in PostgreSQL.
 func TestUpgradeOperatorFlow(t *testing.T) {
-	for _, name := range []string{"forward", "rollback", "custody_refused", "changed_invocation", "late_invocation"} {
+	for _, name := range []string{"forward", "rollback", "custody_refused", "changed_invocation", "late_invocation", "wrong_registration"} {
 		t.Run(name, func(t *testing.T) {
 			direction := "rollback"
 			if name == "forward" {
@@ -59,22 +59,43 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				return d
 			}
 			custody := make(chan error, 3)
+			observations := make(chan error, 3)
+			wantSamples := 0
+			beforeConsumption := name == "changed_invocation" || name == "wrong_registration"
 			if e := f.Evidence.Rollback; e != nil {
 				r := e.Registration
 				reviewed.Rollback = &r
 				cfg.Archive = private()
-				samples := 0
-				cfg.Observe = func(context.Context) (string, error) {
-					samples++
-					if name == "changed_invocation" || (name == "late_invocation" && samples >= 3) {
-						return "a" + f.Invocation[1:], nil
-					}
-					return f.Invocation, nil
+				wantSamples = 3
+				if beforeConsumption {
+					wantSamples = 1
+				} else if name == "custody_refused" {
+					wantSamples = 2
 				}
+				var observer serviceinstall.UpgradeListener
+				cfg.Observer, observer = newUpgradeLink(t, ctx, "observer.test")
+				observed := r
+				if name == "wrong_registration" {
+					observed.Sequence++
+				}
+				workers.Go(func() {
+					for i := 1; i <= wantSamples; i++ {
+						err := observer.ServeObservation(ctx, observed, func(context.Context) (string, error) {
+							if name == "changed_invocation" || (name == "late_invocation" && i == 3) {
+								return "a" + f.Invocation[1:], nil
+							}
+							return f.Invocation, nil
+						})
+						observations <- err
+						if err != nil {
+							return
+						}
+					}
+				})
 				remote = private()
 				var listener serviceinstall.UpgradeListener
 				cfg.Custodian, listener = newUpgradeLink(t, ctx, "custodian.test")
-				if name != "changed_invocation" {
+				if !beforeConsumption {
 					workers.Go(func() {
 						for i := 0; i < 3; i++ {
 							err := listener.ServePin(ctx, remote, r.Node, r.Binding.PlanSHA256, i == 0 && name != "custody_refused")
@@ -103,6 +124,11 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 			if ctx.Err() != nil {
 				t.Fatal("startup expired")
 			}
+			for i := 1; i <= wantSamples; i++ {
+				if err := receive(observations); (err != nil) != (name == "wrong_registration") {
+					t.Fatal("observation", i, err)
+				}
+			}
 			if name == "rollback" || name == "late_invocation" {
 				for i := 0; i < 3; i++ {
 					if err := receive(custody); err != nil {
@@ -124,12 +150,15 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 					t.Fatal("unexpected release")
 				}
 				if name == "custody_refused" {
+					if receive(custody) == nil {
+						t.Fatal("custody accepted publication")
+					}
 					names, err := remote.Readdirnames(-1)
-					if receive(custody) == nil || err != nil || len(names) != 0 {
+					if err != nil || len(names) != 0 {
 						t.Fatal("pin published", err)
 					}
 				}
-				if name == "changed_invocation" {
+				if beforeConsumption {
 					names, err := cfg.Archive.Readdirnames(-1)
 					if err != nil || len(names) != 0 {
 						t.Fatal("unexpected retention", err)
@@ -142,7 +171,7 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 			for _, action := range []string{"register", "confirm"} {
 				var events int
 				want := 1
-				if name == "changed_invocation" && action == "confirm" {
+				if beforeConsumption && action == "confirm" {
 					want = 0
 				}
 				err := f.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE action=$1 AND actor_id=$2 AND auth_session_id=$3 AND target_id=$4 AND details->>'direction'=$5`,

@@ -28,7 +28,7 @@ case "${1:-}" in
   userclient)
     pattern='^Test(UpgradeOperatorEndpointExchange|UpgradeEndpointRefusal|UpgradeOperatorExchange|UpgradeOperatorCustody|ServeUpgradeOperator)$'
     required=(TestUpgradeOperatorEndpointExchange TestUpgradeOperatorEndpointExchange/{forward,wrong_peer,wrong_client,rollback,refused,wrong_custody_client,lost_ack}
-              TestUpgradeEndpointRefusal
+              TestUpgradeEndpointRefusal TestUpgradeEndpointRefusal/{observer_both,observer_installer,observer_custodian,observer_enrollment,forward_remote}
               TestUpgradeEndpointRefusal/{rollback_control,forward_control,nil_roots,empty_roots,bad_name,empty_address,empty_pin,bad_leaf,missing_key,wrong_key}
               TestUpgradeEndpointRefusal/{short_key,nil_key_pointer,short_key_pointer,server_eku,custody_roots,custody_pin,custody_key,same_peer,same_local,cross_peer}
               TestUpgradeEndpointRefusal/{cross_local,self_peer,custody_self,node_installer,node_operator,node_custodian,node_publisher,archive_missing,archive_closed,archive_unsafe}
@@ -40,9 +40,11 @@ case "${1:-}" in
               TestServeUpgradeOperator/{poll_lost,wrong_id,missing_invocation,extra_invocation,wrong_invocation,confirm,retain,changed_process,demoted,canceled,reply})
     ;;
   upgradegrant)
-    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackSelectorRetire|RollbackChannel|OperatorStream|CustodyStream|EndpointIdentity|OperatorAttempt)$'
+    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackSelectorRetire|RollbackChannel|OperatorStream|ObservationStream|CustodyStream|EndpointIdentity|OperatorAttempt)$'
     required=(TestEndpointIdentity TestEndpointIdentity/{client,server,snapshot,client_as_server,server_as_client,invalid_role,missing_chain,bad_der,bad_intermediate,expired}
               TestEndpointIdentity/{future,expired_intermediate,no_key,wrong_key,short_key,nil_key,short_pointer,malformed_rsa,malformed_ecdsa,unavailable}
+              TestObservationStream TestObservationStream/{wrong_challenge,wrong_digest,short_reply,success,wrong_reader,wrong_observer,installer_protocol,custody_protocol,enrolled_reader,enrolled_observer,expired,future}
+              TestObservationStream/{different_sequence,different_generation,different_plan,invalid_invocation,sample_error,sample_canceled}
               TestCustodyStream TestCustodyStream/{separate_api,round_trip,operator_as_custody,custody_as_operator,wrong_pin,oversize,closed}
               TestOperatorStream TestOperatorStream/{enrolled_peer,enrolled_local,duplicate_claim,round_trip,limit,wrong_pin,alpn,tls12,no_client_certificate,unverified_client,shared_key,resumed,expired,zero_pin,no_deadline}
               TestOperatorStream/{canceled,empty,oversize,empty_header,oversize_header,truncated,read_cancel,write_cancel,parent_cancel,closed}

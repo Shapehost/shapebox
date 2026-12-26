@@ -41,7 +41,7 @@ func refusalEndpoint(t *testing.T, host, protocol string) (UpgradeEndpoint, func
 
 func TestUpgradeEndpointRefusal(t *testing.T) {
 	for _, name := range []string{
-		"rollback_control", "forward_control", "nil_roots", "empty_roots", "bad_name", "empty_address", "empty_pin", "bad_leaf", "missing_key", "wrong_key", "short_key", "nil_key_pointer", "short_key_pointer", "server_eku",
+		"observer_both", "observer_installer", "observer_custodian", "observer_enrollment", "forward_remote", "rollback_control", "forward_control", "nil_roots", "empty_roots", "bad_name", "empty_address", "empty_pin", "bad_leaf", "missing_key", "wrong_key", "short_key", "nil_key_pointer", "short_key_pointer", "server_eku",
 		"custody_roots", "custody_pin", "custody_key", "same_peer", "same_local", "cross_peer", "cross_local", "self_peer", "custody_self",
 		"node_installer", "node_operator", "node_custodian", "node_publisher",
 		"archive_missing", "archive_closed", "archive_unsafe", "archive_existing", "archive_dangling", "observe_missing",
@@ -94,6 +94,25 @@ func TestUpgradeEndpointRefusal(t *testing.T) {
 			}
 			entry := filepath.Join(path, f.Pending.Plan+".confirmation")
 			switch name {
+			case "observer_both", "observer_installer", "observer_custodian", "observer_enrollment", "forward_remote":
+				observer, contacted := refusalEndpoint(t, "observer.test", upgradegrant.ObservationALPN)
+				defer func() {
+					if contacted() {
+						t.Error("unexpected observer contact")
+					}
+				}()
+				cfg.Observer = observer
+				if name != "observer_both" {
+					cfg.Observe = nil
+				}
+				switch name {
+				case "observer_installer":
+					cfg.Observer.Peer = installer.Peer
+				case "observer_custodian":
+					cfg.Observer.Identity = custodian.Identity
+				case "observer_enrollment":
+					rollback.Certificate = observer.Peer
+				}
 			case "nil_roots":
 				cfg.Installer.Roots = nil
 			case "empty_roots":
