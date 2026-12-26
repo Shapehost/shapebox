@@ -412,9 +412,11 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 		var pins teardownExportPins
 		var signApprovals teardownExportApprover
 		if detached {
-			pins, signApprovals = detachedExportApprovals(t, db, pool, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
+			var freeze func()
+			pins, freeze, signApprovals = detachedExportApprovals(t, db, pool, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
 				return teardownAssignmentReview{inventory: review.Signed}
 			}, -1)
+			freeze()
 		} else {
 			pins, signApprovals = testExportApprovals(t, db, scope, tip)
 		}

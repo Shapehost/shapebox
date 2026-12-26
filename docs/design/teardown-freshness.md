@@ -1644,3 +1644,26 @@ the digest. Only the local process fixture runs without separate
 accounts. The simulated approval path for the extended cold faults
 is unchanged. The UID check depends on the trusted fixture launcher.
 It provides no independent evidence of human authorization or custody.
+
+### Retaining the approval statement before release on 26 December
+
+The detached fixture verifies the inventory signature with the pinned
+scope key and retains a private copy of the complete approval statement.
+For assignment reviews it does this when the inventory is signed. For
+paired reviews it uses the signed inventory before requesting release.
+Later changes to the assignment history cannot change the retained bytes.
+
+After the eligibility checks, each child reads the 32-byte digest and
+returns a 32-byte receipt covering the slot, its fresh public key and
+that digest. The coordinator checks both receipts before sending either
+child the statement offered for approval. A receipt only confirms what
+the child read. Both administrator signatures and the database checks
+are still required. Neither child receives the inventory body or its
+signature.
+
+The refusal test changes both the assignment history used to build the
+review and the statement offered to the children after signing. The
+original digest must still prevail. The fixture also tests each slot
+refusing separately and rejects reuse after every attempt. The coordinator
+still selects the initial inputs. Independent provisioning and installed
+review remain open.

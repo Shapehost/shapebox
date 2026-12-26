@@ -52,6 +52,14 @@ func checkApprovalRole(t *testing.T, slot int) {
 	}
 }
 
+// A receipt binds the pinned digest to this one-use public key and slot.
+// It is a pipe acknowledgement, never an approval or a signature.
+func approvalReceipt(slot int, pub []byte, digest [32]byte) [32]byte {
+	msg := append([]byte("shapebox/test/approval-ready/v1\x00"), byte(slot))
+	msg = append(msg, pub...)
+	return sha256.Sum256(append(msg, digest[:]...))
+}
+
 // Each fixture administrator generates a one-use key in a separate process.
 // It returns its public key, at most one signature and, on Linux CI, its UID. The fixture coordinator
 // still selects the review inputs, so this does not prove operator custody.
@@ -83,6 +91,10 @@ func TestDetachedApprovalChild(t *testing.T) {
 	if _, err := io.ReadFull(os.Stdin, expected[:]); err != nil {
 		t.Fatal(err)
 	}
+	receipt := approvalReceipt(slot, pub, expected)
+	if _, err := out.Write(receipt[:]); err != nil {
+		t.Fatal(err)
+	}
 	statement, err := io.ReadAll(io.LimitReader(os.Stdin, 16385))
 	if err != nil || len(statement) > 16384 {
 		t.Fatal("invalid statement size")
@@ -109,7 +121,7 @@ func TestDetachedApprovalChild(t *testing.T) {
 	}
 }
 
-func detachedExportApprovals(t *testing.T, owner, pool *sql.DB, scope teardownReviewScope, tip teardownAssignmentAnchor, review func(teardownAssignmentAnchor) teardownAssignmentReview, refuseSlot int) (teardownExportPins, teardownExportApprover) {
+func detachedExportApprovals(t *testing.T, owner, pool *sql.DB, scope teardownReviewScope, tip teardownAssignmentAnchor, review func(teardownAssignmentAnchor) teardownAssignmentReview, refuseSlot int) (teardownExportPins, func(), teardownExportApprover) {
 	t.Helper()
 	registerSecondAdmin(t, owner)
 	pins := teardownExportPins{Scope: scope, Tip: tip, SecondAdmin: "second"}
@@ -182,10 +194,26 @@ func detachedExportApprovals(t *testing.T, owner, pool *sql.DB, scope teardownRe
 	if !pins.valid() || pair[0].cmd.Process.Pid == pair[1].cmd.Process.Pid {
 		t.Fatal("invalid approval pair")
 	}
+	// Freeze the full binding at signing time. Only after the database
+	// eligibility checks may the approval callback send its digest.
+	var expected []byte
 	used := false
-	return pins, func(step context.Context, statement []byte) ([2][]byte, error) {
+	freeze := func() {
+		t.Helper()
+		candidate := review(tip)
+		inv := candidate.inventory
+		if used || expected != nil || len(inv.Body) > 4<<20 || !ed25519.Verify(scope.Key[:], inv.Body, inv.Signature) {
+			t.Fatal("invalid or repeated signed inventory")
+		}
+		statement, err := pins.statement(candidate)
+		if err != nil || len(statement) > 16384 {
+			t.Fatal("invalid retained approval", err)
+		}
+		expected = statement
+	}
+	return pins, freeze, func(step context.Context, statement []byte) ([2][]byte, error) {
 		var none, signatures [2][]byte
-		if used || step.Err() != nil || len(statement) > 16384 {
+		if used || expected == nil || step.Err() != nil || len(statement) > 16384 {
 			return none, ErrConflict
 		}
 		used = true
@@ -195,17 +223,19 @@ func detachedExportApprovals(t *testing.T, owner, pool *sql.DB, scope teardownRe
 		if owner.Stats().InUse != 0 || pool.Stats().InUse != 0 {
 			t.Fatal("database connection held during approval")
 		}
-		// Rebuild from the independently retained review, never from the
-		// statement passed by the release callback.
-		expected, err := pins.statement(review(tip))
-		if err != nil {
-			t.Fatal(err)
-		}
+		// Both children must retain the original digest before either sees
+		// a statement from the release callback.
 		digest := sha256.Sum256(expected)
 		for i, child := range pair {
 			if _, err := child.in.Write(digest[:]); err != nil {
 				t.Fatal(err)
 			}
+			var receipt [32]byte
+			if _, err := io.ReadFull(child.out, receipt[:]); err != nil || receipt != approvalReceipt(i, pins.Keys[i][:], digest) {
+				t.Fatal("missing approval commitment", i, err)
+			}
+		}
+		for i, child := range pair {
 			if _, err := child.in.Write(statement); err != nil {
 				t.Fatal(err)
 			}
@@ -223,7 +253,7 @@ func detachedExportApprovals(t *testing.T, owner, pool *sql.DB, scope teardownRe
 				}
 				continue
 			}
-			if !ed25519.Verify(pins.Keys[i][:], expected, sig) || i == refuseSlot {
+			if !bytes.Equal(statement, expected) || !ed25519.Verify(pins.Keys[i][:], expected, sig) || i == refuseSlot {
 				t.Fatal("invalid detached approval", i)
 			}
 			signatures[i] = sig

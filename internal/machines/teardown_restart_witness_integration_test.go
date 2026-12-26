@@ -15,10 +15,10 @@ const processInventoryBridge = true
 // SQL belongs to the fixture coordinator. Each challenge starts a fresh
 // witness with a detached snapshot and a separately retained pin. The
 // issuer never sees the snapshot and the coordinator never loads the seed.
-func restartExportWitness(t *testing.T, owner, pool *sql.DB, ctx context.Context, scope teardownReviewScope, review func(teardownAssignmentAnchor) teardownAssignmentReview) (teardownAssignmentAuthority, teardownExportPins, teardownExportApprover, map[[32]byte]bool) {
+func restartExportWitness(t *testing.T, owner, pool *sql.DB, ctx context.Context, scope teardownReviewScope, review func(teardownAssignmentAnchor) teardownAssignmentReview) (teardownAssignmentAuthority, teardownExportPins, teardownExportApprover, func(), map[[32]byte]bool) {
 	t.Helper()
 	_, tip := testAssignmentHeads(t, owner, ctx, scope)
-	pins, approve := detachedExportApprovals(t, owner, pool, scope, tip, review, -1)
+	pins, freeze, approve := detachedExportApprovals(t, owner, pool, scope, tip, review, -1)
 	var approved *approvedTeardownExport
 	authorize := func(step context.Context, msg []byte) ([2][]byte, error) {
 		sigs, err := approve(step, msg)
@@ -29,7 +29,7 @@ func restartExportWitness(t *testing.T, owner, pool *sql.DB, ctx context.Context
 		return sigs, err
 	}
 	authority, seen := restartSnapshotWitness(t, owner, pool, ctx, scope, tip, &approved)
-	return authority, pins, authorize, seen
+	return authority, pins, authorize, freeze, seen
 }
 
 // Each observer starts before approval, with its own seed and replay ledger.

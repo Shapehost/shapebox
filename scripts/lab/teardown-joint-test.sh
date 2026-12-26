@@ -98,13 +98,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
 case "${1-}" in
-  approval-0|approval-1|approval-1-refuse)
+  approval-0|approval-1|approval-0-refuse|approval-1-refuse)
     slot=0 uid=61004 refuse=0
-    if [[ $1 != approval-0 ]]; then slot=1 uid=61005; fi
-    if [[ $1 == approval-1-refuse ]]; then refuse=1; fi
+    if [[ $1 == approval-1* ]]; then slot=1 uid=61005; fi
+    if [[ $1 == *-refuse ]]; then refuse=1; fi
     cid=$(cat cid-approvals)
     [[ $cid =~ ^[0-9a-f]{64}$ ]]
-    # Only the UID, public key and signature go back on fd 3. Keep test
+    # Only the UID, public key, digest receipt and signature go back on fd 3. Keep test
     # diagnostics off the wire and pass no host or container settings.
     exec docker --config "$PWD/docker" --host "$endpoint" exec -i \
       --user "$uid:$uid" -w /approvals "$cid" sh -ec '
@@ -232,7 +232,7 @@ grep -Fq 'detached approval pair verified under Linux UIDs 61004 and 61005' "$tm
 for name in AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart TeardownPairedIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
 done
-for refusal in swapped_signatures wrong_actor wrong_inventory second_refusal; do
+for refusal in swapped_signatures wrong_actor wrong_inventory changed_history first_refusal second_refusal; do
   grep -Fq -- "--- PASS: TestDetachedTeardownApprovalRefusal/$refusal (" "$tmp/result"
 done
 for purpose in review pre-apply; do

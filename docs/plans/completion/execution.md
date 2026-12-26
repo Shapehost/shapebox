@@ -11162,3 +11162,20 @@ even after acknowledging Seal. Both portable cases passed locally.
 Linux amd64 vet, test compilation and shell syntax passed. The Linux
 worker still needs to demonstrate rejection before retry and recovery
 without repeating the transfer. Installed measurement remains open.
+
+### Approval history retained at signing on 26 December
+
+At `177eba61b` the [joint Linux job](https://github.com/Shapehost/shapebox/actions/runs/51873764212/job/160376824892)
+verified approval pairs under UIDs 61004 and 61005. Both swapped accounts
+and the additional environment variable caused refusal before key generation.
+The four original disclosure refusal cases passed.
+
+The [updated fixture](../../design/teardown-freshness.md#retaining-the-approval-statement-before-release-on-26-december)
+passed all six disclosure refusal cases under the PostgreSQL 16 race
+detector locally. Changing both the history and the proposed statement,
+or refusing from either slot, left zero inventory export events. The
+assignment review and pre-apply groups and both paired issuer restart
+groups passed. Temporary databases and roles were removed and both
+servers stopped. Native and Linux amd64 vet, Linux test compilation
+and shell syntax passed. The updated Linux account checks remain pending.
+Independent administrator custody and installed review remain open.

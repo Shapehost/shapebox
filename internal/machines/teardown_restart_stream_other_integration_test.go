@@ -27,9 +27,9 @@ func restartWitnessAuthority(t *testing.T, _ teardownAssignmentAnchor, _ [32]byt
 	return teardownAssignmentAuthority{}
 }
 
-func restartExportWitness(t *testing.T, _, _ *sql.DB, _ context.Context, _ teardownReviewScope, _ func(teardownAssignmentAnchor) teardownAssignmentReview) (teardownAssignmentAuthority, teardownExportPins, teardownExportApprover, map[[32]byte]bool) {
+func restartExportWitness(t *testing.T, _, _ *sql.DB, _ context.Context, _ teardownReviewScope, _ func(teardownAssignmentAnchor) teardownAssignmentReview) (teardownAssignmentAuthority, teardownExportPins, teardownExportApprover, func(), map[[32]byte]bool) {
 	t.Skip("restart witness requires Unix descriptor passing")
-	return teardownAssignmentAuthority{}, teardownExportPins{}, nil, nil
+	return teardownAssignmentAuthority{}, teardownExportPins{}, nil, nil, nil
 }
 
 func restartSnapshotWitness(t *testing.T, _, _ *sql.DB, _ context.Context, _ teardownReviewScope, _ teardownAssignmentAnchor, _ **approvedTeardownExport) (teardownAssignmentAuthority, map[[32]byte]bool) {
@@ -37,7 +37,7 @@ func restartSnapshotWitness(t *testing.T, _, _ *sql.DB, _ context.Context, _ tea
 	return teardownAssignmentAuthority{}, nil
 }
 
-func detachedExportApprovals(t *testing.T, _, _ *sql.DB, _ teardownReviewScope, _ teardownAssignmentAnchor, _ func(teardownAssignmentAnchor) teardownAssignmentReview, _ int) (teardownExportPins, teardownExportApprover) {
+func detachedExportApprovals(t *testing.T, _, _ *sql.DB, _ teardownReviewScope, _ teardownAssignmentAnchor, _ func(teardownAssignmentAnchor) teardownAssignmentReview, _ int) (teardownExportPins, func(), teardownExportApprover) {
 	t.Skip("detached approval requires Unix descriptor passing")
-	return teardownExportPins{}, nil
+	return teardownExportPins{}, nil, nil
 }
