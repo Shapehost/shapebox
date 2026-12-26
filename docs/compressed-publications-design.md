@@ -326,3 +326,17 @@ directory identities and record again. The supervisor compares the
 entire parsed record with the expected prepared state. These checks do
 not independently prove durability after power loss or the provenance
 of the caller's review inputs.
+
+### Helper write receipts on 26 December
+
+The [restore writer](../internal/localhelper/publication_restore_client.go)
+offers `WriteAtWithAck` for a caller that needs the verified receipt for
+one extent. It checks the peer, response status and exact five fields
+including an explicit zero index. The return value contains only the
+command digest, disk role, index, length and payload digest. No previous
+receipt is cached. An error returns zero bytes and an empty receipt even
+if the helper accepted the write before the reply was lost.
+
+The ordinary writer uses the same checks and discards the receipt.
+The installed node still uses that path. Transport to the independent
+observer and installed measurement remain open.

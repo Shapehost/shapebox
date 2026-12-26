@@ -11198,3 +11198,17 @@ for the node and helper supervisor. Linux amd64 serviceinstall vet and
 test compilation and runner syntax passed. The root Linux job must
 still execute the directory fixtures and reject changed leaf identities
 on the second observation. Installed control remains open.
+
+### Helper acknowledgement and scheduled copies on 26 December
+
+The [helper writer](../../compressed-publications-design.md#helper-write-receipts-on-26-december)
+passed portable race checks for framing, cancellation, range validation
+and acknowledgement parsing. Linux amd64 vet and test compilation passed.
+The Linux peer tests still need to compare each returned receipt with
+the actual wire response for both disks and reject a missing index and
+changed digest after success. No installed observation was taken.
+
+At `002f458f0` the [separate-cluster restore log](https://github.com/Shapehost/shapebox/actions/runs/51868679056/job/160360317248)
+records passes for `TestScheduledCopyAfterLocalRetention` and
+`TestScheduledHookPayloadChange`. These support fixture retention and
+payload checks. Independent backup custody remains open.
