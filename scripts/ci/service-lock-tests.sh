@@ -56,6 +56,7 @@ require_pass() {
 }
 
 require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent,/missing_stage,/aliased_stage,/stage_file}
+require_pass TestInstalledParent{,/success,/blocked,/after_wait,/wrong_reply}
 require_pass TestInstalledLaunchScope
 require_pass TestInstalledLifetime{,/one_shot,/lost_before,/lost_blocked,/callback_loss,/short_owner,/owner_cancel,/forward_expiry,/scope_mismatch,/missing_notification}
 require_pass TestInstalledStageBegin{,/success,/mismatched_digest,/marker,/replaced_root}

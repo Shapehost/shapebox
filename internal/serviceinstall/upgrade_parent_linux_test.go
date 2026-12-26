@@ -1,0 +1,117 @@
+package serviceinstall
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestInstalledParent(t *testing.T) {
+	if os.Geteuid() != 0 || os.Getegid() != 0 {
+		t.Skip("requires root supervisor credentials")
+	}
+	boot, err := smallText("/proc/sys/kernel/random/boot_id")
+	journalOK(t, err)
+	reviewed := hash([]byte("parent lifetime"))
+	if args := flag.Args(); len(args) == 2 && args[0] == "parent-child" {
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		image, channel, socket := os.NewFile(3, "image"), os.NewFile(4, "control"), os.NewFile(5, "stage")
+		if !separateStageFiles(image, channel, socket) {
+			t.Fatal("expected separate descriptors")
+		}
+		s, err := acceptUpgradeLauncher(ctx, image, channel, reviewed, boot)
+		journalOK(t, err)
+		client, err := newStageClient(ctx, socket, s, reviewed, boot)
+		journalOK(t, err)
+		_, err = client.exchange(ctx, "probe", 0)
+		journalOK(t, err)
+		if args[1] == "blocked" {
+			journalOK(t, stageSend(ctx, client.socket, []byte("waiting")))
+		}
+		journalOK(t, client.close())
+		if args[1] == "blocked" {
+			// The parent must reap this process on loss without another packet.
+			time.Sleep(time.Minute)
+			t.Fatal("blocked child survived loss")
+		}
+		journalOK(t, s.check(ctx))
+		journalOK(t, s.Close())
+		fmt.Println("verified")
+		return
+	}
+	for _, name := range []string{"success", "blocked", "after_wait", "wrong_reply"} {
+		t.Run(name, func(t *testing.T) {
+			owner, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			binary, err := os.Open("/proc/self/exe")
+			journalOK(t, err)
+			defer binary.Close()
+			stamp, err := upgradeLauncherStamp(binary)
+			journalOK(t, err)
+			forward := time.Now().Add(15 * time.Second)
+			scope := upgradeLaunchScope{forward: forward, until: forward.Add(upgradeCleanupGrace), reviewed: reviewed, boot: boot}
+			lost := make(chan struct{})
+			served := false
+			checks := 0
+			grant := &upgradeLaunchGrant{scope: scope, lost: lost, check: func(ctx context.Context) error {
+				if served {
+					checks++
+					if name == "after_wait" && checks == 2 {
+						return ErrRecoveryRequired
+					}
+				}
+				return ctx.Err()
+			}}
+			l, err := newInstalledLifetime(owner, scope, grant)
+			journalOK(t, err)
+			defer l.Close()
+			pid := 0
+			serve := func(step context.Context, peer installedStagePeer) error {
+				defer peer.socket.Close()
+				pid = peer.pid
+				if l.Close() == nil {
+					t.Fatal("retired with a live child")
+				}
+				journalOK(t, serveStageProbe(step, peer.socket, pid, stamp, reviewed, boot))
+				served = true
+				if name == "blocked" {
+					ready, readErr := stageReceive(step, peer.socket, pid)
+					if readErr != nil || string(ready) != "waiting" {
+						t.Fatal("child did not finish its probe", readErr)
+					}
+					close(lost)
+					select {
+					case <-step.Done():
+					case <-time.After(3 * time.Second):
+						t.Fatal("revocation left stage server blocked")
+					}
+				}
+				return nil
+			}
+			expected := "verified\nPASS\n"
+			if name == "wrong_reply" {
+				expected = "wrong"
+			}
+			clean, err := l.runChild(binary, []string{"-test.run=^TestInstalledParent$", "--", "parent-child", name}, nil, serve, expected)
+			if !served || pid <= 1 || (err == nil) != (name == "success") || clean != (name == "success" || name == "after_wait") {
+				t.Fatal("unexpected child result", served, clean, err)
+			}
+			var status unix.WaitStatus
+			if _, e := unix.Wait4(pid, &status, unix.WNOHANG, nil); e != unix.ECHILD {
+				t.Fatal("child was not reaped", e)
+			}
+			if name == "after_wait" && (checks != 2 || l.ctx.Err() == nil) {
+				t.Fatal("missing final ownership check")
+			}
+			if _, err := l.runChild(binary, []string{"unused"}, nil, serve, expected); err == nil {
+				t.Fatal("reused lifetime")
+			}
+		})
+	}
+}
