@@ -32,12 +32,12 @@ func TestReplayChecksEveryRecordedFile(t *testing.T) {
 		must(rec.Sample(Sample{Time: at(i), Phase: phase, Target: "cp", OK: true, Values: withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": reserved})}))
 	}
 	for i := 1; i <= 2; i++ {
-		must(rec.Event(Event{Time: at(1), Phase: PhaseSteady, Worker: i, Action: "stream", Outcome: "success"}))
-		must(rec.Stream(StreamRecord{Time: at(1), Phase: PhaseSteady, Worker: i, Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1}}))
+		must(rec.Event(Event{Time: at(1), Phase: PhaseSteady, Worker: i, Action: "stream_terminal", Machine: "m00001", Outcome: "success"}))
+		must(rec.Stream(StreamRecord{Time: at(1), Phase: PhaseSteady, Worker: i, Machine: "m00001", Result: streamdriver.Result{Kind: streamdriver.Terminal, Streams: 1, Steps: 1}}))
 	}
 	records, err := rec.closeWithManifest()
 	must(err)
-	info := RunInfo{RecordVersion: 1, Records: records, RunID: "new", Started: at(0), SteadyStart: at(1), DrainStart: at(2), Finished: at(3), Duration: Duration{time.Minute}, Targets: []string{"cp"}, Mix: Mix{Stream: 1}}
+	info := RunInfo{Workers: 2, RecordVersion: 1, Records: records, RunID: "new", Started: at(0), SteadyStart: at(1), DrainStart: at(2), Finished: at(3), Duration: Duration{time.Minute}, Targets: []string{"cp"}, Mix: Mix{Stream: 1}}
 	writeInfo := func(i RunInfo) {
 		raw, err := json.Marshal(i)
 		must(err)

@@ -25,8 +25,16 @@ def client(seq):
     receipt = dict(version=1, mac='1'*64, committed_at='2026-11-15T00:00:01.123Z', run_id=RUN, sequence=seq, payload_bytes=8,
                    payload_sha256=replay.digest(payload(RUN, seq, 'request', 8)),
                    response_sha256=replay.digest(payload(RUN, seq, 'response', 8)))
+    # The synthetic witness commits every row with the same timestamp width.
+    # Group earlier receipts by decimal width rather than generating payloads.
+    ledger_bytes = 0
+    start = 1
+    while start <= seq:
+        rows = min(seq + 1, start * 10) - start
+        ledger_bytes += rows * len(replay.wire(dict(receipt, sequence=start)))
+        start *= 10
     return dict(pid=77, start_ticks=88, boot_id=BOOT, process_started_at='started',
-                sequence=seq, receipt=receipt, pinned_ipv4='8.8.8.8', ledger_bytes=100*seq,
+                sequence=seq, receipt=receipt, pinned_ipv4='8.8.8.8', ledger_bytes=ledger_bytes,
                 ledger_sha256=replay.digest(str(seq).encode()), verified_request_payload_bytes=8*seq,
                 verified_response_payload_bytes=8*seq)
 
