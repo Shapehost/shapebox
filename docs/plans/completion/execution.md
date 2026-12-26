@@ -11517,3 +11517,21 @@ during incomplete removal, at the final verified deletion or at the
 deletion limit triggered a refusal and a fresh inventory. The tests
 checked the snapshot timestamp, incomplete alert and completed deletion
 count in the parsed metrics. See [retention](../../runbooks/control-plane-backup-schedule.md).
+
+### Inventory and attribution on 26 December
+
+**S07 and S09.** All 31 [LW18 tests](../../../scripts/lab/test_lw18_inventory.py)
+passed, including ambiguous memory records. The 100 release source tests
+passed with warnings treated as errors, including conflicting headings
+and changes to the four vendored SPDX comments. The [replacement transfer](../../reports/android-builder-2026-12-16.md#replacement-package-inventory-on-26-december)
+produced identical unsigned package inventory on two Python versions.
+No lab, licence or signing decision follows from these checks.
+
+**S04 and S32.** At `ad488e4ba` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/51887475520/job/160420984422)
+recorded service refusal after demotion and verification after restoration
+in both detached and extended fixtures. The [separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51887475520/job/160420883141)
+recorded 238 passes. Scheduled startup reached readiness 1.121300688 s
+after observed loss including probes, with zero artifacts. Three replays
+took 1.149732519, 1.16368239 and 1.376528326 s. The disk recovery
+replacement worker test took 2.84 s and stopped before launch. These
+fixture timings do not establish end-to-end recovery on installed hosts.

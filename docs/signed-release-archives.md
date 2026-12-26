@@ -339,6 +339,11 @@ Each vendored SPDX file must carry the producer's `NOASSERTION` in
 both `licenseConcluded` and `copyrightText`. This checks the recorded
 declarations and leaves licence review to the reviewer. The two generated
 outputs can agree on an incorrect version, so both must match source.
+The notices must open with one Shapebox release heading identifying
+`shapebox`, the control-plane SPDX version and the reviewed source commit.
+The reader compares each of the four browser package comments with the
+producer's licence attribution, including the noVNC archive and patch
+description and the origin of the pako translation.
 Each browser component must appear exactly once across all `Applies to:`
 groups, even when another heading lists a different version.
 The [earlier eight-file replay](reports/merged-build-2026-12-14.md#anonymous-source-replay)

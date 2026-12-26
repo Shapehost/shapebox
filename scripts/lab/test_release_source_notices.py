@@ -32,7 +32,7 @@ class SourceNotices(unittest.TestCase):
         relationships = []
         root = 'SPDXRef-Root'
         owners = {}
-        packages = [{'name': 'bin/control-plane', 'SPDXID': root,
+        packages = [{'name': 'bin/control-plane', 'SPDXID': root, 'versionInfo': 'v1.0.0',
                      'sourceInfo': f'Go main module github.com/shapehost/shapebox built from source commit {COMMIT} with go1.27.3 (CGO disabled, trimpath).'}]
         files = []
         locations = {
@@ -56,7 +56,10 @@ class SourceNotices(unittest.TestCase):
                                                'referenceType': 'purl', 'referenceLocator': purl}],
                              'licenseDeclared': licence if name == 'noVNC' else 'NOASSERTION',
                              'licenseConcluded': 'NOASSERTION'})
-            if name == 'noVNC':
+            packages[-1]['comment'] = 'License file(s) recognized by heuristic text match, not legal review: MIT.'
+            if name == 'pako':
+                packages[-1]['comment'] += ' ES6-module translation bundled inside noVNC at vendor/pako.'
+            elif name == 'noVNC':
                 packages[-1]['comment'] = (
                     'License file(s) recognized by heuristic text match, not legal review: MPL-2.0. '
                     f"Upstream release archive SHA-256 {self.provenance['archive_sha256']}. "
@@ -156,6 +159,27 @@ class SourceNotices(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify()
 
+    def test_duplicate_release_heading(self):
+        heading, _, body = self.notices.partition(b'\n')
+        for extra in (heading, b'  ' + heading.replace(b'v1.0.0', b'v2.0.0')):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'release heading'):
+                self.verify(notices=b'\n'.join((heading, extra, body)))
+
+    def test_notice_release_heading(self):
+        for replacement in (b'other v1.0.0', b'shapebox v1.0.1', b'shapebox v1.0.0 extra', b''):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, 'release heading'):
+                self.verify(notices=self.notices.replace(b'shapebox v1.0.0', replacement, 1))
+        binary = self.spdx['packages'][0]
+        binary.pop('versionInfo')
+        with self.assertRaisesRegex(ValueError, 'release heading'):
+            self.verify()
+        # A matching malformed version still cannot identify a release.
+        binary['versionInfo'] = 'v01.0.0'
+        with self.assertRaisesRegex(ValueError, 'release heading'):
+            self.verify(notices=self.notices.replace(b'v1.0.0', b'v01.0.0', 1))
+        binary['versionInfo'] = 'v0.0.0-offline'
+        self.verify(notices=self.notices.replace(b'v1.0.0', b'v0.0.0-offline', 1))
+
     def test_patch_scope_and_hashes(self):
         patch, = self.provenance['local_patches']
         for patches in ([], [patch, patch], [None], [{**patch, 'file': 'other.js'}],
@@ -192,6 +216,22 @@ class SourceNotices(unittest.TestCase):
             novnc['comment'] = bad
             with self.assertRaisesRegex(ValueError, 'noVNC SPDX comment'):
                 self.verify()
+
+    def test_browser_mit_comments(self):
+        for package in self.spdx['packages'][2:]:
+            name = package['name']
+            comment = package.pop('comment')
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'SPDX comment'):
+                self.verify()
+            for bad in (None, comment.replace('MIT.', 'Apache-2.0.'), comment + ' Another claim.'):
+                package['comment'] = bad
+                with self.subTest(name=name, comment=bad), self.assertRaisesRegex(ValueError, 'SPDX comment'):
+                    self.verify()
+            package['comment'] = comment
+        pako = self.spdx['packages'][2]
+        pako['comment'] = pako['comment'].split(' ES6-module')[0]
+        with self.assertRaisesRegex(ValueError, 'pako SPDX comment'):
+            self.verify()
 
     def test_browser_download_locations(self):
         for package in self.spdx['packages'][1:]:

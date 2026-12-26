@@ -7,6 +7,8 @@ import hashlib
 import json
 import re
 
+from release_source_manifest import _version
+
 MODULE = 'github.com/shapehost/shapebox'
 TOOLCHAIN = 'go1.27.3'
 REPOSITORY = 'https://github.com/Shapehost/shapebox'
@@ -105,8 +107,7 @@ def _check_patch(public, hashes):
         hashes[NOVNC + name] = digest
     # Compare the producer's archive and patch claims against reviewed Git
     # metadata. This comparison never downloads the upstream archive.
-    return ('License file(s) recognized by heuristic text match, not legal review: MPL-2.0. '
-            f'Upstream release archive SHA-256 {archive}. Local patch to core/rfb.js: {description}')
+    return f'Upstream release archive SHA-256 {archive}. Local patch to core/rfb.js: {description}'
 
 
 def _source_versions(public, hashes):
@@ -144,7 +145,10 @@ def _check_browser_inventory(notices, versions):
     marker = rule + b'COMPONENTS\n' + rule
     if notices.count(marker) != 1:
         raise ValueError('missing or ambiguous component inventory')
-    inventory = notices.partition(marker)[2].partition(rule)[0]
+    preamble, _, body = notices.partition(marker)
+    if any(line.lstrip().startswith(b'THIRD-PARTY NOTICES') for line in preamble.splitlines()[1:]):
+        raise ValueError('ambiguous THIRD_PARTY_NOTICES release heading')
+    inventory = body.partition(rule)[0]
     expected = {
         f'{name} {versions[name]} [vendored-js] license: {licence}; used by: control-plane'.encode()
         for name, licence in LICENCES.values()
@@ -306,8 +310,7 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     link = f'{REPOSITORY}/blob/{commit}/{RFB}'
     lines = notices.split(b'\n')
     references = [line for line in lines if RFB.encode() in line or (REPOSITORY + '/blob/').encode() in line]
-    if (not lines[0].endswith(f' (source commit {commit})'.encode())
-            or references != [link.encode()]):
+    if references != [link.encode()]:
         raise ValueError('expected one exact source commit link in THIRD_PARTY_NOTICES')
 
     hashes = {path: hashlib.sha256(public[path]).hexdigest() for path in (RFB, *LICENCES, PAKO_README)}
@@ -316,12 +319,24 @@ def check_notices(commit: str, public: dict[str, bytes], notices: bytes, spdx: b
     packages = _index(doc.get('packages'), 'name')
     binary = packages.get('bin/control-plane', {})
     check_binary_source(doc, binary, commit)
+    release = binary.get('versionInfo')
+    if (not _version(release)
+            or lines[0] != f'THIRD-PARTY NOTICES for shapebox {release} (source commit {commit})'.encode()):
+        raise ValueError('unexpected THIRD_PARTY_NOTICES release heading')
     versions = _source_versions(public, hashes)
     for component, version in versions.items():
         if packages.get(component, {}).get('versionInfo') != version:
             raise ValueError('control-plane SPDX release mismatch for ' + component)
-    if packages['noVNC'].get('comment') != novnc_comment:
-        raise ValueError('unexpected noVNC SPDX comment')
+    # Compare each heuristic licence label with the same reviewed inventory
+    # used for the notice rows, including the producer's provenance notes.
+    for name, licence in LICENCES.values():
+        comment = f'License file(s) recognized by heuristic text match, not legal review: {licence}.'
+        if name == 'noVNC':
+            comment += ' ' + novnc_comment
+        elif name == 'pako':
+            comment += ' ES6-module translation bundled inside noVNC at vendor/pako.'
+        if packages[name].get('comment') != comment:
+            raise ValueError(f'unexpected {name} SPDX comment')
     _check_browser_inventory(notices, versions)
     files = _index(doc.get('files'), 'fileName')
     _check_browser_ownership(doc, packages, files, hashes, versions)
