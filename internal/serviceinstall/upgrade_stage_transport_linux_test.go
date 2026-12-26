@@ -3,10 +3,10 @@ package serviceinstall
 import (
 	"bytes"
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"reflect"
 	"testing"
 	"time"
@@ -17,9 +17,12 @@ import (
 // Keep real procfs, pidfds and peer credentials. The only writable state
 // this test creates is synthetic DATA under a disposable tmpfs.
 func TestInstalledStageTransport(t *testing.T) {
-	const child = "SHAPEBOX_TEST_STAGE_TRANSPORT_CHILD"
+	var name string
+	if args := flag.Args(); len(args) == 2 && args[0] == "stage-transport-child" {
+		name = args[1]
+	}
 	const checked = "checked interrupted stage transport "
-	if os.Getenv("SHAPEBOX_TEST_STAGE_TRANSPORT") != "1" {
+	if name == "" && os.Getenv("SHAPEBOX_TEST_STAGE_TRANSPORT") != "1" {
 		t.Skip("requires isolated stage transport container")
 	}
 	var fs unix.Statfs_t
@@ -34,7 +37,7 @@ func TestInstalledStageTransport(t *testing.T) {
 	boot, err := smallText("/proc/sys/kernel/random/boot_id")
 	journalOK(t, err)
 	reviewed := hash([]byte("transport plan"))
-	if name := os.Getenv(child); name != "" {
+	if name != "" {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		image, control, stage := os.NewFile(3, "image"), os.NewFile(4, "supervisor"), os.NewFile(5, "stage")
@@ -96,34 +99,25 @@ func TestInstalledStageTransport(t *testing.T) {
 			defer binary.Close()
 			image, err := upgradeLauncherStamp(binary)
 			journalOK(t, err)
-			parent, channel, err := newUpgradeSupervisor(ctx, reviewed, boot)
+			forward := time.Now().Add(20 * time.Second)
+			scope := upgradeLaunchScope{forward: forward, until: forward.Add(upgradeCleanupGrace), reviewed: reviewed, boot: boot}
+			grant := &upgradeLaunchGrant{scope: scope, lost: make(chan struct{}), check: func(step context.Context) error { return step.Err() }}
+			life, err := newInstalledLifetime(ctx, scope, grant)
 			journalOK(t, err)
-			defer parent.Close()
-			defer channel.Close()
-			socket, stage, err := newStageSocketPair()
-			journalOK(t, err)
-			defer socket.Close()
-			defer stage.Close()
-			cmd := exec.CommandContext(ctx, "/proc/self/fd/3", "-test.run=^TestInstalledStageTransport$")
-			cmd.Dir = "/"
-			cmd.Env = []string{"SHAPEBOX_TEST_STAGE_TRANSPORT=1", child + "=" + name, "GORACE=atexit_sleep_ms=0"}
-			cmd.ExtraFiles = []*os.File{binary, channel, stage}
-			cmd.Stdin = bytes.NewReader(raw)
-			var log bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &log, &log
-			journalOK(t, cmd.Start())
-			defer func() {
-				if cmd.ProcessState == nil {
-					cmd.Process.Kill()
-					cmd.Wait()
-				}
-			}()
-			journalOK(t, channel.Close())
-			journalOK(t, stage.Close())
-			err = peer.serveStages(ctx, socket, cmd.Process.Pid, image)
-			journalOK(t, socket.Close())
-			if childErr := cmd.Wait(); childErr != nil || !bytes.Contains(log.Bytes(), []byte(checked+name+"\n")) {
-				t.Fatalf("stage child failed: %v\n%s", childErr, log.String())
+			defer life.Close()
+			serve := func(step context.Context, child installedStagePeer) error {
+				defer child.socket.Close()
+				return peer.serveStages(step, child.socket, child.pid, image)
+			}
+			confirmed := false
+			verify := func(_ int, out []byte) bool {
+				confirmed = bytes.Contains(out, []byte(checked+name+"\n"))
+				return confirmed
+			}
+			args := []string{"-test.run=^TestInstalledStageTransport$", "--", "stage-transport-child", name}
+			err = life.runChild(binary, args, raw, serve, verify)
+			if !confirmed || life.intact(life.forward) != nil {
+				t.Fatal("missing clean child exit under continuing supervision")
 			}
 			if err != ErrRecoveryRequired || checks != 1 || !peer.failed.Load() || peer.retired.Load() || ctx.Err() != nil {
 				t.Fatal("interrupted begin was not rejected by the supervisor")
