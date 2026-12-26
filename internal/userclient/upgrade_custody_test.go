@@ -141,13 +141,7 @@ func TestUpgradeOperatorCustody(t *testing.T) {
 	}
 }
 
-type exchangeListener struct {
-	*net.TCPListener
-	server *tls.Config
-	pin    [32]byte
-}
-
-func listenExchange(t *testing.T, ctx context.Context, host, protocol string) (UpgradeEndpoint, exchangeListener) {
+func listenExchange(t *testing.T, ctx context.Context, host, protocol string) (UpgradeEndpoint, serviceinstall.UpgradeListener) {
 	t.Helper()
 	client, server := exchangeTLS(t, host, protocol)
 	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -163,36 +157,48 @@ func listenExchange(t *testing.T, ctx context.Context, host, protocol string) (U
 		Address: l.Addr().String(), ServerName: host, Roots: client.RootCAs,
 		Identity: client.Certificates[0], Peer: sha256.Sum256(server.Certificates[0].Certificate[0]),
 	}
-	return endpoint, exchangeListener{l, server, sha256.Sum256(client.Certificates[0].Certificate[0])}
+	return endpoint, serviceinstall.UpgradeListener{
+		Listener: l, Identity: server.Certificates[0], Roots: server.ClientCAs,
+		Peer: sha256.Sum256(client.Certificates[0].Certificate[0]),
+	}
 }
 
-func (l exchangeListener) servePin(ctx context.Context, remote string, r upgradegrant.RollbackHeartbeatRegistration, publish, lose bool) error {
-	conn, err := l.Accept()
-	if err != nil {
-		return err
-	}
-	peer := &custodyReplyConn{Conn: conn}
-	stream, err := upgradegrant.OpenCustodyStream(ctx, tls.Server(peer, l.server), l.pin)
-	if err != nil {
-		return err
-	}
-	defer stream.Close()
+func exchangePin(ctx context.Context, l serviceinstall.UpgradeListener, remote string, r upgradegrant.RollbackHeartbeatRegistration, publish, lose bool) error {
 	dir, err := os.Open(remote)
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	peer.lose = lose
+	if !lose {
+		return l.ServePin(ctx, dir, r.Node, r.Binding.PlanSHA256, publish)
+	}
+	// Only the interrupted acknowledgement needs a wrapped connection.
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return err
+	}
+	peer := &custodyReplyConn{Conn: conn}
+	server := &tls.Config{
+		Certificates: []tls.Certificate{l.Identity}, ClientCAs: l.Roots, ClientAuth: tls.RequireAndVerifyClientCert,
+		NextProtos: []string{upgradegrant.CustodyALPN}, MinVersion: tls.VersionTLS13, SessionTicketsDisabled: true,
+	}
+	stream, err := upgradegrant.OpenCustodyStream(ctx, tls.Server(peer, server), l.Peer)
+	if err != nil {
+		return err
+	}
+	defer stream.Close()
+	peer.lose = true
 	return serviceinstall.ServeOperatorPin(ctx, stream, dir, r.Node, r.Binding.PlanSHA256, publish)
 }
 
 func TestUpgradeOperatorEndpointExchange(t *testing.T) {
-	for _, name := range []string{"forward", "wrong_peer", "rollback", "refused", "lost_ack"} {
+	for _, name := range []string{"forward", "wrong_peer", "wrong_client", "rollback", "refused", "wrong_custody_client", "lost_ack"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			scenario := name
-			if name == "wrong_peer" {
+			badInstallerLink := name == "wrong_peer" || name == "wrong_client"
+			if badInstallerLink {
 				scenario = "forward"
 			}
 			ex := newOperatorExchange(t, ctx, scenario)
@@ -200,6 +206,8 @@ func TestUpgradeOperatorEndpointExchange(t *testing.T) {
 			cfg := UpgradeOperatorConfig{Installer: endpoint}
 			if name == "wrong_peer" {
 				cfg.Installer.Peer[0] ^= 1
+			} else if name == "wrong_client" {
+				installer.Peer[0] ^= 1
 			}
 			var local string
 			reads := 0
@@ -221,21 +229,21 @@ func TestUpgradeOperatorEndpointExchange(t *testing.T) {
 				cfg.Custodian = custody
 				// Only the first connection may publish. Every subsequent
 				// connection, including cold recovery, is read-only.
-				count := map[string]int{"rollback": 5, "lost_ack": 3, "refused": 2}[name]
+				count := map[string]int{"rollback": 5, "lost_ack": 3, "refused": 2, "wrong_custody_client": 2}[name]
 				go func() {
 					for i := 0; i < count; i++ {
-						replies <- custodian.servePin(ctx, remote, *r, i == 0 && name != "refused", i == 0 && name == "lost_ack")
+						listener := custodian
+						if i == 0 && name == "wrong_custody_client" {
+							// Restore the correct client pin for read-only recovery.
+							listener.Peer[0] ^= 1
+						}
+						replies <- exchangePin(ctx, listener, remote, *r, i == 0 && name != "refused", i == 0 && name == "lost_ack")
 					}
 				}()
 			}
 			done := make(chan exchangeOutcome, 1)
 			go func() {
-				conn, err := installer.Accept()
-				if err != nil {
-					done <- exchangeOutcome{err: err}
-					return
-				}
-				stream, err := upgradegrant.OpenOperatorStream(ctx, tls.Server(conn, installer.server), installer.pin)
+				stream, err := installer.AcceptInstaller(ctx)
 				if err != nil {
 					done <- exchangeOutcome{err: err}
 					return
@@ -247,16 +255,17 @@ func TestUpgradeOperatorEndpointExchange(t *testing.T) {
 			if ctx.Err() != nil {
 				t.Fatal("endpoint exchange timed out")
 			}
-			if name == "wrong_peer" {
+			if badInstallerLink {
 				if err == nil || got.err == nil || got.armed || ex.registrations.Load() != 0 || ex.polls.Load() != 0 {
-					t.Fatal("unreviewed installer reached control plane")
+					t.Fatal("unverified installer connection reached control plane")
 				}
 				return
 			}
 			if !got.armed || ex.registrations.Load() != 1 || ex.polls.Load() != 1 || ex.sessions.Load() < 5 {
 				t.Fatal("missing authenticated registration or consumption", err, got.err)
 			}
-			if name == "refused" || name == "lost_ack" {
+			unpublished := name == "refused" || name == "wrong_custody_client"
+			if unpublished || name == "lost_ack" {
 				if err == nil || got.err == nil || got.result != (upgradegrant.CoordinationResult{}) {
 					t.Fatal("released confirmation without custody acknowledgement")
 				}
@@ -303,7 +312,7 @@ func TestUpgradeOperatorEndpointExchange(t *testing.T) {
 			archive := reader.Archive(dir)
 			archive.Publish = nil
 			saved, err := archive.Load(ctx)
-			if name == "refused" {
+			if unpublished {
 				check(1, false)
 				if err == nil || saved != (upgradegrant.RollbackHeartbeatConfirmation{}) {
 					t.Fatal("recovered unpinned confirmation")

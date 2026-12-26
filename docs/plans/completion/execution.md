@@ -12424,3 +12424,21 @@ bootstrap verifier digest. No old record was modified. The signed
 launcher probe passed a streaming bundle check and a private staging
 check. Fourteen bundle tests, ten input inventory tests and targeted
 template and observer tests passed. L15 remains open.
+
+### S08 supervised listeners on 26 December
+
+The [installer and custodian listeners](../../design/upgrade-report.md#supervised-installer-and-custodian-listeners)
+passed 19 listener and 20 certificate identity cases with the race
+detector. Seven operator exchanges exercised both directions and refused
+incorrect installer or custodian pins. Cancellation during a stalled
+handshake allowed a later independent connection. The user client CI
+script returned 91 named passes including parent tests. All three Linux
+test binaries compiled. The disconnected installer and closed socket
+cases still need hosted Linux execution.
+
+The [Linux job at 1a2da1800](https://github.com/Shapehost/shapebox/actions/runs/51930246249/job/160557455921)
+passed seven custody stream, 28 pin storage and eight archive exchange
+cases. The [job at 42d6e6585](https://github.com/Shapehost/shapebox/actions/runs/51930458582/job/160558042662)
+also passed all 19 retention checks and the three operator custody cases.
+These fixtures do not establish installed service ownership or release
+the resource envelope holds.

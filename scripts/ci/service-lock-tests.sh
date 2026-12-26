@@ -120,7 +120,9 @@ require_pass TestUpgradePlanJournalElapsed
 require_pass TestUpgradePlanJournalElapsed/{,witness_}{before_grant_expiry,at_grant_expiry,at_certificate_margin,below_certificate_margin}
 require_pass TestUpgradeIssuerNext/frozen_{stable,grant,certificate,historical}
 require_pass TestUpgradeReviewClock/{before_grant,at_grant,at_certificate_margin,below_certificate_margin,middle_jump_then_stall,middle_jump_before_expiry}
-require_pass TestInstalledOperator TestInstalledOperator/{forward,rollback,no_peer,no_listener,no_observer,no_reader,mismatch,no_operator_pin,no_retention,expired,canceled}
+require_pass TestUpgradeListener TestUpgradeListener/{nil_listener,unbounded,canceled,missing_identity,bad_certificate,missing_key,wrong_key,no_roots,empty_roots}
+require_pass TestUpgradeListener/{no_peer,self,wildcard,no_directory,unsafe_directory,bad_node,bad_plan,deadline,cancel_accept,cancel_handshake}
+require_pass TestInstalledOperator TestInstalledOperator/{forward,rollback,no_peer,no_listener,closed_listener,no_observer,no_reader,mismatch,no_operator_pin,no_retention,expired,canceled}
 require_pass TestOperatorRetention TestOperatorRetention/{durable,uncertain,missing,wrong,changed,cancel,no_publish,no_reader}
 require_pass TestOperatorConfirmationStore TestOperatorConfirmationStore/{reopen,duplicate,node,plan,invalid,offset,future,expired,cancel,unsafe_directory}
 require_pass TestOperatorConfirmationStore/{file_sync,directory_sync,late_cancel,exchange,digest,other_node,other_plan,hard_link,symlink,unsafe_file}

@@ -79,7 +79,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		}
 		defer identity.close()
 		_, cert, expires, ok := nodeclient.ReviewUpgradeIdentity(identity.raw, pins.nodeCA, pins.node, pins.serverURL, pins.serverCAHash)
-		if !ok || !cleanUpgradeStart(identity.state) || !upgradeAgentRecordAbsent(identity.state, upgradeReportMarkerName) || p.RuntimeTrust == nil {
+		if !ok || !a.operator.separate(cert) || !cleanUpgradeStart(identity.state) || !upgradeAgentRecordAbsent(identity.state, upgradeReportMarkerName) || p.RuntimeTrust == nil {
 			return none, ErrRecoveryRequired
 		}
 		trust, err := readPinned(Pin{configRoot + "/runtime-trust.json", p.RuntimeTrust.SHA256}, maxJSON)

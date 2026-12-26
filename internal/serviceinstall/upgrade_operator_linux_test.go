@@ -2,7 +2,8 @@ package serviceinstall
 
 import (
 	"context"
-	"crypto/tls"
+	"crypto/sha256"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestInstalledOperator(t *testing.T) {
-	for _, name := range []string{"forward", "rollback", "no_peer", "no_listener", "no_observer", "no_reader", "mismatch", "no_operator_pin", "no_retention", "expired", "canceled"} {
+	for _, name := range []string{"forward", "rollback", "no_peer", "no_listener", "closed_listener", "no_observer", "no_reader", "mismatch", "no_operator_pin", "no_retention", "expired", "canceled"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -33,9 +34,13 @@ func TestInstalledOperator(t *testing.T) {
 					return nil
 				},
 			}
-			accepts := 0
-			o := &installedOperator{peer: [32]byte{1},
-				accept:   func(context.Context) (*tls.Conn, error) { accepts++; return nil, ErrRecoveryRequired },
+			client, server := custodyTLSFixture(t)
+			l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			o := &installedOperator{listener: UpgradeListener{Listener: l, Identity: server.Certificates[0], Roots: server.ClientCAs, Peer: sha256.Sum256(client.Certificates[0].Certificate[0])},
 				observer: func(context.Context) (modernRestartObserver, error) { return observer, nil },
 				load: func(context.Context) (rollbackWitnessEvidence, error) {
 					t.Fatal("load before confirmation")
@@ -43,10 +48,25 @@ func TestInstalledOperator(t *testing.T) {
 				},
 			}
 			switch name {
+			case "forward", "rollback":
+				if !o.separate(r.Certificate) || o.separate(o.listener.Peer) || o.separate(sha256.Sum256(server.Certificates[0].Certificate[0])) {
+					t.Fatal("enrollment identity separation")
+				}
+				// Queue a disconnected peer. Even a failed handshake consumes the attempt.
+				conn, err := net.DialTimeout("tcp", l.Addr().String(), time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				conn.Close()
 			case "no_peer":
-				o.peer = [32]byte{}
+				o.listener.Peer = [32]byte{}
+			case "closed_listener":
+				l.Close()
+				if o.available() {
+					t.Fatal("closed listener accepted at preflight")
+				}
 			case "no_listener":
-				o.accept = nil
+				o.listener.Listener = nil
 			case "no_observer":
 				o.observer = nil
 			case "no_reader":
@@ -72,10 +92,10 @@ func TestInstalledOperator(t *testing.T) {
 				t.Fatal("unverified rollback")
 			}
 			if name == "rollback" || name == "forward" {
-				if _, err := o.rollback(ctx, r); err != ErrRecoveryRequired || accepts != 1 || o.available() {
+				if _, err := o.rollback(ctx, r); err != ErrRecoveryRequired || !o.used.Load() || o.available() {
 					t.Fatal("retried connection")
 				}
-			} else if accepts != 0 {
+			} else if o.used.Load() {
 				t.Fatal("unexpected connection")
 			}
 		})

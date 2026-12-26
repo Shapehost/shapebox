@@ -1778,3 +1778,21 @@ The operator checks local retention eligibility before dialing the
 installer. Each custody operation opens a fresh authenticated connection.
 Neither peer receives the administrator session. A failed exchange
 requires review even if the custodian retained the digest.
+
+### Supervised installer and custodian listeners
+
+The [listener](../../internal/serviceinstall/upgrade_listener.go) borrows
+a TCP socket bound by the supervisor to one specific address. Keep the
+listener and server identity private to one role. Supply a separate
+trusted client CA pool and operator certificate pin. Use one bounded
+context per operation and serialize calls on each socket. The supervisor
+owns shutdown. The installer checks the listener before starting work
+and rejects reuse of the enrolled certificate on either side.
+
+Each call accepts one connection. It verifies the client certificate,
+peer pin and negotiated protocol before reading a request. Cancellation
+interrupts a blocked accept or handshake. A failed installer handshake
+consumes the one attempt. On the custodian host, provide the reviewed
+node, plan and publication permission independently on every call.
+A fresh read needs a fresh authenticated connection. No default listener
+or permission to apply an upgrade follows from these checks.

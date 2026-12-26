@@ -3,10 +3,7 @@
 package userclient
 
 import (
-	"bytes"
 	"context"
-	"crypto"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -14,7 +11,6 @@ import (
 	"os"
 	"reflect"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,44 +66,16 @@ func (e *UpgradeEndpoint) prepare(pins map[[32]byte]bool) error {
 	if err != nil || n == 0 || strconv.FormatUint(n, 10) != port {
 		return errCoordinator
 	}
-	key, ok := e.Identity.PrivateKey.(crypto.Signer)
-	if !ok || reflect.ValueOf(key).Kind() == reflect.Pointer && reflect.ValueOf(key).IsNil() {
+	identity, err := upgradegrant.EndpointIdentity(e.Identity, x509.ExtKeyUsageClientAuth)
+	if err != nil {
 		return errCoordinator
 	}
-	// Ed25519.Public slices the private key directly. Reject truncated
-	// provisioned bytes before asking the signer for its public key.
-	switch ed := key.(type) {
-	case ed25519.PrivateKey:
-		if len(ed) != ed25519.PrivateKeySize {
-			return errCoordinator
-		}
-	case *ed25519.PrivateKey:
-		if len(*ed) != ed25519.PrivateKeySize {
-			return errCoordinator
-		}
-	}
-	chain := make([][]byte, len(e.Identity.Certificate))
-	for i, raw := range e.Identity.Certificate {
-		chain[i] = bytes.Clone(raw)
-		cert, err := x509.ParseCertificate(chain[i])
-		now := time.Now()
-		if err != nil || now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
-			return errCoordinator
-		}
-		if i == 0 {
-			e.Identity.Leaf = cert
-		}
-	}
-	leaf := e.Identity.Leaf
-	local := sha256.Sum256(leaf.Raw)
-	public, err := x509.MarshalPKIXPublicKey(key.Public())
-	if err != nil || !bytes.Equal(public, leaf.RawSubjectPublicKeyInfo) || pins[local] || local == e.Peer ||
-		leaf.KeyUsage != 0 && leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
-		len(leaf.ExtKeyUsage)+len(leaf.UnknownExtKeyUsage) > 0 && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageClientAuth) && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) {
+	local := sha256.Sum256(identity.Leaf.Raw)
+	if pins[local] || local == e.Peer {
 		return errCoordinator
 	}
 	pins[local], pins[e.Peer] = true, true
-	e.Identity.Certificate = chain
+	e.Identity = identity
 	e.Roots = e.Roots.Clone()
 	return nil
 }

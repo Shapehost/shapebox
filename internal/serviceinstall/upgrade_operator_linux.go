@@ -2,7 +2,7 @@ package serviceinstall
 
 import (
 	"context"
-	"crypto/tls"
+	"crypto/sha256"
 	"sync/atomic"
 	"time"
 
@@ -13,30 +13,30 @@ import (
 // the peer pin and independent local observation sources outside the plan.
 // This type carries no control-plane session or operator credentials.
 type installedOperator struct {
-	peer     [32]byte
-	accept   func(context.Context) (*tls.Conn, error)
+	listener UpgradeListener
 	observer func(context.Context) (modernRestartObserver, error)
 	load     func(context.Context) (rollbackWitnessEvidence, error)
 	used     atomic.Bool
 }
 
 func (o *installedOperator) available() bool {
-	return o != nil && o.peer != ([32]byte{}) && o.accept != nil && !o.used.Load()
+	if o == nil || o.used.Load() {
+		return false
+	}
+	_, err := o.listener.config(upgradegrant.OperatorALPN)
+	return err == nil
+}
+
+func (o *installedOperator) separate(enrolled [32]byte) bool {
+	return o.available() && enrolled != ([32]byte{}) && enrolled != o.listener.Peer &&
+		enrolled != sha256.Sum256(o.listener.Identity.Certificate[0])
 }
 
 func (o *installedOperator) arm(ctx context.Context, r upgradegrant.CoordinationRegistration) (*upgradegrant.OperatorAttempt, error) {
 	if !o.available() || upgradeReviewExpired(ctx) || !r.Valid() || !o.used.CompareAndSwap(false, true) {
 		return nil, ErrRecoveryRequired
 	}
-	peer := o.peer
-	conn, err := o.accept(ctx)
-	if err != nil || conn == nil {
-		if conn != nil {
-			conn.NetConn().Close()
-		}
-		return nil, ErrRecoveryRequired
-	}
-	stream, err := upgradegrant.OpenOperatorStream(ctx, conn, peer)
+	stream, err := o.listener.AcceptInstaller(ctx)
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
