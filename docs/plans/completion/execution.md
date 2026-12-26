@@ -11644,3 +11644,14 @@ still requires independent installed observations.
 **S32.** The [separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51891717156/job/160434464088)
 at `01cc31736` passed all four wrong-plan and three stale-receipt startup
 cases by name. The authorized recovery drill remains open.
+
+### Restore verification and compute release on 26 December
+
+**S32.** The [copied backup checks](../../reports/scheduled-fenced-2026-12-16.md#checking-the-copied-backup-on-26-december)
+passed for both recovery points across four fenced startup attempts.
+CI requires each target verification by name.
+
+**S14.** The [interrupted stop test](../../reports/lnx17-interrupted-placement-2026-12-14.md#compute-reuse-after-interrupted-stop-on-26-december)
+verified quota enforcement through rollback and reuse after a lost
+commit reply. Both boot paths passed three times alongside interrupted
+creation. Installed stop recovery and two-host placement remain open.

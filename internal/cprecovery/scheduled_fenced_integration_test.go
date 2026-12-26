@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +185,11 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 	if err != nil {
 		t.Fatal("retained custody bundle", err)
 	}
+	// The source verifier is gone. Give a separate target login CREATEDB
+	// for scratch checks without granting it to the restore owners.
+	verifyRole, verifyPassword := target.role(managedVerifyRole)
+	verifyURL := filepath.Join(privateDir(t), "verify.url")
+	writeSecret(t, verifyURL, []byte(target.url("postgres", verifyRole, verifyPassword, "")+"\n"))
 	previous := []KeyIdentity{sourceKeys}
 	var priorReceipt config.Config
 	// Repeat the same late point with a different source-key disposition.
@@ -233,6 +239,33 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		opened := filepath.Join(privateDir(t), "opened")
 		if got, err := OpenSealed(sealed, keys[i], p.ManifestSHA256, opened); err != nil || got != p.ManifestSHA256 {
 			t.Fatal("unseal", err)
+		}
+		var verifyRefusal time.Duration
+		if !t.Run("copied_verify_"+strconv.Itoa(attempt), func(t *testing.T) {
+			before := scratchDatabases(t, target.admin)
+			opts := RestoreCheckOptions{
+				Backup: opened, BackupManifestSHA256: points[1-i].ManifestSHA256,
+				DatabaseURLFile: verifyURL, PostgresBin: pg, Timeout: 5 * time.Minute,
+			}
+			badStart := time.Now()
+			refused, err := VerifyRestore(t.Context(), opts)
+			verifyRefusal = time.Since(badStart)
+			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "manifest changed") ||
+				refused != (RestoreCheck{}) || scratchDatabases(t, target.admin) != before {
+				t.Fatal("expected wrong pin refusal before scratch creation", err)
+			}
+			opts.BackupManifestSHA256 = p.ManifestSHA256
+			verifyStart := time.Now()
+			rc, err := VerifyRestore(t.Context(), opts)
+			elapsed := time.Since(verifyStart)
+			if err != nil || !rc.Dropped || rc.Database == "" || rc.Database == record.RestoreCheck.Database ||
+				rc.Tables != record.RestoreCheck.Tables || rc.Rows != record.RestoreCheck.Rows || scratchDatabases(t, target.admin) != before {
+				t.Fatal("copied restore check or scratch cleanup failed", err)
+			}
+			t.Logf("copied verification attempt=%d point=%d tables=%d rows=%d verify_ms=%d through_cleanup=%s wrong_pin=%s",
+				attempt, i, rc.Tables, rc.Rows, rc.Millis, elapsed, verifyRefusal)
+		}) {
+			return
 		}
 		if got, err := VerifyKeyBundle(opened, bundle, wrap); err != nil || got != sourceKeys {
 			t.Fatal("source custody verification", i, err)
@@ -336,7 +369,7 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 			if err != nil || len(r.Stages) == 0 {
 				t.Fatal("missing restore stages", err)
 			}
-			refusals := start.Sub(badOpenStart) + restoreStart.Sub(restoreChecks) + timing.refusalChecks
+			refusals := start.Sub(badOpenStart) + verifyRefusal + restoreStart.Sub(restoreChecks) + timing.refusalChecks
 			t.Logf("fenced rehearsal attempt=%d point=%d to_ready=%s provision=%s restore=%s startup=%s refusal_checks=%s enrollment_probe=%s stages=%s",
 				attempt, i, timing.ready.Sub(attemptStart), restoreChecks.Sub(provision), restored.Sub(restoreStart), timing.ready.Sub(timing.started), refusals, timing.enrolled.Sub(timing.enrollmentStart), stages)
 			priorReceipt = fresh.cfg

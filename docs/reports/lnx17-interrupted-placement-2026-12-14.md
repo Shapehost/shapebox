@@ -134,6 +134,22 @@ memory. PostgreSQL 16.16 passed `before_commit`, `before_ack`, `after_ack`,
 `before_ack_disk_quota` and `after_ack_disk_quota` three times under the
 race detector in 10.214 seconds. The disposable cluster was removed.
 
+## Compute reuse after interrupted stop on 26 December
+
+The [placement test](../../internal/machines/placement_interrupted_stop_integration_test.go)
+gives the project two machine and disk slots but only one compute slot.
+After successful boot on B, the stopped observation alone keeps compute
+reserved until stop completion. After failed boot the verified stopped
+observation itself releases compute.
+
+Rolling back either release kept the replacement over quota. Committing
+and losing the reply let A take the compute slot before B retried.
+Repeating settlement preserved the release timestamp, assignments,
+event history and both disk charges. The replacement request replayed
+the same machine. Both boot outcomes and the five interrupted-create
+cases passed three times with PostgreSQL 16.16 and the race detector
+in 12.877 seconds. The nodes were simulated.
+
 ## Remaining installed evidence
 
 [LNX-17](../security/findings-register.md#lnx-17) remains open. This test

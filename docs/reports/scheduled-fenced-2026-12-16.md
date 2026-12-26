@@ -528,3 +528,26 @@ exact diagnostic for that stage. Each valid startup still reached readiness
 and exercised enrollment. No extra databases remained and both clusters
 were removed. This test exercises receipt binding on loopback. Independent
 target and custody evidence remain open.
+
+### Checking the copied backup on 26 December
+
+The [startup fixture](../../internal/cprecovery/scheduled_fenced_integration_test.go)
+now verifies the unsealed copy on the target cluster after source removal
+and before checking the custody bundle. A dedicated verification role
+can create scratch databases. Each attempt refused the other snapshot's
+manifest pin and returned an empty result. With the retained pin the
+new scratch database matched the scheduled counts and was dropped.
+The target scratch count returned to baseline after each call.
+
+| Attempt | Recovery point | Tables | Rows | Subtest seconds including refusal and cleanup |
+| --- | --- | ---: | ---: | ---: |
+| 0 | Late | 132 | 127 | 0.69 |
+| 1 | Early | 132 | 126 | 0.72 |
+| 2 | Late | 132 | 127 | 0.76 |
+| 3 | Late, compromised signer simulation | 132 | 127 | 0.73 |
+
+The startup test passed in 24.43 seconds under the race detector on
+two disposable PostgreSQL 16.16 clusters on one machine. Readiness
+times now include this extra verification. Neither cluster had extra
+databases at shutdown. Both were removed. The [drill](../runbooks/control-plane-dr-drill.md)
+still requires an independent target, custody and real transfer timings.
