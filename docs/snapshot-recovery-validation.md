@@ -218,12 +218,14 @@ labels without IDs, paths or secrets. Preserve fresh full hashing, grant checks
 before and after validation, and lease/drain behavior. Metadata caches and sharing
 an earlier validation result between requests are not equivalent guarantees.
 
-The prepared driver is `scripts/lab/snapshot_recovery_browser.mjs`. After the
+The published M3 package stays at its reviewed revision. Its driver
+precedes the paging receipt and cannot complete this fixture.
+The current driver is `scripts/ci/snapshot_recovery_browser.mjs`. After the
 handoff exists, run it on the same host as the CP test fixture so its private
 control paths resolve locally:
 
 ```sh
-node scripts/lab/snapshot_recovery_browser.mjs \
+node scripts/ci/snapshot_recovery_browser.mjs \
   --handoff /absolute/private-fixture/handoff.json \
   --vmctl /absolute/test-build/vmctl \
   --output /absolute/private-output
