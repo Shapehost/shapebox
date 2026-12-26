@@ -1665,3 +1665,26 @@ The exchange has been exercised with disposable identities and a test
 control plane. Live use still needs provisioned endpoints, independent
 review and observation services, a durable external digest store and
 installed trials. No public listener or default reviewer is enabled.
+
+### Control-plane heartbeat review
+
+An independent observer supplies a [review snapshot](../../internal/machines/upgrade_heartbeat_source.go)
+in process. Authenticate the operator session and separately verify the
+installer, generation, signed issuer head and journal under continuous
+observation. Preserve the original registration deadline (at most 30
+seconds) and observation deadline (at most 180 seconds). Cancel observation
+on any gap. Never use the HTTP proposal or a database read as the
+independent issuer pin. Never reconstruct a fresh review after a lost reply.
+
+For rollback include the resolved prior receipt chain, target manifest,
+helper digest and exact rollback intent. The reviewer replays the intent
+links and checks the attempt against the prior journal. A signed grant
+alone cannot establish the restored generation or the restart.
+
+The [opt-in handler](../../internal/httpapi/upgrade_heartbeat_server.go)
+requires TLS and one database pool for authentication, machines and review.
+A matching authenticated registration claims the review across all copies.
+The operator polls with the original session. Losing the observer invalidates
+outstanding polls even after the heartbeat arrives. The default handler
+still has no reviewer. The enrolled node uses its existing heartbeat route.
+This constructor does not provision the observer or open a listener.

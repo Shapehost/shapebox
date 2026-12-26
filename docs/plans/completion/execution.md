@@ -12274,3 +12274,25 @@ and eight independent pin checks. Linux AMD64 serviceinstall tests
 compiled and vet passed for all three packages. Eleven installer adapter
 cases await Linux execution. Fixtures do not establish deployment,
 installed acceptance, production signing custody or readiness.
+
+### S08 independent control-plane review, 26 December
+
+At `5d71e0ae4`, the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51920569165/job/160526576125)
+passed 25 restored identity, 24 restart observer and 25 dispatch cases.
+
+The [control-plane review](../../design/upgrade-report.md#control-plane-heartbeat-review)
+passed four source cases, 25 snapshot refusals, 11 handler cases and two
+authenticated HTTP confirmation cases on disposable PostgreSQL 16.16
+under the race detector. Both directions returned a pending handle before
+the enrolled heartbeat, then the matching acceptance time. Replay failed.
+Registration and consumption each left one audit record for the original
+session. The fixture substituted the OIDC identity, issuer inputs, installer
+observation and node. It used in-process HTTPS requests and real session,
+CSRF and database checks. Integration vet passed. The observer remains
+unprovisioned. No installed service was changed or release gate closed.
+
+The [first operator CI run](https://github.com/Shapehost/shapebox/actions/runs/51921781513/job/160530494194)
+rejected two calls named `Claim` under the outbox consumer guard.
+At `9562cf523`, the TLS method is named `ReserveRegistration`. The
+unchanged guard passed locally along with the focused operator race tests,
+Linux AMD64 installer compilation and vet.

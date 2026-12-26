@@ -2,15 +2,12 @@ package machines
 
 import (
 	"context"
-	"crypto/ed25519"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/enrollment"
-	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
@@ -31,10 +28,7 @@ type upgradeRegistrationReview struct {
 func registerUpgradeHeartbeat(ctx context.Context, db *sql.DB, r upgradeRegistrationReview, request upgradegrant.HeartbeatRegistration, record enrollment.HeartbeatCommit, authorize func(context.Context, *sql.Tx) error) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error) {
 	h := r.Head
 	if ctx == nil || db == nil || !request.Valid() || !r.Registration.Valid() ||
-		!commandHash.MatchString(h.InstallSHA256) || !commandHash.MatchString(h.HeadSHA256) ||
-		len(h.PublicKey) != base64.RawURLEncoding.EncodedLen(ed25519.PublicKeySize) ||
-		!commandHash.MatchString(h.KeyID) || executiongrant.KeyIDFor(h.PublicKey) != h.KeyID ||
-		h.Sequence < 1 || h.Sequence > 1024 || h.CanonicalBytes < 1 || h.CanonicalBytes > 16<<20 {
+		!validHeartbeatHead(h) {
 		return nil, ErrInvalid
 	}
 	// Normalize time zones and strip process-local monotonic readings
