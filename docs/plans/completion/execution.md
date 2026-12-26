@@ -11807,3 +11807,11 @@ passed both formats of `TestPublicationRestoreLostSealReportAndLookup`.
 distinguish per-user stream capacity from other refusals and require
 a committed upload for the probe and each app. M6-02 and M6-04 remain
 open pending installed evidence and the viewing protocol decision.
+
+### Fork package isolation on 26 December
+
+**S31.** [Fork removal and durable write regressions](../../reports/s31-android-fork-write-2026-12-14.md#fork-uninstall-and-failed-writes-on-26-december)
+passed locally. The source must retain its probe after removal on the fork.
+Both fixture apps now report failed writes even when new data is readable.
+Historical APK pins remain unchanged. L15 still needs newly built fixtures
+and installed results for M6-02 and M6-04.

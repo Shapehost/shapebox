@@ -123,7 +123,7 @@ func (d *Driver) installApp(ctx context.Context, machine, label, file, pkg strin
 
 // waitDurable reads frames until the durable screen satisfies want on two
 // consecutive identical observations.
-func (d *Driver) waitDurable(ctx context.Context, v Viewer, want func(DurableScreen) bool) (DurableScreen, *Frame, error) {
+func (d *Driver) waitDurable(ctx context.Context, v Viewer, want DurableScreen) (DurableScreen, *Frame, error) {
 	var s DurableScreen
 	var f *Frame
 	previous := ""
@@ -140,7 +140,16 @@ func (d *Driver) waitDurable(ctx context.Context, v Viewer, want func(DurableScr
 		settled := located.String() == previous
 		previous = located.String()
 		s = located
-		return settled && want(located), located.String(), nil
+		if !settled || located.Package != want.Package {
+			return false, previous, nil
+		}
+		// Never allow an activity restart to hide a confirmed write error.
+		if located.State == DurableBad {
+			return false, previous, fmt.Errorf("durable fixture reported failure: %s", previous)
+		}
+		// A fresh install must be empty on the first settled observation.
+		// After a tap, allow the previous generation while the write finishes.
+		return want.State == DurableNone || located.Same(want), previous, nil
 	})
 	return s, f, e
 }
@@ -182,7 +191,7 @@ func (d *Driver) stepAppSet(ctx context.Context) error {
 
 func (d *Driver) writeDurable(ctx context.Context, v Viewer, a App, prefix string) bool {
 	fresh := DurableExpect(a.Package, 0)
-	s, f, e := d.waitDurable(ctx, v, func(s DurableScreen) bool { return s.Package == a.Package })
+	s, f, e := d.waitDurable(ctx, v, fresh)
 	if !d.check(prefix+".fresh_record", "M6-04 durable data", "fresh install shows "+fresh.String(), e == nil && s.Same(fresh), errText(e, s.String())) {
 		return false
 	}
@@ -206,7 +215,7 @@ func (d *Driver) advanceDurable(ctx context.Context, v Viewer, current DurableSc
 		return d.fail(prefix+".durable_write", "M6-04 durable data", e)
 	}
 	want := DurableExpect(current.Package, current.Generation+1)
-	s, f, e := d.waitDurable(ctx, v, func(s DurableScreen) bool { return s.Same(want) })
+	s, f, e := d.waitDurable(ctx, v, want)
 	if !d.check(prefix+".durable_write", "M6-04 durable data", "one tap writes and reads back "+want.String(), e == nil, errText(e, s.String())) {
 		return false
 	}
@@ -270,7 +279,7 @@ func (d *Driver) verifyDurable(ctx context.Context, machine, phase string) bool 
 			continue
 		}
 		want := DurableExpect(a.Package, generation)
-		s, f, e := d.waitDurable(ctx, v, func(s DurableScreen) bool { return s.Same(want) })
+		s, f, e := d.waitDurable(ctx, v, want)
 		if d.check(prefix+".durable_retained", scenario, "app reads back "+want.String(), e == nil, errText(e, s.String())) {
 			if _, e = d.screenshot("app-"+a.Name+"-"+phase, f); e != nil {
 				ok = d.fail(prefix+".screenshot", scenario, e)

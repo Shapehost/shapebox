@@ -680,7 +680,7 @@ func (d *Driver) packagePresent(ctx context.Context, machine, id, scenario strin
 func (d *Driver) packagePresentAs(ctx context.Context, machine, pkg, id, scenario string) bool {
 	b := d.binding
 	res, _, e := d.android(ctx, machine, AndroidRequest{Action: "list", Binding: &b})
-	return d.check(id, scenario, "third-party package list contains "+pkg, e == nil && slices.Contains(res.Packages, pkg), errText(e, func() string {
+	return d.check(id, scenario, "third-party package list contains "+pkg, e == nil && res.Action == "list" && res.Binding == b && slices.Contains(res.Packages, pkg), errText(e, func() string {
 		if res == nil {
 			return ""
 		}
@@ -1013,7 +1013,10 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 		if d.check("M6-03.fork_describe", "fork", "typed describe matches the observed fork boot and container", e == nil && res.Binding.GuestBootID == r.GuestBootID && res.Binding.ContainerID == r.ContainerID, errText(e, "stage "+r.Stage)) {
 			saved := d.binding
 			d.binding = res.Binding
-			d.packagePresent(ctx, fm.ID, "M6-03.fork_app_copied", "fork app persistence")
+			copied := d.packagePresent(ctx, fm.ID, "M6-03.fork_app_copied", "fork app persistence")
+			if copied && fm.ID != d.source.ID && res.Binding.GuestBootID != saved.GuestBootID && res.Binding.ContainerID == saved.ContainerID {
+				d.uninstallForkProbe(ctx, fm.ID)
+			}
 			if d.Config.M604 != nil {
 				d.verifyDurable(ctx, fm.ID, "fork")
 			}
@@ -1368,4 +1371,16 @@ func (d *Driver) teardown(ctx context.Context) {
 	}
 	d.r.Teardown["operations"] = d.operations
 	d.r.Teardown["passed"] = len(d.r.Failures) == mark
+}
+
+// Remove only the disposable fork's copy. Cold restart must still find
+// and launch the original probe on the source.
+func (d *Driver) uninstallForkProbe(ctx context.Context, machine string) {
+	b := d.binding
+	res, _, err := d.android(ctx, machine, AndroidRequest{Action: "uninstall", Binding: &b, Package: ProbePackage})
+	if !d.check("M6-02.apk_uninstall", "fork probe removal", "uninstall "+ProbePackage+" on the fork", err == nil && res.Action == "uninstall" && res.Binding == b && res.Package == ProbePackage, errText(err, machine)) {
+		return
+	}
+	res, _, err = d.android(ctx, machine, AndroidRequest{Action: "list", Binding: &b})
+	d.check("M6-02.apk_removed", "fork probe removal", "third-party package list lacks "+ProbePackage, err == nil && res.Action == "list" && res.Binding == b && !slices.Contains(res.Packages, ProbePackage), errText(err, machine))
 }

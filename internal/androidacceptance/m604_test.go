@@ -393,6 +393,7 @@ func m604FailureCases() []struct {
 			c{p + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-written.png": -1}},
 			c{p + ".durable_write", map[string]int{"durable_write_lost:" + a.pkg: -1}},
 			c{"M6-04.fork." + a.name + ".durable_write", map[string]int{"fork_write_lost:" + a.pkg: -1}},
+			c{"M6-04.fork." + a.name + ".durable_write", map[string]int{"bad_then_ok:" + a.pkg: -1}},
 			c{"M6-04.fork." + a.name + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-advanced.png": -1}},
 			c{"M6-04.cold." + a.name + ".durable_retained", map[string]int{"fork_data_shared": -1}},
 		)

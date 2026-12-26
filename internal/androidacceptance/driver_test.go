@@ -598,7 +598,30 @@ func (a fakeAPI) Android(ctx context.Context, id string, q AndroidRequest) (Andr
 		}
 		f.installed = true
 		return done(androidops.Result{Action: "install", Binding: b, Package: ProbePackage, InstalledSHA256: sum})
+	case "uninstall":
+		if f.phase != "fork" || !f.installed || q.Package != ProbePackage {
+			return refused()
+		}
+		if a.w.on("uninstall_unknown") {
+			return AndroidOutcome{Status: "unknown"}, nil
+		}
+		f.installed = a.w.on("uninstall_retained")
+		if a.w.on("uninstall_shared") {
+			for _, m := range a.w.machines {
+				m.installed = false
+			}
+		}
+		if a.w.on("uninstall_wrong_package") {
+			q.Package = "com.example.other"
+		}
+		if a.w.on("uninstall_wrong_binding") {
+			b.AgentEpoch = hexN(65535, 32)
+		}
+		return done(androidops.Result{Action: "uninstall", Binding: b, Package: q.Package})
 	case "list":
+		if f.phase == "fork" && !f.installed && a.w.on("uninstall_list_error") {
+			return AndroidOutcome{}, errFake
+		}
 		var p []string
 		if f.installed && !a.w.hit("list_missing") {
 			p = []string{ProbePackage}
@@ -834,6 +857,12 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 		}
 		if v.w.on("durable_bad:" + v.f.foreground) {
 			state = DurableBad
+		}
+		if generation == 2 && v.w.on("bad_then_ok:"+v.f.foreground) {
+			v.w.hits["bad_frames"]++
+			if v.w.hits["bad_frames"] <= 2 {
+				state, generation = DurableBad, 0
+			}
 		}
 		check := 0
 		if state == DurableOK {
@@ -1306,6 +1335,13 @@ var failureCases = []struct {
 	{"M6-03.fork_readiness", map[string]int{"stuck:fork": -1}},
 	{"M6-03.fork_describe", map[string]int{"android_describe": 2}},
 	{"M6-03.fork_app_copied", map[string]int{"fork_app_lost": -1}},
+	{"M6-02.apk_uninstall", map[string]int{"android_uninstall": -1}},
+	{"M6-02.apk_uninstall", map[string]int{"uninstall_unknown": -1}},
+	{"M6-02.apk_uninstall", map[string]int{"uninstall_wrong_package": -1}},
+	{"M6-02.apk_uninstall", map[string]int{"uninstall_wrong_binding": -1}},
+	{"M6-02.apk_removed", map[string]int{"uninstall_retained": -1}},
+	{"M6-02.apk_removed", map[string]int{"uninstall_list_error": -1}},
+	{"M0-10.cold_package_retained", map[string]int{"uninstall_shared": -1}},
 	{"M6-03.fork_new_boot", map[string]int{"fork_same_boot": -1}},
 	{"M6-03.fork_container_identity_copied", map[string]int{"fork_new_container": -1}},
 	{"M6-03.fork_identity", map[string]int{"identity": 2}},
@@ -1884,6 +1920,32 @@ func TestRestartReadinessRequiresAdmittedRuntime(t *testing.T) {
 			}
 			if admitted == "" || !slices.Equal(r.scannedOperations, want) {
 				t.Fatalf("scan %v, want %v", r.scannedOperations, want)
+			}
+		})
+	}
+}
+
+func TestForkProbeUninstall(t *testing.T) {
+	for _, fault := range []string{"", "fork_app_lost", "fork_same_boot", "fork_new_container", "uninstall_unknown"} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			if fault != "" {
+				w.faults[fault] = -1
+			}
+			r := driver(w, 1).Run(t.Context())
+			want := 0
+			if fault == "" || fault == "uninstall_unknown" {
+				want = 1
+			}
+			if w.hits["android_uninstall"] != want || r.Teardown["passed"] != true || r.Passed != (fault == "") {
+				t.Fatalf("uninstall attempts %d, teardown %v, failures %v", w.hits["android_uninstall"], r.Teardown, r.Failures)
+			}
+			if fault == "" {
+				for _, id := range []string{"M6-02.apk_uninstall", "M6-02.apk_removed", "M0-10.cold_package_retained"} {
+					if !slices.ContainsFunc(r.Assertions, func(a Assertion) bool { return a.ID == id && a.Passed }) {
+						t.Errorf("missing %s", id)
+					}
+				}
 			}
 		})
 	}
