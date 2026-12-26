@@ -193,6 +193,8 @@ The [compiled control plane](execution.md#s08-compiled-control-plane-on-26-decem
 accepted a node heartbeat through mutual TLS in all three socket cases.
 The [fleet startup change](execution.md#s08-fleet-startup-on-26-december)
 moves delegated cgroup preparation under the host-wide identity lock.
+The [installer handoff](execution.md#s08-stopped-fleet-handoff-on-26-december)
+claims that lock during file replacement and restoration.
 Installed supervision remains open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)

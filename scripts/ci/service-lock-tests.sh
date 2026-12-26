@@ -55,6 +55,9 @@ require_pass() {
   done
 }
 
+require_pass TestUpgradeFleetWindow TestUpgradeFleetWindow/{forward_and_rollback,expired,pin_before,authority,pin_after}
+require_pass TestUpgradeFleetWindow/{stop,cancel_after_stop,claim,authority_after_claim,pin_before_release}
+require_pass TestUpgradeFleetWindow/{release,cancel_after_release,start,authority_after_start,pin_after_start}
 require_pass TestUpgradeHelperProcess TestUpgradeNodeProcess TestUpgradePublicationPeer
 require_pass TestUpgradeGenerationNodeProbe/{generation,stopped_stack} TestUpgradeStoppedStackProbeOutput
 require_pass TestHelperNodeProbe TestUpgradeGenerationNodeProbe TestUpgradeGenerationProbeOutput

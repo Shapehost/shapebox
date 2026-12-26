@@ -101,7 +101,7 @@ func observeStoppedGroupsFor(ctx context.Context, root *os.File, proof upgradeHi
 
 // Borrow the original freezer pin from the active writer. Do not recover
 // ownership from journal files or issue a second freeze or thaw here.
-func stopBeforeSwap(ctx context.Context, freezer *upgradeFreezerPin, original upgradeHelperProcess, proof upgradeHistoricalProof, plan upgradeJournalPlan, in *upgradeCompletionInput, authenticated *upgradeJournalSnapshot, check func(context.Context) error) (*upgradeJournalSnapshot, stoppedGroupSample, error) {
+func stopBeforeSwap(ctx context.Context, freezer *upgradeFreezerPin, original upgradeHelperProcess, proof upgradeHistoricalProof, plan upgradeJournalPlan, in *upgradeCompletionInput, authenticated *upgradeJournalSnapshot, fleet *upgradeFleetWindow, check func(context.Context) error) (*upgradeJournalSnapshot, stoppedGroupSample, error) {
 	var zero stoppedGroupSample
 	if in == nil || !in.valid(proof) || check == nil || freezer == nil || freezer.device != proof.Generation.CgroupDevice || freezer.inode != proof.Generation.CgroupInode || !stoppedUpgradeRoot(freezer.root) || !in.stage.intact() {
 		return nil, zero, ErrRecoveryRequired
@@ -115,9 +115,11 @@ func stopBeforeSwap(ctx context.Context, freezer *upgradeFreezerPin, original up
 			return observeHelperBeforeStop(step, original, proof.Installed, proof.Host.MemoryTotalBytes)
 		},
 		stop: func(step context.Context) error {
-			dispatched = true
-			_, err := runBoundedServiceCommand(step, "/usr/bin/systemctl", "stop", helperUnitName)
-			return err
+			return fleet.stop(step, func(step context.Context) error {
+				dispatched = true
+				_, err := runBoundedServiceCommand(step, "/usr/bin/systemctl", "stop", helperUnitName)
+				return err
+			})
 		},
 		after: func(step context.Context) (stoppedGroupSample, error) {
 			return observeStoppedGroups(step, freezer.root, proof)
@@ -175,7 +177,7 @@ func observeHelperBeforeStop(step context.Context, original upgradeHelperProcess
 	return current, nil
 }
 
-func candidateStop(pin *upgradeFreezerPin, proof upgradeHistoricalProof, installed Plan, process upgradeHelperProcess, check func(context.Context) error) helperStop {
+func candidateStop(pin *upgradeFreezerPin, proof upgradeHistoricalProof, installed Plan, process upgradeHelperProcess, fleet *upgradeFleetWindow, check func(context.Context) error) helperStop {
 	thawed := func() bool {
 		requested, frozen, err := pin.state()
 		return err == nil && !requested && !frozen
@@ -193,8 +195,10 @@ func candidateStop(pin *upgradeFreezerPin, proof upgradeHistoricalProof, install
 			return current, nil
 		},
 		stop: func(step context.Context) error {
-			_, err := runBoundedServiceCommand(step, "/usr/bin/systemctl", "stop", helperUnitName)
-			return err
+			return fleet.stop(step, func(step context.Context) error {
+				_, err := runBoundedServiceCommand(step, "/usr/bin/systemctl", "stop", helperUnitName)
+				return err
+			})
 		},
 		after: func(step context.Context) (stoppedGroupSample, error) {
 			return observeStoppedGroupsFor(step, pin.root, proof, pin.inode)

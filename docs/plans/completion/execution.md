@@ -12626,3 +12626,17 @@ for hostruntime, the helper and node command. The new two-process
 contention and cancellation cases require the disposable Linux CI job.
 Installed service ownership, real cgroup transitions and rollback
 across a power interruption remain open.
+
+### S08 stopped fleet handoff on 26 December
+
+The [Linux startup step](https://github.com/Shapehost/shapebox/actions/runs/51941069110/job/160591526474)
+at 906a17d75 passed the competing process, alias and both cancellation
+cases. It used a simulated preparation callback.
+
+For the [stopped interval](../../design/upgrade-interruption-review.md#stopped-fleet-handoff-on-26-december),
+15 scripted installer cases passed locally, including rollback, command
+failure and loss of authority around dispatch. Linux AMD64 vet passed for
+hostruntime and serviceinstall. The host path and reboot lock inventory
+checks passed. The two-process handoff test awaits disposable Linux CI.
+Installed supervision, running holder verification and a real upgrade
+and rollback rehearsal remain open.

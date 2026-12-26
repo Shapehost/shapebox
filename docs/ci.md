@@ -461,6 +461,11 @@ callback. The step requires explicit passes for contention, a second
 link to the lock file and cancellation before and during preparation.
 It performs no cgroup writes. Use only a fresh container with its own
 `/run` and no existing fleet identity lock.
+The same step then runs
+[TestFleetHandoff](../internal/hostruntime/fleet_handoff_linux_test.go)
+against the unlocked file left by startup. It requires explicit passes
+for forward and rollback contention, an occupied lock, an alias, lock
+loss and a missing file.
 
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
 the existing Linux jobs. The unit job requires the six newest-backup

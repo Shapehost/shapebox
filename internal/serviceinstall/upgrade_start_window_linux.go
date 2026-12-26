@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"golang.org/x/sys/unix"
@@ -106,6 +107,17 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return zero, ErrRecoveryRequired
 	}
 
+	source := proof.Installed.Config.Runtime
+	if source == nil || installed.Config.Runtime == nil || source.Capacity != installed.Config.Runtime.Capacity {
+		return zero, ErrRecoveryRequired
+	}
+	lease, err := hostruntime.PinFleetHandoff(source.Capacity)
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	defer lease.Close()
+	fleet := &upgradeFleetWindow{pin: lease, authority: exclusive}
+	exclusive = fleet.check
 	owned := func(step context.Context) error {
 		if !roots.intact() || exclusive(step) != nil || !proof.CertificateExpires.After(time.Now()) || !rollbackRootMatches(opt, "/opt") {
 			return ErrRecoveryRequired
@@ -129,7 +141,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		return nil
 	}
-	authenticated, halted, err := stopBeforeSwap(ctx, freezer, original, proof, plan, &in, authenticated, func(step context.Context) error {
+	authenticated, halted, err := stopBeforeSwap(ctx, freezer, original, proof, plan, &in, authenticated, fleet, func(step context.Context) error {
 		if swapCheck(step) != nil {
 			return ErrRecoveryRequired
 		}
@@ -184,8 +196,10 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 				return protected(current)
 			},
 			start: func(current context.Context) error {
-				dispatched = true
-				return runSystemctl(current, "start", helperUnitName)
+				return fleet.start(current, func(ctx context.Context) error {
+					dispatched = true
+					return runSystemctl(ctx, "start", helperUnitName)
+				})
 			},
 		}
 		health := helperHealthReview{clock: nodeHealthUsec, observe: observeStoppedUpgrade, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
@@ -284,7 +298,9 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			}
 			return protected(step)
 		},
-		start: func(step context.Context) error { return runSystemctl(step, "start", helperUnitName) },
+		start: func(step context.Context) error {
+			return fleet.start(step, func(ctx context.Context) error { return runSystemctl(ctx, "start", helperUnitName) })
+		},
 		record: func(step context.Context) error {
 			var e error
 			started, e = recordHelperStarted(step, in.stage, authenticated, proof, plan, protected, (*os.File).Sync)
@@ -343,7 +359,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			}
 			return swapCheck(step)
 		}
-		stop := candidateStop(pin, proof, installed, failed.process, swapCheck)
+		stop := candidateStop(pin, proof, installed, failed.process, fleet, swapCheck)
 		restored, sample, e := recoverStartedCandidate(ctx, roots, files, forms, in, proof, plan, started, halted, failed, inode, stop, revalidate, installedSwapReload())
 		if e != nil || restartFrom(ctx, restored, sample, inode) != nil {
 			return zero, ErrRecoveryRequired

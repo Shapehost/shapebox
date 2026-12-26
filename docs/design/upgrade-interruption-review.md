@@ -1136,3 +1136,25 @@ during an upgrade can still attempt setup before it checks the lock.
 Single-manager helpers and smoke-only profiles do not use the fleet
 identity range. The installer must still exclude competing service
 starts and independent cgroup changes throughout the handoff.
+
+## Stopped fleet handoff on 26 December
+
+The [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
+pins the existing fleet identity file before stopping the source helper.
+The [pin](../../internal/hostruntime/fleet_handoff_linux.go) checks the
+mount, inode, metadata and reserved identities each time the installer
+checks independent service exclusion. After a successful stop, the
+installer must acquire the original file's exclusive lock without waiting
+before it can record the stop or swap files. The same rule protects
+restoration after stopping a failed candidate.
+
+The [dispatch checks](../../internal/serviceinstall/upgrade_fleet_window.go)
+release the lock immediately before starting the candidate or restored
+source. A failed command cannot be retried. After a dispatched source
+start fails, the writer can still verify ownership to record the failure.
+Losing the pin or independent authority invalidates further checks.
+
+A competitor can win between stop and claim or between release and start.
+The former blocks the claim if the competitor still holds the lock.
+The latter requires independent service exclusion and verification of
+the running holder. The pin alone cannot identify that process.

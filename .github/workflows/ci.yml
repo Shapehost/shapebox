@@ -534,6 +534,10 @@ jobs:
           for name in TestDelegatedFleetStartup{,/prepare_refused,/alias_during_preparation,/cancel_before,/cancel_during}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
+          go test -count=1 -timeout 2m -v -run '^TestFleetHandoff$' ./internal/hostruntime 2>&1 | tee "$result"
+          for name in TestFleetHandoff{,/forward_and_rollback,/busy,/alias,/lock_loss,/missing}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Verify cancellation during partial launch artifact copies
         env:
           TMPDIR: /tmp/w
