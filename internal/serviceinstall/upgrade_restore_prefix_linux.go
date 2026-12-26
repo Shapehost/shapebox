@@ -14,6 +14,9 @@ import (
 // Historical evidence, including intent time, comes from independent
 // capture. No stage timestamps can be recovered from the journal.
 type restoredPrefix struct {
+	journal *interruptedJournal
+	proof   upgradeHistoricalProof
+	plan    upgradeJournalPlan
 	records map[string]string
 	pins    upgradeHistoryPins
 	head    upgradeIssuerHead
@@ -68,5 +71,5 @@ func (state restoredObserverState) reviewPrefix(ctx context.Context, w upgradeIs
 	if err != nil || !reflect.DeepEqual(before, after) || !intact() {
 		return zero, ErrRecoveryRequired
 	}
-	return restoredPrefix{records, pins, head, source}, nil
+	return restoredPrefix{journal: before, proof: proof, plan: plan, records: records, pins: pins, head: head, source: source}, nil
 }

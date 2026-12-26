@@ -13306,3 +13306,17 @@ The full hosted runs for `af840206a`, `de9488df2` and `dae77682c`
 each finished with 21 successes and one skipped infrastructure check.
 The required checks on `18e31160f` passed. Installed recovery and real
 systemd interruption tests remain open.
+
+## S08 independent registration on 26 December
+
+The [corrected unit run](https://github.com/Shapehost/shapebox/actions/runs/51975337882/job/160699419411)
+on `7427b389d` passed. The log shows two successful localhelper package
+runs and the candidate limits comparison cases. The earlier route guard
+failure is resolved on this revision.
+
+The [stopped rollback constructor](../../design/upgrade-interruption-review.md#deriving-a-stopped-rollback-registration-on-26-december)
+passed Linux AMD64 vet and test compilation. Fourteen cases await Linux
+execution. The two positive cases compare the independently derived
+registration with the writer's after swap intent and helper start. The
+remaining cases include an identical-byte identity replacement and a
+changed cgroup inode. No installed heartbeat or release was exercised.

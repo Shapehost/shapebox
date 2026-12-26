@@ -1408,3 +1408,22 @@ capture must still supply the historical proof, stage times, backup and
 executable identities. Journal file times cannot establish those facts.
 The installed path still lacks a supervisor proving exclusion and a
 producer binding the restored identity and generation to the restart.
+
+## Deriving a stopped rollback registration on 26 December
+
+The [observer constructor](../../internal/serviceinstall/upgrade_restore_capture_linux.go)
+takes independent stage observations and the fleet sample captured
+before shutdown. At admission closure the supervisor must pin the agent
+directory, identity file and content digest while the writer owns the
+stopped agent. The observer reopens the identity under that protection,
+checks its certificate against the enrolled node and derives the next
+sequence. It closes the file and clears the private bytes before any
+witness callback.
+
+The constructor verifies the restored helper invocation, stopped stack
+and resource continuity, derives the expected generation from the new
+helper cgroup inode and rechecks the journal and restored forms. It
+receives no proposed registration. The operator must still confirm the
+running restart independently. A supervisor must supply exclusion,
+trusted stage times and captured file identities before either installed
+listener can use this path. No installed hold changes.
