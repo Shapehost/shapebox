@@ -2,6 +2,9 @@ package serviceinstall
 
 import (
 	"context"
+	"encoding/json"
+
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"strings"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
@@ -15,6 +18,20 @@ type restoredFleetSource struct {
 	process                                  upgradeHelperProcess
 	invocation                               string
 	captured                                 uint64
+}
+
+// Both processes capture the same source independently. Their local
+// observation times must be valid but need not be equal.
+func (s restoredFleetSource) stageDigest() string {
+	p := s.process
+	if s.captured == 0 || !p.pinned() || !validHash(p.digest) || !validHash(s.installation) || !validHash(s.reviewed) || !validHash(s.generation) || !fsidentity.ValidUUID(s.boot) || !upgradeID.MatchString(s.invocation) || s.invocation == "00000000000000000000000000000000" {
+		return ""
+	}
+	body, err := json.Marshal([]any{"shapebox/stage-source/v1", s.installation, s.reviewed, s.generation, s.boot, s.capacity, p.pid, p.start, p.digest, p.executable, s.invocation})
+	if err != nil {
+		return ""
+	}
+	return hash(body)
 }
 
 func (s restoredFleetSource) matches(proof upgradeHistoricalProof, reviewed string, helper stoppedUpgradeUnits) bool {

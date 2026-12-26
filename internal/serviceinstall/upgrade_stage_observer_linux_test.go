@@ -75,6 +75,9 @@ func TestStageSourceReady(t *testing.T) {
 
 func TestUpgradeStageObserver(t *testing.T) {
 	for _, name := range []string{
+		"mirror_valid", "mirror_future", "mirror_intent", "mirror_boundary", "mirror_lost_peer",
+		"forward_valid", "forward_missing", "forward_unlinked", "forward_replaced",
+		"forward_extra", "forward_identity", "forward_guard", "forward_late_replacement",
 		"wait_release", "wait_failure", "wait_canceled", "wait_reentrant", "wait_scope",
 		"boundary_early", "boundary_zero", "boundary_error", "boundary_guard", "boundary_identity",
 		"boundary_journal", "boundary_marker", "boundary_canceled", "boundary_reentrant", "boundary_replay",
@@ -104,8 +107,15 @@ func TestUpgradeStageObserver(t *testing.T) {
 				n = 6
 			}
 			c := newLockedCatalogFixture(t, fixture)
-			_, tail := interruptedUpgradeFixture(t, c.f, n)
-			addRollbackIntent(t, tail, upgradeRollbackPredecessor(n))
+			forward := strings.HasPrefix(name, "forward_")
+			prefix := n
+			if forward {
+				prefix++ // Keep helper_verified for a separate, unsampled append.
+			}
+			_, tail := interruptedUpgradeFixture(t, c.f, prefix)
+			if !forward {
+				addRollbackIntent(t, tail, upgradeRollbackPredecessor(n))
+			}
 			data, err := os.Open(c.j.data.Name())
 			journalOK(t, err)
 			defer data.Close()
@@ -175,7 +185,9 @@ func TestUpgradeStageObserver(t *testing.T) {
 				}
 			}
 			stages := append([]string{"plan"}, upgradegrant.CompletedStages()[:n]...)
-			stages = append(stages, "rollback_intent")
+			if !forward {
+				stages = append(stages, "rollback_intent")
+			}
 			var times []time.Time
 			for i, stage := range stages {
 				index, checks = i, 0
@@ -247,6 +259,30 @@ func TestUpgradeStageObserver(t *testing.T) {
 					refuse(stage)
 					return
 				}
+				if strings.HasPrefix(name, "mirror_") {
+					at := now
+					if stage == "intent" {
+						at = tail.Proof.IntentTime
+					}
+					refuse := name == "mirror_future" && stage == "plan" || name == "mirror_intent" && stage == "intent"
+					if refuse {
+						at = at.Add(time.Nanosecond)
+					}
+					now = now.Add(50 * time.Millisecond)
+					if name == "mirror_future" {
+						now = tail.Proof.IntentTime
+					}
+					if o.confirmPacket(ctx, stage, 0, at.Format(time.RFC3339Nano)) == refuse {
+						t.Fatal("wrong mirror result", stage)
+					}
+					if refuse {
+						return
+					}
+					if stage != "plan" {
+						times = append(times, at)
+					}
+					continue
+				}
 				at, err := o.sample(ctx, stage)
 				journalOK(t, err)
 				want := now
@@ -259,6 +295,63 @@ func TestUpgradeStageObserver(t *testing.T) {
 				if stage != "plan" {
 					times = append(times, at)
 				}
+			}
+			if forward {
+				const file = "helper_verified.json"
+				body := tail.Records[file]
+				if name == "forward_unlinked" {
+					var rec upgradeJournalStage
+					if !canonicalUpgradeRecord(body, &rec) {
+						t.Fatal("invalid forward fixture")
+					}
+					rec.PreviousSHA256 = tail.Reviewed
+					body = string(upgradeJSON(t, rec))
+				}
+				if name != "forward_missing" {
+					journalOK(t, exclusive(filepath.Join(dir, file), []byte(body), 0600))
+				}
+				switch name {
+				case "forward_replaced":
+					replace(filepath.Join(dir, "helper_started.json"))
+				case "forward_extra":
+					addRollbackIntent(t, tail, upgradeRollbackPredecessor(n))
+					journalOK(t, exclusive(filepath.Join(dir, "rollback_intent.json"), []byte(tail.Records["rollback_intent.json"]), 0600))
+				case "forward_identity":
+					writeIdentity(identity + ".new")
+					journalOK(t, os.Rename(identity+".new", identity))
+				}
+				// Standalone observers can verify the journal under lock, but
+				// must never authorize the installed path without pinned roots.
+				if o.forwardStages(ctx) {
+					t.Fatal("accepted forward completion without installed roots")
+				}
+				checks = 0
+				o.protected = func(step context.Context, stopped bool) error {
+					if err := guard(step, stopped); err != nil || name == "forward_guard" {
+						return ErrRecoveryRequired
+					}
+					if name == "forward_late_replacement" && checks == 2 {
+						replace(filepath.Join(dir, file))
+					}
+					return nil
+				}
+				o.mu.Lock()
+				defer o.mu.Unlock()
+				got := o.verifyForwardAppend(ctx)
+				if got != (name == "forward_valid") {
+					t.Fatal("unexpected forward verification", got, checks)
+				}
+				if got {
+					current, err := scanUpgradeRecords(data)
+					journalOK(t, err)
+					if !reflect.DeepEqual(o.journal, current) || checks < 4 || o.verifyForwardAppend(ctx) {
+						t.Fatal("unconfirmed or reusable helper verification")
+					}
+				}
+				if !slices.Equal(o.times, times) || o.complete || o.released {
+					t.Fatal("forward verification changed rollback timeline")
+				}
+				return
 			}
 			if name == "after_rollback" {
 				refuse("rollback_intent")
@@ -290,6 +383,36 @@ func TestUpgradeStageObserver(t *testing.T) {
 					t.Fatal("released before dispatch")
 				}
 				latched()
+				return
+			}
+			if strings.HasPrefix(name, "mirror_") {
+				o.clock = func() (uint64, error) { return start + 2, nil }
+				raw := "10000000"
+				if name == "mirror_boundary" {
+					raw = "10000003"
+				}
+				if o.confirmPacket(ctx, "boundary", 0, raw) == (name == "mirror_boundary") {
+					t.Fatal("wrong dispatch result")
+				}
+				if name == "mirror_boundary" {
+					latched()
+					return
+				}
+				if name == "mirror_lost_peer" {
+					step := context.WithValue(ctx, stagePeerKey{}, func() bool { return false })
+					if o.confirmPacket(step, "release", start, "ok") {
+						t.Fatal("lost sender released evidence")
+					}
+					latched()
+					return
+				}
+				if !o.confirmPacket(ctx, "release", start, "ok") {
+					t.Fatal("lost valid release")
+				}
+				got, err := o.result()
+				if err != nil || got.helperFrom != start || !slices.Equal(got.times, times) {
+					t.Fatal("changed remote timeline", err)
+				}
 				return
 			}
 			phase := "boundary"

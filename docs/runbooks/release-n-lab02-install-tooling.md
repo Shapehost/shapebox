@@ -711,7 +711,16 @@ from that control plane as `NODES`. For a shared control plane replace
 `--standalone-install` with `--linux-node "$LINUX_NODE" --linux-project "$LW_PROJECT"`.
 Use private 0600 inputs, fresh absolute output directories and a trusted
 parent with no concurrent writers. In Bash, using the default OpenSSL path,
-prepare the policy, capacity and quota together. For a Linux AMD64
+prepare the policy, capacity and quota together. Initialize the array once.
+
+~~~bash
+umask 077
+review=(--fixture "$FIXTURE" --approval-sha256 "$APPROVAL_SHA256"
+        --replay-sha256 "$REVIEW_SHA256" --tools "$TOOLS"
+        --plan-verifier "$PLAN_VERIFIER" --candidate-metadata "$META")
+~~~
+
+For a Linux AMD64
 release, append `review+=(--linux-go "$LINUX_GO")` after defining the
 array and before invoking either command. Use the same trusted Go path
 as for B.1. Both commands require a separate loose disk review. A
@@ -730,9 +739,6 @@ review+=(--prior-archive-sha256 "$RUNTIME_SHA256"
 ```
 
 ```bash
-review=(--fixture "$FIXTURE" --approval-sha256 "$APPROVAL_SHA256"
-        --replay-sha256 "$REVIEW_SHA256" --tools "$TOOLS"
-        --plan-verifier "$PLAN_VERIFIER" --candidate-metadata "$META")
 python3 -IB scripts/lab/release_n_android.py specs-v4 "${review[@]}" \
   --nodes "$NODES" --android-node "$ANDROID_NODE" --android-project "$ANDROID_PROJECT" \
   --standalone-install --out "$SPECS"

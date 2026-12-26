@@ -1511,6 +1511,20 @@ the supervisor supplies wall time or the dispatch boundary. A verified
 forward append retires unused readers. A lost acknowledgement after
 release requires recovery because a reader may already have the result.
 
+Each process retains its own observer. Before shutdown the invocation
+listener and the installer-side operator reader must each bind a live
+source capture. The installer compares the launcher's digest with its
+own and the locked helper identity. The digest includes the executable
+stamp, PID, start ticks, invocation, boot, plan, installation, generation
+and capacity. Capture times can differ. The writer also checks the
+source against its current service observation.
+
+The installer-side observer reopens each append before the writer can
+advance, using the supervisor's times and monotonic boundary. Each
+observer releases only its own readers. Once the parent publishes,
+loss of the reply or a failed local check requires recovery. Neither
+side can retract evidence seen by the other.
+
 The exec test exercises the transport with a fixture handler. Installed
 launch, independent operator and listener access to the observed files,
 continuous service exclusion, trust provisioning and the interruption

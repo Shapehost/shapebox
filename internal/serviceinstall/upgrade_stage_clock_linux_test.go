@@ -87,7 +87,7 @@ func TestUpgradeStagePacket(t *testing.T) {
 			value := "2026-12-26T22:17:12.123456789Z"
 			switch op {
 			case "begin":
-				attempt, value = "", "ok"
+				attempt, value = "", hash([]byte("source"))
 			case "forward":
 				p.Sequence, value = 11, "ok"
 			case "release":

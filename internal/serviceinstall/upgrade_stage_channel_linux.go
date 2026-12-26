@@ -60,7 +60,9 @@ func (p stagePacket) response(raw []byte) (string, error) {
 	}
 	var ok bool
 	switch p.Operation {
-	case "begin", "release", "forward":
+	case "begin":
+		ok = validHash(v)
+	case "release", "forward":
 		ok = v == "ok"
 	case "boundary":
 		n, e := strconv.ParseUint(v, 10, 64)
@@ -104,7 +106,7 @@ func serveStagePackets(ctx context.Context, socket *os.File, pid int, image upgr
 		}
 		attempt = p.Attempt
 		step, cancel := context.WithDeadline(ctx, until)
-		value, err := handle(step, p.Operation, p.From)
+		value, err := handle(context.WithValue(step, stagePeerKey{}, live), p.Operation, p.From)
 		p.Value = value
 		reply, encodeErr := json.Marshal(p)
 		failed := err != nil || encodeErr != nil || !live() || stageSend(step, socket, reply) != nil
@@ -119,7 +121,19 @@ func serveStagePackets(ctx context.Context, socket *os.File, pid int, image upgr
 	return ErrRecoveryRequired
 }
 
+type stagePeerKey struct{}
+
+func stagePeerLive(ctx context.Context) bool {
+	if upgradeReviewExpired(ctx) {
+		return false
+	}
+	live, ok := ctx.Value(stagePeerKey{}).(func() bool)
+	return !ok || live()
+}
+
 type stageClient struct {
+	local                   *stageObserver
+	terminal                bool
 	mu                      sync.Mutex
 	failed                  atomic.Bool
 	socket                  *os.File
@@ -173,7 +187,7 @@ func newStageClient(ctx context.Context, stage *os.File, s *upgradeSupervisor, r
 func (c *stageClient) close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.socket == nil || c.socket.Close() != nil || c.failed.Load() {
+	if c.socket == nil || c.socket.Close() != nil || c.failed.Load() || !c.terminal {
 		return ErrRecoveryRequired
 	}
 	c.socket = nil
@@ -186,7 +200,7 @@ func (c *stageClient) exchange(ctx context.Context, op string, from uint64) (str
 		return refuse()
 	}
 	defer c.mu.Unlock()
-	if c.failed.Load() || c.socket == nil || c.supervisor.check(ctx) != nil {
+	if c.terminal || c.failed.Load() || c.socket == nil || c.supervisor.check(ctx) != nil {
 		return refuse()
 	}
 	until, ok := ctx.Deadline()
@@ -207,12 +221,51 @@ func (c *stageClient) exchange(ctx context.Context, op string, from uint64) (str
 	if e != nil || c.failed.Load() || c.supervisor.check(ctx) != nil {
 		return refuse()
 	}
+	if c.local != nil && !c.local.confirmPacket(ctx, op, from, v) {
+		c.local.fail()
+		return refuse()
+	}
+	c.terminal = op == "release" || op == "forward"
 	return v, nil
 }
 
-func (c *stageClient) begin(ctx context.Context) error {
-	_, err := c.exchange(ctx, "begin", 0)
-	return err
+// Reopen the local journal and files while the writer is still paused.
+// Only timestamps and the dispatch boundary come from the parent.
+func (o *stageObserver) confirmPacket(ctx context.Context, op string, from uint64, value string) bool {
+	switch op {
+	case "begin":
+		source := o.readySource.Load()
+		return source != nil && source.digest == value && o.beginStages(ctx)
+	case "boundary":
+		n, e := strconv.ParseUint(value, 10, 64)
+		if e != nil || n == 0 {
+			return false
+		}
+		got, e := o.boundaryAt(ctx, n)
+		return e == nil && got == n
+	case "release":
+		return o.release(ctx, from) == nil
+	case "forward":
+		ok := o.forwardStages(ctx)
+		o.fail()
+		return ok
+	default:
+		at, ok := stageInstant(value)
+		if !ok {
+			return false
+		}
+		got, e := o.sampleAt(ctx, op, at)
+		return e == nil && at.Equal(got)
+	}
+}
+
+func (c *stageClient) begin(ctx context.Context, digest string) error {
+	got, err := c.exchange(ctx, "begin", 0)
+	if err != nil || !validHash(digest) || got != digest {
+		c.failed.Store(true)
+		return ErrRecoveryRequired
+	}
+	return nil
 }
 func (c *stageClient) sample(ctx context.Context, name string) (time.Time, error) {
 	v, err := c.exchange(ctx, name, 0)

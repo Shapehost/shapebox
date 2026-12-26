@@ -177,7 +177,15 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		// The locked proposal review has authenticated every row through the
 		// challenged issuer head. Never substitute the journal receipt digest.
 		if !pins.sourceWithoutCompat {
-			if client == nil || !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) || client.begin(ctx) != nil {
+			if client == nil || !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) {
+				return ErrRecoveryRequired
+			}
+			client.local = a.operator.localStages
+			original := a.operator.source
+			if client.local == nil || original.process != live.process || original.invocation != live.helper.invocation || !live.helper.validInvocation() ||
+				original.boot != live.bootID || original.generation != verified.Generation.SHA256() || original.reviewed != reviewed ||
+				original.installation != p.Digest || p.Config.Runtime == nil || original.capacity != p.Config.Runtime.Capacity ||
+				original.captured < live.helper.changed || client.begin(ctx, original.stageDigest()) != nil {
 				return ErrRecoveryRequired
 			}
 			source := s.modernSource(pins.manifestSHA256)

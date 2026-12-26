@@ -44,7 +44,19 @@ func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, g
 		if !pinned.roots.intact() || !pinned.stages.roots.intact() || !lease.Intact() {
 			return ErrRecoveryRequired
 		}
-		return pinned.stages.sourceReady(step, source, sourceReady)
+		return pinned.stages.sourceReady(step, source, func(current context.Context) error {
+			live := func(c context.Context) bool {
+				return !upgradeReviewExpired(ctx) && !upgradeReviewExpired(c) && pinned.roots.intact() && lease.Intact() && pinned.protected(c) == nil
+			}
+			if pinned.stages.bindSource(current, source, live) != nil {
+				return ErrRecoveryRequired
+			}
+			if sourceReady(current) != nil || !live(current) {
+				pinned.stages.fail()
+				return ErrRecoveryRequired
+			}
+			return nil
+		})
 	}
 	o, err := observeAfterCapture(ctx, source, signal, lease.Intact, pinned.observe)
 	if err != nil || o.operator != nil || o.retain != nil || upgradeReviewExpired(ctx) || !lease.Intact() {

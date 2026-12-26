@@ -18,9 +18,20 @@ func newInstalledOperator(ctx context.Context, channels witnessChannels, source 
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	return bindWitnessOperator(ctx, channels, func(step context.Context) (modernRestartObserver, error) {
+	op, err := bindWitnessOperator(ctx, channels, func(step context.Context) (modernRestartObserver, error) {
 		return pinned.observe(step, source)
 	})
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	live := func(c context.Context) bool {
+		return !upgradeReviewExpired(ctx) && !upgradeReviewExpired(c) && pinned.roots.intact() && pinned.protected(c) == nil
+	}
+	if pinned.stages.sourceReady(ctx, source, func(step context.Context) error { return pinned.stages.bindSource(step, source, live) }) != nil {
+		return nil, ErrRecoveryRequired
+	}
+	op.localStages, op.source = pinned.stages, source
+	return op, nil
 }
 
 // Bind only an independently prepared observer to archive and operator readers.

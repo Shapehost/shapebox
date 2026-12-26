@@ -31,6 +31,7 @@ type observedRollbackStages struct {
 type stageObserver struct {
 	mu              sync.Mutex
 	serving         atomic.Bool
+	readySource     atomic.Pointer[stageReadiness]
 	failed          atomic.Bool
 	admissionClosed atomic.Bool
 	done            chan struct{}
@@ -87,9 +88,28 @@ func (o *stageObserver) sourceReady(ctx context.Context, source restoredFleetSou
 	return ready(ctx)
 }
 
+type stageReadiness struct {
+	digest string
+	live   func(context.Context) bool
+}
+
+func (o *stageObserver) bindSource(ctx context.Context, s restoredFleetSource, live func(context.Context) bool) error {
+	digest := s.stageDigest()
+	if digest == "" || live == nil || !o.pending(s.reviewed) || upgradeReviewExpired(ctx) || !live(ctx) || !o.readySource.CompareAndSwap(nil, &stageReadiness{digest, live}) {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
 type stageGuardKey struct{}
 
 func (o *stageObserver) guard(ctx context.Context, stopped bool) error {
+	if !stagePeerLive(ctx) {
+		return ErrRecoveryRequired
+	}
+	if s := o.readySource.Load(); s != nil && !s.live(ctx) {
+		return ErrRecoveryRequired
+	}
 	return o.protected(context.WithValue(ctx, stageGuardKey{}, o), stopped)
 }
 
@@ -176,6 +196,10 @@ func (o *stageObserver) acceptsAppend(next *upgradeJournalSnapshot, dir, stage s
 }
 
 func (o *stageObserver) sample(ctx context.Context, stage string) (time.Time, error) {
+	return o.sampleAt(ctx, stage, time.Time{})
+}
+
+func (o *stageObserver) sampleAt(ctx context.Context, stage string, remote time.Time) (time.Time, error) {
 	if o == nil {
 		return time.Time{}, ErrRecoveryRequired
 	}
@@ -233,6 +257,12 @@ func (o *stageObserver) sample(ctx context.Context, stage string) (time.Time, er
 		return refuse()
 	}
 	at := o.now().UTC()
+	if !remote.IsZero() {
+		if remote.After(at) || remote.Location() != time.UTC {
+			return refuse()
+		}
+		at = remote
+	}
 	if at.IsZero() || at.Before(o.last) {
 		return refuse()
 	}
@@ -304,6 +334,10 @@ func (o *stageObserver) stoppedIntact(ctx context.Context) bool {
 // boundary takes the sole monotonic timestamp before the restored helper
 // start. A refused or overlapping request invalidates the entire attempt.
 func (o *stageObserver) boundary(ctx context.Context) (uint64, error) {
+	return o.boundaryAt(ctx, 0)
+}
+
+func (o *stageObserver) boundaryAt(ctx context.Context, remote uint64) (uint64, error) {
 	if o == nil {
 		return 0, ErrRecoveryRequired
 	}
@@ -314,6 +348,13 @@ func (o *stageObserver) boundary(ctx context.Context) (uint64, error) {
 	defer o.mu.Unlock()
 	if o.complete && o.helperFrom == 0 && !o.released && o.clock != nil && o.protected != nil && o.stoppedIntact(ctx) {
 		from, err := o.clock()
+		if remote != 0 {
+			if remote > from || from-remote >= helperBudgetUsec {
+				o.fail()
+				return 0, ErrRecoveryRequired
+			}
+			from = remote
+		}
 		if err == nil && from != 0 && o.observeFiles(ctx, "boundary", o.journal) && o.stoppedIntact(ctx) {
 			o.helperFrom = from
 			return from, nil
@@ -339,7 +380,7 @@ func (o *stageObserver) release(ctx context.Context, from uint64) error {
 		if err == nil && now >= from && now-from < helperBudgetUsec && o.observeFiles(ctx, "release", o.journal) && o.stoppedIntact(ctx) {
 			// Include the final journal scan and ownership checks in the budget.
 			end, err := o.clock()
-			if err == nil && end >= now && end-from < helperBudgetUsec && !upgradeReviewExpired(ctx) && !o.failed.Load() {
+			if err == nil && end >= now && end-from < helperBudgetUsec && stagePeerLive(ctx) && !upgradeReviewExpired(ctx) && !o.failed.Load() {
 				o.released = true
 				o.signal()
 				return nil
@@ -423,9 +464,13 @@ func (o *stageObserver) forwardStages(ctx context.Context) bool {
 	}
 	defer o.mu.Unlock()
 	if o.complete || o.released || len(o.times) != 8 || o.journal == nil || !o.admissionClosed.Load() ||
-		o.failed.Load() || upgradeReviewExpired(ctx) || !o.roots.intact() || o.guard(ctx, true) != nil {
+		o.failed.Load() || upgradeReviewExpired(ctx) || o.roots == nil || !o.roots.intact() || o.guard(ctx, true) != nil {
 		return false
 	}
+	return o.verifyForwardAppend(ctx)
+}
+
+func (o *stageObserver) verifyForwardAppend(ctx context.Context) bool {
 	current, err := scanUpgradeRecords(o.state.data)
 	if err != nil || len(current.attempts) == 0 {
 		return false
@@ -453,10 +498,12 @@ func (o *stageObserver) serveStages(ctx context.Context, socket *os.File, pid in
 		}
 		switch op {
 		case "begin":
-			if !o.beginStages(step) {
+			source := o.readySource.Load()
+			if source == nil || !source.live(step) || !o.beginStages(step) || !source.live(step) {
 				return "", ErrRecoveryRequired
 			}
 			begun = true
+			return source.digest, nil
 		case "boundary":
 			start, err := o.boundary(step)
 			if err != nil {

@@ -150,8 +150,8 @@ func TestUpgradeStageExec(t *testing.T) {
 			}
 			journalOK(t, ctx.Err())
 		}()
-		err = c.begin(ctx)
-		if name == "wrong_plan" || name == "wrong_image" {
+		err = c.begin(ctx, hash([]byte("source")))
+		if name == "wrong_plan" || name == "wrong_image" || name == "wrong_source" {
 			if err != ErrRecoveryRequired {
 				t.Fatal("accepted mismatched peer or plan", err)
 			}
@@ -184,7 +184,7 @@ func TestUpgradeStageExec(t *testing.T) {
 		return
 	}
 
-	for _, name := range []string{"success", "wrong_plan", "wrong_image", "refused_boundary", "wrong_reply"} {
+	for _, name := range []string{"success", "wrong_plan", "wrong_image", "wrong_source", "refused_boundary", "wrong_reply"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -227,6 +227,8 @@ func TestUpgradeStageExec(t *testing.T) {
 			case "wrong_image":
 				image.Ino++
 				want = 0
+			case "wrong_source":
+				want = 1
 			case "refused_boundary":
 				want = 3
 			case "wrong_reply":
@@ -243,6 +245,11 @@ func TestUpgradeStageExec(t *testing.T) {
 					t.Fatal("wrong request value", op, value)
 				}
 				switch op {
+				case "begin":
+					if name == "wrong_source" {
+						return hash(nil), nil
+					}
+					return hash([]byte("source")), nil
 				case "plan":
 					if name == "wrong_reply" {
 						return "not-a-time", nil
