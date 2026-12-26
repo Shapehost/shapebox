@@ -73,7 +73,7 @@ func publicationImportFixture(t testing.TB) (machines.Command, hostruntime.Gener
 }
 
 func TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite(t *testing.T) {
-	for _, mode := range []string{"valid", "scope", "digest", "role", "index", "short", "extra", "node", "generation", "unknown-metadata", "oversized-metadata"} {
+	for _, mode := range []string{"valid", "captured", "scope", "digest", "role", "index", "short", "extra", "node", "generation", "unknown-metadata", "oversized-metadata"} {
 		t.Run(mode, func(t *testing.T) {
 			c, g := publicationImportFixture(t)
 			key, e := executiongrant.GenerateKey()
@@ -126,14 +126,23 @@ func TestPublicationImportFramingAuthorityAndIntegrityBeforeWrite(t *testing.T) 
 				}
 				return g, nil
 			}}
-			server := httptest.NewServer(h)
+			var endpoint http.Handler = h
+			if mode == "captured" {
+				endpoint = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					rec := &publicationAckRecorder{httptest.NewRecorder(), w}
+					h.ServeHTTP(rec, r)
+					w.WriteHeader(rec.Code)
+					_, _ = w.Write(rec.Body.Bytes())
+				})
+			}
+			server := httptest.NewServer(endpoint)
 			defer server.Close()
 			response, e := server.Client().Post(server.URL+publicationRestorePrefix+"write", "application/octet-stream", bytes.NewReader(body))
 			if e != nil {
 				t.Fatal(e)
 			}
 			defer response.Body.Close()
-			if mode == "valid" {
+			if mode == "valid" || mode == "captured" {
 				var ack RuntimePublicationRestoreWriteAck
 				if response.StatusCode != 200 || json.NewDecoder(response.Body).Decode(&ack) != nil || ack.CommandSHA256 != c.SHA256() || ack.SHA256 != in.SHA256 || ack.Bytes != 4096 || ack.Role != "root" || ack.Index != 0 || f.writes.Load() != 1 {
 					t.Fatal("valid write/ack", response.StatusCode, ack)
@@ -174,6 +183,15 @@ func TestPublicationImportLookupWireDoesNotRequireExecutionGrant(t *testing.T) {
 		t.Fatal("lookup wrote source")
 	}
 }
+
+// Buffer only the reply. The handler still needs the live request
+// connection to install its body read deadline before consuming a frame.
+type publicationAckRecorder struct {
+	*httptest.ResponseRecorder
+	live http.ResponseWriter
+}
+
+func (w *publicationAckRecorder) Unwrap() http.ResponseWriter { return w.live }
 
 type publicationAckTee struct {
 	http.ResponseWriter
@@ -250,7 +268,7 @@ func testPublicationImportUnixWriter(t *testing.T, version string) {
 			return
 		}
 		if mode := fault.Load(); mode != 0 {
-			rec := httptest.NewRecorder()
+			rec := &publicationAckRecorder{httptest.NewRecorder(), w}
 			handler.ServeHTTP(rec, r)
 			if rec.Code != http.StatusOK {
 				w.WriteHeader(rec.Code)
