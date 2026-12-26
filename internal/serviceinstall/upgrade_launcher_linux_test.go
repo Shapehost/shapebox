@@ -179,6 +179,13 @@ func TestUpgradeStageExec(t *testing.T) {
 			}
 			return
 		}
+		if name == "wrong_trust" {
+			want := testStageSource().boundDigest("observation", hash([]byte("installer trust")))
+			if !validHash(want) || c.begin(ctx, want) != ErrRecoveryRequired || !c.failed.Load() {
+				t.Fatal("accepted different observation trust")
+			}
+			return
+		}
 		err = c.begin(ctx, hash([]byte("source")))
 		if name == "installer_to_probe" || name == "wrong_plan" || name == "wrong_image" || name == "wrong_source" {
 			if err != ErrRecoveryRequired {
@@ -213,7 +220,7 @@ func TestUpgradeStageExec(t *testing.T) {
 		return
 	}
 
-	for _, name := range []string{"success", "probe", "probe_to_installer", "installer_to_probe", "wrong_plan", "wrong_image", "wrong_source", "refused_boundary", "wrong_reply", "observer_unbound", "observer_dead_guard", "observer_missing_roots"} {
+	for _, name := range []string{"success", "probe", "probe_to_installer", "installer_to_probe", "wrong_plan", "wrong_image", "wrong_source", "wrong_trust", "refused_boundary", "wrong_reply", "observer_unbound", "observer_dead_guard", "observer_missing_roots"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -258,7 +265,7 @@ func TestUpgradeStageExec(t *testing.T) {
 			case "wrong_image":
 				image.Ino++
 				want = 0
-			case "wrong_source":
+			case "wrong_source", "wrong_trust":
 				want = 1
 			case "refused_boundary":
 				want = 3
@@ -277,6 +284,9 @@ func TestUpgradeStageExec(t *testing.T) {
 				}
 				switch op {
 				case "begin":
+					if name == "wrong_trust" {
+						return testStageSource().boundDigest("observation", hash([]byte("supervisor trust"))), nil
+					}
 					if name == "wrong_source" {
 						return hash(nil), nil
 					}
@@ -333,7 +343,9 @@ func TestUpgradeStageExec(t *testing.T) {
 				err = serveStagePackets(ctx, socket, cmd.Process.Pid, image, plan, boot, handle)
 			}
 			journalOK(t, socket.Close())
-			journalOK(t, cmd.Wait())
+			if childErr := cmd.Wait(); childErr != nil {
+				t.Fatalf("stage child failed after %d requests (server error %v): %v", calls, err, childErr)
+			}
 			journalOK(t, ctx.Err())
 			if calls != want || (err == nil) != (name == "success" || name == "probe") {
 				t.Fatal("unexpected stage exchange result", calls, err)

@@ -139,8 +139,8 @@ func TestCaptureRestoredFleetSource(t *testing.T) {
 	}
 }
 
-func TestRestoredFleetStageDigest(t *testing.T) {
-	source := restoredFleetSource{
+func testStageSource() restoredFleetSource {
+	return restoredFleetSource{
 		installation: hash([]byte("installation")), reviewed: hash([]byte("plan")),
 		generation: hash([]byte("generation")), boot: hiBootA,
 		capacity: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 131072, VCPUs: 2, MemoryMiB: 2048, DiskMiB: 4096},
@@ -150,6 +150,10 @@ func TestRestoredFleetStageDigest(t *testing.T) {
 		},
 		invocation: strings.Repeat("a", 32), captured: 97,
 	}
+}
+
+func TestRestoredFleetStageDigest(t *testing.T) {
+	source := testStageSource()
 	t.Run("observation", func(t *testing.T) {
 		f := newUpgradeFixture(t)
 		raw := string(upgradeJSON(t, f.e))

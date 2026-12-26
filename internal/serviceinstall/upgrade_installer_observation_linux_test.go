@@ -36,7 +36,7 @@ func TestInstallerObservationPins(t *testing.T) {
 			rows:  []string{"first", "second"},
 		}
 	}
-	t.Run("trust", func(t *testing.T) {
+	t.Run("trust_digest", func(t *testing.T) {
 		in := provision("/independent")
 		in.ca = []byte("node-ca")
 		in.enrolled = [32]byte{1}
@@ -61,7 +61,7 @@ func TestInstallerObservationPins(t *testing.T) {
 		}
 	})
 	for _, name := range []string{
-		"equal", "row_limit", "stages", "node", "bad_node", "issuer_fetch", "catalog_fetch", "observer_issuer_fetch", "observer_catalog_fetch",
+		"equal", "row_limit", "bad_text", "partial_legacy", "oversize_legacy", "stages", "node", "bad_node", "issuer_fetch", "catalog_fetch", "observer_issuer_fetch", "observer_catalog_fetch",
 		"report", "observer_report", "issuer", "catalog", "shared_key", "short_issuer", "short_catalog",
 		"plan", "receipt", "trust", "config", "preflight", "version", "manifest", "prior_count", "prior_digest",
 		"empty_rows", "excess_rows", "row_count", "row_order", "row_value", "legacy_manifest", "legacy_agent",
@@ -81,6 +81,15 @@ func TestInstallerObservationPins(t *testing.T) {
 					in.rows = append(in.rows, "row")
 					writer.rows = append(writer.rows, "row")
 				}
+			case "bad_text":
+				in.catalog.Initial.Plan = "\xff"
+				s.Initial.Plan = "\xfe"
+			case "partial_legacy":
+				in.catalog.rollbackSource.agent = ""
+				s.rollbackSource.agent = ""
+			case "oversize_legacy":
+				in.catalog.rollbackSource.agent = strings.Repeat("a", 65)
+				s.rollbackSource.agent = in.catalog.rollbackSource.agent
 			case "stages":
 				in.stages = &stageObserver{}
 			case "node":

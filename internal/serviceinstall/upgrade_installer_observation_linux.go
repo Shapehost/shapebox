@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shapehost/shapebox/internal/nodepki"
 )
@@ -52,9 +53,12 @@ func installerHistoryDigest(w upgradeIssuerWitness, s upgradeCurrentSource, prio
 		}
 		keys[digest] = archive.Key
 	}
+	if legacy := s.rollbackSource; legacy != (legacyNodeSource{}) && (len(legacy.manifest) != 64 || len(legacy.agent) != 64 || !validHash(legacy.manifest) || !validHash(legacy.agent)) {
+		return ""
+	}
 	init := s.Initial
 	for _, v := range []string{init.Plan, init.Completion, init.RuntimeTrust, init.NodeConfig, init.HelperPreflight, init.Version, init.ManifestSHA256} {
-		if len(v) > maxJSON {
+		if len(v) > maxJSON || !utf8.ValidString(v) {
 			return ""
 		}
 	}
