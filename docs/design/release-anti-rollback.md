@@ -8,10 +8,10 @@ Implementation: slices A0–A3 (§4), which need no decision, are implemented in
 2, `internal/securityepoch`, the build epoch check and `--min-security-epoch` (A1); the node
 `security-floor.json` and the `security_epoch` heartbeat report (A2); migration 0083, the
 start raise, the gauges and the diagnostics field (A3). No start refuses yet: that is A4,
-which needs Q2. The `path:line` citations below still refer to the base commit named here.
+which needs Q2.
 
-Base: `codex/network-retention-integration` at `1b00d1c1` (after #734). Every `path:line`
-citation is against that commit, and re-checked unchanged at `2a6af8e7` (after #744). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
+Base: `codex/network-retention-integration` at `1b00d1c1` (after #734).
+Unpinned citations refer to current lines. Citations marked with a commit refer to that revision.
 
 Finding: [REL-05](../security/findings-register.md#rel-05) (medium), "Release verification
 has no freshness or anti-rollback check". Sources: `docs/operator/known-gaps.md:18`,
@@ -53,8 +53,8 @@ release compatibility record (#684) and mandatory SBOMs (#730) in
 | F8 | A release without `compat.json` still verifies, and its receipt is byte-identical (no `compat` key). It can be an upgrade source but never a target. | `cmd/shapebox/release.go:95-103`, `docs/design/node-service-upgrade.md:717-718` |
 | F9 | Automatic rollback ends at stage 11 (`admission_reopen_intent`). The new node agent first starts at stage 12. | `docs/design/node-service-upgrade.md:770-776` |
 | F10 | Release binaries do not know their release version: the build passes `-buildvcs=false` and no version ldflag, so `_build_info` has no VCS revision. | `internal/releasebuild/build.go:253`, `internal/metrics/buildinfo.go:35-47`, `cmd/control-plane/metrics.go:109` |
-| F11 | The control plane applies migrations at startup or checks the migrated schema when roles are split. Unknown migrations block startup. The database security floor at startup is report-only. | `cmd/control-plane/main.go:107-111`, `cmd/control-plane/database_role.go:38-50`, `migrations/migrate.go:528`, `docs/operator/upgrade.md:214-219` |
-| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:251-256` |
+| F11 | The control plane applies migrations at startup or checks the migrated schema when roles are split. Unknown migrations block startup. The database security floor at startup is report-only. | `cmd/control-plane/main.go:107-111`, `cmd/control-plane/database_role.go:38-50`, `migrations/migrate.go:528`, `docs/operator/upgrade.md:237-251`, `docs/operator/upgrade.md:267-276` |
+| F12 | CP rollback is a restore of a pre-upgrade backup into a separate fresh installation. | `docs/operator/upgrade.md:314-318` |
 | F13 | The fresh node install pins the node agent by SHA-256 only. The plan has no release identity. Optional plan fields are `omitempty`. | `internal/serviceinstall/plan.go:62-72`, `:291` |
 | F14 | The node agent's state directory survives across services and is bind-mounted into the node service. A durable marker there (`revoked.json`) already stops the agent from starting. | `internal/serviceinstall/plan.go:440`, `internal/nodeclient/revocation.go:35-39`, `internal/nodeclient/client.go:393` |
 | F15 | The CP already has a fleet lever against a known-bad helper: placement needs an unrevoked artifact policy, which pins the helper hash, and revocation is one-way and audited. | `internal/runtimeartifacts/artifacts.go:14`, `internal/machines/discovery.go:48`, `internal/enrollment/artifact_policy.go:152-158` |
@@ -161,7 +161,7 @@ The floor is the highest epoch that has run.
   lowering function (§3.3).
 - In the `migrations.Apply` transaction, after the schema check, the CP refuses to start if
   its compiled epoch is below the row (`below_security_floor`). If its epoch is higher, it
-  raises the row. `shapebox bootstrap` applies migrations too (`cmd/shapebox/main.go:130`), so it
+  raises the row. `shapebox bootstrap` applies migrations too (`cmd/shapebox/main.go:136`), so it
   makes the same check.
 - Every CP binary older than this migration already refuses the database by F11. That covers
   C4 for pre-mechanism releases.
@@ -214,7 +214,7 @@ Nothing lowers the floor implicitly. The proposed override:
   (#682, #726). The floor row is ordinary data in the backup, so a restore brings back the
   floor at backup time. A `pg_dump` archive loads table data before it creates
   triggers, so the "only rises" trigger does not block the restore. A backup taken with the
-  current release before an upgrade (`docs/operator/upgrade.md:251-255`) therefore holds
+  current release before an upgrade (`docs/operator/upgrade.md:314-318`) therefore holds
   the lower floor, and a DR restore of it runs the older CP, as today. Starting a newer CP on the
   restored database raises the row again. A fenced restore also revokes every node and
   writes fresh authority keys (K1, #698), so every node re-enrolls and starts at floor 0
