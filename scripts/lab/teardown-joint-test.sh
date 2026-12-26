@@ -87,19 +87,37 @@ mkdir "$tmp/docker"
 arch=$(engine image inspect "$image" --format '{{.Architecture}}')
 [[ $arch == amd64 || $arch == arm64 ]]
 GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go test -tags integration -c -o "$tmp/" \
-  ./internal/hostruntime ./internal/nodeteardown
+  ./internal/hostruntime ./internal/nodeteardown ./internal/machines
 mkdir -p "$tmp/hostruntime/testdata" "$tmp/nodeteardown"
 cp internal/hostruntime/testdata/reboot-v3-contract.json "$tmp/hostruntime/testdata/"
-# The child inherits no database URL. Stream only the two executables and
+# The child inherits no database URL. Stream only the selected executables and
 # fixture directory into a private tmpfs. No host paths or sockets are mounted.
 printf '#!/bin/bash\nendpoint=%q\nimage=%q\n' "$endpoint" "$image" > "$tmp/child"
 cat >> "$tmp/child" <<'CHILD'
 set -euo pipefail
 cd "$(dirname "$0")"
+engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
+case "${1-}" in
+  approval-0|approval-1|approval-0-refuse|approval-1-refuse)
+    slot=0 uid=61004 refuse=0
+    if [[ $1 == approval-1* ]]; then slot=1 uid=61005; fi
+    if [[ $1 == *-refuse ]]; then refuse=1; fi
+    cid=$(cat cid-approvals)
+    [[ $cid =~ ^[0-9a-f]{64}$ ]]
+    # Only the UID, public key, digest receipt and signature go back on fd 3. Keep test
+    # diagnostics off the wire and pass no host or container settings.
+    exec docker --config "$PWD/docker" --host "$endpoint" exec -i \
+      --user "$uid:$uid" -w /approvals "$cid" sh -ec '
+      exec env -i SHAPEBOX_TEST_APPROVER_SLOT="$1" SHAPEBOX_TEST_APPROVAL_REFUSE="$2" \
+        SHAPEBOX_TEST_ISOLATED_APPROVAL=1 ./machines.test -test.run=^TestDetachedApprovalChild$ \
+        -test.timeout=60s 3>&1 1>&2
+    ' sh "$slot" "$refuse" >&3;;
+esac
 binary=./hostruntime.test
 config_mount=/etc
 case "${1-}" in
   "") fixture=TestTeardownJointOrdinaryFixture;;
+  assignment-roles) binary=./machines.test; fixture=TestAssignmentIsolation;;
   ordinary-review) config_mount=/etc/shapebox-services; fixture=TestTeardownOrdinaryFixture;;
   composed-review) fixture=TestTeardownOrdinaryComposedFixture;;
   paired-review) fixture=TestTeardownPairedComposedFixture;;
@@ -109,11 +127,11 @@ case "${1-}" in
   four) fixture=TestTeardownJointFourOwnerFixture;;
   retained-pair) binary=./nodeteardown.test; fixture=TestTeardownRetainedPairChild;;
   enrolled-directory) binary=./nodeteardown.test; fixture=TestTeardownEnrolledDirectoryChild;;
+  cold-directory) binary=./nodeteardown.test; fixture=TestTeardownColdDirectoryChild;;
   *) exit 2;;
 esac
-engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
 case "${1-}" in
-  ordinary-review|composed-review|paired-review) unset SHAPEBOX_TEST_REFRESH_KEY;;
+  assignment-roles|ordinary-review|composed-review|paired-review) unset SHAPEBOX_TEST_REFRESH_KEY;;
   *) [[ $SHAPEBOX_TEST_REFRESH_KEY =~ ^[0-9a-f]{64}$ ]];;
 esac
 cid=$(engine run -d --cidfile "$PWD/cid-$$" --rm --pull=never --network none --read-only \
@@ -124,15 +142,30 @@ cid=$(engine run -d --cidfile "$PWD/cid-$$" --rm --pull=never --network none --r
   -e SHAPEBOX_TEST_REFRESH_KEY -e HOME=/root -e TMPDIR=/root -e SHAPEBOX_CHECKPOINT_TEST_PARENT=/root -e SHAPEBOX_TEST_ISOLATED_TEARDOWN=1 \
   "$image" sleep 180)
 trap 'engine rm -f "$cid" >/dev/null' EXIT
-COPYFILE_DISABLE=1 tar cf - hostruntime.test nodeteardown.test hostruntime nodeteardown |
+if [[ $binary == ./machines.test ]]; then
+  files=(machines.test)
+else
+  files=(hostruntime.test nodeteardown.test hostruntime nodeteardown)
+fi
+COPYFILE_DISABLE=1 tar cf - "${files[@]}" |
   engine exec -i -w /tmp "$cid" tar xf -
 if [[ $config_mount == /etc ]]; then
   engine exec "$cid" sh -ec 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " " > /etc/machine-id'
 fi
-engine exec -w /tmp "$cid" chmod 0755 nodeteardown.test
+if [[ $binary == ./machines.test ]]; then
+  engine exec -w /tmp "$cid" chmod 0755 machines.test
+else
+  engine exec -w /tmp "$cid" chmod 0755 nodeteardown.test
+fi
 engine exec -i -w /tmp "$cid" "$binary" -test.run="^${fixture}$" -test.v -test.timeout=150s
 CHILD
 chmod 700 "$tmp/child"
+# Separate unprivileged roles run before any fixture database exists.
+"$tmp/child" assignment-roles | tee "$tmp/roles"
+if grep -Fq -- '--- SKIP:' "$tmp/roles"; then exit 1; fi
+for role in TestAssignmentIsolation{,/issuer,/custodian,/witness,/initial,/restart,/after_issuer,/after_custodian,/after_witness,/successor,/successor_restart}; do
+  grep -Fq -- "--- PASS: $role (" "$tmp/roles"
+done
 # Each parent invokes its comparator once per initial and restarted workspace.
 for mode in ordinary composed; do
   parent=TestTeardownOrdinaryFixture
@@ -159,16 +192,55 @@ done
 for name in TestTeardownPairedComposed{,/stable,/installed_profile_drift_during_repeat,/stable_after_restoration}; do
   [[ $(grep -Fc -- "--- PASS: $name (" "$tmp/review") == 2 ]]
 done
+# Provision once before the disposable database. Each approval runs a
+# fresh process. The outer trap also handles a killed test coordinator.
+approvals=$(engine run -d --cidfile "$tmp/cid-approvals" --rm --pull=never \
+  --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --memory 512m --cpus 1 --tmpfs /approvals:exec,mode=0755,size=256m "$image" sleep 900)
+engine exec -i "$approvals" sh -ec 'cat > /approvals/machines.test && chmod 0555 /approvals/machines.test' < "$tmp/machines.test"
+# Require a specific refusal before a key is advertised. A broken launcher
+# or an unrelated child error cannot satisfy the check.
+for fault in swapped-first swapped-second extra-environment; do
+  uid=61004 slot=1 expected='wrong approval account'
+  case "$fault" in
+    swapped-second) uid=61005 slot=0;;
+    extra-environment) slot=0 expected='unexpected approval environment';;
+  esac
+  if engine exec --user "$uid:$uid" -w /approvals "$approvals" sh -ec '
+    slot=$1 fault=$2
+    set -- "SHAPEBOX_TEST_APPROVER_SLOT=$slot" SHAPEBOX_TEST_ISOLATED_APPROVAL=1
+    if [ "$fault" = extra-environment ]; then set -- "$@" UNEXPECTED_FIXTURE_FIELD=1; fi
+    exec env -i "$@" ./machines.test -test.run=^TestDetachedApprovalChild$ -test.timeout=10s 3>&1 1>&2
+  ' sh "$slot" "$fault" >"$tmp/key" 2>"$tmp/refusal"; then
+    echo "Unexpected approval for $fault" >&2
+    exit 1
+  fi
+  [[ ! -s $tmp/key ]]
+  grep -Fq "$expected" "$tmp/refusal"
+  echo "Approval refused before key generation: $fault"
+done
 initdb -U postgres --no-locale -E UTF8 --auth-local=trust --auth-host=reject -D "$tmp/db" > "$tmp/init.log"
 pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k '$tmp'" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
-go test -tags integration -race -count=1 -v -run '^Test(RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|TeardownAssignmentIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -run '^Test(AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
-for name in AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
+engine rm -f "$approvals" >/dev/null
+grep -Fq 'detached approval pair verified under Linux UIDs 61004 and 61005' "$tmp/result"
+for name in AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart TeardownPairedIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
+done
+for refusal in swapped_signatures wrong_actor wrong_inventory changed_history first_refusal second_refusal; do
+  grep -Fq -- "--- PASS: TestDetachedTeardownApprovalRefusal/$refusal (" "$tmp/result"
+done
+for purpose in review pre-apply; do
+  grep -Fq -- "--- PASS: TestTeardownAssignmentIssuerRestart/$purpose (" "$tmp/result"
+  grep -Fq -- "$purpose assignment issuer signatures rejected for the opposite purpose" "$tmp/result"
+done
+for group in custody signing; do
+  grep -Fq -- "--- PASS: TestTeardownPairedIssuerRestart/$group (" "$tmp/result"
 done
 for scenario in initial stale recovered; do
   grep -Eq "^[[:space:]]+--- PASS: TestAssignmentCustodyProcess/$scenario [(]" "$tmp/result"
@@ -192,7 +264,37 @@ grep -Fq 'restarted issuers withheld signed replies after either administrator d
 # The parent requires the child to pass after both locked SQL comparisons
 # and the two position-specific refusals. A skipped parent cannot qualify.
 grep -Eq '^--- PASS: TestTeardownEnrolledRetainedPair [(]' "$tmp/result"
-for name in TestTeardownColdPairedHandoff{,/exact,/missing_successor,/invalid_successor,/cancelled_after_commit}; do
+# Each cold handoff must finish its own isolated Linux observer.
+for name in TestAssignmentStream/{verified,max_node,zero,short,empty_node,bad_node,long_node,missing_request_eof,refusal,bad_head,short_signature,late_cancel,cancel,missing_reply_eof,oversize,malformed,duplicate,trailing,wrong_node,wrong_key,replay,invalid_signature} \
+  TestAssignmentExchange/{verified,missing,duplicate,wrong_node,late_pin,peer_failure,late_cancel} \
+  TestAssignmentReplay/{stable,missing,nonempty,reinit,zero_key,wrong_key,zero_nonce,unsafe_parent,unsafe_marker,symlink,hardlink,alias,canceled,nested,callback_error,late_cancel,late_parent,late_record,late_marker,full} \
+  TestAssignmentRetention/{before,after,missing_predecessor,missing_successor,occupied_predecessor,occupied_successor,unsafe_parent,unsafe_file,wrong_predecessor,equal_pin,zero_bootstrap,zero_successor,stale_phase,symlink,hardlink,truncated,canceled,callback_error,late_cancel,late_advance,late_predecessor,late_successor,late_parent} \
+  TestAssignmentInputs/{stable,missing,noncanonical,extra,wrong_digest,wrong_pin,wrong_witness,inventory_overlap,execution_overlap,shared_roles,rollback,symlink,hardlink,unsafe_file,unsafe_parent,canceled,late_cancel,late_exchange,late_parent,late_rewrite,late_mode} \
+  TestAssignmentSnapshot/{stable,noncanonical,changed_actor,oversize,invalid_row,truncated_chain,wrong_head,wrong_node,wrong_generation,wrong_prefix,rollback,stale_digest,truncated,trailing,symlink,hardlink,unsafe_parent,unsafe_file,observer,zero_nonce,canceled,sign_failure,wrong_signature,late_cancel,late_exchange,late_parent,late_rewrite,late_mode} \
+  TestPublishColdSuccessor{,/exact,/occupied,/unsafe_parent,/shared_key,/gap,/expired,/early_refusal,/late_refusal,/cancel,/late_cancel,/race_create,/exchange,/rewrite,/mode,/parent_exchange} \
+  TestTeardownColdProcessHandoff/process_restart/{missing_approval,wrong_successor,late_witness,late_admin,late_snapshot,interrupt,stale_phase,late_retention,cross_phase_replay,exact}; do
+  grep -Fq -- "--- PASS: $name (" "$tmp/result"
+done
+for name in TestColdSuccessorStream{,/verified,/zero,/short,/long,/missing_request_eof,/missing_reply_eof,/cancel,/oversize,/duplicate,/trailing,/short_signature,/invalid_signature} \
+  TestColdSuccessorInputs/{digest,witness}/{stable,alias,missing,short,long,closed,cancel,exchange,rewrite,mode,parent_exchange} \
+  TestTeardownColdProcessHandoff{,/process_restart,/lost_reply,/pin_drift,/seed_drift} TestTeardownJointColdProcessHandoff; do
+  grep -Fq -- "--- PASS: $name (" "$tmp/result"
+done
+for scenario in process_restart lost_reply pin_drift seed_drift; do
+  [[ $(grep -c "cold handoff verified detached approvals scenario=$scenario joint=false$" "$tmp/result") == 1 ]]
+done
+[[ $(grep -c 'cold handoff verified detached approvals scenario=lost_reply joint=true$' "$tmp/result") == 1 ]]
+for joint in false true; do
+  grep -q "cold witness processes before=9 after=11 joint=$joint$" "$tmp/result"
+done
+for name in TestTeardownJointColdPairedHandoff{,/exact,/drift_after_commit}; do
+  grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$tmp/result"
+done
+[[ $(grep -Fc -- '--- PASS: TestTeardownColdDirectoryChild (' "$tmp/result") == 3 ]]
+for name in TestTeardownColdPairedHandoff{,/exact,/missing_successor,/invalid_successor,/cancelled_after_commit,/replayed_custody,/late_custody_change,/recovery_custody_change}; do
+  grep -Fq -- "--- PASS: $name (" "$tmp/result"
+done
+for name in TestTeardownColdRetainedHandoff{,/restart,/replaced_during_sign,/missing_at_recovery,/changed_at_recovery}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
 for name in TestTeardownColdInstallationSource{,/predecessor,/successor,/stale_predecessor,/missing_approval,/rollback,/wrong_successor,/changed_local,/authority_refusal,/admin_demoted,/restored}; do
@@ -241,9 +343,23 @@ grep -q '^--- PASS: TestTeardownJointOrdinaryInventory (' "$tmp/result"
 for scenario in single restart; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointOrdinaryInventory/$scenario [(]" "$tmp/result"
 done
+grep -q 'joint assignment verified 76 witness processes through pre-apply mixed=true restart=false$' "$tmp/result"
 for restart in false true; do
+  grep -q "joint assignment verified 76 witness processes through pre-apply mixed=false restart=$restart$" "$tmp/result"
   grep -q "ordinary pre-apply verified three fresh responses under caller-held DATA restart=$restart$" "$tmp/result"
   grep -q "ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=$restart$" "$tmp/result"
+done
+grep -q 'detached enrollment observer verified both phases and withheld evidence without approval$' "$tmp/result"
+for scenario in detached extended; do
+  [[ $(grep -c "cold pair released with detached approvals for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointPairedInventory/$scenario [(]" "$tmp/result"
+done
+grep -q 'paired Linux review used 221 witness processes for TestTeardownJointPairedFixture$' "$tmp/result"
+grep -q 'cold enrollment challenges direct=78 first=144 second=144 service=72$' "$tmp/result"
+grep -q 'detached cold comparison completed with 72 service enrollment challenges through pre-apply$' "$tmp/result"
+for history in Warm FourOwner; do
+  grep -q "paired Linux review used 125 witness processes for TestTeardownJoint${history}Fixture$" "$tmp/result"
+  grep -q "paired custody checks used 225 witness processes for TestTeardownJoint${history}Fixture$" "$tmp/result"
 done
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
 grep -q 'fresh service identity plan verified after prior selector refusal$' "$tmp/result"

@@ -161,6 +161,8 @@ jobs:
           go test -count=1 -timeout 45m \
             -skip '^TestInventoryRefuses$/^nested_mount$' \
             "${pkgs[@]}"
+      - name: Require cleanup after canceled Compose volume handoff
+        run: bash scripts/ci/interruption-tests.sh devcompose
       - name: Require retention size and interrupted deletion cases
         run: bash scripts/ci/interruption-tests.sh cprecovery
       - name: Require Linux descriptor lock checks
@@ -428,10 +430,11 @@ jobs:
               sh scripts/ci/check-cpu-only.sh
               git config --global --add safe.directory /src
               go test -tags integration -count=1 -timeout 20m -v ./cmd/shapebox 2>&1 | tee /tmp/shapebox.log
-              # Require the four loopback checks and the audit retention
-              # role-split fixture to pass explicitly. A skip is insufficient.
-              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL TestAuditCheckRetentionPostgreSQL; do
-                grep -q "^--- PASS: $t " /tmp/shapebox.log || { echo "$t did not pass"; exit 1; }
+              # Require named loopback and split-role passes, including both
+              # incompatible migration cases. A skipped fixture proves neither.
+              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL TestAuditCheckRetentionPostgreSQL \
+                TestDBMigrateCommand TestInstallPreflightRefusesIncompatibleBootstrap/{checksum,future}; do
+                grep -Eq "^[[:space:]]*--- PASS: $t " /tmp/shapebox.log || { echo "$t did not pass"; exit 1; }
               done'
           # The container wrote the caches as root; let the runner user save them.
           docker run --rm --network none \
