@@ -18,6 +18,13 @@ import (
 // A verified publication survives the source disappearing before its export
 // release receipt. Only the target's staging charge belongs to this restore.
 func TestPublicationRestoreSourceLostBeforeRelease(t *testing.T) {
+	for _, class := range []string{"control", "store_missing", "integrity_mismatch"} {
+		t.Run(class, func(t *testing.T) { checkSourceLostBeforeRelease(t, class) })
+	}
+}
+
+func checkSourceLostBeforeRelease(t *testing.T, class string) {
+	t.Helper()
 	s, db, ctx, source, start := snapshotFixture(t, true, true)
 	snap := snapshotReady(t, s, ctx, source, start, "source-snapshot")
 	if err := s.ConfigurePublicationQuota(ctx, "admin", "project", PublicationQuota{RemoteMiB: 2048, PendingLimit: 8}); err != nil {
@@ -54,9 +61,56 @@ func TestPublicationRestoreSourceLostBeforeRelease(t *testing.T) {
 	}
 	locked := holdRow(t, db, ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, p.NodeID)
 	defer locked.Rollback()
+	// The controller sees target reports only. This fixture simulates the
+	// object fault and subsequent repair, without contacting the source.
+	var failed *Command
+	if class != "control" {
+		bad, replay, err := s.RestorePublication(ctx, "operator", "project", p.ID, "fault", backend)
+		if err != nil || replay || bad.NodeID != "node-b" {
+			t.Fatal("fault admission", err, replay)
+		}
+		failed, err = s.NextCommand(ctx, target)
+		if err != nil || failed == nil || failed.OperationID != bad.OperationID || failed.MachineID != bad.ID ||
+			failed.PublicationRestore == nil || failed.PublicationRestore.PublicationID != p.ID || failed.PublicationRestore.PublicationManifestSHA256 != digest {
+			t.Fatal("fault dispatch", err)
+		}
+		if _, err = s.AckCommand(ctx, target, failed.OperationID, failed.SHA256()); err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i <= 5; i++ {
+			v := reportRestoreFailure(t, s, target, failed, i, class)
+			if v.TerminalFailures != i || v.Terminal != (i == 5) || (i == 5 && v.TerminalClass != class) || !restoreHoldsHeld(t, db, bad.ID) {
+				t.Fatalf("failure %d: %+v", i, v)
+			}
+		}
+		if restoreAbortCount(t, db, bad.OperationID) != 1 {
+			t.Fatal("expected one automatic abort")
+		}
+		released, _ := releaseRestoreAbort(t, s, target, failed)
+		var settled bool
+		err = db.QueryRowContext(ctx, `SELECT m.observed_state='deleted' AND o.status='failed'
+ AND b.released_at=$3 AND b.compute_released_at=$3 AND t.released_at=$3
+ AND r.staging_released_at IS NULL AND r.remote_released_at IS NULL AND f.released_at IS NULL
+ FROM machines m JOIN machine_reservations b ON b.machine_id=m.id
+ JOIN publication_restore_references t ON t.machine_id=m.id
+ JOIN operations o ON o.id=t.operation_id
+ JOIN snapshot_publication_reservations r ON r.publication_id=t.publication_id
+ JOIN snapshot_transfer_references f ON f.publication_id=t.publication_id
+ WHERE m.id=$1 AND t.operation_id=$2 AND t.publication_id=$4`, bad.ID, bad.OperationID, released.ReleasedAt, p.ID).Scan(&settled)
+		if err != nil || !settled {
+			t.Fatal("failed target or source accounting", err)
+		}
+		same, replay, err := s.RestorePublication(ctx, "operator", "project", p.ID, "fault", backend)
+		if err != nil || !replay || same.ID != bad.ID || same.OperationID != bad.OperationID {
+			t.Fatal("failed key redispatched", err, replay)
+		}
+	}
 	m, replay, err := s.RestorePublication(ctx, "operator", "project", p.ID, "restore", backend)
 	if err != nil || replay || m.NodeID != "node-b" || m.ID == snap.SourceMachineID {
 		t.Fatal("independent target admission", err, replay, m.NodeID)
+	}
+	if failed != nil && (failed.MachineID == m.ID || failed.OperationID == m.OperationID) {
+		t.Fatal("control reused failed admission")
 	}
 	c, err := s.NextCommand(ctx, target)
 	if err != nil || c == nil || c.MachineID != m.ID || c.NodeID != m.NodeID || c.PublicationRestore == nil ||
@@ -110,6 +164,12 @@ func TestPublicationRestoreSourceLostBeforeRelease(t *testing.T) {
 		t.Fatal("target staging release changed on replay")
 	}
 
+	if failed != nil {
+		grant, err := s.AuthorizePublicationRestore(ctx, target, failed.OperationID, failed.SHA256(), executiongrant.PublicationRestoreWriteScope, backend)
+		if !errors.Is(err, ErrConflict) || grant.Signature != "" {
+			t.Fatal("failed import reopened after control", err)
+		}
+	}
 	// The source reconnects after target startup. Its historical release
 	// must not reopen the target import or free the remote publication.
 	if err := locked.Rollback(); err != nil {

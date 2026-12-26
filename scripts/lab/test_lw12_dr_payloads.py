@@ -81,9 +81,10 @@ def backup_stages(sealed=False, identity=False, offsite=False):
     if identity:
         names.append('key_identity')
     if offsite:
-        names.append('offsite')
+        names.extend(('offsite', 'recheck_seal'))
     names.append('retention')
-    durations = {'backup': 4000, 'verify_restore': 3000, 'seal': 500, 'key_identity': 100, 'offsite': 1500}
+    durations = {'backup': 4000, 'verify_restore': 3000, 'seal': 500, 'key_identity': 100,
+                 'offsite': 1500, 'recheck_seal': 250}
     return [{'name': name, 'duration_ms': durations.get(name, 0)} for name in names]
 
 
@@ -1269,11 +1270,14 @@ class Record(unittest.TestCase):
                 'startup_refusals': {p: {'result': 'refused', 'exit': 1,
                                          'reason': KEY_REASON if p in ('wrong_execution_key', 'source_keys') else RECEIPT_REASON}
                                      for p in record.PROBES},
-                'restored_state': {'marker_rows_target': 0, 'marker_after_snapshot_original': 1, 'projects_missing_in_target': 0,
+                'volume': {'artifact_references': 0},
+                'restored_state': {'manifest_artifact_references': 0, 'restorable_publications': 0,
+                                   'marker_rows_target': 0, 'marker_after_snapshot_original': 1, 'projects_missing_in_target': 0,
                                    'projects_at_snapshot_original': 3, 'nodes_not_revoked': 0, 'unrevoked_sessions': 0},
                 'receipt': {'mode': 'fenced', 'completed': True, 'keys_differ_from_source': True, 'sha256': 'f' * 64,
                             'source_execution_key': 'retained', 'backup_manifest_sha256': msha, 'source_snapshot_at': backup['snapshot_at'],
-                            'total_ms': 1500, 'stages': [], 'artifacts': {'logical_mib': 0}},
+                            'total_ms': 1500, 'stages': [],
+                            'artifacts': {'references': 0, 'verified': 0, 'logical_mib': 0, 'duration_ms': 1}},
                 'entry_record': {'manifest_sha256': msha, 'encrypted': backup['encrypted'],
                                  'snapshot_at': '2026-12-14T%02d:03:20+02:00' % (5 - index)},
                 'key_bundle': {'result': 'verified' if key_custody == 'onhost' else 'offhost: attach'},
@@ -1305,6 +1309,59 @@ class Record(unittest.TestCase):
         md = record.markdown(s)
         self.assertIn('| r1 | `cp-20261214T030320Z` |', md)
         self.assertIn('Objectives: not judged', md)
+
+    def test_publication_evidence(self):
+        d = self.evidence()
+        path = d / 'r2.json'
+        doc = doc_of(path.read_text())
+        artifacts, state = doc['receipt']['artifacts'], doc['restored_state']
+        counts = ((doc['volume'], 'artifact_references'), (artifacts, 'references'), (artifacts, 'verified'),
+                  (state, 'manifest_artifact_references'), (state, 'restorable_publications'))
+
+        def check(valid):
+            path.write_text(json.dumps(doc) + '\n')
+            result = self.evaluate(d, objectives={'rpo_s': 90000, 'rto_s': 60, 'decided_by': 'fixture'})
+            self.assertEqual(result['drill'], 'pass' if valid else 'fail')
+            self.assertEqual(result['objectives']['status'] == 'judged', valid)
+            self.assertEqual(result['runs'][1]['pass'], valid)
+            for name in ('rpo_s', 'rto_s'):
+                self.assertEqual(result['runs'][1][name] is not None, valid)
+                self.assertIsNotNone(result['runs'][0][name])
+
+        check(True)
+        artifacts['logical_mib'] = 1
+        check(False)
+        artifacts['logical_mib'] = 0
+        for parent, key in counts + ((artifacts, 'logical_mib'), (artifacts, 'duration_ms')):
+            original = parent.pop(key)
+            with self.subTest(missing=key):
+                check(False)
+            mismatched = (1,) if key not in ('logical_mib', 'duration_ms') else ()
+            for value in (None, False, 0.0, '0', -1, 2**63) + mismatched:
+                with self.subTest(field=key, value=value):
+                    parent[key] = value
+                    check(False)
+            parent[key] = original
+        for parent, key in ((doc, 'volume'), (doc, 'restored_state'), (doc['receipt'], 'artifacts')):
+            original = parent[key]
+            parent[key] = [1]
+            with self.subTest(malformed=key):
+                check(False)
+            parent[key] = original
+        before = d / 'observe-before.json'
+        inventory = doc_of(before.read_text())
+        for encrypted in (False, True):
+            inventory['entries'][1]['encrypted'] = doc['entry_record']['encrypted'] = encrypted
+            before.write_text(json.dumps(inventory) + '\n')
+            for n in (0, 3, 100000, 100001):
+                with self.subTest(encrypted=encrypted, count=n):
+                    for parent, key in counts:
+                        parent[key] = n
+                    artifacts['logical_mib'] = n * 4
+                    check(n <= 100000)
+                    if n == 3:
+                        artifacts.update(logical_mib=0, duration_ms=0)
+                        check(True)
 
     def test_restore_evidence_requires_manifest_and_receipt_pins(self):
         for case, mutate in (
@@ -1448,7 +1505,7 @@ class Record(unittest.TestCase):
         for sealed, identity, result, duration in (
                 (False, False, 'not_configured', 7), (False, True, 'not_configured', 7.1),
                 (True, False, 'not_configured', 7.5), (True, True, 'not_configured', 7.6),
-                (True, False, 'succeeded', 9), (True, True, 'failed', 9.1), (True, True, 'timed_out', 9.1)):
+                (True, False, 'succeeded', 9.25), (True, True, 'failed', 9.35), (True, True, 'timed_out', 9.35)):
             with self.subTest(sealed=sealed, identity=identity, result=result):
                 configured = result != 'not_configured'
                 schedule = {'encrypted': sealed, 'custody_identity_configured': identity, 'offsite_configured': configured}
@@ -1475,6 +1532,43 @@ class Record(unittest.TestCase):
         self.assertIsNone(record.backup_duration_s(
             {'encrypted': False, 'offsite': {'result': 'failed'}, 'stages': backup_stages(offsite=True)},
             {'encrypted': False, 'offsite_configured': True, 'custody_identity_configured': False}))
+
+    def test_offsite_seal_recheck_in_every_observation(self):
+        d = self.evidence()
+        objectives = {'rpo_s': 88209, 'rto_s': 60, 'decided_by': 'fixture'}
+        for path in d.glob('observe-*.json'):
+            doc = doc_of(path.read_text())
+            doc['schedule'].update(encrypted=True, offsite_configured=True)
+            doc['status'].update(encrypted=True, offsite={'result': 'succeeded'},
+                                 stages=backup_stages(sealed=True, offsite=True))
+            path.write_text(json.dumps(doc) + '\n')
+        # The 250 ms local recheck alone takes this sample over the objective.
+        result = self.evaluate(d, objectives=objectives)
+        self.assertEqual(result['failures'], [])
+        self.assertEqual(result['measured']['schedule_worst_case_rpo_s'], 88209.25)
+        self.assertIs(result['objectives']['rpo_met'], False)
+
+        for observation, outcome in (('before', 'succeeded'), ('after-r1', 'failed'), ('final', 'timed_out')):
+            path = d / ('observe-%s.json' % observation)
+            doc = doc_of(path.read_text())
+            status = doc['status']
+            status['offsite']['result'] = outcome
+            stages = status['stages']
+            self.assertEqual([s['name'] for s in stages[-3:]], ['offsite', 'recheck_seal', 'retention'])
+            hook, recheck, retention = stages[-3:]
+            for case, tail in (('missing', [hook, retention]),
+                               ('duplicate', [hook, recheck, recheck, retention]),
+                               ('before hook', [recheck, hook, retention])):
+                with self.subTest(observation=observation, case=case):
+                    status['stages'] = stages[:-3] + tail
+                    path.write_text(json.dumps(doc) + '\n')
+                    result = self.evaluate(d, objectives=objectives)
+                    self.assertEqual(result['drill'], 'fail')
+                    self.assertIsNone(result['measured']['schedule_worst_case_rpo_s'])
+                    self.assertEqual(result['objectives'], {'status': 'not judged: invalid backup schedule evidence'})
+            status['stages'] = stages
+            path.write_text(json.dumps(doc) + '\n')
+            self.assertEqual(self.evaluate(d, objectives=objectives)['failures'], [])
 
     def test_incomplete_schedule_stages_prevent_objective_judgment(self):
         for observation in ('before', 'after-r1', 'final'):

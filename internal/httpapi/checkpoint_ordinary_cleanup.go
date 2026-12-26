@@ -27,9 +27,15 @@ func (h *Handler) checkpointOrdinaryCleanupRequest(w http.ResponseWriter, r *htt
 	if e != nil {
 		machineError(w, e)
 	} else {
+		annotateOrdinaryCleanup(r, &v)
 		writeJSON(w, 202, map[string]any{"cleanup": v, "replayed": replay})
 	}
 	return true
+}
+
+func annotateOrdinaryCleanup(r *http.Request, v *machines.OrdinaryResumeCleanupOperation) {
+	source := &v.Command.Disposal.Command.Recovery.Command.Resume.Manifest.Source
+	annotateRecovery(r, "machine.checkpoint.ordinary-resume-cleanup", v.Command.OperationID, source.MachineID, source.NodeID)
 }
 
 // Routed only through the existing POST/JSON and authenticated-node boundary.

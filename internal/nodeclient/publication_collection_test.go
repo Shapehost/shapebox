@@ -147,7 +147,69 @@ func collectionSource(snapshot string, root, data []byte) snapshotexport.SourceS
 	return snapshotexport.SourceSpec{ProjectID: "project", SnapshotID: snapshot, SourceManifestSHA256: strings.Repeat("d", 64), Root: snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: publicationHash(root)}, Data: snapshotexport.DiskSpec{Bytes: int64(len(data)), SHA256: publicationHash(data)}}
 }
 
+func completedCollectionTombstone(c machines.PublicationCollection, result machines.PublicationCollectionResult) machines.PublicationTombstone {
+	now := time.Now().UTC()
+	return machines.PublicationTombstone{
+		PublicationID: c.PublicationID, OperationID: c.TombstoneOperationID,
+		ProjectID: c.ProjectID, NodeID: "original-source", CollectorNodeID: c.NodeID,
+		CollectedAt: &now, Collection: &result,
+	}
+}
+
+func TestPublicationCollectionAcknowledgement(t *testing.T) {
+	target := snapshotpublication.ManifestRef{
+		ID: strings.Repeat("a", 32), Version: 1, ManifestSHA256: strings.Repeat("d", 64),
+		Source: collectionSource(strings.Repeat("1", 32), []byte("root"), []byte("data")),
+	}
+	c := scaleCollection(target, nil, false)
+	result := machines.PublicationCollectionResult{
+		PublicationID: c.PublicationID, TombstoneOperationID: c.TombstoneOperationID, PlanSHA256: c.PlanSHA256,
+		Report: snapshotpublication.CollectionReport{
+			PublicationID: c.PublicationID, ManifestSHA256: target.ManifestSHA256,
+			TargetChunks: 2, DeletedChunks: 2, ManifestDeleted: true, ManifestAbsenceChecked: true,
+		},
+	}
+	if !result.ValidFor(c) {
+		t.Fatal("invalid fixture result")
+	}
+	for name, change := range map[string]func(*machines.PublicationTombstone){
+		"exact":                nil,
+		"publication":          func(v *machines.PublicationTombstone) { v.PublicationID = strings.Repeat("b", 32) },
+		"operation":            func(v *machines.PublicationTombstone) { v.OperationID = strings.Repeat("b", 32) },
+		"project":              func(v *machines.PublicationTombstone) { v.ProjectID = "another" },
+		"collector":            func(v *machines.PublicationTombstone) { v.NodeID, v.CollectorNodeID = v.CollectorNodeID, v.NodeID },
+		"revoked":              func(v *machines.PublicationTombstone) { v.RevokedAt = v.CollectedAt },
+		"revocation operation": func(v *machines.PublicationTombstone) { v.RevokeOperationID = strings.Repeat("b", 32) },
+		"uncollected":          func(v *machines.PublicationTombstone) { v.CollectedAt = nil },
+		"zero timestamp":       func(v *machines.PublicationTombstone) { v.CollectedAt = &time.Time{} },
+		"missing result":       func(v *machines.PublicationTombstone) { v.Collection = nil },
+		"plan":                 func(v *machines.PublicationTombstone) { v.Collection.PlanSHA256 = strings.Repeat("e", 64) },
+		"different accounting": func(v *machines.PublicationTombstone) {
+			v.Collection.Report.DeletedChunks--
+			v.Collection.Report.RetainedSharedChunks++
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ack := collectionAcknowledgement{Tombstone: completedCollectionTombstone(c, result)}
+			if change != nil {
+				change(&ack.Tombstone)
+			}
+			for _, replayed := range []bool{false, true} {
+				ack.Replayed = replayed
+				if ack.matches(c, result) != (change == nil) {
+					t.Fatalf("unexpected acknowledgement verdict, replayed=%t", replayed)
+				}
+			}
+		})
+	}
+}
+
 func TestPublicationCollectionWorkerReplaysLostAcknowledgement(t *testing.T) {
+	t.Run("before_commit", func(t *testing.T) { testLostCollectionAcknowledgement(t, false) })
+	t.Run("after_commit", func(t *testing.T) { testLostCollectionAcknowledgement(t, true) })
+}
+
+func testLostCollectionAcknowledgement(t *testing.T, committed bool) {
 	backend := &collectingTestBackend{publicationTestBackend: &publicationTestBackend{objects: map[string][]byte{}}}
 	engine, _ := snapshotpublication.New(backend)
 	shared := []byte("shared")
@@ -192,11 +254,15 @@ func TestPublicationCollectionWorkerReplaysLostAcknowledgement(t *testing.T) {
 			first := len(results) == 1
 			mu.Unlock()
 			if first {
-				http.Error(w, "committed reply lost", 503)
+				if committed {
+					cp.mu.Lock()
+					cp.collection = nil
+					cp.mu.Unlock()
+				}
+				http.Error(w, "completion unavailable", 503)
 				return
 			}
-			now := time.Now().UTC()
-			json.NewEncoder(w).Encode(map[string]any{"tombstone": machines.PublicationTombstone{PublicationID: idA, OperationID: collection.TombstoneOperationID, CollectedAt: &now}, "replayed": true})
+			json.NewEncoder(w).Encode(collectionAcknowledgement{Tombstone: completedCollectionTombstone(collection, in)})
 		default:
 			t.Error("unexpected path", r.URL.Path)
 			http.Error(w, "missing", 404)
@@ -218,7 +284,12 @@ func TestPublicationCollectionWorkerReplaysLostAcknowledgement(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(results) != 2 || !results[0].Report.ManifestDeleted || !results[1].Report.ManifestAbsentBefore || results[0].Report.RetainedSharedChunks != 1 {
+	want := 2
+	if committed {
+		want = 1
+	}
+	if len(results) != want || !results[0].Report.ManifestDeleted || results[0].Report.RetainedSharedChunks != 1 ||
+		(!committed && !results[1].Report.ManifestAbsentBefore) {
 		t.Fatalf("results %+v", results)
 	}
 	backend.mu.Lock()
@@ -398,8 +469,7 @@ func TestPublicationCollectionWorkerSweepsCanceledUploadDebtAndReportsIdentity(t
 						return
 					}
 					completed.Add(1)
-					now := time.Now().UTC()
-					json.NewEncoder(w).Encode(map[string]any{"tombstone": machines.PublicationTombstone{PublicationID: idC, OperationID: collection.TombstoneOperationID, CollectedAt: &now}, "replayed": false})
+					json.NewEncoder(w).Encode(collectionAcknowledgement{Tombstone: completedCollectionTombstone(collection, in)})
 				default:
 					t.Error("unexpected path", r.URL.Path)
 					http.Error(w, "missing", 404)

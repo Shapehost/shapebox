@@ -96,5 +96,8 @@ func printSnapshotRecovery(out io.Writer, raw json.RawMessage) error {
 		}
 		actions(r.Actions)
 	}
+	if v.NextRestoreBefore != "" {
+		fmt.Fprintf(out, "For older imports, run snapshot-recovery again with --restore-before %s\n", v.NextRestoreBefore)
+	}
 	return nil
 }

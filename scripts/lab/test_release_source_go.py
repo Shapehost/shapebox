@@ -20,10 +20,18 @@ NOTICE = (RULE + b'COMPONENTS\n' + RULE
 
 
 def creation(commit):
-    return {'comment': ('Generated from the Go build info embedded in the binary and from vendored-library '
+    return {'created': '1970-01-01T00:00:00Z', 'creators': ['Tool: shapebox-release-build'],
+            'comment': ('Generated from the Go build info embedded in the binary and from vendored-library '
                         f'provenance files in the clean source checkout at {commit}. '
                         'The timestamp is a fixed epoch for reproducibility, not the build time. '
                         'Licenses are not legal conclusions.')}
+
+
+def invalid_dependency_metadata(package):
+    for field, values in [('filesAnalyzed', (None, True, 0, 'false')), ('copyrightText', (None, '', 'other'))]:
+        yield field, 'absent', {k: v for k, v in package.items() if k != field}
+        for value in values:
+            yield field, value, dict(package, **{field: value})
 
 
 def purl(locator):
@@ -44,12 +52,13 @@ def inventory(name, *, with_dep=False):
                              externalRefs=[purl('pkg:golang/example.org/dep@v1.2.3')],
                              sourceInfo=f'Go module hash {H1} (go.sum h1, verified against the module cache).'))
     for package in packages[1:]:
-        package.update(licenseDeclared='NOASSERTION', licenseConcluded='NOASSERTION',
+        package.update(copyrightText='NOASSERTION', filesAnalyzed=False,
+                       licenseDeclared='NOASSERTION', licenseConcluded='NOASSERTION',
                        comment='License file(s) recognized by heuristic text match, not legal review: BSD-3-Clause.')
     edges = [dict(relationshipType='DESCRIBES', spdxElementId='SPDXRef-DOCUMENT', relatedSpdxElement='root')]
     edges.extend(dict(relationshipType='STATIC_LINK', spdxElementId='root', relatedSpdxElement=p['SPDXID'])
                  for p in packages[1:])
-    return dict(creationInfo=creation(REV), SPDXID='SPDXRef-DOCUMENT', spdxVersion='SPDX-2.3',
+    return dict(creationInfo=creation(REV), dataLicense='CC0-1.0', SPDXID='SPDXRef-DOCUMENT', spdxVersion='SPDX-2.3',
                 name=f'shapebox-v1.0.0-linux-amd64-{name}',
                 documentNamespace=f'https://spdx.invalid/shapebox/v1.0.0/{name}/{digest}',
                 packages=packages, relationships=edges)
@@ -83,6 +92,35 @@ class GoNotices(unittest.TestCase):
     def test_shared_licence_and_unused_sum(self):
         sums = SUMS + f'example.org/testonly v1.0.0 {H1}\n'.encode()
         self.assertEqual(self.check(sums=sums), {'binaries': 5, 'go_modules': 1})
+
+    def test_spdx_producer_metadata(self):
+        creator = 'Tool: shapebox-release-build'
+        for binary in BINS:
+            for field, invalid in [('dataLicense', (None, 'MIT')),
+                                   ('created', (None, '2026-01-01T00:00:00Z', 0)),
+                                   ('creators', (None, creator, [], ['Tool: other'], [creator, creator]))]:
+                doc = inventory(binary)
+                target = doc if field == 'dataLicense' else doc['creationInfo']
+                del target[field]
+                with self.subTest(binary=binary, field=field, case='absent'):
+                    with self.assertRaisesRegex(ValueError, 'SPDX producer metadata'):
+                        self.check(**{binary: doc})
+                for value in invalid:
+                    target[field] = value
+                    with self.subTest(binary=binary, field=field, value=value):
+                        with self.assertRaisesRegex(ValueError, 'SPDX producer metadata'):
+                            self.check(**{binary: doc})
+
+    def test_go_dependency_metadata(self):
+        for binary in BINS:
+            doc = inventory(binary)
+            for i, package in enumerate(doc['packages'][1:], 1):
+                for field, value, bad in invalid_dependency_metadata(package):
+                    doc['packages'][i] = bad
+                    with self.subTest(binary=binary, module=package['name'], field=field, value=value):
+                        with self.assertRaisesRegex(ValueError, 'SPDX dependency metadata'):
+                            self.check(**{binary: doc})
+                doc['packages'][i] = package
 
     def test_go_download_location(self):
         for binary in BINS:
@@ -226,6 +264,33 @@ class GoNotices(unittest.TestCase):
                     identity = element['SPDXID']
                     with self.subTest(binary=binary, field=field, identity=identity), self.assertRaises(ValueError):
                         self.check(**{binary: dict(doc, **{field: [dict(SPDXID=identity)]})})
+
+    def test_stdlib_has_no_module_source_claim(self):
+        for binary in BINS:
+            for claim in (None, False, '', 'Go module hash ' + H1 + ' (go.sum h1, verified against the module cache).'):
+                doc = inventory(binary)
+                doc['packages'][1]['sourceInfo'] = claim
+                with self.subTest(binary=binary, claim=claim), self.assertRaises(ValueError):
+                    self.check(**{binary: doc})
+
+    def test_extra_relationships_cannot_contradict_static_links(self):
+        for binary in BINS:
+            doc = inventory(binary)
+            # Keep every real edge so a missing required link cannot explain refusal.
+            for link in doc['relationships'][1:]:
+                target = link['relatedSpdxElement']
+                for relation, source, dest in (
+                        ('DYNAMIC_LINK', 'root', target),
+                        ('UNKNOWN', 'root', target),
+                        ('CONTAINS', 'missing', target),
+                        ('CONTAINS', target, 'missing')):
+                    extra = dict(relationshipType=relation, spdxElementId=source, relatedSpdxElement=dest)
+                    with self.subTest(binary=binary, edge=extra), self.assertRaises(ValueError):
+                        self.check(**{binary: dict(doc, relationships=[*doc['relationships'], extra])})
+                if binary != 'control-plane':
+                    extra = dict(link, relationshipType='CONTAINS')
+                    with self.subTest(binary=binary, edge=extra), self.assertRaises(ValueError):
+                        self.check(**{binary: dict(doc, relationships=[*doc['relationships'], extra])})
 
     def test_missing_duplicate_or_wrong_static_link(self):
         doc = inventory('shapebox')
