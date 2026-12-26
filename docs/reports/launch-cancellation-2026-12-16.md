@@ -256,3 +256,32 @@ At `73789f714` the [isolated Linux job](https://github.com/Shapehost/shapebox/ac
 passed `retry`, `changed_command` and `other_successor`. The exact retry
 stopped at profile validation as expected. Successful admission, a real
 VM restart and installed cleanup remain open.
+
+## Interrupted create on 26 December
+
+At `71c6c0cfc` the [offline review](../../scripts/lab/r8_create_review.py)
+accepted data verification time during the Firecracker copy and an initrd
+copy as the longest interval during the root clone. Both would require
+work after the reported interruption. The reviewer now rejects both.
+A temporary comparison fed 156 simulated Go timer events and their
+legacy projections to the reviewer. All passed across four timing
+patterns at all 19 stops without an initrd and 20 with one. This checks
+rounding and ordering with a simulated clock.
+
+The helper checks the deadline when workspace creation returns, before
+the kernel copy starts. Copy and clone check again after changing file
+ownership and before changing mode. A blocking call can still overrun.
+The launch timing race tests passed and the Linux tests compiled.
+The new Linux executable and disk cases await execution. They check
+that cancellation preserves the original mode using the same owner.
+They cannot independently confirm the ownership syscall ran.
+
+The [reservation test](../../internal/machines/start_retry_integration_test.go)
+passed three race runs on PostgreSQL 16.16. Both a rollback and a lost
+commit reply returned an empty grant. Retrying the acknowledged create
+preserved the receipt and reservation. Fresh authorization succeeded
+before the running observation and was refused afterwards. Stop
+completion released compute and delete completion released disk.
+Replaying deletion preserved the release time. The observations were
+synthetic. The original timeout remains unexplained and installed
+launch, cleanup and resource absence still need independent evidence.

@@ -11,13 +11,14 @@ import (
 	"flag"
 	"io"
 	"iter"
+	"math"
 	"strconv"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
 )
 
-const retainedUsage = "usage: shapebox audit review-retained --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX --rows FILE --rows-sha256 HEX [--rows-bytes N] --head-seq N --head-hash HEX (--genesis | --previous-boundary N) --proposed-cut N --checked-at UTC [--require-exact-age-cut]"
+const retainedUsage = "usage: shapebox audit review-retained --installation-id HEX --public-key HEX --checkpoints FILE --sha256 HEX --rows FILE --rows-sha256 HEX [--rows-bytes N] --head-seq N --head-hash HEX (--genesis | --previous-boundary N) --proposed-cut N --checked-at UTC [--require-exact-age-cut [--retained-rows-pin]]"
 
 var errRetainedInput = errors.New("retained audit evidence invalid or does not match independent pins")
 
@@ -38,15 +39,9 @@ func auditReviewRetained(args []string, out io.Writer) error {
 		exactBytes = n
 		return nil
 	})
-	exactAge := requireExactAgeCutFlag(flags, retainedUsage)
-	var genesis bool
-	flags.BoolFunc("genesis", "", func(value string) error {
-		if genesis || value != "true" {
-			return usage
-		}
-		genesis = true
-		return nil
-	})
+	exactAge := auditSwitch(flags, "require-exact-age-cut")
+	pinRetained := auditSwitch(flags, "retained-rows-pin")
+	genesis := auditSwitch(flags, "genesis")
 	var checked time.Time
 	auditEvidenceFlags(flags, usage,
 		map[string]*string{"checkpoints": &checkpoints, "rows": &rows},
@@ -79,13 +74,19 @@ func auditReviewRetained(args []string, out io.Writer) error {
 	if *exactAge {
 		required++
 	}
+	if *pinRetained {
+		if !*exactAge || cut == math.MaxInt64 {
+			return usage
+		}
+		required++
+	}
 	if exactBytes != 0 {
 		required++
 	}
 	if flags.NFlag() != required {
 		return usage
 	}
-	if genesis == (previous > 0) || previous > cut || cut > head {
+	if *genesis == (previous > 0) || previous > cut || cut > head {
 		return usage
 	}
 	raw, err := readOwnedFileBounds(checkpoints, 1, audit.MaxCheckpointBytes, 0077, errRetainedInput)
@@ -108,16 +109,20 @@ func auditReviewRetained(args []string, out io.Writer) error {
 	// Never emit a report until the streamed bytes, signed chain and final
 	// descriptor metadata all match the independently supplied evidence.
 	var review audit.ExpiryReview
+	var suffix *audit.RowsPin
+	if *pinRetained {
+		suffix = &audit.RowsPin{HeadHash: hex.EncodeToString(headHash[:])}
+	}
 	err = withOwnedFileBounds(rows, minimum, limit, 0077, errRetainedInput, func(input io.Reader) error {
 		digest := sha256.New()
-		events := retainedRows(io.TeeReader(input, digest))
+		events := retainedRows(io.TeeReader(input, digest), cut, suffix)
 		var scanErr error
-		if genesis {
+		if *genesis {
 			review, scanErr = audit.ReviewExpiryBoundary(context.Background(), id, key, history, checked, cut, events)
 		} else {
 			review, scanErr = audit.ReviewRetainedExpiryBoundary(context.Background(), id, key, history, checked, previous, cut, events)
 		}
-		if scanErr != nil || !bytes.Equal(digest.Sum(nil), rowPin[:]) {
+		if scanErr != nil || !bytes.Equal(digest.Sum(nil), rowPin[:]) || (suffix != nil && suffix.Bytes > 64<<30) {
 			return errRetainedInput
 		}
 		return nil
@@ -136,8 +141,8 @@ func auditReviewRetained(args []string, out io.Writer) error {
 		HeadHash   string `json:"head_hash"`
 	}{
 		checkpointReport: checkpointReport{
-			ExactAgeCut: *exactAge,
-			Result:      audit.ResultPass, Installation: hex.EncodeToString(id[:]), InitialKeyID: hex.EncodeToString(keyID[:]),
+			ExactAgeCut: *exactAge, RetainedRowsPin: suffix,
+			Result: audit.ResultPass, Installation: hex.EncodeToString(id[:]), InitialKeyID: hex.EncodeToString(keyID[:]),
 			Digest: hex.EncodeToString(checkpointPin[:]), LastSignedSeq: &head, UnsignedEvents: &unsigned, ProposedCut: &review,
 		},
 		RowsSHA256: hex.EncodeToString(rowPin[:]), HeadHash: hex.EncodeToString(headHash[:]),
@@ -146,14 +151,15 @@ func auditReviewRetained(args []string, out io.Writer) error {
 
 // Require exactly json.Marshal(audit.Row), including zero fields. This rejects
 // aliases, duplicates, unknown keys and alternate representations of bytes.
-func retainedRows(input io.Reader) iter.Seq2[audit.Row, error] {
+func retainedRows(input io.Reader, cut int64, suffix *audit.RowsPin) iter.Seq2[audit.Row, error] {
 	return func(yield func(audit.Row, error) bool) {
 		// ScanLines would silently strip CR from noncanonical CRLF input.
+		kept := sha256.New()
 		r := bufio.NewReaderSize(input, (64<<10)+1)
 		for {
 			line, readErr := r.ReadSlice('\n')
 			if readErr == io.EOF && len(line) == 0 {
-				return
+				break
 			}
 			if readErr != nil && readErr != io.EOF {
 				yield(audit.Row{}, errRetainedInput)
@@ -170,9 +176,21 @@ func retainedRows(input io.Reader) iter.Seq2[audit.Row, error] {
 				yield(audit.Row{}, errRetainedInput)
 				return
 			}
-			if !yield(row, nil) || readErr == io.EOF {
+			if !yield(row, nil) {
 				return
 			}
+			// The input pin covers the original bytes, including any missing
+			// final newline. The independent suffix always uses one LF per row.
+			if suffix != nil && row.Seq > cut {
+				kept.Write(append(encoded, '\n'))
+				suffix.Bytes += int64(len(encoded)) + 1
+			}
+			if readErr == io.EOF {
+				break
+			}
+		}
+		if suffix != nil {
+			suffix.SHA256 = hex.EncodeToString(kept.Sum(nil))
 		}
 	}
 }

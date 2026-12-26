@@ -1308,7 +1308,7 @@ Pass: the operation succeeds; `observe-runtime.sh` [G5] shows no VMM for the
 machine; `observe-holds.sh` [G5] shows the checkpoint reservation held.
 `CHECKPOINT` is the checkpoint ID: the suspend's checkpoint, which
 `vmctl user checkpoint` needs as `--checkpoint` (without it vmctl refuses
-`checkpoint ID required`, `internal/userclient/client.go:324-326`). `OWNER` is
+`checkpoint ID required`, `internal/userclient/client.go:351-353`). `OWNER` is
 `checkpoint-1.json`'s `suspend_receipt.manifest.source.disk_owner_operation_id`:
 the create operation, and the fleet owner whose workspace
 `<workspace>/fleet/<OWNER>` holds the checkpoint store
