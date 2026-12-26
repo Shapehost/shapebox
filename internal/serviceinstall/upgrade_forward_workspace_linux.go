@@ -24,7 +24,8 @@ func runInstalledForwardFreeze(ctx context.Context, data, dir, units, config *os
 // and freezer descriptors. A returned snapshot cannot authorize reentry.
 func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config *os.File, reviewed string, authenticated *upgradeJournalSnapshot, evidence upgradePlanEvidence, helper upgradeHelperProcess, publish func(context.Context) error, exclusive func(context.Context) error, handoff *freezeHandoff) error {
 	if handoff != nil {
-		// Stage one cannot yet measure an envelope with the node stopped.
+		// The stopped stack cannot release a running node. The modern
+		// rollback hold and independent confirmation are still required.
 		// Refuse before publishing intent or performing any service operation.
 		if publish != nil || handoff.backupRoot == nil || handoff.input.backups != nil || len(handoff.input.prior) != 0 || handoff.source == nil || handoff.target != (upgradeJournalStamp{}) || handoff.stageDir == nil || handoff.opt == nil || handoff.prepare == nil || handoff.terminal.Valid() || evidence.Generation.ResourceEnvelope != nil || evidence.Installed.Config.ResourceEnvelope {
 			return ErrRecoveryRequired

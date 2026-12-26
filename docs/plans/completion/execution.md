@@ -12156,3 +12156,21 @@ a different invocation, changed limits and loss of the rollback intent.
 Execution on Linux remains pending. These simulated observations do
 not establish an installed rollback. The live writer still needs the
 locked callback, running generation check and independent confirmation.
+
+## Locked Stage 1 observation on 26 December
+
+Both [audit unit tests](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501404807)
+and the PostgreSQL other job originally failed on the administrator
+checks. The replacement jobs 160509039639 and 160509039872 for
+`8e3254362` passed.
+
+The installer passes the original settled replay and reviewed digest
+to the writer and checks the expected journal around the resource
+scans. Linux AMD64 cross-compilation of the installer tests and Bash
+syntax validation passed. The Linux service suite requires eight
+locked journal cases, eighteen target continuity cases, receipt
+replacement before replay, restored dispatch and refusal without a
+continuity observer. Runtime results remain pending. The installed
+envelope preflight remains closed pending the independent operator
+channel and modern rollback hold. No installed drill or gate closure
+is claimed.

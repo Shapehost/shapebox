@@ -91,7 +91,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		}
 		return upgradeGenesisObservation{NodeID: pins.node, RuntimeTrustSHA256: hash(trust), CertificateExpires: expires, Host: host, Helper: generation}, nil
 	}
-	err = w.withLockedProposal(ctx, data, a.opt, s, prior, rows, next, reviewed, &approval, observe, func(before *upgradeJournalSnapshot, verified upgradePlanEvidence, pins upgradeHistoryPins) error {
+	err = w.withLockedProposal(ctx, data, a.opt, s, prior, rows, next, reviewed, &approval, observe, func(before *upgradeJournalSnapshot, verified upgradePlanEvidence, pins upgradeHistoryPins, settled upgradeReplayHistory) error {
 		p := verified.Installed
 		proof := upgradeHistoricalProof{upgradePlanEvidence: verified}
 		if intact(ctx) != nil || checkUpgradeConfig(ctx, p, s.Initial) != nil || checkUpgradeOriginals(ctx, a.units, a.config, proof, s.Initial) != nil {
@@ -124,7 +124,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			return ErrRecoveryRequired
 		}
 		h.stageDir, h.backupRoot = stage, backups
-		h.input = upgradeCompletionInput{initial: s.Initial, pins: pins}
+		h.input = upgradeCompletionInput{initial: s.Initial, pins: pins, settled: settled, reviewed: reviewed}
 		return runInstalledForwardFreezeThen(ctx, data, a.freezeDir, a.units, a.config, next.Plan, after, verified, live.process, nil, intact, &h)
 	})
 	if err != nil {

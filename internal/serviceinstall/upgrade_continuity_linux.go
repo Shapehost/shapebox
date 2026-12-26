@@ -56,6 +56,7 @@ type upgradeResourceReview struct {
 	observe  func(context.Context) (stoppedUpgradeUnits, error)
 	clock    func() time.Time
 	restored *restoredResourcePin
+	target   *targetResourcePin
 }
 
 // The active writer supplies the original, authenticated rollback tail
@@ -88,12 +89,45 @@ func restoredResourceContinuity(root *os.File, prior upgradeReplayHistory, tail 
 	}
 }
 
+type targetResourcePin struct {
+	first      stoppedUpgradeUnits
+	dev, ino   uint64
+	executable upgradeJournalStamp
+}
+
+// Construct a fresh check for each locked scan. The writer may advance
+// from helper_started to helper_verified between calls, never during the
+// two observations of a single invocation.
+func targetResourceContinuity(root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess, target upgradeJournalStamp) func(context.Context, stoppedUpgradeUnits, uint64, uint64) error {
+	var records map[string]string
+	if len(tail.Records) == 9 || len(tail.Records) == 10 {
+		records = maps.Clone(tail.Records)
+	}
+	return func(ctx context.Context, first stoppedUpgradeUnits, dev, ino uint64) error {
+		if records == nil || !maps.Equal(records, tail.Records) {
+			return ErrRecoveryRequired
+		}
+		installed, ok := upgradedPlan(tail.Proof.Installed, tail.Proof.Manifest)
+		if !ok || installed.Agent.SHA256 != first.process.digest {
+			return ErrRecoveryRequired
+		}
+		r := upgradeResourceReview{
+			original: original, clock: time.Now, probe: installedWorkspaceProbe(installed),
+			target: &targetResourcePin{first, dev, ino, target},
+			observe: func(step context.Context) (stoppedUpgradeUnits, error) {
+				return observeStoppedUpgrade(step, installed.Agent.SHA256, installed)
+			},
+		}
+		return r.review(ctx, root, prior, tail)
+	}
+}
+
 // Only the two rollback branches taken by the active writer can reach
 // Stage 1. The historical rollback reader also recognizes other prefixes.
 func (r upgradeResourceReview) checkPrefix(prior upgradeReplayHistory, tail upgradeInterruptedTail) error {
 	if r.restored != nil {
 		n := len(tail.Records) - 2 // Exclude the plan and rollback intent.
-		if n != 6 && n != 8 {
+		if r.target != nil || n != 6 && n != 8 {
 			return ErrRecoveryRequired
 		}
 		return checkUpgradeRollbackIntent(prior, tail)
@@ -101,6 +135,12 @@ func (r upgradeResourceReview) checkPrefix(prior upgradeReplayHistory, tail upgr
 	disposition, err := classifyUpgradeInterruption(prior, tail)
 	if err != nil {
 		return ErrRecoveryRequired
+	}
+	if r.target != nil {
+		if disposition != upgradeInspectBackups || len(tail.Records) != 9 && len(tail.Records) != 10 {
+			return ErrRecoveryRequired
+		}
+		return nil
 	}
 	if _, started := tail.Records["helper_started.json"]; started {
 		if disposition != upgradeInspectBackups || len(tail.Records) != 9 {
@@ -163,6 +203,17 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 			return ErrRecoveryRequired
 		}
 	}
+	if pin := r.target; pin != nil {
+		p := pin.first.process
+		if pin.dev != g.CgroupDevice || !pin.first.helper.validInvocation() ||
+			p.start <= r.original.start || p.digest != plan.Binding.TargetAgentSHA256 ||
+			p.executable != pin.executable || pin.executable.Size != plan.Binding.TargetAgentSize {
+			return ErrRecoveryRequired
+		}
+		if _, err := expectedUpgradeGeneration(plan, tail.Proof, false, pin.ino); err != nil {
+			return ErrRecoveryRequired
+		}
+	}
 	if limit, ok := helperMemoryLimit(tail.Proof.Installed); ok && groups[2].MemoryMax != strconv.FormatUint(limit, 10) {
 		return ErrRecoveryRequired
 	}
@@ -183,6 +234,10 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 		if pin := r.restored; pin != nil {
 			// Each sample must match the restored source, even if
 			// the failed candidate left a helper_started record.
+			if !o.sameStoppedStart(pin.first, hostTotal) {
+				return ErrRecoveryRequired
+			}
+		} else if pin := r.target; pin != nil {
 			if !o.sameStoppedStart(pin.first, hostTotal) {
 				return ErrRecoveryRequired
 			}
@@ -213,6 +268,10 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 			return ErrRecoveryRequired
 		}
 		if pin := r.restored; pin != nil {
+			if current[2] != pin.ino {
+				return ErrRecoveryRequired
+			}
+		} else if pin := r.target; pin != nil {
 			if current[2] != pin.ino {
 				return ErrRecoveryRequired
 			}

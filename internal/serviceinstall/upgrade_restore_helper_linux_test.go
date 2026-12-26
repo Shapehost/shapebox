@@ -10,17 +10,20 @@ import (
 
 func TestStartRestoredHelper(t *testing.T) {
 	for _, name := range []string{
-		"stable", "wrong_stop", "changed_stop", "prepare", "lost_reply", "dispatch_timeout",
+		"envelope", "missing_continuity", "stable", "wrong_stop", "changed_stop", "prepare", "lost_reply", "dispatch_timeout",
 		"node_transition", "node_control", "forwarding_control", "late_authority", "probe_timeout", "canceled",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
-			f.e.Installed.Config.ResourceEnvelope = false
-			f.e.Installed = sealFixture(f.e.Installed)
-			f.b.FromPlanSHA256 = f.e.Installed.Digest
-			f.e.Generation.ResourceEnvelope = nil
-			f.b.GenerationSHA256 = f.e.Generation.SHA256()
-			f.a.GenerationSHA256 = f.b.GenerationSHA256
+			envelope := name == "envelope" || name == "missing_continuity"
+			if !envelope {
+				f.e.Installed.Config.ResourceEnvelope = false
+				f.e.Installed = sealFixture(f.e.Installed)
+				f.b.FromPlanSHA256 = f.e.Installed.Digest
+				f.e.Generation.ResourceEnvelope = nil
+				f.b.GenerationSHA256 = f.e.Generation.SHA256()
+				f.a.GenerationSHA256 = f.b.GenerationSHA256
+			}
 			var auth upgradeAuthorization
 			if !canonicalUpgradeRecord(string(f.sign(t)), &auth) {
 				t.Fatal("invalid fixture authorization")
@@ -123,6 +126,28 @@ func TestStartRestoredHelper(t *testing.T) {
 					return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: g, SHA256: g.SHA256()}, nil
 				},
 			}
+			continuity := 0
+			if envelope {
+				sample.helper.started = from + 50
+				sample.helper.invocation = "0123456789abcdef0123456789abcdef"
+				health.generation = nil
+				health.stack.probe = func(_ context.Context, pid int) (hostruntime.StoppedStackObservation, error) {
+					probes++
+					if pid != proc.pid || continuity != 1 {
+						t.Fatal("unbound stack")
+					}
+					return hostruntime.StoppedStackObservation{Version: 1, Scope: "stopped_stack_observation", SHA256: g.StoppedStackSHA256()}, nil
+				}
+				if name == "envelope" {
+					health.stack.continuity = func(_ context.Context, first stoppedUpgradeUnits, d, i uint64) error {
+						continuity++
+						if first != sample || d != g.CgroupDevice || i != g.CgroupInode {
+							t.Fatal("unbound continuity")
+						}
+						return nil
+					}
+				}
+			}
 			check := func(context.Context) error {
 				if name == "late_authority" && starts != 0 {
 					return ErrRecoveryRequired
@@ -132,15 +157,18 @@ func TestStartRestoredHelper(t *testing.T) {
 			got, digest, err := startRestoredHelper(ctx, proof, plan, original, stopped, dispatch, health, check)
 			wantStarts, wantProbes := 1, 0
 			switch name {
-			case "wrong_stop", "changed_stop", "prepare", "canceled":
+			case "missing_continuity", "wrong_stop", "changed_stop", "prepare", "canceled":
 				wantStarts = 0
-			case "stable", "probe_timeout":
+			case "envelope", "stable", "probe_timeout":
 				wantProbes = 1
 			}
 			if starts != wantStarts || probes != wantProbes {
 				t.Fatal("unexpected start or probe count", starts, probes)
 			}
-			if name == "stable" {
+			if name == "envelope" && continuity != 3 {
+				t.Fatal("continuity checks", continuity)
+			}
+			if name == "stable" || name == "envelope" {
 				if err != nil || got != sample || digest != g.SHA256() {
 					t.Fatal("missing source health", err)
 				}

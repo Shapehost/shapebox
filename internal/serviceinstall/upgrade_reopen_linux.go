@@ -36,6 +36,15 @@ func recordRollbackIntent(ctx context.Context, s *terminalStage, authenticated *
 }
 
 func appendStoppedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, rollback bool, check func(context.Context) error, syncFile func(*os.File) error, lock *upgradeAgentLock) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
+	if check == nil {
+		return nil, nil, ErrRecoveryRequired
+	}
+	return appendCheckedJournal(ctx, s, authenticated, proof, plan, next, rollback, func(step context.Context, _ *upgradeJournalSnapshot) error { return check(step) }, syncFile, lock)
+}
+
+// Pass the writer's expected snapshot on both sides of the durable append.
+// A callback must never promote an independent rescan to trusted history.
+func appendCheckedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, rollback bool, check func(context.Context, *upgradeJournalSnapshot) error, syncFile func(*os.File) error, lock *upgradeAgentLock) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
 	if (next < 0 || next > 9) || upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
 		return nil, nil, ErrRecoveryRequired
 	}
@@ -70,7 +79,7 @@ func appendStoppedJournal(ctx context.Context, s *terminalStage, authenticated *
 	if !rollback && next == 9 {
 		pending = &pendingPublication{upgradegrant.Pending{Authorization: intent.Binding.AuthorizationSHA256, Plan: intent.Binding.PlanSHA256}, lock}
 	}
-	return appendClosedRecord(ctx, s, expected, name, intent.Stage+".json", raw, next <= 1, pending, check, syncFile)
+	return appendClosedRecord(ctx, s, expected, name, intent.Stage+".json", raw, next <= 1, pending, func(step context.Context) error { return check(step, expected) }, syncFile)
 }
 
 // The writer supplies a private copy of the exact journal it just

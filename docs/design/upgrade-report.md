@@ -1495,6 +1495,23 @@ device. Both samples around each node-account probe must match the
 Stage 1 invocation, process and resource limits. A change to the
 journal invalidates the observation.
 
-The writer still needs to supply the locked journal and recheck live
-files and marker absence. Keep the node on hold until the full running
+Keep the node on hold until the full running
 generation matches and the control plane confirms the restored restart.
+
+### Locked Stage 1 checks
+
+The [active writer](../../internal/serviceinstall/upgrade_writer_stack_linux.go)
+uses the settled attempts from the same authenticated replay that
+approved the proposal. The operator supplies the reviewed plan digest
+independently. Before and after each resource observation the writer
+checks DATA ownership, the stopped agent, marker absence, the protected
+files and the exact journal. During the forward append it supplies the
+expected inventory on each side of the write. A scan alone cannot
+authorize an advance from `helper_started` to `helper_verified`.
+Rollback keeps its original intent and never writes a forward stage.
+
+The installed preflight and freeze handoff continue to refuse envelope
+apply before mutation. The stopped observations produce only the
+expected running digest. Enabling apply still requires the installed
+operator channel, a held modern source restart, the full running check
+and independent proof before release in both directions.

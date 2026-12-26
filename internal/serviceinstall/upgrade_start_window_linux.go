@@ -75,8 +75,13 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return zero, ErrRecoveryRequired
 	}
 	if !original.pinned() || original.digest != proof.Generation.HelperSHA256 || original.digest != proof.Installed.Agent.SHA256 ||
-		proof.Generation.ResourceEnvelope != nil || proof.Installed.Config.ResourceEnvelope || !rollbackRootMatches(opt, "/opt") || len(last) < 6 {
+		(proof.Generation.ResourceEnvelope != nil) != proof.Installed.Config.ResourceEnvelope || freezer == nil || freezer.root == nil || !rollbackRootMatches(opt, "/opt") || len(last) < 6 {
 		return zero, ErrRecoveryRequired
+	}
+	if proof.Generation.ResourceEnvelope != nil {
+		if !stoppedUpgradeRoot(freezer.root) || !in.matchesSettledPlan(proof, last) {
+			return zero, ErrRecoveryRequired
+		}
 	}
 	releases := interruptedReleases{opt: opt}
 	scan := func(step context.Context, verify bool) (interruptedReleaseStamps, error) {
@@ -184,6 +189,9 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			},
 		}
 		health := helperHealthReview{clock: nodeHealthUsec, observe: observeStoppedUpgrade, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
+		if proof.Generation.ResourceEnvelope != nil {
+			health.stack = in.writerStack(freezer.root, proof, plan, original, true, func() *upgradeJournalSnapshot { return restored.journal }, protected)
+		}
 		health.cgroup = func() (uint64, uint64, error) {
 			dev, ino, e := runningUpgradeCgroup()
 			if ino == inode {
@@ -279,13 +287,25 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return now, nil
 	}
 	health := helperHealthReview{clock: nodeHealthUsec, observe: observe, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
+	currentJournal := started
+	if proof.Generation.ResourceEnvelope != nil {
+		health.stack = in.writerStack(freezer.root, proof, plan, original, false, func() *upgradeJournalSnapshot { return currentJournal }, func(step context.Context) error {
+			if swapCheck(step) != nil {
+				return ErrRecoveryRequired
+			}
+			return protected(step)
+		})
+	}
 	var failed stoppedUpgradeUnits
 	var inode uint64
 	health.failedProbe = func(sample stoppedUpgradeUnits, group uint64) { failed, inode = sample, group }
 	var afterHelper *upgradeJournalSnapshot
 	recordHelper := func(step context.Context, stable func(context.Context) error) error {
 		var writeErr error
-		afterHelper, writeErr = recordHelperVerified(step, in.stage, started, proof, plan, stable, (*os.File).Sync)
+		afterHelper, _, writeErr = appendCheckedJournal(step, in.stage, started, proof, plan, 8, false, func(current context.Context, expected *upgradeJournalSnapshot) error {
+			currentJournal = expected
+			return stable(current)
+		}, (*os.File).Sync, nil)
 		return writeErr
 	}
 	verified, verifiedGeneration, err := health.verify(ctx, proof, plan, target, original, from, protected, recordHelper)
