@@ -147,6 +147,78 @@ class RecordedRunTests(unittest.TestCase):
         with self.assertRaisesRegex(cp.ReceiptError, "run_checkpoint_cycles"):
             self.build()
 
+    def test_guest_sessions_need_own_successful_session_actions(self):
+        for workers in (True, None, -1, 257):
+            with self.subTest(workers=workers), self.assertRaisesRegex(cp.ReceiptError, "session_workers"):
+                self.build(dict(self.run, session_workers=workers))
+        run = dict(self.run, session_workers=256)
+        check = dict(name="run_guest_sessions", target="v1", status="pass", final=1)
+        with self.assertRaisesRegex(cp.ReceiptError, "run_guest_sessions"):
+            self.build(run)
+        self.rep["checks"].append(check)
+        # Neither the browser stream nor ordinary execs supply a guest session.
+        action = self.rep["actions"][1]
+        action.update(action="exec", failures=1, errors={"exec": 1})
+        with self.assertRaisesRegex(cp.ReceiptError, "run_guest_sessions"):
+            self.build(run)
+        action["action"] = "session"
+        self.assertTrue(self.build(run))
+        with self.assertRaisesRegex(cp.ReceiptError, "run_guest_sessions"):
+            self.build(dict(run, session_workers=0))
+        without_check = dict(self.rep, checks=self.rep["checks"][:-1])
+        for disabled in (self.run, dict(run, session_workers=0)):
+            with self.assertRaisesRegex(cp.ReceiptError, "run_guest_sessions"):
+                self.build(disabled, without_check)
+        for change in (dict(target="peer"), dict(final=5), dict(status="skipped")):
+            rep = dict(self.rep, checks=self.rep["checks"][:-1] + [dict(check, **change)])
+            with self.subTest(change=change), self.assertRaisesRegex(cp.ReceiptError, "run_guest_sessions"):
+                self.build(run, rep)
+        # Successful actions can all lie outside steady time.
+        del check["final"]
+        check["status"], self.rep["pass"] = "fail", False
+        self.assertFalse(self.build(run))
+
+    def test_snapshot_budget_checks_owner_and_zero_attempts(self):
+        for budget in (True, None, 0, 513):
+            with self.subTest(budget=budget), self.assertRaisesRegex(cp.ReceiptError, "snapshot_budget"):
+                self.build(dict(self.run, snapshot_budget=budget))
+        run = dict(self.run, snapshot_budget=512, snapshot_attempts=0)
+        check = dict(name="run_snapshot_budget", target="v1", status="pass")
+        for extra in ([], [check, check], [dict(check, target="peer")], [dict(check, status="skipped")],
+                      [dict(check, final=False)], [dict(check, final=1)]):
+            with self.subTest(extra=extra), self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_budget"):
+                self.build(run, dict(self.rep, checks=self.rep["checks"] + extra))
+        self.rep["checks"].append(check)
+        self.assertTrue(self.build(run))
+        with self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_budget"):
+            self.build()
+        for attempts in (False, None, -1, 2**63):
+            with self.subTest(attempts=attempts), self.assertRaisesRegex(cp.ReceiptError, "snapshot_attempts"):
+                self.build(dict(run, snapshot_attempts=attempts))
+        del run["snapshot_attempts"]
+        with self.assertRaisesRegex(cp.ReceiptError, "snapshot_attempts"):
+            self.build(run)
+
+    def test_snapshot_budget_includes_refused_captures(self):
+        self.run.update(snapshot_budget=5, snapshot_attempts=5)
+        self.run["mix"]["snapshot"] = 1
+        self.rep["actions"][1].update(action="snapshot_create", failures=1, errors={"refused": 1})
+        check = dict(name="run_snapshot_budget", target="v1", status="pass", final=5)
+        self.rep["checks"].append(check)
+        self.assertTrue(self.build())
+        # A summary cannot discard the failed capture from both counters.
+        check["final"] = 4
+        with self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_budget"):
+            self.build(dict(self.run, snapshot_attempts=4))
+        check["final"] = 5
+        for change in (dict(snapshot_budget=4), dict(snapshot_attempts=4)):
+            run = dict(self.run, **change)
+            with self.subTest(change=change), self.assertRaisesRegex(cp.ReceiptError, "run_snapshot_budget"):
+                self.build(run)
+            failed = dict(self.rep, checks=self.rep["checks"][:-1] + [dict(check, status="fail")])
+            failed["pass"] = False
+            self.assertFalse(self.build(run, failed))
+
     def test_snapshot_restore_requires_capture_and_own_canary(self):
         self.run["mix"].update(snapshot_restore=1, checkpoint_cycle=1)
         self.run["state_canary"] = True
@@ -294,6 +366,7 @@ class RecordedRunTests(unittest.TestCase):
 
     def test_legacy_recorded_check_predates_manifest(self):
         del self.run["record_version"], self.run["records"], self.run["mix"]
+        self.run.update(session_workers=1, snapshot_budget=1)
         self.assertTrue(self.build())
 
     def test_go_duration_encoding(self):

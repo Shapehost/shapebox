@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -28,6 +29,15 @@ func TestScheduledCopyAfterLocalRetention(t *testing.T) {
 		status, err := (ScheduleRun{Config: cfg, Now: func() time.Time { return now }}).Run(t.Context())
 		if err != nil || !status.Success || !status.Encrypted || status.Offsite.LastSuccessAt == nil || scratchDatabases(t, admin) != before {
 			t.Fatal("scheduled backup", err, status.FailedStage, status.Offsite)
+		}
+		// The drill measures the full local run, including verification
+		// after both successful and interrupted copies.
+		var stages []string
+		for _, stage := range status.Stages {
+			stages = append(stages, stage.Name)
+		}
+		if !slices.Equal(stages, []string{"configuration", "backup", "verify_files", "verify_restore", "seal", "record", "offsite", "recheck_seal", "retention"}) {
+			t.Fatalf("unexpected schedule stages for %s: %v", status.Offsite.Result, stages)
 		}
 		return status
 	}

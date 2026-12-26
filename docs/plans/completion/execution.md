@@ -11702,3 +11702,25 @@ passed all fourteen pinned import recovery cases. The new
 cover a separate A6 failure mode. PostgreSQL replay and release passed
 three race runs. The delayed worker cases await Linux execution.
 Installed provider acceptance and release gates remain open.
+
+### Schedule evidence and hosted recovery checks on 26 December
+
+**S32.** The [local schedule comparison](../../reports/scheduled-copy-2026-12-14.md#seal-recheck-in-the-drill-record-on-26-december)
+verified that the LW12 reader includes the seal recheck after successful
+and interrupted copies. L12 still needs the independent recovery target,
+custody evidence and an approved window.
+
+**S08 and S13.** The [unit job at `5fb5f51d5`](https://github.com/Shapehost/shapebox/actions/runs/51893451377/job/160440015771)
+passed `TestRestoreStoppedSwap/units_pin` and `config_pin`. The
+[host runtime job at `d9a3cd92c`](https://github.com/Shapehost/shapebox/actions/runs/51894706269/job/160444047440)
+passed both `TestAuthorizedStopLifecyclePublicationFailure` cases for
+a displaced intent and a displaced terminal record. These are Linux
+fixture results. Installed recovery remains open.
+
+All 64 LW12 tests passed, including the payload pin checks and the
+schedule objective boundary with a 250 ms recheck.
+
+**S34 and S35.** The [workload comparison](../../reports/s34-recording-accounting-2026-12-14.md#session-and-snapshot-checks-on-26-december)
+preserved all 16 Go session and budget verdicts. The reader refused
+all 16 reports with the corresponding check removed. Installed capacity
+and soak evidence remain outstanding.

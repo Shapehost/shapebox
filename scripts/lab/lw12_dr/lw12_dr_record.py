@@ -192,7 +192,8 @@ def backup_duration_s(status, schedule):
         # The local backup can succeed even when a configured hook fails.
         if not encrypted or offsite.get('result') not in ('succeeded', 'failed', 'timed_out'):
             return None
-        expected.append('offsite')
+        # copyAndRecheck also verifies the local seal after a hook error.
+        expected.extend(('offsite', 'recheck_seal'))
     elif offsite.get('result') != 'not_configured':
         return None
     expected.append('retention')

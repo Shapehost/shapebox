@@ -363,20 +363,49 @@ def _check_workloads(rel, run, report):
             raise ReceiptError(f"{rel}: invalid mix.{field}")
         return weight > 0
 
-    def verdict(name, required, actions, minimum=0, all_attempts=None):
+    def workload_check(name, required):
         matches = [c for c in report["checks"] if c["name"] == name]
         if not required and not matches:
-            return 0
+            return None
         if not required or len(matches) != 1 or matches[0].get("target") != run["run_id"]:
             raise ReceiptError(f"{rel}: missing or inconsistent {name} check")
+        return matches[0]
+
+    def verdict(name, required, actions, minimum=0, all_attempts=None):
+        check = workload_check(name, required)
+        if check is None:
+            return 0
         # Check.Final is omitted at zero.
-        count = matches[0].get("final", 0)
+        count = check.get("final", 0)
         if type(count) is not int or not minimum <= count <= min(successes.get(a, 0) for a in actions):
             raise ReceiptError(f"{rel}: inconsistent {name} verdict")
         passed = count > 0 and (all_attempts is None or count == all_attempts)
-        if matches[0]["status"] != ("pass" if passed else "fail"):
+        if check["status"] != ("pass" if passed else "fail"):
             raise ReceiptError(f"{rel}: inconsistent {name} verdict")
         return count
+
+    workers = run.get("session_workers", 0)
+    if type(workers) is not int or not 0 <= workers <= 256:
+        raise ReceiptError(f"{rel}: invalid session_workers")
+    if not workers and "session" in successes:
+        raise ReceiptError(f"{rel}: run_guest_sessions actions without session workers")
+    verdict("run_guest_sessions", workers > 0, ("session",))
+
+    budget = run.get("snapshot_budget")
+    if "snapshot_budget" in run and (type(budget) is not int or not 1 <= budget <= 512):
+        raise ReceiptError(f"{rel}: invalid snapshot_budget")
+    check = workload_check("run_snapshot_budget", budget is not None)
+    if check is not None:
+        # Match soak.addWorkloadChecks. Refused and uncertain captures use
+        # a slot too, and zero attempts can satisfy the budget.
+        attempts = run.get("snapshot_attempts")
+        if type(attempts) is not int or not 0 <= attempts < 2**63:
+            raise ReceiptError(f"{rel}: invalid snapshot_attempts")
+        captures = sum(row["count"] for row in report["actions"] if row["action"] == "snapshot_create")
+        count = check.get("final", 0)
+        passed = captures == attempts and captures <= budget
+        if type(count) is not int or count != captures or check["status"] != ("pass" if passed else "fail"):
+            raise ReceiptError(f"{rel}: inconsistent run_snapshot_budget verdict")
 
     _check_stream_actions(rel, run, report, enabled("stream", 0))
     cycle = ("suspend", "resume", "canary_verify") if canary else ("suspend", "resume")
