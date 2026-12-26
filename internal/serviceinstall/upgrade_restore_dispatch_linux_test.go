@@ -57,6 +57,16 @@ func TestModernRestartDispatch(t *testing.T) {
 		"return_expired":       "accept",
 	}
 	faults := []string{"missing_hierarchy", "hierarchy_before", "hierarchy_after", "archive_ack", "archive_pin", "swap", "helper", "prepare", "observer_registration", "observer_identity_rename", "listen", "publish", "selector", "stopped", "missing_continuity", "registration_drift", "selector_drift", "selector_during_check", "late_cgroup", "late_helper", "late_lock", "continuity_cancel", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_marker_after", "observer_replaced_state", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"}
+	guardStop := map[string]string{
+		"guard_listen":  "publish",
+		"guard_publish": "unlock",
+		"guard_pre":     "start",
+		"guard_start":   "accept",
+		"guard_accept":  "authorize",
+		"guard_post":    "release",
+		"guard_load":    "retire",
+	}
+	faults = append(faults, slices.Sorted(maps.Keys(guardStop))...)
 	faults = append(faults, slices.Sorted(maps.Keys(stopBefore))...)
 	for _, fault := range faults {
 		t.Run(fault, func(t *testing.T) {
@@ -78,6 +88,7 @@ func TestModernRestartDispatch(t *testing.T) {
 			now := w.from
 			stop, windowCase := stopBefore[fault]
 			var lowerRead, upperRead, jobReturned, observed bool
+			var guardLost bool
 			var events []string
 			var confirmation upgradegrant.RollbackHeartbeatConfirmation
 			var retained rollbackWitnessEvidence
@@ -88,6 +99,9 @@ func TestModernRestartDispatch(t *testing.T) {
 					t.Fatalf("unexpected %s after %v", name, events)
 				}
 				events = append(events, name)
+				if fault == "guard_"+name {
+					guardLost = true
+				}
 				if name == fault {
 					return ErrRecoveryRequired
 				}
@@ -130,7 +144,12 @@ func TestModernRestartDispatch(t *testing.T) {
 				},
 			}
 			observer := modernRestartObserver{state: f.state, source: f.source, registration: reg, reader: reader, live: live, helper: f.helper, evidence: f.evidence, records: f.records,
-				liveGuard: func(context.Context) error { return nil },
+				liveGuard: func(context.Context) error {
+					if guardLost || windowCase && (lowerRead && !jobReturned || jobReturned && !upperRead) {
+						return ErrRecoveryRequired
+					}
+					return nil
+				},
 				operator: func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error) {
 					return confirmation, record("operator")
 				},
@@ -377,6 +396,9 @@ func TestModernRestartDispatch(t *testing.T) {
 				identity: func(_ context.Context, posted bool) error {
 					if posted {
 						post++
+						if fault == "guard_post" && post == 2 {
+							guardLost = true
+						}
 						if confirmation.AcceptedAt.IsZero() {
 							t.Fatal("posted identity check before confirmation")
 						}
@@ -385,6 +407,9 @@ func TestModernRestartDispatch(t *testing.T) {
 						}
 					} else {
 						pre++
+						if fault == "guard_pre" && pre == 2 {
+							guardLost = true
+						}
 						if fault == "identity" {
 							return ErrRecoveryRequired
 						}
@@ -509,6 +534,15 @@ func TestModernRestartDispatch(t *testing.T) {
 				}
 			} else if err != ErrRecoveryRequired {
 				t.Fatal("uncertain dispatch accepted", err)
+			}
+			if until, ok := guardStop[fault]; ok {
+				if !guardLost || !slices.Equal(events, phases[:slices.Index(phases, until)]) ||
+					slices.Contains(events, "publish") && !selector.Intact() {
+					t.Fatal("supervision loss crossed dispatch boundary", events)
+				}
+				if _, err := os.Lstat(filepath.Join(f.dir, "receipt.json")); !os.IsNotExist(err) {
+					t.Fatal("published receipt after supervision loss")
+				}
 			}
 			if windowCase && !success {
 				if observed != (stop == "authorize") || !lowerRead || upperRead != (stop != "start") || !slices.Equal(events, phases[:slices.Index(phases, stop)]) ||
