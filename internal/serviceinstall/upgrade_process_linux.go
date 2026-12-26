@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"os"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -27,6 +28,15 @@ func reviewStoppedUpgradeLocked(ctx context.Context, root *os.File, prior upgrad
 	return (upgradeResourceReview{probe: installedWorkspaceProbe(tail.Proof.Installed), original: original, observe: observe, clock: time.Now}).review(ctx, root, prior, tail)
 }
 
+// Only the helper is running while the node is stopped. Neither the
+// inactive node nor the forwarding oneshot has a live process to pin.
+func showForwardUpgradeUnit(ctx context.Context, unit string) ([]byte, error) {
+	if unit == helperUnitName {
+		return showRunningUpgradeUnit(ctx, unit)
+	}
+	return showUpgradeUnit(ctx, unit)
+}
+
 func readForwardUnits(ctx context.Context, installed Plan, show func(context.Context, string) ([]byte, error)) (stoppedUpgradeUnits, error) {
 	var o stoppedUpgradeUnits
 	if upgradeReviewExpired(ctx) || show == nil {
@@ -47,7 +57,7 @@ func readForwardUnits(ctx context.Context, installed Plan, show func(context.Con
 		if err != nil || upgradeReviewExpired(ctx) {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
-		*unit.dst, err = parseUpgradeUnit(raw, unit.name)
+		*unit.dst, err = parseUpgradeUnitState(raw, unit.name, unit.name == helperUnitName)
 		if err != nil {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
@@ -58,8 +68,13 @@ func readForwardUnits(ctx context.Context, installed Plan, show func(context.Con
 	return o, nil
 }
 
+var upgradeReleaseDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 func observeStoppedUpgrade(ctx context.Context, digest string, installed Plan) (stoppedUpgradeUnits, error) {
-	o, err := readForwardUnits(ctx, installed, showUpgradeUnit)
+	if !upgradeReleaseDigest.MatchString(digest) {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	o, err := readForwardUnits(ctx, installed, showForwardUpgradeUnit)
 	if err != nil {
 		return stoppedUpgradeUnits{}, ErrRecoveryRequired
 	}
@@ -90,7 +105,11 @@ func observeStoppedUpgrade(ctx context.Context, digest string, installed Plan) (
 	if err != nil {
 		return stoppedUpgradeUnits{}, ErrRecoveryRequired
 	}
-	return confirmForwardUnits(ctx, installed, o, showUpgradeUnit)
+	confirmed, err := confirmForwardUnits(ctx, installed, o, showForwardUpgradeUnit)
+	if err != nil || pinActiveHelper(ctx, confirmed.helper) != nil {
+		return stoppedUpgradeUnits{}, ErrRecoveryRequired
+	}
+	return confirmed, nil
 }
 
 // Hashing the helper can take long enough for a new job or a service

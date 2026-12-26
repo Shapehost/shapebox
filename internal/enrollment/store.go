@@ -328,11 +328,15 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 	return Identity{newID, pool, certPEM, caPEM, leaf.NotAfter}, nil
 }
 func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64, capabilities json.RawMessage) (Node, error) {
-	if leaf == nil || len(leaf.Raw) == 0 || seq <= 0 || len(capabilities) > 16384 || !json.Valid(capabilities) {
+	return s.heartbeat(ctx, leaf, seq, capabilities, nil)
+}
+
+func (s *Store) heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64, capabilities json.RawMessage, want *upgradeHeartbeatExpectation) (Node, error) {
+	if leaf == nil || len(leaf.Raw) == 0 || seq <= 0 || len(capabilities) > 16384 {
 		return Node{}, ErrInvalid
 	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(capabilities, &object) != nil || object == nil {
+	object, ok := heartbeatCapabilities(capabilities)
+	if !ok {
 		return Node{}, ErrInvalid
 	}
 	var generation *string
@@ -369,12 +373,16 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 		return Node{}, err
 	}
 	defer tx.Rollback()
-	id, _, _, _, err := lockIdentity(ctx, tx, leaf)
+	id, _, status, fingerprint, err := lockIdentity(ctx, tx, leaf)
 	if err != nil {
 		return Node{}, err
 	}
+	if want != nil && (id != want.node || status != "active" || !bytes.Equal(fingerprint, want.certificate[:])) {
+		return Node{}, ErrUnauthorized
+	}
 	var previous int64
-	if err = tx.QueryRowContext(ctx, "SELECT last_sequence FROM nodes WHERE id=$1", id).Scan(&previous); err != nil {
+	var slot []byte
+	if err = tx.QueryRowContext(ctx, "SELECT last_sequence,upgrade_heartbeat FROM nodes WHERE id=$1", id).Scan(&previous, &slot); err != nil {
 		return Node{}, err
 	}
 	if seq <= previous {
@@ -402,6 +410,12 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 	}
 	n.Capabilities = caps
 	n.LastHeartbeat = &heartbeat
+	if slot != nil {
+		next := confirmPost(slot, previous, status, fingerprint, leaf, n, capabilities, generation, object["service_upgrade"])
+		if _, err = tx.ExecContext(ctx, "UPDATE nodes SET upgrade_heartbeat=$2 WHERE id=$1", id, next); err != nil {
+			return Node{}, err
+		}
+	}
 	// Issuance checks the current generation under this same node lock.
 	// An unchanged heartbeat cannot invalidate a grant. Avoid scanning
 	// history or acquiring the audit head on ordinary liveness updates.
@@ -409,6 +423,11 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 	if generationChanges != 0 {
 		events, err = upgradeevents.VoidGeneration(ctx, tx, id, generation)
 		if err != nil {
+			return Node{}, err
+		}
+	}
+	if want != nil {
+		if err = want.check(ctx, tx, n, capabilities); err != nil {
 			return Node{}, err
 		}
 	}
