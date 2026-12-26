@@ -170,7 +170,7 @@ func TestFleetHolder(t *testing.T) {
 				}
 
 				command('u')
-				if h.Claim() != nil || h.Release() != nil {
+				if h.ClaimFleet() != nil || h.Release() != nil {
 					t.Fatal("failed handoff")
 				}
 				command('x')
@@ -192,7 +192,7 @@ func TestFleetHolder(t *testing.T) {
 				check = canceled
 			case "claimed":
 				command('u')
-				if err := h.Claim(); err != nil {
+				if err := h.ClaimFleet(); err != nil {
 					t.Fatal(err)
 				}
 			}

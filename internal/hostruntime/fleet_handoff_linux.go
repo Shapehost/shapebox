@@ -124,9 +124,9 @@ func (h *FleetHandoff) Intact() bool {
 	return !h.lost
 }
 
-// Claim follows an independently verified helper stop. A competing holder
+// ClaimFleet follows an independently verified helper stop. A competing holder
 // requires recovery, even when that holder subsequently exits.
-func (h *FleetHandoff) Claim() error {
+func (h *FleetHandoff) ClaimFleet() error {
 	if !h.Intact() {
 		return ErrRecoveryRequired
 	}
@@ -149,7 +149,7 @@ func (h *FleetHandoff) Claim() error {
 }
 
 // Release immediately precedes the authorized start. Retain the pin so a
-// subsequent verified stop can Claim the same object during rollback.
+// subsequent verified stop can claim the same object during rollback.
 func (h *FleetHandoff) Release() error {
 	if !h.Intact() {
 		return ErrRecoveryRequired
