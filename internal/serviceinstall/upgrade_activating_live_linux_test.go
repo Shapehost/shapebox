@@ -119,8 +119,14 @@ WantedBy=multi-user.target
 			}
 		}
 		group, err := boundedMemoryRead("/proc/" + strconv.Itoa(pid) + "/cgroup")
+		// Check both views independently. Keep collecting property diagnostics
+		// on mismatch so a failed run identifies every unsupported field.
 		if err != nil || string(group) != "0::/system.slice/"+name+"\n" {
-			t.Fatal("temporary main process is outside its service cgroup")
+			t.Errorf("unexpected temporary service cgroup (pid %d, read error %v, membership %.256q)", pid, err, group)
+		}
+		procs, err := boundedMemoryRead("/sys/fs/cgroup/system.slice/" + name + "/cgroup.procs")
+		if err != nil || string(procs) != strconv.Itoa(pid)+"\n" {
+			t.Errorf("expected exactly the temporary main process in the unit cgroup (read error %v, members %.80q)", err, procs)
 		}
 		// Translate only the three asserted fixture-specific values.
 		mapped := strings.NewReplacer("Id="+name+"\n", "Id="+helperUnitName+"\n",
@@ -157,7 +163,7 @@ func logActivationFields(t *testing.T, raw []byte) {
 		}
 		switch key {
 		case "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
-			"Result", "NRestarts", "Job", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
+			"Result", "NRestarts", "Job", "Id", "Unit", "ControlPID", "MainPID", "ControlGroup", "InvocationID", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
 			t.Logf("%s=%q", key, value)
 		}
 	}
