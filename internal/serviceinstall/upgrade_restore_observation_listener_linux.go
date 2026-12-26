@@ -145,7 +145,7 @@ func serveInstalledObservations(ctx context.Context, peer installedStagePeer, re
 				guard := func(step context.Context) bool {
 					return live(step) && available(step)
 				}
-				return pinned.stages.bindSource(c, source, guard)
+				return pinned.stages.bindSource(c, source, pinned.trust, guard)
 			}
 			if listener.withObservationReady(current, pinned.enrolled, announce) != nil || !live(current) {
 				pinned.stages.fail()

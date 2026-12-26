@@ -11,7 +11,7 @@ import (
 // The supervisor supplies independent restored-source pins and a reader for
 // the operator's committed confirmation. The installer never selects the
 // archive path or supplies proposed heartbeat values to either callback.
-func newInstalledOperator(ctx context.Context, channels witnessChannels, input installedObservationInput) (*installedOperator, error) {
+func newInstalledOperator(ctx context.Context, channels witnessChannels, input installedObservationInput, intact func(context.Context) error) (*installedOperator, error) {
 	if upgradeReviewExpired(ctx) || input.catalog.NodeID != channels.node || input.enrolled != channels.enrolled {
 		return nil, ErrRecoveryRequired
 	}
@@ -30,7 +30,7 @@ func newInstalledOperator(ctx context.Context, channels witnessChannels, input i
 	// Obtain a fresh sample here. A sample from the supervisor cannot
 	// substitute for this process checking the original lease holder.
 	e := pinned.stages.evidence
-	if e.Installed.Config.Runtime == nil || ValidatePlan(e.Installed) != nil || pinned.protected(ctx) != nil {
+	if e.Installed.Config.Runtime == nil || ValidatePlan(e.Installed) != nil || intact == nil || intact(ctx) != nil || pinned.protected(ctx) != nil {
 		return nil, ErrRecoveryRequired
 	}
 	lease, err := hostruntime.PinFleetHandoff(e.Installed.Config.Runtime.Capacity)
@@ -46,10 +46,10 @@ func newInstalledOperator(ctx context.Context, channels witnessChannels, input i
 	live := func(c context.Context) bool {
 		return !upgradeReviewExpired(ctx) && !upgradeReviewExpired(c) && pinned.roots.intact() && pinned.protected(c) == nil
 	}
-	if pinned.stages.sourceReady(ctx, source, func(step context.Context) error { return pinned.stages.bindSource(step, source, live) }) != nil {
+	if pinned.stages.sourceReady(ctx, source, func(step context.Context) error { return pinned.stages.bindSource(step, source, pinned.trust, live) }) != nil {
 		return nil, ErrRecoveryRequired
 	}
-	op.localStages, op.source = pinned.stages, source
+	op.localStages, op.source, op.trust = pinned.stages, source, pinned.trust
 	return op, nil
 }
 

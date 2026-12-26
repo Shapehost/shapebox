@@ -94,12 +94,15 @@ type stageReadiness struct {
 	live   func(context.Context) bool
 }
 
-func (o *stageObserver) bindSource(ctx context.Context, s restoredFleetSource, live func(context.Context) bool) error {
+func (o *stageObserver) bindSource(ctx context.Context, s restoredFleetSource, trust string, live func(context.Context) bool) error {
+	if !o.pending(s.reviewed) || !validHash(trust) {
+		return ErrRecoveryRequired
+	}
 	raw, err := json.Marshal(o.evidence)
 	if err != nil {
 		return ErrRecoveryRequired
 	}
-	digest := s.observationDigest(string(raw))
+	digest := s.boundDigest(string(raw), trust)
 	if digest == "" || live == nil || !o.pending(s.reviewed) || upgradeReviewExpired(ctx) || !live(ctx) || !o.readySource.CompareAndSwap(nil, &stageReadiness{digest, live}) {
 		return ErrRecoveryRequired
 	}

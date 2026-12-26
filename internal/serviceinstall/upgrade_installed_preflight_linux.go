@@ -126,10 +126,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		return nil
 	}
 	if client != nil {
-		if intact(ctx) != nil {
-			return zero, ErrRecoveryRequired
-		}
-		a.operator, err = a.observation.bind(ctx, supervisor, reviewed, next, w, s, prior, rows)
+		a.operator, err = a.observation.bind(ctx, supervisor, intact, reviewed, next, w, s, prior, rows)
 		if err != nil {
 			return zero, ErrRecoveryRequired
 		}
@@ -207,7 +204,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			if client.local == nil || original.process != live.process || original.invocation != live.helper.invocation || !live.helper.validInvocation() ||
 				original.boot != live.bootID || original.generation != verified.Generation.SHA256() || original.reviewed != reviewed ||
 				original.installation != p.Digest || p.Config.Runtime == nil || original.capacity != p.Config.Runtime.Capacity ||
-				clockErr != nil || original.captured > now || original.captured < live.helper.changed || client.begin(ctx, original.observationDigest(next.Observation)) != nil {
+				clockErr != nil || original.captured > now || original.captured < live.helper.changed || client.begin(ctx, original.boundDigest(next.Observation, a.operator.trust)) != nil {
 				return ErrRecoveryRequired
 			}
 			source := s.modernSource(pins.manifestSHA256)

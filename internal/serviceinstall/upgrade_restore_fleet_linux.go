@@ -46,6 +46,14 @@ func (s restoredFleetSource) observationDigest(observation string) string {
 	return hash([]byte("shapebox/stage-observation/v1\x00" + source + hash([]byte(observation))))
 }
 
+func (s restoredFleetSource) boundDigest(observation, trust string) string {
+	digest := s.observationDigest(observation)
+	if digest == "" || !validHash(trust) {
+		return ""
+	}
+	return hash([]byte(digest + trust))
+}
+
 func (s restoredFleetSource) matches(proof upgradeHistoricalProof, reviewed string, helper stoppedUpgradeUnits) bool {
 	cfg := proof.Installed.Config.Runtime
 	return validHash(s.installation) && proof.Installed.Digest == s.installation &&

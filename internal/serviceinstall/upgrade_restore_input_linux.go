@@ -28,8 +28,9 @@ type installedObservationInput struct {
 
 type pinnedObservationInput struct {
 	installedObservationInput
-	wait func(context.Context, string) (observedRollbackStages, error)
-	used atomic.Bool
+	trust string
+	wait  func(context.Context, string) (observedRollbackStages, error)
+	used  atomic.Bool
 }
 
 func (in installedObservationInput) pin(reviewed string) (*pinnedObservationInput, error) {
@@ -41,7 +42,11 @@ func (in installedObservationInput) pin(reviewed string) (*pinnedObservationInpu
 	in.catalog = in.catalog.clonePins()
 	in.rows = slices.Clone(in.rows)
 	in.ca = slices.Clone(in.ca)
-	return &pinnedObservationInput{installedObservationInput: in, wait: in.stages.wait}, nil
+	trust := in.trustDigest(in.stages.evidence.Installed.NodeCA.SHA256)
+	if trust == "" {
+		return nil, ErrRecoveryRequired
+	}
+	return &pinnedObservationInput{installedObservationInput: in, trust: trust, wait: in.stages.wait}, nil
 }
 
 func (in *pinnedObservationInput) capture(ctx context.Context, source restoredFleetSource) (restoredCapture, error) {

@@ -36,6 +36,30 @@ func TestInstallerObservationPins(t *testing.T) {
 			rows:  []string{"first", "second"},
 		}
 	}
+	t.Run("trust", func(t *testing.T) {
+		in := provision("/independent")
+		in.ca = []byte("node-ca")
+		in.enrolled = [32]byte{1}
+		digest := hash(in.ca)
+		want := in.trustDigest(digest)
+		if !validHash(want) {
+			t.Fatal("missing trust")
+		}
+		in.ca[0] ^= 1
+		if in.trustDigest(digest) != "" {
+			t.Fatal("accepted changed CA")
+		}
+		in.ca[0] ^= 1
+		in.enrolled[0]++
+		if got := in.trustDigest(digest); !validHash(got) || got == want {
+			t.Fatal("ignored enrollment")
+		}
+		in.enrolled[0]--
+		in.rows[0] += " "
+		if got := in.trustDigest(digest); !validHash(got) || got == want {
+			t.Fatal("ignored issuer history")
+		}
+	})
 	for _, name := range []string{
 		"equal", "row_limit", "stages", "node", "bad_node", "issuer_fetch", "catalog_fetch", "observer_issuer_fetch", "observer_catalog_fetch",
 		"report", "observer_report", "issuer", "catalog", "shared_key", "short_issuer", "short_catalog",

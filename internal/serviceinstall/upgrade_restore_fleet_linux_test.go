@@ -154,6 +154,15 @@ func TestRestoredFleetStageDigest(t *testing.T) {
 		f := newUpgradeFixture(t)
 		raw := string(upgradeJSON(t, f.e))
 		original := source.observationDigest(raw)
+		trust := hash([]byte("trust"))
+		bound := source.boundDigest(raw, trust)
+		if !validHash(bound) || bound == source.boundDigest(raw, hash(nil)) || source.boundDigest(raw, "") != "" {
+			t.Fatal("ignored trust pins")
+		}
+		observer := &stageObserver{done: make(chan struct{}), evidence: f.e, reviewed: source.reviewed}
+		if observer.bindSource(t.Context(), source, trust, func(context.Context) bool { return true }) != nil || observer.readySource.Load().digest != bound {
+			t.Fatal("independent source binding")
+		}
 		other := source
 		other.captured++
 		f.e.Host.ObservedAt = f.e.Host.ObservedAt.Add(time.Microsecond)
