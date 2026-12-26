@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"net/http"
+
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
-	"net/http"
+	"github.com/shapehost/shapebox/internal/machines"
 )
 
 func (h *Handler) checkpointResumeRetirementRequest(w http.ResponseWriter, r *http.Request, actor, project, machine string) bool {
@@ -29,9 +31,18 @@ func (h *Handler) checkpointResumeRetirementRequest(w http.ResponseWriter, r *ht
 	if e != nil {
 		machineError(w, e)
 	} else {
-		writeJSON(w, 202, map[string]any{"checkpoint": v, "replayed": replay})
+		writeResumeRetirementAdmission(w, r, &v, replay)
 	}
 	return true
+}
+
+func writeResumeRetirementAdmission(w http.ResponseWriter, r *http.Request, v *machines.CheckpointOperation, replay bool) {
+	var operation string
+	if v.ResumeRetirementCommand != nil {
+		operation = v.ResumeRetirementCommand.OperationID
+	}
+	annotateRecovery(r, "machine.checkpoint.resume-retire", operation, v.MachineID, v.NodeID)
+	writeJSON(w, http.StatusAccepted, map[string]any{"checkpoint": v, "replayed": replay})
 }
 
 // Routed only through the existing POST/JSON and authenticated-node boundary.

@@ -100,6 +100,12 @@ func (pin teardownEnrollmentPin) coldInstallationSource(nodes *enrollment.Store,
 		if err != nil || !expected.matchesInstallation(local) || !live(ctx) {
 			return refuse(ctx)
 		}
+		// The witness and final local observation run without SQL locks.
+		// Recheck the actor, any co-approver and the exact audit tip in a
+		// fresh issuer snapshot after the last callback.
+		if _, err := store.teardownEvidenceInSnapshot(ctx, scope, head, approved, true); err != nil || !live(ctx) {
+			return refuse(ctx)
+		}
 		return scope, nil
 	}
 }

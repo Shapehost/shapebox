@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 import unittest
 
-from checkpoint_network_fixture import canonical, payload, private_secret, validate_progress, validate_network_restore, uploaded_record, NetworkCheckpointCycles
+from checkpoint_network_fixture import canonical, canonical_utc, payload, private_secret, validate_progress, validate_network_restore, uploaded_record, NetworkCheckpointCycles
 
 
 class NetworkFixtureTests(unittest.TestCase):
@@ -85,12 +85,41 @@ class NetworkFixtureTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): uploaded_record('file-upload', encode(rows))
         self.assertEqual(uploaded_record('file-put', encode([dict(id='a'*32,status='completed')]))['status'], 'completed')
 
+    def test_go_utc_timestamp(self):
+        for fraction in ('', '.1', '.000000001', '.123456789'):
+            self.assertTrue(canonical_utc('2024-02-29T23:59:59' + fraction + 'Z'))
+        for stamp in ('0001-01-01T00:00:00Z', '2026-02-29T00:00:00Z', '2024-02-29T23:59:60Z',
+                      '2024-02-29T23:59:59.10Z', '2024-02-29T23:59:59.1234567891Z', 'started', None):
+            with self.subTest(stamp=stamp):
+                self.assertFalse(canonical_utc(stamp))
+
+    def test_live_ledger_growth_allows_polling_but_rejects_reuse(self):
+        cycle = NetworkCheckpointCycles.__new__(NetworkCheckpointCycles)
+        cycle.previous, cycle.ledger_hashes = None, set()
+        first = dict(pid=77, start_ticks=88, boot_id='boot', process_started_at='2026-11-15T00:00:00Z',
+                     pinned_ipv4='8.8.8.8', sequence=2, ledger_bytes=800, ledger_sha256='a'*64)
+        cycle._record_observation(first)
+        self.assertEqual(cycle._record_observation(first.copy()), first)
+        with self.assertRaisesRegex(RuntimeError, 'same sequence'):
+            cycle._record_observation(dict(first, ledger_bytes=801))
+        with self.assertRaisesRegex(RuntimeError, 'did not advance'):
+            cycle._record_observation(dict(first, sequence=3, ledger_bytes=1200))
+        cycle._record_observation(dict(first, sequence=3, ledger_bytes=1200, ledger_sha256='b'*64))
+        with self.assertRaisesRegex(RuntimeError, 'did not advance'):
+            cycle._record_observation(dict(first, sequence=4, ledger_bytes=1600))
+
     def test_initial_sequence_zero_waits_for_same_client_ack(self):
         cycle = NetworkCheckpointCycles.__new__(NetworkCheckpointCycles)
         cycle.control, cycle.run_id, cycle.endpoint = '/run/network-fixture', 'a'*32, 'http://8.8.8.8'
         cycle.previous = None
         initial = dict(version=1, run_id=cycle.run_id, endpoint=cycle.endpoint+'/v1/exchange', sequence=0,
-                       local_contract_only=False, different_filesystems=True)
+                       local_contract_only=False, different_filesystems=True, payload_bytes=32768,
+                       process_started_at='2026-11-15T00:00:00.123456789Z')
+        for change in (dict(payload_bytes=4096), dict(process_started_at='started')):
+            raw = json.dumps(dict(initial, **change))
+            cycle.execute = Mock(side_effect=['ready', '', str(len(raw)), raw])
+            with self.assertRaisesRegex(RuntimeError, 'checkpoint client profile'):
+                cycle.observe()
         raw = json.dumps(initial)
         cycle.execute = Mock(side_effect=['ready', '', str(len(raw)), raw])
         self.assertIsNone(cycle.observe())
@@ -141,6 +170,16 @@ class LedgerHeadroomTests(unittest.TestCase):
         instance.upload = Mock(side_effect=['/data/workspace/client', '/data/workspace/key'])
         instance.advancing = Mock(return_value={'sequence': 1})
         return instance
+
+    def test_client_uses_witness_payload_size(self):
+        instance = self.fixture('1 50000 4096\n2 50000 4096', '')
+        instance.execute = Mock(wraps=instance.execute)
+        instance.start()
+        launch, = (call.args[0] for call in instance.execute.call_args_list
+                   if call.args[0][0] == '/usr/bin/systemd-run')
+        for flag, value in (('--payload-bytes', '32768'), ('--retry-window', '5m')):
+            self.assertEqual(launch.count(flag), 1)
+            self.assertEqual(launch[launch.index(flag) + 1], value)
 
     def test_insufficient_actual_guest_space_refuses_before_upload(self):
         for before in ('1 10 4096\n2 10 4096', '1 50000 4096\n2 40960 4096', '1 50000 4096\n1 50000 4096'):

@@ -17,6 +17,9 @@ import (
 // CheckpointOperation is durable control-plane state, not a claim that guest
 // memory has been saved. Only SuspendReceipt establishes verified source exit.
 type CheckpointOperation struct {
+	// AdmissionOperationID identifies a cancellation or deletion for request
+	// correlation only. These operations need not issue a helper command.
+	AdmissionOperationID    string                                         `json:"-"`
 	ResumeRetirementCommand *hostruntime.CheckpointResumeRetirementCommand `json:"resume_retirement_command,omitempty"`
 	ResumeRetirementReceipt *hostruntime.CheckpointResumeRetirementResult  `json:"resume_retirement_receipt,omitempty"`
 	// ResumeRetirementRefusal is set only on the historical view of a refused

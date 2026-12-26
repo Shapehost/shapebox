@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/machines"
 	"net/http"
 	"strings"
 )
@@ -24,7 +25,7 @@ func (h *Handler) checkpointColdRequest(w http.ResponseWriter, r *http.Request, 
 		if e != nil {
 			machineError(w, e)
 		} else {
-			writeJSON(w, 202, map[string]any{"cold_recovery": v, "replayed": replay})
+			writeColdAdmission(w, r, "machine.checkpoint.cold-recover-contained", v, replay)
 		}
 		return true
 	}
@@ -44,7 +45,7 @@ func (h *Handler) checkpointColdRequest(w http.ResponseWriter, r *http.Request, 
 		if e != nil {
 			machineError(w, e)
 		} else {
-			writeJSON(w, 202, map[string]any{"cold_recovery": v, "replayed": replay})
+			writeColdAdmission(w, r, "machine.checkpoint.cold-recover-uncertain", v, replay)
 		}
 		return true
 	}
@@ -63,7 +64,7 @@ func (h *Handler) checkpointColdRequest(w http.ResponseWriter, r *http.Request, 
 		if e != nil {
 			machineError(w, e)
 		} else {
-			writeJSON(w, 202, map[string]any{"cold_recovery": v, "replayed": replay})
+			writeColdAdmission(w, r, "machine.checkpoint.cold-dispose", v, replay)
 		}
 		return true
 	}
@@ -91,7 +92,7 @@ func (h *Handler) checkpointColdRequest(w http.ResponseWriter, r *http.Request, 
 	if e != nil {
 		machineError(w, e)
 	} else {
-		writeJSON(w, 202, map[string]any{"cold_recovery": v, "replayed": replay})
+		writeColdAdmission(w, r, "machine.checkpoint.cold-recover", v, replay)
 	}
 	return true
 }
@@ -181,4 +182,22 @@ func (h *Handler) nodeCheckpointColdRequest(w http.ResponseWriter, r *http.Reque
 		return false
 	}
 	return true
+}
+
+// One cold record can contain several commands. A retry of the original
+// recovery must still refer to that admission after a later disposal.
+func writeColdAdmission(w http.ResponseWriter, r *http.Request, action string, v machines.CheckpointColdOperation, replay bool) {
+	var op string
+	switch {
+	case action == "machine.checkpoint.cold-recover":
+		op = v.OperationID
+	case action == "machine.checkpoint.cold-recover-contained" && v.ContainedRecoveryCommand != nil:
+		op = v.ContainedRecoveryCommand.OperationID
+	case action == "machine.checkpoint.cold-recover-uncertain" && v.LaunchRecoveryCommand != nil:
+		op = v.LaunchRecoveryCommand.OperationID
+	case action == "machine.checkpoint.cold-dispose" && v.DisposalCommand != nil:
+		op = v.DisposalCommand.OperationID
+	}
+	annotateRecovery(r, action, op, v.MachineID, v.NodeID)
+	writeJSON(w, 202, map[string]any{"cold_recovery": v, "replayed": replay})
 }

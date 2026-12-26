@@ -65,6 +65,41 @@ def _disk_evidence(product, network, expected):
         raise ValueError('Incomplete or inconsistent joint disk evidence') from exc
 
 
+def _runtime_evidence(managed):
+    # The guest processes survive each restore, but their host VMM must
+    # change. Include the first exited process in the set of used identities.
+    from checkpoint_disk_progress import Gap, check, digest, runtime_identity
+
+    try:
+        previous = None
+        processes = set()
+        operations = set()
+        for cycle in managed['cycles']:
+            source = cycle['source_exit']['runtime']
+            resumed = cycle['resume_runtime']
+            digest(cycle['source_exit']['receipt_sha256'])
+            runtime_identity(source)
+            runtime_identity(resumed)
+            if previous is None:
+                owner = source['operation_id']
+                operations.add(owner)
+                processes.add((source['pid'], source['start_ticks']))
+            else:
+                check(_same(source, previous))
+            machine = cycle['machine']
+            check(machine['operation_id'] == owner and machine['observed_state'] == 'running'
+                  and machine['current_operation_id'] == resumed['operation_id']
+                  and resumed['operation_id'] not in operations
+                  and source['host_boot_id'] == resumed['host_boot_id'])
+            process = (resumed['pid'], resumed['start_ticks'])
+            check(process not in processes)
+            operations.add(resumed['operation_id'])
+            processes.add(process)
+            previous = resumed
+    except (Gap, KeyError, TypeError, RecursionError, ValueError) as exc:
+        raise ValueError('Incomplete or inconsistent joint runtime evidence') from exc
+
+
 def validate_cycle_count(report, expected):
     if type(expected) is not int or expected not in (2,100):
         raise ValueError('Expected network cycles must be 2 or 100')
@@ -91,6 +126,7 @@ def validate_cycle_count(report, expected):
     _disk_evidence(product, network, expected)
     _collection_evidence(managed)
     _cleanup_evidence(report, product, managed)
+    _runtime_evidence(managed)
     return expected
 
 MAX_NETWORK_REQUESTS=200000
