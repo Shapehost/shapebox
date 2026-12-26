@@ -1007,3 +1007,387 @@ the state and configuration paths with its original descriptors. This
 prevents a paused command from writing through a directory that teardown
 already moved. Independent writers and namespace changes still require
 external control. The inventory authorization requirement is unchanged.
+
+## Process death during a journal append
+
+The [supervisor](../../internal/serviceinstall/upgrade_journal_exit_linux_test.go)
+prepares a single attempt and releases the installer lock. A separate
+[writer](../../internal/serviceinstall/upgrade_exit_writer_linux_test.go)
+takes that lock and calls the production append function. It pauses before
+creation, after the write, after file sync or after directory sync. The
+supervisor checks that a second installer cannot take the lock, kills the
+writer with SIGKILL and reacquires the lock after exit.
+
+The Linux runner requires 92 journal append cases. Each row below runs at all four
+boundaries. Each restart checks the visible bytes, pending marker,
+interruption diagnosis, ordinary replay refusal and unchanged journal
+after review.
+
+| Record | Append positions | Cases |
+| --- | ---: | ---: |
+| Plan, thirteen forward records and compact receipt | 15 | 60 |
+| Rollback intent after swap intent, swap, helper start or helper verification | 4 | 16 |
+| Full success and failure receipts after swap intent or helper start | 4 | 16 |
+
+The two full receipt paths use the legacy source fixture. Before the
+append, the reader must verify the rollback intent chain. Once the receipt
+is visible, the reader must reject an intent-only interpretation. A failure
+cannot settle the attempt. A valid success receipt still lacks the new
+witnessed head required for ordinary replay.
+
+Six additional cases exercise the [reopen writer](../../internal/serviceinstall/upgrade_reopen_linux.go)
+through [pending marker publication](../../internal/serviceinstall/upgrade_pending_publish_linux.go).
+Each starts after helper verification. The writer appends and syncs the
+reopen intent before staging the marker. The supervisor kills it at one
+of the following points and checks the named files again after review.
+
+| Last operation before process death | Expected marker location |
+| --- | --- |
+| Write, file sync or staging directory sync | Staging only |
+| Rename, agent directory sync or final staging directory sync | Agent state only |
+
+All six require the exact reopen intent and marker bytes. Even when the
+agent has no marker yet, recovery must retain the reopened attempt for
+operator review. Ordinary replay and automatic rollback remain unavailable.
+
+The [terminal writer](../../internal/serviceinstall/upgrade_terminal_exit_linux_test.go)
+has twelve process death cases. The supervisor confirms the exclusive
+DATA lock before killing the writer and reacquires the same directory.
+It checks the completed receipt and the following files before and after
+journal review.
+
+| Last operation | Agent state | Staging |
+| --- | --- | --- |
+| Receipt sync | Pending marker and acknowledgement | Empty |
+| Terminal write, file sync or staging sync | Pending marker and acknowledgement | Terminal marker |
+| Exchange or either directory sync | Terminal marker and acknowledgement | Pending marker |
+| Retirement or either directory sync | Terminal marker | Pending marker and acknowledgement |
+| Cleanup or final staging sync | Terminal marker | Empty |
+
+Only the last row permits review with the matching terminal report.
+Ordinary replay must refuse all twelve cases.
+
+A separate [observation writer](../../internal/serviceinstall/upgrade_rollback_cold_test.go)
+exits without publishing its digest after writing, syncing the file or
+syncing the directory. The reader rejects missing and incorrect digests,
+then reopens and syncs the record against the digest of an independent
+publication. A repeated write must leave the original record intact.
+
+The kernel remains running and can retain unsynced writes. These fixtures
+cannot prove persistence after power loss, recovery of live services or
+safe execution of the complete upgrade command.
+
+## Interruption while publishing the original service files
+
+The [backup supervisor](../../internal/serviceinstall/upgrade_backup_exit_linux_test.go)
+starts a separate writer in a disposable root-owned Linux fixture.
+It checks that the writer exclusively holds DATA, the unit directory
+and the configuration directory before sending SIGKILL. After observing
+the signal exit it reacquires all three locks and checks the live files
+and the backup directory.
+
+| Managed forwarding | Backup order | File boundaries | Directory sync |
+| --- | --- | ---: | ---: |
+| On | Network, helper, node, preflight | 8 | 1 |
+| Off | Helper, node, preflight | 6 | 1 |
+
+Each file has two cases. The first stops after writing and setting the
+mode, before file sync. The second stops immediately after file sync.
+The final case stops after syncing the backup directory. The supervisor
+expects exactly the files written through the selected boundary, with
+the original contents and modes and the identities reported by the writer.
+The live originals must remain unchanged. Even a complete set left by
+the final case must refuse another publication in that directory before
+any new sync. The supervisor repeats the inspection after refusal.
+
+The [Linux runner](../../scripts/ci/service-lock-tests.sh) requires each
+named pass. This covers process death with a running kernel. A power loss
+or a live service handoff requires separate evidence.
+
+## Directory checks before rollback intent
+
+After a stopped swap fails, the writer must hold the original locked
+unit and configuration directory descriptors before recording rollback
+intent. Reopening the same paths can reproduce the file inventory while
+failing the replacement writer's descriptor check. In that case the
+writer returns `ErrRecoveryRequired` with the swap journal unchanged.
+The Linux suite requires both `TestRestoreStoppedSwap/units_pin` and
+`TestRestoreStoppedSwap/config_pin`. Each compares the interrupted files,
+backups and journal again and checks that no reload occurred.
+
+## Fleet exclusion before delegated setup on 26 December
+
+The installed [helper command](../../cmd/node-agent/helper.go) now
+routes a configured fleet through
+[NewDelegatedPersistentFleet](../../internal/hostruntime/fleet.go).
+Previously, the helper could create cgroup directories, move itself
+to the supervisor group and enable controllers before discovering
+that another helper held the host-wide fleet identity lock.
+
+The new path takes that lock before delegated setup. It checks the
+reboot recovery fence again under the lock and verifies the original
+open file description, named inode, owner, mode, link count and reserved
+identity range around preparation. The fleet receives the same descriptor
+without an unlock and reacquisition. A startup refusal closes it.
+Historical recovery still skips cgroup preparation.
+
+An older running fleet already holds this lock. An older binary starting
+during an upgrade can still attempt setup before it checks the lock.
+Single-manager helpers and smoke-only profiles do not use the fleet
+identity range. The installer must still exclude competing service
+starts and independent cgroup changes throughout the handoff.
+
+## Stopped fleet handoff on 26 December
+
+The [installer](../../internal/serviceinstall/upgrade_start_window_linux.go)
+pins the existing fleet identity file before stopping the source helper.
+The [pin](../../internal/hostruntime/fleet_handoff_linux.go) checks the
+mount, inode, metadata and reserved identities each time the installer
+checks independent service exclusion. After a successful stop, the
+installer must acquire the original file's exclusive lock without waiting
+before it can record the stop or swap files. The same rule protects
+restoration after stopping a failed candidate.
+
+## Helper startup admission on 26 December
+
+The [dispatch checks](../../internal/serviceinstall/upgrade_fleet_window.go)
+keep the installer claim through the start request. While it holds the
+lock the installer binds a root-only [Unix socket](../../internal/hostruntime/fleet_start_gate_linux.go)
+at `/run/shapebox-fleet-start.sock`. A separate bounded systemctl call
+waits for readiness. Only the installer thread checks the lease.
+
+1. Before attempting the lock the helper connects to the socket. The
+   installer checks the peer PID and credentials, the pinned executable
+   and boot, the [activating unit and running start job](../../internal/serviceinstall/upgrade_activating_linux.go)
+   and the original supervisor. An older helper that only attempts the
+   lock cannot cause its release.
+2. The installer releases once and sends a fresh challenge. The helper
+   acquires the original lock without waiting and echoes the challenge.
+   The installer repeats the activation checks and verifies that the same
+   process holds that exact lease before permitting delegated setup.
+3. The helper acknowledges the grant. After the start job succeeds the
+   installer removes only the original socket. The running observation
+   must match the admitted invocation and process. Restoration uses a
+   fresh socket and the original executable.
+
+An uncertain admission or failed job leaves the socket for recovery.
+Do not remove it or retry a start to bypass a failed review. Ordinary
+starts check absence on both sides of lock acquisition. The socket is
+volatile across reboot. It cannot replace the persistent journal or
+independent control of systemd, namespaces and the freezer. A legacy
+competitor may still race the released lock. Loss of the expected holder
+blocks the grant. Require support in both releases before an installed
+attempt. Installed rollback remains unverified.
+
+## Running fleet holder on 26 December
+
+[Installed preflight](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
+now pins the existing lease before the node stop. It checks the source
+process during proposal review and again after the drain check. The same
+descriptor stays open through the writer's terminal review.
+
+[HeldBy](../../internal/hostruntime/fleet_holder_linux.go) checks the
+expected helper's descriptor table while a pidfd tracks its lifetime.
+It requires one descriptor for the canonical file, matching mount,
+device and inode on both sides of the descriptor information read, and
+a granted exclusive whole-file lock naming the expected PID. The scan
+refuses more than 16,384 descriptors or over 4 KiB of lock information.
+The scan skips a vanished descriptor and still requires one matching
+lease. Other read errors cause a conservative refusal. The final result
+also requires the original deadline, roots and independent exclusion.
+The installer also checks start ticks, executable identity and credentials
+before and after each scan.
+
+A successful claim after stop clears the old process binding. The first
+observed candidate or restored helper must hold the original lock before
+a generation probe can count, even when the probe fails. Subsequent
+authority checks retain that binding. These samples cannot close the
+interval between releasing the lock and observing the restarted service.
+Independent service exclusion remains necessary throughout.
+
+## Installer supervisor lifetime on 26 December
+
+The independent launcher creates a private Linux
+[packet socket pair](../../internal/serviceinstall/upgrade_supervisor_linux.go)
+for one reviewed plan and boot. It queues the plan digest, boot ID and
+expiry before starting the installer. Only the child endpoint goes into
+the installer. The launcher must close its copy of that endpoint after
+start, retain its own endpoint through cleanup and close it immediately
+if it loses service control. Cancellation of the launcher lifetime
+also closes its endpoint asynchronously. The launcher must close it
+synchronously before relinquishing control. The channel carries no
+administrator session.
+
+The [installer](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
+consumes both inherited descriptors even on refusal. It requires the socket
+creator and packet sender to be its direct root parent, pins that process
+with a pidfd and checks both descriptors without waiting. Unexpected
+traffic, disconnect or parent exit invalidates the attempt. Checks bracket
+the independent service authority callback and verify the original DATA
+lock. They run again after releasing the fleet lock before either helper
+receives permission to prepare delegated cgroups. The final result also requires successful descriptor cleanup.
+
+The launcher's deadline must cover the entire forward deadline plus
+the existing 30-second freezer cleanup budget. Only the deferred owner
+and thaw checks can use a separate deadline after cancellation. They
+still require the same live supervisor and independently verified
+ownership. If a freezer call returns late, cleanup gets only the time
+remaining before supervisor expiry, capped at 30 seconds.
+No new freeze, dispatch or journal advance is permitted by
+that cleanup scope.
+
+A live parent can be stalled. The channel cannot establish that the
+launcher inhibits other systemd jobs, direct starts, namespace changes
+or freezer writes. Provisioning that control, running the independent
+launcher and proving installed recovery remain open.
+
+## Launcher rehearsal on 26 December
+
+The [Linux launcher](../../internal/serviceinstall/upgrade_launcher_linux.go)
+opens its own executable through procfs. Both processes compare the
+inherited descriptor with their running executable. The launcher checks
+the original device, inode, change time, size, mode, owner and link
+count again after the child exits. Only the executable and the child
+endpoint are added to the standard streams. The child has an empty
+environment, no supplementary groups and a fixed working directory.
+
+The [child](../../internal/serviceinstall/upgrade_launcher_child_linux.go)
+requires the direct parent to be running the same image before and
+after its bounded reply. The parent compares the reply with the
+reviewed digest, boot, deadline and PID from the launch. It refuses
+an unsuccessful exit or any diagnostic output and waits for every
+started child. The forward exchange has at most 30 seconds.
+
+The rehearsal and private installed attempt share one acceptance
+function. Each consumes an executable descriptor and the channel.
+A pidfd stays live across exec, so every subsequent channel check also
+compares both running executables with the original device, inode,
+change time and size. An image mismatch permanently invalidates the
+channel, including for thaw.
+
+The parent rejects late success. It allows up to 30 additional seconds
+for cleanup before killing a stalled child, bounded by the original
+supervisor deadline. Revoking supervision ends that interval immediately.
+The read-only rehearsal itself has no freezer authority.
+
+This [operator check](../operator/upgrade.md#check-the-local-supervisor-channel)
+cannot enter the installed writer. That path still requires a trusted
+launcher with independent control of the service manager, namespaces
+and freezer, separately reviewed inputs and installed interruption tests.
+
+## Conflicting systemd jobs on 26 December
+
+Every private installed upgrade [start or stop](../../internal/serviceinstall/upgrade_unit_job.go)
+requests `--job-mode=fail`. A conflicting pending job must survive the
+request. The installer sends the command once and propagates failure
+to the existing recovery checks. It preserves the helper readiness
+allowance, the node start limit and the caller's stop deadline.
+
+Systemd can merge compatible jobs. The flag cannot prevent a later
+request, a direct start or a separate freezer write. Independent
+service control remains required throughout the attempt. The installed
+unit restart policy and ordinary installation commands are unchanged.
+
+### Restored helper continuity through registration on 26 December
+
+The [modern rollback dispatch](../../internal/serviceinstall/upgrade_restore_dispatch_linux.go)
+checks the stopped node before contacting the coordinator, after registration
+and listener setup, and after publishing the selector. For resource envelopes
+each check uses the restored writer's continuity callback. It checks the
+agent lock, helper start and cgroup identity on both sides of that callback.
+Before unlocking it rechecks the selector and journal prefix, including
+when the selector changed during the last resource scan.
+
+A missing callback, cancellation or changed observation stops dispatch.
+These checks do not authorize an envelope installation. A full generation
+is still required before release. Safe treatment of failed stopped stack
+probes and installed interruption evidence remain open.
+
+## Failed helper continuity on 26 December
+
+The active [writer](../../internal/serviceinstall/upgrade_writer_stack_linux.go)
+retains its first target process and resource hierarchy while the node
+is stopped. The [candidate stop](../../internal/serviceinstall/upgrade_candidate_restore_linux.go)
+requires that same hierarchy before and after the rollback intent write
+and during both final live helper samples. The writer supplies the
+expected journal snapshot to each check. The only allowed advance is
+from `helper_started` to an authenticated `rollback_intent` linked to
+that exact prefix. Ordinary target review still rejects rollback tails.
+
+A missing sample, a changed invocation, a replaced cgroup or uncertainty
+after appending intent stops recovery before dispatch. The existing
+stopped-stack digest has no independent negative result that identifies
+a failed candidate. Even a well-formed digest from the original generation
+cannot authorize a stop. Installed envelope apply remains disabled.
+
+## Candidate guest limits on 26 December
+
+The read-only [candidate probe](../../internal/serviceinstall/upgrade_probe_linux.go)
+uses a fresh 32-byte challenge. The node-account child contacts the root
+helper at the reviewed PID and uses the existing fixed socket. The
+[helper](../../internal/hostruntime/candidate_limits.go) derives its stack
+digest and effective runtime profile from one stopped policy observation.
+It returns the three guest limits produced by the same calculation used
+during cgroup setup. These are prospective values. They cannot establish
+the live resource hierarchy or current enforcement.
+
+For class (ii) the profile is unchanged. The [comparison](../../internal/serviceinstall/upgrade_candidate_limits.go)
+requires the signed target transition, exact stopped stack, original
+device, replacement inode, same profile and matching challenge. It
+compares memory plus overhead in bytes, CPU quota at a 100000 microsecond
+period and the PID limit. Only a different complete set of values within
+the supported shape bounds indicates incompatible guest limits.
+Malformed values, unsupported periods, changed identities and transport
+failures yield no verdict. The original stopped stack protocol remains
+available for source and restored helpers.
+
+The [private writer](../../internal/serviceinstall/upgrade_helper_health_linux.go)
+checks the target stack and guest limits inside one bounded service
+and resource observation window. A missing candidate route stops
+verification with no recovery verdict. Only an incompatible result with
+intact authority and continuity can identify a failed candidate for the
+separate recovery checks. A restored source uses the existing stack
+protocol. The installed entry point still refuses envelopes. Verify
+release support and test interruption under exclusive service control
+before enabling it. Full running generation and independent heartbeat
+checks remain required.
+
+## Cgroup identities through controlled startup on 26 December
+
+The [writer](../../internal/serviceinstall/upgrade_writer_stack_linux.go)
+keeps the stopped helper's original hierarchy across the change in
+journal phase. The [transition check](../../internal/serviceinstall/upgrade_continuity_linux.go)
+compares all seven group identities and the separate forwarding group
+with fresh reads through the original cgroup root. The pending marker
+and journal belong to the start writer at this point.
+
+The node group may appear if it was absent throughout the stopped
+checks. If it already existed it must retain its inode. Once running,
+the controlled node must be the sole member of that group. The helper
+supervisor must retain its original process and inode. The persistent
+and smoke groups must remain empty until release. Forward and modern
+rollback observations repeat these checks on both sides of the full
+generation probe. Release permits qualification to populate workload
+groups. The existing process and generation checks continue afterwards.
+
+## Release qualification before shutdown on 26 December
+
+The independent installation owner must review evidence for the
+ordered pair of releases before supplying the [support pins](../../internal/serviceinstall/upgrade_envelope_support.go).
+Version 1 requires controlled startup, stopped stack observations and
+full running generation checks on both binaries, marker-free rollback
+on the source and challenged limits on the candidate. Keep the review
+digest independent of the proposal. Never execute an unqualified
+candidate on the installation to discover its capabilities.
+
+Compute SHA-256 over ASCII `shapebox/upgrade-envelope-support/v1`,
+one NUL byte and five consecutive lowercase 64-character SHA-256
+values in order. Use source manifest, source agent, target manifest,
+target agent and the reviewed evidence file. The source manifest
+comes from authenticated history, which may have advanced since install.
+The grant and signed target must agree. Recheck the same value before
+intent publication, while staging before shutdown and after thaw.
+
+This comparison assumes trusted provisioning of the review digest.
+It cannot authenticate the reviewer or establish observed behavior.
+No release pair has been qualified here. Both installed holds remain.
