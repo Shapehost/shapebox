@@ -69,9 +69,11 @@ func (o *stageObserver) acceptsProposal(raw, node string, now time.Time) bool {
 
 // Run only in the independent supervisor. The installer cannot pass begin
 // until the supervisor has captured its own source and bound its guards.
-// The later ready signal permits dispatch of the restored helper.
+// The later ready signal permits dispatch of the restored node.
 func serveInstalledObservations(ctx context.Context, peer installedStagePeer, reviewed, plan, observation string, input installedObservationInput, protect func(context.Context, bool) error, listener UpgradeListener, ready func(context.Context) error) (result error) {
-	if peer.socket == nil {
+	// An aliased descriptor still belongs to the launcher. Do not consume
+	// its executable even on a malformed handoff.
+	if peer.socket == nil || peer.binary != nil && peer.socket.Fd() == peer.binary.Fd() {
 		return ErrRecoveryRequired
 	}
 	defer func() {

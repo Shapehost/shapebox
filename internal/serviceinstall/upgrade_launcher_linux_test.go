@@ -343,7 +343,7 @@ func TestUpgradeStageExec(t *testing.T) {
 }
 
 func TestInstalledObservationPreflight(t *testing.T) {
-	for _, name := range []string{"canceled", "unbounded", "self", "injected", "no_state"} {
+	for _, name := range []string{"canceled", "unbounded", "self", "injected", "no_state", "image_alias"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
@@ -365,6 +365,8 @@ func TestInstalledObservationPreflight(t *testing.T) {
 				peer.pid = os.Getpid()
 			case "injected":
 				input.stages = &stageObserver{}
+			case "image_alias":
+				peer.socket = binary
 			}
 			err = serveInstalledObservations(ctx, peer, hash(nil), "{}", "{}", input, func(context.Context, bool) error {
 				t.Fatal("guard before admission")
@@ -373,8 +375,8 @@ func TestInstalledObservationPreflight(t *testing.T) {
 				t.Fatal("dispatch before admission")
 				return ErrRecoveryRequired
 			})
-			if err != ErrRecoveryRequired || socket.Fd() != ^uintptr(0) {
-				t.Fatal("failed admission retained stage endpoint", err)
+			if err != ErrRecoveryRequired || (socket.Fd() == ^uintptr(0)) != (name != "image_alias") {
+				t.Fatal("incorrect stage endpoint ownership", err)
 			}
 			if _, err := binary.Stat(); err != nil {
 				t.Fatal("lost launcher image", err)

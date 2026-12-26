@@ -175,19 +175,25 @@ integrations and a repeat at candidate freeze remain required for X13.
 
 The [restart fixture](../../internal/httpapi/independent_client_integration_test.go)
 uses a separate API process and Python client for each request sequence.
-Only the synthetic PostgreSQL schema, fixture identifiers, session and
-saved revision-zero cursor carry over. The first client disconnects after
-the requested event and checks a pending snapshot at revision zero.
-Only after both processes exit does the fixture commit the running and
-succeeded transitions. The next client must receive exactly revisions
-one and two, reach EOF and read the matching succeeded snapshot. Removing the middle lifecycle row in
-the disposable schema must return HTTP 409 with no partial stream.
-The client then reads the operation snapshot and checks the terminal
-status and revision. The original client signs out over HTTP using the session CSRF token
-and matching origin. Across process replacements its session, stream
-and snapshot requests must return HTTP 401 before and after the gap.
-A second session for the same account must still replay the cursor
-before the gap and read the intact snapshot afterward.
+The first client disconnects after the requested event, saves its
+revision-zero cursor and checks a pending snapshot. Only after both
+processes exit does the fixture commit the running and succeeded
+transitions. The replacement client must receive exactly revisions
+one and two, reach EOF and read the matching succeeded snapshot.
+
+The original session signs out over HTTP with a CSRF token and
+matching origin. A second session for the same account must still
+replay the cursor. Removing the middle lifecycle row in the disposable
+schema must then return HTTP 409 with no partial stream. The second
+session must still read the terminal snapshot. The revoked session
+must receive HTTP 401 for session, stream and snapshot requests both
+before and after the gap.
+
+At `794e45df6` the [PostgreSQL HTTP job](https://github.com/Shapehost/shapebox/actions/runs/52020106180/job/160842339360)
+passed all four terminal and preview combinations and ran the initial
+process restart case successfully in 2.89 seconds. That earlier case
+started with a completed operation and revoked a session directly.
+Disconnected progress and two-session logout need separate results.
 
 This covers a process boundary on loopback. The database stays available
 throughout. Database failover, restore epochs, installed upgrades and
