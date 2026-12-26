@@ -11356,3 +11356,23 @@ The server verified that neither protected target acquired a restore
 reference and no restore command was admitted. Schema and credential
 cleanup passed. The database stopped after a separate check found zero
 fixture schemas. This exercise used seeded control-plane rows only.
+
+### Collector acknowledgement on 26 December
+
+**S24.** The [node](../../../internal/nodeclient/publication_collection.go)
+now compares the assigned collector, project and submitted result with
+the returned tombstone. Twelve acknowledgement cases passed under the
+race detector for both fresh and replayed replies. PostgreSQL 16 race
+tests verified the first and replayed completion after reassignment,
+including the unchanged source identity, a single remote release and
+refusal of changed accounting. The temporary cluster was stopped.
+
+Linux amd64 vet and test compilation passed. The local worker fixtures
+require Linux openat2 and failed during setup on macOS. Hosted execution
+must verify the two lost acknowledgement cases, large plans and full
+journals. An uncommitted report can leave work eligible again. A lost
+reply after commit must leave the completed collection off the queue.
+
+At `c1afff76b` the [node client log](https://github.com/Shapehost/shapebox/actions/runs/51879566591/job/160395541373)
+records six passing decoder evidence cases including Unix worker and
+missing index. This run predates the collector acknowledgement change.

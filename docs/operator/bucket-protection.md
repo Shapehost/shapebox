@@ -34,7 +34,7 @@ credential must be allowed to delete.
 | --- | --- | --- |
 | `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:280`; callers `internal/snapshotpublication/engine.go:97`, `:118`, `versioned.go:63`, `:82` |
 | `DeleteObject` (one exact key, absence is success) | unreferenced chunks, then the target manifest last | `internal/snapshotstore/maintenance.go:96`; callers `internal/snapshotpublication/collect.go:299`, `:320`, `sweep.go:306`, `:342` |
-| `AbortMultipartUpload` (owned keys, older than 24 h) | stale multipart uploads; collectors and nodes without a named role, at most every 6 h, when it has no collection | `internal/snapshotstore/maintenance.go:338`; caller `internal/nodeclient/publication_collection.go:279`, cadence and age `:21-24`, `:246-250` |
+| `AbortMultipartUpload` (owned keys, older than 24 h) | stale multipart uploads; collectors and nodes without a named role, at most every 6 h, when it has no collection | `internal/snapshotstore/maintenance.go:338`; caller `internal/nodeclient/publication_collection.go:283-286`, cadence and age `:21-24`, `:257` |
 
 The product itself never overwrites an object. The only deletions are
 collections, which the control plane plans and pins.
