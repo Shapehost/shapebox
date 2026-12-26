@@ -17,6 +17,19 @@ func TestUpgradeHelperProcess(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires root-owned release and helper group")
 	}
+	// Switching the filesystem GID can reset dumpability for the entire
+	// process. Restoring the thread's GID does not restore procfs access
+	// for children of later tests. Keep that transition in its own process.
+	const fixture = "SHAPEBOX_TEST_HELPER_FSGID"
+	if os.Getenv(fixture) != "1" {
+		cmd := exec.CommandContext(t.Context(), "/proc/self/exe", "-test.v", "-test.run=^TestUpgradeHelperProcess$", "-test.timeout=60s")
+		cmd.Env = []string{fixture + "=1", "TMPDIR=" + t.TempDir()}
+		output, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(output), "--- PASS: TestUpgradeHelperProcess (") {
+			t.Fatalf("isolated helper process fixture: %v\n%s", err, output)
+		}
+		return
+	}
 	binary, err := os.ReadFile("/bin/sleep")
 	if err != nil {
 		t.Fatal(err)
