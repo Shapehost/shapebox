@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/installer"
 )
 
@@ -16,7 +17,20 @@ import (
 // callback may reacquire the unit or configuration locks held here.
 // No freezer operation or recovery is authorized by this adapter alone.
 func runInstalledForwardFreeze(ctx context.Context, data, dir, units, config *os.File, reviewed string, authenticated *upgradeJournalSnapshot, evidence upgradePlanEvidence, helper upgradeHelperProcess, publish func(context.Context) error, exclusive func(context.Context) error) error {
-	if authenticated == nil || upgradeReviewExpired(ctx) || exclusive == nil || publish == nil || !helper.pinned() {
+	return runInstalledForwardFreezeThen(ctx, data, dir, units, config, reviewed, authenticated, evidence, helper, publish, exclusive, nil)
+}
+
+// Only a synchronous continuation can borrow the original service locks
+// and freezer descriptors. A returned snapshot cannot authorize reentry.
+func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config *os.File, reviewed string, authenticated *upgradeJournalSnapshot, evidence upgradePlanEvidence, helper upgradeHelperProcess, publish func(context.Context) error, exclusive func(context.Context) error, handoff *freezeHandoff) error {
+	if handoff != nil {
+		// Stage one cannot yet measure an envelope with the node stopped.
+		// Refuse before publishing intent or performing any service operation.
+		if publish != nil || handoff.backupRoot == nil || handoff.input.backups != nil || len(handoff.input.prior) != 0 || handoff.source == nil || handoff.target != (upgradeJournalStamp{}) || handoff.stageDir == nil || handoff.opt == nil || handoff.prepare == nil || handoff.terminal.Valid() || evidence.Generation.ResourceEnvelope != nil || evidence.Installed.Config.ResourceEnvelope {
+			return ErrRecoveryRequired
+		}
+	}
+	if authenticated == nil || upgradeReviewExpired(ctx) || exclusive == nil || (handoff == nil && publish == nil) || !helper.pinned() {
 		return ErrRecoveryRequired
 	}
 	services, err := lockUpgradeServiceRoots(data, units, config, TeardownUnitDir, configRoot)
@@ -46,18 +60,18 @@ func runInstalledForwardFreeze(ctx context.Context, data, dir, units, config *os
 	if !intact() {
 		return ErrRecoveryRequired
 	}
+	var agent stoppedAgent
+	defer agent.close()
+	var admission *stoppedUpgradeUnits
 	observe := func(step context.Context) (stoppedUpgradeUnits, error) {
 		if !intact() {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
 		o, err := observeStoppedUpgrade(step, helper.digest, evidence.Installed)
-		if err != nil || !intact() {
+		if err != nil || !intact() || admission != nil && (!agent.intact() || !o.sameStoppedStart(*admission, evidence.Host.MemoryTotalBytes)) {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}
 		return o, nil
-	}
-	inventory := func(step context.Context, control string) error {
-		return inspectFrozenUpgradeLocked(step, root, releases, evidence.Generation, helper, control)
 	}
 	g := evidence.Generation
 	if !g.ValidQualificationGeneration() || g.HelperSHA256 != helper.digest || exclusive(ctx) != nil || !intact() || upgradeReviewExpired(ctx) {
@@ -82,6 +96,23 @@ func runInstalledForwardFreeze(ctx context.Context, data, dir, units, config *os
 		}
 		return nil
 	}
+	// A policy-only generation has no embedded control readings. Capture
+	// them independently while the original node still runs. Never attach
+	// these observations to the signed generation or use them as a grant.
+	controls := evidence.Generation.ResourceEnvelope
+	if controls == nil {
+		cfg := evidence.Installed.Config
+		if cfg.ResourceEnvelope || cfg.ResourcePolicy == nil || cfg.Runtime == nil || verify(ctx) != nil {
+			return ErrRecoveryRequired
+		}
+		controls, err = hostruntime.ObserveUpgradeControls(ctx, *cfg.ResourcePolicy, cfg.Runtime.Capacity, cfg.Runtime.QualificationReserve, helper.digest, helper.pid)
+		if err != nil || verify(ctx) != nil {
+			return ErrRecoveryRequired
+		}
+	}
+	inventory := func(step context.Context, control string) error {
+		return inspectFrozenUpgradeLocked(step, root, releases, evidence.Generation, controls, helper, control)
+	}
 	// The controller samples immediately after its journal barrier. Check
 	// the service locks before that final kernel read for freeze and thaw.
 	state := func() (bool, bool, error) {
@@ -92,7 +123,7 @@ func runInstalledForwardFreeze(ctx context.Context, data, dir, units, config *os
 	}
 	control := upgradeFreezerControl{state: state, write: pin.write, verify: verify}
 	w := control.window()
-	observed, err := bindForwardObservations(root, evidence, helper, observe, inventory, stoppedHelperProbe, installer.Observe, time.Now, w)
+	observed, err := bindForwardObservations(root, evidence, controls, runningHelperGeneration, helper, observe, inventory, stoppedHelperProbe, installer.Observe, time.Now, w)
 	if err != nil {
 		return ErrRecoveryRequired
 	}
@@ -103,13 +134,89 @@ func runInstalledForwardFreeze(ctx context.Context, data, dir, units, config *os
 		}
 		return nil
 	}
+	var finish finishFreeze
+	var stage *terminalStage
+	var advanced *upgradeJournalSnapshot
+	var in upgradeCompletionInput
+	var proof upgradeHistoricalProof
+	var plan upgradeJournalPlan
+	if handoff != nil {
+		if !canonicalUpgradeRecord(reviewed, &plan) {
+			return ErrRecoveryRequired
+		}
+		if _, err := pinTerminalStage(data, handoff.stageDir); err != nil {
+			return ErrRecoveryRequired
+		}
+		closed := &freezePrefix{}
+		observed.closed = closed
+		defer func() {
+			if in.backups != nil {
+				in.backups.Close()
+			}
+		}()
+		publishLocked = func(step context.Context) error {
+			timer := upgradeReviewClock{clock: time.Now}
+			var intent *upgradeJournalSnapshot
+			var e error
+			in, proof, intent, e = handoff.publishIntent(step, services, authenticated, reviewed, evidence, plan, helper, &control, &timer)
+			if e != nil {
+				return ErrRecoveryRequired
+			}
+			stage = in.stage
+			if handoff.stageTarget(step, services, authenticated, proof, plan, helper, &in, &control, &timer, intent) != nil {
+				return ErrRecoveryRequired
+			}
+			stopped, e := handoff.closeAdmission(step, services, authenticated, proof, plan, helper, in, &control, &timer, observe, closed, &agent)
+			if e != nil {
+				return ErrRecoveryRequired
+			}
+			admission = &stopped
+			in.prior = append(in.prior, time.Now().UTC())
+			if !in.validObservations(proof) {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		finish = func(step context.Context, prefix *freezePrefix, stable func(context.Context) error) error {
+			var e error
+			if !agent.intact() {
+				return ErrRecoveryRequired
+			}
+			advanced, e = commitHelperQuiescent(step, prefix, stage, proof, plan, stable, agent.lock.syncAdmission(agent.identity.state, (*os.File).Sync))
+			recorded := time.Now().UTC()
+			if e != nil || recorded.Before(in.prior[len(in.prior)-1]) {
+				return ErrRecoveryRequired
+			}
+			in.prior = append(in.prior, recorded)
+			return nil
+		}
+	}
 	err = withForwardWorkspace(ctx, evidence.Installed, configRoot+"/smoke-profile.json", observed, func(bound upgradeFreezeWindow) error {
-		return runForwardFreeze(ctx, data, dir, reviewed, authenticated, evidence, helper, time.Now, publishLocked, bound)
+		return runForwardFreezeThen(ctx, data, dir, reviewed, authenticated, evidence, helper, time.Now, publishLocked, bound, finish)
 	})
 	if !intact() || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
-	return err
+	if err != nil || handoff == nil {
+		return err
+	}
+	// The workspace final check must precede qualification, which can
+	// legitimately change workspace files. The helper is still thawed here.
+	if advanced == nil || !agent.intact() || !stage.intact() || !control.used || !control.confirmed || control.armed {
+		return ErrRecoveryRequired
+	}
+	if frozen, e := control.observe(ctx, false); e != nil || frozen || !intact() || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	if !in.valid(proof) {
+		return ErrRecoveryRequired
+	}
+	terminal, err := runInstalledUpgradeStart(ctx, services, proof, plan, handoff.target, helper, pin, handoff.opt, handoff.nodeConfig, handoff.nodeCA, handoff.certificate, advanced, exclusive, handoff.prepare, in, &agent)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	handoff.terminal = terminal
+	return nil
 }
 
 // Supply the binding drain only after thaw. A new runtime or checkpoint
