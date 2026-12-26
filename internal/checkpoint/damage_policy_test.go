@@ -206,6 +206,16 @@ func TestDamageD5Persistence(t *testing.T) {
 		{"close ones skipped", func(t *testing.T) []DamageDiagnosis {
 			return []DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, time.Minute, 5, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName)}
 		}, true},
+		{"ownership changed", func(t *testing.T) []DamageDiagnosis {
+			x := d5(t, ten, 5, DataFileName)
+			x.OwnershipPhase, x.OwnershipRevision = "resume_claimed", 2
+			return []DamageDiagnosis{d5(t, 0, 5, DataFileName), x, d5(t, 2*ten, 5, DataFileName)}
+		}, false},
+		{"other trigger", func(t *testing.T) []DamageDiagnosis {
+			x := d5(t, ten, 5, DataFileName)
+			x.Trigger = DamageTriggerCleanup
+			return []DamageDiagnosis{d5(t, 0, 5, DataFileName), x, d5(t, 2*ten, 5, DataFileName)}
+		}, false},
 		{"other errno", func(t *testing.T) []DamageDiagnosis {
 			return []DamageDiagnosis{d5(t, 0, 61, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName)}
 		}, false},
@@ -250,6 +260,30 @@ func TestDamageD5Persistence(t *testing.T) {
 	}
 	if DamageD5Persistent([]DamageDiagnosis{d5(t, 0, 5, DataFileName), d5(t, ten, 5, DataFileName), d5(t, 2*ten, 5, DataFileName)}, DamagePolicy{}) {
 		t.Fatal("invalid policy accepted")
+	}
+}
+
+func TestDamagePreclaimOwnership(t *testing.T) {
+	for _, name := range []string{"current", "claimed", "revision", "missing", "damaged", "cleanup"} {
+		t.Run(name, func(t *testing.T) {
+			d := damageFixture(t, map[string]string{MemoryFileName: ObjectDigestMismatch}, DirectoryObservation{}, SourceDiskMatches, SourceDiskMatches)
+			switch name {
+			case "claimed":
+				d.OwnershipPhase = "resume_claimed"
+			case "revision":
+				d.OwnershipRevision++
+			case "missing":
+				d.OwnershipPhase, d.OwnershipRevision = "", 0
+			case "damaged":
+				d.Objects[6].State = ObjectDigestMismatch
+				d.Class = DamageUnclassified
+			case "cleanup":
+				d.Trigger = DamageTriggerCleanup
+			}
+			if !d.Valid() || DamagePreclaimOwnership(d) != (name == "current") {
+				t.Fatal("unexpected preclaim ownership", name)
+			}
+		})
 	}
 }
 
