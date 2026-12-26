@@ -11382,3 +11382,22 @@ at `499d31d61` confirms detached approvals in both paired comparisons
 and the joint cold lost reply. The latter recorded nine predecessor
 and eleven successor witness processes. Enrollment revision checks
 were added later and require their own job evidence.
+
+### Fenced origins and transfer recovery on 26 December
+
+**S32.** The [separate-cluster run](https://github.com/Shapehost/shapebox/actions/runs/51876338060/job/160385053456)
+at `386bc40b2` passed scheduled fenced recovery, including replacement
+restore admission, truncated copy, corrupt chunk, wrong manifest and
+takeover. It predates the [origin comparison](../../runbooks/disaster-recovery.md#fenced-origin-comparison).
+Five focused race tests passed for target configuration, startup receipts,
+equivalent origins, fenced receipt separation and takeover. The broader
+local package run failed creating oversized retention fixtures. Full
+retention coverage needs hosted verification. Routing and independent
+installation evidence remain open.
+
+**S19.** [Transfer admission and action tests](../../../internal/userclient/file_stream_recovery_test.go)
+passed under the race detector. Conflicting replay flags and nested
+identities prevented persistence or release of partial results. The
+driver issued zero cleanup requests for a duplicate replay flag during
+a simulated pin failure. The validated fresh admission still issued
+one cleanup request. These checks use an HTTP fixture.
