@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -519,6 +520,14 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		if ok {
 			clock.begin("offsite")
 			st.Offsite = s.offsite(ctx, entry, st.Backup, st.Offsite.LastSuccessAt)
+			// Hook exit status only describes the copy. Never prune on the
+			// strength of a local seal that changed while the hook ran.
+			clock.begin("recheck_seal")
+			if err := current.recheckSeal(ctx, record.Files[sealedFile]); err != nil {
+				current.Verified = false // exclude this name from the retention inventory
+				fail("record", err)
+				ok = false
+			}
 		} else {
 			st.Offsite.Result = "skipped"
 		}
@@ -552,6 +561,39 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		return st, refuse("schedule", strings.Join(errs, "; "))
 	}
 	return st, nil
+}
+
+// A same-size edit with preserved timestamps is invisible to the normal
+// retention scan. Only reread the current seal, never the whole archive.
+func (e backupEntry) recheckSeal(ctx context.Context, want FileDigest) error {
+	after := inspectEntry(e.Path)
+	if !e.Verified || !e.Record.Encrypted || e.Record.Files[sealedFile] != want ||
+		!after.Verified || len(e.files) != len(after.files) || !sameEntryObject(e.dir, after.dir) || !reflect.DeepEqual(e.Record, after.Record) {
+		return errors.New("local entry changed during off-site copy")
+	}
+	// A changed mtime alone must not prevent detection of a bad digest.
+	// Never mark an entry whose files were replaced by the hook.
+	for i, f := range e.files {
+		if f.name != after.files[i].name || !os.SameFile(f.info, after.files[i].info) {
+			return errors.New("local file replaced during off-site copy")
+		}
+	}
+	sum, n, err := hashProtectedContext(ctx, filepath.Join(e.Path, sealedFile))
+	if err != nil || !after.unchanged(inspectEntry(e.Path)) {
+		return errors.New("local seal could not be verified after off-site copy")
+	}
+	if sum == want.SHA256 && n == want.Bytes {
+		if !e.unchanged(after) {
+			return errors.New("local file metadata changed during off-site copy")
+		}
+		return nil
+	}
+	// Preserve both files for investigation. The extra file makes the
+	// entry foreign to future retention scans, including older readers.
+	if err := createPrivateFile(filepath.Join(e.Path, "seal-mismatch"), []byte("local seal digest mismatch\n")); err != nil {
+		return errors.New("local seal changed and its mismatch marker could not be confirmed")
+	}
+	return errors.New("local seal changed during off-site copy")
 }
 
 // sanitizeReason keeps only the fixed refusal text this package produces.
@@ -763,6 +805,28 @@ func (r BackupRecord) validForRetention(name string) bool {
 	return true
 }
 
+// The v1 writer always emits these fields, even when zero or false.
+// validForRetention rejects zero values for the other required fields.
+// Check presence after strict decoding so null and missing fields cannot
+// silently supply matching row counts or declare a plaintext backup.
+func explicitRetentionEvidence(raw []byte) bool {
+	var fields struct {
+		Inventory struct {
+			Rows      *int64 `json:"rows"`
+			Sequences *int   `json:"sequences"`
+		} `json:"inventory"`
+		RestoreCheck struct {
+			Rows   *int64 `json:"rows"`
+			Millis *int64 `json:"duration_ms"`
+		} `json:"restore_check"`
+		Encrypted *bool `json:"encrypted"`
+	}
+	return jsonv2.Unmarshal(raw, &fields) == nil &&
+		fields.Inventory.Rows != nil && fields.Inventory.Sequences != nil &&
+		fields.RestoreCheck.Rows != nil && fields.RestoreCheck.Millis != nil &&
+		fields.Encrypted != nil
+}
+
 // readRecord reports whether the entry's record makes it verified. A record
 // that is present but cannot be read as a protected file or decoded as
 // this job's verification record makes the entry foreign rather than
@@ -778,7 +842,7 @@ func readRecord(dir, name string, files []entryFile) (r BackupRecord, verified, 
 		_, present := sizes[recordFile]
 		return r, false, present
 	}
-	if strictJSON(raw, &r) != nil || !r.validForRetention(name) {
+	if strictJSON(raw, &r) != nil || !r.validForRetention(name) || !explicitRetentionEvidence(raw) {
 		return r, false, true
 	}
 	// Every file the record lists must still be there at its sealed size, and
