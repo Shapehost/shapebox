@@ -1194,7 +1194,9 @@ expiry before starting the installer. Only the child endpoint goes into
 the installer. The launcher must close its copy of that endpoint after
 start, retain its own endpoint through cleanup and close it immediately
 if it loses service control. Cancellation of the launcher lifetime
-also closes its endpoint. The channel carries no administrator session.
+also closes its endpoint asynchronously. The launcher must close it
+synchronously before relinquishing control. The channel carries no
+administrator session.
 
 The [installer](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
 consumes the inherited descriptor even on refusal. It requires the socket
@@ -1209,7 +1211,9 @@ The launcher's deadline must cover the entire forward deadline plus
 the existing 30-second freezer cleanup budget. Only the deferred owner
 and thaw checks can use a separate deadline after cancellation. They
 still require the same live supervisor and independently verified
-ownership. No new freeze, dispatch or journal advance is permitted by
+ownership. If a freezer call returns late, cleanup gets only the time
+remaining before supervisor expiry, capped at 30 seconds.
+No new freeze, dispatch or journal advance is permitted by
 that cleanup scope.
 
 A live parent can be stalled. The channel cannot establish that the

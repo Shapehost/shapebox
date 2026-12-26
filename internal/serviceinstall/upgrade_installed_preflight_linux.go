@@ -48,6 +48,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
+	ctx = context.WithValue(ctx, upgradeThawLimit{}, supervisor.until)
 	// Check again after the install and fleet descriptors have closed.
 	defer func() {
 		final := supervisor.check(ctx)

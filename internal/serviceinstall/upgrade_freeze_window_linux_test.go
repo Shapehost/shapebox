@@ -135,3 +135,36 @@ func TestUpgradeUnissuedFreeze(t *testing.T) {
 		t.Fatal("cancellation during the final pre-write lock check was ignored")
 	}
 }
+
+func TestUpgradeThawLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		remaining time.Duration
+		calls     int
+	}{
+		{"partial", 20 * time.Second, 2}, {"spent", -time.Second, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limit := time.Now().Add(tc.remaining)
+			ctx, cancel := context.WithCancel(context.WithValue(t.Context(), upgradeThawLimit{}, limit))
+			defer cancel()
+			calls := 0
+			cleanup := func(step context.Context) error {
+				deadline, ok := step.Deadline()
+				if !ok || !deadline.Equal(limit) || upgradeReviewExpired(step) || step.Value(upgradeThawOnly{}) != true {
+					t.Fatal("cleanup exceeded supervision or inherited cancellation")
+				}
+				calls++
+				return nil
+			}
+			w := upgradeFreezeWindow{
+				freeze:    func(context.Context) error { cancel(); return ErrRecoveryRequired },
+				inventory: func(context.Context) error { t.Fatal("continued after canceled freeze"); return nil },
+				owner:     cleanup, thaw: cleanup,
+			}
+			if w.inspect(ctx, func() bool { return true }) != ErrRecoveryRequired || calls != tc.calls {
+				t.Fatal("unexpected cleanup calls", calls)
+			}
+		})
+	}
+}

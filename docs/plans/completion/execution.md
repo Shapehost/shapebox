@@ -12676,3 +12676,10 @@ adds a check after fleet release. All 16 scripted dispatch cases passed
 locally, including loss of authority before start. The Linux parent
 and child tests require hosted verification. Installed exclusion and
 interruption rehearsal remain open.
+
+The [reboot lock guard](https://github.com/Shapehost/shapebox/actions/runs/51944180205/job/160601396791)
+caught two stale references after the rename. Both lock inventory tests,
+the outbox guard and the dispatch cases then passed together locally.
+Linux AMD64 vet passed for serviceinstall. CI also requires both
+supervisor deadline cases for a late freezer return, with remaining
+time and with the cleanup interval exhausted.

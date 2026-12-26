@@ -79,6 +79,7 @@ func (w upgradeFreezeWindow) runChecked(ctx context.Context, intact func() bool)
 // Only the deferred owner and thaw calls use the independent cleanup
 // deadline. Nested kernel waits inherit this marker, forward work never does.
 type upgradeThawOnly struct{}
+type upgradeThawLimit struct{}
 
 func (w upgradeFreezeWindow) inspect(ctx context.Context, intact func() bool) (err error) {
 	if !intact() || upgradeReviewExpired(ctx) {
@@ -87,7 +88,13 @@ func (w upgradeFreezeWindow) inspect(ctx context.Context, intact func() bool) (e
 	// Even a failed write may have taken effect. Arm cleanup before issuing
 	// the request and give it a separate deadline if the caller cancels.
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), upgradeThawOnly{}, true), 30*time.Second)
+		// A late return from freeze may already have used part of the
+		// reserved interval. Use the remaining time without renewing it.
+		deadline := time.Now().Add(30 * time.Second)
+		if limit, ok := ctx.Value(upgradeThawLimit{}).(time.Time); ok && limit.Before(deadline) {
+			deadline = limit
+		}
+		cleanup, cancel := context.WithDeadline(context.WithValue(context.WithoutCancel(ctx), upgradeThawOnly{}, true), deadline)
 		defer cancel()
 		if !intact() || upgradeReviewExpired(cleanup) || w.owner(cleanup) != nil || !intact() || upgradeReviewExpired(cleanup) ||
 			w.thaw(cleanup) != nil || !intact() || upgradeReviewExpired(cleanup) {
