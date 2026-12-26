@@ -17,13 +17,24 @@ import (
 // Supplied by an independent owner of the installed paths and service
 // exclusion. A projection or a witness reply cannot establish that ownership.
 type installedUpgradeAttempt struct {
-	operator                              *installedOperator
+	operator *installedOperator
+	// Consumed by run. A live launcher cannot substitute for exclusive.
+	supervision                           *os.File
 	opt, units, config, freezeDir, source *os.File
 	exclusive                             func(context.Context) error
 }
 
-func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval) (upgradegrant.Terminal, error) {
+func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval) (terminal upgradegrant.Terminal, resultErr error) {
 	var zero upgradegrant.Terminal
+	if a.supervision == nil {
+		return zero, ErrRecoveryRequired
+	}
+	// Refuse malformed proposals without leaving an inherited endpoint open.
+	defer func() {
+		if a.supervision != nil {
+			a.supervision.Close()
+		}
+	}()
 	var plan upgradeJournalPlan
 	var e upgradePlanEvidence
 	if upgradeReviewExpired(ctx) || a.exclusive == nil || !a.operator.available() || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
@@ -32,13 +43,29 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	if !s.boundedPins() || len(rows) > 1024 {
 		return zero, ErrRecoveryRequired
 	}
+	supervisor, err := acceptUpgradeSupervisor(ctx, a.supervision, reviewed, e.Generation.BootID)
+	a.supervision = nil
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	// Check again after the install and fleet descriptors have closed.
+	defer func() {
+		final := supervisor.check(ctx)
+		if supervisor.Close() != nil || final != nil {
+			terminal, resultErr = zero, ErrRecoveryRequired
+		}
+	}()
 	s = s.clonePins()
 	rows = slices.Clone(rows)
 	data, err := lockData(path)
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
-	defer data.Close()
+	defer func() {
+		if data.Close() != nil {
+			terminal, resultErr = zero, ErrRecoveryRequired
+		}
+	}()
 	if e.Installed.Config.Runtime == nil {
 		return zero, ErrRecoveryRequired
 	}
@@ -46,9 +73,20 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
-	defer lease.Close()
+	defer func() {
+		if lease.Close() != nil {
+			terminal, resultErr = zero, ErrRecoveryRequired
+		}
+	}()
 	intact := func(step context.Context) error {
-		if upgradeReviewExpired(step) || a.exclusive(step) != nil || !lease.Intact() || !rollbackRootMatches(a.opt, "/opt") || !rollbackRootMatches(a.units, TeardownUnitDir) || !rollbackRootMatches(a.config, configRoot) || !rollbackRootMatches(data, path) || upgradeReviewExpired(step) {
+		check := supervisor.check
+		if step != nil && step.Value(upgradeThawOnly{}) == true {
+			check = supervisor.checkThaw
+		}
+		if check(step) != nil || a.exclusive(step) != nil || !lease.Intact() || !rollbackRootMatches(a.opt, "/opt") || !rollbackRootMatches(a.units, TeardownUnitDir) || !rollbackRootMatches(a.config, configRoot) || !rollbackRootMatches(data, path) {
+			return ErrRecoveryRequired
+		}
+		if _, err := lockedUpgradeDataStamp(data); err != nil || check(step) != nil {
 			return ErrRecoveryRequired
 		}
 		return nil

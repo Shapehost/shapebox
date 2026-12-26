@@ -55,9 +55,11 @@ require_pass() {
   done
 }
 
+require_pass TestUpgradeSupervisor{,/rejected_attempt,/launcher_cancel,/live,/eof,/unexpected_data,/canceled,/wrong_plan,/wrong_boot,/expired,/non_parent,/unbounded,/extended_deadline,/short_margin,/thaw_eof,/thaw_data,/thaw_overrun}
+require_pass TestUpgradeFreezeWindow{,/cancel_during_inventory,/lost_ownership,/cancel_during_thaw}
 require_pass TestUpgradeFleetWindow TestUpgradeFleetWindow/{forward_and_rollback,expired,pin_before,authority,pin_after}
 require_pass TestUpgradeFleetWindow/{stop,cancel_after_stop,claim,authority_after_claim,pin_before_release}
-require_pass TestUpgradeFleetWindow/{release,cancel_after_release,start,authority_after_start,pin_after_start}
+require_pass TestUpgradeFleetWindow/{release,cancel_after_release,authority_after_release,start,authority_after_start,pin_after_start}
 require_pass TestUpgradeHelperProcess TestUpgradeNodeProcess TestUpgradePublicationPeer
 require_pass TestUpgradeGenerationNodeProbe/{generation,stopped_stack} TestUpgradeStoppedStackProbeOutput
 require_pass TestHelperNodeProbe TestUpgradeGenerationNodeProbe TestUpgradeGenerationProbeOutput

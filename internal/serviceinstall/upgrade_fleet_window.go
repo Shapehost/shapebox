@@ -53,6 +53,11 @@ func (w *upgradeFleetWindow) start(ctx context.Context, start func(context.Conte
 		return ErrRecoveryRequired
 	}
 	w.held = false
+	// Release can itself take time. A supervisor lost during that call
+	// must prevent dispatch, including on the restored source path.
+	if w.check(ctx) != nil {
+		return ErrRecoveryRequired
+	}
 	err := start(ctx)
 	if w.check(ctx) != nil || err != nil {
 		return ErrRecoveryRequired

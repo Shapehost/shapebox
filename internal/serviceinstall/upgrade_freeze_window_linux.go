@@ -76,6 +76,10 @@ func (w upgradeFreezeWindow) runChecked(ctx context.Context, intact func() bool)
 	return nil
 }
 
+// Only the deferred owner and thaw calls use the independent cleanup
+// deadline. Nested kernel waits inherit this marker, forward work never does.
+type upgradeThawOnly struct{}
+
 func (w upgradeFreezeWindow) inspect(ctx context.Context, intact func() bool) (err error) {
 	if !intact() || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
@@ -83,7 +87,7 @@ func (w upgradeFreezeWindow) inspect(ctx context.Context, intact func() bool) (e
 	// Even a failed write may have taken effect. Arm cleanup before issuing
 	// the request and give it a separate deadline if the caller cancels.
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		cleanup, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), upgradeThawOnly{}, true), 30*time.Second)
 		defer cancel()
 		if !intact() || upgradeReviewExpired(cleanup) || w.owner(cleanup) != nil || !intact() || upgradeReviewExpired(cleanup) ||
 			w.thaw(cleanup) != nil || !intact() || upgradeReviewExpired(cleanup) {

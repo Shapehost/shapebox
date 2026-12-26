@@ -197,7 +197,9 @@ The [installer handoff](execution.md#s08-stopped-fleet-handoff-on-26-december)
 claims that lock during file replacement and restoration.
 [Running holder checks](execution.md#s08-running-fleet-holder-on-26-december)
 bind the lock to the source, candidate and restored helper processes.
-Installed supervision remains open.
+The [installer](execution.md#s08-installer-supervisor-lifetime-on-26-december)
+checks its launcher's lifetime through cleanup. Installed service
+exclusion and rehearsal remain open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery

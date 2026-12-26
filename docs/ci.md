@@ -318,7 +318,13 @@ volume ownership, cancel initialization and check cleanup and retry.
 
 The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
-It requires explicit passes for all 13 service root cases, 18 directory
+The [supervisor cases](../internal/serviceinstall/upgrade_supervisor_linux_test.go)
+use a direct child and an inherited descriptor. The step requires passes
+for the live peer, failed handoffs, deadline checks, cancellation and
+thaw after cancellation. The fleet dispatch tests also require refusal
+on authority loss between releasing the lock and starting the helper.
+
+The step requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
 unit directory tests. The teardown configuration test must also pass.
 It checks contention before fresh writes and on resume, forwarding with

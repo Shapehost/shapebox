@@ -1184,3 +1184,35 @@ a generation probe can count, even when the probe fails. Subsequent
 authority checks retain that binding. These samples cannot close the
 interval between releasing the lock and observing the restarted service.
 Independent service exclusion remains necessary throughout.
+
+## Installer supervisor lifetime on 26 December
+
+The independent launcher creates a private Linux
+[packet socket pair](../../internal/serviceinstall/upgrade_supervisor_linux.go)
+for one reviewed plan and boot. It queues the plan digest, boot ID and
+expiry before starting the installer. Only the child endpoint goes into
+the installer. The launcher must close its copy of that endpoint after
+start, retain its own endpoint through cleanup and close it immediately
+if it loses service control. Cancellation of the launcher lifetime
+also closes its endpoint. The channel carries no administrator session.
+
+The [installer](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
+consumes the inherited descriptor even on refusal. It requires the socket
+creator and packet sender to be its direct root parent, pins that process
+with a pidfd and checks both descriptors without waiting. Unexpected
+traffic, disconnect or parent exit invalidates the attempt. Checks bracket
+the independent service authority callback and verify the original DATA
+lock. They run again after releasing the fleet lock before either helper
+start. The final result also requires successful descriptor cleanup.
+
+The launcher's deadline must cover the entire forward deadline plus
+the existing 30-second freezer cleanup budget. Only the deferred owner
+and thaw checks can use a separate deadline after cancellation. They
+still require the same live supervisor and independently verified
+ownership. No new freeze, dispatch or journal advance is permitted by
+that cleanup scope.
+
+A live parent can be stalled. The channel cannot establish that the
+launcher inhibits other systemd jobs, direct starts, namespace changes
+or freezer writes. Provisioning that control, running the independent
+launcher and proving installed recovery remain open.

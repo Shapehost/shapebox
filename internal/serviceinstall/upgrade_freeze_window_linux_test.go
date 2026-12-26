@@ -64,7 +64,11 @@ func TestUpgradeFreezeWindow(t *testing.T) {
 					if current.Err() != nil {
 						t.Fatalf("%s received canceled context", name)
 					}
-					if name == "owner" || name == "thaw" {
+					cleanup := name == "owner" || name == "thaw"
+					if (current.Value(upgradeThawOnly{}) == true) != cleanup {
+						t.Fatalf("incorrect cleanup scope at %s", name)
+					}
+					if cleanup {
 						deadline, ok := current.Deadline()
 						if !ok || !deadline.After(time.Now()) {
 							t.Fatalf("%s needs independent bounded cleanup", name)

@@ -12657,3 +12657,22 @@ For [running holder verification](../../design/upgrade-interruption-review.md#ru
 Linux AMD64 vet, both local inventory checks and all 15 dispatch cases
 passed. Real child lock ownership and process observations require Linux
 CI. Installed service exclusion and an end-to-end rehearsal remain open.
+
+### S08 installer supervisor lifetime on 26 December
+
+At cfa4a3653 the [Linux fleet step](https://github.com/Shapehost/shapebox/actions/runs/51943091881/job/160597943596)
+passed the lock parser and all six child cases. These covered the
+exclusive holder, release, another process with the same file open,
+shared access, cancellation and an installer claim.
+
+At cc11c43c3 the [unit job](https://github.com/Shapehost/shapebox/actions/runs/51942516436/job/160596143008)
+and [other PostgreSQL packages](https://github.com/Shapehost/shapebox/actions/runs/51942516436/job/160596143098)
+both caught the fleet method name reserved for the outbox consumer.
+The unchanged outbox guard passed locally after the method became
+`ClaimFleet`. No outbox consumer was added.
+
+The [supervisor lifetime change](../../design/upgrade-interruption-review.md#installer-supervisor-lifetime-on-26-december)
+adds a check after fleet release. All 16 scripted dispatch cases passed
+locally, including loss of authority before start. The Linux parent
+and child tests require hosted verification. Installed exclusion and
+interruption rehearsal remain open.

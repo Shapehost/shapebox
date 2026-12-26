@@ -35,7 +35,7 @@ func TestUpgradeFleetWindow(t *testing.T) {
 	// Even when a helper command fails, the journal writer needs to
 	// distinguish an attempted dispatch from a failure of its authority.
 	check := []string{"intact", "authority", "intact"}
-	cycle := slices.Concat(check, []string{"stop", "claim"}, check, check, []string{"release", "start"}, check)
+	cycle := slices.Concat(check, []string{"stop", "claim"}, check, check, []string{"release"}, check, []string{"start"}, check)
 	for _, tc := range []struct {
 		name string
 		fail int
@@ -52,9 +52,10 @@ func TestUpgradeFleetWindow(t *testing.T) {
 		{"pin_before_release", 11},
 		{"release", 12},
 		{"cancel_after_release", 12},
-		{"start", 13},
-		{"authority_after_start", 15},
-		{"pin_after_start", 16},
+		{"authority_after_release", 14},
+		{"start", 16},
+		{"authority_after_start", 18},
+		{"pin_after_start", 19},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
