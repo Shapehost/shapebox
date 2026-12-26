@@ -1352,3 +1352,21 @@ when the directory entries and the bytes still match. The final DATA
 and marker comparisons follow the last storage callback. Failure
 returns no issuer evidence. The review leaves the marker in place and
 cannot acknowledge settlement.
+
+### Running service cgroups on 26 December
+
+The [running service observation](../../internal/serviceinstall/upgrade_running_linux.go)
+checks each main process in both directions. Its proc entry must name
+the expected group and the group must contain only that PID. The node
+and helper supervisor must have no child groups. The helper unit must
+have no direct members and exactly the supervisor, smoke and persistent
+branches. Workload drain checks remain separate.
+
+These checks apply even without a memory envelope. The system slice,
+helper unit and both process groups must be populated, thawed domains
+with no pending freeze. Each directory is opened relative to its parent
+and reopened by name before returning. Both observations around the
+process checks must agree on the device and on the helper unit, node
+and supervisor inodes. The helper unit inode remains the generation
+binding. A pair of observations cannot exclude a change between samples
+or establish continuous service ownership.

@@ -11190,3 +11190,11 @@ Linux test compilation and runner syntax passed. The hosted disk test
 now requires a named admission pass after fenced restore. That run,
 independent custody and a working guest on a separate installation
 remain outstanding.
+
+### Running service membership on 26 December
+
+S08 added [running cgroup checks](../../design/upgrade-report.md#running-service-cgroups-on-26-december)
+for the node and helper supervisor. Linux amd64 serviceinstall vet and
+test compilation and runner syntax passed. The root Linux job must
+still execute the directory fixtures and reject changed leaf identities
+on the second observation. Installed control remains open.
