@@ -207,6 +207,14 @@ func checkLaunchEvidence(t *testing.T, r *Report) {
 		r.Assertions = slices.Delete(slices.Clone(original), i, i+1)
 		checkReportEvidence(t, r, false)
 	})
+	t.Run("probe_before_binding", func(t *testing.T) {
+		i, j := find("M6-01.binding_matches_node"), find("M6-02.input.probe_visible")
+		a, b := r.Assertions[i], r.Assertions[j]
+		defer func() { r.Assertions[i], r.Assertions[j] = a, b }()
+		r.Assertions[i], r.Assertions[j] = b, a
+		r.Assertions[i].AtSecond, r.Assertions[j].AtSecond = a.AtSecond, b.AtSecond
+		checkReportEvidence(t, r, false)
+	})
 	t.Run("cold_before_boot", func(t *testing.T) {
 		i, j := find("M0-10.cold_new_boot"), find("M0-10.cold.probe_visible")
 		a, b := r.Assertions[i], r.Assertions[j]
@@ -233,6 +241,36 @@ func TestCheckpointObservationsMatchVerdict(t *testing.T) {
 			r.RunID = "android-accept-abcdef123456"
 			checkReportEvidence(t, r, true)
 			t.Run("launch_evidence", func(t *testing.T) { checkLaunchEvidence(t, r) })
+			t.Run("relabelled_clock", func(t *testing.T) {
+				prior, last := r.Cycles[n-2], &r.Cycles[n-1]
+				saved := *last
+				j := slices.IndexFunc(r.Assertions, func(a Assertion) bool {
+					return a.Cycle == n && a.ID == "M0-10.clock"
+				})
+				a := &r.Assertions[j]
+				original := a.Observed
+				defer func() { *last, a.Observed = saved, original }()
+				// Use the previous bracket with the current runtime ID.
+				// All per-cycle measurements, including skew, still agree.
+				sample := *prior.ClockSample
+				sample.CurrentOperation = last.ResumeOperationID
+				last.ClockSample = &sample
+				last.ClockSkewMS = prior.ClockSkewMS
+				a.Observed = fmt.Sprintf("skew %dms", *prior.ClockSkewMS)
+				checkReportEvidence(t, r, false)
+				for _, delta := range []int64{0, 1} {
+					sample.HostBeforeUnixM = prior.ClockSample.HostAfterUnixM + delta
+					sample.HostAfterUnixM = sample.HostBeforeUnixM + 1
+					sample.GuestUnixS = sample.HostBeforeUnixM / 1000
+					skew, within := sample.compare(r.ClockToleranceMS)
+					if !within {
+						t.Fatal("boundary sample outside tolerance")
+					}
+					last.ClockSkewMS = &skew
+					a.Observed = fmt.Sprintf("skew %dms", skew)
+					checkReportEvidence(t, r, delta == 1)
+				}
+			})
 			t.Run("restored_frame_interval", func(t *testing.T) {
 				var ready, display float64
 				for _, a := range r.Assertions {

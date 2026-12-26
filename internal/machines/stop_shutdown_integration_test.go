@@ -271,3 +271,47 @@ func TestFailedStartupStopKeepsOriginalComputeRelease(t *testing.T) {
 		t.Fatal("failed boot replay", got, replay, err)
 	}
 }
+
+// A later report may receive a receipt without becoming the applied proof.
+// The node must keep the original terminal even if a later lookup disagrees.
+func TestAppliedShutdownSurvivesLaterReports(t *testing.T) {
+	s, _, ctx, cert, c := observationFixture(t)
+	running := runtimeReport(c, "running", true)
+	if got, _, err := s.ObserveRuntime(ctx, cert, running); err != nil || !got.Applied {
+		t.Fatal("running observation", err)
+	}
+	stop, _, err := s.Stop(ctx, "operator", "project", c.MachineID, "later-reports")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := shutdownObservation(t, c, running, stop.OperationID)
+	receipt, replay, err := s.ObserveRuntime(ctx, cert, first)
+	if err != nil || replay || !receipt.Applied || receipt.ObservedState != "stopped" {
+		t.Fatal("original shutdown", receipt, replay, err)
+	}
+	changed := first
+	at := first.ObservedAt.Add(time.Nanosecond)
+	changed.Status.StoppedAt = &at
+	for i, later := range []RuntimeObservation{changed, running} {
+		later.ReportKey = strings.Repeat([]string{"6", "7"}[i], 32)
+		later.ObservedAt = time.Now().UTC()
+		got, replay, err := s.ObserveRuntime(ctx, cert, later)
+		if err != nil || replay || got.Applied || got.ReportedState != later.Status.State || got.ObservedState != "stopped" || !got.ReservationsHeld {
+			t.Fatal("later report changed applied state", got, replay, err)
+		}
+		if again, replay, err := s.ObserveRuntime(ctx, cert, later); err != nil || !replay || again != got {
+			t.Fatal("later receipt replay", err)
+		}
+	}
+	input := StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: changed.Status}
+	if _, _, err := s.CompleteStop(ctx, cert, input); !errors.Is(err, ErrConflict) {
+		t.Fatal("accepted unapplied terminal", err)
+	}
+	input.Status = first.Status
+	if done, replay, err := s.CompleteStop(ctx, cert, input); err != nil || replay || !done.ComputeReleased || !done.ReservationsHeld {
+		t.Fatal("original completion", done, replay, err)
+	}
+	if got, replay, err := s.ObserveRuntime(ctx, cert, first); err != nil || !replay || got != receipt {
+		t.Fatal("original receipt changed", err)
+	}
+}

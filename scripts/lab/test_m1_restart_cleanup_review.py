@@ -119,6 +119,11 @@ class Cleanup(unittest.TestCase):
             for sequence in (None, True, 0, 12, 13):
                 with self.subTest(sequence=sequence, changed=changed):
                     self.reject_change('rediscovered-helper', 'after.node.sequence', sequence)
+            for field, values in (('artifact_policy_approved', (None, False, 1)),
+                                  ('readiness_scope', (None, '', 'other'))):
+                for value in values:
+                    with self.subTest(field=field, value=value, changed=changed):
+                        self.reject_change('rediscovered-helper', 'after.node.' + field, value)
             self.reject_change('rediscovered-node', 'after.node.last_heartbeat', utc(30))
             self.reject_change('rediscovered-helper', 'generation_changed', not changed)
             self.reject_change('rediscovered-helper', 'after.node.last_heartbeat', utc(30))

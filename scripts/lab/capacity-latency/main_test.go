@@ -227,6 +227,7 @@ func TestRefuseInvalidObservations(t *testing.T) {
 		"empty baseline":               func(s []soak.Sample, _ []soak.Event) { s[0].Values = nil },
 		"missing sum":                  func(s []soak.Sample, _ []soak.Event) { delete(s[1].Values, family+`_sum{route_class="project"}`) },
 		"sum reset":                    func(s []soak.Sample, _ []soak.Event) { s[2].Values[family+`_sum{route_class="project"}`] = 0 },
+		"orphan stream event":          func(_ []soak.Sample, e []soak.Event) { e[1].Action = "stream_terminal" },
 		"after workload":               func(s []soak.Sample, e []soak.Event) { e[1].Time = s[2].Time },
 		"impossible elapsed":           func(_ []soak.Sample, e []soak.Event) { e[1].Seconds = 600 },
 		"action before steady start":   func(_ []soak.Sample, e []soak.Event) { e[1].Seconds = 150 },
