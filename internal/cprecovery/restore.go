@@ -1,12 +1,11 @@
 package cprecovery
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,20 +61,6 @@ type VerifiedBackup struct {
 	ManifestSHA256 string
 	Inventory      Inventory
 	Artifacts      ArtifactSet
-}
-
-func strictJSON(raw []byte, v any) error {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
-		return err
-	}
-	// Do not decode a second, potentially large document. Only JSON
-	// whitespace may follow the first value.
-	if len(bytes.Trim(raw[d.InputOffset():], " \t\n\r")) != 0 {
-		return errors.New("trailing data")
-	}
-	return nil
 }
 
 // VerifyBackup checks directory protection, every sealed file digest and the
@@ -138,10 +123,14 @@ func VerifyBackupPinned(dir, wantManifest string) (VerifiedBackup, error) {
 	if err != nil || strictJSON(raw, &v.Inventory) != nil {
 		return v, refuse("verify_backup", inventoryFile+" is malformed")
 	}
+	summary, ok := v.Inventory.summary()
+	if !ok || summary != v.Manifest.Inventory {
+		return v, refuse("verify_backup", "inventory summary does not match inventory")
+	}
 	if v.Artifacts, err = readArtifacts(filepath.Join(dir, artifactsFile)); err != nil {
 		return v, refuseErr("verify_backup", err)
 	}
-	if len(v.Artifacts.References) != v.Manifest.Artifacts.References {
+	if len(v.Artifacts.References) != v.Manifest.Artifacts.References || !maps.Equal(v.Artifacts.Excluded, v.Manifest.Artifacts.Excluded) {
 		return v, refuse("verify_backup", "artifact manifest is malformed")
 	}
 	return v, nil
@@ -189,10 +178,10 @@ func (o RestoreOptions) CheckKeyInputs() error {
 	return err
 }
 
-// Restore attestations and startup receipts must give a single answer for
+// Recovery documents must give a single answer for
 // each field. Reject duplicate names at every depth and require exact JSON
 // tags so a case variant cannot override a refusal.
-func decodeRestoreEvidence(raw []byte, out any) error {
+func strictJSON(raw []byte, out any) error {
 	return jsonv2.Unmarshal(raw, out, jsonv2.RejectUnknownMembers(true))
 }
 
@@ -211,7 +200,7 @@ func (o RestoreOptions) attestation(v VerifiedBackup) (string, error) {
 		return "", errors.New("attestation must be a protected private file")
 	}
 	var a Attestation
-	if decodeRestoreEvidence(raw, &a) != nil || a.Version != 1 {
+	if strictJSON(raw, &a) != nil || a.Version != 1 {
 		return "", errors.New("attestation is malformed")
 	}
 	switch {
