@@ -9,6 +9,7 @@ const helperBudgetUsec = 60_000_000
 
 type helperDispatch struct {
 	clock                  func() (uint64, error)
+	boundary               func(context.Context) (uint64, error)
 	observe                func(context.Context, Plan) (rollbackUnits, error)
 	prepare, start, record func(context.Context) error
 }
@@ -32,20 +33,29 @@ func (d helperDispatch) run(ctx context.Context, installed Plan, boot string) (r
 	}
 	step, cancel := context.WithTimeout(ctx, helperBudgetUsec*time.Microsecond)
 	defer cancel()
-	from, err := d.clock()
-	if err != nil || from == 0 || first.nodeChanged > from || first.helperChanged > from || first.forwardingChanged > from || upgradeReviewExpired(step) || d.start(step) != nil {
+	lower, err := d.clock()
+	if err != nil || lower == 0 || first.nodeChanged > lower || first.helperChanged > lower || first.forwardingChanged > lower || upgradeReviewExpired(step) {
 		return zero, 0, ErrRecoveryRequired
 	}
-	last := from
+	// Bracket the supervisor's single observation on this same host. Its
+	// timestamp anchors all health reviews. Waiting for the boundary must
+	// not extend the dispatch deadline or hide a later clock regression.
+	from, last := lower, lower
 	valid := func() bool {
 		now, err := d.clock()
-		if err != nil || now < last || now-from >= helperBudgetUsec || upgradeReviewExpired(step) {
+		if err != nil || now < last || now-lower >= helperBudgetUsec || upgradeReviewExpired(step) {
 			return false
 		}
 		last = now
 		return true
 	}
-	if !valid() || d.record(step) != nil || !valid() {
+	if d.boundary != nil {
+		from, err = d.boundary(step)
+		if err != nil || from < lower || !valid() || from > last {
+			return zero, 0, ErrRecoveryRequired
+		}
+	}
+	if upgradeReviewExpired(step) || d.start(step) != nil || !valid() || d.record(step) != nil || !valid() {
 		return zero, 0, ErrRecoveryRequired
 	}
 	return first, from, nil

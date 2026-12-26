@@ -197,3 +197,112 @@ func TestHelperDispatchPeers(t *testing.T) {
 		})
 	}
 }
+
+func TestHelperDispatchBoundary(t *testing.T) {
+	const lower, upper uint64 = 100, 140
+	const deadline = lower + helperBudgetUsec
+	for _, name := range []string{
+		"stable", "lower", "upper", "zero", "replay", "future", "error", "cancel",
+		"clock_error", "clock_backwards", "boundary_timeout", "start_backwards",
+		"start_timeout", "record_backwards", "record_timeout", "last_tick",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			first := rollbackUnits{bootID: "boot", nodeChanged: 50, helperChanged: 80}
+			now, sample := lower, lower+20
+			var observations, clocks, calls, starts, records int
+			var held context.Context
+			d := helperDispatch{
+				observe: func(context.Context, Plan) (rollbackUnits, error) {
+					observations++
+					return first, nil
+				},
+				prepare: func(context.Context) error { return nil },
+				clock: func() (uint64, error) {
+					clocks++
+					if name == "clock_error" && clocks == 2 {
+						return 0, errors.New("lost clock")
+					}
+					return now, nil
+				},
+				boundary: func(step context.Context) (uint64, error) {
+					calls++
+					if _, ok := step.Deadline(); !ok || observations != 2 || clocks != 1 || calls != 1 || starts != 0 {
+						t.Fatal("unbounded, repeated or out-of-order boundary")
+					}
+					held, now = step, upper
+					switch name {
+					case "lower":
+						sample = lower
+					case "upper":
+						sample = upper
+					case "zero":
+						sample = 0
+					case "replay":
+						sample = lower - 1
+					case "future":
+						sample = upper + 1
+					case "error":
+						return sample, errors.New("lost observation")
+					case "cancel":
+						cancel()
+					case "clock_backwards":
+						now = lower - 1
+					case "boundary_timeout":
+						now, sample = deadline, deadline
+					}
+					return sample, nil
+				},
+				start: func(step context.Context) error {
+					starts++
+					if held != step || clocks != 2 || starts != 1 {
+						t.Fatal("lost dispatch window")
+					}
+					now++
+					switch name {
+					case "start_backwards":
+						now = upper - 1
+					case "start_timeout":
+						now = deadline
+					}
+					return nil
+				},
+				record: func(step context.Context) error {
+					records++
+					if held != step || clocks != 3 || records != 1 {
+						t.Fatal("lost record window")
+					}
+					switch name {
+					case "record_backwards":
+						now--
+					case "record_timeout":
+						now = deadline
+					case "last_tick":
+						now = deadline - 1
+					}
+					return nil
+				},
+			}
+			got, from, err := d.run(ctx, Plan{}, first.bootID)
+			if calls != 1 || held.Err() == nil {
+				t.Fatal("missing boundary or leaked window")
+			}
+			wantStarts, wantRecords := 0, 0
+			switch name {
+			case "stable", "lower", "upper", "last_tick":
+				if err != nil || got != first || from != sample || starts != 1 || records != 1 || clocks != 4 {
+					t.Fatal("lost supervisor boundary", got, from, err, starts, records, clocks)
+				}
+				return
+			case "start_backwards", "start_timeout":
+				wantStarts = 1
+			case "record_backwards", "record_timeout":
+				wantStarts, wantRecords = 1, 1
+			}
+			if err != ErrRecoveryRequired || got != (rollbackUnits{}) || from != 0 || starts != wantStarts || records != wantRecords {
+				t.Fatal("unsafe dispatch or handoff", got, from, err, starts, records)
+			}
+		})
+	}
+}

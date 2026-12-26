@@ -1462,12 +1462,14 @@ stage, with ownership checks around the call.
 
 Each append must preserve the install records, prior attempts, earlier
 stage files and attempt directory identity. The observer pins the node
-identity at admission closure. Only rollback intent after swap intent
-or helper start releases a timeline. Both consumers get independent
+identity at admission closure. Rollback intent after swap intent
+or helper start closes the UTC timeline. The supervisor must still
+observe the restored helper dispatch and confirm health before making
+the timeline available. Both consumers get independent
 copies and check the same journal before and after authenticating the
 prefix. File timestamps cannot supply missed events.
 
 Modern preflight requires the clock. Installed operation still needs
 supervisor provisioning, continuous exclusion, protected replacement
-files, monotonic helper dispatch evidence and installed fault tests.
+files and installed dispatch and interruption tests.
 Stage capture alone grants no restart or release authority.

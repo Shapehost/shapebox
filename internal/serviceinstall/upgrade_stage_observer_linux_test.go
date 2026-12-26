@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,11 @@ import (
 
 func TestUpgradeStageObserver(t *testing.T) {
 	for _, name := range []string{
+		"boundary_early", "boundary_zero", "boundary_error", "boundary_guard", "boundary_identity",
+		"boundary_journal", "boundary_marker", "boundary_canceled", "boundary_reentrant", "boundary_replay",
+		"release_early", "release_wrong", "release_error", "release_guard", "release_identity",
+		"release_journal", "release_marker", "release_canceled", "release_reentrant", "release_replay",
+		"release_regression", "release_expired", "release_last_tick",
 		"swap", "helper", "retry_swap", "retry_helper", "wrong_review", "omitted_consumption",
 		"skipped", "duplicate", "early_rollback", "adjacent", "unlinked", "extra",
 		"plan_replaced", "stage_replaced", "install_replaced", "receipt_replaced", "late_replacement",
@@ -172,6 +178,13 @@ func TestUpgradeStageObserver(t *testing.T) {
 						return
 					}
 				}
+				if name == "boundary_early" && stage == "rollback_intent" {
+					if from, err := o.boundary(ctx); err != ErrRecoveryRequired || from != 0 {
+						t.Fatal("accepted dispatch before rollback intent")
+					}
+					refuse(stage)
+					return
+				}
 				at, err := o.sample(ctx, stage)
 				journalOK(t, err)
 				want := now
@@ -189,13 +202,120 @@ func TestUpgradeStageObserver(t *testing.T) {
 				refuse("rollback_intent")
 				return
 			}
+			held := func() {
+				t.Helper()
+				if result, err := o.result(); err != ErrRecoveryRequired || !reflect.ValueOf(result).IsZero() {
+					t.Fatal("released unverified timeline")
+				}
+			}
+			const start uint64 = 10_000_000
+			latched := func() {
+				t.Helper()
+				if !o.failed.Load() {
+					t.Fatal("refusal did not invalidate the attempt")
+				}
+				held()
+				if from, err := o.boundary(t.Context()); err != ErrRecoveryRequired || from != 0 {
+					t.Fatal("retried refused boundary")
+				}
+				if err := o.release(t.Context(), start); err != ErrRecoveryRequired {
+					t.Fatal("retried refused release")
+				}
+			}
+			held()
+			if name == "release_early" {
+				if o.release(ctx, start) != ErrRecoveryRequired {
+					t.Fatal("released before dispatch")
+				}
+				latched()
+				return
+			}
+			phase := "boundary"
+			checks = 0
+			o.protected = func(step context.Context, stopped bool) error {
+				if err := guard(step, stopped); err != nil || checks == 2 && name == phase+"_guard" {
+					return ErrRecoveryRequired
+				}
+				return nil
+			}
+			o.clock = func() (uint64, error) {
+				if checks == 0 {
+					t.Fatal("clock read before ownership check")
+				}
+				switch name {
+				case phase + "_error":
+					return start, ErrRecoveryRequired
+				case phase + "_identity":
+					writeIdentity(identity + ".new")
+					journalOK(t, os.Rename(identity+".new", identity))
+				case phase + "_journal":
+					replace(filepath.Join(dir, "rollback_intent.json"))
+				case phase + "_marker":
+					journalOK(t, exclusive(c.j.pending, []byte("{}"), 0600))
+				case phase + "_canceled":
+					cancel()
+				case phase + "_reentrant":
+					if from, err := o.boundary(ctx); err != ErrRecoveryRequired || from != 0 {
+						t.Fatal("accepted nested dispatch")
+					}
+				}
+				if phase == "release" {
+					switch name {
+					case "release_regression":
+						return start - 1, nil
+					case "release_expired":
+						return start + helperBudgetUsec, nil
+					case "release_last_tick":
+						return start + helperBudgetUsec - 1, nil
+					}
+				}
+				if name == "boundary_zero" {
+					return 0, nil
+				}
+				return start, nil
+			}
+			from, err := o.boundary(ctx)
+			if name == "boundary_replay" {
+				journalOK(t, err)
+				from, err = o.boundary(ctx)
+			}
+			if strings.HasPrefix(name, "boundary_") {
+				if err != ErrRecoveryRequired || from != 0 {
+					t.Fatal("accepted uncertain dispatch", from, err)
+				}
+				latched()
+				return
+			}
+			if err != nil || from != start || checks < 2 {
+				t.Fatal("unprotected dispatch", from, err, checks)
+			}
+			held()
+			phase, checks = "release", 0
+			if name == "release_wrong" {
+				from++
+			}
+			err = o.release(ctx, from)
+			if name == "release_replay" {
+				journalOK(t, err)
+				err = o.release(ctx, from)
+			}
+			if strings.HasPrefix(name, "release_") && name != "release_last_tick" {
+				if err != ErrRecoveryRequired {
+					t.Fatal("accepted uncertain release")
+				}
+				latched()
+				return
+			}
+			if err != nil || checks < 2 {
+				t.Fatal("unprotected release", err, checks)
+			}
 			got, err := o.result()
 			journalOK(t, err)
 			pin, err := state.identityPin()
 			journalOK(t, err)
 			current, err := scanUpgradeRecords(data)
 			journalOK(t, err)
-			if got.identity != pin || got.historical != string(upgradeJSON(t, tail.Proof)) || !slices.Equal(got.times, times) || !reflect.DeepEqual(got.journal, current) {
+			if got.helperFrom != start || got.identity != pin || got.historical != string(upgradeJSON(t, tail.Proof)) || !slices.Equal(got.times, times) || !reflect.DeepEqual(got.journal, current) {
 				t.Fatal("timeline does not describe the observed attempt")
 			}
 			got.times[0] = time.Time{}

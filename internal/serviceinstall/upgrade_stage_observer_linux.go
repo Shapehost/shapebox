@@ -18,6 +18,7 @@ import (
 type upgradeStageClock func(context.Context, string) (time.Time, error)
 
 type observedRollbackStages struct {
+	helperFrom uint64
 	historical string
 	times      []time.Time
 	identity   observerIdentity
@@ -32,6 +33,8 @@ type stageObserver struct {
 	evidence  upgradePlanEvidence
 	protected func(context.Context, bool) error
 	now       func() time.Time
+	clock     func() (uint64, error)
+	released  bool
 	previous  string
 	last      time.Time
 	complete  bool
@@ -41,7 +44,7 @@ type stageObserver struct {
 // Begin from an independently reviewed immutable proposal. The supervisor
 // guards DATA throughout and the stopped agent from admission closure.
 func newStageObserver(state restoredObserverState, reviewed, observation string, protected func(context.Context, bool) error) (*stageObserver, error) {
-	o := &stageObserver{state: state, reviewed: reviewed, protected: protected, now: time.Now}
+	o := &stageObserver{state: state, reviewed: reviewed, protected: protected, now: time.Now, clock: nodeHealthUsec}
 	if !validHash(reviewed) || protected == nil || len(observation) > 128<<10 || decode([]byte(observation), &o.evidence) != nil {
 		return nil, ErrRecoveryRequired
 	}
@@ -189,6 +192,65 @@ func (o *stageObserver) sample(ctx context.Context, stage string) (time.Time, er
 	return stamp, nil
 }
 
+// Keep the same stopped identity and rollback journal through dispatch
+// and helper verification. Both calls run under the observer lock.
+func (o *stageObserver) stoppedIntact(ctx context.Context) bool {
+	if o.failed.Load() || upgradeReviewExpired(ctx) || o.protected(ctx, true) != nil ||
+		!o.state.intact(upgradeHistoricalProof{upgradePlanEvidence: o.evidence}) {
+		return false
+	}
+	pin, err := o.state.identityPin()
+	if err != nil || pin != o.identity || pin == (observerIdentity{}) {
+		return false
+	}
+	current, err := scanUpgradeRecords(o.state.data)
+	return err == nil && reflect.DeepEqual(current, o.journal) && !upgradeReviewExpired(ctx) && !o.failed.Load()
+}
+
+// boundary takes the sole monotonic timestamp before the restored helper
+// start. A refused or overlapping request invalidates the entire attempt.
+func (o *stageObserver) boundary(ctx context.Context) (uint64, error) {
+	if o == nil {
+		return 0, ErrRecoveryRequired
+	}
+	if !o.mu.TryLock() {
+		o.failed.Store(true)
+		return 0, ErrRecoveryRequired
+	}
+	defer o.mu.Unlock()
+	if o.complete && o.helperFrom == 0 && !o.released && o.clock != nil && o.protected != nil && o.stoppedIntact(ctx) {
+		from, err := o.clock()
+		if err == nil && from != 0 && o.stoppedIntact(ctx) {
+			o.helperFrom = from
+			return from, nil
+		}
+	}
+	o.failed.Store(true)
+	return 0, ErrRecoveryRequired
+}
+
+// release follows successful restored-helper verification. The supplied
+// timestamp must be the one issued for that start, within its original budget.
+func (o *stageObserver) release(ctx context.Context, from uint64) error {
+	if o == nil {
+		return ErrRecoveryRequired
+	}
+	if !o.mu.TryLock() {
+		o.failed.Store(true)
+		return ErrRecoveryRequired
+	}
+	defer o.mu.Unlock()
+	if o.complete && from != 0 && o.helperFrom == from && !o.released && o.clock != nil && o.protected != nil && o.stoppedIntact(ctx) {
+		now, err := o.clock()
+		if err == nil && now >= from && now-from < helperBudgetUsec && o.stoppedIntact(ctx) {
+			o.released = true
+			return nil
+		}
+	}
+	o.failed.Store(true)
+	return ErrRecoveryRequired
+}
+
 // Each independent consumer gets an isolated timeline. The sealed journal
 // remains private to this package and is only compared with fresh scans.
 func (o *stageObserver) result() (observedRollbackStages, error) {
@@ -196,7 +258,7 @@ func (o *stageObserver) result() (observedRollbackStages, error) {
 		return observedRollbackStages{}, ErrRecoveryRequired
 	}
 	defer o.mu.Unlock()
-	if !o.complete || o.failed.Load() {
+	if !o.complete || !o.released || o.failed.Load() {
 		return observedRollbackStages{}, ErrRecoveryRequired
 	}
 	r := o.observedRollbackStages

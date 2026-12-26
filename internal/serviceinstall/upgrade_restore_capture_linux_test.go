@@ -12,7 +12,7 @@ import (
 )
 
 func TestRestoredCapture(t *testing.T) {
-	for _, name := range []string{"swap", "helper", "identity", "certificate", "ca", "missing_target", "forms", "time", "old_inode", "drift", "marker", "guard", "stack", "invocation", "missing_journal", "replaced_journal"} {
+	for _, name := range []string{"swap", "helper", "identity", "certificate", "ca", "missing_target", "forms", "time", "old_inode", "drift", "marker", "guard", "stack", "invocation", "missing_journal", "replaced_journal", "equal_dispatch", "earlier_dispatch"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			var pins upgradeStartPins
@@ -53,7 +53,7 @@ func TestRestoredCapture(t *testing.T) {
 			f.r.forms, err = files.scan(ctx)
 			journalOK(t, err)
 			f.in.backups = files.backups
-			capture := restoredCapture{fleet: fleet, certificate: pins.certificate, nodeCA: pins.nodeCA, stoppedEvidence: stoppedEvidence{observedRollbackStages: observedRollbackStages{journal: f.r.journal, identity: pin, historical: string(upgradeJSON(t, f.proof)), times: f.evidence.times}, target: f.in.target, forms: *files, helperFrom: f.window.from - 250}}
+			capture := restoredCapture{fleet: fleet, certificate: pins.certificate, nodeCA: pins.nodeCA, stoppedEvidence: stoppedEvidence{observedRollbackStages: observedRollbackStages{journal: f.r.journal, identity: pin, historical: string(upgradeJSON(t, f.proof)), times: f.evidence.times, helperFrom: f.window.from - 250}, target: f.in.target, forms: *files}}
 			c.s.modernSources = map[string]string{f.source.manifest: f.source.agent}
 			g := f.proof.Generation
 			g.CgroupInode = f.units.cgroupInode
@@ -89,6 +89,10 @@ func TestRestoredCapture(t *testing.T) {
 					}},
 			}
 			switch name {
+			case "equal_dispatch":
+				capture.helperFrom = fleet.captured
+			case "earlier_dispatch":
+				capture.helperFrom = fleet.captured - 1
 			case "missing_journal":
 				capture.journal = nil
 			case "replaced_journal":

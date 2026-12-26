@@ -939,7 +939,14 @@ After a verified source reload the [active writer](../../internal/serviceinstall
 holds the restored file inventory and the journal containing rollback
 intent. It rechecks release bytes and both stopped service groups before
 one [source helper start](../../internal/serviceinstall/upgrade_restore_helper_linux.go).
-The start and socket probe share a 60-second monotonic budget. The node
+The start and socket probe share a 60-second monotonic budget.
+After two identical stopped observations the modern writer brackets
+a single supervisor clock reading with its own monotonic readings.
+The same supervisor checks the stopped identity and rollback journal
+around that reading and again before releasing the result after health
+verification. Both consumers must have captured the original helper
+strictly before dispatch. A refused release leaves the journal pending.
+ The node
 must stay stopped and the forwarding service must retain its prior state.
 
 The new helper process must run the pinned original executable. Its

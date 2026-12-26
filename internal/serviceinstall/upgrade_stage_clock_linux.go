@@ -10,11 +10,18 @@ import (
 // the named boundary. Only intent confirmation returns an earlier instant,
 // which must be the exact reservation made against the published plan.
 func (in upgradeCompletionInput) stageTime(ctx context.Context, name string, floor time.Time, stable func(context.Context) error) (time.Time, error) {
-	if in.stageClock == nil || stable == nil || upgradeReviewExpired(ctx) || stable(ctx) != nil || upgradeReviewExpired(ctx) {
+	if in.stageClock == nil {
+		return time.Time{}, ErrRecoveryRequired
+	}
+	return sampleStageTime(ctx, in.stageClock.sample, name, floor, stable)
+}
+
+func sampleStageTime(ctx context.Context, clock upgradeStageClock, name string, floor time.Time, stable func(context.Context) error) (time.Time, error) {
+	if clock == nil || stable == nil || upgradeReviewExpired(ctx) || stable(ctx) != nil || upgradeReviewExpired(ctx) {
 		return time.Time{}, ErrRecoveryRequired
 	}
 	start := time.Now().UTC()
-	at, err := in.stageClock(ctx, name)
+	at, err := clock(ctx, name)
 	end := time.Now().UTC()
 	if err != nil || at.IsZero() || at.Location() != time.UTC || at.Before(floor) || at.After(end) || end.Before(start) || upgradeReviewExpired(ctx) {
 		return time.Time{}, ErrRecoveryRequired

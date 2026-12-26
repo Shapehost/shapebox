@@ -12,7 +12,7 @@ import (
 // and actual stage observations through helper_quiescent. Never infer
 // a missing observation from a journal file's timestamps.
 type upgradeCompletionInput struct {
-	stageClock upgradeStageClock
+	stageClock *stageObserver
 	support    envelopeSupport
 	target     upgradeJournalStamp
 	stage      *terminalStage

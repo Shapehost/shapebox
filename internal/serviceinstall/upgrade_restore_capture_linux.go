@@ -39,9 +39,8 @@ type restoredCapture struct {
 // Only fields that become available after source capture cross the wait.
 type stoppedEvidence struct {
 	observedRollbackStages
-	target     upgradeJournalStamp
-	forms      upgradeFormFiles
-	helperFrom uint64
+	target upgradeJournalStamp
+	forms  upgradeFormFiles
 }
 
 func (s restoredObserverState) prepareObserver(ctx context.Context, c restoredCapture, w upgradeIssuerWitness, catalog upgradeCurrentSource, prior upgradeIssuerHead, rows []string, healthFor func(restoredPrefix) helperHealthReview, protected func(context.Context) error) (modernRestartObserver, error) {

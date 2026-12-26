@@ -19,7 +19,7 @@ import (
 type installedUpgradeAttempt struct {
 	support    envelopeSupport
 	operator   *installedOperator
-	stageClock upgradeStageClock
+	stageClock *stageObserver
 	// Consumed by run. A live launcher cannot substitute for exclusive.
 	launcherImage, supervision            *os.File
 	opt, units, config, freezeDir, source *os.File
@@ -158,7 +158,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		// The locked proposal review has authenticated every row through the
 		// challenged issuer head. Never substitute the journal receipt digest.
 		if !pins.sourceWithoutCompat {
-			if a.stageClock == nil || !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) {
+			if a.stageClock == nil || a.stageClock.reviewed != reviewed || a.stageClock.clock == nil || !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) {
 				return ErrRecoveryRequired
 			}
 			source := s.modernSource(pins.manifestSHA256)

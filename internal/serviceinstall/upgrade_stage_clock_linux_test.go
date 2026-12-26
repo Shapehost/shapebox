@@ -25,7 +25,7 @@ func TestUpgradeStageClock(t *testing.T) {
 				return nil
 			}
 			var sampled time.Time
-			in := upgradeCompletionInput{stageClock: func(_ context.Context, s string) (time.Time, error) {
+			clock := func(_ context.Context, s string) (time.Time, error) {
 				if checks != 1 || s != stage {
 					t.Fatal("unprotected request")
 				}
@@ -48,11 +48,11 @@ func TestUpgradeStageClock(t *testing.T) {
 					cancel()
 				}
 				return sampled, nil
-			}}
-			if name == "missing" {
-				in.stageClock = nil
 			}
-			got, err := in.stageTime(ctx, stage, floor, stable)
+			if name == "missing" {
+				clock = nil
+			}
+			got, err := sampleStageTime(ctx, clock, stage, floor, stable)
 			if name == "fresh" || name == "confirmed" {
 				if err != nil || got != sampled || calls != 1 || checks != 2 {
 					t.Fatal("lost supervised instant", got, err)

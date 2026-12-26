@@ -84,7 +84,7 @@ func TestObserverCaptureOnce(t *testing.T) {
 				if calls != 1 {
 					t.Fatal("reused capture")
 				}
-				e := stoppedEvidence{helperFrom: 90}
+				e := stoppedEvidence{observedRollbackStages: observedRollbackStages{helperFrom: 90}}
 				switch name {
 				case "failure":
 					return e, ErrRecoveryRequired

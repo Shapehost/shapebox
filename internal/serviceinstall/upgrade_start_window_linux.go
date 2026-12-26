@@ -272,7 +272,23 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			}
 			return dev, ino, e
 		}
-		helper, generation, e := startRestoredHelper(step, proof, plan, original, expected.units, dispatch, health, protected)
+		var release func(context.Context, uint64) error
+		if !in.pins.sourceWithoutCompat {
+			if in.stageClock == nil || in.stageClock.reviewed != in.reviewed {
+				return ErrRecoveryRequired
+			}
+			dispatch.boundary = in.stageClock.boundary
+			release = func(current context.Context, from uint64) error {
+				// Publication failure after a healthy start is not a failed
+				// source invocation. Preserve the journal for recovery.
+				if in.stageClock.release(current, from) != nil {
+					lost = true
+					return ErrRecoveryRequired
+				}
+				return nil
+			}
+		}
+		helper, generation, e := startRestoredHelper(step, proof, plan, original, expected.units, dispatch, health, protected, release)
 		if e == nil && rollback.prepare != nil {
 			// During node startup the lock passes to the agent and the sequence
 			// advances. Keep checking the other roots, releases and files through

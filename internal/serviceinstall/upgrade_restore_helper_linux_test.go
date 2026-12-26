@@ -12,10 +12,12 @@ func TestStartRestoredHelper(t *testing.T) {
 	for _, name := range []string{
 		"envelope", "missing_continuity", "stable", "wrong_stop", "changed_stop", "prepare", "lost_reply", "dispatch_timeout",
 		"node_transition", "node_control", "forwarding_control", "late_authority", "probe_timeout", "canceled",
+		"modern", "missing_boundary", "missing_release", "missing_envelope_hooks", "boundary_error",
+		"old_invocation", "release_error", "release_cancel", "release_guard", "release_deadline", "released",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
-			envelope := name == "envelope" || name == "missing_continuity"
+			envelope := name == "envelope" || name == "missing_continuity" || name == "missing_envelope_hooks"
 			if !envelope {
 				f.e.Installed.Config.ResourceEnvelope = false
 				f.e.Installed = sealFixture(f.e.Installed)
@@ -37,6 +39,7 @@ func TestStartRestoredHelper(t *testing.T) {
 			proc.pid++
 			proc.start++
 			const from uint64 = 10_000_000
+			const boundary = from + 25
 			now := from
 			clock := func() (uint64, error) { return now, nil }
 			node, helper, forwarding := expectedStoppedUnits(proof.Installed)
@@ -121,7 +124,7 @@ func TestStartRestoredHelper(t *testing.T) {
 						t.Fatal("unexpected probe")
 					}
 					if name == "probe_timeout" {
-						now = from + helperBudgetUsec
+						now = boundary + helperBudgetUsec
 					}
 					return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: g, SHA256: g.SHA256()}, nil
 				},
@@ -138,7 +141,7 @@ func TestStartRestoredHelper(t *testing.T) {
 					}
 					return hostruntime.StoppedStackObservation{Version: 1, Scope: "stopped_stack_observation", SHA256: g.StoppedStackSHA256()}, nil
 				}
-				if name == "envelope" {
+				if name != "missing_continuity" {
 					health.stack.continuity = func(_ context.Context, first stoppedUpgradeUnits, d, i uint64) error {
 						continuity++
 						if first != sample || d != g.CgroupDevice || i != g.CgroupInode {
@@ -148,18 +151,69 @@ func TestStartRestoredHelper(t *testing.T) {
 					}
 				}
 			}
-			check := func(context.Context) error {
+			var boundaries, releases int
+			var release func(context.Context, uint64) error
+			if name != "stable" && name != "missing_envelope_hooks" {
+				sample.helper.started = from + 50
+				sample.helper.invocation = "0123456789abcdef0123456789abcdef"
+				if name == "old_invocation" {
+					sample.helper.started = boundary - 1
+				}
+				dispatch.boundary = func(step context.Context) (uint64, error) {
+					boundaries++
+					if boundaries != 1 || starts != 0 || prepares != 1 || reads != 2 || step.Err() != nil {
+						t.Fatal("wrong restored dispatch order")
+					}
+					if name == "boundary_error" {
+						return 0, ErrRecoveryRequired
+					}
+					now = boundary + 10
+					return boundary, nil
+				}
+				release = func(step context.Context, at uint64) error {
+					releases++
+					if _, ok := step.Deadline(); !ok || step.Err() != nil || releases != 1 || at != boundary || probes != 1 || starts != 1 || envelope && continuity != 3 {
+						t.Fatal("premature or unbound release")
+					}
+					if name == "release_error" {
+						return ErrRecoveryRequired
+					}
+					if name == "released" {
+						cancel()
+					}
+					return nil
+				}
+				switch name {
+				case "missing_boundary":
+					dispatch.boundary = nil
+				case "missing_release":
+					release = nil
+				}
+			}
+			check := func(step context.Context) error {
+				if step == ctx && probes != 0 {
+					switch name {
+					case "release_cancel":
+						cancel()
+					case "release_guard":
+						return ErrRecoveryRequired
+					case "release_deadline":
+						now = boundary + helperBudgetUsec
+					}
+				}
 				if name == "late_authority" && starts != 0 {
 					return ErrRecoveryRequired
 				}
 				return nil
 			}
-			got, digest, err := startRestoredHelper(ctx, proof, plan, original, stopped, dispatch, health, check)
+			got, digest, err := startRestoredHelper(ctx, proof, plan, original, stopped, dispatch, health, check, release)
 			wantStarts, wantProbes := 1, 0
 			switch name {
-			case "missing_continuity", "wrong_stop", "changed_stop", "prepare", "canceled":
+			case "missing_continuity", "wrong_stop", "changed_stop", "prepare", "canceled",
+				"missing_boundary", "missing_release", "missing_envelope_hooks", "boundary_error":
 				wantStarts = 0
-			case "envelope", "stable", "probe_timeout":
+			case "envelope", "stable", "probe_timeout", "modern", "old_invocation",
+				"release_error", "release_cancel", "release_guard", "release_deadline", "released":
 				wantProbes = 1
 			}
 			if starts != wantStarts || probes != wantProbes {
@@ -168,7 +222,21 @@ func TestStartRestoredHelper(t *testing.T) {
 			if name == "envelope" && continuity != 3 {
 				t.Fatal("continuity checks", continuity)
 			}
-			if name == "stable" || name == "envelope" {
+			wantBoundaries := wantStarts
+			if name == "boundary_error" {
+				wantBoundaries = 1
+			} else if name == "stable" {
+				wantBoundaries = 0
+			}
+			success := name == "envelope" || name == "modern" || name == "released"
+			wantReleases := 0
+			if success || name == "release_error" {
+				wantReleases = 1
+			}
+			if boundaries != wantBoundaries || releases != wantReleases {
+				t.Fatal("unexpected boundary or release count", boundaries, releases)
+			}
+			if name == "stable" || success {
 				if err != nil || got != sample || digest != g.SHA256() {
 					t.Fatal("missing source health", err)
 				}
