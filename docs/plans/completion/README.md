@@ -209,8 +209,11 @@ also checks the launcher executable through cleanup.
 refuses to replace a conflicting systemd job. The
 [helper admission checks](execution.md#s08-helper-admission-on-26-december)
 keep the installer claim until the starting process has been identified.
+The [Linux handoff](execution.md#systemd-job-verification-and-release-relocation-on-26-december)
+passed the live systemd job check and forced contention. The
+[stopped resource review](execution.md#s08-cgroup-identity-between-reviews-on-26-december)
+now compares cgroup identities across separate checks of the same start.
 Installed service exclusion and interruption evidence remain open.
-Installed service exclusion and rehearsal remain open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery

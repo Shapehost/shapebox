@@ -12912,3 +12912,20 @@ planning and initramfs tests passed locally. Linux amd64 vet passed for
 [rollback continuity](../../design/upgrade-interruption-review.md#restored-helper-continuity-through-registration-on-26-december).
 The Linux jobs must still exercise the export, archive readback and eight
 additional rollback refusal cases. Installed acceptance remains open.
+
+### S08 cgroup identity between reviews on 26 December
+
+Previously each [stopped resource scan](../../../internal/serviceinstall/upgrade_continuity_linux.go)
+compared the hierarchy twice but discarded the non-helper inode numbers
+afterward. The [writer](../../../internal/serviceinstall/upgrade_writer_stack_linux.go)
+now retains all seven cgroup identities and the forwarding group across
+checks of one helper start. It records the sample only after rechecking
+the root, protected journal and deadline. A restored helper has a separate
+baseline. A replacement must stop review before the next workspace probe,
+even when the limits and membership still match.
+
+Linux amd64 vet and shell syntax checks passed locally. The Linux service
+lock job requires replacement tests for the supervisor and persistent
+groups on both startup paths and for forwarding at two journal stages.
+No installed service ran. Resource envelope installations still require
+a safe failed-probe recovery path and a full running generation.

@@ -346,6 +346,7 @@ require_pass TestUpgradeFreezerBinding/{forward_unchanged,wait_grant_expired} \
 
 require_pass TestUpgradeForwardObservations TestUpgradeStoppedResourceContinuity
 require_pass TestWriterStackJournal TestWriterStackJournal/{advance,rollback_swap,rollback_helper,wrong_plan,unresolved,replaced,lost_ownership,wrong_direction}
+require_pass Test{Target,Restored}ResourceContinuity/{replaced_supervisor,replaced_persistent}
 require_pass TestTargetResourceContinuity TestTargetResourceContinuity/{advance,swapped,rollback,reopen,pending,wrong_link,diagnostic,source,stamp} \
   TestTargetResourceContinuity/{changed_process,invocation,device,original_group,other_group,advance_during_probe,regress_during_probe,late_limit,late_invocation}
 require_pass TestRestoredResourceContinuity TestRestoredResourceContinuity/{swap_intent,helper_started,swapped,helper_verified,pending,reopen,broken_link} \
@@ -356,7 +357,7 @@ require_pass TestStoppedStackUncertainty TestStoppedStackUncertainty/{target,res
 require_pass TestUpgradeForwardObservations/policy_{only,drift,invalid,limit}
 require_pass TestUpgradeForwardObservations/unmanaged_group
 require_pass TestUpgradeForwardObservations/forwarding_{present,absent,missing,unexpected,wrong_path,busy,frozen,appeared,replaced,thread}
-require_pass TestUpgradeStoppedResourceContinuity/{stage5,stage10}/forwarding_{static,present,unexpected,missing_group,late_replacement}
+require_pass TestUpgradeStoppedResourceContinuity/{stage5,stage10}/forwarding_{static,present,unexpected,missing_group,late_replacement,between_reviews}
 require_pass TestUpgradeForwardObservations/authority_before_{inventory,probe,host}
 require_pass TestUpgradeForwardWorkspace/{runtime_cleared_during_check,runtime_became_checkpoint,stable_runtime,stable_checkpoint}
 require_pass TestUpgradeForwardWorkspace/grant_expired_{during_check,in_revalidate}

@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ func TestTargetResourceContinuity(t *testing.T) {
 		"advance", "swapped", "rollback", "reopen", "pending", "wrong_link", "diagnostic",
 		"source", "stamp", "changed_process", "invocation", "device", "original_group", "other_group",
 		"advance_during_probe", "regress_during_probe", "late_limit", "late_invocation",
+		"replaced_supervisor", "replaced_persistent",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
@@ -84,7 +86,9 @@ func TestTargetResourceContinuity(t *testing.T) {
 				tail.Reopen = upgradeMarkerPresent
 			}
 			var scans, probes, stacks, appends int
+			var pinned stoppedResourceIdentity
 			r := upgradeResourceReview{
+				identity: &stoppedResourceIdentity{},
 				original: source,
 				clock:    func() time.Time { return f.now },
 				observe: func(context.Context) (stoppedUpgradeUnits, error) {
@@ -125,6 +129,10 @@ func TestTargetResourceContinuity(t *testing.T) {
 			}
 			h.stack.probe = func(context.Context, int) (hostruntime.StoppedStackObservation, error) {
 				stacks++
+				if name == "replaced_supervisor" || name == "replaced_persistent" {
+					pinned = *r.identity
+					replaceContinuityLeaf(t, dir, name, pinned)
+				}
 				return hostruntime.StoppedStackObservation{Version: 1, Scope: "stopped_stack_observation", SHA256: expected.StoppedStackSHA256()}, nil
 			}
 			h.stack.continuity = func(ctx context.Context, first stoppedUpgradeUnits, d, i uint64) error {
@@ -164,11 +172,16 @@ func TestTargetResourceContinuity(t *testing.T) {
 			got, expectation, err := h.verify(t.Context(), tail.Proof, plan, target, source, 100, func(context.Context) error { return nil }, record)
 			switch name {
 			case "advance":
-				if targetResourceContinuity(root, prior, tail, source, target)(t.Context(), sample, dev, ino) != ErrRecoveryRequired {
+				if targetResourceContinuity(root, prior, tail, source, target, r.identity)(t.Context(), sample, dev, ino) != ErrRecoveryRequired {
 					t.Fatal("fixture directory passed the installed cgroup root check")
 				}
 				if err != nil || got != sample || expectation != expected.SHA256() || stacks != 1 || appends != 1 || probes != 5 || scans != 10 {
 					t.Fatalf("target stage 1: %v, stacks %d appends %d probes %d scans %d", err, stacks, appends, probes, scans)
+				}
+			case "replaced_supervisor", "replaced_persistent":
+				if err != ErrRecoveryRequired || got != (stoppedUpgradeUnits{}) || expectation != "" || *r.identity != pinned ||
+					stacks != 1 || probes != 1 || scans != 3 || appends != 0 {
+					t.Fatalf("replacement must stop before second probe: %v, stacks %d probes %d scans %d", err, stacks, probes, scans)
 				}
 			default:
 				if err != ErrRecoveryRequired || got != (stoppedUpgradeUnits{}) || expectation != "" {
@@ -198,5 +211,34 @@ func TestTargetResourceContinuity(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Replace the leaf between continuity checks. Move its controller files
+// intact and retain the old directory until the new inode is allocated.
+func replaceContinuityLeaf(t *testing.T, dir, name string, pinned stoppedResourceIdentity) {
+	t.Helper()
+	leaf := "supervisor"
+	if name == "replaced_persistent" {
+		leaf = "persistent"
+	}
+	path := dir + helperMemoryCgroup + "/" + leaf
+	var before, after unix.Stat_t
+	journalOK(t, unix.Stat(path, &before))
+	if !slices.Contains(pinned.groups[:], before.Ino) {
+		t.Fatal("first continuity check did not pin the original leaf")
+	}
+	files, err := os.ReadDir(path)
+	journalOK(t, err)
+	old := dir + "/previous"
+	journalOK(t, os.Rename(path, old))
+	journalOK(t, os.Mkdir(path, 0755))
+	for _, file := range files {
+		journalOK(t, os.Rename(old+"/"+file.Name(), path+"/"+file.Name()))
+	}
+	journalOK(t, os.Remove(old))
+	journalOK(t, unix.Stat(path, &after))
+	if before.Ino == after.Ino || before.Dev != after.Dev {
+		t.Fatal("expected a new leaf inode on the original device")
 	}
 }

@@ -47,22 +47,29 @@ func (in upgradeCompletionInput) stackTail(ctx context.Context, proof upgradeHis
 }
 
 func (in upgradeCompletionInput) writerStack(root *os.File, proof upgradeHistoricalProof, plan upgradeJournalPlan, original upgradeHelperProcess, restored bool, current func() *upgradeJournalSnapshot, protected func(context.Context) error) stoppedStackReview {
+	// Separate writerStack instances belong to separate helper starts.
+	// Within one start, retain the first full sample across journal advances.
+	var identity stoppedResourceIdentity
 	return stoppedStackReview{probe: stoppedHelperStack, continuity: func(ctx context.Context, first stoppedUpgradeUnits, dev, ino uint64) error {
 		expected := current()
 		tail, err := in.stackTail(ctx, proof, plan, expected, restored, protected)
 		if err != nil {
 			return ErrRecoveryRequired
 		}
+		pending := identity
 		var check func(context.Context, stoppedUpgradeUnits, uint64, uint64) error
 		if restored {
-			check = restoredResourceContinuity(root, in.settled, tail, original)
+			check = restoredResourceContinuity(root, in.settled, tail, original, &pending)
 		} else {
-			check = targetResourceContinuity(root, in.settled, tail, original, in.target)
+			check = targetResourceContinuity(root, in.settled, tail, original, in.target, &pending)
 		}
 		if check(ctx, first, dev, ino) != nil || current() != expected {
 			return ErrRecoveryRequired
 		}
-		_, err = in.stackTail(ctx, proof, plan, expected, restored, protected)
-		return err
+		if _, err := in.stackTail(ctx, proof, plan, expected, restored, protected); err != nil || current() != expected || !stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
+		identity = pending
+		return nil
 	}}
 }

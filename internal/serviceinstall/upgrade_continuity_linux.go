@@ -50,7 +50,16 @@ func (o stoppedUpgradeUnits) validServices(installed Plan, helperPID int) bool {
 // with the PID supplied by the first validated process observation.
 type upgradeNodeProbe func(context.Context, int) (localhelper.ProbeResponse, error)
 
+// While the node is stopped, each helper invocation must retain the same
+// hierarchy between writer checks. Zero denotes an unsampled hierarchy.
+// The root and helper always have nonzero inodes on a successful scan.
+type stoppedResourceIdentity struct {
+	groups     [7]uint64
+	forwarding uint64
+}
+
 type upgradeResourceReview struct {
+	identity *stoppedResourceIdentity
 	probe    upgradeNodeProbe
 	original upgradeHelperProcess
 	observe  func(context.Context) (stoppedUpgradeUnits, error)
@@ -68,18 +77,18 @@ type restoredResourcePin struct {
 	dev, ino uint64
 }
 
-func restoredResourceContinuity(root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess) func(context.Context, stoppedUpgradeUnits, uint64, uint64) error {
+func restoredResourceContinuity(root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess, identity *stoppedResourceIdentity) func(context.Context, stoppedUpgradeUnits, uint64, uint64) error {
 	var records map[string]string
 	if len(tail.Records) == 8 || len(tail.Records) == 10 {
 		records = maps.Clone(tail.Records)
 	}
 	return func(ctx context.Context, first stoppedUpgradeUnits, dev, ino uint64) error {
-		if records == nil || !maps.Equal(records, tail.Records) {
+		if identity == nil || records == nil || !maps.Equal(records, tail.Records) {
 			return ErrRecoveryRequired
 		}
 		installed := tail.Proof.Installed
 		r := upgradeResourceReview{
-			original: original, clock: time.Now, probe: installedWorkspaceProbe(installed),
+			identity: identity, original: original, clock: time.Now, probe: installedWorkspaceProbe(installed),
 			restored: &restoredResourcePin{first, dev, ino},
 			observe: func(step context.Context) (stoppedUpgradeUnits, error) {
 				return observeStoppedUpgrade(step, tail.Proof.Generation.HelperSHA256, installed)
@@ -98,13 +107,13 @@ type targetResourcePin struct {
 // Construct a fresh check for each locked scan. The writer may advance
 // from helper_started to helper_verified between calls, never during the
 // two observations of a single invocation.
-func targetResourceContinuity(root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess, target upgradeJournalStamp) func(context.Context, stoppedUpgradeUnits, uint64, uint64) error {
+func targetResourceContinuity(root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess, target upgradeJournalStamp, identity *stoppedResourceIdentity) func(context.Context, stoppedUpgradeUnits, uint64, uint64) error {
 	var records map[string]string
 	if len(tail.Records) == 9 || len(tail.Records) == 10 {
 		records = maps.Clone(tail.Records)
 	}
 	return func(ctx context.Context, first stoppedUpgradeUnits, dev, ino uint64) error {
-		if records == nil || !maps.Equal(records, tail.Records) {
+		if identity == nil || records == nil || !maps.Equal(records, tail.Records) {
 			return ErrRecoveryRequired
 		}
 		installed, ok := upgradedPlan(tail.Proof.Installed, tail.Proof.Manifest)
@@ -112,7 +121,7 @@ func targetResourceContinuity(root *os.File, prior upgradeReplayHistory, tail up
 			return ErrRecoveryRequired
 		}
 		r := upgradeResourceReview{
-			original: original, clock: time.Now, probe: installedWorkspaceProbe(installed),
+			identity: identity, original: original, clock: time.Now, probe: installedWorkspaceProbe(installed),
 			target: &targetResourcePin{first, dev, ino, target},
 			observe: func(step context.Context) (stoppedUpgradeUnits, error) {
 				return observeStoppedUpgrade(step, installed.Agent.SHA256, installed)
@@ -155,8 +164,20 @@ func (r upgradeResourceReview) checkPrefix(prior upgradeReplayHistory, tail upgr
 // The operator must independently protect and pin the unified hierarchy,
 // the intent-time observation and the complete journal under the DATA lock.
 func (r upgradeResourceReview) review(ctx context.Context, root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail) error {
+	// Stage the sample until the original cgroup root is verified again.
+	identity := r.identity
+	if identity != nil {
+		pending := *identity
+		r.identity = &pending
+	}
 	if !stoppedUpgradeRoot(root) || r.compare(ctx, root, prior, tail) != nil || !stoppedUpgradeRoot(root) {
 		return ErrRecoveryRequired
+	}
+	if identity != nil {
+		if upgradeReviewExpired(ctx) {
+			return ErrRecoveryRequired
+		}
+		*identity = *r.identity
 	}
 	return nil
 }
@@ -224,8 +245,10 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 	}
 	window := timer
 	var first stoppedUpgradeUnits
-	var identities [7]uint64
-	var forwardingID uint64
+	var expected stoppedResourceIdentity
+	if r.identity != nil {
+		expected = *r.identity
+	}
 	for pass := range 2 {
 		o, err := r.observe(ctx)
 		if err != nil || upgradeReviewExpired(ctx) || o.bootID != g.BootID || !o.process.pinned() || len(o.meminfo) > 65536 || len(o.nodeMemory) > 4096 {
@@ -264,7 +287,7 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 			return ErrRecoveryRequired
 		}
 		current, err := readStoppedUpgradeGroups(root, groups, g.CgroupDevice, o.process.pid, properties["ControlGroup"])
-		if err != nil || (pass == 1 && current != identities) {
+		if err != nil {
 			return ErrRecoveryRequired
 		}
 		if pin := r.restored; pin != nil {
@@ -279,10 +302,11 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 			return ErrRecoveryRequired
 		}
 		forwarding, err := readForwardingGroup(root, g.CgroupDevice, current[1], tail.Proof.Installed.Forwarding != nil, o.forwarding.control)
-		if err != nil || upgradeReviewExpired(ctx) || pass == 1 && forwarding != forwardingID {
+		observed := stoppedResourceIdentity{groups: current, forwarding: forwarding}
+		if err != nil || upgradeReviewExpired(ctx) || expected != (stoppedResourceIdentity{}) && observed != expected {
 			return ErrRecoveryRequired
 		}
-		identities, forwardingID = current, forwarding
+		expected = observed
 		if pass == 0 {
 			// Keep the original monotonic deadline across both observations.
 			// The separate wall samples bound the helper's timestamp.
@@ -306,6 +330,9 @@ func (r upgradeResourceReview) compare(ctx context.Context, root *os.File, prior
 	}
 	if !maps.Equal(records, tail.Records) || r.checkPrefix(prior, tail) != nil || window.check(ctx, grant, tail.Proof.CertificateExpires) != nil || timer.check(ctx, grant, tail.Proof.CertificateExpires) != nil {
 		return ErrRecoveryRequired
+	}
+	if r.identity != nil {
+		*r.identity = expected
 	}
 	return nil
 }
