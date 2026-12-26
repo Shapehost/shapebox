@@ -37,6 +37,8 @@ const (
 	// MaxConcurrentViewers is the control plane's live desktop sessions per
 	// sign-in and per machine (internal/machines CreateDesktop).
 	MaxConcurrentViewers = 4
+	// Leave room for the extra session to reach the attachment pool.
+	maxProbedViewers = MaxConcurrentViewers - 1
 )
 
 var appName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
@@ -94,8 +96,8 @@ func (m *M604) Validate() error {
 		return errors.New("m6_04: app set needs at least one durable app")
 	case m.GraphicsSwipes < 1 || m.GraphicsSwipes > MaxGraphicsSwipes:
 		return fmt.Errorf("m6_04: graphics_swipes must be 1..%d", MaxGraphicsSwipes)
-	case m.ConcurrentViewers < 1 || m.ConcurrentViewers > MaxConcurrentViewers:
-		return fmt.Errorf("m6_04: concurrent_viewers must be 1..%d (the installed per-user desktop stream limit)", MaxConcurrentViewers)
+	case m.ConcurrentViewers < 1 || m.ConcurrentViewers > maxProbedViewers:
+		return fmt.Errorf("m6_04: concurrent_viewers must be 1..%d (the installed per-user desktop stream limit with room for one more session)", maxProbedViewers)
 	}
 	return nil
 }
@@ -105,9 +107,9 @@ func uploadName(label string) string { return "agents-cloud-acceptance-" + label
 // installApp uploads one pinned APK and installs it, requiring the installed
 // base APK hash and package to equal the pin.
 func (d *Driver) installApp(ctx context.Context, machine, label, file, pkg string, apk []byte, sum, prefix, scenario string) bool {
-	up, e := d.API.UploadAPK(ctx, d.name("apk-"+label), machine, file, apk, sum)
-	if e != nil {
-		return d.fail(prefix+"_upload", scenario, e)
+	up, ok := d.uploadAPK(ctx, "apk-"+label, machine, file, apk, sum, prefix+"_upload", scenario)
+	if !ok {
+		return false
 	}
 	b := d.binding
 	res, _, e := d.android(ctx, machine, AndroidRequest{Action: "install", Binding: &b, TransferID: up.TransferID, Upload: &up.Upload})
@@ -127,7 +129,7 @@ func (d *Driver) waitDurable(ctx context.Context, v Viewer, want func(DurableScr
 	previous := ""
 	_, e := d.wait(ctx, d.Config.UITimeout, func() (bool, string, error) {
 		var e error
-		if f, e = v.Frame(ctx); e != nil {
+		if f, e = d.readFrame(ctx, v); e != nil {
 			return false, "", e
 		}
 		located, le := LocateDurable(f)
@@ -218,9 +220,8 @@ func (d *Driver) advanceDurable(ctx context.Context, v Viewer, current DurableSc
 // native code. Neither outcome changes device state the later steps use, so a
 // failure is recorded without stopping the run.
 func (d *Driver) refuseApp(ctx context.Context, a App, prefix string) {
-	up, e := d.API.UploadAPK(ctx, d.name("apk-"+a.Name), d.source.ID, uploadName(a.Name), a.APK, a.APKSHA256)
-	if e != nil {
-		d.fail(prefix+".apk_upload", "M6-04 ABI refusal", e)
+	up, ok := d.uploadAPK(ctx, "apk-"+a.Name, d.source.ID, uploadName(a.Name), a.APK, a.APKSHA256, prefix+".apk_upload", "M6-04 ABI refusal")
+	if !ok {
 		return
 	}
 	b := d.binding
@@ -296,7 +297,7 @@ func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button strin
 	var got ProbeScreen
 	matched := 0
 	for {
-		f, e := v.Frame(ctx)
+		f, e := d.readFrame(ctx, v)
 		if e != nil {
 			return got, first, e
 		}
@@ -381,7 +382,7 @@ func (d *Driver) stepGraphicsProfile(ctx context.Context) error {
 
 // stepConcurrentViewers holds the configured number of control viewers on
 // the source at once, proves each sees the same probe state and input from
-// one, then requires one more viewer to be refused with a typed 429.
+// one, then requires the user share to refuse another attachment.
 func (d *Driver) stepConcurrentViewers(ctx context.Context) error {
 	n := d.Config.M604.ConcurrentViewers
 	var open []Viewer
@@ -433,11 +434,12 @@ func (d *Driver) stepConcurrentViewers(ctx context.Context) error {
 	case e == nil:
 		extra.Close()
 	case errors.As(e, &refused):
-		observed = fmt.Sprintf("%d %s", refused.Status, refused.Code)
+		observed = fmt.Sprintf("%d %s scope=%s", refused.Status, refused.Code, refused.DesktopCapacityScope)
 	default:
 		observed = e.Error()
 	}
-	d.check("M6-04.concurrent_limit_refused", "M6-04 concurrent viewers", fmt.Sprintf("viewer %d is refused with a typed 429 (per-user limit %d)", n+1, n), e != nil && refused != nil && refused.Status == 429, observed)
+	userLimit := refused != nil && refused.Status == 429 && refused.Code == "desktop_capacity" && refused.DesktopCapacityScope == "user"
+	d.check("M6-04.concurrent_limit_refused", "M6-04 concurrent viewers", fmt.Sprintf("viewer %d attachment returns 429 desktop_capacity scope=user", n+1), userLimit, observed)
 	return nil
 }
 

@@ -97,7 +97,18 @@ func TestTeardownOwnerRestart(t *testing.T) {
 	for _, tc := range []struct{ name, query, id string }{
 		{"deleted snapshot", `INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,deleted_at)
  SELECT repeat('a',32),project_id,id,node_id,template_id,operation_id,'deleted','{}','{}',repeat('a',64),now() FROM machines WHERE id=$1`, first.MachineID},
+		{"delete revision", `UPDATE operations SET revision=revision+1 WHERE id=$1`, d.OperationID},
+		{"spontaneous head compute release", `UPDATE machine_reservations SET compute_released_at=compute_released_at-interval '1 microsecond' WHERE machine_id=$1`, first.MachineID},
 		{"delete digest", `UPDATE machine_deletions SET receipt_sha256=decode(repeat('00',32),'hex') WHERE operation_id=$1`, d.OperationID},
+		{"delete request digest", `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE id=$1`, d.OperationID},
+		{"delete extra target field", `UPDATE operations SET desired_state=desired_state || '{"extra":true}'::jsonb WHERE id=$1`, d.OperationID},
+		{"delete before admission", `UPDATE machine_deletions d SET requested_at=o.created_at-interval '1 microsecond' FROM operations o WHERE d.operation_id=$1 AND o.id=d.operation_id`, d.OperationID},
+		{"delete after completion", `UPDATE machine_deletions SET requested_at=completed_at+interval '1 microsecond' WHERE operation_id=$1`, d.OperationID},
+		{"delete release time", `UPDATE machine_reservations SET released_at=released_at+interval '1 microsecond' WHERE machine_id=(SELECT machine_id FROM machine_deletions WHERE operation_id=$1)`, d.OperationID},
+		{"delete completion time", `UPDATE machine_deletions SET completion=jsonb_set(completion,'{completed_at}',to_jsonb(completed_at+interval '1 microsecond')) WHERE operation_id=$1`, d.OperationID},
+		{"delete completion names owner", `UPDATE machine_deletions d SET completion=jsonb_set(d.completion,'{create_operation_id}',to_jsonb(m.operation_id)) FROM machines m WHERE d.operation_id=$1 AND d.machine_id=m.id`, d.OperationID},
+		{"delete resources held", `UPDATE machine_deletions SET completion=jsonb_set(completion,'{resources_released}','false') WHERE operation_id=$1`, d.OperationID},
+		{"delete completion alias", `UPDATE machine_deletions SET completion=(completion-'node_id') || jsonb_build_object('NODE_ID',node_id) WHERE operation_id=$1`, d.OperationID},
 		{"wrong delete target", `UPDATE operations SET desired_state='{"machine_id":"other"}' WHERE id=$1`, d.OperationID},
 		{"wrong restart target", `UPDATE operations SET desired_state='{"machine_id":"other"}' WHERE id=$1`, head.OperationID},
 		{"wrong create template", `UPDATE operations SET desired_state='{"template_id":"other"}' WHERE id=$1`, first.OperationID},
@@ -112,6 +123,17 @@ func TestTeardownOwnerRestart(t *testing.T) {
 		{"wrong observation node", `UPDATE machine_runtime_observations SET node_id='node-b' WHERE operation_id=$1`, head.OperationID},
 		{"missing ack", `DELETE FROM machine_command_receipts WHERE operation_id=$1`, head.OperationID},
 		{"missing predecessor stop", `DELETE FROM machine_stops WHERE operation_id=$1`, stop.OperationID},
+		{"predecessor stop revision", `UPDATE operations SET revision=revision+1 WHERE id=$1`, stop.OperationID},
+		{"stop before admission", `UPDATE machine_stops s SET requested_at=o.created_at-interval '1 microsecond' FROM operations o WHERE s.operation_id=$1 AND o.id=s.operation_id`, stop.OperationID},
+		{"stop after completion", `UPDATE machine_stops SET requested_at=completed_at+interval '1 microsecond' WHERE operation_id=$1`, stop.OperationID},
+		{"empty stop ID on spontaneous head", `WITH op AS (
+            INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state)
+            SELECT '',project_id,'machine.stop','empty-head',request_sha256,desired_state FROM operations WHERE id=$1
+            RETURNING id)
+            INSERT INTO machine_stops(machine_id,operation_id,create_operation_id,node_id,command_sha256)
+            SELECT d.machine_id,op.id,d.create_operation_id,d.node_id,d.command_sha256 FROM machine_deletions d CROSS JOIN op WHERE d.operation_id=$1`, d.OperationID},
+		{"stop compute held", `UPDATE machine_stops SET completion=jsonb_set(completion,'{compute_released}','false') WHERE operation_id=$1`, stop.OperationID},
+		{"stop completion time", `UPDATE machine_stops SET completion=jsonb_set(completion,'{completed_at}',to_jsonb(completed_at+interval '1 microsecond')) WHERE operation_id=$1`, stop.OperationID},
 		{"predecessor stop request digest", `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE id=$1`, stop.OperationID},
 		{"predecessor stop extra field", `UPDATE operations SET desired_state=desired_state || '{"extra":true}'::jsonb WHERE id=$1`, stop.OperationID},
 		{"stop digest", `UPDATE machine_stops SET receipt_sha256=decode(repeat('00',32),'hex') WHERE operation_id=$1`, stop.OperationID},

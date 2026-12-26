@@ -398,7 +398,7 @@ func (d *Driver) establishState(ctx context.Context, v Viewer, prefix string) bo
 		return d.fail(prefix+".swipe_left", "M6-02 swipe", e)
 	}
 	left, _, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == SwipeLeft })
-	if !d.check(prefix+".swipe_left", "M6-02 swipe", "swipe area turns 'left' (green)", e == nil, errText(e, "swipe "+left.Swipe)) {
+	if !d.check(prefix+".swipe_left", "M6-02 swipe", "left swipe retains the tapped button state", e == nil && left.ButtonSHA256 == tapped.ButtonSHA256, errText(e, "swipe "+left.Swipe+" button "+left.ButtonSHA256)) {
 		return false
 	}
 	if e = v.Swipe(ctx, 180, mid, 540, mid); e != nil {
@@ -639,10 +639,22 @@ func (d *Driver) stepDescribe(ctx context.Context) error {
 	return d.since(mark)
 }
 
+func (d *Driver) uploadAPK(ctx context.Context, label, machine, file string, apk []byte, sum, id, scenario string) (Upload, bool) {
+	up, err := d.API.UploadAPK(ctx, d.name(label), machine, file, apk, sum)
+	if err != nil {
+		return Upload{}, d.fail(id, scenario, err)
+	}
+	c := up.Upload.Command
+	if !up.Upload.Valid() || up.TransferID != c.TransferID || c.MachineID != machine ||
+		c.Name != file || c.ContentSHA256 != sum || c.Size != int64(len(apk)) {
+		return Upload{}, d.fail(id, scenario, errors.New("committed upload differs from the requested APK or machine"))
+	}
+	return up, d.check(id, scenario, "committed upload of the pinned APK", true, "sha256="+sum)
+}
+
 func (d *Driver) stepAPK(ctx context.Context) error {
-	up, e := d.API.UploadAPK(ctx, d.name("apk"), d.source.ID, uploadName("probe"), d.Config.APK, d.Config.APKSHA256)
-	if e != nil {
-		d.fail("M6-02.apk_upload", "APK upload", e)
+	up, ok := d.uploadAPK(ctx, "apk", d.source.ID, uploadName("probe"), d.Config.APK, d.Config.APKSHA256, "M6-02.apk_upload", "APK upload")
+	if !ok {
 		return errStop
 	}
 	b := d.binding
@@ -1159,7 +1171,8 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	d.r.sample("checkpoint_suspend", c.SuspendSeconds)
 	dwell := d.Now()
 	if e = d.Sleep(ctx, d.Config.SuspendDwell); e != nil {
-		return e
+		d.fail("M0-10.dwell", "checkpoint dwell", e)
+		return errStop
 	}
 	t = d.Now()
 	c.DwellSeconds = t.Sub(dwell).Seconds()

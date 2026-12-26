@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -144,12 +145,22 @@ func TestPublicationCollectionReassignmentAfterSourceLoss(t *testing.T) {
 	if _, _, e = s.ReassignPublicationCollection(ctx, "admin", "project", p.ID, "move-back", "node-a", CollectionSourceDeclaredLost, backend); !errors.Is(e, ErrConflict) {
 		t.Fatal("reassigned during a live lease", e)
 	}
-	done, replay, e := s.CompletePublicationCollection(ctx, certB, completedReport(*moved))
-	if e != nil || replay || done.CollectedAt == nil || done.CollectorNodeID != "node-b" || remoteHeld(t, db, ctx, p.ID) {
-		t.Fatal("completion", done, e)
-	}
-	if _, replay, e = s.CompletePublicationCollection(ctx, certB, completedReport(*moved)); e != nil || !replay {
-		t.Fatal("completion replay", e)
+	result := completedReport(*moved)
+	for _, wantReplay := range []bool{false, true} {
+		done, replay, err := s.CompletePublicationCollection(ctx, certB, result)
+		if err != nil || replay != wantReplay || remoteHeld(t, db, ctx, p.ID) {
+			t.Fatal("completion", wantReplay, err)
+		}
+		// The first acknowledgement is built in memory. A replay reads
+		// the JSON stored at commit. Both must identify the assigned collector.
+		raw, err := json.Marshal(done)
+		var ack PublicationTombstone
+		if err != nil || json.Unmarshal(raw, &ack) != nil || ack.NodeID != "node-a" || ack.CollectorNodeID != moved.NodeID ||
+			ack.OperationID != moved.TombstoneOperationID || ack.PublicationID != p.ID || ack.ProjectID != moved.ProjectID ||
+			ack.CollectedAt == nil || ack.CollectedAt.IsZero() || ack.RevokedAt != nil || ack.RevokeOperationID != "" ||
+			ack.Collection == nil || *ack.Collection != result {
+			t.Fatal("wrong collection acknowledgement", wantReplay)
+		}
 	}
 	var releases int
 	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM snapshot_publication_reservations WHERE publication_id=$1 AND remote_released_at IS NOT NULL`, p.ID).Scan(&releases); e != nil || releases != 1 {

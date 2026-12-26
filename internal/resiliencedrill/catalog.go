@@ -78,7 +78,7 @@ func Catalog() []Drill {
 				"After heal: heartbeats resume with monotonic sequence, the same Firecracker PID/start ticks continue, pending ACKs/reports replay idempotently (exact duplicates are recognised, not re-applied).",
 			},
 			Evidence: []EvidenceItem{
-				{"fault_window", "UTC timestamps when the rule set was installed and removed"},
+				{"fault_window", "UTC timestamps of installation, any RST to partial transition and removal. Set partition.variant to blackhole or rst_then_partial and record the latter transition in partition.partial_started_at."},
 				{"guest_counter", "counter samples before, during and after the partition"},
 				{"plan_during", "maintenance-plan JSON for A during the partition"},
 				{"plan_after", "maintenance-plan JSON for A after heal"},
@@ -200,7 +200,7 @@ func Catalog() []Drill {
 			},
 			Evidence: []EvidenceItem{
 				{"object_listing_during", "object keys under the publication prefix during the outage (no manifest)"},
-				{"publication_states", "CP publication state timeline"},
+				{"publication_states", "CP publication state timeline and worker log reference. Record the injection point, stored chunk count and worker pass timestamps in object_store_outage."},
 				{"final_manifest", "manifest SHA-256 and independent verification result"},
 			},
 			Cleanup: []string{

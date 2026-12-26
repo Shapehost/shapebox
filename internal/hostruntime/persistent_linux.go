@@ -241,6 +241,9 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e = os.MkdirAll(s.jail, 0700); e != nil {
 		return nil, e
 	}
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
 	for _, item := range bootArtifacts(p) {
 		dest := filepath.Join(s.jail, item.name)
 		if item.name == "vmlinux" || item.name == "initrd" {
