@@ -147,7 +147,8 @@ require_pass TestOperatorConfirmationStore/{file_sync,directory_sync,late_cancel
 require_pass TestOperatorConfirmationStore/{read_sync,read_cancel,read_exchange,truncated,trailing,duplicate_field,version,oversize,historical}
 require_pass TestRestoredIdentity TestRestoredIdentity/{before,posted,missing,pre_replaced,early_post,no_post,in_place,old_link,wrong_sequence,skipped,wrong_expiry,certificate}
 require_pass TestRestoredIdentity/{node,plan,authorization,ca,server,pending,ack,temp,revoked,wrong_dir,unlocked,closed_original,canceled}
-require_pass TestCaptureRestoredFleetSource{,/success,/wrong_generation,/drift,/first_owner,/second_owner,/stale_clock,/canceled}
+require_pass TestRestoredFleetStageDigest/{units,missing_units}
+require_pass TestCaptureRestoredFleetSource{,/node_drift,/node_missing,/node_clock,/success,/wrong_generation,/drift,/first_owner,/second_owner,/stale_clock,/canceled}
 require_pass TestRestoredFleetSource{,/reused_pid,/installation,/plan,/generation,/boot,/capacity,/executable,/digest,/unpinned,/invocation,/invalid_invocation}
 require_pass TestRestoredFleetSource/{zero_capture,capture_at_start,capture_after_start,equal_ticks,older_restart}
 require_pass TestObservationListenerPreflight TestObservationListenerPreflight/{valid,nil_socket,closed,wrong_key,missing_peer,no_node,node_server,node_client}

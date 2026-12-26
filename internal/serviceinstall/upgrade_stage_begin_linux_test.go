@@ -67,7 +67,7 @@ func checkInstalledStageBegin(t *testing.T, name string) {
 	e.Installed.Digest = planHash(e.Installed)
 	raw := string(upgradeJSON(t, e))
 	source := restoredFleetSource{
-		installation: e.Installed.Digest, reviewed: hash([]byte("plan")),
+		units: hash([]byte("units")), installation: e.Installed.Digest, reviewed: hash([]byte("plan")),
 		generation: e.Generation.SHA256(), boot: e.Generation.BootID,
 		capacity: e.Installed.Config.Runtime.Capacity,
 		process: upgradeHelperProcess{

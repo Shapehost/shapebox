@@ -71,10 +71,10 @@ func TestCaptureRestoredFleetSource(t *testing.T) {
 	u.cgroupDevice, u.cgroupInode = g.CgroupDevice, g.CgroupInode
 	want := restoredFleetSource{
 		installation: installed.Digest, reviewed: f.reg.Binding.PlanSHA256, generation: g.SHA256(), boot: g.BootID,
-		capacity: installed.Config.Runtime.Capacity, process: u.process,
+		units: u.stageUnitsDigest(), capacity: installed.Config.Runtime.Capacity, process: u.process,
 		invocation: u.helper.invocation, captured: u.node.changed + 1,
 	}
-	for _, name := range []string{"success", "wrong_generation", "drift", "first_owner", "second_owner", "stale_clock", "canceled"} {
+	for _, name := range []string{"success", "wrong_generation", "drift", "node_drift", "node_missing", "node_clock", "first_owner", "second_owner", "stale_clock", "canceled"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -88,6 +88,12 @@ func TestCaptureRestoredFleetSource(t *testing.T) {
 					}
 					reads++
 					sample := u
+					if name == "node_drift" && reads == 2 {
+						sample.nodeProcess.start++
+					}
+					if name == "node_missing" {
+						sample.nodeProcess.pid = 0
+					}
 					if name == "drift" && reads == 2 {
 						sample.process.start++
 					}
@@ -120,6 +126,9 @@ func TestCaptureRestoredFleetSource(t *testing.T) {
 			}
 			clock := func() (uint64, error) {
 				steps = append(steps, "clock")
+				if name == "node_clock" {
+					return u.node.changed - 1, nil
+				}
 				if name == "stale_clock" {
 					return u.helper.changed - 1, nil
 				}
@@ -141,7 +150,7 @@ func TestCaptureRestoredFleetSource(t *testing.T) {
 
 func testStageSource() restoredFleetSource {
 	return restoredFleetSource{
-		installation: hash([]byte("installation")), reviewed: hash([]byte("plan")),
+		units: hash([]byte("units")), installation: hash([]byte("installation")), reviewed: hash([]byte("plan")),
 		generation: hash([]byte("generation")), boot: hiBootA,
 		capacity: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 131072, VCPUs: 2, MemoryMiB: 2048, DiskMiB: 4096},
 		process: upgradeHelperProcess{
@@ -198,6 +207,7 @@ func TestRestoredFleetStageDigest(t *testing.T) {
 		{"plan", func(s *restoredFleetSource) { s.reviewed = hash([]byte("other")) }},
 		{"generation", func(s *restoredFleetSource) { s.generation = hash([]byte("other")) }},
 		{"boot", func(s *restoredFleetSource) { s.boot = hiBootB }},
+		{"units", func(s *restoredFleetSource) { s.units = hash(nil) }},
 		{"uid", func(s *restoredFleetSource) { s.capacity.UIDBase++ }},
 		{"gid", func(s *restoredFleetSource) { s.capacity.GIDBase++ }},
 		{"vcpus", func(s *restoredFleetSource) { s.capacity.VCPUs++ }},
@@ -226,6 +236,7 @@ func TestRestoredFleetStageDigest(t *testing.T) {
 		name   string
 		change func(*restoredFleetSource)
 	}{
+		{"missing_units", func(s *restoredFleetSource) { s.units = "" }},
 		{"bad_installation", func(s *restoredFleetSource) { s.installation = "" }},
 		{"bad_plan", func(s *restoredFleetSource) { s.reviewed = strings.Repeat("x", 64) }},
 		{"bad_generation", func(s *restoredFleetSource) { s.generation = s.generation[:63] }},

@@ -231,7 +231,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			client.local = a.operator.localStages
 			original := a.operator.source
 			now, clockErr := nodeHealthUsec()
-			if client.local == nil || original.process != live.process || original.invocation != live.helper.invocation || !live.helper.validInvocation() ||
+			if client.local == nil || original.units != live.stageUnitsDigest() || original.process != live.process || original.invocation != live.helper.invocation || !live.helper.validInvocation() ||
 				original.boot != live.bootID || original.generation != verified.Generation.SHA256() || original.reviewed != reviewed ||
 				original.installation != p.Digest || p.Config.Runtime == nil || original.capacity != p.Config.Runtime.Capacity ||
 				clockErr != nil || original.captured > now || original.captured < live.helper.changed || client.begin(ctx, original.boundDigest(next.Observation, a.operator.trust)) != nil {

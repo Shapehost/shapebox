@@ -12,21 +12,39 @@ import (
 // Independently captured before the source stops. Keep only value fields,
 // never an alias into the writer's mutable proposal or process records.
 type restoredFleetSource struct {
-	installation, reviewed, generation, boot string
-	capacity                                 hostruntime.FleetLimits
-	process                                  upgradeHelperProcess
-	invocation                               string
-	captured                                 uint64
+	installation, reviewed, generation, boot, units string
+	capacity                                        hostruntime.FleetLimits
+	process                                         upgradeHelperProcess
+	invocation                                      string
+	captured                                        uint64
+}
+
+// Bind the entire running service set, including the optional forwarding
+// unit. Direct JSON encoding of runningUpgradeUnits drops private fields.
+func (u runningUpgradeUnits) stageUnitsDigest() string {
+	unit := func(v upgradeUnitObservation) []any {
+		return []any{v.ServiceState, v.control, v.changed, v.invocation, v.started}
+	}
+	process := func(p upgradeHelperProcess) []any {
+		return []any{p.pid, p.start, p.digest, p.executable}
+	}
+	raw, err := json.Marshal([]any{"shapebox/stage-units/v1", u.bootID,
+		unit(u.node), unit(u.helper), unit(u.forwarding), process(u.nodeProcess), process(u.process),
+		u.cgroupDevice, u.cgroupInode, u.nodeInode, u.supervisorInode})
+	if err != nil {
+		return ""
+	}
+	return hash(raw)
 }
 
 // Both processes capture the same source independently. Their local
 // observation times must be valid but need not be equal.
 func (s restoredFleetSource) stageDigest() string {
 	p := s.process
-	if s.captured == 0 || !p.pinned() || !validHash(p.digest) || !validHash(s.installation) || !validHash(s.reviewed) || !validHash(s.generation) || !fsidentity.ValidUUID(s.boot) || !upgradeID.MatchString(s.invocation) || s.invocation == "00000000000000000000000000000000" {
+	if !validHash(s.units) || s.captured == 0 || !p.pinned() || !validHash(p.digest) || !validHash(s.installation) || !validHash(s.reviewed) || !validHash(s.generation) || !fsidentity.ValidUUID(s.boot) || !upgradeID.MatchString(s.invocation) || s.invocation == "00000000000000000000000000000000" {
 		return ""
 	}
-	body, err := json.Marshal([]any{"shapebox/stage-source/v1", s.installation, s.reviewed, s.generation, s.boot, s.capacity, p.pid, p.start, p.digest, p.executable, s.invocation})
+	body, err := json.Marshal([]any{"shapebox/stage-source/v2", s.units, s.installation, s.reviewed, s.generation, s.boot, s.capacity, p.pid, p.start, p.digest, p.executable, s.invocation})
 	if err != nil {
 		return ""
 	}
@@ -77,7 +95,10 @@ func captureRestoredFleetSource(ctx context.Context, installed Plan, reviewed, g
 	capacity := installed.Config.Runtime.Capacity
 	digest := installed.Agent.SHA256
 	before, err := live.observe(ctx, installed, digest)
-	if err != nil || !before.helper.validInvocation() || before.process.pid != before.helper.MainPID ||
+	if err != nil || !before.node.validInvocation() || !before.nodeProcess.pinned() ||
+		before.nodeProcess.pid != before.node.MainPID || before.nodeProcess.digest != digest ||
+		before.nodeInode == 0 || before.supervisorInode == 0 ||
+		!before.helper.validInvocation() || before.process.pid != before.helper.MainPID ||
 		!before.process.pinned() || before.process.digest != digest || !owns(ctx, before.process) || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
@@ -92,9 +113,9 @@ func captureRestoredFleetSource(ctx context.Context, installed Plan, reviewed, g
 		return zero, ErrRecoveryRequired
 	}
 	captured, err := clock()
-	if err != nil || captured < before.helper.changed || !owns(ctx, current.process) || upgradeReviewExpired(ctx) {
+	if err != nil || captured < before.node.changed || captured < before.forwarding.changed || captured < before.helper.changed || !owns(ctx, current.process) || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
 	return restoredFleetSource{installation: installed.Digest, reviewed: reviewed, generation: generation, boot: before.bootID,
-		capacity: capacity, process: before.process, invocation: before.helper.invocation, captured: captured}, nil
+		units: before.stageUnitsDigest(), capacity: capacity, process: before.process, invocation: before.helper.invocation, captured: captured}, nil
 }
