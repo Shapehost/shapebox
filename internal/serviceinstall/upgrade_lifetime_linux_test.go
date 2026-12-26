@@ -1,0 +1,124 @@
+package serviceinstall
+
+import (
+	"context"
+	"os"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestInstalledLifetime(t *testing.T) {
+	if os.Geteuid() != 0 || os.Getuid() != 0 {
+		t.Skip("requires root supervisor credentials")
+	}
+	boot, err := smallText("/proc/sys/kernel/random/boot_id")
+	journalOK(t, err)
+	for _, name := range []string{
+		"one_shot", "lost_before", "lost_blocked", "callback_loss", "short_owner",
+		"owner_cancel", "forward_expiry", "scope_mismatch", "missing_notification",
+	} {
+		t.Run(name, func(t *testing.T) {
+			forward := time.Now().Add(10 * time.Second)
+			if name == "forward_expiry" {
+				forward = time.Now().Add(time.Second)
+			}
+			scope := upgradeLaunchScope{forward: forward, until: forward.Add(upgradeCleanupGrace), reviewed: hash(nil), boot: boot}
+			deadline := scope.until.Add(time.Minute)
+			if name == "short_owner" {
+				deadline = scope.until.Add(-time.Second)
+			}
+			owner, cancel := context.WithDeadline(t.Context(), deadline)
+			defer cancel()
+			lost := make(chan struct{})
+			var fail atomic.Bool
+			grant := &upgradeLaunchGrant{scope: scope, lost: lost, check: func(step context.Context) error {
+				if fail.Load() {
+					return ErrRecoveryRequired
+				}
+				return step.Err()
+			}}
+			switch name {
+			case "lost_before":
+				close(lost)
+			case "scope_mismatch":
+				grant.scope.reviewed = hash([]byte("another plan"))
+			case "missing_notification":
+				grant.lost = nil
+			}
+			refuse := func() {
+				t.Helper()
+				if other, err := newInstalledLifetime(owner, scope, grant); err != ErrRecoveryRequired || other != nil {
+					t.Fatal("accepted invalid or reused launch grant", err)
+				}
+			}
+			switch name {
+			case "lost_before", "short_owner", "scope_mismatch", "missing_notification":
+				refuse()
+				return
+			}
+			life, err := newInstalledLifetime(owner, scope, grant)
+			journalOK(t, err)
+			if end, ok := life.ctx.Deadline(); !ok || !end.Equal(scope.until) {
+				t.Fatal("wrong child lifetime")
+			}
+			if end, ok := life.forward.Deadline(); !ok || !end.Equal(scope.forward) {
+				t.Fatal("wrong forward deadline")
+			}
+			parent, child, err := newUpgradeSupervisor(life.ctx, scope.reviewed, scope.boot)
+			journalOK(t, err)
+			defer parent.Close()
+			defer child.Close()
+			journalOK(t, life.intact(life.forward))
+			wait := func(done <-chan struct{}) {
+				t.Helper()
+				select {
+				case <-done:
+				case <-time.After(3 * time.Second):
+					t.Fatal("lifetime transition did not reach blocked work")
+				}
+			}
+			switch name {
+			case "one_shot":
+				refuse()
+				journalOK(t, life.intact(life.forward))
+				journalOK(t, life.Close())
+				refuse()
+			case "forward_expiry":
+				wait(life.forward.Done())
+				if life.forward.Err() != context.DeadlineExceeded || life.intact(life.forward) == nil || life.ctx.Err() != nil {
+					t.Fatal("forward deadline lost the cleanup interval or allowed more work")
+				}
+				select {
+				case <-parent.done:
+					t.Fatal("revoked supervisor before cleanup")
+				default:
+				}
+				journalOK(t, life.Close())
+			default:
+				switch name {
+				case "lost_blocked":
+					// No polling of intact and no explicit Close may be necessary
+					// to revoke the supervisor while the installer is blocked.
+					close(lost)
+				case "owner_cancel":
+					cancel()
+				case "callback_loss":
+					fail.Store(true)
+					if life.intact(life.forward) != ErrRecoveryRequired {
+						t.Fatal("ignored failed owner check")
+					}
+					fail.Store(false)
+				}
+				wait(parent.done)
+				if life.intact(t.Context()) == nil || life.Close() != ErrRecoveryRequired {
+					t.Fatal("recovered grant revived a revoked lifetime")
+				}
+			}
+			wait(parent.done)
+			if life.ctx.Err() == nil || life.forward.Err() == nil || life.intact(t.Context()) == nil || life.Close() != ErrRecoveryRequired {
+				t.Fatal("retirement left authority live or allowed a second close")
+			}
+		})
+	}
+}
