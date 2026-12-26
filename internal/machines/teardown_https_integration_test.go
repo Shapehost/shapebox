@@ -7,9 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/pem"
 	"net/http/httptest"
 	"os"
@@ -26,7 +24,7 @@ import (
 func TestTeardownHTTPSApprovals(t *testing.T) {
 	for _, history := range []string{"ordinary assignment", "authorized"} {
 		t.Run(history, func(t *testing.T) {
-			machines.RunTeardownSessionFixture(t, history, func(db *sql.DB, actors [2]string, keys [2]ed25519.PrivateKey) (auth.Principal, machines.TeardownSessionCollector) {
+			machines.RunTeardownSessionFixture(t, history, func(db *sql.DB, actors [2]string, keys [2]ed25519.PrivateKey) (auth.Principal, func(string), machines.TeardownSessionCollector) {
 				ctx := t.Context()
 				svc := auth.NewService(db)
 				server := httptest.NewUnstartedServer(nil)
@@ -38,11 +36,16 @@ func TestTeardownHTTPSApprovals(t *testing.T) {
 					t.Fatal(err)
 				}
 				var clients [2]*userclient.Client
+				var pin string
+				commit := func(reviewed string) {
+					if pin != "" || len(reviewed) != 64 {
+						t.Fatal("missing or replaced independent approval digest")
+					}
+					pin = reviewed
+				}
 				review := func(step context.Context, statement []byte) error {
-					digest := sha256.Sum256(statement)
-					pin := hex.EncodeToString(digest[:])
-					if clients[0].SubmitTeardownApproval(step, pin, ed25519.Sign(keys[1], statement)) == nil {
-						t.Fatal("accepted other administrator signature")
+					if pin == "" {
+						t.Fatal("missing precommitted digest")
 					}
 					for _, i := range []int{1, 0} {
 						key := [32]byte(keys[i].Public().(ed25519.PublicKey))
@@ -52,7 +55,17 @@ func TestTeardownHTTPSApprovals(t *testing.T) {
 								t.Fatal("unexpected signing request")
 							}
 							signature = ed25519.Sign(keys[i], reviewed)
+							if i == 1 && clients[0].SubmitTeardownApproval(ctx, pin, signature) == nil {
+								t.Fatal("accepted other administrator signature")
+							}
 							return signature, nil
+						}
+						wrong := "0" + pin[1:]
+						if wrong == pin {
+							wrong = "1" + pin[1:]
+						}
+						if err := clients[i].ApproveTeardownExport(step, statement, wrong, key, sign); err == nil || signature != nil {
+							t.Fatal("unreviewed digest reached signer")
 						}
 						if err := clients[i].ApproveTeardownExport(step, statement, pin, [32]byte(keys[1-i].Public().(ed25519.PublicKey)), sign); err == nil || signature != nil {
 							t.Fatal("other administrator key reached signer")
@@ -113,7 +126,7 @@ func TestTeardownHTTPSApprovals(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				return p, collector
+				return p, commit, collector
 			})
 		})
 	}

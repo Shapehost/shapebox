@@ -290,7 +290,9 @@ action or installed evidence.
    The [session checks](execution.md#s04-approval-sessions-on-26-december)
    recheck both administrators in the disclosure transaction. The
    [HTTPS fixture](execution.md#s04-https-approvals-on-26-december)
-   exercises both logins with test keys. Installed custody remains open.
+   exercises both logins with test keys. The [operator command](../../operator/node-teardown-plan.md#submitting-one-inventory-approval)
+   submits one detached approval. [Separate reconstruction](execution.md#s04-operator-submission-on-26-december)
+   checked both histories. Installed custody remains open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)

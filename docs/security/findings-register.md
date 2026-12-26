@@ -232,15 +232,15 @@ decide.** The owner decided on 2026-12-05 (decisions brief N5): no gateway for b
 | Need | Existing path | Evidence |
 |---|---|---|
 | Interactive shell | Browser terminal: guest PTY over an authenticated WebSocket relay with one-shot tickets, Origin checks and per-user/project stream shares | `docs/architecture/terminal-sessions.md`; M3-01/M3-02 reports (`docs/reports/m3-browser-terminal-2026-11-13.md`); `docs/security/threat-model.md:105-111` |
-| Non-interactive commands | `shapebox user exec` through the API (bounded output, 30 s guest command limit) | `cmd/shapebox/user.go:71`, `:185`; `docs/architecture/authenticated-guest-exec.md` |
-| Files | Browser file streaming and `shapebox user file-upload/file-download/file-put/file-get` | `cmd/shapebox/user.go:71`; `docs/file-streaming-implementation.md` |
+| Non-interactive commands | `shapebox user exec` through the API (bounded output, 30 s guest command limit) | `cmd/shapebox/user.go:74`, `:188`; `docs/architecture/authenticated-guest-exec.md` |
+| Files | Browser file streaming and `shapebox user file-upload/file-download/file-put/file-get` | `cmd/shapebox/user.go:74`; `docs/file-streaming-implementation.md` |
 | Desktop | Browser noVNC desktop over relays; no VNC port exposed | `docs/desktop-implementation.md`; plan §7 (`firecracker-orchestrator-implementation-plan.md:195`) |
 | Web apps | Private previews on a separate domain (domain and DNS still unqualified, [SEC-08](#sec-08)) | `docs/private-preview-implementation.md` |
 
 Gaps relevant to the decision:
 
 - `shapebox` has **no interactive terminal subcommand**. Its usage list has no
-  `terminal` action (`cmd/shapebox/user.go:71`), so command-line users get only
+  `terminal` action (`cmd/shapebox/user.go:74`), so command-line users get only
   non-interactive `exec`.
 - Guest networking refuses unsolicited inbound connections and allows egress only
   to DNS at 1.1.1.1 and TCP 80/443 (`internal/hostruntime/network_policy.go:119-120`;

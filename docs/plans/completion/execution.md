@@ -12813,3 +12813,26 @@ operator client. The wrong key never reached the signer. The detached
 process refusal test and both administrator guards also passed.
 The HTTPS fixture computes the review digest inside the issuer callback.
 It cannot establish independent operator review or installed key custody.
+
+### S04 operator submission on 26 December
+
+At 0fc01a112 the [unit retry](https://github.com/Shapehost/shapebox/actions/runs/51951435470/job/160624023777)
+passed both administrator guards. At a35251dd3 the [HTTP source guard](https://github.com/Shapehost/shapebox/actions/runs/51951813260/job/160625182753)
+rejected a whole-stream read inside the 512-byte cap. A fixed buffer now
+reserves one byte for overflow detection. The request guard and both
+handler tests passed locally.
+
+The [operator command](../../operator/node-teardown-plan.md#submitting-one-inventory-approval)
+passed 36 race-tested cases against a TLS fixture. They include a real
+client login to a simulated service, one accepted POST, invalid signed
+bytes, file ownership constraints, revocation between session checks
+and refusal without disclosure.
+
+On disposable PostgreSQL 16.16 the [HTTPS test](../../../internal/machines/teardown_https_integration_test.go)
+used a separate read of the ordinary assignment and paired histories.
+The fixture checked the issuance second against its clock, reconstructed
+the signed inventory and recorded an expected digest before the live offer.
+An incorrect digest never reached the signer. Each export event recorded
+the precommitted digest. The fixture shares the scope, signing authority
+and database with the issuer. Independent installed custody, distribution
+and the final locked host review remain open.
