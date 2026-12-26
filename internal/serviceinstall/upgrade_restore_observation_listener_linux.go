@@ -24,16 +24,24 @@ func pinObservationListener(ctx context.Context, l UpgradeListener, enrolled [32
 	return l, nil
 }
 
-func (l UpgradeListener) withObservationReady(ctx context.Context, enrolled [32]byte, ready func(context.Context) error) error {
+func (l UpgradeListener) withObservationReady(ctx context.Context, enrolled [32]byte, ready func(context.Context, func(context.Context) bool) error) error {
 	if ready == nil {
 		return ErrRecoveryRequired
 	}
 	pinned, err := pinObservationListener(ctx, l, enrolled)
-	if err != nil || ready(ctx) != nil {
+	if err != nil {
 		return ErrRecoveryRequired
 	}
-	_, err = pinObservationListener(ctx, pinned, enrolled)
-	return err
+	// The packet server can receive begin before the callback returns.
+	// Keep checking the borrowed listener while the digest is published.
+	available := func(step context.Context) bool {
+		_, err := pinObservationListener(step, pinned, enrolled)
+		return err == nil
+	}
+	if ready(ctx, available) != nil || !available(ctx) {
+		return ErrRecoveryRequired
+	}
+	return nil
 }
 
 // Run in the independent supervisor before permitting source shutdown.
@@ -94,8 +102,11 @@ func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, g
 				defer mu.Unlock()
 				return !upgradeReviewExpired(ctx) && !upgradeReviewExpired(c) && pinned.roots.intact() && lease.Intact() && pinned.protected(c) == nil
 			}
-			announce := func(c context.Context) error {
-				if pinned.stages.bindSource(c, source, live) != nil {
+			announce := func(c context.Context, available func(context.Context) bool) error {
+				guard := func(step context.Context) bool {
+					return live(step) && available(step)
+				}
+				if pinned.stages.bindSource(c, source, guard) != nil {
 					return ErrRecoveryRequired
 				}
 				return sourceReady(c)

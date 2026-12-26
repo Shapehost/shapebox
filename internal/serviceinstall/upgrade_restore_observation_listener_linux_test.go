@@ -286,11 +286,17 @@ func TestObservationListenerPreflight(t *testing.T) {
 			}
 			pinned, pinErr := pinObservationListener(ctx, l, enrolled)
 			calls := 0
-			err = l.withObservationReady(ctx, enrolled, func(context.Context) error {
+			err = l.withObservationReady(ctx, enrolled, func(step context.Context, available func(context.Context) bool) error {
 				calls++
+				if !available(step) {
+					t.Fatal("listener unavailable at publication")
+				}
 				switch fault {
 				case "close_during_ready":
 					journalOK(t, socket.Close())
+					if available(step) {
+						t.Fatal("stage guard accepted closed listener during publication")
+					}
 				case "cancel_during_ready":
 					cancel()
 				case "refused":
