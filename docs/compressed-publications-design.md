@@ -356,3 +356,22 @@ and no receipt. The worker must leave an unprepared intent, record a
 helper failure and stop before the data write or Seal. The observer
 must reject EOF while waiting for the write. Begin, Seal, the peer and
 service telemetry remain fixtures. The installed path is unchanged.
+
+### Sending decoder receipts on 26 December
+
+The [Go sender](../internal/decoderobserver/session.go) takes a private
+pair of deadline-capable streams, a reviewed restore command, the
+canonical version 2 manifest and a selected gzip role and index. Before
+waiting for ready, it checks the manifest digest, source, disk pair and
+selected extent. The supervisor still needs independent review inputs.
+
+Use a single absolute deadline across ready, Begin, Write and Seal.
+Forward the receiving status, the verified acknowledgement for the
+selected extent and the prepared status in order. A mismatch or failed
+exchange ends the session. Close the sending end after publishing the
+prepared journal. On failure close both streams and discard the run.
+Only the supervisor can validate the journal after EOF.
+
+The test harness supplies its own review data before starting the
+receipt protocol. The sender writes only receipt frames. Installed
+stream provisioning, independent witnessing and measurement remain open.

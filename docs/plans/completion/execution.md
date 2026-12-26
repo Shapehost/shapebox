@@ -11240,3 +11240,27 @@ The [separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51
 at `1e39718fb` recorded 236 passes including fenced startup, CA switches
 at four restore points and the compromised key preflight. This covers
 fixture restarts with test keys. Independent custody remains open.
+
+### Worker and supervisor verification on 26 December
+
+The [recovery worker](../../reports/scheduled-fenced-2026-12-16.md#replacement-worker-on-26-december)
+passed on Linux at `1e86c6ef4`. A separate [unit job](https://github.com/Shapehost/shapebox/actions/runs/51878273632/job/160391333737)
+on that revision failed both Unix writer variants. The test recorder
+hid the live request deadline and the server rejected the write before
+the fixture could alter the reply. At `b524c8f76` the recorder forwards
+deadline control. All twelve portable framing cases passed under the
+race detector, including the captured reply. Linux compilation passed.
+Both Unix variants still need a hosted rerun.
+
+The [Linux worker log](https://github.com/Shapehost/shapebox/actions/runs/51875211225/job/160381451507)
+at `21174b1f3` recorded the worker and lost Seal passes before the Unix
+fixture and [Go receipt sender](../../compressed-publications-design.md#sending-decoder-receipts-on-26-december).
+The sender passed portable race tests for deadline expiry, malformed
+replies, changed pins, receipt ordering, caller mutation, comparison
+and lost Seal. Native and Linux amd64 vet, Linux test compilation and
+shell syntax passed. Installed measurement remains open.
+
+The [isolated inventory job](https://github.com/Shapehost/shapebox/actions/runs/51875791324/job/160383296635)
+at `61f590e76` recorded all six detached approval refusals. Swapped
+signatures, wrong actor, wrong inventory, changed history and refusal
+by either signer passed. No retained inventory was released.

@@ -40,11 +40,12 @@ case "${1:-}" in
     required=(TestRecoveryProcessInterruptedPut{,/before_publish,/before_receipt,/receipt_renamed} TestRecoveryProcessRefusedPut{,/before_refusal,/before_unlink,/before_release})
     ;;
   nodeclient)
-    pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|PublicationDecoderEvidenceContract|PublicationCollectionStopsFetchingAtFirstGap|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
+    pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|DecoderSessionPinsAndOrdering|PublicationDecoderEvidenceContract|PublicationCollectionStopsFetchingAtFirstGap|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
     pattern+='|^Test(UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
+      TestDecoderSessionPinsAndOrdering{,/raw,/range,/negative,/changed,/early,/repeat,/wrong_status,/wrong_digest,/wrong_length,/complete,/caller_mutation}
       TestPublicationDecoderEvidenceContract{,/portable,/portable_lost_seal,/worker,/worker_unix,/worker_unix_missing_index,/lost_seal}
       TestReviewUpgradeIdentity{,/single,/trust_set,/zero,/last_usable,/progress}
       TestReviewUpgradeIdentity/{negative,exhausted,overflow,pending,bad_progress,recovery_only,wrong_ca}

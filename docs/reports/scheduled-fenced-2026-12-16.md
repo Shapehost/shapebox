@@ -397,7 +397,7 @@ certificate and qualification were fixtures in that run.
 
 ### Replacement worker on 26 December
 
-The next [Linux test](../../internal/machines/recovery_worker_integration_test.go)
+The [Linux test](../../internal/machines/recovery_worker_integration_test.go)
 uses the restored node CA to redeem a fresh ticket. The replacement
 sends a heartbeat, receives and acknowledges the command over mutual TLS
 and must refuse start before import. A helper fixture checks signed grants,
@@ -407,6 +407,11 @@ without another transfer. A test callback checks the new start grant
 and stops before launch.
 
 The portable admission test passed under the PostgreSQL 16 race detector
-with ticket redemption, heartbeat and signed start authorization. Linux
-worker execution is pending. Qualification remains a fixture. OPS-19
-and L12 still require independent custody and installed recovery evidence.
+with ticket redemption, heartbeat and signed start authorization. The
+[hosted job](https://github.com/Shapehost/shapebox/actions/runs/51878273701/job/160391334061)
+at `1e86c6ef4` recorded 238 passes. The named
+`restore_admission/worker` case passed in 2.51 seconds, followed by
+takeover. The job confirmed removal of the restore database, temporary
+source database and test roles. Qualification and the disk helper
+remain fixtures. OPS-19 and L12 still require independent custody and
+installed recovery evidence.

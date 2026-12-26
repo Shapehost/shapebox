@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/decoderobserver"
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/localhelper"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/nodeclient"
@@ -220,25 +222,34 @@ with simulated_node(pins) as (leaf, _, _, _):
 			t.Log(stderr.String())
 		}
 	})
-	enc := json.NewEncoder(in)
+	var session *decoderobserver.Session
 	observe := func(pins map[string]any, command machines.Command, boundary string, receipt any) error {
-		frame := map[string]any{"boundary": boundary, "receipt": receipt}
-		if boundary == "setup" {
-			frame = map[string]any{"pins": pins, "command": command, "review": receipt, "expected_error": expectedError}
-			boundary = "ready"
-		}
-		if err := enc.Encode(frame); err != nil {
+		switch boundary {
+		case "setup":
+			// Only the fixture bootstraps the Python harness on the same pipe.
+			// The session itself has no API for sending review inputs.
+			frame := map[string]any{"pins": pins, "command": command, "review": receipt, "expected_error": expectedError}
+			if err := json.NewEncoder(in).Encode(frame); err != nil {
+				return err
+			}
+			deadline, _ := ctx.Deadline()
+			manifest := receipt.(map[string]any)["manifest"].([]byte)
+			session, err = decoderobserver.Open(out.(decoderobserver.Reader), in.(decoderobserver.Writer), deadline, command, manifest, "root", 0)
 			return err
+		case "begin":
+			return session.Begin(receipt.(hostruntime.PublicationImportStatus))
+		case "write":
+			if ack, ok := receipt.(localhelper.RuntimePublicationRestoreWriteAck); ok {
+				return session.Write(ack)
+			}
+			// Portable and non-root fixtures project the helper response.
+			fields := receipt.(map[string]any)
+			return session.Write(localhelper.RuntimePublicationRestoreWriteAck{CommandSHA256: fields["command_sha256"].(string), Role: fields["role"].(string), Index: int64(fields["index"].(int)), Bytes: int64(fields["bytes"].(int)), SHA256: fields["sha256"].(string)})
+		case "seal":
+			return session.Seal(receipt.(hostruntime.PublicationImportStatus))
+		default:
+			return fmt.Errorf("unexpected decoder boundary %q", boundary)
 		}
-		want := boundary + " " + command.SHA256() + "\n"
-		got := make([]byte, len(want))
-		if _, err := io.ReadFull(out, got); err != nil {
-			return fmt.Errorf("observer %s: %w", boundary, err)
-		}
-		if string(got) != want {
-			return fmt.Errorf("unexpected observer response at %s", boundary)
-		}
-		return nil
 	}
 	return observe, func() {
 		if err := in.Close(); err != nil {
