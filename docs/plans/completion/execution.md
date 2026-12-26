@@ -13431,3 +13431,15 @@ context allows three minutes for the complete run, including subsequent
 issuer faults. The child retains its two-minute deadline. Individual
 challenge deadlines, witness counts and the 16-minute package limit
 remain unchanged. This change affects the isolated test only.
+
+## S08 restored dispatch on 26 December
+
+The modern writer uses its [stage observer](../../design/upgrade-interruption-review.md#synchronous-rollback-stage-observation-on-26-december)
+for the restored helper dispatch after either rollback prefix. The writer
+brackets the one-use monotonic observation. Health verification must
+succeed before the observer can return the timestamp and journal to either
+consumer. Both consumers independently reject a dispatch at or before
+their original source capture. The Linux suite requires refusal cases
+for changed files, repeated calls, stale timing and lost protection.
+Installed provisioning, uninterrupted exclusion, protected replacement
+files and the restored heartbeat drill remain open.

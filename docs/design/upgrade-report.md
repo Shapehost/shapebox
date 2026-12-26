@@ -946,8 +946,7 @@ The same supervisor checks the stopped identity and rollback journal
 around that reading and again before releasing the result after health
 verification. Both consumers must have captured the original helper
 strictly before dispatch. A refused release leaves the journal pending.
- The node
-must stay stopped and the forwarding service must retain its prior state.
+The node must stay stopped and the forwarding service must retain its prior state.
 
 The new helper process must run the pinned original executable. Its
 generation must match the source generation in every field except for
