@@ -1469,6 +1469,14 @@ the timeline available. Both consumers get independent
 copies and check the same journal before and after authenticating the
 prefix. File timestamps cannot supply missed events.
 
+Before starting the restored helper, the writer rechecks stopped units
+and authority after the supervisor responds. The final writer check and
+supervisor release share the remaining helper budget. The supervisor
+checks exclusion and identity on both sides of each journal scan and
+samples the monotonic clock again after the last scan. A lost guard,
+clock regression or expired budget withholds the timeline even when
+the helper passed its health check.
+
 Modern preflight requires the clock. Installed operation still needs
 supervisor provisioning, continuous exclusion, protected replacement
 files and installed dispatch and interruption tests.

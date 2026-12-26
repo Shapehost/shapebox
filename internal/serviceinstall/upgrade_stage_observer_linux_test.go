@@ -21,6 +21,8 @@ func TestUpgradeStageObserver(t *testing.T) {
 		"release_early", "release_wrong", "release_error", "release_guard", "release_identity",
 		"release_journal", "release_marker", "release_canceled", "release_reentrant", "release_replay",
 		"release_regression", "release_expired", "release_last_tick",
+		"boundary_late_guard", "boundary_late_identity", "release_late_guard", "release_late_identity",
+		"release_final_error", "release_final_expired", "release_final_regression", "release_final_canceled", "release_final_reentrant",
 		"swap", "helper", "retry_swap", "retry_helper", "wrong_review", "omitted_consumption",
 		"skipped", "duplicate", "early_rollback", "adjacent", "unlinked", "extra",
 		"plan_replaced", "stage_replaced", "install_replaced", "receipt_replaced", "late_replacement",
@@ -231,16 +233,46 @@ func TestUpgradeStageObserver(t *testing.T) {
 				return
 			}
 			phase := "boundary"
+			ticks := 0
 			checks = 0
 			o.protected = func(step context.Context, stopped bool) error {
 				if err := guard(step, stopped); err != nil || checks == 2 && name == phase+"_guard" {
 					return ErrRecoveryRequired
 				}
+				if checks == 4 {
+					switch name {
+					case phase + "_late_guard":
+						return ErrRecoveryRequired
+					case phase + "_late_identity":
+						writeIdentity(identity + ".new")
+						journalOK(t, os.Rename(identity+".new", identity))
+					}
+				}
 				return nil
 			}
 			o.clock = func() (uint64, error) {
-				if checks == 0 {
-					t.Fatal("clock read before ownership check")
+				ticks++
+				if checks != 2*ticks {
+					t.Fatal("clock read outside protected scans", phase, ticks, checks)
+				}
+				if phase == "release" && ticks == 2 {
+					switch name {
+					case "release_final_error":
+						return start + 2, ErrRecoveryRequired
+					case "release_final_expired":
+						return start + helperBudgetUsec, nil
+					case "release_final_regression":
+						return start, nil
+					case "release_final_canceled":
+						cancel()
+					case "release_final_reentrant":
+						if o.release(ctx, start) != ErrRecoveryRequired {
+							t.Fatal("accepted nested release")
+						}
+					case "release_last_tick":
+						return start + helperBudgetUsec - 1, nil
+					}
+					return start + 2, nil
 				}
 				switch name {
 				case phase + "_error":
@@ -265,9 +297,8 @@ func TestUpgradeStageObserver(t *testing.T) {
 						return start - 1, nil
 					case "release_expired":
 						return start + helperBudgetUsec, nil
-					case "release_last_tick":
-						return start + helperBudgetUsec - 1, nil
 					}
+					return start + 1, nil
 				}
 				if name == "boundary_zero" {
 					return 0, nil
@@ -286,11 +317,11 @@ func TestUpgradeStageObserver(t *testing.T) {
 				latched()
 				return
 			}
-			if err != nil || from != start || checks < 2 {
+			if err != nil || from != start || checks != 4 || ticks != 1 {
 				t.Fatal("unprotected dispatch", from, err, checks)
 			}
 			held()
-			phase, checks = "release", 0
+			phase, checks, ticks = "release", 0, 0
 			if name == "release_wrong" {
 				from++
 			}
@@ -306,8 +337,8 @@ func TestUpgradeStageObserver(t *testing.T) {
 				latched()
 				return
 			}
-			if err != nil || checks < 2 {
-				t.Fatal("unprotected release", err, checks)
+			if err != nil || checks != 4 || ticks != 2 {
+				t.Fatal("unprotected release", err, checks, ticks)
 			}
 			got, err := o.result()
 			journalOK(t, err)

@@ -13,7 +13,7 @@ func TestStartRestoredHelper(t *testing.T) {
 		"envelope", "missing_continuity", "stable", "wrong_stop", "changed_stop", "prepare", "lost_reply", "dispatch_timeout",
 		"node_transition", "node_control", "forwarding_control", "late_authority", "probe_timeout", "canceled",
 		"modern", "missing_boundary", "missing_release", "missing_envelope_hooks", "boundary_error",
-		"old_invocation", "release_error", "release_cancel", "release_guard", "release_deadline", "released",
+		"old_invocation", "release_error", "release_cancel", "release_guard", "release_deadline", "release_regression", "released",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
@@ -100,9 +100,11 @@ func TestStartRestoredHelper(t *testing.T) {
 					return ErrRecoveryRequired
 				},
 			}
+			var healthStep context.Context
 			health := helperHealthReview{
 				clock: clock,
-				observe: func(_ context.Context, digest string, p Plan) (stoppedUpgradeUnits, error) {
+				observe: func(step context.Context, digest string, p Plan) (stoppedUpgradeUnits, error) {
+					healthStep = step
 					if starts != 1 || digest != original.digest || p.Digest != proof.Installed.Digest {
 						t.Fatal("unexpected helper observation")
 					}
@@ -191,12 +193,17 @@ func TestStartRestoredHelper(t *testing.T) {
 				}
 			}
 			check := func(step context.Context) error {
-				if step == ctx && probes != 0 {
+				if probes != 0 && step != healthStep {
+					if _, ok := step.Deadline(); !ok || step == ctx {
+						t.Fatal("release authority check outside remaining budget")
+					}
 					switch name {
 					case "release_cancel":
 						cancel()
 					case "release_guard":
 						return ErrRecoveryRequired
+					case "release_regression":
+						now--
 					case "release_deadline":
 						now = boundary + helperBudgetUsec
 					}
@@ -213,7 +220,7 @@ func TestStartRestoredHelper(t *testing.T) {
 				"missing_boundary", "missing_release", "missing_envelope_hooks", "boundary_error":
 				wantStarts = 0
 			case "envelope", "stable", "probe_timeout", "modern", "old_invocation",
-				"release_error", "release_cancel", "release_guard", "release_deadline", "released":
+				"release_error", "release_cancel", "release_guard", "release_deadline", "release_regression", "released":
 				wantProbes = 1
 			}
 			if starts != wantStarts || probes != wantProbes {
@@ -229,7 +236,7 @@ func TestStartRestoredHelper(t *testing.T) {
 				wantBoundaries = 0
 			}
 			success := name == "envelope" || name == "modern" || name == "released"
-			wantHealthy := success || name == "stable" || name == "release_error" || name == "release_cancel" || name == "release_guard" || name == "release_deadline"
+			wantHealthy := success || name == "stable" || name == "release_error" || name == "release_cancel" || name == "release_guard" || name == "release_deadline" || name == "release_regression"
 			if healthy != wantHealthy {
 				t.Fatal("wrong source failure classification", healthy, err)
 			}

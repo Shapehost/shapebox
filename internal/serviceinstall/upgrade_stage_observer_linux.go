@@ -195,16 +195,19 @@ func (o *stageObserver) sample(ctx context.Context, stage string) (time.Time, er
 // Keep the same stopped identity and rollback journal through dispatch
 // and helper verification. Both calls run under the observer lock.
 func (o *stageObserver) stoppedIntact(ctx context.Context) bool {
-	if o.failed.Load() || upgradeReviewExpired(ctx) || o.protected(ctx, true) != nil ||
-		!o.state.intact(upgradeHistoricalProof{upgradePlanEvidence: o.evidence}) {
-		return false
+	owned := func() bool {
+		if o.failed.Load() || upgradeReviewExpired(ctx) || o.protected(ctx, true) != nil ||
+			!o.state.intact(upgradeHistoricalProof{upgradePlanEvidence: o.evidence}) {
+			return false
+		}
+		pin, err := o.state.identityPin()
+		return err == nil && pin != (observerIdentity{}) && pin == o.identity && !upgradeReviewExpired(ctx) && !o.failed.Load()
 	}
-	pin, err := o.state.identityPin()
-	if err != nil || pin != o.identity || pin == (observerIdentity{}) {
+	if !owned() {
 		return false
 	}
 	current, err := scanUpgradeRecords(o.state.data)
-	return err == nil && reflect.DeepEqual(current, o.journal) && !upgradeReviewExpired(ctx) && !o.failed.Load()
+	return err == nil && reflect.DeepEqual(current, o.journal) && owned()
 }
 
 // boundary takes the sole monotonic timestamp before the restored helper
@@ -243,8 +246,12 @@ func (o *stageObserver) release(ctx context.Context, from uint64) error {
 	if o.complete && from != 0 && o.helperFrom == from && !o.released && o.clock != nil && o.protected != nil && o.stoppedIntact(ctx) {
 		now, err := o.clock()
 		if err == nil && now >= from && now-from < helperBudgetUsec && o.stoppedIntact(ctx) {
-			o.released = true
-			return nil
+			// Include the final journal scan and ownership checks in the budget.
+			end, err := o.clock()
+			if err == nil && end >= now && end-from < helperBudgetUsec && !upgradeReviewExpired(ctx) && !o.failed.Load() {
+				o.released = true
+				return nil
+			}
 		}
 	}
 	o.failed.Store(true)

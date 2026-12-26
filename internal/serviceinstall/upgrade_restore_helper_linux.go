@@ -60,7 +60,7 @@ func startRestoredHelper(ctx context.Context, proof upgradeHistoricalProof, plan
 	if !helper.helper.validInvocation() || helper.helper.started < from {
 		return zero, "", false, ErrRecoveryRequired
 	}
-	if upgradeReviewExpired(ctx) || check(ctx) != nil || upgradeReviewExpired(ctx) {
+	if upgradeReviewExpired(ctx) {
 		return zero, "", true, ErrRecoveryRequired
 	}
 	now, err := health.clock()
@@ -69,6 +69,13 @@ func startRestoredHelper(ctx context.Context, proof upgradeHistoricalProof, plan
 	}
 	step, cancel := context.WithTimeout(ctx, time.Duration(helperBudgetUsec-(now-from))*time.Microsecond)
 	defer cancel()
+	if upgradeReviewExpired(step) || check(step) != nil || upgradeReviewExpired(step) {
+		return zero, "", true, ErrRecoveryRequired
+	}
+	end, err := health.clock()
+	if err != nil || end < now || end-from >= helperBudgetUsec {
+		return zero, "", true, ErrRecoveryRequired
+	}
 	// A successful release is visible to independent observers. Do not
 	// reinterpret it as a failed dispatch after publication.
 	if upgradeReviewExpired(step) || release(step, from) != nil {

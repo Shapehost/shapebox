@@ -204,6 +204,7 @@ func TestHelperDispatchBoundary(t *testing.T) {
 	for _, name := range []string{
 		"stable", "lower", "upper", "zero", "replay", "future", "error", "cancel",
 		"clock_error", "clock_backwards", "boundary_timeout", "start_backwards",
+		"recheck_error", "recheck_drift", "recheck_timeout", "recheck_backwards", "recheck_cancel",
 		"start_timeout", "record_backwards", "record_timeout", "last_tick",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -214,8 +215,27 @@ func TestHelperDispatchBoundary(t *testing.T) {
 			var observations, clocks, calls, starts, records int
 			var held context.Context
 			d := helperDispatch{
-				observe: func(context.Context, Plan) (rollbackUnits, error) {
+				observe: func(step context.Context, _ Plan) (rollbackUnits, error) {
 					observations++
+					if observations == 3 {
+						if step != held || clocks != 2 || starts != 0 {
+							t.Fatal("unbound stopped recheck")
+						}
+						switch name {
+						case "recheck_error":
+							return first, ErrRecoveryRequired
+						case "recheck_drift":
+							changed := first
+							changed.helperChanged++
+							return changed, nil
+						case "recheck_timeout":
+							now = deadline
+						case "recheck_backwards":
+							now--
+						case "recheck_cancel":
+							cancel()
+						}
+					}
 					return first, nil
 				},
 				prepare: func(context.Context) error { return nil },
@@ -256,7 +276,7 @@ func TestHelperDispatchBoundary(t *testing.T) {
 				},
 				start: func(step context.Context) error {
 					starts++
-					if held != step || clocks != 2 || starts != 1 {
+					if held != step || observations != 3 || clocks != 3 || starts != 1 {
 						t.Fatal("lost dispatch window")
 					}
 					now++
@@ -270,7 +290,7 @@ func TestHelperDispatchBoundary(t *testing.T) {
 				},
 				record: func(step context.Context) error {
 					records++
-					if held != step || clocks != 3 || records != 1 {
+					if held != step || clocks != 4 || records != 1 {
 						t.Fatal("lost record window")
 					}
 					switch name {
@@ -291,7 +311,7 @@ func TestHelperDispatchBoundary(t *testing.T) {
 			wantStarts, wantRecords := 0, 0
 			switch name {
 			case "stable", "lower", "upper", "last_tick":
-				if err != nil || got != first || from != sample || starts != 1 || records != 1 || clocks != 4 {
+				if err != nil || got != first || from != sample || starts != 1 || records != 1 || clocks != 5 {
 					t.Fatal("lost supervisor boundary", got, from, err, starts, records, clocks)
 				}
 				return
