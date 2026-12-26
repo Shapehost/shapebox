@@ -31,7 +31,8 @@ import (
 // A new administrator path without an entry fails the guard; so does an
 // entry whose action literal, recorder or read-only shape is gone.
 var adminSites = map[string]string{
-	"internal/machines/upgrade_heartbeat_reviewer.go heartbeatOperator": "node.upgrade.heartbeat.register|node.upgrade.heartbeat.confirm",
+	"internal/machines/upgrade_heartbeat_source.go ReviewUpgradeHeartbeat": "read: validates a snapshot in memory. Registration and confirmation each audit the original session under lock",
+	"internal/machines/upgrade_heartbeat_reviewer.go heartbeatOperator":    "node.upgrade.heartbeat.register|node.upgrade.heartbeat.confirm",
 
 	"internal/machines/preview_customer_proof.go lockCustomerProof":          "preview.customer.issue|preview.customer.verify",
 	"internal/machines/preview_customer_withdraw.go withdrawCustomerPreview": "preview.customer.withdraw",
@@ -392,6 +393,7 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 // (design §8, Q1). The other files read the flag without authorizing an
 // action.
 var adminFlagFiles = map[string]string{
+	"internal/machines/upgrade_heartbeat_source.go":   "checks the observer session before constructing a review. heartbeatOperator reauthorizes both writes",
 	"internal/machines/upgrade_heartbeat_reviewer.go": "locks the administrator and original session for both audited observation writes",
 	"internal/httpapi/upgrade_heartbeat.go":           "refuses non-administrators before buffering. heartbeatOperator independently checks both audited writes",
 	"internal/userclient/upgrade_coordinator.go":      "operator preflight checks the live session, the server independently authorizes each transaction",
