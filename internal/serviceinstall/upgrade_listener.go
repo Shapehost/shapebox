@@ -113,6 +113,17 @@ func (l UpgradeListener) AcceptInstaller(ctx context.Context) (*upgradegrant.Ope
 // ServePin handles one custodian operation. The supervisor grants the
 // publication role independently of the request and owns the directory.
 func (l UpgradeListener) ServePin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool) error {
+	return l.servePin(ctx, dir, node, plan, allowPublish, ServeOperatorPin)
+}
+
+// ServeWitnessPin handles one health digest request. The supervisor selects
+// the witness role and its private directory before accepting a connection.
+func (l UpgradeListener) ServeWitnessPin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool) error {
+	return l.servePin(ctx, dir, node, plan, allowPublish, ServeWitnessPin)
+}
+
+func (l UpgradeListener) servePin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool,
+	serve func(context.Context, *upgradegrant.CustodyStream, *os.File, string, string, bool) error) error {
 	if dir == nil || !upgradeID.MatchString(node) || !validHash(plan) || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
@@ -133,7 +144,7 @@ func (l UpgradeListener) ServePin(ctx context.Context, dir *os.File, node, plan 
 		stream.Close()
 		return ErrRecoveryRequired
 	}
-	return ServeOperatorPin(ctx, stream, dir, node, plan, allowPublish)
+	return serve(ctx, stream, dir, node, plan, allowPublish)
 }
 
 // ServeObservation accepts one request on a dedicated observer socket.

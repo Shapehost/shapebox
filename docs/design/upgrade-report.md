@@ -1822,6 +1822,22 @@ node, plan and publication permission independently on every call.
 A fresh read needs a fresh authenticated connection. No default listener
 or permission to apply an upgrade follows from these checks.
 
+Use a dedicated listener, peer pin and private directory for the restart
+observer. The supervisor selects `ServeWitnessPin` before accepting the
+connection. The [witness client](../../internal/serviceinstall/upgrade_operator_custody.go)
+opens a new mutual TLS stream for each `witness.publish` or
+`witness.current` operation. The reply binds the complete request,
+including the operation and a fresh nonce. A read-only recovery peer
+cannot publish. On a lost reply, recover by reading the original digest
+and checking the retained observation. Never retry publication.
+
+For the same reviewed plan the custodian keeps a version 2
+`<plan>.health.pin` record for the observation digest. Operator
+confirmation keeps its version 1 `<plan>.pin` record and existing
+operations. Each endpoint rejects requests and records for the other
+role. Only the digest and its scope go to the custodian. Keep the
+administrator session and confirmation archive on the operator host.
+
 ### Pairing an upgrade with an administrator login
 
 Before serving, a trusted supervisor can enable

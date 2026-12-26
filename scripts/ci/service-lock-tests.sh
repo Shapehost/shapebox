@@ -164,6 +164,9 @@ require_pass TestPrepareRetention/{parent_canceled,step_canceled,late_file,late_
 require_pass TestOperatorPinStore TestOperatorPinStore/{cold,duplicate,missing,invalid_digest,invalid_node,invalid_plan,unsafe_directory,canceled}
 require_pass TestOperatorPinStore/{file_sync,directory_sync,late_cancel,publish_exchange,contended_publish,contended_read,wrong_node,wrong_plan,wrong_digest}
 require_pass TestOperatorPinStore/{unsafe_file,hard_link,symlink,read_exchange,read_sync,read_cancel,version,duplicate_field,truncated,trailing,oversize}
+require_pass TestUpgradeListenerWitnessPin TestUpgradeListenerWitnessPin/{witness,operator}
+require_pass TestWitnessPinCustody TestWitnessPinCustody/{cold_reopen,missing_pin,lost_ack,read_only,wrong_node,wrong_plan}
+require_pass TestWitnessPinCustody/{operator_to_witness,witness_to_operator,coexistence,copied_operator_pin,copied_witness_pin,duplicate}
 require_pass TestOperatorPinCustody TestOperatorPinCustody/{cold_reopen,wrong_node,wrong_plan,read_only,duplicate,wrong_archive,wrong_request_hash,wrong_echo}
 require_pass TestModernRollbackHistory TestModernRollbackHistory/{swap,helper,cloned,missing,legacy,ambiguous,wrong_manifest,wrong_agent,malformed,expired,inode,issuer,reader,responder}
 require_pass TestModernRollbackHistory/helper/sign_{stable,missing,operator_error,wrong_sequence,certificate,changed_restart,issuer,intent,rollback,late,changed_operator,downgrade,cancel,promotion_drift}

@@ -13068,3 +13068,13 @@ the operator constructor cases and checks the real local archive in the
 dispatch fixture with simulated digest custody. Installed dispatch still
 needs an independently provisioned witness and operator confirmation
 reader, service exclusion and a trusted launcher. No lab state changed.
+
+**S08 · Witness digest custody.** The
+[observer channel](../../design/upgrade-report.md#supervised-installer-and-custodian-listeners)
+passed 12 local mutual TLS custody cases and two listener cases. A
+dropped publication reply left a durable pin that a new read-only
+connection verified after reopening the observation. Each role refused
+the other's operations and copied record for the same plan. Focused
+operator regressions, Linux AMD64 vet and test compilation passed.
+These loopback fixtures use synthetic observations. Independent host
+provisioning and a live read of the operator confirmation remain open.

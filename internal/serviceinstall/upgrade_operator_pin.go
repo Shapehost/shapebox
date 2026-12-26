@@ -12,10 +12,36 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type pinRole string
+
+const (
+	confirmationPin pinRole = ""
+	witnessPin      pinRole = "witness."
+)
+
+func (role pinRole) valid() bool { return role == confirmationPin || role == witnessPin }
+
+// Keep the original confirmation format. A copied record from the other
+// namespace must fail validation even for the same node and plan.
+func (s operatorPinStore) filename() string {
+	if s.role == witnessPin {
+		return s.plan + ".health.pin"
+	}
+	return s.plan + ".pin"
+}
+
+func (s operatorPinStore) version() int {
+	if s.role == witnessPin {
+		return 2
+	}
+	return 1
+}
+
 // The custodian provisions and protects this directory independently of
 // the operator's confirmation archive. A local file cannot prove that the
 // custodian has preserved the directory against deletion or rollback.
 type operatorPinStore struct {
+	role       pinRole
 	dir        *os.File
 	node, plan string
 	syncFile   func(*os.File) error
@@ -31,7 +57,7 @@ const operatorPinLimit = 256
 // A duplicate descriptor would share the caller's flock. Reopen the
 // directory for each operation, including concurrent calls on one store.
 func (s operatorPinStore) lock(ctx context.Context) (*os.File, error) {
-	if upgradeReviewExpired(ctx) || s.dir == nil || s.syncFile == nil ||
+	if !s.role.valid() || upgradeReviewExpired(ctx) || s.dir == nil || s.syncFile == nil ||
 		!upgradeID.MatchString(s.node) || len(s.plan) != 64 || !validHash(s.plan) {
 		return nil, ErrRecoveryRequired
 	}
@@ -59,11 +85,11 @@ func (s operatorPinStore) publish(ctx context.Context, digest string) error {
 		return err
 	}
 	defer dir.Close()
-	raw, err := json.Marshal(storedOperatorPin{Version: 1, Node: s.node, Plan: s.plan, Digest: digest})
+	raw, err := json.Marshal(storedOperatorPin{Version: s.version(), Node: s.node, Plan: s.plan, Digest: digest})
 	if err != nil || len(raw) > operatorPinLimit {
 		return ErrRecoveryRequired
 	}
-	stamp, err := publishPrivateObservation(ctx, dir, s.plan+".pin", operatorPinLimit, s.syncFile, func(f *os.File) error {
+	stamp, err := publishPrivateObservation(ctx, dir, s.filename(), operatorPinLimit, s.syncFile, func(f *os.File) error {
 		_, err := f.Write(raw)
 		return err
 	})
@@ -102,10 +128,10 @@ func (s operatorPinStore) read(ctx context.Context, dir *os.File, resync bool) (
 		return "", retirementStamp{}, ErrRecoveryRequired
 	}
 	var record storedOperatorPin
-	stamp, err := readPrivateEntry(dir, parent.dev, s.plan+".pin", false, operatorPinLimit, func(f *os.File, size int64) error {
+	stamp, err := readPrivateEntry(dir, parent.dev, s.filename(), false, operatorPinLimit, func(f *os.File, size int64) error {
 		raw := make([]byte, size)
 		if _, err := io.ReadFull(f, raw); err != nil || !canonicalUpgradeRecord(string(raw), &record) ||
-			record.Version != 1 || record.Node != s.node || record.Plan != s.plan || !validHash(record.Digest) ||
+			record.Version != s.version() || record.Node != s.node || record.Plan != s.plan || !validHash(record.Digest) ||
 			upgradeReviewExpired(ctx) || resync && (s.syncFile(f) != nil || s.syncFile(dir) != nil) {
 			return ErrRecoveryRequired
 		}
