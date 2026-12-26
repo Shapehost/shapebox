@@ -286,8 +286,29 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 			t.Fatal("external observation expired or holding a SQL connection")
 		}
 	}
+	var enrollmentApproval *approvedTeardownExport
+	var enrollmentChallenges map[[32]byte]bool
+	var enrollmentKey [32]byte
+	var observeEnrollment teardownReviewSource
+	if processHandoff {
+		var witness teardownAssignmentAuthority
+		witness, enrollmentChallenges = restartSnapshotWitness(t, s.db, reader.db, ctx, scope, tip, &enrollmentApproval)
+		enrollmentKey = [32]byte(witness.Witness)
+		if enrollmentKey == [32]byte(issuer.Witness) || enrollmentKey == scope.Key || enrollmentKey == fixture.public {
+			t.Fatal("shared enrollment witness key")
+		}
+		observeEnrollment = jointEnrolledSource(witness, node, reader.db, &scope, local, tip, &enrollmentApproval)
+	}
 	revision := func(step context.Context) (teardownReviewScope, error) {
 		idle(step)
+		if processHandoff {
+			before := len(enrollmentChallenges)
+			got, err := observeEnrollment(step)
+			if err != nil || got != scope || len(enrollmentChallenges) != before+2 {
+				t.Fatal("incomplete cold enrollment revision", before, len(enrollmentChallenges), err)
+			}
+			return got, nil
+		}
 		return scope, nil
 	}
 	signed, err := s.reviewTeardownJournal(ctx, revision, func(_ context.Context, b []byte) ([]byte, error) {
@@ -303,6 +324,9 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 		export, freeze, approve = detachedExportApprovals(t, s.db, reader.db, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
 			return teardownAssignmentReview{inventory: *signed}
 		}, -1)
+		if enrollmentKey == export.Keys[0] || enrollmentKey == export.Keys[1] {
+			t.Fatal("enrollment witness also approves disclosure")
+		}
 		freeze()
 	} else {
 		export, approve = testExportApprovals(t, s.db, scope, tip)
@@ -405,6 +429,12 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 			}
 			head := committed()
 			if processHandoff {
+				// Signing reads the scope twice. Each of three predecessor
+				// installation checks reads it before and after observation.
+				if len(enrollmentChallenges) != 2*(2+3*2) {
+					t.Fatal("incomplete predecessor enrollment checks", len(enrollmentChallenges))
+				}
+				enrollmentApproval = checked
 				t.Logf("cold handoff verified detached approvals scenario=%s joint=%t", name, node.directory != nil)
 				// Simulate a separately retained commit observation. Never adopt the
 				// response to a publisher challenge as the retained successor.
@@ -506,6 +536,27 @@ func checkColdPairedHandoff(t *testing.T, name string, ctx context.Context, s, r
 	}
 	if calls != wantCalls || committed() != head || approvals != 1 {
 		t.Fatal("incomplete recovery or repeated disclosure", calls, approvals)
+	}
+	if processHandoff {
+		// Two revisions bracket the successor. Retrying the consumed
+		// predecessor stops after one revision. Invalid custody stops
+		// recovery before either of its two revisions.
+		want := 16 + 2*(2+1)
+		if !earlyRefusal {
+			want += 2 * 2
+		}
+		if len(enrollmentChallenges) != want {
+			t.Fatal("unexpected successor enrollment checks", len(enrollmentChallenges), want)
+		}
+		enrollmentApproval = nil
+		if got, err := observeEnrollment(ctx); err != ErrConflict || got != (teardownReviewScope{}) || len(enrollmentChallenges) != want+1 {
+			t.Fatal("successor enrollment exposed without approval", err)
+		}
+		enrollmentApproval = checked
+		if got, err := revision(ctx); err != nil || got != scope || len(enrollmentChallenges) != want+3 {
+			t.Fatal("failed to restore approved enrollment", err)
+		}
+		t.Logf("cold enrollment revisions verified and missing approval refused scenario=%s joint=%t challenges=%d", name, node.directory != nil, len(enrollmentChallenges))
 	}
 	auditChainVerifies(t, ctx, s.db)
 }

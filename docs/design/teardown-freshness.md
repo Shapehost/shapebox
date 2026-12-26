@@ -1684,3 +1684,25 @@ of the witness. The runner requires distinct release records for both
 scenarios and one approval record for each process handoff. These are
 disposable fixtures. Retained installations still require independent
 custody and administrator review.
+
+### Enrollment revision across cold restart on 26 December
+
+The cold process fixture now checks enrollment at each revision used
+for signing, release and recovery. A separate witness process answers
+fresh challenges before and after the enrollment evidence read. Its key
+must differ from the assignment issuer witness, inventory signer,
+custodian and both approval keys. The first custody observation verifies
+the approvals before the enrollment witness can adopt the successor.
+
+| Step | Enrollment challenges |
+| --- | ---: |
+| Signing and three predecessor comparisons | 16 |
+| Successor comparison and refused predecessor retry | 6 |
+| Recovery after restart or a lost reply | 4 |
+| Withhold approval, then restore and check it | 3 |
+
+Pin and seed drift stop recovery before its four challenges. Withholding
+approval must return no enrollment scope even after the witness has
+adopted the successor. This check shares the fixture coordinator and
+database. It does not establish independent deployment or custody for
+an installed node.

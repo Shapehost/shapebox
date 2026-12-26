@@ -282,8 +282,14 @@ for name in TestColdSuccessorStream{,/verified,/zero,/short,/long,/missing_reque
 done
 for scenario in process_restart lost_reply pin_drift seed_drift; do
   [[ $(grep -c "cold handoff verified detached approvals scenario=$scenario joint=false$" "$tmp/result") == 1 ]]
+  case "$scenario" in
+    process_restart|lost_reply) challenges=29 ;;
+    pin_drift|seed_drift) challenges=25 ;;
+  esac
+  [[ $(grep -c "cold enrollment revisions verified and missing approval refused scenario=$scenario joint=false challenges=$challenges$" "$tmp/result") == 1 ]]
 done
 [[ $(grep -c 'cold handoff verified detached approvals scenario=lost_reply joint=true$' "$tmp/result") == 1 ]]
+[[ $(grep -c 'cold enrollment revisions verified and missing approval refused scenario=lost_reply joint=true challenges=29$' "$tmp/result") == 1 ]]
 for joint in false true; do
   grep -q "cold witness processes before=9 after=11 joint=$joint$" "$tmp/result"
 done

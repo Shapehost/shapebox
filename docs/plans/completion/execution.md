@@ -11333,3 +11333,14 @@ response, exact cursor binding and display. Both dashboard JavaScript
 suites passed all 110 tests, including refresh and project switching.
 The temporary database stopped with zero test schemas left. Browser
 execution against a live server and installed recovery remain separate.
+
+### Cold enrollment revision on 26 December
+
+The [cold handoff](../../design/teardown-freshness.md#enrollment-revision-across-cold-restart-on-26-december)
+passed under the PostgreSQL 16 race detector with 29 fresh enrollment
+challenges for restart and lost reply, and 25 for each drift case.
+All four refused to return a scope with approval withheld. The lost
+reply still used nine predecessor and eleven successor issuer processes.
+All ten restart probes passed. No temporary role or extra database
+remained before shutdown. Joint runner syntax passed. The isolated Linux
+lost reply must separately show 29 enrollment challenges. L01 stays held.
