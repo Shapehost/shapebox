@@ -481,4 +481,28 @@ are already included in the post-restore checks. The boot parser must
 recover the replacement machine, operation and original snapshot from the
 fork arguments. The kernel and initramfs pins must match the snapshot.
 The qualification and helper remain fixtures. The disks are synthetic
-and the worker stops before guest launch. Hosted timings are pending.
+and the worker stops before guest launch.
+
+### Hosted disk fixture at `0c1eeb32d`
+
+The [separate-cluster run](https://github.com/Shapehost/shapebox/actions/runs/51888292750/job/160423489606)
+used PostgreSQL 16.16. The 885,824-byte dump covered 132 tables and
+190 rows. The single 256 MiB logical reference verified. The snapshot
+was 2.092 s old at observed loss. The checks finished 5.343 s after loss.
+
+| Phase | Elapsed ms, rounded |
+| --- | ---: |
+| Custody | 2 |
+| Open and verify | 59 |
+| Provision target | 689 |
+| Expected refusals before restore | 448 |
+| Successful restore | 1,173 |
+| Post-restore checks including worker | 2,973 |
+
+Within the restore, artifact processing took 192 ms, `pg_restore` took
+471 ms and verification and fencing took 448 ms. Within the worker,
+setup through heartbeat took 45.6 ms, qualification and admission 74.6 ms,
+delivery 44.6 ms, start refusal and import 2,463.3 ms, journal checks and
+close 0.6 ms and reopen through authorization 59.3 ms. These intervals
+overlap the table totals. Authorization ends the measurement before
+launch. A live recovery time objective still needs an installed trial.

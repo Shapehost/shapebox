@@ -11535,3 +11535,27 @@ after observed loss including probes, with zero artifacts. Three replays
 took 1.149732519, 1.16368239 and 1.376528326 s. The disk recovery
 replacement worker test took 2.84 s and stopped before launch. These
 fixture timings do not establish end-to-end recovery on installed hosts.
+
+### Deletion and stop completion on 26 December
+
+**S04.** Eight PostgreSQL 16.16 integration tests passed under the race
+detector. [Restart history](../../../internal/machines/teardown_inventory_restart_integration_test.go)
+now checks the exact deletion request and digest, admission through
+completion, reservation release time and the recorded result for the
+current incarnation. A spontaneous terminal stop can have no stop row.
+A present row with an empty operation ID failed review. Recorded stops,
+including [implicit stops](../../../internal/machines/teardown_inventory_implicit_integration_test.go),
+must confirm compute release and continued reservation ownership before
+the next acknowledgment or final deletion. Ordinary, mixed, warm, fork
+and four-owner fixtures passed. The disposable database was removed.
+This review gives no authority to remove retained records.
+
+**S22.** At `aaf31bd8a` the [Linux client job](https://github.com/Shapehost/shapebox/actions/runs/51887614961/job/160421318339)
+recorded all 42 collection passes including subtests. The log names lost
+replies before and after commit, a plan larger than one response, progress
+replay and all three full-journal cases. This supplies the named results
+missing from the earlier run at `fa66d0d25`.
+
+**S32.** The [hosted disk fixture](../../reports/scheduled-fenced-2026-12-16.md#hosted-disk-fixture-at-0c1eeb32d)
+reached the final checks in 5.343 seconds. Guest launch remains outside
+that measurement.
