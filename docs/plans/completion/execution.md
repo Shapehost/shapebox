@@ -12872,3 +12872,11 @@ locally. No workspace lock exemption was added.
 The [Android inventory](../../reports/android-qualification-2026-12-26.md#input-inventory-before-a-new-allocation)
 matched all six inputs independent of the guest agent. A retained release
 and fresh disk build remain outstanding.
+
+At 8506f99e4 all five [Linux startup cases](https://github.com/Shapehost/shapebox/actions/runs/51955870687/job/160638050148)
+passed. The [temporary service](https://github.com/Shapehost/shapebox/actions/runs/51955870685/job/160637954218)
+passed cgroup validation but the job query omitted its operation. The
+installer now requests JobType for the job and retains Type for the
+service. Linux amd64 vet passed for both packages. CI also requires a
+sixth case that forces contention during the transfer. Installed
+interruption recovery and external exclusion remain open.

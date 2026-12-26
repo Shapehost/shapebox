@@ -46,15 +46,15 @@ func TestUpgradeActivatingHelper(t *testing.T) {
 }
 
 func TestUpgradeActivatingStartJob(t *testing.T) {
-	good := "State=running\nId=87\nType=start\nUnit=" + helperUnitName + "\n"
+	good := "State=running\nId=87\nJobType=start\nUnit=" + helperUnitName + "\n"
 	if !activatingStartJob([]byte(good), "87") {
 		t.Fatal("valid job refused")
 	}
 	for _, raw := range []string{
 		"", strings.TrimSpace(good), good + "Id=87\n", good + "Other=1\n",
 		strings.Replace(good, "87", "88", 1), strings.Replace(good, helperUnitName, nodeUnitName, 1),
-		strings.Replace(good, "running", "waiting", 1), strings.Replace(good, "start", "restart", 1),
-		strings.Replace(good, "start", "stop", 1), strings.Replace(good, "Type=start\n", "", 1),
+		strings.Replace(good, "JobType=", "Type=", 1), strings.Replace(good, "running", "waiting", 1), strings.Replace(good, "start", "restart", 1),
+		strings.Replace(good, "start", "stop", 1), strings.Replace(good, "JobType=start\n", "", 1),
 	} {
 		if activatingStartJob([]byte(raw), "87") {
 			t.Errorf("accepted %q", raw)

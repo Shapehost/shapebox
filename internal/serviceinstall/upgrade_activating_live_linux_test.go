@@ -141,7 +141,7 @@ WantedBy=multi-user.target
 			logActivationFields(t, raw)
 			t.Fatal("real activating unit properties refused")
 		}
-		job, err := command(ctx, ctl, "show", sample.job, "--all", "--no-pager", "--property=Id,Unit,Type,State")
+		job, err := command(ctx, ctl, "show", sample.job, "--all", "--no-pager", "--property=Id,Unit,JobType,State")
 		if err != nil || !hasActivationField(job, "Unit="+name) ||
 			!activatingStartJob([]byte(strings.Replace(string(job), "Unit="+name+"\n", "Unit="+helperUnitName+"\n", 1)), sample.job) {
 			logActivationFields(t, job)
@@ -167,7 +167,7 @@ func logActivationFields(t *testing.T, raw []byte) {
 		}
 		switch key {
 		case "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
-			"ExecMainCode", "ExecMainStatus", "Result", "NRestarts", "Job", "Id", "Unit", "ControlPID", "MainPID", "ControlGroup", "InvocationID", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
+			"ExecMainCode", "ExecMainStatus", "Result", "NRestarts", "Job", "JobType", "Id", "Unit", "ControlPID", "MainPID", "ControlGroup", "InvocationID", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
 			t.Logf("%s=%q", key, value)
 		}
 	}

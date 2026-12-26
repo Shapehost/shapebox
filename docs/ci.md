@@ -500,11 +500,13 @@ the same file open, release, shared access, cancellation and a competing
 installer claim. The parser and each child case must pass explicitly.
 The [startup gate](../internal/hostruntime/fleet_start_gate_linux_test.go)
 then checks a two-step handoff, refusal, a legacy start, an abandoned
-socket and a second process trying to take the lease.
+socket and a second process trying to take the lease. A sixth case forces
+a competing lock between release and acquisition. The selected helper
+must report contention and receive no grant.
 
 A separate [hosted job](../.github/workflows/helper-activation.yml)
 starts a temporary notify service running only a sleeper. It checks the
-activating unit and pending start job twice, stops the service and removes
+activating unit (Type=notify) and pending start job (JobType=start) twice, stops the service and removes
 the temporary file. It uses no installed Shapebox service.
 
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in

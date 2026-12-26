@@ -43,7 +43,7 @@ func observeActivatingHelper(ctx context.Context, pid int, digest, bootID string
 		if err != nil {
 			return activatingHelper{}, ErrRecoveryRequired
 		}
-		job, err := command(ctx, "/usr/bin/systemctl", "show", s.job, "--all", "--no-pager", "--property=Id,Unit,Type,State")
+		job, err := command(ctx, "/usr/bin/systemctl", "show", s.job, "--all", "--no-pager", "--property=Id,Unit,JobType,State")
 		if err != nil || !activatingStartJob(job, s.job) {
 			return activatingHelper{}, ErrRecoveryRequired
 		}
@@ -127,7 +127,7 @@ func activatingStartJob(raw []byte, job string) bool {
 	if len(raw) == 0 || len(raw) > 4096 || raw[len(raw)-1] != '\n' {
 		return false
 	}
-	want := map[string]string{"Id": job, "Unit": helperUnitName, "Type": "start", "State": "running"}
+	want := map[string]string{"Id": job, "Unit": helperUnitName, "JobType": "start", "State": "running"}
 	for line := range strings.SplitSeq(string(raw[:len(raw)-1]), "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok || v == "" || want[k] != v {

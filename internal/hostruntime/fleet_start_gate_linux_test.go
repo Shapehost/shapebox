@@ -51,10 +51,14 @@ func TestFleetStartGate(t *testing.T) {
 		}
 		t.Log("legacy blocked")
 		return
-	case "allowed", "denied":
+	case "allowed", "denied", "busy":
 		lease, err := fleetIdentityLock(limits)
-		if role == "denied" {
-			if lease != nil || !errors.Is(err, ErrRecoveryRequired) {
+		if role == "denied" || role == "busy" {
+			want := ErrRecoveryRequired
+			if role == "busy" {
+				want = ErrBusy
+			}
+			if lease != nil || !errors.Is(err, want) {
 				t.Fatal("expected gated refusal", err)
 			}
 			if _, err := os.Stdout.Write([]byte{'-'}); err != nil {
@@ -75,7 +79,7 @@ func TestFleetStartGate(t *testing.T) {
 		}
 		return
 	case "":
-		for _, name := range []string{"admission", "refusal", "legacy", "stale", "competitor"} {
+		for _, name := range []string{"admission", "refusal", "legacy", "stale", "competitor", "contested_transfer"} {
 			t.Run(name, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 				defer cancel()
@@ -83,7 +87,7 @@ func TestFleetStartGate(t *testing.T) {
 			})
 		}
 		return
-	case "admission", "refusal", "legacy", "stale", "competitor":
+	case "admission", "refusal", "legacy", "stale", "competitor", "contested_transfer":
 		runFleetGateCase(t, role, limits)
 		t.Log("gate case complete")
 	default:
@@ -180,7 +184,19 @@ func runFleetGateCase(t *testing.T, name string, limits FleetLimits) {
 		}
 		return
 	}
+	// A legacy opener can still win the interval between two flocks.
+	// Use a separate open file description so it conflicts even in the
+	// same process. The selected child must never receive a grant.
+	var rival *os.File
 	role := "allowed"
+	if name == "contested_transfer" {
+		role = "busy"
+		rival, err = os.OpenFile(fleetIdentityPath, os.O_RDWR|unix.O_NOFOLLOW, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rival.Close()
+	}
 	if name == "refusal" {
 		role = "denied"
 	}
@@ -214,7 +230,13 @@ func runFleetGateCase(t *testing.T, name string, limits FleetLimits) {
 		if name == "refusal" {
 			return ErrRecoveryRequired
 		}
-		return h.Release()
+		if err := h.Release(); err != nil {
+			return err
+		}
+		if rival != nil && unix.Flock(int(rival.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+			t.Fatal("failed to inject legacy lock")
+		}
+		return nil
 	}, func(step context.Context, peer int) error {
 		after++
 		if before != 1 || peer != pid || !h.HeldBy(step, pid) {
@@ -227,13 +249,13 @@ func runFleetGateCase(t *testing.T, name string, limits FleetLimits) {
 	})
 	closed = true
 	closeErr := gate.Close()
-	if name == "refusal" {
+	if name == "refusal" || rival != nil {
 		var ack [1]byte
 		if _, readErr := io.ReadFull(output, ack[:]); readErr != nil || ack[0] != '-' {
 			t.Fatal("helper did not observe refusal", readErr)
 		}
-		if !errors.Is(err, ErrRecoveryRequired) || !errors.Is(closeErr, ErrRecoveryRequired) || before != 1 || after != 0 || !fleetIdentityIntact(h.file, limits) {
-			t.Fatal("refusal released installer", err, closeErr)
+		if !errors.Is(err, ErrRecoveryRequired) || !errors.Is(closeErr, ErrRecoveryRequired) || before != 1 || after != 0 || rival == nil && !fleetIdentityIntact(h.file, limits) || rival != nil && !fleetIdentityIntact(rival, limits) {
+			t.Fatal("unexpected progress or lock loss after refusal", err, closeErr)
 		}
 		return
 	}
