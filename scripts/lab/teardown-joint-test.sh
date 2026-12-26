@@ -363,6 +363,7 @@ for scenario in detached extended; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointPairedInventory/$scenario [(]" "$tmp/result"
 done
 grep -q 'paired Linux review used 221 witness processes for TestTeardownJointPairedFixture$' "$tmp/result"
+grep -Eq 'extended enrollment witnesses direct=[0-9]+ qualified=[0-9]+$' "$tmp/result"
 grep -Eq 'extended cold enrollment after fault probes first=[0-9]+ second=[0-9]+$' "$tmp/result"
 grep -q 'cold enrollment challenges direct=78 first=144 second=144 service=72$' "$tmp/result"
 grep -q 'detached cold comparison completed with 72 service enrollment challenges through pre-apply$' "$tmp/result"

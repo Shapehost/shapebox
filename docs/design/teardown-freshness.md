@@ -1574,7 +1574,7 @@ witness on exhaustion.
 | Cold with detached signing | 221 at the Linux comparison | Includes the fresh service plan and pre-apply under the DATA lock |
 
 The extended cold fault tests run on another disclosure with the original
-simulated issuer witness and main enrollment observer. They still exercise
+simulated issuer witness. They still exercise
 administrator, ticket, custody, signature and heartbeat changes.
 
 The detached cold test provisions four enrollment witnesses before approval.
@@ -1596,7 +1596,12 @@ first and second plan reads. The extended case retains the same two
 keys and replay directories throughout its fault probes. Its final
 successful response must consume twelve more challenges per key.
 Each key remains subject to the 256-challenge limit. The extended
-issuer and direct enrollment observer still use simulated witnesses.
+run also provisions an independent witness for the qualified issuer
+probes. Direct enrollment must reach 78 challenges before the extra
+custody probes. A successful direct plan, qualified plan or qualified
+pre-apply comparison requires four scope reads and eight challenges.
+Qualified probes cannot consume the direct witness ledger. Both keys
+are provisioned before approval. Neither ledger may be reset.
 
 Both cold runs give the reopened service custodian
 its own [enrollment observer](../../internal/machines/teardown_joint_source_integration_test.go)
@@ -1696,8 +1701,7 @@ uses the retained signatures after both signer processes have exited.
 
 The [Linux paired comparison](../../internal/machines/teardown_inventory_joint_integration_test.go)
 uses detached approvals for both cold scenarios. The extended fault
-probes still use the simulated assignment witness and main enrollment
-observer. Separating approval signing does not extend the replay budget
+probes still use the simulated assignment witness. Separating approval signing does not extend the replay budget
 of the witness. The runner requires distinct release records for both
 scenarios and one approval record for each process handoff. These are
 disposable fixtures. Retained installations still require independent

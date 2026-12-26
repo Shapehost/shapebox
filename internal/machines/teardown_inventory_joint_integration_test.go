@@ -370,9 +370,9 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 		} else {
 			authority, _, nonces = testAssignmentAuthority(t, db, pool, ctx, scope)
 		}
-		var source, serviceSource teardownReviewSource
+		var source, serviceSource, qualifiedSource teardownReviewSource
 		var planSources [2]teardownReviewSource
-		var directNonces map[[32]byte]bool
+		var directNonces, qualifiedNonces map[[32]byte]bool
 		var planNonces [2]map[[32]byte]bool
 		source = func(context.Context) (teardownReviewScope, error) { return scope, nil }
 		if cold {
@@ -393,14 +393,11 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 				w, seen := restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
 				return observer(w), seen
 			}
-			if detachedCold {
-				source, directNonces = fresh()
-			} else {
-				enrollment, baseline, _ := testAssignmentAuthority(t, db, pool, ctx, scope)
-				if baseline != tip {
-					t.Fatal("enrollment witness disagrees with issuer tip")
-				}
-				source = observer(enrollment)
+			source, directNonces = fresh()
+			if !detachedCold {
+				// Reserve a separate replay ledger for the extended qualified
+				// issuer probes before any signatures or disclosure.
+				qualifiedSource, qualifiedNonces = fresh()
 			}
 			// Keep plan witnesses independent through both cold scenarios.
 			for i := range planSources {
@@ -758,8 +755,8 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 			send(jointtest.PairedRefreshResponse{Observation: observation, Signature: sig})
 		}
 		if cold {
-			if len(planNonces[0]) != 144 || len(planNonces[1]) != 144 || len(serviceNonces) != 72 {
-				t.Fatal("wrong cold enrollment counts", len(planNonces[0]), len(planNonces[1]), len(serviceNonces))
+			if len(directNonces) != 78 || len(planNonces[0]) != 144 || len(planNonces[1]) != 144 || len(serviceNonces) != 72 {
+				t.Fatal("wrong cold enrollment counts", len(directNonces), len(planNonces[0]), len(planNonces[1]), len(serviceNonces))
 			}
 			t.Logf("independent cold plan enrollment first=144 second=144 service=72 for %s", t.Name())
 		}
@@ -770,10 +767,6 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 			want := 5 + 2 + 7*4 + 9*10
 			if cold {
 				want += 3*10 + 9*4 + 3*10
-				// Signing, release, recovery, plain replies and service walks.
-				if len(directNonces) != 2*(2+4+1+7*2+9*2) {
-					t.Fatal("wrong direct enrollment count", len(directNonces))
-				}
 				t.Logf("cold enrollment challenges direct=%d first=%d second=%d service=%d", len(directNonces), len(planNonces[0]), len(planNonces[1]), len(serviceNonces))
 			}
 			if len(nonces) != want {
@@ -829,8 +822,12 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 				t.Fatal("missing fresh plan challenge")
 			}
 			seen[fresh] = true
+			before := len(directNonces)
 			got, signature, failure := refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, fresh, reviewed, custody)
 			if want {
+				if cold && len(directNonces) != before+8 {
+					t.Fatal("missing direct enrollment observations", before, len(directNonces))
+				}
 				msg, err := refresh.expected.PlanMessage(reviewed, fresh)
 				if err != nil || failure != nil || got != refresh.expected || !ed25519.Verify(refreshKey, msg, signature) {
 					t.Fatal("plan control failed", err, failure)
@@ -1158,6 +1155,10 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 		}
 		if cold {
 			// The independent issuer probes reuse the reviewed SQL observation.
+			directTotal := len(directNonces)
+			if directTotal <= 78 || len(qualifiedNonces) != 0 {
+				t.Fatal("wrong enrollment witness phase", directTotal, len(qualifiedNonces))
+			}
 			client := *review.Qualified
 			check := func(signer teardownReviewSigner, legacy, want bool) {
 				t.Helper()
@@ -1174,13 +1175,17 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 					t.Fatal("reused qualified challenge")
 				}
 				seen[fresh] = true
-				got, sig, err := refresh.answerQualifiedPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, fresh, reviewed,
+				before := len(qualifiedNonces)
+				got, sig, err := refresh.answerQualifiedPlan(ctx, s, NewStore(pool), authority, qualifiedSource, [32]byte(refreshKey), signer, fresh, reviewed,
 					func(context.Context) ([32]byte, error) { return retained, nil }, qualifiedPlanReview{pin: enrolled.pin, client: client})
 				if !want {
 					if err != ErrConflict || sig != nil || got != (teardownproof.PairedRevalidation{}) || ctx.Err() != nil {
 						t.Fatal("expected qualified refusal", err)
 					}
 					return
+				}
+				if len(qualifiedNonces) != before+8 {
+					t.Fatal("missing qualified plan enrollment comparisons", before, len(qualifiedNonces))
 				}
 				msg, e := refresh.expected.QualifiedPlanMessage(reviewed, client, fresh)
 				if err != nil || e != nil || got != refresh.expected || !ed25519.Verify(refreshKey, msg, sig) {
@@ -1260,7 +1265,8 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 					}
 					return sign(step, msg)
 				}
-				got, sig, err := refresh.answerQualifiedPreApply(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer,
+				before := len(qualifiedNonces)
+				got, sig, err := refresh.answerQualifiedPreApply(ctx, s, NewStore(pool), authority, qualifiedSource, [32]byte(refreshKey), signer,
 					nonce, reviewed, qualifiedCustody, qualifiedPlanReview{pin: enrolled.pin, client: client})
 				if tc.disable != "" {
 					setDisabled(tc.disable, false)
@@ -1272,6 +1278,9 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 					setRole(revoked, true)
 				}
 				if scenario == "current" || scenario == "restored" {
+					if len(qualifiedNonces) != before+8 {
+						t.Fatal("missing qualified pre-apply enrollment comparisons", before, len(qualifiedNonces))
+					}
 					if err != nil || got != refresh.expected || !ed25519.Verify(refreshKey, expected, sig) {
 						t.Fatal("missing pre-apply control", scenario, err)
 					}
@@ -1297,6 +1306,10 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 			check(noSign, false, false)
 			client.Sequence = advanced
 			check(sign, false, true)
+			if directTotal != len(directNonces) {
+				t.Fatal("qualified probes reused direct observer")
+			}
+			t.Logf("extended enrollment witnesses direct=%d qualified=%d", directTotal, len(qualifiedNonces))
 			t.Log("heartbeat change withheld the signed response until a fresh sequence review")
 		}
 	} else {

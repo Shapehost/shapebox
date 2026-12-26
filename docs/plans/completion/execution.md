@@ -13335,3 +13335,18 @@ extended issuer and direct enrollment observer still use simulated keys.
 The [machines job](https://github.com/Shapehost/shapebox/actions/runs/51971766704/job/160688092966)
 on `18e31160f` passed. That revision finished with 21 successful checks
 and one infrastructure skip.
+
+## S04 direct and qualified witness separation on 26 December
+
+The extended cold drill now provisions independent direct and qualified
+enrollment witnesses before disclosure. Each successful plan or pre-apply
+control must use eight fresh challenges. Direct observation must stay idle
+during qualified probes. The assignment issuer remains simulated. Local
+replay tests and Linux AMD64 integration test compilation passed. The
+joint run must establish actual challenge counts and timing.
+
+The [corrected unit job](https://github.com/Shapehost/shapebox/actions/runs/51975932775/job/160701197740)
+on `d987987ee` passed both localhelper runs. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51976515354/job/160703009626)
+on `a4a9b4fd5` passed all 17 hierarchy transitions, three dispatch
+refusals, 12 startup generation rechecks and 20 candidate limit cases.
+These are fixture results. Installed interruption proof remains open.
