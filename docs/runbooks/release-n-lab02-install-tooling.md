@@ -49,7 +49,7 @@ with the LW1 B.1 values:
      bare `SHA256` that `migrate.go` uses for the newest migration) or SQL variable
      is not its own file's. This is what `apply()` checks at start-up, done here
      on the source before any container.
-4. **Mac vmctl.** Built twice and compared with `cmp`; its build info must name
+4. **Host verifier.** Build `shapebox` twice and compare with `cmp`. Its build info must name
    `REV`, unmodified, built with go1.27.3.
 5. **Container build.** A module volume with network and no key, then a git pack of
    exactly `REV`. One network-less container then:
@@ -63,13 +63,33 @@ with the LW1 B.1 values:
    `PRIVATE KEY` bytes or the Ed25519 PKCS#8 DER prefix anywhere in a file, stops
    the run. The two builds must be identical file by file.
    The manifest must name `REV`, the version and all five binaries (including
-   `bin/control-plane-recovery`). The unit and sysusers files must keep G3's pins.
-7. **Verify.** `vmctl release verify` with the Mac vmctl and the public key passes,
+   `bin/control-plane-recovery`). The unit and sysusers files must match `FORMAT4_UNIT_PINS`.
+7. **Verify.** `shapebox release verify` with the host verifier and the public key passes,
    and a wrong version is refused.
 8. **Record.** `release-n-build.json` holds every hash: archive, manifest,
    signature, companion, public key, each manifest file, `guest-bootstrap`,
-   `reboot-inventory-inspect`, `build.sh`, `src.pack` and the Mac vmctl. It also holds the migration list's
+   `reboot-inventory-inspect`, `build.sh`, `src.pack` and the host verifier. It also holds the migration list's
    count and `list_sha256`.
+
+### Disposable Linux verifier
+
+On a Linux AMD64 builder pass `--linux-go /absolute/path/to/go` to
+`release_n_build.py` for plan, build and check. Use the same option for
+`release_n_extract.py`, Android `plan-v4` and both disposable planner
+commands. The host needs Go 1.27.3 and OpenSSL with Ed25519 support.
+Linux defaults to `/usr/bin/openssl`. The verifier lives at
+`tools/shapebox-linux-amd64` and the record pins `linux_amd64_shapebox_sha256`.
+Omitting the flag selects the existing Darwin ARM64 profile. Keep the
+original stdout digest separately. A profile mismatch stops verification
+before executing the CLI.
+
+The [Linux CI rehearsal](../../.github/workflows/release-lab-linux.yml)
+checks the full source revision on an ephemeral runner. It compares build
+stdout with the offline recheck, exercises extraction, and replays one
+disposable builder plan. It retains no release artifacts and starts no
+guest. A real disk build needs its own retained and reviewed inputs.
+The two M6-S5 script hashes below track the current planning tools only.
+The historical candidate and qualification pins remain unchanged.
 
 The real `upgrade-check` needs the installed database, so it runs on lab02 in D.3b
 and D.3d. B.4 of the LW1 runbook (H-SLOT = S0) still applies: the LW8 disk run
@@ -289,6 +309,17 @@ binary instead, add `--guest-agent "$GUEST_AGENT"`.
 python3 -IB scripts/lab/android_build_inputs.py --release-dir "$R" \
   --kernel "$ANDROID_KERNEL" --archive "$REDROID_ARCHIVE" \
   --text-ime "$TEXT_IME" --busybox "$BUSYBOX" --probe "$PROBE_APK"
+```
+
+If only the [reviewed acceptance bundle](../reports/android-acceptance-bundle-feb90b5.md)
+is available, use Python 3.12 to verify all five members and recover the
+original launcher probe. Omit `--out` for a read-only check. For staging,
+use a new absolute file in a 0700 directory under a trusted parent without
+concurrent writers or symlinks. The tool writes only the APK with mode
+0600. It refuses to overwrite a file. Check its digest before use.
+
+```sh
+python3 -IB scripts/lab/android_probe_bundle.py --bundle "$ACCEPTANCE_BUNDLE" --out "$PROBE_APK"
 ```
 
 To include the three proposed M6-04 apps, point `SAMPLE_DIR` at the sample
@@ -647,16 +678,22 @@ separately. No output establishes runtime qualification.
 
 ### Pins of the release-N Android files (M6-S5)
 
-These rows are filled by the Android pin PR, from that PR's merge. While
-`ANDROID_AWAITING` in `scripts/lab/test_release_n_install_pins.py` is true, every
-row is `<pinned at merge>` and the Android pins are unfilled. In that state `specs`,
-`template`, `specs-v4` and `template-v4` refuse. `plan-v4`, `plan`, `candidate-verify` and `check-templates` are
-read-only and still run.
+The [B.3a build](../reports/android-builder-2026-12-16.md#replacement-disk-verification)
+provided candidate `candidate-1USfkXJO` and its four file digests.
+The [installed smoke receipt](../reports/android-qualification-2026-12-26.md)
+confirmed the rendered initrd. The offline commands require the exact
+format 4 build record for `099cfea86`, even when another build shares
+the guest agent. Historical `specs` and `template` still refuse while
+G-N1 pins remain unfilled. Keep registration on hold.
+The current verifier refuses the historical build record. See the
+[composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
+before replacing any pins. Any new installation
+needs its own current qualification and an independent plan review.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/release_n_android.py` (M6-S5) | `<pinned at merge>` |
-| `scripts/lab/test_release_n_android.py` (M6-S5) | `<pinned at merge>` |
+| `scripts/lab/release_n_android.py` (M6-S5) | `22afe9c0c4c91edf9d7121c7a716f0885b35d71cf12225a70f3d8fdb05af7931` |
+| `scripts/lab/test_release_n_android.py` (M6-S5) | `5adbfad85d977dfde05e96f53e766ceaa895057078c8ec17c37ebb65d53670f5` |
 
 ## Tests
 
