@@ -11948,3 +11948,12 @@ run through the focused CI selection. The [desktop measurement](../../reports/m0
 regression failed with the earlier eligibility predicate and passed
 with the type-byte check. Both Go vet configurations passed for machines
 and the interaction client. M4-02 and M0-11 need installed measurements.
+
+## Android launch and readiness evidence on 26 December
+
+**S31.** The [live and archived reviews](../../reports/m0-10-checkpoint-identity-2026-12-14.md#launch-screenshots-and-readiness-on-26-december)
+now reject repeated before and after PNG digests within one launch and
+readiness that precedes the measured resume. M0-10 needs installed
+cycles. The [paired Linux builds for the #1437 test merge](../../reports/merged-build-2026-12-14.md#cleanup-and-teardown-test-merge-on-26-december)
+matched before these changes. Their disposable signatures provide no
+production signing approval.

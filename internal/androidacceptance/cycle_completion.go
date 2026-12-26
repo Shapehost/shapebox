@@ -94,7 +94,8 @@ func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 	}
 	launch := func(prefix string) bool {
 		png := r.Screenshots[prefix+"-after-input"]
-		return buttonDigest.MatchString(r.Screenshots[prefix+"-initial"]) && buttonDigest.MatchString(png) &&
+		before := r.Screenshots[prefix+"-initial"]
+		return before != png && buttonDigest.MatchString(before) && buttonDigest.MatchString(png) &&
 			match(prefix+".probe_visible", "swipe "+SwipeNone+" button "+initial) &&
 			match(prefix+".tap", "button "+button) &&
 			match(prefix+".swipe_left", "swipe "+SwipeLeft+" button "+button) &&
@@ -312,6 +313,11 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				}
 			case "binder_display_ready":
 				readyAt = a.AtSecond
+				// Readiness follows the end of the resume timer. The resume
+				// assertion itself can occur before the timer stops.
+				if readyAt-suspendedAt+1e-9 < c.DwellSeconds+c.ResumeSeconds {
+					return fmt.Errorf("readiness before resume completed at cycle %d", c.Cycle)
+				}
 			case "display":
 				// Resume timing ends before readiness. Only after the
 				// initial display frame does waitScreen read the settled

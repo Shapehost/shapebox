@@ -242,3 +242,24 @@ cleanup. The full Android acceptance package passed. Seven focused
 tests and the Android CLI package passed with the race detector. Both
 vet configurations passed. These simulations do not establish device
 readiness, tap counts from text, or 100 installed cycles.
+
+## Launch screenshots and readiness on 26 December
+
+At `d69126a94`, both the live and archived reviews accepted an initial
+PNG digest copied from the post-input frame on either launch. The two
+frames must show different swipe and button states. Each launch now
+requires different before and after digests. The same state can recur
+on another launch.
+
+Both reviews also accepted readiness two nanoseconds before the measured
+dwell and resume could finish. Moving the input assertion by the same
+amount preserved the verification interval. The [shared check](../../internal/androidacceptance/cycle_completion.go)
+now requires the elapsed time from the suspend assertion to readiness
+to cover both timers, allowing one nanosecond for conversion. The
+resume assertion can precede the end of its timer.
+
+The [regressions](../../internal/androidacceptance/clock_review_test.go)
+passed at two and 100 simulated cycles, including acceptance at the
+exact timing boundary. Eight focused tests passed with race detection
+and both vet configurations passed. These comparisons cannot authenticate
+screenshots or replace 100 installed cycles.
