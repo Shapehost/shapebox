@@ -1,6 +1,6 @@
 # Shapebox completion plan
 
-**25 December 2026 · Execution continues.** The installed disk test
+**26 December 2026 · Execution continues.** The installed disk test
 passed [100 cycles and cleanup](../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification),
 closing CKP-30 and CKP-31. The [other 20 installed roles](assignments.csv)
 remain held. No release gate has closed. The next installation on lab02 cannot
@@ -99,6 +99,37 @@ matched two builds and both network inventories. The full inventory
 had 117,053 bytes to spare. Native Linux verification of this candidate
 remains outstanding.
 
+## Local verification on 26 December
+
+The [G0 and G4 review](../../reports/g0-g4-review-2026-12-26.md)
+at `62fe6a5cc` recommends holding both gates. Of 17 tasks reviewed,
+three retain bounded passes. The two gates have 43 actionable findings
+among 117 assignments. The current register controls their disposition.
+
+The [G1 through G3 review](../../reports/g1-g3-review-2026-12-26.md)
+and [G5 through G7 review](../../reports/g5-g7-review-2026-12-26.md)
+complete the source review of all 50 tasks and 702 finding assignments.
+Seven tasks retain bounded passes. All eight gates remain open.
+
+The [Android cycle review](../../reports/m0-10-checkpoint-identity-2026-12-14.md#left-swipe-and-interrupted-dwell-on-26-december)
+now checks the tapped button during both left swipes and retains the
+cycle number on an interrupted dwell. The [network witness reader](../../reports/s29-network-cycle-evidence-2026-12-14.md#witness-profile-on-26-december)
+checks the configured exchange size and the time and ledger evidence.
+The [two-host summary](../../reports/g0-decision-inputs-2026-12-16.md#selected-attempts-on-26-december)
+distinguishes an earlier completed campaign from the latest attempt.
+Installed runs and the four M0-12 decisions remain outstanding.
+
+The [combined checks at `0e3667a78`](execution.md#combined-local-checks-on-26-december)
+covered Android fork isolation and literal text submission, pending node
+reports after a database outage and the operation IDs recorded for
+checkpoint recovery. The installed Android run needs new durable APKs.
+The browser test leaves delivery to a focused field open.
+
+The [source loss and pointer tests](execution.md#source-loss-and-pointer-timing-on-26-december)
+covered fresh restore admission after each terminal fault and a desktop
+update that began before the pointer write. The fixtures supply neither
+independent host evidence nor installed latency measurements.
+
 ## Local verification through 25 December
 
 The [terminal reconnect test](../../reports/s18-early-reconnect-2026-12-14.md#uncertain-open-after-a-busy-reconnect-on-25-december)
@@ -131,6 +162,17 @@ command generations after signing. Installed verification remains open.
 Two [fresh issuer processes](execution.md#assignment-anchor-recovery-on-25-december)
 reopened the same approved export using a separately pinned anchor.
 S04 still needs independent provisioning and installed verification.
+
+S08 Linux fixtures passed [candidate stop and restoration](https://github.com/Shapehost/shapebox/actions/runs/51826256147/job/160224424789)
+on `9a5333ef7` and [unverified node startup receipts](https://github.com/Shapehost/shapebox/actions/runs/51826880914/job/160226434684)
+on `c0495d331`. The [rollback failure writer](https://github.com/Shapehost/shapebox/actions/runs/51827455158/job/160228271277)
+passed on `cfebc25eb`. The [Linux job on ac6898664](https://github.com/Shapehost/shapebox/actions/runs/51828567376/job/160231820388)
+passed the expanded manager failure and retained receipt tests.
+[Legacy source selection](execution.md#legacy-source-selection-on-25-december)
+still needs independent release evidence. Linux CI passed the
+[68 journal interruption cases](execution.md#journal-writer-process-death-on-25-december).
+The [restored generation review](execution.md#restored-generation-review-on-25-december)
+awaits hosted verification.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery
@@ -189,7 +231,27 @@ action or installed evidence.
    preserved the locked comparison while the supervisor held the signing
    key and selector digest. The [local journal check](../../design/teardown-freshness.md#rebuilding-local-history-on-17-december-2026)
    reconstructs the owner list under the original installation lock.
-   Direct review on an installed host remains open.
+   [Cold successor recovery](../../design/teardown-freshness.md#cold-successor-custody-across-process-exit)
+   survived a signer exit after commit. The publisher fixture checks
+   [detached assignment history](../../design/teardown-freshness.md#detached-assignment-history-on-25-december)
+   across witness signing. A [fresh witness process](../../design/teardown-freshness.md#witness-process-restart-on-25-december)
+   answers issuer and publisher challenges across the export. A separate
+   digest rejects a [restored witness directory](../../design/teardown-freshness.md#restoring-a-witness-directory-on-25-december)
+   before signing. The [retained digests](../../design/teardown-freshness.md#retaining-witness-digests-after-writer-exit)
+   survive writer exit. The witness [reserves each challenge](../../design/teardown-freshness.md#reserving-witness-challenges-across-restarts)
+   before signing across both phases. The [private stream](../../design/teardown-freshness.md#private-assignment-witness-stream)
+   separates the request from digest delivery. [Hosted checks](execution.md#assignment-custody-and-issuer-purposes-on-25-december)
+   passed with [separate Linux accounts](../../design/teardown-freshness.md#separate-linux-witness-accounts).
+   [Restarted issuers](../../design/teardown-freshness.md#ordinary-issuer-restart-for-both-purposes)
+   rejected signatures for the opposite purpose in local PostgreSQL tests.
+   Both SQL issuer fixtures use [private witness streams](../../design/teardown-freshness.md#private-streams-across-sql-issuer-restart).
+   A [separate process](../../design/teardown-freshness.md#detached-witness-signing-across-sql-issuer-restart)
+   now signs each challenge in the standalone restart tests. The
+   [ordinary and mixed comparisons](../../design/teardown-freshness.md#detached-signing-for-ordinary-and-mixed-inventory-comparisons)
+   use the same process boundary on Unix. The
+   [paired comparisons](../../design/teardown-freshness.md#paired-comparison-witnesses-on-26-december)
+   separate service enrollment observations from issuer challenges. Independent
+   retention and direct review on an installed host remain open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
@@ -199,7 +261,27 @@ action or installed evidence.
    also rejected late file and service changes. [Linux host checks](../../design/upgrade-interruption-review.md#linux-host-observations-on-17-december-2026)
    covered real system units, absent Shapebox cgroups and a separate
    refusal without systemd. Full generation measurement requires the
-   running node after startup.
+   running node after startup. The [candidate recovery tests](execution.md#candidate-generation-failure-on-25-december)
+   leave the node stopped. The [signed history tests](execution.md#signed-rollback-history-on-25-december)
+   check continuity after a simulated restart. The [inventory proposal](execution.md#rollback-inventory-proposal-on-25-december)
+   passed a [signing review](execution.md#rollback-inventory-witness-on-25-december)
+   with fixture keys. The [receipt writer](execution.md#rollback-evidence-capture-on-25-december)
+   compares the original observations with a separate retained record.
+   A [second observer](execution.md#separate-restart-observation-on-25-december)
+   reads the journal and samples the live services independently.
+   [Observation storage](execution.md#rollback-observation-storage-on-25-december)
+   preserved the exact fixture record across writer exit.
+   [Conditional promotion](execution.md#conditional-rollback-promotion-on-25-december)
+   and [archive reopen](execution.md#signed-inventory-archive-on-25-december)
+   passed in disposable storage. The [reopened witness](execution.md#reopened-inventory-challenges-on-25-december)
+   requires an independently retained current digest. The [first report
+   review](execution.md#stored-issuer-review-on-25-december) holds the
+   digest lock across both witnesses. [Terminal retirement](execution.md#terminal-retirement-after-rollback-on-25-december)
+   replays the prior rollback and the later completion. [Lost reply
+   recovery](execution.md#rollback-promotion-recovery-on-25-december)
+   needs independent confirmation of the current digest. Custody remains open.
+   Verify source node restart and an independent heartbeat on an installed
+   host before claiming successful rollback.
 3. **M0-10** needs an available approved qualification host and verified
    inputs before enrollment. Qualification alone cannot close the separate
    Android cycle campaign.

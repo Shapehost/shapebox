@@ -191,7 +191,10 @@ func TestRegistryWellFormed(t *testing.T) {
 				t.Fatal(action, k)
 			}
 		}
-		for _, r := range spec.Reasons {
+		if slices.Contains(spec.Outcomes, OutcomeRefused) != (len(spec.RefusalReasons) > 0) {
+			t.Fatal(action, "refusal contract")
+		}
+		for _, r := range slices.Concat(spec.Reasons, spec.RefusalReasons) {
 			if !reasonPattern.MatchString(r) || r == "" {
 				t.Fatal(action, r)
 			}

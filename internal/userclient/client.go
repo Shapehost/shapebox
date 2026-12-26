@@ -43,6 +43,9 @@ type Client struct {
 type APIError struct {
 	Status int
 	Code   string
+	// DesktopCapacityScope identifies the pool bound reported by a refused
+	// desktop attachment. Ordinary API responses and saved errors leave it empty.
+	DesktopCapacityScope string `json:"-"`
 	// Reason is the typed refusal reason some conflicts carry (for example a
 	// checkpoint transition cancellation refusal); empty otherwise.
 	Reason string
@@ -63,13 +66,18 @@ func (e *APIError) Error() string {
 	return "API request rejected: " + e.Code
 }
 
-var tombstoneOperationID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var operationIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var codePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
 
 // ValidTombstoneOperationID reports whether id can identify a reviewed deletion.
 func ValidTombstoneOperationID(id string) bool {
-	return tombstoneOperationID.MatchString(id)
+	return operationIDPattern.MatchString(id)
+}
+
+// ValidRestoreBefore reports whether id can identify a restore history boundary.
+func ValidRestoreBefore(id string) bool {
+	return operationIDPattern.MatchString(id)
 }
 
 func Open(cfg Config) (*Client, error) {
@@ -328,7 +336,13 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 			}
 			path += "publications/" + url.PathEscape(id) + "/retention"
 		case "snapshot-recovery":
-			path += "snapshot-recovery"
+			path += "snapshot-recovery?restore_page=1"
+			if id != "" {
+				if !ValidRestoreBefore(id) {
+					return nil, errors.New("invalid restore operation cursor")
+				}
+				path += "&restore_before=" + url.QueryEscape(id)
+			}
 		case "snapshots":
 			path += "snapshots"
 		case "checkpoint-cold-status":
@@ -356,6 +370,11 @@ func (c *Client) Get(ctx context.Context, project, resource, id string) (json.Ra
 		}
 	}
 	data, _, e := c.request(ctx, path, "GET", nil, true)
+	// Older servers reject all recovery queries. Only the first window
+	// can be satisfied by their complete, unpaged response.
+	if refusal, ok := e.(*APIError); ok && resource == "snapshot-recovery" && id == "" && refusal.Status == 400 && refusal.Code == "query_not_supported" {
+		data, _, e = c.request(ctx, strings.TrimSuffix(path, "?restore_page=1"), "GET", nil, true)
+	}
 	if e == nil && (resource == "snapshot" || resource == "snapshots" || resource == "snapshot-recovery") && !validSnapshotRead(data, resource, project, id) {
 		return nil, errors.New("snapshot response does not match request")
 	}

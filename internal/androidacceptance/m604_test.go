@@ -184,7 +184,8 @@ func TestM604PassingRunInstallsAppSetProvesDurableDataAndProfiles(t *testing.T) 
 			passed[a.ID]++
 		}
 	}
-	for _, id := range []string{"M6-04.app.kotlin-durable.durable_write", "M6-04.app.jni-durable.fresh_record", "M6-04.app.arm-only.abi_refused", "M6-04.app.arm-only.not_installed",
+	for _, id := range []string{"M6-02.apk_upload", "M6-04.app.kotlin-durable.apk_upload", "M6-04.app.jni-durable.apk_upload", "M6-04.app.arm-only.apk_upload",
+		"M6-04.app.kotlin-durable.durable_write", "M6-04.app.jni-durable.fresh_record", "M6-04.app.arm-only.abi_refused", "M6-04.app.arm-only.not_installed",
 		"M6-04.fork.kotlin-durable.durable_retained", "M6-04.fork.jni-durable.durable_retained",
 		"M6-04.fork.kotlin-durable.durable_write", "M6-04.fork.jni-durable.durable_write", "M6-04.cold.kotlin-durable.durable_retained", "M6-04.cold.jni-durable.durable_retained",
 		"M6-04.resumed.kotlin-durable.durable_retained", "M6-04.resumed.jni-durable.durable_retained",
@@ -304,7 +305,8 @@ func TestM604InvalidSwipeFrameTimes(t *testing.T) {
 		offset, timeout time.Duration
 		want            string
 	}{
-		{"stale first frame", 2 * frameRead, time.Second, "timestamp"},
+		{"stale first frame", 2 * frameRead, time.Second, "receipt time"},
+		{"future first frame", -time.Nanosecond, time.Second, "receipt time"},
 		{"late confirmation", 0, 2*frameRead - time.Nanosecond, "deadline"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -371,6 +373,11 @@ func m604FailureCases() []struct {
 		{"M6-04.concurrent_limit_refused", map[string]int{"viewer_limit_absent": -1}},
 		{"M6-04.concurrent_limit_refused", map[string]int{"limit_untyped": -1}},
 		{"M6-04.concurrent_limit_refused", map[string]int{"limit_wrong_status": -1}},
+		{"M6-04.app.arm-only.apk_upload", map[string]int{"changed_transfer:agents-cloud-acceptance-arm-only.apk": -1}},
+		{"M6-04.concurrent_limit_refused", map[string]int{"limit_scope_": -1}},
+		{"M6-04.concurrent_limit_refused", map[string]int{"limit_scope_project": -1}},
+		{"M6-04.concurrent_limit_refused", map[string]int{"limit_scope_global": -1}},
+		{"M6-04.concurrent_limit_refused", map[string]int{"limit_rate": -1}},
 	}
 	for _, a := range m604APKs[:2] {
 		p := "M6-04.app." + a.name
@@ -386,6 +393,7 @@ func m604FailureCases() []struct {
 			c{p + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-written.png": -1}},
 			c{p + ".durable_write", map[string]int{"durable_write_lost:" + a.pkg: -1}},
 			c{"M6-04.fork." + a.name + ".durable_write", map[string]int{"fork_write_lost:" + a.pkg: -1}},
+			c{"M6-04.fork." + a.name + ".durable_write", map[string]int{"bad_then_ok:" + a.pkg: -1}},
 			c{"M6-04.fork." + a.name + ".screenshot", map[string]int{"evidence:screenshots/app-" + a.name + "-advanced.png": -1}},
 			c{"M6-04.cold." + a.name + ".durable_retained", map[string]int{"fork_data_shared": -1}},
 		)
@@ -513,22 +521,25 @@ func TestM604ConfigRefusedBeforeAnyMutation(t *testing.T) {
 				m.Apps = append(m.Apps, App{Name: fmt.Sprint("extra-", i), Package: fmt.Sprint("com.example.extra", i), Kind: AppABIRefused, APK: apk, APKSHA256: hex.EncodeToString(sum[:])})
 			}
 		},
-		"repeated name":      func(m *M604) { m.Apps[1].Name = m.Apps[0].Name },
-		"repeated package":   func(m *M604) { m.Apps[2].Package = m.Apps[0].Package },
-		"probe package":      func(m *M604) { m.Apps[2].Package = ProbePackage },
-		"reserved package":   func(m *M604) { m.Apps[2].Package = "com.agentscloud.textime" },
-		"malformed package":  func(m *M604) { m.Apps[2].Package = "com..bad" },
-		"empty package":      func(m *M604) { m.Apps[2].Package = "" },
-		"bad name":           func(m *M604) { m.Apps[0].Name = "Kotlin" },
-		"unknown kind":       func(m *M604) { m.Apps[0].Kind = "launch" },
-		"unknown durable":    func(m *M604) { m.Apps[0].Package = "com.example.app" },
-		"unpinned bytes":     func(m *M604) { m.Apps[0].APK = []byte("other") },
-		"empty bytes":        func(m *M604) { m.Apps[0].APK = nil },
-		"no durable app":     func(m *M604) { m.Apps = m.Apps[2:] },
-		"zero swipes":        func(m *M604) { m.GraphicsSwipes = 0 },
-		"too many swipes":    func(m *M604) { m.GraphicsSwipes = MaxGraphicsSwipes + 1 },
-		"zero viewers":       func(m *M604) { m.ConcurrentViewers = 0 },
-		"above viewer limit": func(m *M604) { m.ConcurrentViewers = MaxConcurrentViewers + 1 },
+		"repeated name":                       func(m *M604) { m.Apps[1].Name = m.Apps[0].Name },
+		"repeated package":                    func(m *M604) { m.Apps[2].Package = m.Apps[0].Package },
+		"durable uses probe name":             func(m *M604) { m.Apps[0].Name = "probe" },
+		"ABI refusal uses probe name":         func(m *M604) { m.Apps[2].Name = "probe" },
+		"probe package":                       func(m *M604) { m.Apps[2].Package = ProbePackage },
+		"reserved package":                    func(m *M604) { m.Apps[2].Package = "com.agentscloud.textime" },
+		"malformed package":                   func(m *M604) { m.Apps[2].Package = "com..bad" },
+		"empty package":                       func(m *M604) { m.Apps[2].Package = "" },
+		"bad name":                            func(m *M604) { m.Apps[0].Name = "Kotlin" },
+		"unknown kind":                        func(m *M604) { m.Apps[0].Kind = "launch" },
+		"unknown durable":                     func(m *M604) { m.Apps[0].Package = "com.example.app" },
+		"unpinned bytes":                      func(m *M604) { m.Apps[0].APK = []byte("other") },
+		"empty bytes":                         func(m *M604) { m.Apps[0].APK = nil },
+		"no durable app":                      func(m *M604) { m.Apps = m.Apps[2:] },
+		"zero swipes":                         func(m *M604) { m.GraphicsSwipes = 0 },
+		"too many swipes":                     func(m *M604) { m.GraphicsSwipes = MaxGraphicsSwipes + 1 },
+		"zero viewers":                        func(m *M604) { m.ConcurrentViewers = 0 },
+		"four viewers leave no probe session": func(m *M604) { m.ConcurrentViewers = 4 },
+		"above viewer limit":                  func(m *M604) { m.ConcurrentViewers = MaxConcurrentViewers + 1 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld()
@@ -544,7 +555,7 @@ func TestM604ConfigRefusedBeforeAnyMutation(t *testing.T) {
 	// Boundaries are accepted.
 	w := newWorld()
 	m := m604Config(w)
-	m.GraphicsSwipes, m.ConcurrentViewers = MaxGraphicsSwipes, MaxConcurrentViewers
+	m.GraphicsSwipes, m.ConcurrentViewers = MaxGraphicsSwipes, maxProbedViewers
 	if e := m.Validate(); e != nil {
 		t.Fatal(e)
 	}

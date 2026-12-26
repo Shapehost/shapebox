@@ -51,7 +51,7 @@ class ReplayTests(unittest.TestCase):
                     self.assertEqual((directory/'collected-witness-samples.jsonl').read_bytes(), values['samples_raw'])
 
     def test_long_controller_and_replay(self):
-        for case in ('valid', 'network', 'counter', 'collection', 'cleanup'):
+        for case in ('valid', 'network', 'ledger', 'counter', 'collection', 'cleanup'):
             values = synthetic(100)
             directory = self.directory.parent / case
             if case != 'valid':
@@ -59,6 +59,8 @@ class ReplayTests(unittest.TestCase):
                 product = report['linux_product_candidate']
                 if case == 'network':
                     product['checkpoint_network']['cycles'][49]['after']['sequence'] -= 1
+                elif case == 'ledger':
+                    product['checkpoint_network']['cycles'][49]['after']['ledger_bytes'] -= 1
                 elif case == 'cleanup':
                     product['reservations_released'] = False
                 elif case == 'collection':
@@ -118,6 +120,75 @@ class ReplayTests(unittest.TestCase):
         report = json.loads((self.directory/'lab-result.json').read_bytes())
         report['linux_product_candidate']['checkpoint_network']['cycles'][0]['before'] = controller.client(1)
         self.check_resealed_report(report, 'initial network progress')
+
+    def test_replay_refuses_resealed_ledger_growth(self):
+        original = (self.directory/'lab-result.json').read_bytes()
+        for delta in (-1, 1):
+            report = json.loads(original)
+            cycles = report['linux_product_candidate']['checkpoint_network']['cycles']
+            # Keep all lengths increasing and all subsequent deltas correct.
+            for sample in (cycles[0]['after'], cycles[1]['before'], cycles[1]['after']):
+                sample['ledger_bytes'] += delta
+            with self.subTest(delta=delta):
+                self.check_resealed_report(report, 'ledger byte growth')
+
+    def test_ledger_row_has_only_wire_fields(self):
+        report = json.loads((self.directory/'lab-result.json').read_bytes())
+        sample = report['linux_product_candidate']['checkpoint_network']['cycles'][0]['after']
+        sample['receipt']['extra'] = 1
+        self.check_resealed_report(report, 'ledger receipt fields')
+
+    def test_replay_refuses_noncanonical_ledger_timestamp(self):
+        original = (self.directory/'lab-result.json').read_bytes()
+        for stamp in ('2026-11-15T00:00:01.120Z', '2026-02-29T00:00:01.123Z', '2026-11-15T24:00:01.123Z'):
+            report = json.loads(original)
+            sample = report['linux_product_candidate']['checkpoint_network']['cycles'][0]['after']
+            sample['receipt']['committed_at'] = stamp
+            with self.subTest(stamp=stamp):
+                self.check_resealed_report(report, 'Invalid client progress')
+
+    def test_replay_refuses_reused_ledger_hash(self):
+        original = (self.directory/'lab-result.json').read_bytes()
+        for index, phase in ((0, 'after'), (1, 'before')):
+            report = json.loads(original)
+            cycles = report['linux_product_candidate']['checkpoint_network']['cycles']
+            cycles[index][phase]['ledger_sha256'] = cycles[0]['before']['ledger_sha256']
+            with self.subTest(index=index):
+                self.check_resealed_report(report, 'Reused network ledger prefix digest')
+
+    def test_replay_requires_checkpoint_profile(self):
+        original = (self.directory/'lab-result.json').read_bytes()
+        for fault, reason in [('start', 'Network client identity'), ('size', 'Invalid client progress')]:
+            report = json.loads(original)
+            for cycle in report['linux_product_candidate']['checkpoint_network']['cycles']:
+                for phase in ('before', 'after'):
+                    if fault == 'start':
+                        cycle[phase]['process_started_at'] = '0001-01-01T00:00:00Z'
+                    else:
+                        cycle[phase] = controller.client(cycle[phase]['sequence'], size=4096)
+            with self.subTest(fault=fault):
+                self.check_resealed_report(report, reason)
+
+    def test_skipped_ledger_rows(self):
+        # The skipped rows have one, two and three sequence digits. Use
+        # independently serialized rows to check the inclusive byte limits.
+        prior = 8
+        current = controller.client(102)['receipt']
+        stamp = '2026-11-15T00:00:01'
+        final = len(replay.wire(current))
+
+        def growth(fraction):
+            return final + sum(len(replay.wire(dict(current, sequence=i, committed_at=stamp + fraction + 'Z')))
+                               for i in range(prior + 1, current['sequence']))
+
+        low, high = growth(''), growth('.123456789')
+        for length in (low, growth('.1'), high):
+            evidence.check_ledger_growth(current, prior, length)
+        for length in (low - 1, low + 1, high + 1):
+            with self.subTest(length=length), self.assertRaisesRegex(ValueError, 'ledger byte growth'):
+                evidence.check_ledger_growth(current, prior, length)
+        last = controller.client(evidence.MAX_NETWORK_REQUESTS)
+        evidence.check_ledger_growth(last['receipt'], 0, last['ledger_bytes'])
 
     def test_replay_refuses_resealed_overlapping_probes(self):
         report = json.loads((self.directory/'lab-result.json').read_bytes())

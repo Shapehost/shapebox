@@ -398,7 +398,7 @@ func (d *Driver) establishState(ctx context.Context, v Viewer, prefix string) bo
 		return d.fail(prefix+".swipe_left", "M6-02 swipe", e)
 	}
 	left, _, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == SwipeLeft })
-	if !d.check(prefix+".swipe_left", "M6-02 swipe", "swipe area turns 'left' (green)", e == nil, errText(e, "swipe "+left.Swipe)) {
+	if !d.check(prefix+".swipe_left", "M6-02 swipe", "left swipe retains the tapped button state", e == nil && left.ButtonSHA256 == tapped.ButtonSHA256, errText(e, "swipe "+left.Swipe+" button "+left.ButtonSHA256)) {
 		return false
 	}
 	if e = v.Swipe(ctx, 180, mid, 540, mid); e != nil {
@@ -639,10 +639,22 @@ func (d *Driver) stepDescribe(ctx context.Context) error {
 	return d.since(mark)
 }
 
+func (d *Driver) uploadAPK(ctx context.Context, label, machine, file string, apk []byte, sum, id, scenario string) (Upload, bool) {
+	up, err := d.API.UploadAPK(ctx, d.name(label), machine, file, apk, sum)
+	if err != nil {
+		return Upload{}, d.fail(id, scenario, err)
+	}
+	c := up.Upload.Command
+	if !up.Upload.Valid() || up.TransferID != c.TransferID || c.MachineID != machine ||
+		c.Name != file || c.ContentSHA256 != sum || c.Size != int64(len(apk)) {
+		return Upload{}, d.fail(id, scenario, errors.New("committed upload differs from the requested APK or machine"))
+	}
+	return up, d.check(id, scenario, "committed upload of the pinned APK", true, "sha256="+sum)
+}
+
 func (d *Driver) stepAPK(ctx context.Context) error {
-	up, e := d.API.UploadAPK(ctx, d.name("apk"), d.source.ID, uploadName("probe"), d.Config.APK, d.Config.APKSHA256)
-	if e != nil {
-		d.fail("M6-02.apk_upload", "APK upload", e)
+	up, ok := d.uploadAPK(ctx, "apk", d.source.ID, uploadName(probeUploadLabel), d.Config.APK, d.Config.APKSHA256, "M6-02.apk_upload", "APK upload")
+	if !ok {
 		return errStop
 	}
 	b := d.binding
@@ -668,7 +680,7 @@ func (d *Driver) packagePresent(ctx context.Context, machine, id, scenario strin
 func (d *Driver) packagePresentAs(ctx context.Context, machine, pkg, id, scenario string) bool {
 	b := d.binding
 	res, _, e := d.android(ctx, machine, AndroidRequest{Action: "list", Binding: &b})
-	return d.check(id, scenario, "third-party package list contains "+pkg, e == nil && slices.Contains(res.Packages, pkg), errText(e, func() string {
+	return d.check(id, scenario, "third-party package list contains "+pkg, e == nil && res.Action == "list" && res.Binding == b && slices.Contains(res.Packages, pkg), errText(e, func() string {
 		if res == nil {
 			return ""
 		}
@@ -1001,7 +1013,10 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 		if d.check("M6-03.fork_describe", "fork", "typed describe matches the observed fork boot and container", e == nil && res.Binding.GuestBootID == r.GuestBootID && res.Binding.ContainerID == r.ContainerID, errText(e, "stage "+r.Stage)) {
 			saved := d.binding
 			d.binding = res.Binding
-			d.packagePresent(ctx, fm.ID, "M6-03.fork_app_copied", "fork app persistence")
+			copied := d.packagePresent(ctx, fm.ID, "M6-03.fork_app_copied", "fork app persistence")
+			if copied && fm.ID != d.source.ID && res.Binding.GuestBootID != saved.GuestBootID && res.Binding.ContainerID == saved.ContainerID {
+				d.uninstallForkProbe(ctx, fm.ID)
+			}
 			if d.Config.M604 != nil {
 				d.verifyDurable(ctx, fm.ID, "fork")
 			}
@@ -1159,7 +1174,8 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	d.r.sample("checkpoint_suspend", c.SuspendSeconds)
 	dwell := d.Now()
 	if e = d.Sleep(ctx, d.Config.SuspendDwell); e != nil {
-		return e
+		d.fail("M0-10.dwell", "checkpoint dwell", e)
+		return errStop
 	}
 	t = d.Now()
 	c.DwellSeconds = t.Sub(dwell).Seconds()
@@ -1355,4 +1371,16 @@ func (d *Driver) teardown(ctx context.Context) {
 	}
 	d.r.Teardown["operations"] = d.operations
 	d.r.Teardown["passed"] = len(d.r.Failures) == mark
+}
+
+// Remove only the disposable fork's copy. Cold restart must still find
+// and launch the original probe on the source.
+func (d *Driver) uninstallForkProbe(ctx context.Context, machine string) {
+	b := d.binding
+	res, _, err := d.android(ctx, machine, AndroidRequest{Action: "uninstall", Binding: &b, Package: ProbePackage})
+	if !d.check("M6-02.apk_uninstall", "fork probe removal", "uninstall "+ProbePackage+" on the fork", err == nil && res.Action == "uninstall" && res.Binding == b && res.Package == ProbePackage, errText(err, machine)) {
+		return
+	}
+	res, _, err = d.android(ctx, machine, AndroidRequest{Action: "list", Binding: &b})
+	d.check("M6-02.apk_removed", "fork probe removal", "third-party package list lacks "+ProbePackage, err == nil && res.Action == "list" && res.Binding == b && !slices.Contains(res.Packages, ProbePackage), errText(err, machine))
 }

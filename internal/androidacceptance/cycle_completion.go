@@ -94,10 +94,11 @@ func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 	}
 	launch := func(prefix string) bool {
 		png := r.Screenshots[prefix+"-after-input"]
-		return buttonDigest.MatchString(r.Screenshots[prefix+"-initial"]) && buttonDigest.MatchString(png) &&
+		before := r.Screenshots[prefix+"-initial"]
+		return before != png && buttonDigest.MatchString(before) && buttonDigest.MatchString(png) &&
 			match(prefix+".probe_visible", "swipe "+SwipeNone+" button "+initial) &&
 			match(prefix+".tap", "button "+button) &&
-			match(prefix+".swipe_left", "swipe "+SwipeLeft) &&
+			match(prefix+".swipe_left", "swipe "+SwipeLeft+" button "+button) &&
 			match(prefix+".swipe_right", "swipe "+SwipeRight) &&
 			match(prefix+".screenshot", "png sha256 "+png) &&
 			match(prefix+".button_retained", button)
@@ -150,6 +151,9 @@ var resumeIncarnation = regexp.MustCompile(`^boot (` + guestBootPattern + `) con
 
 // checkSequence checks the evidence shared by live and archived reports.
 func (r *Report) checkSequence(operations []string, frames []float64, minimumDwell float64) error {
+	if len(r.Skipped) != 0 {
+		return fmt.Errorf("acceptance step skipped")
+	}
 	if len(frames) != len(r.Cycles) {
 		return fmt.Errorf("expected one frame time per cycle")
 	}
@@ -189,6 +193,10 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				return fmt.Errorf("invalid initial boot assertion")
 			}
 			initialBoot = match[1]
+		case "M6-02.input.probe_visible":
+			if initialBoot == "" {
+				return fmt.Errorf("probe observed before initial boot binding")
+			}
 		case "M0-10.cold_new_boot":
 			if a.Cycle != 0 || !a.Passed || initialBoot == "" || a.Observed == "" || a.Observed == initialBoot || coldBoot != "" {
 				return fmt.Errorf("invalid cold boot assertion")
@@ -227,6 +235,12 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		runtime := MachineRef{ID: r.Identity["machine_id"], OperationID: r.Identity["source_create_operation_id"], CurrentOperationID: c.ResumeOperationID}
 		if c.ClockSample == nil || runtime.ID == "" || !c.ClockSample.validFor(runtime) {
 			return fmt.Errorf("invalid clock sample at cycle %d", c.Cycle)
+		}
+		// The same node brackets each guest read synchronously. A later
+		// cycle includes another suspend and dwell before its clock probe.
+		// Overlap or a backwards host clock makes the ordering unprovable.
+		if i > 0 && c.ClockSample.HostBeforeUnixM <= r.Cycles[i-1].ClockSample.HostAfterUnixM {
+			return fmt.Errorf("clock sample did not advance at cycle %d", c.Cycle)
 		}
 		if skew, within := c.ClockSample.compare(r.ClockToleranceMS); !within || skew != *c.ClockSkewMS {
 			return fmt.Errorf("inconsistent clock evidence at cycle %d", c.Cycle)
@@ -299,6 +313,11 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				}
 			case "binder_display_ready":
 				readyAt = a.AtSecond
+				// Readiness follows the end of the resume timer. The resume
+				// assertion itself can occur before the timer stops.
+				if readyAt-suspendedAt+1e-9 < c.DwellSeconds+c.ResumeSeconds {
+					return fmt.Errorf("readiness before resume completed at cycle %d", c.Cycle)
+				}
 			case "display":
 				// Resume timing ends before readiness. Only after the
 				// initial display frame does waitScreen read the settled
