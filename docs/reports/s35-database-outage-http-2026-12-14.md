@@ -39,3 +39,20 @@ The [installed outage drill](../runbooks/resilience-drills.md#m7-database-outage
 remains open. These short connection faults leave PostgreSQL running. The
 test does not measure a two-minute outage, live guest continuity, node
 backoff, journal recovery or replay of pending node reports and acknowledgments.
+
+## Pending acknowledgments and reports on 26 December
+
+[The store test](../../internal/machines/database_outage_integration_test.go)
+retained one delivered command and one runtime observation in memory.
+Separate proxy faults refused and stalled PostgreSQL connections at each
+write. A direct connection saw no receipt during the failed acknowledgment
+and no observation during the failed report. After recovery the same command
+was available until acknowledged. The acknowledgment replay matched the
+original receipt and confirmed only assignment receipt. The running report
+advanced the observed revision once. Its replay returned the same receipt.
+One full reservation remained held throughout.
+
+`TestDatabaseOutagePendingAckAndReportReplay` passed both modes in four
+runs under the race detector on PostgreSQL 16.16. This checks control-plane
+recovery. Pending records came from memory. The installed drill still needs
+node journal replay, backoff and evidence of continuous guest operation.

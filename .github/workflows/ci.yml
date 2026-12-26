@@ -161,6 +161,8 @@ jobs:
           go test -count=1 -timeout 45m \
             -skip '^TestInventoryRefuses$/^nested_mount$' \
             "${pkgs[@]}"
+      - name: Require cleanup after canceled Compose volume handoff
+        run: bash scripts/ci/interruption-tests.sh devcompose
       - name: Require retention size and interrupted deletion cases
         run: bash scripts/ci/interruption-tests.sh cprecovery
       - name: Require Linux descriptor lock checks
@@ -328,6 +330,16 @@ jobs:
             /root/.cache/go-build
           key: go-pg-${{ matrix.suite }}-${{ hashFiles('go.sum') }}
           restore-keys: go-pg-${{ matrix.suite }}-
+      - name: Require authenticated upgrade and rollback operator flows
+        if: matrix.suite == 'machines'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestUpgradeOperatorFlow$' ./internal/machines 2>&1 | tee "$result"
+          for name in TestUpgradeOperatorFlow{,/forward,/rollback,/custody_refused,/changed_invocation,/late_invocation,/wrong_registration,/wrong_readiness_registration,/readiness_refused}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       # Not set, so these skip (docs/ci.md): SHAPEBOX_TEST_POSTGRES_BIN and
       # SHAPEBOX_TEST_RESTORE_DATABASE_URL (disaster recovery restore into a
       # second server, needs PostgreSQL client tools in the image).
@@ -428,10 +440,11 @@ jobs:
               sh scripts/ci/check-cpu-only.sh
               git config --global --add safe.directory /src
               go test -tags integration -count=1 -timeout 20m -v ./cmd/shapebox 2>&1 | tee /tmp/shapebox.log
-              # Require the four loopback checks and the audit retention
-              # role-split fixture to pass explicitly. A skip is insufficient.
-              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL TestAuditCheckRetentionPostgreSQL; do
-                grep -q "^--- PASS: $t " /tmp/shapebox.log || { echo "$t did not pass"; exit 1; }
+              # Require named loopback and split-role passes, including both
+              # incompatible migration cases. A skipped fixture proves neither.
+              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL TestAuditCheckRetentionPostgreSQL \
+                TestDBMigrateCommand TestInstallPreflightRefusesIncompatibleBootstrap/{checksum,future}; do
+                grep -Eq "^[[:space:]]*--- PASS: $t " /tmp/shapebox.log || { echo "$t did not pass"; exit 1; }
               done'
           # The container wrote the caches as root; let the runner user save them.
           docker run --rm --network none \
