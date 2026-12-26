@@ -19,6 +19,14 @@ func newInstalledOperator(ctx context.Context, channels witnessChannels, input i
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
+	// Freeze endpoint trust before invoking externally supplied guards.
+	var source restoredFleetSource
+	op, err := bindWitnessOperator(ctx, channels, func(step context.Context) (modernRestartObserver, error) {
+		return pinned.observe(step, source)
+	})
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
 	// Obtain a fresh sample here. A sample from the supervisor cannot
 	// substitute for this process checking the original lease holder.
 	e := pinned.stages.evidence
@@ -29,16 +37,10 @@ func newInstalledOperator(ctx context.Context, channels witnessChannels, input i
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
-	source, err := captureRestoredFleetSource(ctx, e.Installed, channels.plan, e.Generation.SHA256(), runningReportReview{observeRunningUpgrade, runningHelperGeneration}, func(step context.Context, process upgradeHelperProcess) bool {
+	source, err = captureRestoredFleetSource(ctx, e.Installed, channels.plan, e.Generation.SHA256(), runningReportReview{observeRunningUpgrade, runningHelperGeneration}, func(step context.Context, process upgradeHelperProcess) bool {
 		return process.holdsFleet(step, lease.HeldBy)
 	}, nodeHealthUsec)
 	if lease.Close() != nil || err != nil || upgradeReviewExpired(ctx) || pinned.protected(ctx) != nil {
-		return nil, ErrRecoveryRequired
-	}
-	op, err := bindWitnessOperator(ctx, channels, func(step context.Context) (modernRestartObserver, error) {
-		return pinned.observe(step, source)
-	})
-	if err != nil {
 		return nil, ErrRecoveryRequired
 	}
 	live := func(c context.Context) bool {

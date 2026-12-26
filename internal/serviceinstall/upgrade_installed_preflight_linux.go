@@ -2,6 +2,7 @@ package serviceinstall
 
 import (
 	"context"
+	"crypto/ed25519"
 	"os"
 	"reflect"
 	"slices"
@@ -18,12 +19,22 @@ import (
 // exclusion. A projection or a witness reply cannot establish that ownership.
 type installedUpgradeAttempt struct {
 	support     envelopeSupport
-	operator    *installedOperator
+	operator    *installedOperator // legacy forward-only input
+	observation *installerObservation
 	stageSocket *os.File
 	// Consumed by run. A live launcher cannot substitute for exclusive.
 	launcherImage, supervision            *os.File
 	opt, units, config, freezeDir, source *os.File
 	exclusive                             func(context.Context) error
+}
+
+// Only a modern installer has the stage socket. Never fall back to a
+// prebuilt operator if its independent input is missing or invalid.
+func (a installedUpgradeAttempt) validOperatorMode() bool {
+	if a.stageSocket != nil {
+		return a.operator == nil && a.observation != nil
+	}
+	return a.observation == nil && a.operator.available() && a.operator.localStages == nil
 }
 
 func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval) (terminal upgradegrant.Terminal, resultErr error) {
@@ -45,10 +56,10 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	}
 	var plan upgradeJournalPlan
 	var e upgradePlanEvidence
-	if a.launcherImage == nil || a.supervision == nil || upgradeReviewExpired(ctx) || a.exclusive == nil || !a.operator.available() || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
+	if a.launcherImage == nil || a.supervision == nil || upgradeReviewExpired(ctx) || a.exclusive == nil || !a.validOperatorMode() || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
 		return zero, ErrRecoveryRequired
 	}
-	if !s.boundedPins() || len(rows) > 1024 {
+	if !s.boundedPins() || len(rows) > 1024 || len(w.Key) != ed25519.PublicKeySize {
 		return zero, ErrRecoveryRequired
 	}
 	supervisor, err := acceptUpgradeLauncher(ctx, a.launcherImage, a.supervision, reviewed, e.Generation.BootID)
@@ -77,6 +88,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			}
 		}()
 	}
+	w.Key = slices.Clone(w.Key)
 	s = s.clonePins()
 	rows = slices.Clone(rows)
 	data, err := lockData(path)
@@ -113,7 +125,16 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		}
 		return nil
 	}
-	if intact(ctx) != nil {
+	if client != nil {
+		if intact(ctx) != nil {
+			return zero, ErrRecoveryRequired
+		}
+		a.operator, err = a.observation.bind(ctx, supervisor, reviewed, next, w, s, prior, rows)
+		if err != nil {
+			return zero, ErrRecoveryRequired
+		}
+	}
+	if intact(ctx) != nil || !a.operator.available() {
 		return zero, ErrRecoveryRequired
 	}
 	next.Clock = time.Now
@@ -186,7 +207,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			if client.local == nil || original.process != live.process || original.invocation != live.helper.invocation || !live.helper.validInvocation() ||
 				original.boot != live.bootID || original.generation != verified.Generation.SHA256() || original.reviewed != reviewed ||
 				original.installation != p.Digest || p.Config.Runtime == nil || original.capacity != p.Config.Runtime.Capacity ||
-				clockErr != nil || original.captured > now || original.captured < live.helper.changed || client.begin(ctx, original.stageDigest()) != nil {
+				clockErr != nil || original.captured > now || original.captured < live.helper.changed || client.begin(ctx, original.observationDigest(next.Observation)) != nil {
 				return ErrRecoveryRequired
 			}
 			source := s.modernSource(pins.manifestSHA256)

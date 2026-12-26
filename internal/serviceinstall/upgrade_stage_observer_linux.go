@@ -95,7 +95,11 @@ type stageReadiness struct {
 }
 
 func (o *stageObserver) bindSource(ctx context.Context, s restoredFleetSource, live func(context.Context) bool) error {
-	digest := s.stageDigest()
+	raw, err := json.Marshal(o.evidence)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	digest := s.observationDigest(string(raw))
 	if digest == "" || live == nil || !o.pending(s.reviewed) || upgradeReviewExpired(ctx) || !live(ctx) || !o.readySource.CompareAndSwap(nil, &stageReadiness{digest, live}) {
 		return ErrRecoveryRequired
 	}

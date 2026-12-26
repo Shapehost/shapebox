@@ -150,6 +150,22 @@ func TestRestoredFleetStageDigest(t *testing.T) {
 		},
 		invocation: strings.Repeat("a", 32), captured: 97,
 	}
+	t.Run("observation", func(t *testing.T) {
+		f := newUpgradeFixture(t)
+		raw := string(upgradeJSON(t, f.e))
+		original := source.observationDigest(raw)
+		other := source
+		other.captured++
+		f.e.Host.ObservedAt = f.e.Host.ObservedAt.Add(time.Microsecond)
+		if !validHash(original) || other.observationDigest(raw) != original || source.observationDigest(string(upgradeJSON(t, f.e))) == original ||
+			source.observationDigest("") != "" || source.observationDigest(strings.Repeat("x", 128<<10+1)) != "" {
+			t.Fatal("wrong observation binding")
+		}
+		other.invocation = ""
+		if other.observationDigest(raw) != "" {
+			t.Fatal("missing source identity")
+		}
+	})
 	want := source.stageDigest()
 	if !validHash(want) || source.stageDigest() != want {
 		t.Fatal("missing or unstable source digest")

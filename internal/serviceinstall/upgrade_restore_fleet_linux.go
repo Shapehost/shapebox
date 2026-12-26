@@ -33,6 +33,19 @@ func (s restoredFleetSource) stageDigest() string {
 	return hash(body)
 }
 
+// Bind the entire canonical proposal observation, including the host
+// sample needed later to reconstruct the same historical receipt.
+func (s restoredFleetSource) observationDigest(observation string) string {
+	if observation == "" || len(observation) > 128<<10 {
+		return ""
+	}
+	source := s.stageDigest()
+	if source == "" {
+		return ""
+	}
+	return hash([]byte("shapebox/stage-observation/v1\x00" + source + hash([]byte(observation))))
+}
+
 func (s restoredFleetSource) matches(proof upgradeHistoricalProof, reviewed string, helper stoppedUpgradeUnits) bool {
 	cfg := proof.Installed.Config.Runtime
 	return validHash(s.installation) && proof.Installed.Digest == s.installation &&
