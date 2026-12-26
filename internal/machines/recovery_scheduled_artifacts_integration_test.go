@@ -209,7 +209,7 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		sourceSocket, sourceSystem = socket, system
 		t.Setenv("SHAPEBOX_TEST_DATABASE_URL", dsn)
 		sourceDir, root = recoveryDir(t), recoveryDir(t)
-		src := seedRecoverySource(t, sourceDir)
+		src := seedRecoveryPublication(t, sourceDir, true)
 		schema, origin = src.schema, src.cfg.ExternalOrigin
 		fingerprint = sha256.Sum256(src.cert.Raw)
 		if err := src.db.QueryRowContext(t.Context(), "SELECT id FROM nodes WHERE cert_fingerprint=$1", fingerprint[:]).Scan(&node); err != nil {
@@ -458,7 +458,22 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		if err := tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
-		rehashRecoveryPair(t, store, set.References[0])
+		if result.Mode == cprecovery.ModeFenced {
+			if !t.Run("restore_admission", func(t *testing.T) {
+				verified := false
+				checkRecoveredAdmission(t, db, signer, ref, func() {
+					rehashRecoveryPair(t, store, set.References[0])
+					verified = true
+				})
+				if !verified {
+					t.Fatal("missing reconstructed disk pair")
+				}
+			}) {
+				t.FailNow()
+			}
+		} else {
+			rehashRecoveryPair(t, store, set.References[0])
+		}
 	}
 	verify(t, fresh, db, r)
 	t.Logf("scheduled scratch check covered %d tables and %d rows, both 128 MiB disks rehashed after source removal in %s including refusal and target setup", status.RestoreCheck.Tables, status.RestoreCheck.Rows, time.Since(start))

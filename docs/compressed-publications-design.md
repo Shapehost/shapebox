@@ -187,7 +187,11 @@ checks a historical compressed publication, its completed export, backend
 and source snapshot against one proposed destination. It requires a distinct
 node with current qualification, matching artifacts, executable, runtime,
 network and resource policy, enough unreserved capacity including staging,
-and a free import slot.
+and a free import slot. The same read-only snapshot checks the caller's
+project write role, project pool and remaining quota. It uses the restore
+scheduler's limit of 1,000 non-maintenance candidates and charges one
+machine, its CPUs, memory including overhead, disk, snapshot allowance
+and staging. Platform-funded checkpoint holds still consume node space.
 
 The [PostgreSQL 16.16 test](../internal/machines/publication_v2_restore_readiness_integration_test.go)
 passed under the race detector. A current destination passed with a stale
@@ -198,8 +202,9 @@ Fresh compressed restore still refused and seven table counts stayed unchanged
 through the initial comparisons and refusal.
 
 The fixture uses synthetic nodes. It cannot establish physical separation,
-provider contents or installed decoder memory use. Project authorization,
-quota and fresh placement checks under lock are still required before import.
+provider contents or installed decoder memory use. A successful comparison
+reserves nothing. Admission must recheck authorization, quota and placement
+under lock. Compressed imports remain disabled.
 
 ### Decoder observations on 16 December 2026
 
@@ -218,3 +223,120 @@ The reported peak covers the whole node service. The fixture cannot isolate
 decoder usage, authenticate samples or prove a real import. An installed
 collector and a witnessed run with validated inputs are still required.
 Compressed admission remains disabled.
+
+
+### Decoder evidence interoperability on 26 December 2026
+
+The [nodeclient contract test](../internal/nodeclient/publication_decoder_evidence_test.go)
+publishes a gzip root extent and a raw data extent in memory. It reconstructs
+both from the pinned manifest and checks the decoded bytes. The offline
+Python comparison receives Go serialization of the export completion,
+v4 command, policy, helper statuses, write acknowledgement and terminal
+journal. It rejects an acknowledgement one byte short of the observed write.
+
+Run `go test -count=1 -v -run '^TestPublicationDecoderEvidenceContract$' ./internal/nodeclient`
+with Python 3 available. The nodeclient CI job requires an explicit pass.
+The test constructs the helper replies and uses simulated service memory
+samples. It provides no installed measurement or second-host evidence.
+Compressed admission remains disabled.
+
+### Supervised decoder sampling on 26 December 2026
+
+The [Linux observer](../scripts/lab/publication_decoder_observer.py) is a
+read-only library for a separately authorized supervisor outside the node
+service. Before opening `decoder_window(pins=..., command=...)`, validate
+the product records and independently establish the installed generation,
+executable, policy, command and manifest pins. The observer checks the
+binary digest and compares kernel limits with the pinned policy. It cannot
+establish which generation or policy the running process loaded.
+
+Hold the worker after each synchronous reply. Call `record` with
+`begin` and the receiving status, `write` and the selected gzip extent
+acknowledgement, then `seal` and the prepared status. Supply decoded
+replies without grants or request bodies. Call
+`finish(release=..., manifest=..., journal=...)` once to compare all
+three observations with the publication and terminal record. Discard
+the window after any missed handoff or error.
+
+Each reading checks the same live process via a pidfd, boot ID and start
+ticks, executable identity and a single-process service cgroup without
+subgroups or nested mounts. Local memory events must remain stable around
+the counter reads. The observer never resets the peak. The result includes
+all service allocations since the kernel peak baseline, including activity
+before the import. The observer cannot attribute bytes to the decoder.
+Transport from the installed worker, independent witnessing and a real
+measurement remain open. Compressed admission stays disabled.
+
+### Synchronous decoder receipts on 26 December 2026
+
+The [supervisor library](../scripts/lab/publication_decoder_observer.py)
+accepts private binary streams with a deadline enforced by its caller.
+Supply the validated release, pinned manifest, command and policy outside
+the receipt stream. Provide a trusted reader for the terminal journal.
+The supervisor checks the review inputs and opens a single observation
+window before replying with `ready`, one space, the command digest and LF.
+
+Send exactly three LF-terminated JSON objects, each at most 65,536 bytes
+including LF. Each object carries only `boundary` and `receipt`. Wait for
+the matching boundary name and command digest after every frame. The
+supervisor compares the complete Begin and Seal statuses and checks the
+gzip write against its manifest extent before acknowledging the sample.
+After saving the prepared journal, close the sending end. A Seal reply
+alone cannot establish success. Only the final comparison after EOF
+returns the service peak. On timeout, short read or any mismatch, discard
+the run. Never send grants, request bodies or object contents.
+
+The [worker test](../internal/nodeclient/publication_decoder_fixture_test.go)
+uses a simulated helper and store. The Linux case exercises the worker
+inbox, grant exchange, reconstruction and saved journal. The portable case
+calls the reconstruction engine directly. Both use a separate Python
+process with simulated service counters. The test supplies its own review
+inputs and state directory. Only the portable fixture projects a journal. In the
+lost Seal test the observer acknowledges all three receipts, but the
+worker receives an error before it can persist the prepared status.
+The observer must reject the intent alone at EOF. After the retry delay
+the worker can recover the prepared status from the helper without
+reopening the store or repeating the transfer. Recovery does not validate
+the discarded observation.
+
+An installed transport,
+independent custody of those inputs and a witnessed measurement remain
+open. No service endpoint or compressed admission was enabled.
+
+### Decoder observation through journal readback on 26 December 2026
+
+Before sending ready, check the service memory and swap limits and take
+a baseline. Check the process, limits, local event counters, peak and
+monotonic time at every handoff and again after reading the journal.
+A failure invalidates the run even after a Seal reply. The result still
+reports the peak at Seal. The final sample covers readback and does not
+extend the measured import. The observer checks the held directory's
+Linux mount ID against the cgroup2 mount and each opened counter and
+membership file against the directory.
+
+Use the [journal reader](../scripts/lab/publication_decoder_journal.py)
+with an independently reviewed canonical state path, service UID and
+the reviewed command's operation ID. Enter its context before starting
+the supervisor and pass the yielded function as `read_journal`. Both
+the state directory and private `publication-restores` directory must
+already exist. The reader opens each component without following links.
+After EOF it reads the operation's JSON file once, checks ownership,
+mode 0600, one link and a maximum of 65,536 bytes, then checks the
+directory identities and record again. The supervisor compares the
+entire parsed record with the expected prepared state. These checks do
+not independently prove durability after power loss or the provenance
+of the caller's review inputs.
+
+### Helper write receipts on 26 December
+
+The [restore writer](../internal/localhelper/publication_restore_client.go)
+offers `WriteAtWithAck` for a caller that needs the verified receipt for
+one extent. It checks the peer, response status and exact five fields
+including an explicit zero index. The return value contains only the
+command digest, disk role, index, length and payload digest. No previous
+receipt is cached. An error returns zero bytes and an empty receipt even
+if the helper accepted the write before the reply was lost.
+
+The ordinary writer uses the same checks and discards the receipt.
+The installed node still uses that path. Transport to the independent
+observer and installed measurement remain open.
