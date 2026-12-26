@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
@@ -41,6 +42,7 @@ func commitHelperQuiescent(ctx context.Context, prefix *freezePrefix, stage *ter
 // The caller supplies the protected backup parent and authenticated
 // history. This attempt owns the backup descriptor through completion.
 type freezeHandoff struct {
+	lease                             *hostruntime.FleetHandoff
 	rollback                          installedModernRollback
 	stageDir, opt, source, backupRoot *os.File
 	input                             upgradeCompletionInput

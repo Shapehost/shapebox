@@ -44,7 +44,7 @@ type upgradeStartWindow struct {
 // must register the attempt independently before the startup grant and return
 // a waiter for the committed control-plane observation, independent of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, rollback installedModernRollback, in upgradeCompletionInput, agent *stoppedAgent) (upgradegrant.Terminal, error) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, lease *hostruntime.FleetHandoff, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, rollback installedModernRollback, in upgradeCompletionInput, agent *stoppedAgent) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
 	if roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return zero, ErrRecoveryRequired
@@ -111,12 +111,37 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	if source == nil || installed.Config.Runtime == nil || source.Capacity != installed.Config.Runtime.Capacity {
 		return zero, ErrRecoveryRequired
 	}
-	lease, err := hostruntime.PinFleetHandoff(source.Capacity)
-	if err != nil {
+	if !lease.Intact() {
 		return zero, ErrRecoveryRequired
 	}
-	defer lease.Close()
-	fleet := &upgradeFleetWindow{pin: lease, authority: exclusive}
+	// Stop and claim clear the old process only after exclusive ownership
+	// has moved to the installer. After dispatch, bind the first observed
+	// helper before accepting any health probe, including a failed probe.
+	holder := original
+	independent := exclusive
+	fleet := &upgradeFleetWindow{pin: lease}
+	fleet.authority = func(step context.Context) error {
+		if independent(step) != nil {
+			return ErrRecoveryRequired
+		}
+		if fleet.held {
+			holder = upgradeHelperProcess{}
+		} else if holder != (upgradeHelperProcess{}) && !holder.holdsFleet(step, lease.HeldBy) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
+	observeHolder := func(step context.Context, digest string, p Plan) (stoppedUpgradeUnits, error) {
+		now, e := observeStoppedUpgrade(step, digest, p)
+		if e != nil || fleet.held || now.helper.MainPID != now.process.pid || !now.process.pinned() || (holder != (upgradeHelperProcess{}) && holder != now.process) {
+			return stoppedUpgradeUnits{}, ErrRecoveryRequired
+		}
+		holder = now.process
+		if fleet.check(step) != nil {
+			return stoppedUpgradeUnits{}, ErrRecoveryRequired
+		}
+		return now, nil
+	}
 	exclusive = fleet.check
 	owned := func(step context.Context) error {
 		if !roots.intact() || exclusive(step) != nil || !proof.CertificateExpires.After(time.Now()) || !rollbackRootMatches(opt, "/opt") {
@@ -202,7 +227,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 				})
 			},
 		}
-		health := helperHealthReview{clock: nodeHealthUsec, observe: observeStoppedUpgrade, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
+		health := helperHealthReview{clock: nodeHealthUsec, observe: observeHolder, cgroup: runningUpgradeCgroup, generation: runningHelperGeneration}
 		if proof.Generation.ResourceEnvelope != nil {
 			health.stack = in.writerStack(freezer.root, proof, plan, original, true, func() *upgradeJournalSnapshot { return restored.journal }, protected)
 		}
@@ -314,7 +339,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	}
 	in.prior = append(in.prior, at)
 	observe := func(step context.Context, digest string, p Plan) (stoppedUpgradeUnits, error) {
-		now, e := observeStoppedUpgrade(step, digest, p)
+		now, e := observeHolder(step, digest, p)
 		if e != nil || !before.unchangedPeers(now) {
 			return stoppedUpgradeUnits{}, ErrRecoveryRequired
 		}

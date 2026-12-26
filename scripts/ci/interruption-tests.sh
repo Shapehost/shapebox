@@ -22,8 +22,9 @@ case "${1:-}" in
     )
     ;;
   localhelper)
-    pattern='^TestPublicationImportUnixWriterMatchesFramedServer$'
-    required=(TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
+    pattern='^Test(PublicationImportUnixWriterMatchesFramedServer|HelperRuntimeTrustLoadedOnlyAtStart|HelperRuntimeTrustNotReloadedFromDisk)$'
+    required=(TestHelperRuntimeTrustLoadedOnlyAtStart TestHelperRuntimeTrustNotReloadedFromDisk
+              TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
     ;;
   userclient)
     pattern='^Test(UpgradeReview|UpgradeOperatorEndpointExchange|UpgradeEndpointRefusal|UpgradeOperatorExchange|UpgradeOperatorCustody|ServeUpgradeOperator)$'

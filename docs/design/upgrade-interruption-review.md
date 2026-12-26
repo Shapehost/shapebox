@@ -1158,3 +1158,27 @@ A competitor can win between stop and claim or between release and start.
 The former blocks the claim if the competitor still holds the lock.
 The latter requires independent service exclusion and verification of
 the running holder. The pin alone cannot identify that process.
+
+## Running fleet holder on 26 December
+
+[Installed preflight](../../internal/serviceinstall/upgrade_installed_preflight_linux.go)
+now pins the existing lease before the node stop. It checks the source
+process during proposal review and again after the drain check. The same
+descriptor stays open through the writer's terminal review.
+
+[HeldBy](../../internal/hostruntime/fleet_holder_linux.go) checks the
+expected helper's descriptor table while a pidfd tracks its lifetime.
+It requires one descriptor for the canonical file, matching mount,
+device and inode on both sides of the descriptor information read, and
+a granted exclusive whole-file lock naming the expected PID. The scan
+refuses more than 16,384 descriptors or over 4 KiB of lock information.
+Unreadable or changing descriptors can cause a conservative refusal.
+The installer also checks start ticks, executable identity and credentials
+before and after each scan.
+
+A successful claim after stop clears the old process binding. The first
+observed candidate or restored helper must hold the original lock before
+a generation probe can count, even when the probe fails. Subsequent
+authority checks retain that binding. These samples cannot close the
+interval between releasing the lock and observing the restarted service.
+Independent service exclusion remains necessary throughout.

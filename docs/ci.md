@@ -465,7 +465,11 @@ The same step then runs
 [TestFleetHandoff](../internal/hostruntime/fleet_handoff_linux_test.go)
 against the unlocked file left by startup. It requires explicit passes
 for forward and rollback contention, an occupied lock, an alias, lock
-loss and a missing file.
+loss and a missing file. The job uses a dedicated tmpfs for `/run`.
+[TestFleetHolder](../internal/hostruntime/fleet_holder_linux_test.go)
+then checks a child process holding the lock, a different process with
+the same file open, release, shared access, cancellation and a competing
+installer claim. The parser and each child case must pass explicitly.
 
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
 the existing Linux jobs. The unit job requires the six newest-backup

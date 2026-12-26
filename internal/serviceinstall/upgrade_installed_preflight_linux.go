@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/nodepki"
@@ -38,8 +39,16 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		return zero, ErrRecoveryRequired
 	}
 	defer data.Close()
+	if e.Installed.Config.Runtime == nil {
+		return zero, ErrRecoveryRequired
+	}
+	lease, err := hostruntime.PinFleetHandoff(e.Installed.Config.Runtime.Capacity)
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	defer lease.Close()
 	intact := func(step context.Context) error {
-		if upgradeReviewExpired(step) || a.exclusive(step) != nil || !rollbackRootMatches(a.opt, "/opt") || !rollbackRootMatches(a.units, TeardownUnitDir) || !rollbackRootMatches(a.config, configRoot) || !rollbackRootMatches(data, path) || upgradeReviewExpired(step) {
+		if upgradeReviewExpired(step) || a.exclusive(step) != nil || !lease.Intact() || !rollbackRootMatches(a.opt, "/opt") || !rollbackRootMatches(a.units, TeardownUnitDir) || !rollbackRootMatches(a.config, configRoot) || !rollbackRootMatches(data, path) || upgradeReviewExpired(step) {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -48,7 +57,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		return zero, ErrRecoveryRequired
 	}
 	next.Clock = time.Now
-	h := freezeHandoff{opt: a.opt, source: a.source, nodeConfig: []byte(s.Initial.NodeConfig), prepare: a.operator.forward}
+	h := freezeHandoff{lease: lease, opt: a.opt, source: a.source, nodeConfig: []byte(s.Initial.NodeConfig), prepare: a.operator.forward}
 	var live runningUpgradeUnits
 	observe := func(step context.Context) (upgradeGenesisObservation, error) {
 		var none upgradeGenesisObservation
@@ -92,7 +101,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			return none, ErrRecoveryRequired
 		}
 		current, err := observeRunningUpgrade(step, p, p.Agent.SHA256)
-		if err != nil || current != live || intact(step) != nil {
+		if err != nil || current != live || !current.process.holdsFleet(step, lease.HeldBy) || intact(step) != nil {
 			return none, ErrRecoveryRequired
 		}
 		return upgradeGenesisObservation{NodeID: pins.node, RuntimeTrustSHA256: hash(trust), CertificateExpires: expires, Host: host, Helper: generation}, nil
@@ -131,7 +140,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			return err
 		}
 		current, err := observeRunningUpgrade(ctx, p, p.Agent.SHA256)
-		if err != nil || current != live || intact(ctx) != nil {
+		if err != nil || current != live || !current.process.holdsFleet(ctx, lease.HeldBy) || intact(ctx) != nil {
 			return ErrRecoveryRequired
 		}
 		stage, backups, err := prepareUpgradeRoots(ctx, data, intact, (*os.File).Sync)
@@ -151,7 +160,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	if err != nil {
 		return zero, err
 	}
-	if !h.terminal.Valid() {
+	if !h.terminal.Valid() || !lease.Intact() {
 		return zero, ErrRecoveryRequired
 	}
 	return h.terminal, nil

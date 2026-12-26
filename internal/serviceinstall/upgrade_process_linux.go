@@ -168,3 +168,21 @@ func observeUpgradeProcess(ctx context.Context, releases, pid int, digest string
 	}
 	return upgradeHelperProcess{pid: pid, start: start, digest: digest, executable: executable}, nil
 }
+
+// holdsFleet checks a previously hashed process. Compare credentials,
+// start time and executable on both sides of the descriptor scan.
+func (p upgradeHelperProcess) holdsFleet(ctx context.Context, heldBy func(context.Context, int) bool) bool {
+	if !p.pinned() || heldBy == nil || upgradeReviewExpired(ctx) {
+		return false
+	}
+	proc := "/proc/" + strconv.Itoa(p.pid)
+	matches := func() bool {
+		stat, e1 := boundedMemoryRead(proc + "/stat")
+		status, e2 := boundedMemoryRead(proc + "/status")
+		ticks, e3 := upgradeHelperStart(p.pid, stat, status)
+		var st unix.Stat_t
+		return e1 == nil && e2 == nil && e3 == nil && ticks == p.start && unix.Stat(proc+"/exe", &st) == nil &&
+			interruptedStamp(st) == p.executable && !upgradeReviewExpired(ctx)
+	}
+	return matches() && heldBy(ctx, p.pid) && matches()
+}

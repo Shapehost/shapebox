@@ -485,7 +485,7 @@ jobs:
     timeout-minutes: 45
     container:
       image: mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
-      options: --tmpfs /tmp:exec,size=4g
+      options: --tmpfs /tmp:exec,size=4g --tmpfs /run:rw,noexec,nosuid,nodev,size=32m,mode=0755
     env:
       HOME: /root # see the lint job
       # Source guards only (go/ast scans of the package and a few refusal
@@ -536,6 +536,10 @@ jobs:
           done
           go test -count=1 -timeout 2m -v -run '^TestFleetHandoff$' ./internal/hostruntime 2>&1 | tee "$result"
           for name in TestFleetHandoff{,/forward_and_rollback,/busy,/alias,/lock_loss,/missing}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
+          go test -count=1 -timeout 2m -v -run '^TestFleetHolder(Info)?$' ./internal/hostruntime 2>&1 | tee "$result"
+          for name in TestFleetHolder{,Info,/exclusive,/released,/wrong_process,/shared,/canceled,/claimed}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Verify cancellation during partial launch artifact copies

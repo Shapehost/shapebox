@@ -12640,3 +12640,20 @@ hostruntime and serviceinstall. The host path and reboot lock inventory
 checks passed. The two-process handoff test awaits disposable Linux CI.
 Installed supervision, running holder verification and a real upgrade
 and rollback rehearsal remain open.
+
+### S08 running fleet holder on 26 December
+
+At 30b2dcc05 the [Linux handoff step](https://github.com/Shapehost/shapebox/actions/runs/51941784028/job/160593755205)
+passed forward and rollback contention, busy, alias, lock loss and
+missing-file cases. This step checked the stopped interval only.
+
+The [unit job](https://github.com/Shapehost/shapebox/actions/runs/51941069110/job/160591526438)
+at 906a17d75 found a stale runtime trust source check. The corrected
+check follows both direct startup calls and still rejects trust loads
+in closures or request handlers. It passed locally. The Linux service
+job also requires the behavioral test with a replaced trust file.
+
+For [running holder verification](../../design/upgrade-interruption-review.md#running-fleet-holder-on-26-december),
+Linux AMD64 vet, both local inventory checks and all 15 dispatch cases
+passed. Real child lock ownership and process observations require Linux
+CI. Installed service exclusion and an end-to-end rehearsal remain open.
