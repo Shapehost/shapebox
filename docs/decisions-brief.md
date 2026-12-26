@@ -1,4 +1,4 @@
-# Owner decisions brief (27 November 2026, updated 14 December)
+# Owner decisions brief (27 November 2026, updated 26 December)
 
 Status: **advice only.** This page decides nothing and changes no code. It gathers
 every owner decision that is still pending from the
@@ -524,6 +524,25 @@ is accepted as is (members-visible) and CKP-116 as not reachable. Each can be re
   (stored format), N1 if tightened later and SEC-75 (policy fingerprints and migrations),
   S5 Q8, U4 `exit_class` and M4 (on-disk, CP state and wire formats), the N4 domain, and O3 and M6
   (money). M7 is optional.
+
+## Owner decisions on 26 December 2026
+
+- **M6-02.** The signed native RFB viewer may qualify for beta after
+  [installed acceptance](runbooks/android-managed-acceptance.md#beta-viewer-acceptance).
+  Measure frame rate and interaction on the installed system. Disclose
+  the two-second minimum capture interval, separate typing action and
+  absence of audio, clipboard and multi-touch.
+- **Test capacity.** The operator may provision disposable Scaleway
+  servers for testing and delete them afterward. Keep existing lab holds,
+  retained artifacts, installation checks and fencing restrictions in force.
+  Record deadlines, costs and cleanup for each allocation.
+- **S08.** A separate operator coordinator uses existing administrator
+  authentication. Keep administrator credentials off the node and apply
+  offline. For resource envelopes, check the stopped stack and resource
+  continuity together, then verify the full running generation before
+  release. For modern rollback, keep the pending marker absent and require
+  [independent control-plane proof](design/upgrade-report.md#operator-coordination-on-26-december)
+  of the restored source generation and restart.
 
 ## Still open after 5 December
 

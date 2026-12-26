@@ -138,9 +138,16 @@ func auditDB(path string) (*sql.DB, error) {
 func auditCheckRetention(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("audit check-retention", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	path := flags.String("database-url-file", "", "private file holding a read-only database URL")
-	timeout := flags.Duration("timeout", 10*time.Minute, "overall time limit")
-	candidate := flags.Bool("checkpoint-candidate", false, "include the unsigned expired-prefix boundary for review")
+	var path string
+	flags.Func("database-url-file", "private file holding a read-only database URL", func(value string) error {
+		if value == "" || path != "" {
+			return errors.New("invalid database path")
+		}
+		path = value
+		return nil
+	})
+	timeout := auditTimeout(flags)
+	candidate := auditSwitch(flags, "checkpoint-candidate")
 	var window time.Duration
 	flags.Func("warn-within", "warn about upcoming audit deadlines", func(value string) error {
 		d, err := time.ParseDuration(value)
@@ -150,10 +157,10 @@ func auditCheckRetention(args []string, out io.Writer) error {
 		window = d
 		return nil
 	})
-	if flags.Parse(args) != nil || flags.NArg() != 0 || *path == "" || *timeout <= 0 {
+	if flags.Parse(args) != nil || flags.NArg() != 0 || path == "" || *timeout <= 0 {
 		return errors.New("usage: shapebox audit check-retention --database-url-file FILE [--timeout D] [--checkpoint-candidate] [--warn-within D]")
 	}
-	db, err := auditDB(*path)
+	db, err := auditDB(path)
 	if err != nil {
 		return err
 	}

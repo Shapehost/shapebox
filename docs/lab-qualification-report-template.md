@@ -74,7 +74,7 @@ inapplicable items with a reason.
 | vCPU / RAM / device layout / CPU template | Pending | Not checked | Pending | Not checked |
 | Android / ReDroid / container runtime | Pending | Not checked | Pending | Not checked |
 | Binder / binderfs / memory sharing / software renderer | Pending | Not checked | Pending | Not checked |
-| ADB / scrcpy / sample APK and source | Pending | Not checked | Pending | Not checked |
+| ADB / signed native RFB and installed measurements / sample APK and source | Pending | Not checked | Pending | Not checked |
 | Desktop server / client / acceptance browser executable | Pending | Not checked | Pending | Not checked |
 | Independent object store / TLS / SDK / checksum contract | Pending | Not checked | Pending | Not checked |
 
@@ -244,6 +244,22 @@ Each entry uses only the exact selected host, profile, release and harness.
 
 A clean rerun leaves earlier failures in the count. Verify their resolution
 against the original cleanup receipts.
+
+Use `selected_attempts` alongside `selected_cleanup`. The two objects use
+the same keys and match the same configuration. Each entry contains
+three fields.
+
+- `incomplete_runs` counts all matching attempts that did not complete,
+  including diagnosed failures and interruptions. A successful rerun
+  leaves the earlier attempts in this count.
+- `latest_complete` describes the last matching row in ledger order.
+  It requires the full cycle count to pass, successful cleanup, cold
+  readiness for the Android pilot and no failure reference.
+- `latest_counts` gives `attempted`, `passed`, `failed` and `unverified`
+  from that single row. The checker never adds cycles across attempts.
+
+Both latest fields are `null` when no row matches. An early long run can
+be complete on its own. Check pilot order separately before relying on it.
 
 The remaining totals cover the entire ledger. Review every failure and
 interruption even if another run completed. Verify order against the
