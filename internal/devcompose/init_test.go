@@ -269,3 +269,68 @@ func TestInitializationLocksDatabaseRootBeforeAnyMutation(t *testing.T) {
 		}
 	}
 }
+
+func TestInitializationCanceledDuringRootHandoff(t *testing.T) {
+	testCanceledHandoff(t, noChown)
+}
+
+func testCanceledHandoff(t *testing.T, transfer func(int, int, int) error) {
+	for _, name := range []string{"database", "config"} {
+		t.Run(name, func(t *testing.T) {
+			a, b := roots(t)
+			var config, database unix.Stat_t
+			if err := unix.Stat(a, &config); err != nil {
+				t.Fatal(err)
+			}
+			if err := unix.Stat(b, &database); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			handoff := false
+			chown := func(fd, uid, gid int) error {
+				var st unix.Stat_t
+				if err := unix.Fstat(fd, &st); err != nil {
+					return err
+				}
+				if err := transfer(fd, uid, gid); err != nil {
+					return err
+				}
+				// Distinguish the two roots from files and the bootstrap
+				// directory. Cleanup also restores the original owners.
+				if st.Dev == config.Dev && st.Ino == config.Ino && uid == UID && gid == UID {
+					if name == "database" && handoff && (config.Uid != UID || config.Gid != UID) {
+						t.Error("configuration handed off after cancellation")
+					}
+					if name == "config" {
+						handoff = true
+						cancel()
+					}
+				}
+				if name == "database" && st.Dev == database.Dev && st.Ino == database.Ino && uid == 0 && gid == 0 {
+					handoff = true
+					cancel()
+				}
+				return nil
+			}
+			if err := initialize(ctx, a, b, 8443, chown); !handoff || err != ErrInitialization {
+				t.Fatal("canceled handoff did not fail", err)
+			}
+			for path, original := range map[string]unix.Stat_t{a: config, b: database} {
+				var st unix.Stat_t
+				if err := unix.Stat(path, &st); err != nil || st.Mode != original.Mode || st.Uid != original.Uid || st.Gid != original.Gid {
+					t.Fatal("root ownership or mode was not restored", err)
+				}
+				if entries, err := os.ReadDir(path); err != nil || len(entries) != 0 {
+					t.Fatal("partial initialization survived cancellation", err)
+				}
+			}
+			if err := initialize(t.Context(), a, b, 8443, transfer); err != nil {
+				t.Fatal("retry after cleanup failed", err)
+			}
+			if err := initialize(t.Context(), a, b, 8443, transfer); err != ErrInitialization {
+				t.Fatal("second initialization was not refused", err)
+			}
+		})
+	}
+}

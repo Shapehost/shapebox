@@ -147,6 +147,10 @@ func TestTeardownSnapshotHistory(t *testing.T) {
 	}
 
 	for name, q := range map[string]string{
+		"snapshot before capture admission":  `UPDATE disk_snapshots d SET created_at=o.created_at-interval '1 microsecond' FROM operations o WHERE o.id=d.create_operation_id AND d.id=(SELECT max(id) FROM disk_snapshots)`,
+		"snapshot after capture request":     `UPDATE disk_snapshots d SET created_at=s.requested_at+interval '1 microsecond' FROM snapshot_operations s WHERE s.operation_id=d.create_operation_id AND d.id=(SELECT max(id) FROM disk_snapshots)`,
+		"capture request before admission":   `UPDATE snapshot_operations s SET requested_at=o.created_at-interval '1 microsecond' FROM operations o WHERE o.id=s.operation_id AND s.action='create' AND s.snapshot_id=(SELECT max(id) FROM disk_snapshots)`,
+		"delete request after completion":    `UPDATE snapshot_operations SET requested_at=completed_at+interval '1 microsecond' WHERE action='delete' AND snapshot_id=(SELECT max(id) FROM disk_snapshots)`,
 		"last deletion missing release flag": `UPDATE snapshot_operations SET completion=completion-'disk_reservation_held' WHERE action='delete' AND snapshot_id=(SELECT max(id) FROM disk_snapshots)`,
 		"source project":                     `UPDATE operations SET project_id='foreign-project' WHERE action='machine.create'`,
 		"missing reservation":                `DELETE FROM snapshot_reservations`,
@@ -164,6 +168,13 @@ func TestTeardownSnapshotHistory(t *testing.T) {
 		"foreign acknowledgment":             `UPDATE machine_command_receipts SET node_id='foreign-node' WHERE operation_id=(SELECT command->>'source_start_operation_id' FROM disk_snapshots LIMIT 1)`,
 		"foreign stop":                       `UPDATE machine_stops SET node_id='foreign-node'`,
 		"acknowledgment":                     `UPDATE machine_command_receipts SET command_sha256=repeat('f',64) WHERE operation_id=(SELECT command->>'source_start_operation_id' FROM disk_snapshots LIMIT 1)`,
+		"stop before admission":              `UPDATE machine_stops s SET requested_at=o.created_at-interval '1 microsecond' FROM operations o WHERE s.operation_id=o.id`,
+		"stop after observation":             `UPDATE machine_stops s SET requested_at=v.received_at+interval '1 microsecond' FROM machine_runtime_observations v WHERE s.create_operation_id=v.operation_id AND v.applied_revision IS NOT NULL AND v.report->'status'->>'state'='stopped'`,
+		"stop after capture":                 `UPDATE machine_stops SET completed_at=statement_timestamp(),completion=jsonb_set(completion,'{completed_at}',to_jsonb(to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))`,
+		"stop request digest":                `UPDATE operations SET request_sha256=decode(repeat('00',32),'hex') WHERE action='machine.stop'`,
+		"stop completion":                    `UPDATE machine_stops SET completion=jsonb_set(completion,'{compute_released}','false')`,
+		"stop observation digest":            `UPDATE machine_runtime_observations SET request_sha256=decode(repeat('00',32),'hex') WHERE report->'status'->>'state'='stopped'`,
+		"stop observation receipt":           `UPDATE machine_runtime_observations SET receipt=jsonb_set(receipt,'{applied}','false') WHERE report->'status'->>'state'='stopped'`,
 		"stop digest":                        `UPDATE machine_stops SET receipt_sha256=decode(repeat('00',32),'hex')`,
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -25,6 +25,15 @@ import (
 // Capture completion before enrollment under a separate DATA lock.
 // Hold the review lock across all subsequent SQL observations.
 func TestTeardownEnrolledDirectoryChild(t *testing.T) {
+	runEnrolledDirectoryChild(t, false)
+}
+
+func TestTeardownColdDirectoryChild(t *testing.T) {
+	runEnrolledDirectoryChild(t, true)
+}
+
+func runEnrolledDirectoryChild(t *testing.T, cold bool) {
+	t.Helper()
 	if os.Getenv("SHAPEBOX_TEST_ISOLATED_TEARDOWN") != "1" {
 		t.Skip("requires isolated joint fixture")
 	}
@@ -62,14 +71,27 @@ func TestTeardownEnrolledDirectoryChild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 
-	expected, baseline := jointOriginalInstallation(t, ctx, f, node, raw, "")
+	const install = "/etc/source/installation.json"
+	var path string
+	if cold {
+		f.write(install, raw, 0400, 0, 0)
+		path = f.host(install)
+	}
+	expected, baseline := jointOriginalInstallation(t, ctx, f, node, raw, path)
 	_, err = fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, baseline))
 	must(err)
 	if receive() != "enrolled" {
 		t.Fatal("missing enrollment confirmation")
 	}
 	f.enroll(node)
-	drillTwoWorkspace(f)
+	if cold {
+		const workspace = fxData + "/runtime"
+		f.mkdir(workspace, 0700, 0, 0)
+		f.mkdir(workspace+"/paired-snapshots", 0700, 0, 0)
+		f.mkdir(workspace+"/snapshot-restores", 0700, 0, 0)
+	} else {
+		drillTwoWorkspace(f)
+	}
 	decision := Decision{
 		Version: DecisionVersion, Kind: DecisionKind, Use: UseLabDrill, Hostname: "td-host", MachineIDHash: fxMachine,
 		InstallPlanDigest: ip.Digest, Enrollment: EnrollmentEnrolled, NodeID: node, WorkloadTeardown: WorkloadTeardownCompleted,
@@ -78,8 +100,12 @@ func TestTeardownEnrolledDirectoryChild(t *testing.T) {
 	in := Input{InstallPlan: ip, InstallPlanFileSHA256: FileSHA256(raw), Decision: &decision, DecisionSHA256: FileSHA256(dvJSON(t, decision))}
 	before, err := Build(ctx, f.env, in)
 	must(err)
-	if !before.Applicable || before.Install != expected.Journal {
+	if before.Applicable == cold || before.Install != expected.Journal {
 		t.Fatal("installation changed after enrollment", before.Unattributed)
+	}
+	if cold {
+		jointColdDirectory(t, ctx, f, in, before, install, raw, baseline, receive)
+		return
 	}
 	retain := false
 	stable, refused := 0, 0
@@ -264,4 +290,74 @@ func jointRetainedDirectory(t *testing.T, ctx context.Context, f *fixture, in In
 	must(err)
 	must(lock.Close())
 	send("reviewed")
+}
+
+// Keep the blocked planner's original DATA lock and installer descriptor
+// through the SQL predecessor and successor checks in the parent process.
+func jointColdDirectory(t *testing.T, ctx context.Context, f *fixture, in Input, before Plan, install string, raw []byte, baseline teardownproof.Installation, receive func() string) {
+	t.Helper()
+	if !hasUnattributed(before, fxData+"/runtime/paired-snapshots", ReasonInventoryRequired) {
+		t.Fatal("expected blocked paired inventory")
+	}
+	drift, done := false, false
+	stable, refused := 0, 0
+	plan, err := buildWithLockedReview(ctx, f.env, in, func(p *planner, host Host, rebuild func() bool) error {
+		return p.withColdInstallation(ctx, host, install, baseline, rebuild, func(step context.Context, observe func(context.Context) (teardownproof.Installation, error)) error {
+			for {
+				command := receive()
+				if !checkpointLive(step) || !p.installationLockMatches(host) {
+					t.Fatal("lost original review lock or deadline")
+				}
+				switch command {
+				case "observe":
+					got, err := observe(step)
+					if drift {
+						if err != errInventoryPreview || got != (teardownproof.Installation{}) {
+							t.Fatal("replacement plan yielded installation evidence", err)
+						}
+						refused++
+					} else {
+						if err != nil || got != baseline {
+							t.Fatal("changed original installation", err)
+						}
+						stable++
+					}
+					if _, err := fmt.Printf("%s%s\n", jointtest.Prefix, dvJSON(t, got)); err != nil {
+						t.Fatal(err)
+					}
+				case "drift":
+					if drift || stable < 2 {
+						t.Fatal("unexpected plan exchange")
+					}
+					f.write(install+".new", raw, 0400, 0, 0)
+					if err := os.Rename(f.host(install+".new"), f.host(install)); err != nil {
+						t.Fatal(err)
+					}
+					drift = true
+				case "done":
+					done = true
+					return nil
+				default:
+					t.Fatal("unexpected cold review command")
+				}
+			}
+		})
+	})
+	if !done || stable < 2 || ctx.Err() != nil {
+		t.Fatal("incomplete cold review", err)
+	}
+	if drift {
+		if refused == 0 || err != errInventoryPreview || !reflect.DeepEqual(plan, Plan{}) {
+			t.Fatal("changed plan escaped final review", err)
+		}
+	} else if err != nil || plan.Applicable || plan.Digest != before.Digest {
+		t.Fatal("changed blocked plan", err)
+	}
+	lock, err := f.env.Lock(fxData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
