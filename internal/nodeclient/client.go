@@ -97,6 +97,8 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
+	rollbackSelected              bool            // guarded by mu, consumed before dialing the installer
+	rollbackHold                  *rollbackHold   // guarded by heartbeatMu, only during a controlled source restart
 	restartSource                 *restartSource  // immutable after installed service startup
 	terminalSource                *terminalSource // guarded by mu, installed service only
 	serviceUpgradePending         bool            // guarded by mu, consumed before the startup exchange
@@ -836,6 +838,26 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 	defer c.heartbeatMu.Unlock()
 	start := time.Now()
 	previous := c.lastHeartbeat
+	hold := c.rollbackHold
+	if hold != nil {
+		if hold.attempted {
+			return errUpgradeHeartbeat
+		}
+		hold.attempted = true
+		if upgrade != nil || !hold.valid(ctx, c) {
+			return errUpgradeHeartbeat
+		}
+		if hold.connect != nil {
+			release, closePeer, err := hold.connect(ctx)
+			if closePeer != nil {
+				defer closePeer()
+			}
+			if err != nil || closePeer == nil || release == nil || !hold.valid(ctx, c) {
+				return errUpgradeHeartbeat
+			}
+			hold.release = release
+		}
+	}
 	// A failed or unacknowledged attempt breaks the timing pair.
 	c.lastHeartbeat = heartbeatTiming{}
 	c.mu.Lock()
@@ -858,6 +880,10 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 	if c.state.Sequence == math.MaxInt64 {
 		c.mu.Unlock()
 		return errors.New("heartbeat sequence exhausted")
+	}
+	if hold != nil && !hold.matchesLocked(c) {
+		c.mu.Unlock()
+		return errUpgradeHeartbeat
 	}
 	var identity upgradeHeartbeatIdentity
 	if upgrade != nil {
@@ -956,19 +982,27 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 		caps["service_upgrade"] = upgrade.expected.Pending
 		reply = &raw
 	} else {
-		c.addTerminalReport(ctx, node, sequence, caps)
+		if hold == nil {
+			c.addTerminalReport(ctx, node, sequence, caps)
+		}
 		c.addRestartObservation(ctx, node, sequence, generation, caps)
+		if hold != nil {
+			if generationErr != nil || generation != hold.registration.Generation || caps["service_invocation_id"] != hold.invocation || hold.intact(ctx, c) != nil {
+				return errUpgradeHeartbeat
+			}
+			reply = &raw
+		}
 	}
 	// The sequence was persisted before posting. Ordinary heartbeats may
 	// advance after a lost reply. An upgrade requires this exact sequence.
 	post := time.Now()
 	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": sequence, "capabilities": caps}, reply, true); err != nil {
-		if upgrade != nil && !errors.Is(err, ErrNodeRevoked) {
+		if (upgrade != nil || hold != nil) && !errors.Is(err, ErrNodeRevoked) {
 			return errUpgradeHeartbeat
 		}
 		return oversizedRetry("heartbeat", err)
 	}
-	if upgrade != nil && !upgrade.decode(raw, &result) {
+	if upgrade != nil && !upgrade.decode(raw, &result) || hold != nil && !hold.decode(raw, &result) {
 		return errUpgradeHeartbeat
 	}
 	if result.ID != node || result.Sequence != sequence || (result.State != "Validating" && result.State != "Ready") {
@@ -988,6 +1022,23 @@ func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error
 		if err := upgrade.publishChecked(ctx, checkIdentity); err != nil {
 			return err
 		}
+	}
+	// Only the installer can release a held source restart after
+	// independent confirmation. A failure is terminal for this client,
+	// even when the ordinary heartbeat itself was committed.
+	if hold != nil {
+		intact := func() error { return hold.intact(ctx, c) }
+		if err := intact(); err != nil {
+			return err
+		}
+		err := hold.release(ctx, intact)
+		if check := intact(); check != nil {
+			return check
+		}
+		if err != nil {
+			return errUpgradeHeartbeat
+		}
+		c.rollbackHold = nil
 	}
 	if c.cfg.AutoQualification {
 		if generationErr != nil {

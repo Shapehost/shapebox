@@ -12174,3 +12174,22 @@ continuity observer. Runtime results remain pending. The installed
 envelope preflight remains closed pending the independent operator
 channel and modern rollback hold. No installed drill or gate closure
 is claimed.
+
+## Modern rollback startup hold on 26 December
+
+Both replacement jobs for `0220fb7d4` passed, including HTTP unit job
+160511252453 and PostgreSQL other job 160511252821. The
+[Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51915973366/job/160511840494)
+for `8f58d069b` passed all 21 restored resource cases including both
+eligible rollback prefixes.
+
+The agent now recognizes a separate root-owned selector and holds
+qualification until installer release. Portable forward and rollback
+echo, confirmation and capabilities tests passed under race detection.
+Broader local heartbeat tests require Linux openat2. The node client
+and grant tests cross-compiled for Linux AMD64 and Linux vet passed
+for both packages and the agent. The interruption suite requires
+25 held heartbeat cases, 24 channel cases and 28 selector cases.
+Linux execution is pending. No selector was installed. Source support
+checks, installer dispatch, operator proof, terminal retirement and
+installed qualification remain open.

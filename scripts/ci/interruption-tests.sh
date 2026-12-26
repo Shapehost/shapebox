@@ -26,8 +26,14 @@ case "${1:-}" in
     required=(TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
     ;;
   upgradegrant)
-    pattern='^Test(Publication|StartChannel)$'
-    required=(TestStartChannel TestStartChannel/{wrong_conn,release_missing,release_duplicate,release_mismatch,release_pid,release_address,release_noncanonical,release_oversize,release_timeout,release_canceled,release_wrong_kind}
+    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackChannel)$'
+    required=(TestRollbackSelector TestRollbackSelector/{absent,round_trip,exclusive,invalid,future,expired,stale,partial,oversize,noncanonical}
+              TestRollbackSelector/{unknown_field,duplicate,wrong_mode,wrong_owner,wrong_group,hard_link,symlink,fifo,parent_symlink,parent_writable}
+              TestRollbackSelector/{parent_changed,parent_churn,replaced,change_time,removed,file_sync,directory_sync,replace_during_sync}
+              TestRollbackChannel TestRollbackChannel/{round_trip,invalid,unbounded,expired,occupied,wrong_node,wrong_installer,wrong_pid,wrong_invocation}
+              TestRollbackChannel/{cancel_accept,cancel_dial,cancel_release,wrong_generation,wrong_sequence,wrong_restart,early,future,lost_identity}
+              TestRollbackChannel/{reflect,extra,noncanonical,oversize,wrong_challenge,missing_confirmation}
+              TestStartChannel TestStartChannel/{wrong_conn,release_missing,release_duplicate,release_mismatch,release_pid,release_address,release_noncanonical,release_oversize,release_timeout,release_canceled,release_wrong_kind}
               TestStartChannel/{round_trip,occupied,wrong_node,wrong_root,wrong_pid,wrong_plan,invalid,canceled,unbounded,timeout,closed,duplicate,oversize,noncanonical,wrong_version,wrong_pending}
               TestPublication TestPublication/{round_trip,wrong_uid,wrong_gid,stream,datagram,canceled,unbounded,timeout,duplicate,oversize,noncanonical,invalid_file,closed})
     ;;
@@ -41,7 +47,7 @@ case "${1:-}" in
     ;;
   nodeclient)
     pattern='^Test(AuthorizedStopRequiresAssignmentBeforeSavingProof|CheckpointRuntimeObservationBinding|DecoderRuntime|DecoderSessionPinsAndOrdering|PublicationDecoderEvidenceContract|PublicationImportExportContention|PublicationObjectStoreOutageNeverMarksDurableAndResumes|PublicationWorker(RecoversLostManifestAndAcknowledgements|LostManifestReplyWithDamagedData)|(Rotation|CertificateRecovery)RequiresDurableIdentity|Snapshot(FailedCaptureAllowsIndependentProgress|DeletionIndependentProgress|RestartRotatesTwoFailedCaptures|RestartRecoversExactIntentOrSavedResult))$'
-    pattern+='|^Test(InstalledRestartHeartbeat|UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
+    pattern+='|^Test(RollbackHeartbeatEcho|HeldRollbackHeartbeat|InstalledRestartHeartbeat|UpgradeTerminalHeartbeat|UpgradeHeartbeatEcho|UpgradeHeartbeatAcknowledgement|PublishUpgradeAck|OpenService|UpgradeStartChannel|FirstUpgradeHeartbeat|ReviewUpgradeIdentity)$'
     pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate|RestoreLostSealReportAndLookup|RestoreDelayedTerminal|RestoreTerminalAfterRelease|RestoreTerminalAcknowledgement)$'
     pattern+='|^TestRuntimeReport(StopBinding(Compatible)?|AppliedStopAfterRestart)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
@@ -61,6 +67,9 @@ case "${1:-}" in
       TestUpgradeHeartbeatAcknowledgement/{preflight_changed,wrong_status,lost_reply,publish_failure}
       TestPublishUpgradeAck{,/publish,/replay,/temp,/canceled,/invalid,/wrong_owner,/state_mode,/missing}
       TestPublishUpgradeAck/{mode,hardlink,symlink,fifo,malformed,mismatch,replaced}
+      TestRollbackHeartbeatEcho TestHeldRollbackHeartbeat TestHeldRollbackHeartbeat/{released,lost_channel,lost_selector,missing_release,no_deadline,long_deadline,wrong_node,wrong_sequence,wrong_certificate,wrong_expiry}
+      TestHeldRollbackHeartbeat/{wrong_generation,failed_probe,changed_invocation,pending,ack,temp,lost_reply,wrong_echo,wrong_echo_generation}
+      TestHeldRollbackHeartbeat/{pending_echo,wrong_reply_sequence,release_error,canceled,late_marker,late_identity}
       TestInstalledRestartHeartbeat TestInstalledRestartHeartbeat/{ordinary,non_service,no_invocation,zero_invocation,changed_invocation,late_marker,orphan,temp,failed_probe,lost_reply,terminal}
       TestOpenService TestOpenService/{ordinary,pending,completed,malformed,partial,duplicate,wrong_outcome,orphan,temp,existing_ack,missing_lock,missing_identity,wrong_node,missing_node,trust_change,revoked,marker_exchange,identity_exchange,state_exchange}
       TestUpgradeTerminalHeartbeat TestUpgradeTerminalHeartbeat/{completed,non_service,late_marker,pending,malformed,duplicate,replaced,changed_receipt,missing,mode,hardlink,symlink}

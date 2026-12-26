@@ -1515,3 +1515,31 @@ apply before mutation. The stopped observations produce only the
 expected running digest. Enabling apply still requires the installed
 operator channel, a held modern source restart, the full running check
 and independent proof before release in both directions.
+
+### Holding a modern rollback before qualification
+
+A supported source must recognize the [rollback selector](../../internal/upgradegrant/rollback_selector_linux.go).
+The proposed location is `/etc/shapebox-rollback.json`, owned by root,
+group 61002, mode 0440. It contains only the reviewed registration.
+The installer must create it exclusively under service exclusion and
+sync the file and directory before dispatch. The service treats an
+unreadable, changed, partial or expired selector as recovery required.
+A service restart cannot extend the 180-second file lifetime. Keep the
+agent pending and acknowledgement paths absent. The selector provides
+no administrator credentials or permission to post.
+
+The [local channel](../../internal/upgradegrant/rollback_channel_linux.go)
+checks kernel peer credentials. The installer must compare the peer PID
+and invocation with systemd before granting one ordinary POST. The agent
+checks the source identity, certificate, sequence and generation, then
+validates the echoed invocation and generation. It holds the heartbeat
+sequence lock until the [release check](../../internal/nodeclient/rollback_hold.go)
+finishes. A failed release cannot produce a deferred qualification result
+or permit a retry. The ordinary service loop starts only after release.
+
+The installer must obtain independent confirmation from the authenticated
+operator, recheck the same running service, then release the agent.
+Selector retirement needs a durable terminal decision and an exact
+identity check under service exclusion. Do not publish a selector on a
+live installation yet. The installer does not dispatch this path and
+older agents may ignore it.

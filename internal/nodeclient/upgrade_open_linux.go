@@ -2,6 +2,7 @@ package nodeclient
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 
 	"os"
@@ -12,13 +13,41 @@ import (
 )
 
 // OpenService selects startup under the installed service's state lock.
-// A pending record permits only a single attempt at the installer channel.
+// A pending upgrade or a root-owned rollback selector permits one channel attempt.
 // It never authorizes enrollment, identity repair, rotation or a heartbeat.
 func OpenService(cfg Config) (*Client, bool, error) {
-	return openService(cfg, 61002, 61002, openClient)
+	selector, err := upgradegrant.ReadRollbackSelector()
+	if err != nil {
+		return nil, false, errUpgradeAck
+	}
+	if selector == nil {
+		client, controlled, err := openService(cfg, 61002, 61002, openClient)
+		if err != nil {
+			return nil, false, err
+		}
+		if again, err := upgradegrant.ReadRollbackSelector(); err != nil || again != nil {
+			client.Close()
+			return nil, false, errUpgradeAck
+		}
+		return client, controlled, nil
+	}
+	r := selector.Registration()
+	hold := &rollbackHold{registration: r, invocation: os.Getenv("INVOCATION_ID"), selected: selector.Intact}
+	hold.connect = func(ctx context.Context) (func(context.Context, func() error) error, func(), error) {
+		peer, err := upgradegrant.DialRollback(ctx, r, hold.invocation)
+		if err != nil {
+			return nil, nil, err
+		}
+		return peer.AwaitRelease, func() { peer.Close() }, nil
+	}
+	return openSelectedService(cfg, 61002, 61002, openClient, hold)
 }
 
 func openService(cfg Config, uid, gid uint32, open func(Config, bool, *os.File, bool) (*Client, error)) (*Client, bool, error) {
+	return openSelectedService(cfg, uid, gid, open, nil)
+}
+
+func openSelectedService(cfg Config, uid, gid uint32, open func(Config, bool, *os.File, bool) (*Client, error), hold *rollbackHold) (*Client, bool, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, false, err
 	}
@@ -66,9 +95,13 @@ func openService(cfg Config, uid, gid uint32, open func(Config, bool, *os.File, 
 			return ok && bytes.Equal(current, raw)
 		}
 	}
+	if hold != nil && (source != nil || hold.selected == nil || !hold.selected() || !hold.registration.Valid() || !upgradegrant.ValidServiceInvocation(hold.invocation)) {
+		return nil, false, errUpgradeAck
+	}
+	controlled := pending || hold != nil
 	var identity *os.File
 	var saved, lock unix.Stat_t
-	if pending {
+	if controlled {
 		if !validNodeID(cfg.ExpectedNodeID) {
 			return nil, false, errUpgradeAck
 		}
@@ -82,12 +115,12 @@ func openService(cfg Config, uid, gid uint32, open func(Config, bool, *os.File, 
 			return nil, false, errUpgradeAck
 		}
 	}
-	client, err := open(cfg, false, root, pending)
+	client, err := open(cfg, false, root, controlled)
 	if err != nil {
 		return nil, false, err
 	}
 	refuse := func() (*Client, bool, error) { client.Close(); return nil, false, errUpgradeAck }
-	if pending {
+	if controlled {
 		held, e := journalStat(client.lock)
 		if e != nil || held.Dev != lock.Dev || held.Ino != lock.Ino || held.Ctim != lock.Ctim || !fsidentity.ExclusiveFlockHeld(int(client.lock.Fd()), held.Ino) {
 			return refuse()
@@ -99,7 +132,8 @@ func openService(cfg Config, uid, gid uint32, open func(Config, bool, *os.File, 
 		if !ok || e != nil || !bytes.Equal(raw, canonical) {
 			return refuse()
 		}
-		if _, _, _, ok := ReviewUpgradeIdentity(raw, client.nodeCA, cfg.ExpectedNodeID, cfg.ServerURL, client.state.ServerCAHash); !ok {
+		sequence, certificate, expires, ok := ReviewUpgradeIdentity(raw, client.nodeCA, cfg.ExpectedNodeID, cfg.ServerURL, client.state.ServerCAHash)
+		if !ok || hold != nil && (hold.registration.Certificate != certificate || !hold.registration.Expires.Equal(expires) || hold.registration.Sequence != sequence+1 || hold.registration.Node != cfg.ExpectedNodeID) {
 			return refuse()
 		}
 	}
@@ -109,7 +143,7 @@ func openService(cfg Config, uid, gid uint32, open func(Config, bool, *os.File, 
 	}
 	defer current.Close()
 	end, err := journalStat(current)
-	if err != nil || initial.Dev != end.Dev || initial.Ino != end.Ino || pending && initial.Ctim != end.Ctim || !markerOK() || !d.absent(upgradeAckName) || !d.absent(upgradeAckTemp) {
+	if err != nil || initial.Dev != end.Dev || initial.Ino != end.Ino || controlled && initial.Ctim != end.Ctim || !markerOK() || !d.absent(upgradeAckName) || !d.absent(upgradeAckTemp) {
 		return refuse()
 	}
 	if err := client.checkRevocationMarkerAt(root); err != nil {
@@ -127,5 +161,12 @@ func openService(cfg Config, uid, gid uint32, open func(Config, bool, *os.File, 
 		}
 	}
 	client.serviceUpgradePending = pending
-	return client, pending, nil
+	if hold != nil {
+		if client.restartSource == nil || client.restartSource.invocation != hold.invocation || !hold.selected() {
+			return refuse()
+		}
+		client.rollbackHold = hold
+		client.rollbackSelected = true
+	}
+	return client, controlled, nil
 }

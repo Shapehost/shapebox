@@ -14,3 +14,5 @@ func (*Client) addTerminalReport(context.Context, string, int64, map[string]any)
 type restartSource struct{}
 
 func (*Client) addRestartObservation(context.Context, string, int64, string, map[string]any) {}
+
+func (*Client) restartIntact(context.Context, string, int64, string) bool { return false }
