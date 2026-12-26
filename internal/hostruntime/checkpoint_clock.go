@@ -37,6 +37,15 @@ func checkpointClockReady(r guestprotocol.Response, id, expectedBoot string) boo
 	return digestPattern.MatchString(r.AndroidProfileSHA256)
 }
 
+// Keep the monotonic budget even if the host adjusts CLOCK_REALTIME.
+// Round(0) strips the monotonic reading so a wall-clock reversal between
+// the two replies cannot be hidden by Go's elapsed-time comparisons.
+func checkpointClockSampleValid(sent, previous, sample time.Time) bool {
+	const limit = 3 * time.Second
+	return !sample.Before(previous) && sample.Sub(sent) <= limit &&
+		!sample.Round(0).Before(previous.Round(0)) && sample.Round(0).Sub(sent.Round(0)) <= limit
+}
+
 func checkpointSyncClock(ctx context.Context, call func(context.Context, guestprotocol.Request) (guestprotocol.Response, error), now func() time.Time) error {
 	sent := now()
 	value := guestprotocol.ClockRequest{UnixSeconds: sent.Unix(), Nanoseconds: int32(sent.Nanosecond())}
@@ -45,7 +54,7 @@ func checkpointSyncClock(ctx context.Context, call func(context.Context, guestpr
 		return e
 	}
 	received := now()
-	if !guestClockOrExecReply(r, "checkpoint-clock-sync") || r.Clock == nil || *r.Clock != value || r.Exec != nil || received.Before(sent) || received.Sub(sent) > 3*time.Second {
+	if !guestClockOrExecReply(r, "checkpoint-clock-sync") || r.Clock == nil || *r.Clock != value || r.Exec != nil || !checkpointClockSampleValid(sent, sent, received) {
 		return ErrRecoveryRequired
 	}
 	if e = ctx.Err(); e != nil {
@@ -59,7 +68,7 @@ func checkpointSyncClock(ctx context.Context, call func(context.Context, guestpr
 		return e
 	}
 	end := now()
-	if !guestClockOrExecReply(r, "checkpoint-clock-observe") || r.Exec == nil || r.Exec.ExitCode != 0 || r.Exec.TimedOut || r.Exec.Canceled || r.Exec.Truncated || len(r.Exec.Stderr) != 0 || len(r.Exec.Stdout) > 16 || r.Clock != nil || end.Before(sent) || end.Sub(sent) > 3*time.Second {
+	if !guestClockOrExecReply(r, "checkpoint-clock-observe") || r.Exec == nil || r.Exec.ExitCode != 0 || r.Exec.TimedOut || r.Exec.Canceled || r.Exec.Truncated || len(r.Exec.Stderr) != 0 || len(r.Exec.Stdout) > 16 || r.Clock != nil || !checkpointClockSampleValid(sent, received, end) {
 		return ErrRecoveryRequired
 	}
 	seconds, e := strconv.ParseInt(strings.TrimSpace(string(r.Exec.Stdout)), 10, 64)

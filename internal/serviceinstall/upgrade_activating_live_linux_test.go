@@ -1,0 +1,176 @@
+package serviceinstall
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Exercise systemd's actual property encoding while a notify service is
+// waiting for READY=1. The synthetic sleeper never sends that notification.
+func TestUpgradeActivatingHelperLive(t *testing.T) {
+	if os.Getenv("SHAPEBOX_TEST_ACTIVATING") == "" {
+		t.Skip("requires an opted-in disposable GitHub-hosted Ubuntu runner")
+	}
+	comm, err := os.ReadFile("/proc/1/comm")
+	if os.Getenv("SHAPEBOX_TEST_ACTIVATING") != "github-hosted-ubuntu-24.04" || os.Getenv("GITHUB_ACTIONS") != "true" ||
+		os.Getenv("ImageOS") != "ubuntu24" || os.Geteuid() != 0 || err != nil || string(comm) != "systemd\n" {
+		t.Fatal("expected root on a disposable GitHub-hosted Ubuntu 24.04 runner with systemd")
+	}
+	var nonce [16]byte
+	rand.Read(nonce[:])
+	name := "notifyprobe" + hex.EncodeToString(nonce[:]) + ".service"
+	path := "/run/systemd/system/" + name
+	const unit = `[Service]
+Type=notify
+NotifyAccess=main
+Delegate=cpu memory pids
+User=root
+Group=61002
+ExecStart=/usr/bin/sleep 60
+TimeoutStartSec=45s
+TimeoutStopSec=5s
+[Install]
+WantedBy=multi-user.target
+`
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		t.Fatal("cannot create exclusive temporary unit")
+	}
+	defer f.Close()
+	original, err := f.Stat()
+	if err != nil {
+		t.Fatal("cannot identify temporary unit")
+	}
+	owned := func() bool {
+		info, err := os.Lstat(path)
+		return err == nil && os.SameFile(info, original)
+	}
+	const ctl = "/usr/bin/systemctl"
+	started := false
+	defer func() {
+		// Independent of the request timeout. Never stop or remove a
+		// replacement file, including after a partially failed start.
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		if !owned() {
+			t.Error("temporary unit identity lost before cleanup")
+			return
+		}
+		if started {
+			if t.Failed() {
+				diagnostic, finish := context.WithTimeout(ctx, 2*time.Second)
+				status, _ := command(diagnostic, ctl, "show", name, "--all", "--no-pager", "--property=ExecMainCode,ExecMainStatus,Result,ActiveState,SubState")
+				finish()
+				logActivationFields(t, status)
+			}
+			stop, done := context.WithTimeout(ctx, 10*time.Second)
+			_, err := command(stop, ctl, "stop", name)
+			done()
+			if err != nil {
+				t.Error("temporary unit stop failed")
+			}
+		}
+		if !owned() || os.Remove(path) != nil {
+			t.Error("temporary unit cleanup failed")
+			return
+		}
+		if _, err := command(ctx, ctl, "daemon-reload"); err != nil {
+			t.Error("temporary unit removal reload failed")
+		}
+	}()
+	if n, err := f.WriteString(unit); err != nil || n != len(unit) || f.Sync() != nil {
+		t.Fatal("cannot write temporary unit")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	if _, err := command(ctx, ctl, "daemon-reload"); err != nil {
+		t.Fatal("temporary unit reload failed")
+	}
+	source, err := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=FragmentPath,DropInPaths,ActiveState,Job")
+	if err != nil || !owned() || !hasActivationField(source, "FragmentPath="+path) || !hasActivationField(source, "DropInPaths=") ||
+		!hasActivationField(source, "ActiveState=inactive") || !hasActivationField(source, "Job=") {
+		t.Fatal("temporary unit is not the expected inactive fragment")
+	}
+	started = true
+	if _, err := command(ctx, ctl, "--no-block", "--job-mode=fail", "start", name); err != nil {
+		t.Fatal("temporary unit start failed")
+	}
+	var previous activatingHelper
+	for pass := range 2 {
+		var raw []byte
+		for {
+			raw, err = command(ctx, ctl, "show", name, "--all", "--no-pager", "--property="+activatingProperties)
+			if err != nil || ctx.Err() != nil {
+				t.Fatal("cannot inspect activating service")
+			}
+			if pass != 0 || !hasActivationField(raw, "MainPID=0") {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if !owned() || !hasActivationField(raw, "Id="+name) || !hasActivationField(raw, "FragmentPath="+path) ||
+			!hasActivationField(raw, "ControlGroup=/system.slice/"+name) {
+			t.Fatal("unexpected service identity or cgroup")
+		}
+		pid := 0
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			if value, ok := strings.CutPrefix(line, "MainPID="); ok {
+				pid, _ = strconv.Atoi(value)
+			}
+		}
+		group, err := boundedMemoryRead("/proc/" + strconv.Itoa(pid) + "/cgroup")
+		// Check both views independently. Keep collecting property diagnostics
+		// on mismatch so a failed run identifies every unsupported field.
+		if err != nil || string(group) != "0::/system.slice/"+name+"\n" {
+			t.Errorf("unexpected temporary service cgroup (pid %d, read error %v, membership %.256q)", pid, err, group)
+		}
+		procs, err := boundedMemoryRead("/sys/fs/cgroup/system.slice/" + name + "/cgroup.procs")
+		if err != nil || string(procs) != strconv.Itoa(pid)+"\n" {
+			t.Errorf("expected exactly the temporary main process in the unit cgroup (read error %v, members %.80q)", err, procs)
+		}
+		// Translate only the three asserted fixture-specific values.
+		mapped := strings.NewReplacer("Id="+name+"\n", "Id="+helperUnitName+"\n",
+			"FragmentPath="+path+"\n", "FragmentPath="+unitPath(helperUnitName)+"\n",
+			"ControlGroup=/system.slice/"+name+"\n", "ControlGroup="+helperMemoryCgroup+"\n").Replace(string(raw))
+		sample, err := parseActivatingHelper([]byte(mapped), pid)
+		if err != nil {
+			logActivationFields(t, raw)
+			t.Fatal("real activating unit properties refused")
+		}
+		job, err := command(ctx, ctl, "show", sample.job, "--all", "--no-pager", "--property=Id,Unit,JobType,State")
+		if err != nil || !hasActivationField(job, "Unit="+name) ||
+			!activatingStartJob([]byte(strings.Replace(string(job), "Unit="+name+"\n", "Unit="+helperUnitName+"\n", 1)), sample.job) {
+			logActivationFields(t, job)
+			t.Fatal("real activation job refused")
+		}
+		if pass != 0 && sample != previous {
+			t.Fatal("activation changed between samples")
+		}
+		previous = sample
+	}
+}
+
+func hasActivationField(raw []byte, field string) bool {
+	return strings.Contains("\n"+string(raw), "\n"+field+"\n")
+}
+
+func logActivationFields(t *testing.T, raw []byte) {
+	t.Helper()
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || len(value) > 80 {
+			continue
+		}
+		switch key {
+		case "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
+			"ExecMainCode", "ExecMainStatus", "Result", "NRestarts", "Job", "JobType", "Id", "Unit", "ControlPID", "MainPID", "ControlGroup", "InvocationID", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
+			t.Logf("%s=%q", key, value)
+		}
+	}
+}
