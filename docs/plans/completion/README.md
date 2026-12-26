@@ -92,7 +92,9 @@ For M0-10, derive and verify the staged initrd from the selected release's
 node's effective initrd](../../runbooks/android-qualification-review.md)
 with that digest before registration. Keep the two disk generations separate.
 [Readback of the retained 15 December image](../../reports/android-builder-2026-12-15.md#readback-against-the-updated-guest)
-confirmed the old agent and rejected the current one. All 100 installed Android cycles remain outstanding.
+confirmed the old agent and rejected the current one. The [26 December Amsterdam drill](../../reports/android-qualification-2026-12-26.md)
+matched the replacement initrd in a current Linux smoke receipt. The
+node was revoked and cleanup passed. All 100 installed Android cycles remain outstanding.
 
 The [16 December release rehearsal](../../reports/offline-release-2e0940f22-2026-12-16.md)
 matched two builds and both network inventories. The full inventory
@@ -286,9 +288,9 @@ action or installed evidence.
    requires both retained observations. Custody remains open.
    Verify source node restart and an independent heartbeat on an installed
    host before claiming successful rollback.
-3. **M0-10** needs an available approved qualification host and verified
-   inputs before enrollment. Qualification alone cannot close the separate
-   Android cycle campaign.
+3. **M0-10** needs an independent managed run with fresh qualification,
+   registration and the reviewed probe APK. Verify two cycles before the
+   100-cycle campaign. The Amsterdam receipt cannot be reused.
 
 The release owner still needs to establish offline signing custody and
 independent verification. The [G0 decisions](../../reports/g0-decision-inputs-2026-12-16.md)
@@ -512,7 +514,7 @@ replacement has been authorized for dispatch.
 |---|---|
 | New Linux windows and equipment | The dual-boot parent is shared. Confirm power, time, resource reserve, current jobs and target ownership. Preserve unrelated VMs. The previous window does not carry over. |
 | Sustained test slots | [Lab02 cannot yield an automatic soak allocation](../../reports/release-n-capacity-2026-12-13.md#soak-allocation-preflight-on-14-december) with the current ladder and reserve. Earlier estimates allow 1–2 days per cycle run and about 3.5 days for smoke, review, 72 hours of uninterrupted load and reporting. Reserve cleanup time separately. Never splice shorter tests into a full soak. |
-| Android capacity | [All ten inputs matched offline](../../reports/m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec) for `5319f8aec`. The [15 December pair](../../reports/android-builder-2026-12-15.md) passed build and readback for `eb0a239a3`. The [replacement pair](../../reports/android-builder-2026-12-16.md#replacement-disk-verification) passed build and readback for `099cfea86`. Qualifying-node initrd evidence, installation and managed cycles remain open. Current contract minimum is 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk. Recalculate before allocation. The assessed lab cannot meet it. Sparse disks do not provide physical headroom. |
+| Android capacity | [All ten inputs matched offline](../../reports/m6-android-plan-2026-12-14.md#recovered-inputs-for-5319f8aec) for `5319f8aec`. The [15 December pair](../../reports/android-builder-2026-12-15.md) passed build and readback for `eb0a239a3`. The [replacement pair](../../reports/android-builder-2026-12-16.md#replacement-disk-verification) passed build and readback for `099cfea86`. The [Amsterdam receipt](../../reports/android-qualification-2026-12-26.md) matched the effective initrd for that installation. Registration and managed cycles remain open. Current contract minimum is 6 vCPU, 20.5 GiB available memory and 196.375 GiB free disk. Recalculate before allocation. The assessed lab cannot meet it. Sparse disks do not provide physical headroom. |
 | Second compute host | Limit the [two-host window](../../runbooks/lw18-two-host-lab.md#0-human-gates) to 24 hours including cleanup. Confirm independent physical hosts, CPU compatibility, storage headroom, fencing and host identity. A sibling VM can test coordination only. |
 | Storage, witness and recovery | Prepare the agreed MinIO environment, a distinct recovery target, independent witness, disposable test credentials and wrapped off-host custody. Keep production credentials outside agent briefs. |
 | Identity and preview | Keep local sign-in available. Verify MFA after provider selection. Check [the preview base](../../runbooks/preview-domain.md), certificate and public suffix plan separately for each deployment. No external exposure during preparation. |

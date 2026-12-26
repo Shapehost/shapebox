@@ -12330,3 +12330,25 @@ At `6f13a0a69` both guards passed locally in unit and integration mode.
 The authenticated PostgreSQL fixture again verified one registration
 event and one confirmation event per session and direction under the
 race detector. The constructor performs no database writes.
+
+### S08 hosted review on 26 December
+
+At `6f13a0a69`, both [unit tests](https://github.com/Shapehost/shapebox/actions/runs/51923895761/job/160537384318)
+and [PostgreSQL integration](https://github.com/Shapehost/shapebox/actions/runs/51923895761/job/160537384487)
+passed after registration of the read-only snapshot check. At `6f39f0890`
+the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51924005876/job/160537790012)
+passed all 24 modern proposal cases and 41 existing rollback review cases.
+The fixtures cover restart comparison and evidence retention. They cannot
+establish installed rollback.
+
+At `14ae50375` the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51924281382/job/160538562470)
+passed 73 forward observation cases including all ten new stopped-stack
+checks. All ten target and restored helper uncertainty cases passed.
+
+### Installed Android qualification on 26 December
+
+The [Amsterdam drill](../../reports/android-qualification-2026-12-26.md)
+matched the effective initrd for `099cfea86` in a current accepted Linux
+smoke receipt. Offline comparison and independent cleanup checks passed.
+This covers the qualification prerequisite for that installation only.
+No registration or Android cycles ran. A future host needs fresh evidence.
