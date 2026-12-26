@@ -96,11 +96,7 @@ func serveInstalledObservations(ctx context.Context, peer installedStagePeer, re
 	// Do not accept a detached observer or a proposal different from the
 	// grant that owns this process. Keep both independent guards in force.
 	life := peer.lifetime
-	if life == nil || ctx != life.forward || input.protected == nil || protect == nil {
-		return ErrRecoveryRequired
-	}
-	scope, err := installedLaunchScope(reviewed, plan, observation, life.scope.forward)
-	if err != nil || scope != life.scope || life.intact(ctx) != nil {
+	if input.protected == nil || protect == nil || !life.acceptsObservation(ctx, reviewed, plan, observation) {
 		return ErrRecoveryRequired
 	}
 	defer func() {

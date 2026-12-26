@@ -81,6 +81,14 @@ func (l *installedLifetime) intact(step context.Context) error {
 	return nil
 }
 
+func (l *installedLifetime) acceptsObservation(ctx context.Context, reviewed, plan, observation string) bool {
+	if l == nil || ctx != l.forward || upgradeReviewExpired(ctx) {
+		return false
+	}
+	scope, err := installedLaunchScope(reviewed, plan, observation, l.scope.forward)
+	return err == nil && scope == l.scope && l.intact(ctx) == nil
+}
+
 func (l *installedLifetime) guard(step context.Context, action func(context.Context) error) error {
 	if l.intact(step) != nil || action(step) != nil || l.intact(step) != nil {
 		return ErrRecoveryRequired

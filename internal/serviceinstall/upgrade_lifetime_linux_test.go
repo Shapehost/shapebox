@@ -122,3 +122,39 @@ func TestInstalledLifetime(t *testing.T) {
 		})
 	}
 }
+
+// Test the handoff after boot verification using a signed fixture with
+// a synthetic host identity. Real revocation uses TestInstalledParent.
+func TestInstalledObservationLifetime(t *testing.T) {
+	reviewed, plan, observation, deadline := launchScopeFixture(t, false)
+	scope, err := installedLaunchScope(reviewed, plan, observation, deadline)
+	journalOK(t, err)
+	owner, cancel := context.WithDeadline(t.Context(), scope.until)
+	defer cancel()
+	step, stop := context.WithDeadline(owner, scope.forward)
+	defer stop()
+	lost := make(chan struct{})
+	checks := 0
+	l := &installedLifetime{ctx: owner, forward: step, scope: scope, lost: lost, cancel: cancel, check: func(context.Context) error { checks++; return nil }}
+	var detached *installedLifetime
+	if detached.acceptsObservation(step, reviewed, plan, observation) || l.acceptsObservation(owner, reviewed, plan, observation) {
+		t.Fatal("accepted detached observer")
+	}
+	var e upgradePlanEvidence
+	journalOK(t, decode([]byte(observation), &e))
+	e.Host.ObservedAt = e.Host.ObservedAt.Add(-time.Second)
+	if l.acceptsObservation(step, reviewed, plan, string(upgradeJSON(t, e))) || checks != 0 {
+		t.Fatal("changed observation reached grant")
+	}
+	if !l.acceptsObservation(step, reviewed, plan, observation) || checks != 1 {
+		t.Fatal("matching observer refused")
+	}
+	called := 0
+	ready := func(context.Context) error { called++; close(lost); return nil }
+	if l.guard(step, ready) == nil || called != 1 || owner.Err() == nil {
+		t.Fatal("ready survived lost service grant")
+	}
+	if l.guard(step, ready) == nil || called != 1 {
+		t.Fatal("revived retired observer")
+	}
+}
