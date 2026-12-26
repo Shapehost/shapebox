@@ -119,6 +119,12 @@ require_pass TestUpgradePlanJournalElapsed
 require_pass TestUpgradePlanJournalElapsed/{,witness_}{before_grant_expiry,at_grant_expiry,at_certificate_margin,below_certificate_margin}
 require_pass TestUpgradeIssuerNext/frozen_{stable,grant,certificate,historical}
 require_pass TestUpgradeReviewClock/{before_grant,at_grant,at_certificate_margin,below_certificate_margin,middle_jump_then_stall,middle_jump_before_expiry}
+require_pass TestRestoredIdentity TestRestoredIdentity/{before,posted,missing,pre_replaced,early_post,no_post,in_place,old_link,wrong_sequence,skipped,wrong_expiry,certificate}
+require_pass TestRestoredIdentity/{node,plan,authorization,ca,server,pending,ack,temp,revoked,wrong_dir,unlocked,closed_original,canceled}
+require_pass TestModernRestartObserver TestModernRestartObserver/{swap,helper,source,missing_operator,registration,rollback_intent,attempt,clock,operator_error,wrong_sequence,wrong_invocation,future}
+require_pass TestModernRestartObserver/{process,helper_drift,generation,journal,expired,writer_receipt,writer_operator,writer_window,writer_process,retain,late_cancel,late_clock}
+require_pass TestModernRestartDispatch TestModernRestartDispatch/{swap,helper,prepare,observer_registration,listen,publish,selector,stopped,unlock,start,accept,peer_pid,identity}
+require_pass TestModernRestartDispatch/{authorize,confirm,confirmation,posted_identity,release,operator,retain,load,retire,canceled,late_selector,exhausted_sequence}
 require_pass TestModernRollbackHistory TestModernRollbackHistory/{swap,helper,cloned,missing,legacy,ambiguous,wrong_manifest,wrong_agent,malformed,expired,inode,issuer,reader,responder}
 require_pass TestModernRollbackHistory/helper/sign_{stable,missing,operator_error,wrong_sequence,certificate,changed_restart,issuer,intent,rollback,late,changed_operator,downgrade,cancel,promotion_drift}
 require_pass TestRollbackObservationVersions TestRollbackObservationVersions/{legacy,modern,cold_reopen,wrong_pin,version_unknown,version_downgrade,missing,null,zero,duplicate,unknown,offset,wrong_invocation,changed_binding,partial}

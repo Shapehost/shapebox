@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/installer"
@@ -15,6 +16,7 @@ import (
 // Supplied by an independent owner of the installed paths and service
 // exclusion. A projection or a witness reply cannot establish that ownership.
 type installedUpgradeAttempt struct {
+	rollback                              prepareModernRestart
 	opt, units, config, freezeDir, source *os.File
 	exclusive                             func(context.Context) error
 	prepare                               prepareUpgradeHeartbeat
@@ -27,6 +29,11 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	if upgradeReviewExpired(ctx) || a.exclusive == nil || a.prepare == nil || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
 		return zero, ErrRecoveryRequired
 	}
+	if !s.boundedPins() || len(rows) > 1024 {
+		return zero, ErrRecoveryRequired
+	}
+	s = s.clonePins()
+	rows = slices.Clone(rows)
 	data, err := lockData(path)
 	if err != nil {
 		return zero, ErrRecoveryRequired
@@ -93,6 +100,18 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	}
 	err = w.withLockedProposal(ctx, data, a.opt, s, prior, rows, next, reviewed, &approval, observe, func(before *upgradeJournalSnapshot, verified upgradePlanEvidence, pins upgradeHistoryPins, settled upgradeReplayHistory) error {
 		p := verified.Installed
+		// The locked proposal review has authenticated every row through the
+		// challenged issuer head. Never substitute the journal receipt digest.
+		if a.rollback != nil {
+			if selector, err := upgradegrant.ReadRollbackSelector(); err != nil || selector != nil {
+				return ErrRecoveryRequired
+			}
+			source := s.modernSource(pins.manifestSHA256)
+			if len(rows) == 0 || pins.sourceWithoutCompat || source.agent != p.Agent.SHA256 {
+				return ErrRecoveryRequired
+			}
+			h.rollback = installedModernRollback{source, upgradeIssuerHead{len(rows), hash([]byte(rows[len(rows)-1]))}, a.rollback}
+		}
 		proof := upgradeHistoricalProof{upgradePlanEvidence: verified}
 		if intact(ctx) != nil || checkUpgradeConfig(ctx, p, s.Initial) != nil || checkUpgradeOriginals(ctx, a.units, a.config, proof, s.Initial) != nil {
 			return ErrRecoveryRequired

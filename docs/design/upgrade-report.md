@@ -1541,8 +1541,8 @@ The installer must obtain independent confirmation from the authenticated
 operator, recheck the same running service, then release the agent.
 Selector retirement needs a durable terminal decision and an exact
 identity check under service exclusion. Do not publish a selector on a
-live installation yet. The installer does not dispatch this path and
-older agents may ignore it.
+live installation yet. Only the private installer path accepts a separately provided operator
+review. Older agents may ignore the selector.
 
 The [stopped registration](../../internal/serviceinstall/upgrade_restore_registration_linux.go)
 requires independent manifest and executable pins for a source known to
@@ -1595,3 +1595,31 @@ process samples on both sides of publication. It retires the selector
 only after file and directory sync and final checks. These internal
 interfaces still require a configured operator evidence provider and
 installed dispatch. Keep envelope apply disabled.
+
+### Dispatching the restored source
+
+The [active installer](../../internal/serviceinstall/upgrade_restore_installed_linux.go)
+uses the verified helper observation from the original swap or candidate
+failure. A retained journal cannot initiate another start. The private
+operator integration must supply an independent observer, an authenticated
+confirmation waiter and a reader for the retained observation. Administrator
+credentials stay on the operator side.
+
+The [dispatch sequence](../../internal/serviceinstall/upgrade_restore_dispatch_linux.go)
+uses one deadline for registration, observation, node startup and receipt
+publication. The observer captures its own journal anchor before the
+writer. After registration the installer opens the listener, publishes
+the selector, checks the stopped helper and releases the agent lock.
+It keeps DATA locked and retains the original identity descriptor.
+The node must replace the identity atomically and advance the sequence
+exactly once. Check the original before authorizing the POST and the new
+identity after independent confirmation. Keep checking for markers and
+revocation during the transition.
+
+The [observer](../../internal/serviceinstall/upgrade_restore_modern_observer_linux.go)
+must independently reconstruct the receipt and compare the same services,
+journal bytes, invocation and operator confirmation. A successful rollback
+still reports failure of the requested upgrade. The caller must reconcile
+the durable outcome with the independent inventory before another apply.
+No production operator provider is configured. The resource-envelope
+preflight and freeze restrictions remain in force.

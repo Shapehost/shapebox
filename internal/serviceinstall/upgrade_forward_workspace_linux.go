@@ -212,7 +212,7 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 	if !in.valid(proof) {
 		return ErrRecoveryRequired
 	}
-	terminal, err := runInstalledUpgradeStart(ctx, services, proof, plan, handoff.target, helper, pin, handoff.opt, handoff.nodeConfig, handoff.nodeCA, handoff.certificate, advanced, exclusive, handoff.prepare, in, &agent)
+	terminal, err := runInstalledUpgradeStart(ctx, services, proof, plan, handoff.target, helper, pin, handoff.opt, handoff.nodeConfig, handoff.nodeCA, handoff.certificate, advanced, exclusive, handoff.prepare, handoff.rollback, in, &agent)
 	if err != nil {
 		return ErrRecoveryRequired
 	}

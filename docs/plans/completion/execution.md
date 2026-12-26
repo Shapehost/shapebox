@@ -12243,3 +12243,19 @@ release catalogs and issuer review. Linux AMD64 serviceinstall tests
 compiled and vet passed. The 19 Linux receipt cases still need hosted
 execution. The independent operator store, installed dispatch and live
 recovery remain unverified. No gate changed.
+
+### S08 restored node dispatch, 26 December
+
+At `149d56366`, the [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51919004323/job/160521540934)
+passed 23 registration, 27 running review and 22 selector retirement cases.
+The [node-client job](https://github.com/Shapehost/shapebox/actions/runs/51919004323/job/160521541149)
+passed all 27 held restart cases, including both selector timing cases.
+
+The [private dispatch sequence](../../design/upgrade-report.md#dispatching-the-restored-source)
+connects both restored helper paths to an independently supplied operator
+review. Linux AMD64 serviceinstall tests compiled, vet and shell syntax
+checks passed. Hosted execution remains pending for 25 identity, 24
+observer and 25 dispatch cases. These fixtures substitute the operator
+and service manager. Installed acceptance still requires the separate
+operator integration and a real restart, heartbeat, recovery and inventory
+advance. No installed apply was attempted.

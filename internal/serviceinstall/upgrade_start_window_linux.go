@@ -43,7 +43,7 @@ type upgradeStartWindow struct {
 // must register the attempt independently before the startup grant and return
 // a waiter for the committed control-plane observation, independent of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, in upgradeCompletionInput, agent *stoppedAgent) (upgradegrant.Terminal, error) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, rollback installedModernRollback, in upgradeCompletionInput, agent *stoppedAgent) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
 	if roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return zero, ErrRecoveryRequired
@@ -199,7 +199,25 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			}
 			return dev, ino, e
 		}
-		_, _, e := startRestoredHelper(step, proof, plan, original, expected.units, dispatch, health, protected)
+		helper, generation, e := startRestoredHelper(step, proof, plan, original, expected.units, dispatch, health, protected)
+		if e == nil && rollback.prepare != nil {
+			// During node startup the lock passes to the agent and the sequence
+			// advances. Keep checking the other roots, releases and files through
+			// receipt publication. The writer checks each changing journal prefix.
+			stable := func(current context.Context) error {
+				if !roots.intact() || exclusive(current) != nil || !proof.CertificateExpires.After(time.Now()) || !rollbackRootMatches(opt, "/opt") || !in.stage.intact() ||
+					!cleanUpgradeStart(identity.state) || !upgradeAgentRecordAbsent(identity.state, upgradeReportMarkerName) {
+					return ErrRecoveryRequired
+				}
+				live, err := scan(current, false)
+				if err != nil || live != pinned {
+					return ErrRecoveryRequired
+				}
+				_, _, err = files.confirm(current, restored.forms)
+				return err
+			}
+			return rollback.restart(step, restored, in, proof, plan, pins, agent, helper, generation, protected, stable)
+		}
 		if e != nil && dispatched && !lost {
 			// The append checks the journal on both sides of the write.
 			// Check the remaining pins independently of its changing prefix.

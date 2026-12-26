@@ -41,6 +41,7 @@ func commitHelperQuiescent(ctx context.Context, prefix *freezePrefix, stage *ter
 // The caller supplies the protected backup parent and authenticated
 // history. This attempt owns the backup descriptor through completion.
 type freezeHandoff struct {
+	rollback                          installedModernRollback
 	stageDir, opt, source, backupRoot *os.File
 	input                             upgradeCompletionInput
 	target                            upgradeJournalStamp
