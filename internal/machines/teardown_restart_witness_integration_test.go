@@ -18,7 +18,7 @@ const processInventoryBridge = true
 func restartExportWitness(t *testing.T, owner, pool *sql.DB, ctx context.Context, scope teardownReviewScope, review func(teardownAssignmentAnchor) teardownAssignmentReview) (teardownAssignmentAuthority, teardownExportPins, teardownExportApprover, map[[32]byte]bool) {
 	t.Helper()
 	_, tip := testAssignmentHeads(t, owner, ctx, scope)
-	pins, approve := testExportApprovals(t, owner, scope, tip)
+	pins, approve := detachedExportApprovals(t, owner, pool, scope, tip, review, -1)
 	var approved *approvedTeardownExport
 	authorize := func(step context.Context, msg []byte) ([2][]byte, error) {
 		sigs, err := approve(step, msg)

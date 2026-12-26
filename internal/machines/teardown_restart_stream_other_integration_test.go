@@ -36,3 +36,8 @@ func restartSnapshotWitness(t *testing.T, _, _ *sql.DB, _ context.Context, _ tea
 	t.Skip("restart witness requires Unix descriptor passing")
 	return teardownAssignmentAuthority{}, nil
 }
+
+func detachedExportApprovals(t *testing.T, _, _ *sql.DB, _ teardownReviewScope, _ teardownAssignmentAnchor, _ func(teardownAssignmentAnchor) teardownAssignmentReview, _ int) (teardownExportPins, teardownExportApprover) {
+	t.Skip("detached approval requires Unix descriptor passing")
+	return teardownExportPins{}, nil
+}

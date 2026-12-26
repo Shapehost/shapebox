@@ -30,8 +30,8 @@ import (
 )
 
 // The opt-in wrapper runs the Linux fixture on disposable storage. Keep the
-// SQL settings and fixture approvals here. Ordinary and mixed assignment
-// witnesses sign in separate children with no database settings.
+// SQL settings here. Detached approval and assignment witness processes
+// receive no database settings.
 func TestTeardownJointOrdinaryInventory(t *testing.T) {
 	child := jointInventoryChild(t)
 	t.Run("single", func(t *testing.T) { jointInventory(t, child, jointtest.Start{}) })
@@ -409,7 +409,15 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 			serviceSource, serviceNonces = fresh()
 		}
 		review := signJointPairs(t, ctx, s, scope, key, pairs, source)
-		pins, signApprovals := testExportApprovals(t, db, scope, tip)
+		var pins teardownExportPins
+		var signApprovals teardownExportApprover
+		if detached {
+			pins, signApprovals = detachedExportApprovals(t, db, pool, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
+				return teardownAssignmentReview{inventory: review.Signed}
+			}, -1)
+		} else {
+			pins, signApprovals = testExportApprovals(t, db, scope, tip)
+		}
 		approve := func(ctx context.Context, statement []byte) ([2][]byte, error) {
 			if approved != nil {
 				return [2][]byte{}, ErrConflict

@@ -1593,3 +1593,29 @@ the approval was removed and recovered after restoration. The process
 counts in the table are Linux acceptance criteria. The coordinator still
 selects snapshots and holds both fixture approvals. The test account,
 installed retention and independent operators remain distinct concerns.
+
+### Separate approval processes on 26 December
+
+The [detached approval fixture](../../internal/machines/teardown_detached_approval_integration_test.go)
+starts two processes before disclosure. Each creates a new key and
+returns its public key for one ordered slot. The coordinator retains
+the review and rebuilds the expected approval statement separately
+from the bytes submitted for approval. The digest covers both
+administrators, both keys, installation scope, audit tip, assignment
+digest where present, inventory and inventory signature.
+
+Each process receives the expected digest and one bounded statement.
+It checks the domain, pins, its own slot and the digest before signing.
+It receives no database configuration or machine list. The coordinator
+checks both SQL pools have no checked-out connections during approval,
+waits for both processes to exit and verifies each signature. A single
+signature cannot release the inventory. A second request cannot reuse
+the pair. The existing database checks still determine whether the
+administrators remain eligible for disclosure.
+
+The Unix assignment and paired issuer restart tests use this path.
+The joint Linux comparisons use it with detached witnesses. The
+extended cold fault case retains its simulated approval pair. The
+coordinator still controls the expected digest and both processes run
+under the same account. Independent administrator authentication,
+retention and an installed review remain open.

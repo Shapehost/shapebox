@@ -11093,3 +11093,29 @@ of the written record and no successor. Linux amd64 test compilation,
 vet and runner syntax passed locally. Root-only execution remains pending
 in hosted Linux. Full service exclusion and the installed rehearsal
 remain open.
+
+### Hosted upgrade and import evidence on 26 December
+
+At `b83c0c0ad` the [Linux unit log](https://github.com/Shapehost/shapebox/actions/runs/51865153391/job/160349023024)
+records 98 distinct passing process-death cases. All six pending marker
+cases passed, including the rename and both subsequent directory syncs.
+The three rollback digest writer exits and eleven additional active
+helper checks also passed. These fixtures leave installed recovery,
+power loss and continuous service ownership open.
+
+At `f25e680b0` the [Linux Unix writer log](https://github.com/Shapehost/shapebox/actions/runs/51867216683/job/160355641328)
+records explicit passes for both legacy and v2 imports against the
+framed server. This verifies the writer protocol. It does not measure
+an installed decoder or enable compressed admission.
+
+### Separate administrator approval processes on 26 December
+
+S04 [detached approval](../../design/teardown-freshness.md#separate-approval-processes-on-26-december)
+passed a local PostgreSQL 16 race run with ordinary and mixed node
+reviews, both assignment issuer restart purposes and both paired
+restart groups. The latter used 127 and 161 witness processes.
+Changed requester, changed inventory, second signer refusal and
+swapped signatures each withheld the inventory with zero export events.
+The runner requires all four refusal cases by name. Temporary databases
+and roles were removed and both servers stopped. Joint Linux execution
+remains pending. This does not authorize removal of any retained record.
