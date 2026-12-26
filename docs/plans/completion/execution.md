@@ -11466,3 +11466,15 @@ establish power-loss durability or installed rollback readiness.
   including the worker after origin comparison changed. The earlier unit
   log at `043a8efc5` shows all six newest-backup retention cases. These
   fixtures leave independent installation and external routing open.
+
+### Browser package correction on 26 December
+
+The paging change at `fa66d0d25` modified a published M3 source. The
+[Python check](https://github.com/Shapehost/shapebox/actions/runs/51884507586/job/160411410781)
+detected the digest mismatch, also present at `a973369f7`. The correction
+at `fc08c0cb0` restored the reviewed bytes. Both standard and cold source
+checks passed locally against the original merge. The [current CI driver](../../../scripts/ci/snapshot_recovery_browser.mjs)
+imports the published helpers and requires the new paging exercise.
+The runner selection tests and Chromium fixture passed with
+`restore_paging`, schema cleanup and credential cleanup. No published
+digest changed and neither installed browser package was run.
