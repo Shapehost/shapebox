@@ -13723,3 +13723,15 @@ at `91b8f2aed` exercises 156 synthetic timer prefixes and their legacy
 projections through the Python R8 reviewer. It also requires 16 invalid
 events to fail. These results await CI. Installed interruption, rollback
 and release decisions remain open.
+
+## Independent online approval review on 27 December
+
+At `cbe8e60f9` the [private reader](../../design/teardown-inventory-issuer.md#independent-review-before-online-collection-on-27-december)
+reconstructs the inventory without the issuer signing key. The session
+tests cover a stale audit tip, invalid signature, invalid time window,
+missing review, changed statement, failed commitment, abandoned callback
+and changes to the independent scope during commitment or collection.
+Both the ordinary assignment and paired-only HTTPS cases must match
+the precommitted digest and produce one attributed export. Hosted
+PostgreSQL results are pending. This does not authorize removal of any
+retained installation.

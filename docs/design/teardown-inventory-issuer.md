@@ -787,6 +787,31 @@ enables the collector before serving and logs in both administrators.
 Normal startup leaves it disabled. Independent signing custody, trusted
 statement distribution and installed review remain open.
 
+#### Independent review before online collection on 27 December
+
+The private [approval reader](../../internal/machines/teardown_approval_review.go)
+takes its own installation scope, administrator keys, retained witness
+and database readers. It verifies the issuer's signature using the
+pinned public key. It uses the signed issuance second to rebuild the
+five-minute window and compares the entire inventory with two fresh
+reads of the witnessed history. Both the restricted reader and the
+inventory snapshot must agree on the audit tip. Paired-only history
+has no ordinary assignment head.
+
+The reader computes the statement digest from the reconstructed bytes
+and the original signature. A trusted callback records the expected
+digest before either administrator can receive an offer. The reader
+repeats the comparison after that callback and again after both
+signatures are sealed. These checks hold no database connection while
+waiting for commitment or submissions. An abandoned collection cannot
+accept later signatures. The issuer still checks both sessions in the
+final disclosure transaction.
+
+The HTTPS fixture supplies test custody and reader inputs. Operational
+provisioning and independent delivery to each administrator remain open.
+The collector stays disabled at startup. Inventory-backed apply remains
+blocked.
+
 #### Signing a reviewed export on 26 December
 
 Give each administrator the complete statement separately from the
