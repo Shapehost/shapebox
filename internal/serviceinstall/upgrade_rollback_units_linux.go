@@ -86,13 +86,13 @@ func parseUpgradeUnit(raw []byte, name string) (upgradeUnitObservation, error) {
 	return parseUpgradeUnitState(raw, name, false)
 }
 
-func parseUpgradeUnitState(raw []byte, name string, runningNode bool) (upgradeUnitObservation, error) {
+func parseUpgradeUnitState(raw []byte, name string, activeService bool) (upgradeUnitObservation, error) {
 	properties := upgradeUnitProperties
-	if runningNode {
-		if name != nodeUnitName {
+	if activeService {
+		if name != nodeUnitName && name != helperUnitName {
 			return upgradeUnitObservation{}, ErrRecoveryRequired
 		}
-		properties = runningNodeProperties
+		properties = activeServiceProperties
 	}
 	if len(raw) == 0 || len(raw) > 4096 || raw[len(raw)-1] != '\n' {
 		return upgradeUnitObservation{}, ErrRecoveryRequired
@@ -129,11 +129,11 @@ func parseUpgradeUnitState(raw []byte, name string, runningNode bool) (upgradeUn
 		},
 		control: group, changed: changed,
 	}
-	if runningNode {
+	if activeService {
 		unit.invocation = values["InvocationID"]
 		rawStart := values["ExecMainStartTimestampMonotonic"]
 		unit.started, err = strconv.ParseUint(rawStart, 10, 64)
-		if values["NRestarts"] != "0" || err != nil || strconv.FormatUint(unit.started, 10) != rawStart || !unit.validInvocation() {
+		if values["Result"] != "success" || values["NRestarts"] != "0" || err != nil || strconv.FormatUint(unit.started, 10) != rawStart || !unit.validInvocation() {
 			return upgradeUnitObservation{}, ErrRecoveryRequired
 		}
 	}
