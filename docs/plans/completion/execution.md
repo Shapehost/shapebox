@@ -13173,3 +13173,20 @@ continuity cases, four recovery refusals with zero stop calls and two
 wrong-digest refusals. Runtime results are pending. The stopped probe
 cannot establish candidate-specific failure and the installed action
 remains disabled for resource envelopes.
+
+## S08 systemd manager freshness on 26 December
+
+The [installer](../../../internal/serviceinstall/upgrade_manager_current.go)
+requires exactly one negative NeedDaemonReload response per unit during
+locked admission and after successful reload. Pending changes are expected
+before reload. A stale response after reload stops journal progress without
+recording a failed command or retrying the reload.
+
+Eleven local cases passed three times. Linux AMD64 vet and integration
+test compilation passed. The host projection needs a separate systemd
+run. A current manager can still admit competing jobs. Exclusive control
+and installed recovery remain open.
+
+The [Linux operator job](https://github.com/Shapehost/shapebox/actions/runs/51969538169/job/160681042803)
+passed 30 constructor cases, 55 channel checks, 18 review cases and six
+confirmation exchanges at `de9488df2`.

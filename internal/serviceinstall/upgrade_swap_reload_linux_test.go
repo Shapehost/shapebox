@@ -10,7 +10,7 @@ import (
 
 func TestUpgradeSwapReload(t *testing.T) {
 	for _, name := range []string{
-		"stable", "unmanaged", "missing_before", "missing_check", "canceled", "authority",
+		"stable", "unmanaged", "stale_manager", "missing_reader", "missing_before", "missing_check", "canceled", "authority",
 		"verify_network", "verify_helper", "verify_node", "verify_cancel", "pre_transition", "pre_authority",
 		"reload_failure", "reload_cancel", "fragment", "dropin", "node_started", "helper_started",
 		"forwarding_change", "boot", "late_authority", "late_cancel",
@@ -59,6 +59,15 @@ func TestUpgradeSwapReload(t *testing.T) {
 				cancel()
 			}
 			r := upgradeSwapReload{
+				showReload: func(context.Context, string) ([]byte, error) {
+					if reloads != 1 || observations != 1 {
+						t.Fatal("unexpected manager check")
+					}
+					if name == "stale_manager" {
+						return []byte("NeedDaemonReload=yes\n"), nil
+					}
+					return []byte("NeedDaemonReload=no\n"), nil
+				},
 				verify: func(_ context.Context, path string) error {
 					if observations != 0 || reloads != 0 || len(verified) >= len(units) || path != unitPath(units[len(verified)]) {
 						t.Fatal("unexpected verification", path)
@@ -131,13 +140,20 @@ func TestUpgradeSwapReload(t *testing.T) {
 					})
 				},
 			}
-			err := r.run(ctx, installed, before, check)
+			if name == "missing_reader" {
+				r.showReload = nil
+			}
+			err := r.runWithFailure(ctx, installed, before, check, func() {
+				if name == "stale_manager" {
+					t.Fatal("stale manager recorded as command failure")
+				}
+			})
 			wantVerified, wantReloads, wantObservations := len(units), 1, 2
 			wantErr := ErrRecoveryRequired
 			switch name {
 			case "stable", "unmanaged":
 				wantErr = nil
-			case "missing_before", "missing_check", "canceled", "authority":
+			case "missing_reader", "missing_before", "missing_check", "canceled", "authority":
 				wantVerified, wantReloads, wantObservations = 0, 0, 0
 			case "verify_network", "verify_cancel":
 				wantVerified, wantReloads, wantObservations = 1, 0, 0
@@ -147,7 +163,7 @@ func TestUpgradeSwapReload(t *testing.T) {
 				wantReloads, wantObservations = 0, 0
 			case "pre_transition", "pre_authority":
 				wantReloads, wantObservations = 0, 1
-			case "reload_failure", "reload_cancel":
+			case "reload_failure", "reload_cancel", "stale_manager":
 				wantObservations = 1
 			}
 			if err != wantErr || len(verified) != wantVerified || reloads != wantReloads || observations != wantObservations {

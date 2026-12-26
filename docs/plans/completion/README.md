@@ -331,8 +331,13 @@ action or installed evidence.
    and [control-plane review](execution.md#s08-independent-control-plane-review-26-december)
    passed separate fixture checks. The [modern rollback proposal](execution.md#s08-modern-rollback-proposals-26-december)
    requires both retained observations. The [operator connections](execution.md#s08-operator-connections-on-26-december)
-   passed loopback checks with independent digest storage. Installed
-   custody remains open.
+   passed loopback checks with independent digest storage. The
+   [compiled operator](execution.md#s08-operator-witness-readback-on-26-december)
+   confirmed a restored heartbeat against a disposable control plane.
+   [Custody timing](execution.md#s08-custody-listener-timing-on-26-december)
+   and [candidate recovery](execution.md#s08-resource-continuity-during-candidate-recovery-on-26-december)
+   cover separate failure paths. Installed custody, exclusive service
+   control and candidate-specific failure proof remain open.
    Verify source node restart and an independent heartbeat on an installed
    host before claiming successful rollback.
 3. **M0-10** needs an independent managed run with fresh qualification,
@@ -341,7 +346,10 @@ action or installed evidence.
    reproduced the historical agents and found changed binaries in the
    current source. The [Linux build rehearsal](execution.md#linux-release-rehearsal-on-26-december)
    [passed on a hosted runner](../../reports/android-qualification-2026-12-26.md#linux-release-and-plan-replay).
-   Build fresh disks. The Amsterdam receipt cannot be reused.
+   The [guest export](../../reports/android-qualification-2026-12-26.md#linux-guest-export-and-restore-readback)
+   verified the agent and bootstrap. It retained no release. Arrange
+   independent retention before building fresh disks. The Amsterdam
+   receipt cannot be reused.
 
 The release owner still needs to establish offline signing custody and
 independent verification. The [G0 decisions](../../reports/g0-decision-inputs-2026-12-16.md)

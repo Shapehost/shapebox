@@ -191,6 +191,7 @@ func TestRecoverStartedCandidate(t *testing.T) {
 				},
 			}
 			manager := upgradeSwapReload{
+				showReload: func(context.Context, string) ([]byte, error) { return []byte("NeedDaemonReload=no\n"), nil },
 				verify: func(context.Context, string) error {
 					if fault == "verify" {
 						return ErrRecoveryRequired

@@ -105,6 +105,9 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		}
 		p := e.Installed
 		var err error
+		if requireCurrentUnits(step, p, showUpgradeReload) != nil {
+			return none, ErrRecoveryRequired
+		}
 		live, err = observeRunningUpgrade(step, p, p.Agent.SHA256)
 		if err != nil || live.cgroupDevice != e.Generation.CgroupDevice || live.cgroupInode != e.Generation.CgroupInode || live.bootID != e.Generation.BootID {
 			return none, ErrRecoveryRequired
