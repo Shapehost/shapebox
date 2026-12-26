@@ -1,0 +1,244 @@
+package serviceinstall
+
+import (
+	"context"
+	"os"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
+	"github.com/shapehost/shapebox/internal/installer"
+	"github.com/shapehost/shapebox/internal/localhelper"
+	"golang.org/x/sys/unix"
+)
+
+func TestTargetResourceContinuity(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root-owned fixture directories")
+	}
+	for _, name := range []string{
+		"advance", "swapped", "rollback", "reopen", "pending", "wrong_link", "diagnostic",
+		"source", "stamp", "changed_process", "invocation", "device", "original_group", "other_group",
+		"advance_during_probe", "regress_during_probe", "late_limit", "late_invocation",
+		"replaced_supervisor", "replaced_persistent",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			g := &f.e.Generation
+			dir := t.TempDir()
+			root, err := os.Open(dir)
+			journalOK(t, err)
+			defer root.Close()
+			write := func(path, value string) { journalOK(t, os.WriteFile(path, []byte(value), 0644)) }
+			for _, group := range g.ResourceEnvelope.Cgroups[1:] {
+				path := dir + group.Path
+				journalOK(t, os.Mkdir(path, 0755))
+				write(path+"/memory.max", group.MemoryMax+"\n")
+				write(path+"/memory.swap.max", group.MemorySwapMax+"\n")
+				write(path+"/cgroup.type", "domain\n")
+				write(path+"/cgroup.freeze", "0\n")
+				populated, members := "0", ""
+				switch group.Path {
+				case "/system.slice", helperMemoryCgroup:
+					populated = "1"
+				case helperMemoryCgroup + "/supervisor":
+					populated, members = "1", "8502\n"
+				}
+				write(path+"/cgroup.events", "populated "+populated+"\nfrozen 0\n")
+				write(path+"/cgroup.procs", members)
+			}
+			var st unix.Stat_t
+			journalOK(t, unix.Stat(dir+helperMemoryCgroup, &st))
+			dev, ino := uint64(st.Dev), st.Ino
+			g.CgroupDevice, g.CgroupInode = dev, ino+1
+			f.b.GenerationSHA256 = g.SHA256()
+			f.a.GenerationSHA256 = f.b.GenerationSHA256
+			count := 9
+			if name == "swapped" {
+				count = 7
+			}
+			prior, tail := interruptedUpgradeFixture(t, f, count)
+			verified := tail.Records["helper_verified.json"]
+			delete(tail.Records, "helper_verified.json")
+			var plan upgradeJournalPlan
+			if !canonicalUpgradeRecord(tail.Records["plan.json"], &plan) {
+				t.Fatal("invalid fixture plan")
+			}
+			source := upgradeHelperProcess{8501, 10, g.HelperSHA256, upgradeJournalStamp{Dev: 1, Ino: 100, Size: 3}}
+			target := upgradeJournalStamp{Dev: 1, Ino: 101, Size: plan.Binding.TargetAgentSize}
+			node, helper, _ := expectedStoppedUnits(f.e.Installed)
+			helper.MainPID = 8502
+			sample := stoppedUpgradeUnits{
+				node:    upgradeUnitObservation{ServiceState: node, control: nodeMemoryCgroup, changed: 90},
+				helper:  upgradeUnitObservation{ServiceState: helper, control: helperMemoryCgroup, started: 101, changed: 102, invocation: "0123456789abcdef0123456789abcdef"},
+				process: upgradeHelperProcess{8502, 20, plan.Binding.TargetAgentSHA256, target},
+				bootID:  g.BootID, meminfo: "MemTotal: 8388608 kB\n",
+				nodeMemory: "MainPID=0\nControlGroup=" + nodeMemoryCgroup + "\nMemoryMax=268435456\nMemorySwapMax=0\n",
+			}
+			switch name {
+			case "rollback":
+				addRollbackIntent(t, tail, "helper_started")
+			case "pending":
+				tail.Pending = upgradeMarkerPresent
+			case "reopen":
+				tail.Reopen = upgradeMarkerPresent
+			}
+			var scans, probes, stacks, appends int
+			var pinned stoppedResourceIdentity
+			r := upgradeResourceReview{
+				identity: &stoppedResourceIdentity{},
+				original: source,
+				clock:    func() time.Time { return f.now },
+				observe: func(context.Context) (stoppedUpgradeUnits, error) {
+					scans++
+					o := sample
+					o.meminfo += "MemFree: " + strconv.Itoa(scans) + " kB\n"
+					if name == "late_invocation" && scans == 10 {
+						o.helper.invocation = "1123456789abcdef0123456789abcdef"
+					}
+					return o, nil
+				},
+				probe: func(_ context.Context, pid int) (localhelper.ProbeResponse, error) {
+					probes++
+					if pid != sample.process.pid || scans != 2*probes-1 {
+						t.Fatal("unbound target probe")
+					}
+					if name == "advance_during_probe" && probes == 1 {
+						tail.Records["helper_verified.json"] = verified
+					}
+					if name == "regress_during_probe" && probes == 4 {
+						delete(tail.Records, "helper_verified.json")
+					}
+					if name == "late_limit" && probes == 5 {
+						write(dir+helperMemoryCgroup+"/memory.max", "1\n")
+					}
+					return localhelper.ProbeResponse{
+						Version: localhelper.ProtocolVersion, Scope: localhelper.ProbeScope,
+						Snapshot: installer.Snapshot{BootID: g.BootID, DataDir: f.e.Installed.Config.Installer.DataDir, ObservedAt: f.now, Status: "Blocked"},
+					}, nil
+				},
+			}
+			expected, err := expectedUpgradeGeneration(plan, tail.Proof, false, ino)
+			journalOK(t, err)
+			h := helperHealthReview{
+				clock:   func() (uint64, error) { return 103, nil },
+				observe: func(context.Context, string, Plan) (stoppedUpgradeUnits, error) { return sample, nil },
+				cgroup:  func() (uint64, uint64, error) { return dev, ino, nil },
+			}
+			h.stack.probe = func(context.Context, int) (hostruntime.StoppedStackObservation, error) {
+				stacks++
+				if name == "replaced_supervisor" || name == "replaced_persistent" {
+					pinned = *r.identity
+					replaceContinuityLeaf(t, dir, name, pinned)
+				}
+				return hostruntime.StoppedStackObservation{Version: 1, Scope: "stopped_stack_observation", SHA256: expected.StoppedStackSHA256()}, nil
+			}
+			h.stack.continuity = func(ctx context.Context, first stoppedUpgradeUnits, d, i uint64) error {
+				pin := &targetResourcePin{first, d, i, target}
+				switch name {
+				case "source":
+					pin.first.process.digest = source.digest
+				case "stamp":
+					pin.executable.Changed.Nsec++
+				case "changed_process":
+					pin.first.process.start++
+				case "invocation":
+					pin.first.helper.invocation = "1123456789abcdef0123456789abcdef"
+				case "device":
+					pin.dev++
+				case "original_group":
+					pin.ino = g.CgroupInode
+				case "other_group":
+					pin.ino += 2
+				case "diagnostic":
+					pin = nil
+				}
+				r.target = pin
+				return r.compare(ctx, root, prior, tail)
+			}
+			record := func(ctx context.Context, stable func(context.Context) error) error {
+				if stable(ctx) != nil {
+					return ErrRecoveryRequired
+				}
+				appends++
+				tail.Records["helper_verified.json"] = verified
+				if name == "wrong_link" {
+					tail.Records["helper_verified.json"] = tail.Records["helper_started.json"]
+				}
+				return stable(ctx)
+			}
+			got, expectation, err := h.verify(t.Context(), tail.Proof, plan, target, source, 100, func(context.Context) error { return nil }, record)
+			switch name {
+			case "advance":
+				if targetResourceContinuity(root, prior, tail, source, target, r.identity)(t.Context(), sample, dev, ino) != ErrRecoveryRequired {
+					t.Fatal("fixture directory passed the installed cgroup root check")
+				}
+				if err != nil || got != sample || expectation != expected.SHA256() || stacks != 1 || appends != 1 || probes != 5 || scans != 10 {
+					t.Fatalf("target stage 1: %v, stacks %d appends %d probes %d scans %d", err, stacks, appends, probes, scans)
+				}
+			case "replaced_supervisor", "replaced_persistent":
+				if err != ErrRecoveryRequired || got != (stoppedUpgradeUnits{}) || expectation != "" || *r.identity != pinned ||
+					stacks != 1 || probes != 1 || scans != 3 || appends != 0 {
+					t.Fatalf("replacement must stop before second probe: %v, stacks %d probes %d scans %d", err, stacks, probes, scans)
+				}
+			default:
+				if err != ErrRecoveryRequired || got != (stoppedUpgradeUnits{}) || expectation != "" {
+					t.Fatal("unverified target produced a generation", err)
+				}
+				want := 0
+				switch name {
+				case "advance_during_probe":
+					want = 1
+				case "wrong_link", "diagnostic":
+					want = 3
+				case "regress_during_probe":
+					want = 4
+				case "late_limit", "late_invocation":
+					want = 5
+				}
+				wantScans := 2 * want
+				if name == "invocation" || name == "changed_process" || name == "other_group" {
+					wantScans = 1
+				}
+				wantWrite := 0
+				if want >= 3 {
+					wantWrite = 1
+				}
+				if probes != want || scans != wantScans || appends != wantWrite || stacks != wantWrite {
+					t.Fatal("unexpected refusal point", probes, scans, appends, stacks)
+				}
+			}
+		})
+	}
+}
+
+// Replace the leaf between continuity checks. Move its controller files
+// intact and retain the old directory until the new inode is allocated.
+func replaceContinuityLeaf(t *testing.T, dir, name string, pinned stoppedResourceIdentity) {
+	t.Helper()
+	leaf := "supervisor"
+	if name == "replaced_persistent" {
+		leaf = "persistent"
+	}
+	path := dir + helperMemoryCgroup + "/" + leaf
+	var before, after unix.Stat_t
+	journalOK(t, unix.Stat(path, &before))
+	if !slices.Contains(pinned.groups[:], before.Ino) {
+		t.Fatal("first continuity check did not pin the original leaf")
+	}
+	files, err := os.ReadDir(path)
+	journalOK(t, err)
+	old := dir + "/previous"
+	journalOK(t, os.Rename(path, old))
+	journalOK(t, os.Mkdir(path, 0755))
+	for _, file := range files {
+		journalOK(t, os.Rename(old+"/"+file.Name(), path+"/"+file.Name()))
+	}
+	journalOK(t, os.Remove(old))
+	journalOK(t, unix.Stat(path, &after))
+	if before.Ino == after.Ino || before.Dev != after.Dev {
+		t.Fatal("expected a new leaf inode on the original device")
+	}
+}

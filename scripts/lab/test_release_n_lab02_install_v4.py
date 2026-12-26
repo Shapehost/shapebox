@@ -634,6 +634,7 @@ class ReviewTests(unittest.TestCase):
         rows['SHA256SUMS'] = write(metadata / 'SHA256SUMS', sums)
         write(metadata / 'android-profile.json', (self.directory / 'android-profile.json').read_bytes())
         self.enterContext(patch.multiple(registration, ANDROID_CANDIDATE_NAME=metadata.name,
+                                         ANDROID_RECORD_SHA=plan['record_sha256'],
                                          ANDROID_CANDIDATE_PINS={k: rows[k] for k in registration.ANDROID_PIN_NAMES},
                                          ANDROID_INITRD_SHA=artifacts['initrd'], KERNEL_SHA=artifacts['kernel']))
         self.enterContext(patch.object(registration.install, 'FIRECRACKER_PINS',
