@@ -15,7 +15,7 @@ type testFleetPin struct {
 
 func (p *testFleetPin) Intact() bool { return p.step("intact") == nil }
 
-func (p *testFleetPin) Claim() error {
+func (p *testFleetPin) ClaimFleet() error {
 	if p.held || p.step("claim") != nil {
 		return ErrRecoveryRequired
 	}

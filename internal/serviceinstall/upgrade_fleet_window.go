@@ -7,7 +7,7 @@ import "context"
 type upgradeFleetWindow struct {
 	pin interface {
 		Intact() bool
-		Claim() error
+		ClaimFleet() error
 		Release() error
 	}
 	authority          func(context.Context) error
@@ -32,7 +32,7 @@ func (w *upgradeFleetWindow) stop(ctx context.Context, stop func(context.Context
 	if stop(ctx) != nil {
 		return ErrRecoveryRequired
 	}
-	if upgradeReviewExpired(ctx) || w.pin.Claim() != nil {
+	if upgradeReviewExpired(ctx) || w.pin.ClaimFleet() != nil {
 		w.lost = true
 		return ErrRecoveryRequired
 	}

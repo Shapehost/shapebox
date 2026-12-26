@@ -82,7 +82,7 @@ func TestFleetHandoff(t *testing.T) {
 	}
 	poisoned := func(t *testing.T, h *FleetHandoff) {
 		t.Helper()
-		if h.Intact() || !errors.Is(h.Claim(), ErrRecoveryRequired) || !errors.Is(h.Release(), ErrRecoveryRequired) || !errors.Is(h.Close(), ErrRecoveryRequired) {
+		if h.Intact() || !errors.Is(h.ClaimFleet(), ErrRecoveryRequired) || !errors.Is(h.Release(), ErrRecoveryRequired) || !errors.Is(h.Close(), ErrRecoveryRequired) {
 			t.Fatal("invalid handoff became reusable")
 		}
 	}
@@ -97,7 +97,7 @@ func TestFleetHandoff(t *testing.T) {
 		// Transfer to the target, then repeat against the same inode when
 		// rolling back to the source. Never dispatch while the pin holds it.
 		for range 2 {
-			must(t, h.Claim())
+			must(t, h.ClaimFleet())
 			copyOfPin := *h
 			poisoned(t, &copyOfPin)
 			contend(t)
@@ -111,14 +111,14 @@ func TestFleetHandoff(t *testing.T) {
 			}
 			must(t, running.Close())
 		}
-		must(t, h.Claim())
+		must(t, h.ClaimFleet())
 		must(t, h.Close())
 		must(t, start(t).Close())
 	})
 	t.Run("busy", func(t *testing.T) {
 		running := start(t)
 		h := pin(t)
-		if !errors.Is(h.Claim(), ErrBusy) || !fleetIdentityIntact(running, limits) {
+		if !errors.Is(h.ClaimFleet(), ErrBusy) || !fleetIdentityIntact(running, limits) {
 			t.Fatal("claimed running fleet")
 		}
 		must(t, running.Close())
@@ -126,7 +126,7 @@ func TestFleetHandoff(t *testing.T) {
 	})
 	t.Run("alias", func(t *testing.T) {
 		h := pin(t)
-		must(t, h.Claim())
+		must(t, h.ClaimFleet())
 		alias := fleetIdentityPath + ".handoff-alias"
 		must(t, os.Link(fleetIdentityPath, alias))
 		valid := h.Intact()
@@ -140,7 +140,7 @@ func TestFleetHandoff(t *testing.T) {
 	})
 	t.Run("lock_loss", func(t *testing.T) {
 		h := pin(t)
-		must(t, h.Claim())
+		must(t, h.ClaimFleet())
 		must(t, unix.Flock(int(h.file.Fd()), unix.LOCK_UN))
 		running := start(t)
 		if h.Intact() {
