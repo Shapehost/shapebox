@@ -12352,3 +12352,25 @@ matched the effective initrd for `099cfea86` in a current accepted Linux
 smoke receipt. Offline comparison and independent cleanup checks passed.
 This covers the qualification prerequisite for that installation only.
 No registration or Android cycles ran. A future host needs fresh evidence.
+
+At `0de866b9f`, the [Android registration pins](../../runbooks/release-n-lab02-install-tooling.md#pins-of-the-release-n-android-files-m6-s5)
+matched the original B.3a verification output and the six artifacts in
+the service review. The computed policy manifest was
+`e19956b842ca2c56cf366d51495196a5173a0ec8360fba32e3bbbcc561afb85c`.
+The Android, pin and format 4 suites passed 47, 11 and 56 tests respectively.
+The format 4 commands reject another build record even with the same agent.
+They still require a separate loose disk review. No live policy was issued.
+
+### S08 rollback eligibility before intent on 26 December
+
+The installed preflight and writer check the modern source manifest,
+helper, issuer history and restart coordinator before publishing a plan.
+Both apply the stricter rollback floors for a candidate that could have
+started before its journal entry. The writer checks signed authority at
+the actual intent time and repeats the selector check before recording
+intent. An unreadable selector stops publication.
+
+The Linux test binary compiled and targeted native service tests passed.
+Hosted execution of the 30 Linux cases is pending. Both resource envelope
+holds remain. An ambiguous stopped-stack failure cannot authorize stopping
+the candidate. Installed rollback still requires independent confirmation.

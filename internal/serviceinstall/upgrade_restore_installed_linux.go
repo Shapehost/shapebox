@@ -11,6 +11,36 @@ type installedModernRollback struct {
 	issuer  upgradeIssuerHead
 	prepare prepareModernRestart
 }
+
+// Require an issuer entry for this attempt in addition to the consumed
+// history, as in rollbackRegistration. The locked reviewer authenticates
+// the head and the source before the handoff.
+func (m installedModernRollback) configured(e upgradePlanEvidence) bool {
+	return m.prepare != nil && m.issuer.Count > len(e.Consumed) && m.issuer.Count <= 1024 && validHash(m.issuer.SHA256)
+}
+
+func (m installedModernRollback) eligible(pins upgradeHistoryPins, e upgradePlanEvidence, plan upgradeJournalPlan) bool {
+	return m.configured(e) && m.source.eligible(pins, e, plan)
+}
+
+func rollbackSelectorClear(read func() (*upgradegrant.RollbackSelector, error)) bool {
+	if read == nil {
+		return false
+	}
+	selector, err := read()
+	return err == nil && selector == nil
+}
+
+// Check the same source with the writer's actual intent time. An absent
+// modern handoff is valid only for a verified legacy installation.
+func (m installedModernRollback) ready(pins upgradeHistoryPins, proof upgradeHistoricalProof, plan upgradeJournalPlan, read func() (*upgradegrant.RollbackSelector, error)) bool {
+	if pins.sourceWithoutCompat {
+		return m.source == (modernNodeSource{}) && m.issuer == (upgradeIssuerHead{}) && m.prepare == nil
+	}
+	return !proof.IntentTime.IsZero() && m.configured(proof.upgradePlanEvidence) &&
+		m.source.matches(pins, proof, plan) && rollbackSelectorClear(read)
+}
+
 type installedRollbackListener struct{ *upgradegrant.RollbackChannel }
 
 func (l installedRollbackListener) Accept(ctx context.Context) (modernPeer, int, error) {

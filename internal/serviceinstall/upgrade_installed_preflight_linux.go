@@ -102,14 +102,17 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		// The locked proposal review has authenticated every row through the
 		// challenged issuer head. Never substitute the journal receipt digest.
 		if !pins.sourceWithoutCompat {
-			if selector, err := upgradegrant.ReadRollbackSelector(); err != nil || selector != nil {
+			if !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) {
 				return ErrRecoveryRequired
 			}
 			source := s.modernSource(pins.manifestSHA256)
-			if len(rows) == 0 || a.operator.observer == nil || a.operator.load == nil || source.agent != p.Agent.SHA256 {
+			if len(rows) == 0 || a.operator.observer == nil || a.operator.load == nil {
 				return ErrRecoveryRequired
 			}
 			h.rollback = installedModernRollback{source, upgradeIssuerHead{len(rows), hash([]byte(rows[len(rows)-1]))}, a.operator.rollback}
+			if !h.rollback.eligible(pins, verified, plan) {
+				return ErrRecoveryRequired
+			}
 		}
 		proof := upgradeHistoricalProof{upgradePlanEvidence: verified}
 		if intact(ctx) != nil || checkUpgradeConfig(ctx, p, s.Initial) != nil || checkUpgradeOriginals(ctx, a.units, a.config, proof, s.Initial) != nil {

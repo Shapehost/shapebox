@@ -6,6 +6,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/nodeclient"
 	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // Reject incomplete staging while the original node can still serve.
@@ -50,6 +51,9 @@ func (h *freezeHandoff) checkStaged(ctx context.Context, in upgradeCompletionInp
 }
 
 func (h *freezeHandoff) checkLiveIdentity(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan) error {
+	if !h.input.pins.sourceWithoutCompat && !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) {
+		return ErrRecoveryRequired
+	}
 	pins, err := startHealthPins(ctx, roots.data, proof, plan, h.nodeConfig, h.nodeCA, h.certificate)
 	if err != nil || !pins.pending.Valid() {
 		return ErrRecoveryRequired
