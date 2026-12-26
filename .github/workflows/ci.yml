@@ -359,6 +359,16 @@ jobs:
           for name in TestUpgradeObserverStream TestUpgradeHeartbeatOffers{,/concurrent_enable,/mixed_capacity,/concurrent_offers,/cancel_and_replace,/capacity_and_stale_cleanup} TestUpgradeHeartbeatConstructor TestHeartbeatHandleConcurrency TestHeartbeatHandleIsolation TestOperatorHeartbeatHTTP; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
+      - name: Require inventory approval window checks
+        if: matrix.suite == 'machines'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestTeardownApprovalSessions$' ./internal/machines 2>&1 | tee "$result"
+          for name in TestTeardownApprovalSessions{,/future_requester,/future_second,/stale_authentication,/fresh_pair}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Require checkpoint ownership refusal and recovery
         if: matrix.suite == 'machines'
         run: |

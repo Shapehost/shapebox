@@ -77,8 +77,8 @@ var (
 	// ErrHeadBusy is the chain head lock timing out. It is retryable; the
 	// action's transaction is rolled back (fail closed, design §4.1 and Q11).
 	ErrHeadBusy = errors.New("audit: chain head busy")
-	// ErrCommitWindow rolls back an action whose validity window no longer
-	// covers the final database observation before commit.
+	// ErrCommitWindow rolls back an action if the event timestamp or final
+	// database observation falls outside the validity window.
 	ErrCommitWindow = errors.New("audit: outside action validity window")
 )
 
