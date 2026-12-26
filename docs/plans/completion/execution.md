@@ -11822,3 +11822,23 @@ and installed results for M6-02 and M6-04.
 verified the byte boundary, exact text submission and recovery after a
 mismatched container epoch. The runbook now distinguishes that browser
 fixture from the pending L15 focused-app delivery and replay evidence.
+
+### Database retries and operation traces on 26 December
+
+**S35.** [Acknowledgments and observations](../../reports/s35-database-outage-http-2026-12-14.md#pending-acknowledgments-and-reports-on-26-december)
+replayed after refused and stalled PostgreSQL connections. M7-02 stays open.
+
+**S34.** The HTTP API now records the admitted operation on snapshot delete,
+snapshot and publication restore, publication management, damage fencing
+and the main checkpoint routes. Checkpoint cancellation and deletion IDs
+remain internal. Discovery refresh retains the request trace. The separate
+cold recovery, repair and disposal routes still need review.
+
+PostgreSQL 16.16 race tests matched deletion, cancellation and revocation
+traces to the original operations on replay. The fork test passed synthetic
+admissions through the response writer and exercised actual disclosure
+lookups, including a missing template. The checkpoint middleware test
+covered eight actions with and without command details. The store tests
+checked cancellation and damaged deletion IDs against audit and operation
+records. Telemetry, HTTP API and control-plane tests and integration vet
+passed. Installed log collection, retention and soak evidence remain open.

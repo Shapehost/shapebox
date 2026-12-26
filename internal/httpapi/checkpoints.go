@@ -128,7 +128,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 	if e != nil {
 		machineError(w, e)
 	} else {
-		telemetry.Annotate(r.Context(), telemetry.Correlation{Machine: v.MachineID, Node: v.NodeID}, "checkpoint."+checkpointRouteAction(p))
+		annotateCheckpointAdmission(r, p, &v)
 		writeJSON(w, 202, map[string]any{"checkpoint": v.TenantView(), "replayed": replay})
 	}
 	return true
@@ -589,4 +589,28 @@ func checkpointRouteAction(p []string) string {
 		}
 	}
 	return "other"
+}
+
+// A replay can include commands from other stages. Attribute only the operation
+// for this request, before TenantView removes helper commands. Discovery refresh
+// has no new operation. Cancellation and deletion use the store's admission
+// ID because neither path necessarily sends a helper command.
+func annotateCheckpointAdmission(r *http.Request, p []string, v *machines.CheckpointOperation) {
+	action := checkpointRouteAction(p)
+	c := telemetry.Correlation{Machine: v.MachineID, Node: v.NodeID}
+	switch {
+	case action == "suspend":
+		c.Operation = v.Discovery.Source.SuspendOperationID
+	case action == "resume" && v.ResumeCommand != nil:
+		c.Operation = v.ResumeCommand.OperationID
+	case action == "checkpoint-abort" && v.AbortCommand != nil:
+		c.Operation = v.AbortCommand.OperationID
+	case action == "checkpoint-suspend-abort" && v.SuspendAbortCommand != nil:
+		c.Operation = v.SuspendAbortCommand.OperationID
+	case action == "checkpoint-delete" || action == "cancel":
+		c.Operation = v.AdmissionOperationID
+	case action == "collect" && v.CollectCommand != nil:
+		c.Operation = v.CollectCommand.OperationID
+	}
+	telemetry.Annotate(r.Context(), c, "checkpoint."+action)
 }
