@@ -19,7 +19,7 @@ func TestPublicationJournalRetentionUpgradeAddsOnlyEmptyTables(t *testing.T) {
 	}
 	snapshot := func() string {
 		var out string
-		if e := db.QueryRowContext(ctx, `SELECT to_jsonb(n)::text FROM nodes n WHERE id='existing'`).Scan(&out); e != nil {
+		if e := db.QueryRowContext(ctx, `SELECT (jsonb_build_object('upgrade_heartbeat',NULL) || to_jsonb(n))::text FROM nodes n WHERE id='existing'`).Scan(&out); e != nil {
 			t.Fatal(e)
 		}
 		return out
