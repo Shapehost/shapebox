@@ -105,7 +105,7 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 		_, _, err := checkStartPrefix(in.stage.data, r.journal, proof, plan, len(in.prior), true)
 		return err
 	}
-	if prefix(step) != nil || d.stopped(step) != nil || d.unlock(step) != nil || prefix(step) != nil || d.identity(step, false) != nil {
+	if prefix(step) != nil || d.stopped(step) != nil || prefix(step) != nil || upgradeReviewExpired(step) || d.unlock(step) != nil || prefix(step) != nil || d.identity(step, false) != nil {
 		return ErrRecoveryRequired
 	}
 	from, err := d.reader.clock()

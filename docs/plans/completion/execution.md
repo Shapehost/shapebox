@@ -12894,3 +12894,21 @@ The Linux release rehearsal now exercises the
 [19-file relocation procedure](../../runbooks/release-n-format4.md#relocate-a-linux-amd64-build).
 Both copies must reproduce the original record. Extraction and plan replay
 use the second copy. No release or disk is retained by this workflow.
+
+### Linux release copy and rollback dispatch on 26 December
+
+At 2ca695d6d the [hosted rehearsal](https://github.com/Shapehost/shapebox/actions/runs/51957047523/job/160641624571)
+verified the 19-file copy against the original build stdout. Extraction
+verified 17 files, refused the wrong version and removed scratch. The
+Linux companion remained unexecuted. The record digest was
+`29aeafa7d4c829a9dbf3421b362a7868b750c1df161760999bbc6c23f01175b3`.
+The disposable plan replay matched
+`b9432943b2482d9cd377586a92c2dd2b5be89e9a8e71d180f91213385d82c4d3`.
+Both copies were on the same ephemeral runner.
+
+The [guest handoff](../../runbooks/release-n-lab02-install-tooling.md#prepare-a-disposable-android-build-guest-offline)
+now exports just the verified guest agent on request. Fifteen extraction,
+planning and initramfs tests passed locally. Linux amd64 vet passed for
+[rollback continuity](../../design/upgrade-interruption-review.md#restored-helper-continuity-through-registration-on-26-december).
+The Linux jobs must still exercise the export, archive readback and eight
+additional rollback refusal cases. Installed acceptance remains open.

@@ -289,7 +289,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 				_, _, err = files.confirm(current, restored.forms)
 				return err
 			}
-			return rollback.restart(step, restored, in, proof, plan, pins, agent, helper, generation, protected, stable)
+			return rollback.restart(step, restored, in, proof, plan, pins, agent, helper, generation, health, protected, stable)
 		}
 		if e != nil && dispatched && !lost {
 			// The append checks the journal on both sides of the write.

@@ -1287,3 +1287,18 @@ Systemd can merge compatible jobs. The flag cannot prevent a later
 request, a direct start or a separate freezer write. Independent
 service control remains required throughout the attempt. The installed
 unit restart policy and ordinary installation commands are unchanged.
+
+### Restored helper continuity through registration on 26 December
+
+The [modern rollback dispatch](../../internal/serviceinstall/upgrade_restore_dispatch_linux.go)
+checks the stopped node before contacting the coordinator, after registration
+and listener setup, and after publishing the selector. For resource envelopes
+each check uses the restored writer's continuity callback. It checks the
+agent lock, helper start and cgroup identity on both sides of that callback.
+Before unlocking it rechecks the selector and journal prefix, including
+when the selector changed during the last resource scan.
+
+A missing callback, cancellation or changed observation stops dispatch.
+These checks do not authorize an envelope installation. A full generation
+is still required before release. Safe treatment of failed stopped stack
+probes and installed interruption evidence remain open.

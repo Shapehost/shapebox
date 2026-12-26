@@ -47,9 +47,35 @@ func (l installedRollbackListener) Accept(ctx context.Context) (modernPeer, int,
 	return l.RollbackChannel.Accept(ctx)
 }
 
+// Keep the writer's original restored-helper review through registration
+// and selector publication. Each can block after Stage 1. The installer
+// still owns the agent lock here, so an uncertain sample must stop dispatch.
+func (h helperHealthReview) recheckStoppedRestore(ctx context.Context, proof upgradeHistoricalProof, helper stoppedUpgradeUnits, dev, ino uint64, locked func(context.Context) error) error {
+	envelope := proof.Generation.ResourceEnvelope != nil
+	if h.observe == nil || h.cgroup == nil || locked == nil || dev != proof.Generation.CgroupDevice || ino == 0 || ino == proof.Generation.CgroupInode ||
+		envelope != proof.Installed.Config.ResourceEnvelope || envelope && h.stack.continuity == nil {
+		return ErrRecoveryRequired
+	}
+	sample := func() bool {
+		if upgradeReviewExpired(ctx) || locked(ctx) != nil || upgradeReviewExpired(ctx) {
+			return false
+		}
+		current, err := h.observe(ctx, helper.process.digest, proof.Installed)
+		if err != nil || !helper.sameStoppedStart(current, proof.Host.MemoryTotalBytes) || upgradeReviewExpired(ctx) {
+			return false
+		}
+		device, inode, err := h.cgroup()
+		return err == nil && device == dev && inode == ino && !upgradeReviewExpired(ctx) && locked(ctx) == nil && !upgradeReviewExpired(ctx)
+	}
+	if !sample() || envelope && (h.stack.continuity(ctx, helper, dev, ino) != nil || !sample()) {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
 // Enter only from startRestoredHelper in the active locked writer. A
 // completed rollback still cannot supply a forward upgrade terminal.
-func (m installedModernRollback) restart(ctx context.Context, r *restoredSwap, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, pins upgradeStartPins, agent *stoppedAgent, helper stoppedUpgradeUnits, generation string, locked, stable func(context.Context) error) error {
+func (m installedModernRollback) restart(ctx context.Context, r *restoredSwap, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, pins upgradeStartPins, agent *stoppedAgent, helper stoppedUpgradeUnits, generation string, health helperHealthReview, locked, stable func(context.Context) error) error {
 	if m.prepare == nil || locked == nil || stable == nil || upgradeReviewExpired(ctx) || locked(ctx) != nil {
 		return ErrRecoveryRequired
 	}
@@ -67,15 +93,7 @@ func (m installedModernRollback) restart(ctx context.Context, r *restoredSwap, i
 		reader: nodeHealthReader{readNodeHealthJournal, nodeHealthUsec},
 		live:   runningReportReview{observeRunningUpgrade, runningHelperGeneration},
 		stopped: func(step context.Context) error {
-			current, err := observeStoppedUpgrade(step, helper.process.digest, proof.Installed)
-			if err != nil || !helper.sameStoppedStart(current, proof.Host.MemoryTotalBytes) || locked(step) != nil {
-				return ErrRecoveryRequired
-			}
-			device, inode, err := runningUpgradeCgroup()
-			if err != nil || dev != device || ino != inode {
-				return ErrRecoveryRequired
-			}
-			return nil
+			return health.recheckStoppedRestore(step, proof, helper, dev, ino, locked)
 		},
 		identity: func(step context.Context, posted bool) error {
 			return checkRestoredIdentity(step, in.stage.data, pins, identity, reg, posted)

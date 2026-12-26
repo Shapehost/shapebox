@@ -74,8 +74,10 @@ the pinned image to build a separate host CLI. It checks B.1 twice-built
 outputs and copies the 19 required files to a fresh private directory.
 It checks that copy against the original stdout digest and compares
 the records byte for byte. From the copy it verifies extraction and
-compares the Android builder plan receipt
-with its replay. Only disposable signing is allowed. No guest runs and
+compares the Android builder plan receipt with its replay. It checks the
+exported guest agent against the signed inventory and plan. GNU cpio
+lists the restore initrd and streams its init program for a byte comparison
+with the release bootstrap. Only disposable signing is allowed. No guest runs and
 the workflow uploads no artifacts.
 
 The [release reproduction workflow](../.github/workflows/release-reproduction.yml)

@@ -41,7 +41,7 @@ func (p *dispatchTestPeer) Close() error { p.closed = true; return nil }
 // reply at any boundary must not start another node or retire an uncertain hold.
 func TestModernRestartDispatch(t *testing.T) {
 	phases := []string{"prepare", "listen", "publish", "unlock", "start", "accept", "authorize", "confirm", "release", "operator", "retain", "load", "retire"}
-	for _, fault := range []string{"swap", "helper", "prepare", "observer_registration", "observer_identity_rename", "listen", "publish", "selector", "stopped", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_marker_after", "observer_replaced_state", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"} {
+	for _, fault := range []string{"swap", "helper", "prepare", "observer_registration", "observer_identity_rename", "listen", "publish", "selector", "stopped", "missing_continuity", "registration_drift", "selector_drift", "selector_during_check", "late_cgroup", "late_helper", "late_lock", "continuity_cancel", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_marker_after", "observer_replaced_state", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
@@ -236,6 +236,52 @@ func TestModernRestartDispatch(t *testing.T) {
 				}
 				return peer, pid, nil
 			}}
+			// Exercise the installed stopped callback at every dispatch
+			// boundary. Drift after the continuity read must also block unlock.
+			checks := 0
+			locked := func(step context.Context) error {
+				if fault == "late_lock" && checks == 3 {
+					return ErrRecoveryRequired
+				}
+				return step.Err()
+			}
+			health := helperHealthReview{
+				observe: func(step context.Context, digest string, p Plan) (stoppedUpgradeUnits, error) {
+					if digest != f.helper.process.digest || p.Digest != f.proof.Installed.Digest || step.Err() != nil {
+						t.Fatal("wrong restored observation")
+					}
+					current := f.helper
+					if fault == "late_helper" && checks == 3 {
+						current.process.start++
+					}
+					return current, nil
+				},
+				cgroup: func() (uint64, uint64, error) {
+					ino := f.units.cgroupInode
+					if fault == "late_cgroup" && checks == 3 {
+						ino++
+					}
+					return f.units.cgroupDevice, ino, nil
+				},
+			}
+			if fault != "missing_continuity" {
+				health.stack.continuity = func(step context.Context, helper stoppedUpgradeUnits, dev, ino uint64) error {
+					checks++
+					if step.Err() != nil || checks != stops || helper != f.helper || dev != f.units.cgroupDevice || ino != f.units.cgroupInode {
+						t.Fatal("wrong continuity pins")
+					}
+					if fault == "registration_drift" && checks == 2 || fault == "selector_drift" && checks == 3 {
+						return ErrRecoveryRequired
+					}
+					if fault == "selector_during_check" && checks == 3 {
+						selector.intact = false
+					}
+					if fault == "continuity_cancel" && checks == 3 {
+						cancel()
+					}
+					return nil
+				}
+			}
 			d := modernRestartDispatch{
 				source: f.source, agent: f.agent, helper: f.helper, reader: reader, live: live,
 				protected: func(step context.Context) error { return step.Err() },
@@ -256,16 +302,16 @@ func TestModernRestartDispatch(t *testing.T) {
 					}
 					return nil
 				},
-				stopped: func(context.Context) error {
+				stopped: func(step context.Context) error {
 					stops++
 					if fault == "stopped" {
 						return ErrRecoveryRequired
 					}
-					return nil
+					return health.recheckStoppedRestore(step, f.proof, f.helper, f.units.cgroupDevice, f.units.cgroupInode, locked)
 				},
 				unlock: func(context.Context) error { return record("unlock") },
 				start: func(context.Context) error {
-					if stops < 2 {
+					if stops != 3 || checks != 3 {
 						t.Fatal("start without stopped recheck")
 					}
 					now = w.until
@@ -319,6 +365,18 @@ func TestModernRestartDispatch(t *testing.T) {
 				t.Fatal("did not stop at injected failure", events)
 			}
 			switch fault {
+			case "missing_continuity":
+				if len(events) != 0 || checks != 0 || stops != 1 {
+					t.Fatal("operator contacted without continuity", events)
+				}
+			case "registration_drift":
+				if checks != 2 || !slices.Equal(events, phases[:2]) {
+					t.Fatal("selector published after resource drift", events)
+				}
+			case "selector_drift", "selector_during_check", "late_cgroup", "late_helper", "late_lock", "continuity_cancel":
+				if checks != 3 || !slices.Equal(events, phases[:3]) {
+					t.Fatal("unlocked after resource drift", events)
+				}
 			case "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before":
 				if !drifted || !slices.Equal(events, phases[:slices.Index(phases, "confirm")]) {
 					t.Fatal("expected observer refusal before confirmation", events)

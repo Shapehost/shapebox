@@ -75,8 +75,9 @@ with the LW1 B.1 values:
 
 On a Linux AMD64 builder pass `--linux-go /absolute/path/to/go` to
 `release_n_build.py` for plan, build and check. Use the same option for
-`release_n_extract.py`, Android `plan-v4` and both disposable planner
-commands. The host needs Go 1.27.3 and OpenSSL with Ed25519 support.
+`release_n_extract.py`, Android `plan-v4` and every disposable planner
+invocation, including verification after the disk build. The host needs
+Go 1.27.3 and OpenSSL with Ed25519 support.
 Linux defaults to `/usr/bin/openssl`. The verifier lives at
 `tools/shapebox-linux-amd64` and the record pins `linux_amd64_shapebox_sha256`.
 Omitting the flag selects the existing Darwin ARM64 profile. Keep the
@@ -400,7 +401,7 @@ The inventory also checks the guest agent, APKs, builder and BusyBox.
 
 For a separate **B.3a build only**, use
 [the disposable planner](../../scripts/lab/android_disposable_builder.py)
-from a trusted checkout on the Mac. It prepares a private copy of the
+from a trusted checkout on the coordinator. It prepares a private copy of the
 rootfs builder and a plan. It never creates or contacts a guest.
 The original builder, kernel and archive producers, lab identity list,
 `plan-v4`, installation and runtime admission keep their existing host checks.
@@ -408,10 +409,16 @@ The original builder, kernel and archive producers, lab identity list,
 Use the protected [format 4 build](release-n-format4.md) and independently
 retained B.1 stdout digest. Choose a new absolute `BUNDLE` path outside
 the checkout and release directory under a private parent with no other
-writers. Use the same reviewed checkout and release for both commands.
+writers. Use the same reviewed checkout, release and verifier profile
+for preparation and both verification steps, including the post-build
+comparison. The examples below use a Linux AMD64 coordinator. Set
+`LINUX_GO` to the absolute path of the trusted Go 1.27.3 executable used
+for B.1. For the Darwin ARM64 verifier profile on the Mac, omit
+`--linux-go "$LINUX_GO"` throughout. The guest runs its own
+`candidate-verify` without any coordinator flags.
 
 ```sh
-python3 -IB scripts/lab/android_disposable_builder.py prepare \
+python3 -IB scripts/lab/android_disposable_builder.py prepare --linux-go "$LINUX_GO" \
   --rev "$REV" --day "$DAY" --tools "$TOOLS" \
   --record-sha256 "$RECORD_SHA256" --directory "$BUNDLE"
 ```
@@ -428,7 +435,7 @@ checks the upstream builder. Set `PLAN_SHA256` from the separate stdout
 receipt after review. Never derive it from a bundle received for checking.
 
 ```sh
-python3 -IB scripts/lab/android_disposable_builder.py verify \
+python3 -IB scripts/lab/android_disposable_builder.py verify --linux-go "$LINUX_GO" \
   --rev "$REV" --day "$DAY" --tools "$TOOLS" \
   --record-sha256 "$RECORD_SHA256" --directory "$BUNDLE" \
   --plan-sha256 "$PLAN_SHA256"
@@ -439,6 +446,38 @@ exact generated files. Stop on any failure. A successful check establishes
 neither host approval nor readiness to build. Discard failed bundles and
 generate a fresh UUID for each new run. Never change an existing VM's
 identity or install the copy on the physical parent.
+
+Export the release guest agent on the coordinator. Set `GUEST_AGENT` to
+a new absolute file path outside the release directory and bundle. Use
+an existing parent owned by the current user with mode 0700. Keep the
+path free of symlinks and concurrent writers.
+
+```sh
+python3 -IB scripts/lab/release_n_extract.py --linux-go "$LINUX_GO" \
+  --rev "$REV" --day "$DAY" --tools "$TOOLS" \
+  --record-sha256 "$RECORD_SHA256" --guest-agent-out "$GUEST_AGENT"
+```
+
+Require successful extraction and compare `guest_agent_sha256` in stdout
+with the reviewed B.1 `bin/guest-agent` digest and the plan's guest-agent
+input. Stage only the verified mode 0600 export for that input.
+
+For later restore qualification, use the same checked release directory
+as `R` and a new private output path `INITRD` outside the bundle. On
+Linux with GNU cpio, compare the emitted bootstrap digest with
+`guest_bootstrap_sha256` in the independently verified build record.
+Keep the initrd digest separately for the installed comparison.
+
+```bash
+set -euo pipefail
+python3 -IB scripts/lab/build-guest-initramfs.py "$R/guest-bootstrap" "$INITRD"
+cpio -it --quiet <"$INITRD" | cmp - <(printf '%s\n' dev proc newroot init)
+cpio -i --quiet --to-stdout init <"$INITRD" | cmp - "$R/guest-bootstrap"
+sha256sum "$INITRD"
+```
+
+The initrd belongs to the qualifying node. Keep it out of the six
+B.3a guest build inputs.
 
 Before any separately authorized build, confirm the pinned kernel and
 archive and their provenance. Use only a new isolated Ubuntu 24.04 x86-64
@@ -459,9 +498,9 @@ only the following files, preserving the verified bytes.
 
 | Guest path | Source |
 | --- | --- |
-| `/root/android-build/plan.json` | Reviewed plan from the Mac |
+| `/root/android-build/plan.json` | Reviewed plan from the coordinator |
 | `/root/android-build/build-android-disposable.sh` | Copy from the same verified bundle |
-| `/root/android-build/guest-agent` | Verified B.1 release's `bin/guest-agent` |
+| `/root/android-build/guest-agent` | Verified B.1 `GUEST_AGENT` export |
 | `/root/android-build/redroid14.tar` | Verified ReDroid archive |
 | `/root/android-build/android-text-ime.apk` | Pinned text IME |
 | `/var/lib/agents-cloud/artifacts/vmlinux-6.1.167-android-nft-candidate` | Verified Android kernel |
@@ -475,7 +514,7 @@ Stop if either directory contains any other state. Never remove existing
 files to make this check pass.
 
 From the same trusted checkout on the guest as root, set `PLAN_SHA256`
-from the separately retained Mac receipt over a trusted channel. Run the
+from the separately retained coordinator receipt over a trusted channel. Run the
 following check before authorizing a build.
 
 ```sh
@@ -485,10 +524,10 @@ PATH=/usr/sbin:/usr/bin python3 -IB scripts/lab/android_disposable_admit.py \
 
 This compares the reviewed plan, generated builder, all six input hashes,
 guest identity, OS, required tools, data mount and available resources.
-Retain stdout with the Mac receipt. It records the boot ID and observed
+Retain stdout with the coordinator receipt. It records the boot ID and observed
 headroom. It cannot verify artifact provenance, reserve capacity, prove
 isolation, confirm download availability or approve building. The guest
-relies on the Mac release verification. Stop on any failure, change of
+relies on the coordinator's release verification. Stop on any failure, change of
 boot or change of inputs. Use only a newly prepared plan containing this
 check. Old plans will fail verification.
 
@@ -511,14 +550,14 @@ complete two independent checks and stop on any mismatch.
 
 For the first check, retain the exact `candidate-verify` stdout including
 the final newline. Copy it and the verified manifest into two private,
-single-link regular files with mode 0600 on the Mac outside the bundle.
+single-link regular files with mode 0600 on the coordinator outside the bundle.
 Set `CANDIDATE_RECEIPT` and `MANIFEST` to their respective absolute paths.
 Set `CANDIDATE_NAME` from the directory basename recorded independently
 when the build finished and `MANIFEST_SHA256` from `pins.SHA256SUMS` in
 the separate verification output. Use the original release and bundle variables.
 
 ```sh
-python3 -IB scripts/lab/android_disposable_builder.py verify \
+python3 -IB scripts/lab/android_disposable_builder.py verify --linux-go "$LINUX_GO" \
   --rev "$REV" --day "$DAY" --tools "$TOOLS" \
   --record-sha256 "$RECORD_SHA256" --directory "$BUNDLE" \
   --plan-sha256 "$PLAN_SHA256" --candidate-manifest "$MANIFEST" \
