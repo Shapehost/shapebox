@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read one private Android qualification over a local PostgreSQL socket."""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -36,17 +37,37 @@ def parse(raw):
     return obj
 
 
-def private(path, directory=False):
-    st = path.lstat()
-    kind, mode = (stat.S_ISDIR, 0o700) if directory else (stat.S_ISREG, 0o600)
-    require(kind(st.st_mode) and st.st_uid == os.geteuid() and stat.S_IMODE(st.st_mode) == mode)
-    if not directory:
-        require(st.st_nlink == 1 and 0 < st.st_size <= 4096)
+def check_parent(path, fd):
+    st = os.fstat(fd)
+    require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid()
+            and stat.S_IMODE(st.st_mode) == 0o700 and os.path.samestat(st, path.lstat()))
 
 
-def request(path):
-    private(path)
-    cfg = parse(path.read_bytes())
+def open_parent(stack, path):
+    require(path.is_absolute() and '..' not in path.parts)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    stack.callback(os.close, fd)
+    check_parent(path.parent, fd)
+    return fd
+
+
+def stamp(st, limit):
+    require(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid()
+            and stat.S_IMODE(st.st_mode) == 0o600 and st.st_nlink == 1
+            and 0 < st.st_size <= limit)
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def read_private(path, fd, limit):
+    before = stamp(os.fstat(fd), limit)
+    data = os.pread(fd, limit + 1, 0)
+    require(len(data) == before[2] and before == stamp(os.fstat(fd), limit)
+            and before == stamp(path.lstat(), limit))
+    return before, data
+
+
+def request(data):
+    cfg = parse(data)
     require(cfg.keys() == {'socket', 'port', 'database', 'user', 'schema', 'node'})
     # Reject connection strings, libpq host lists and psql metacommands.
     require(all(isinstance(cfg[k], str) and re.fullmatch('[a-zA-Z_][a-zA-Z_0-9-]{0,62}', cfg[k])
@@ -105,18 +126,36 @@ def read_row(psql, cfg):
 
 
 def capture(args):
-    for path in (args.request, args.capture):
-        require(path.is_absolute() and '..' not in path.parts)
-        private(path.parent, directory=True)
-    require(args.psql.is_absolute() and not os.path.lexists(args.capture))
-    raw = read_row(args.psql, request(args.request))
-    # Never overwrite an earlier observation, even if it appeared during psql.
-    with os.fdopen(os.open(args.capture, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb') as out:
-        os.fchmod(out.fileno(), 0o600)
-        out.write(raw)
-        out.flush()
-        os.fsync(out.fileno())
-    return hashlib.sha256(raw).hexdigest()
+    with ExitStack() as stack:
+        src = open_parent(stack, args.request)
+        dst = open_parent(stack, args.capture)
+        require(args.psql.is_absolute() and not os.path.lexists(args.capture))
+        initial = stamp(args.request.lstat(), 4096)
+        fd = os.open(args.request.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=src)
+        stack.callback(os.close, fd)
+        snapshot = read_private(args.request, fd, 4096)
+        require(snapshot[0] == initial)
+        raw = read_row(args.psql, request(snapshot[1]))
+
+        def check_inputs():
+            check_parent(args.request.parent, src)
+            check_parent(args.capture.parent, dst)
+            require(read_private(args.request, fd, 4096) == snapshot)
+
+        check_inputs()
+        # Leave partial evidence in place on any error. Never retry a capture.
+        flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW
+        out = os.open(args.capture.name, flags, 0o600, dir_fd=dst)
+        stack.callback(os.close, out)
+        os.fchmod(out, 0o600)
+        require(os.write(out, raw) == len(raw))
+        written = stamp(os.fstat(out), 65536)
+        os.fsync(out)
+        os.fsync(dst)
+        check_inputs()
+        saved, data = read_private(args.capture, out, 65536)
+        require(saved == written and data == raw)
+    return hashlib.sha256(data).hexdigest()
 
 
 def main(argv=None):

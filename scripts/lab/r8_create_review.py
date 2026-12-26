@@ -21,23 +21,28 @@ timing or deletion evidence remains incomplete. Exit 0 means the supplied
 observations are consistent. This cannot authenticate evidence, diagnose a
 timeout, establish an elapsed-time bound, or authorize cleanup or retries.
 """
+from collections import Counter
 import json
 import sys
 
 
 MAX_LINE = 2048
 MAX_MS = (2**63 - 1) // 1_000_000  # Go time.Duration in whole milliseconds
-# Maximum visits per item during one ordinary launch. Each disk has
-# setup and sync work both before and after verification.
-VISITS = {
-    'setup': {'workspace': 3, 'root': 2, 'data': 2},
-    'copy': {'firecracker': 1, 'jailer': 1, 'kernel': 1, 'initrd': 1},
-    'clone': {'root': 1, 'data': 1},
-    'root_verify': {'root': 1},
-    'data_verify': {'data': 1},
-    'sync': {'root': 2, 'data': 2, 'directories': 1},
-}
-STEPS = tuple(VISITS)
+
+
+# Match startPersistentSessionGuardedBoot, bootArtifacts and
+# reflinkPinnedTimed for a fresh create. The optional initrd follows
+# both disks. Including it gives the largest possible copy count.
+def disk_steps(item):
+    return (('setup', item), ('clone', item), ('sync', item),
+            (item + '_verify', item), ('setup', item), ('sync', item))
+
+
+LAUNCH = (('setup', 'workspace'), ('copy', 'firecracker'), ('copy', 'jailer'),
+          ('setup', 'workspace'), ('copy', 'kernel'), *disk_steps('root'),
+          *disk_steps('data'), ('copy', 'initrd'), ('sync', 'directories'),
+          ('setup', 'workspace'))
+STEPS = tuple(dict.fromkeys(step for step, _ in LAUNCH))
 INTERVAL_FIELDS = {'active_item', 'active_ms', 'longest_step', 'longest_item', 'longest_ms'}
 STEP_FIELDS = tuple(step + '_ms' for step in STEPS)
 LEGACY_FIELDS = {'msg', 'path', 'step', 'entry_budget_ms', 'elapsed_ms', 'unwind_ms', *STEP_FIELDS}
@@ -66,16 +71,15 @@ def require_snapshot(row, expected):
     require(all(type(row[k]) is type(v) for k, v in expected.items()))
 
 
-def check_intervals(event):
+def check_intervals(event, prefix, visits):
     step, item = event['step'], event['active_item']
     other, other_item = event['longest_step'], event['longest_item']
-    require(type(item) is str and item in VISITS[step])
-    require(other in STEPS and type(other_item) is str and other_item in VISITS[other])
+    require((other, other_item) in prefix)
     active, longest = event['active_ms'], event['longest_ms']
     require(type(active) is int and type(longest) is int and 0 <= active <= longest <= MAX_MS)
     require(active <= event[step + '_ms'] and longest <= event[other + '_ms'])
     if step == other:
-        if item == other_item and VISITS[step][item] == 1:
+        if item == other_item and prefix.count((step, item)) == 1:
             require(active == longest)
         # Repeated labels can describe different intervals. Equal rounded
         # durations with the same label might describe just one interval.
@@ -85,8 +89,8 @@ def check_intervals(event):
     # Each interval is strictly shorter than longest + 1 ms. The active
     # interval has its own tighter bound. Category totals are floored only
     # after addition, so several sub-millisecond intervals can sum to 1 ms.
-    for name, visits in VISITS.items():
-        limit = sum(visits.values()) * (longest + 1)
+    for name, count in visits.items():
+        limit = count * (longest + 1)
         if name == step:
             limit -= longest - active
         require(event[name + '_ms'] < limit)
@@ -103,9 +107,17 @@ def check_artifact(event):
     # launchStageTimer sums each category before flooring to milliseconds.
     # The six category totals partition elapsed time, excluding unwind.
     # A blocking call can outlast the remaining budget.
-    require(0 <= event['elapsed_ms'] - sum(event[k] for k in STEP_FIELDS) < len(STEPS))
+    # Repeated labels and legacy totals do not identify a unique stop
+    # position. Use the latest possible one so every earlier stop fits.
+    matches = [i for i, (step, item) in enumerate(LAUNCH, 1)
+               if step == event['step'] and ('active_item' not in event or item == event['active_item'])]
+    require(matches)
+    prefix = LAUNCH[:matches[-1]]
+    visits = Counter(step for step, _ in prefix)
+    require(all(event[step + '_ms'] == 0 for step in STEPS if step not in visits))
+    require(0 <= event['elapsed_ms'] - sum(event[k] for k in STEP_FIELDS) < len(visits))
     if 'active_item' in event:
-        check_intervals(event)
+        check_intervals(event, prefix, visits)
 
 
 def review(stream):
