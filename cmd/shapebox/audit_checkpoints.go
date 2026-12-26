@@ -26,16 +26,31 @@ type checkpointRetention struct {
 // A match says nothing about holds or permission to remove any event.
 var errAuditAgeCut = errors.New("proposed audit cut conflicts with event ages or the snapshot contains future events. Omit --require-exact-age-cut to review counts")
 
-func requireExactAgeCutFlag(flags *flag.FlagSet, usage string) *bool {
+// A later argument must never turn off a requested review.
+func auditSwitch(flags *flag.FlagSet, name string) *bool {
 	var enabled bool
-	flags.BoolFunc("require-exact-age-cut", "require the proposed cut to match the 400-day event cutoff", func(value string) error {
+	flags.BoolFunc(name, "", func(value string) error {
 		if enabled || value != "true" {
-			return errors.New(usage)
+			return errors.New("invalid audit option")
 		}
 		enabled = true
 		return nil
 	})
 	return &enabled
+}
+
+func auditTimeout(flags *flag.FlagSet) *time.Duration {
+	timeout := 10 * time.Minute
+	seen := false
+	flags.Func("timeout", "overall time limit", func(value string) error {
+		d, err := time.ParseDuration(value)
+		if err != nil || d <= 0 || seen {
+			return errors.New("invalid audit timeout")
+		}
+		timeout, seen = d, true
+		return nil
+	})
+	return &timeout
 }
 
 func exactAuditAgeCut(cut *audit.ExpiryReview) bool {
@@ -72,24 +87,10 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 			return nil
 		})
 	}
-	boundary := flags.Bool("retention-boundary", false, "compare the expired prefix in the same snapshot")
-	exactAge := requireExactAgeCutFlag(flags, checkpointUsage)
-	var pinRows bool
-	flags.BoolFunc("rows-pin", "compute the expected offline row digest", func(value string) error {
-		if pinRows || value != "true" {
-			return errors.New(checkpointUsage)
-		}
-		pinRows = true
-		return nil
-	})
-	var pinRetained bool
-	flags.BoolFunc("retained-rows-pin", "also hash the proposed retained suffix", func(value string) error {
-		if pinRetained || value != "true" {
-			return errors.New(checkpointUsage)
-		}
-		pinRetained = true
-		return nil
-	})
+	boundary := auditSwitch(flags, "retention-boundary")
+	exactAge := auditSwitch(flags, "require-exact-age-cut")
+	pinRows := auditSwitch(flags, "rows-pin")
+	pinRetained := auditSwitch(flags, "retained-rows-pin")
 	var cut *int64
 	flags.Func("proposed-cut", "review a hypothetical cut through a signed sequence", func(value string) error {
 		seq, err := strconv.ParseInt(value, 10, 64)
@@ -110,11 +111,11 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 		previous = seq
 		return nil
 	})
-	timeout := flags.Duration("timeout", 10*time.Minute, "database verification timeout")
-	if flags.Parse(args) != nil || flags.NArg() != 0 || (*boundary && cut != nil) || ((pinRows || *exactAge) && cut == nil) || *timeout <= 0 || database == "" || path == "" {
+	timeout := auditTimeout(flags)
+	if flags.Parse(args) != nil || flags.NArg() != 0 || (*boundary && cut != nil) || ((*pinRows || *exactAge) && cut == nil) || *timeout <= 0 || database == "" || path == "" {
 		return errors.New(checkpointUsage)
 	}
-	if pinRetained && (!pinRows || !*exactAge || cut == nil || *cut == math.MaxInt64) {
+	if *pinRetained && (!*pinRows || !*exactAge || cut == nil || *cut == math.MaxInt64) {
 		return errors.New(checkpointUsage)
 	}
 	if previous != 0 && (cut == nil || previous > *cut) {
@@ -156,11 +157,11 @@ func auditVerifyCheckpoints(args []string, out io.Writer) error {
 	var rowsPin, retainedPin *audit.RowsPin
 	if cut != nil {
 		var expiry audit.ExpiryReview
-		if pinRetained {
+		if *pinRetained {
 			var rows, suffix audit.RowsPin
 			expiry, rows, suffix, err = audit.ReviewDatabaseExpiryWithRetainedPin(ctx, db, id, first, records, previous, *cut)
 			rowsPin, retainedPin = &rows, &suffix
-		} else if pinRows {
+		} else if *pinRows {
 			var rows audit.RowsPin
 			expiry, rows, err = audit.ReviewDatabaseExpiryWithRowsPin(ctx, db, id, first, records, previous, *cut)
 			rowsPin = &rows
