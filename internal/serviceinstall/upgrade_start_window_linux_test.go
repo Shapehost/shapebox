@@ -2,6 +2,7 @@ package serviceinstall
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -28,6 +29,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 		"late_exchange", "canceled", "late_deadline",
 		"stage_one_missing", "stage_one_restart", "stage_one_forwarding",
 		"stopped_memory", "host_memory", "before_dispatch", "after_dispatch",
+		"agent_lock_missing", "agent_lock_lost", "agent_lock_downgraded",
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newLockedCatalogFixture(t, "initial")
@@ -135,6 +137,26 @@ func TestUpgradeStartWindow(t *testing.T) {
 			write(j.pending, marker, 0400)
 			write(state+"lock", nil, 0600)
 			write(identity, []byte("identity"), 0600)
+			stateDir, err := os.Open(state)
+			journalOK(t, err)
+			defer stateDir.Close()
+			lock, err := pinUpgradeAgentLock(stateDir)
+			journalOK(t, err)
+			defer func() {
+				if lock.held != nil {
+					journalOK(t, lock.close())
+				}
+			}()
+			// A separate open file description must be excluded until dispatch.
+			other, err := os.OpenFile(state+"lock", os.O_RDWR, 0)
+			journalOK(t, err)
+			defer other.Close()
+			excluded := func() {
+				t.Helper()
+				if err := unix.Flock(int(other.Fd()), unix.LOCK_SH|unix.LOCK_NB); !errors.Is(err, unix.EWOULDBLOCK) {
+					t.Fatal("stopped agent lock was not exclusive", err)
+				}
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			now := window.from
@@ -160,6 +182,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 				verifiedGeneration = hash([]byte("other generation"))
 			}
 			w := upgradeStartWindow{
+				agentLock:          lock,
 				verifiedGeneration: verifiedGeneration,
 				verified:           verified, reader: reader, certificate: cert,
 				accept: func(step context.Context) (int, error) {
@@ -201,12 +224,17 @@ func TestUpgradeStartWindow(t *testing.T) {
 					return nil
 				},
 				stopped: func(_ context.Context, digest string, installed Plan) (stoppedUpgradeUnits, error) {
+					excluded()
 					stops++
 					if digest != proc.digest || installed.Agent.SHA256 != digest || starts != 0 {
 						t.Fatal("wrong stopped observation")
 					}
 					if stops == 2 {
 						switch name {
+						case "agent_lock_lost":
+							journalOK(t, unix.Flock(int(lock.held.Fd()), unix.LOCK_UN))
+						case "agent_lock_downgraded":
+							journalOK(t, unix.Flock(int(lock.held.Fd()), unix.LOCK_SH|unix.LOCK_NB))
 						case "stopped_drift":
 							before.node.changed++
 						case "host_memory":
@@ -220,6 +248,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 					return before, nil
 				},
 				capture: func(step context.Context) (nodeHealthAttempt, error) {
+					excluded()
 					captures++
 					if stops != 1 {
 						t.Fatal("baseline outside stopped observations")
@@ -242,6 +271,10 @@ func TestUpgradeStartWindow(t *testing.T) {
 					return a, nil
 				},
 				start: func(step context.Context) error {
+					if lock.held != nil {
+						t.Fatal("agent lock retained at dispatch")
+					}
+					journalOK(t, unix.Flock(int(other.Fd()), unix.LOCK_EX|unix.LOCK_NB))
 					starts++
 					if _, ok := step.Deadline(); !ok || stops != 2 || captures != 1 || starts != 1 {
 						t.Fatal("start without bounded stopped review")
@@ -449,6 +482,9 @@ func TestUpgradeStartWindow(t *testing.T) {
 					return writer.recordVerified(step, (*os.File).Sync)
 				}
 			}
+			if name == "agent_lock_missing" {
+				w.agentLock = nil
+			}
 			if name == "release_missing" {
 				w.release = nil
 			}
@@ -519,6 +555,14 @@ func TestUpgradeStartWindow(t *testing.T) {
 			case "record_error":
 				if records != 1 || waits != 0 {
 					t.Fatal("continued after failed record")
+				}
+			case "agent_lock_missing":
+				if stops != 0 || captures != 0 || starts != 0 {
+					t.Fatal("continued without the original agent lock")
+				}
+			case "agent_lock_lost", "agent_lock_downgraded":
+				if stops != 2 || captures != 1 || starts != 0 {
+					t.Fatal("unexpected dispatch after loss of agent exclusion", stops, captures, starts)
 				}
 			case "stage_one_missing", "stage_one_restart", "stage_one_forwarding":
 				if captures != 0 || starts != 0 {

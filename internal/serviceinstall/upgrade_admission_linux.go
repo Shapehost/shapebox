@@ -6,7 +6,27 @@ import (
 	"reflect"
 )
 
-func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServiceRoots, before *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, helper upgradeHelperProcess, in upgradeCompletionInput, control *upgradeFreezerControl, timer *upgradeReviewClock, observe func(context.Context) (stoppedUpgradeUnits, error), closed *freezePrefix) (stoppedUpgradeUnits, error) {
+// The installed caller owns the original stopped agent descriptors from
+// admission closure through the final pre-start check, including rollback.
+type stoppedAgent struct {
+	identity *upgradeReportMarker
+	lock     *upgradeAgentLock
+}
+
+func (a *stoppedAgent) close() {
+	if a.lock != nil && a.lock.held != nil {
+		a.lock.close()
+	}
+	if a.identity != nil {
+		a.identity.close()
+	}
+}
+
+func (a *stoppedAgent) intact() bool {
+	return a.identity != nil && a.lock.matches(a.identity.state)
+}
+
+func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServiceRoots, before *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, helper upgradeHelperProcess, in upgradeCompletionInput, control *upgradeFreezerControl, timer *upgradeReviewClock, observe func(context.Context) (stoppedUpgradeUnits, error), closed *freezePrefix, agent *stoppedAgent) (stoppedUpgradeUnits, error) {
 	var zero stoppedUpgradeUnits
 	data := roots.data
 	staged, err := stagedAdmission(data, before, proof, plan)
@@ -17,13 +37,9 @@ func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServic
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
-	var identity *upgradeReportMarker
-	var lock *upgradeAgentLock
-	defer func() {
-		if identity != nil {
-			identity.close()
-		}
-	}()
+	if agent == nil || agent.identity != nil || agent.lock != nil {
+		return zero, ErrRecoveryRequired
+	}
 	var captured *freezePrefix
 	recording := false
 	check := func(step context.Context) error {
@@ -37,8 +53,8 @@ func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServic
 				return ErrRecoveryRequired
 			}
 		}
-		if identity != nil {
-			fresh, e := lockedReopenIdentity(step, data, pins, lock)
+		if identity := agent.identity; identity != nil {
+			fresh, e := lockedReopenIdentity(step, data, pins, agent.lock)
 			if e != nil {
 				return ErrRecoveryRequired
 			}
@@ -63,10 +79,11 @@ func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServic
 		},
 		record: func(step context.Context, stable func(context.Context) error) error {
 			var e error
-			identity, lock, e = pinReopenIdentity(step, data, pins)
+			agent.identity, agent.lock, e = pinReopenIdentity(step, data, pins)
 			if e != nil || stable(step) != nil {
 				return ErrRecoveryRequired
 			}
+			identity, lock := agent.identity, agent.lock
 			recording = true
 			advanced, e := recordAdmissionClosed(step, in.stage, staged, proof, plan, stable, lock.syncAdmission(identity.state, (*os.File).Sync))
 			if e != nil {
@@ -90,10 +107,7 @@ func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServic
 	// stop.run repeats the service and identity checks after record returns.
 	// Keep cooperating clients excluded through that final observation.
 	result, err := stop.run(ctx, proof, helper)
-	if lock != nil && lock.close() != nil {
-		return zero, ErrRecoveryRequired
-	}
-	if err != nil || captured == nil {
+	if err != nil || captured == nil || !agent.intact() {
 		return zero, ErrRecoveryRequired
 	}
 	*closed = *captured

@@ -11135,3 +11135,16 @@ At `bf2465885` the [Linux nodeclient log](https://github.com/Shapehost/shapebox/
 records explicit portable and worker passes for the decoder evidence
 contract. That revision used a copied journal and simulated memory.
 Direct journal readback in #1388 requires its own result.
+
+### Stopped agent through node startup on 26 December
+
+S08 now retains the [agent lock](../../design/upgrade-report.md#first-heartbeat-during-node-startup)
+from admission closure through the helper transition and stopped
+sequence capture. Linux amd64 vet and test compilation for serviceinstall
+and shell syntax passed. The Linux job must still exercise lock loss
+around the pending rename and between directory syncs, contention during
+sequence capture, release at startup and release after writer death.
+Installed service control and recovery remain open.
+
+The earlier Linux results at `b83c0c0ad` and `bf2465885` each reached
+20 passing checks in the PR summary. They predate this change.

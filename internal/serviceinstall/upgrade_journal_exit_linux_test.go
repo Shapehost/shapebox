@@ -59,10 +59,22 @@ func killJournalWriter(t *testing.T, root string, input journalExitInput) {
 		other.Close()
 		t.Fatal("second installer acquired DATA while writer paused")
 	}
+	var other *os.File
+	if input.Reopen != nil {
+		other, err = os.Open(filepath.Join(root, "service-agent", "lock"))
+		journalOK(t, err)
+		defer other.Close()
+		if syscall.Flock(int(other.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != syscall.EWOULDBLOCK {
+			t.Fatal("writer lost exclusive agent lock")
+		}
+	}
 	journalOK(t, cmd.Process.Kill())
 	err = cmd.Wait()
 	if exit, ok := err.(*exec.ExitError); !ok || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL || ctx.Err() != nil {
 		t.Fatalf("unexpected writer exit: %v, context %v", err, ctx.Err())
+	}
+	if other != nil {
+		journalOK(t, syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
 	}
 }
 

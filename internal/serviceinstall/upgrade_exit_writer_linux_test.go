@@ -144,6 +144,6 @@ func runMarkerExitWriter(t *testing.T, data *os.File, snapshot *upgradeJournalSn
 		return nil
 	}
 	check := func(ctx context.Context) error { return ctx.Err() }
-	_, _, err = recordUpgradeReopen(t.Context(), stage, snapshot, proof, plan, check, syncFile)
+	_, _, err = recordUpgradeReopen(t.Context(), stage, snapshot, proof, plan, check, syncFile, fixtureReopenLock(t, data))
 	t.Fatalf("reopen returned before process death (%v)", err)
 }

@@ -20,6 +20,7 @@ import (
 type prepareUpgradeHeartbeat func(context.Context, upgradegrant.HeartbeatRegistration) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error)
 
 type upgradeStartWindow struct {
+	agentLock                                       *upgradeAgentLock
 	verifiedGeneration                              string
 	release                                         func(context.Context, int, upgradegrant.Publication) error
 	accept                                          func(context.Context) (int, error)
@@ -42,7 +43,7 @@ type upgradeStartWindow struct {
 // must register the attempt independently before the startup grant and return
 // a waiter for the committed control-plane observation, independent of agent files.
 // Failure here never authorizes retry or automatic rollback.
-func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, in upgradeCompletionInput) (upgradegrant.Terminal, error) {
+func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, in upgradeCompletionInput, agent *stoppedAgent) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
 	if roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return zero, ErrRecoveryRequired
@@ -86,8 +87,17 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return zero, ErrRecoveryRequired
 	}
 	in.target = target
-	identity, err := checkReopenIdentity(ctx, roots.data, pins)
+	if agent == nil || !agent.intact() {
+		return zero, ErrRecoveryRequired
+	}
+	identity, lock := agent.identity, agent.lock
+	fresh, err := lockedReopenIdentity(ctx, roots.data, pins, lock)
 	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	same := fresh.fileStamp == identity.fileStamp && fresh.stateStamp == identity.stateStamp && bytes.Equal(fresh.raw, identity.raw)
+	fresh.close()
+	if !same {
 		return zero, ErrRecoveryRequired
 	}
 
@@ -103,7 +113,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return ErrRecoveryRequired
 		}
 		defer current.close()
-		if current.fileStamp != identity.fileStamp || current.stateStamp.Dev != identity.stateStamp.Dev || current.stateStamp.Ino != identity.stateStamp.Ino || !bytes.Equal(current.raw, identity.raw) {
+		if !lock.matches(current.state) || current.fileStamp != identity.fileStamp || current.stateStamp.Dev != identity.stateStamp.Dev || current.stateStamp.Ino != identity.stateStamp.Ino || !bytes.Equal(current.raw, identity.raw) {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -122,7 +132,6 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return e
 	})
 	if err != nil {
-		identity.close()
 		return zero, ErrRecoveryRequired
 	}
 	stillStopped := func(step context.Context) error {
@@ -217,7 +226,6 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	})
 	swappedAt := time.Now().UTC()
 	if err != nil || swappedAt.Before(in.prior[len(in.prior)-1]) {
-		identity.close()
 		return zero, ErrRecoveryRequired
 	}
 	in.forms = forms
@@ -260,7 +268,6 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	before, from, err := dispatch.run(ctx, installed, proof.Generation.BootID)
 	at := time.Now().UTC()
 	if err != nil || started == nil || at.Before(in.prior[len(in.prior)-1]) {
-		identity.close()
 		return zero, ErrRecoveryRequired
 	}
 	in.prior = append(in.prior, at)
@@ -283,7 +290,6 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 	}
 	verified, verifiedGeneration, err := health.verify(ctx, proof, plan, target, original, from, protected, recordHelper)
 	if err != nil || afterHelper == nil {
-		defer identity.close()
 		if err == nil || afterHelper != nil || inode == 0 || upgradeReviewExpired(ctx) || swapCheck(ctx) != nil {
 			return zero, ErrRecoveryRequired
 		}
@@ -310,7 +316,6 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 
 	in.prior = append(in.prior, time.Now().UTC())
 	if in.prior[len(in.prior)-1].Before(in.prior[len(in.prior)-2]) {
-		identity.close()
 		return zero, ErrRecoveryRequired
 	}
 	check := func(step context.Context) error {
@@ -323,8 +328,9 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		return nil
 	}
-	advanced, marker, err := recordUpgradeReopen(ctx, in.stage, afterHelper, proof, plan, check, (*os.File).Sync)
+	advanced, marker, err := recordUpgradeReopen(ctx, in.stage, afterHelper, proof, plan, check, (*os.File).Sync, lock)
 	identity.close()
+	agent.identity = nil
 	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
@@ -376,6 +382,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 	}
 	w := upgradeStartWindow{
+		agentLock:          lock,
 		verifiedGeneration: verifiedGeneration, verified: verified, certificate: certificate, prepare: prepare,
 		accept: func(step context.Context) (int, error) {
 			var pid int
@@ -404,7 +411,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		recordVerified: record(pin.recordVerified, false),
 		stopped:        observeStoppedUpgrade,
 		capture: func(step context.Context) (nodeHealthAttempt, error) {
-			return captureNodeHealth(step, roots.data, proof, plan, nodeConfig, nodeCA, certificate)
+			return captureNodeHealth(step, roots.data, proof, plan, nodeConfig, nodeCA, certificate, lock)
 		},
 		start: func(step context.Context) error {
 			mayRecordFailure = true
@@ -501,8 +508,9 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	if err != nil {
 		return "", ErrRecoveryRequired
 	}
+	dispatched := false
 	owned := func(step context.Context) bool {
-		return !upgradeReviewExpired(step) && roots.intact() && w.exclusive(step) == nil && roots.intact() && !upgradeReviewExpired(step)
+		return (dispatched || w.agentLock.matches(marker.state)) && !upgradeReviewExpired(step) && roots.intact() && w.exclusive(step) == nil && roots.intact() && !upgradeReviewExpired(step)
 	}
 	if !owned(ctx) {
 		return "", ErrRecoveryRequired
@@ -549,21 +557,25 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	if err != nil || !second.sameStoppedStart(first, proof.Host.MemoryTotalBytes) || !valid() {
 		return "", ErrRecoveryRequired
 	}
-	lock, err := pinUpgradeAgentLock(marker.state)
-	if err != nil {
+	lock := w.agentLock
+	if !lock.matches(marker.state) {
 		return "", ErrRecoveryRequired
 	}
 	current, err := startIdentityStamp(marker)
 	ready := err == nil && current == identity && lock.parent == marker.stateStamp && cleanUpgradeStart(marker.state) && lock.matches(marker.state)
-	if lock.close() != nil || !ready || !roots.intact() {
+	if !ready || !roots.intact() {
 		return "", ErrRecoveryRequired
 	}
 	// A synchronous start must bracket the invocation. The earlier journal
 	// baseline includes time spent inspecting the stopped services.
 	dispatch, err := w.reader.clock()
-	if err != nil || upgradeReviewExpired(ctx) || w.start(ctx) != nil {
+	if err != nil || !roots.intact() || !lock.matches(marker.state) || upgradeReviewExpired(ctx) {
 		return "", ErrRecoveryRequired
 	}
+	if lock.close() != nil || w.start(ctx) != nil {
+		return "", ErrRecoveryRequired
+	}
+	dispatched = true
 	returned, err := w.reader.clock()
 	if err != nil || !valid() || w.recordStarted(ctx) != nil || !valid() {
 		return "", ErrRecoveryRequired

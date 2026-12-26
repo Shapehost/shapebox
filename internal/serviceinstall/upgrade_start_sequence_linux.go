@@ -41,11 +41,9 @@ func cleanUpgradeStart(state *os.File) bool {
 	return upgradeAgentRecordAbsent(state, "revoked.json") && upgradeAgentRecordAbsent(state, nodeHealthAckName) && upgradeAgentRecordAbsent(state, nodeHealthAckName+".tmp")
 }
 
-// Observe the persisted sequence under the same exclusive lock as the
-// agent. Never open a client here: that could initialize or rewrite state.
-// The caller keeps service ownership and DATA locked after we drop the
-// agent lock, including the interval before the controlled node start.
-func captureUpgradeStart(ctx context.Context, data *os.File, pins upgradeStartPins, baseline func(context.Context) (nodeHealthBaseline, error)) (attempt nodeHealthAttempt, err error) {
+// Borrow the stopped agent lock across sequence capture. Only the
+// caller dispatching the node start may release it on the forward path.
+func captureLockedUpgradeStart(ctx context.Context, data *os.File, pins upgradeStartPins, lock *upgradeAgentLock, baseline func(context.Context) (nodeHealthBaseline, error)) (nodeHealthAttempt, error) {
 	var zero nodeHealthAttempt
 	if upgradeReviewExpired(ctx) || data == nil || baseline == nil || !pins.pending.Valid() || pins.certificate == [32]byte{} ||
 		len(pins.nodeCA) > nodepki.MaxPEMBytes || hash(pins.nodeCA) != pins.nodeCAHash || !pins.expires.After(time.Now()) {
@@ -64,15 +62,9 @@ func captureUpgradeStart(ctx context.Context, data *os.File, pins upgradeStartPi
 	if !ok || pending != pins.pending {
 		return zero, ErrRecoveryRequired
 	}
-	lock, err := pinUpgradeAgentLock(marker.state)
-	if err != nil {
+	if !lock.matches(marker.state) {
 		return zero, ErrRecoveryRequired
 	}
-	defer func() {
-		if lock.close() != nil || upgradeReviewExpired(ctx) {
-			attempt, err = zero, ErrRecoveryRequired
-		}
-	}()
 	identity, err := openUpgradeAgentRecord(data, upgradeIdentityName)
 	if err != nil {
 		return zero, ErrRecoveryRequired
@@ -103,25 +95,10 @@ func captureUpgradeStart(ctx context.Context, data *os.File, pins upgradeStartPi
 	if err != nil || end != root || current.stateStamp != marker.stateStamp || last.stateStamp != marker.stateStamp ||
 		current.fileStamp != identity.fileStamp || last.fileStamp != marker.fileStamp ||
 		!bytes.Equal(identity.raw, current.raw) || !bytes.Equal(marker.raw, last.raw) || !cleanUpgradeStart(last.state) ||
-		!lock.matches(last.state) || !expires.After(time.Now()) {
+		!lock.matches(last.state) || !expires.After(time.Now()) || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
 	return nodeHealthAttempt{b, sequence, startOrigin(pins.node, root, marker)}, nil
-}
-
-// Refuse a busy or unusable stopped agent before writing reopening intent.
-// Retain the identity descriptor across publication. The later capture still
-// takes the lock again and establishes the authoritative sequence.
-func checkReopenIdentity(ctx context.Context, data *os.File, pins upgradeStartPins) (*upgradeReportMarker, error) {
-	identity, lock, err := pinReopenIdentity(ctx, data, pins)
-	if err != nil {
-		return nil, ErrRecoveryRequired
-	}
-	if lock.close() != nil {
-		identity.close()
-		return nil, ErrRecoveryRequired
-	}
-	return identity, nil
 }
 
 // The admission writer retains both descriptors across publication. A

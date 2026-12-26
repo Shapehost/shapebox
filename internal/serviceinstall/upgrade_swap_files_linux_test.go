@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -83,6 +84,11 @@ func testUpgradeFileReplacement(t *testing.T, name string, restore bool) {
 	if name == "residue" {
 		journalOK(t, exclusive(staged[len(staged)-1], []byte("retain"), 0600))
 	}
+	state := filepath.Join(data.Name(), "service-agent")
+	if name == "stable" {
+		journalOK(t, os.Mkdir(state, 0700))
+		journalOK(t, os.Chown(state, int(UID), int(GID)))
+	}
 	journalOK(t, unix.Flock(int(data.Fd()), unix.LOCK_EX|unix.LOCK_NB))
 	roots, err := lockUpgradeServiceRoots(data, units, config, units.Name(), config.Name())
 	journalOK(t, err)
@@ -153,6 +159,22 @@ func testUpgradeFileReplacement(t *testing.T, name string, restore bool) {
 		}
 		return nil
 	}
+	var checked []bool
+	if name == "stable" {
+		// The same agent lock must exclude a second opener before the first
+		// write, across every sync and after the final directory sync.
+		probe, guarded, release := admissionLockProbe(t, ctx, data, state, strings.Repeat("a", 32), "agent_exclusion", syncFile)
+		defer release()
+		syncFile = guarded
+		checked = make([]bool, len(order)+1)
+		check = func(step context.Context) error {
+			if err := probe(step); err != nil {
+				return err
+			}
+			checked[syncs] = true
+			return nil
+		}
+	}
 	var after upgradeFormScan
 	if restore {
 		after, err = restoreUpgradeFiles(ctx, roots, files, before, digest, check, syncFile)
@@ -193,6 +215,11 @@ func testUpgradeFileReplacement(t *testing.T, name string, restore bool) {
 	}
 	if syncs != wantSyncs {
 		t.Fatal("unexpected sync count", syncs, wantSyncs)
+	}
+	for i, ok := range checked {
+		if !ok {
+			t.Fatal("missing agent exclusion check after sync count", i)
+		}
 	}
 	for i, path := range paths {
 		body := initial[path]

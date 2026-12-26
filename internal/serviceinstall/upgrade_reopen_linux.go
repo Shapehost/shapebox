@@ -13,14 +13,14 @@ import (
 // Never enter from restart. The caller holds DATA and excludes other
 // service operations from the verified helper through controlled startup.
 // Even a failed creation can leave reopening evidence. Never retry here.
-func recordUpgradeReopen(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
-	return advanceStoppedJournal(ctx, s, authenticated, proof, plan, 9, check, syncFile)
+func recordUpgradeReopen(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, check func(context.Context) error, syncFile func(*os.File) error, lock *upgradeAgentLock) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
+	return appendStoppedJournal(ctx, s, authenticated, proof, plan, 9, false, check, syncFile, lock)
 }
 
 // Each step from intent through reopening appends exclusively
 // to the same authenticated attempt. Only reopening may publish a marker.
 func advanceStoppedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
-	return appendStoppedJournal(ctx, s, authenticated, proof, plan, next, false, check, syncFile)
+	return appendStoppedJournal(ctx, s, authenticated, proof, plan, next, false, check, syncFile, nil)
 }
 
 // The active caller must establish rollback safety under the original
@@ -31,11 +31,11 @@ func recordRollbackIntent(ctx context.Context, s *terminalStage, authenticated *
 	}
 	last := authenticated.attempts[len(authenticated.attempts)-1]
 	count := len(authenticated.records[last]) - 1 // exclude plan.json
-	updated, _, err := appendStoppedJournal(ctx, s, authenticated, proof, plan, count, true, check, syncFile)
+	updated, _, err := appendStoppedJournal(ctx, s, authenticated, proof, plan, count, true, check, syncFile, nil)
 	return updated, err
 }
 
-func appendStoppedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, rollback bool, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
+func appendStoppedJournal(ctx context.Context, s *terminalStage, authenticated *upgradeJournalSnapshot, proof upgradeHistoricalProof, plan upgradeJournalPlan, next int, rollback bool, check func(context.Context) error, syncFile func(*os.File) error, lock *upgradeAgentLock) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
 	if (next < 0 || next > 9) || upgradeReviewExpired(ctx) || check == nil || syncFile == nil || !s.intact() {
 		return nil, nil, ErrRecoveryRequired
 	}
@@ -66,16 +66,16 @@ func appendStoppedJournal(ctx context.Context, s *terminalStage, authenticated *
 	if err != nil || !reflect.DeepEqual(expected, authenticated) || !roomForStart(expected.remaining, raw, intent, next) {
 		return nil, nil, ErrRecoveryRequired
 	}
-	var pending *upgradegrant.Pending
+	var pending *pendingPublication
 	if !rollback && next == 9 {
-		pending = &upgradegrant.Pending{Authorization: intent.Binding.AuthorizationSHA256, Plan: intent.Binding.PlanSHA256}
+		pending = &pendingPublication{upgradegrant.Pending{Authorization: intent.Binding.AuthorizationSHA256, Plan: intent.Binding.PlanSHA256}, lock}
 	}
 	return appendClosedRecord(ctx, s, expected, name, intent.Stage+".json", raw, next <= 1, pending, check, syncFile)
 }
 
 // The writer supplies a private copy of the exact journal it just
 // authenticated. Only admission_reopen_intent can publish a marker.
-func appendClosedRecord(ctx context.Context, s *terminalStage, expected *upgradeJournalSnapshot, name, file string, raw []byte, liveAgent bool, pending *upgradegrant.Pending, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
+func appendClosedRecord(ctx context.Context, s *terminalStage, expected *upgradeJournalSnapshot, name, file string, raw []byte, liveAgent bool, pending *pendingPublication, check func(context.Context) error, syncFile func(*os.File) error) (*upgradeJournalSnapshot, *upgradeReportMarker, error) {
 	if (pending != nil) != (file == "admission_reopen_intent.json") || len(raw) == 0 || len(raw) > 16<<10 || int64(len(raw)) > expected.remaining {
 		return nil, nil, ErrRecoveryRequired
 	}
@@ -103,7 +103,7 @@ func appendClosedRecord(ctx context.Context, s *terminalStage, expected *upgrade
 	original := pins.stamps[state.Name()]
 	var held *os.File
 	checked := func(step context.Context) error {
-		if upgradeReviewExpired(step) || check(step) != nil {
+		if upgradeReviewExpired(step) || (pending != nil && !pending.lock.matches(state)) || check(step) != nil {
 			return ErrRecoveryRequired
 		}
 		current, err := scanUpgradeRecords(s.data)

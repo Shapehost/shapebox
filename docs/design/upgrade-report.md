@@ -345,7 +345,7 @@ cannot recreate the pre-start baseline or restart the 180-second clock.
 
 While the node is stopped, the private [installer comparison](../../internal/serviceinstall/upgrade_start_sequence_linux.go)
 reads the persisted sequence from `DATA/service-agent/identity.json`.
-It takes the [existing agent lock](../../internal/serviceinstall/upgrade_agent_lock_linux.go)
+It retains the [existing agent lock](../../internal/serviceinstall/upgrade_agent_lock_linux.go)
 exclusively across the journal baseline. It opens no client and writes
 no state. The [identity check](../../internal/nodeclient/enrollment_review.go)
 requires canonical state, the expected node, server and trust material,
@@ -546,8 +546,18 @@ stopped sample. It verifies exclusive ownership before and after each
 sync. Loss of the lock during the record sync prevents the directory
 sync. A lost or downgraded lock cannot be reacquired to finish the
 attempt. The directory and entire journal must match the captured
-inventory. The caller receives that inventory only after the final
-checks and successful lock release.
+inventory. The installer carries the same lock through the freeze,
+helper replacement or rollback, and any helper restart. On the forward
+path it keeps the lock through pending marker publication and sequence
+capture and releases it immediately before requesting node startup.
+
+Only the successful no-replace pending marker rename may advance the
+saved directory stamp. The installer checks the directory identity,
+published bytes and staged file descriptor, then verifies the original
+lock before, between and after the two directory syncs. Failure leaves
+the visible prefix for recovery. This lock excludes cooperating agent
+clients. Exclusive control of service operations still needs separate
+evidence.
 
 An uncertain stop or append requires recovery. Preserve any record
 already written. The installer cannot repeat a stop from journal
