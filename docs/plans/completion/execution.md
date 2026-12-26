@@ -12371,7 +12371,8 @@ the actual intent time and repeats the selector check before recording
 intent. An unreadable selector stops publication.
 
 The Linux test binary compiled and targeted native service tests passed.
-Hosted execution of the 30 Linux cases is pending. Both resource envelope
+The [hosted job](https://github.com/Shapehost/shapebox/actions/runs/51928697143/job/160552510906)
+passed all 30 cases at `33f1df27c`. Both resource envelope
 holds remain. An ambiguous stopped-stack failure cannot authorize stopping
 the candidate. Installed rollback still requires independent confirmation.
 

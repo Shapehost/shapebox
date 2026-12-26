@@ -18,6 +18,7 @@ import (
 // A new lock primitive anywhere in the module fails the guard until it either
 // applies the fence or is classified here.
 var nonOwnerLockSites = map[string]string{
+	"internal/serviceinstall/upgrade_operator_pin.go:operatorPinStore.lock":                        "independent rollback confirmation digest directory outside installation DATA and owner workspaces",
 	"internal/serviceinstall/upgrade_inventory_pins.go:inventoryPins.lock":                         "independent inventory custodian digest directory outside installation DATA and owner workspaces",
 	"internal/serviceinstall/upgrade_agent_lock_linux.go:pinUpgradeAgentLock":                      "existing service-agent/lock for stopped identity review under installation DATA",
 	"internal/hostruntime/persistent_linux.go:persistentLock":                                      "primitive; callers are checked: fleet-directory locks or persistentProfileLock",
@@ -79,6 +80,7 @@ var nonOwnerLockSites = map[string]string{
 // These sites are classified for exactly one acquisition on the reviewed
 // descriptor. Additional acquisitions or different modes need fresh review.
 var singleLockCalls = map[string]string{
+	"internal/serviceinstall/upgrade_operator_pin.go:operatorPinStore.lock":          "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/serviceinstall/upgrade_inventory_pins.go:inventoryPins.lock":           "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/serviceinstall/upgrade_agent_lock_linux.go:pinUpgradeAgentLock":        "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
 	"internal/nodeteardown/apply_linux.go:applier.lockConfiguration":                 "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)",
@@ -361,6 +363,7 @@ func TestOwnerLockGuardRejectsInventoryAcquisition(t *testing.T) {
 
 func TestOwnerLockGuardPinsClassifiedCalls(t *testing.T) {
 	for _, site := range []struct{ path, fn, call string }{
+		{"internal/serviceinstall/upgrade_operator_pin.go", "(operatorPinStore) lock", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/serviceinstall/upgrade_inventory_pins.go", "(inventoryPins) lock", "unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/serviceinstall/upgrade_agent_lock_linux.go", "pinUpgradeAgentLock", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
 		{"internal/nodeteardown/apply_linux.go", "(*applier) lockConfiguration", "unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)"},
