@@ -77,8 +77,12 @@ func jointComparator(t *testing.T, history jointHistory) {
 	var input struct {
 		Request                    hostruntime.RecoveryInventoryRequest
 		Public, Challenge, Receipt string
+		ProbeOnly                  bool
 	}
 	must(json.Unmarshal([]byte(raw), &input))
+	if input.ProbeOnly && history != jointPaired {
+		t.Fatal("issuer probes require a cold pair")
+	}
 	q := input.Request
 	wantOwners := 1
 	if paired {
@@ -318,6 +322,11 @@ func jointComparator(t *testing.T, history jointHistory) {
 			cases = cases[:1]
 		} else {
 			cases = cases[1:]
+			if input.ProbeOnly {
+				// Three ordinary walks and one rebuild, then one rebuild
+				// and one walk on either side of the plan challenge.
+				cases = []comparison{{"fresh comparison", 3, 3, 5}}
+			}
 			refreshes = 3
 		}
 		for _, tc := range cases {
@@ -431,7 +440,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 					fetch := func(ctx context.Context, nonce [32]byte, binding teardownproof.PairedPlan) (teardownproof.PairedRevalidation, []byte, error) {
 						locked()
 						refreshes++
-						if refreshes < 7 || refreshes > total-2 || ctx.Err() != nil {
+						if refreshes < 7 || refreshes > total-2 || input.ProbeOnly && refreshes != 7 || ctx.Err() != nil {
 							t.Fatal("plan challenge order")
 						}
 						send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding})
@@ -447,6 +456,15 @@ func jointComparator(t *testing.T, history jointHistory) {
 							return p.confirmEnrolledPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, client, *review.pairedRefresh, authority, fetch)
 						}
 						return p.confirmPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, fetch)
+					}
+					if input.ProbeOnly {
+						suppliedPin = recordPin
+						must(confirm())
+						locked()
+						if refreshes != 7 || !slices.Equal(p.unattributed, blockers) {
+							t.Fatal("incomplete issuer probe or changed blockers")
+						}
+						return nil
 					}
 					if confirm() != errInventoryPreview || refreshes != 6 {
 						t.Fatal("wrong review pin reached authority")
@@ -824,7 +842,7 @@ func jointComparator(t *testing.T, history jointHistory) {
 			} else if err != errInventoryPreview || !reflect.DeepEqual(plan, Plan{}) || !reflect.DeepEqual(result, pairedInventoryReview{}) {
 				t.Fatal("paired refusal exposed evidence", name, err)
 			}
-			if name == "fresh comparison" && !warm {
+			if name == "fresh comparison" && !warm && !input.ProbeOnly {
 				locks, builds, drains = 0, 0, 0
 				unlocked := func() {
 					t.Helper()
@@ -863,6 +881,9 @@ func jointComparator(t *testing.T, history jointHistory) {
 				hex.EncodeToString(recordPin[:]), hex.EncodeToString(commitment[:]),
 			})
 			return
+		}
+		if input.ProbeOnly {
+			total = 7
 		}
 		if refreshes != total {
 			t.Fatal("unexpected paired refresh count", refreshes)

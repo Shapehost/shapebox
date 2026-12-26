@@ -1728,3 +1728,23 @@ approval must return no enrollment scope even after the witness has
 adopted the successor. This check shares the fixture coordinator and
 database. It does not establish independent deployment or custody for
 an installed node.
+
+### Detached issuer fault tests on 26 December
+
+The long cold comparison keeps its original simulated assignment issuer.
+Two additional exports exercise the fault paths with a detached assignment
+witness. Each starts from its own database, approval pair, enrollment
+observers and replay directories. No disclosure can switch issuer keys.
+The Linux child performs the initial three challenges, restarts, repeats
+the three checks and confirms the first reopened plan under the DATA lock.
+The parent requires seven distinct challenges, 41 assignment witness
+processes and twelve enrollment comparisons on each plan key before
+continuing. The child releases DATA and checks the original export and
+workspace. These shorter tests do not exercise service replacement.
+
+One export then exercises selector substitution, lost records, purpose,
+signature and administrator failures. The other exercises the qualified
+issuer and pre-apply checks, including a heartbeat during signing. The
+full cold runs still perform the service identity and restoration checks.
+A fixture supervisor creates the disclosures. Independent operator
+custody and installed teardown remain open.

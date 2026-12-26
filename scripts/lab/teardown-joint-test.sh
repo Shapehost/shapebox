@@ -225,7 +225,9 @@ createdb -h "$tmp" -p 5432 -U postgres shapebox_test
 export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&sslmode=disable"
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
-go test -tags integration -race -count=1 -v -run '^Test(CustodianChallengeDeadline|AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
+# The full inventory suite took 492 seconds before adding two independent
+# disclosures. Keep individual child and challenge deadlines unchanged.
+go test -tags integration -race -count=1 -v -timeout=16m -run '^Test(CustodianChallengeDeadline|AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
 engine rm -f "$approvals" >/dev/null
 grep -Fq 'detached approval pair verified under Linux UIDs 61004 and 61005' "$tmp/result"
@@ -356,6 +358,11 @@ for restart in false true; do
   grep -q "ordinary plan confirmed under a second DATA lock with three fresh signed challenges restart=$restart$" "$tmp/result"
 done
 grep -q 'detached enrollment observer verified both phases and withheld evidence without approval$' "$tmp/result"
+for scenario in selector_custody qualified_issuer; do
+  [[ $(grep -c "cold pair released with detached approvals for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
+  [[ $(grep -Ec "cold probe witnesses issuer=[1-9][0-9]* direct=[1-9][0-9]* first=[1-9][0-9]* second=[1-9][0-9]* qualified=[0-9]+ for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
+  grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointPairedInventory/$scenario [(]" "$tmp/result"
+done
 for scenario in detached extended; do
   [[ $(grep -c "independent cold plan enrollment first=144 second=144 service=72 for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
   [[ $(grep -c "cold pair released with detached approvals for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
@@ -363,10 +370,10 @@ for scenario in detached extended; do
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointPairedInventory/$scenario [(]" "$tmp/result"
 done
 grep -q 'paired Linux review used 221 witness processes for TestTeardownJointPairedFixture$' "$tmp/result"
-grep -Eq 'extended enrollment witnesses direct=[0-9]+ qualified=[0-9]+$' "$tmp/result"
-grep -Eq 'extended cold enrollment after fault probes first=[0-9]+ second=[0-9]+$' "$tmp/result"
+grep -q 'extended enrollment witnesses direct=202 qualified=64$' "$tmp/result"
+grep -q 'extended cold enrollment after fault probes first=228 second=226$' "$tmp/result"
 grep -q 'cold enrollment challenges direct=78 first=144 second=144 service=72$' "$tmp/result"
-grep -q 'detached cold comparison completed with 72 service enrollment challenges through pre-apply$' "$tmp/result"
+grep -q 'detached cold comparison completed with 122 service enrollment challenges after restoration$' "$tmp/result"
 for history in Warm FourOwner; do
   grep -q "paired Linux review used 125 witness processes for TestTeardownJoint${history}Fixture$" "$tmp/result"
   grep -q "paired custody checks used 225 witness processes for TestTeardownJoint${history}Fixture$" "$tmp/result"

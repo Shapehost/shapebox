@@ -13379,3 +13379,24 @@ binds both rollback branches to the writer's exact stage times and
 the original journal files. The Linux suite requires 24 observer cases,
 11 clock cases and two additional capture refusals. Installed exclusion,
 dispatch timing, rollback heartbeat and interruption drills remain open.
+
+## S04 independent enrollment counts on 26 December
+
+The [first paired run](https://github.com/Shapehost/shapebox/actions/runs/51978756973/job/160710115488)
+passed on `dc55b0d23`. With separate direct and qualified enrollment
+witnesses, [the next run](https://github.com/Shapehost/shapebox/actions/runs/51979147797/job/160711371931)
+on `ed9f47bb1` and [the repeat](https://github.com/Shapehost/shapebox/actions/runs/51980037081/job/160714148939)
+on `5f4f21d88` both recorded 228 and 226 challenges for the two plan
+observers after fault injection, 202 for direct enrollment and 64 for
+qualified enrollment. The service observer reached 72 at the initial
+comparison, 74 after demotion and 122 after restoration. The previous
+closing message reported the initial 72. The assertions already required
+122. The extended drill used a simulated assignment issuer.
+
+Two [additional disclosures](../../design/teardown-freshness.md#detached-issuer-fault-tests-on-26-december)
+require detached assignment witnesses for the selector and qualified
+issuer probes separately. Both preserve the 256-challenge ceiling.
+The Linux wrapper checks both subtests and the observed counts from
+the previous full comparisons. The machines package took 492 seconds
+before adding the two disclosures. Its aggregate timeout is now 16
+minutes within the existing 25-minute job. Child deadlines are unchanged.
