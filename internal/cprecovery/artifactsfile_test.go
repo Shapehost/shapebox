@@ -129,7 +129,7 @@ func TestArtifactsDocumentAtBoundReadsBack(t *testing.T) {
 		t.Fatalf("backup read-back refused the worst case: %v", err)
 	}
 	raw = nil
-	resealManifest(t, dir, len(set.References))
+	resealManifest(t, dir, ArtifactSummary{References: len(set.References), Excluded: set.Excluded})
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
@@ -170,7 +170,7 @@ func TestArtifactsTooLargeIsNotMalformed(t *testing.T) {
 	if err := os.Truncate(filepath.Join(dir, artifactsFile), maxArtifactsDocumentBytes+1); err != nil {
 		t.Fatal(err)
 	}
-	resealManifest(t, dir, 0)
+	resealManifest(t, dir, ArtifactSummary{})
 	_, err := VerifyBackup(dir)
 	var tooLarge *DocumentTooLargeError
 	if !errors.Is(err, ErrRefused) || !errors.As(err, &tooLarge) || tooLarge.Name != artifactsFile || tooLarge.Bytes != maxArtifactsDocumentBytes+1 {
@@ -202,7 +202,7 @@ func TestArtifactsTooLargeIsNotMalformed(t *testing.T) {
 	// Malformed content stays "malformed".
 	bad := sealedBackup(t, "https://bound.example", KeyIdentity{}, nil)
 	writeOver(t, filepath.Join(bad, artifactsFile), []byte("{\"version\":1,\"references\":[],\"excluded_by_state\":{},\"extra\":1}\n"))
-	resealManifest(t, bad, 0)
+	resealManifest(t, bad, ArtifactSummary{})
 	if _, err = VerifyBackup(bad); !errors.Is(err, ErrArtifactsMalformed) || errors.As(err, &tooLarge) {
 		t.Fatalf("malformed artifacts.json: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestArtifactsTooLargeIsNotMalformed(t *testing.T) {
 	if err = os.Truncate(filepath.Join(inv, inventoryFile), maxDocumentBytes+1); err != nil {
 		t.Fatal(err)
 	}
-	resealManifest(t, inv, 0)
+	resealManifest(t, inv, ArtifactSummary{})
 	if _, err = VerifyBackup(inv); !errors.As(err, &tooLarge) || tooLarge.Name != inventoryFile {
 		t.Fatalf("oversized inventory.json: %v", err)
 	}
@@ -278,7 +278,7 @@ func writeOver(t *testing.T, path string, data []byte) {
 
 // resealManifest rewrites manifest.json after a test changed a backup file, so
 // VerifyBackup reaches the document readers.
-func resealManifest(t *testing.T, dir string, refs int) {
+func resealManifest(t *testing.T, dir string, summary ArtifactSummary) {
 	t.Helper()
 	raw, err := readProtected(filepath.Join(dir, manifestFile), 1<<20)
 	if err != nil {
@@ -295,7 +295,7 @@ func resealManifest(t *testing.T, dir string, refs int) {
 		}
 		m.Files[name] = FileDigest{sum, n}
 	}
-	m.Artifacts.References = refs
+	m.Artifacts = summary
 	if err = os.Remove(filepath.Join(dir, manifestFile)); err != nil {
 		t.Fatal(err)
 	}

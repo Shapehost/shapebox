@@ -31,7 +31,7 @@ lab02. Never try to make it run beside install A (for example by moving
 install A's paths aside). This page uses only:
 
 - the installed units, through the reviewed M3 QGA payload pattern;
-- the user CLI (`vmctl user …`, the action list at `cmd/shapebox/user.go:68`);
+- the user CLI (`vmctl user …`, the action list at `cmd/shapebox/user.go:71`);
 - the M3 browser executor and persistent workflow runner;
 - the lab-only Go clients under `scripts/lab/*-client` that take an origin, a
   CA file and a CLI state directory.
