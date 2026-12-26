@@ -147,6 +147,9 @@ require_pass TestOperatorConfirmationStore/{file_sync,directory_sync,late_cancel
 require_pass TestOperatorConfirmationStore/{read_sync,read_cancel,read_exchange,truncated,trailing,duplicate_field,version,oversize,historical}
 require_pass TestRestoredIdentity TestRestoredIdentity/{before,posted,missing,pre_replaced,early_post,no_post,in_place,old_link,wrong_sequence,skipped,wrong_expiry,certificate}
 require_pass TestRestoredIdentity/{node,plan,authorization,ca,server,pending,ack,temp,revoked,wrong_dir,unlocked,closed_original,canceled}
+require_pass TestRunningStageDigest{,/boot,/cgroup_device,/cgroup_inode,/node_inode,/supervisor_inode}
+require_pass TestRunningStageDigest/{node,helper,forwarding}/{load,active,sub,fragment,dropins,pid,file,control,changed,invocation,started}
+require_pass TestRunningStageDigest/{node_process,helper_process}/{pid,start,digest,device,inode,size,seconds,nanoseconds}
 require_pass TestRestoredFleetStageDigest/{units,missing_units}
 require_pass TestCaptureRestoredFleetSource{,/node_drift,/node_missing,/node_clock,/success,/wrong_generation,/drift,/first_owner,/second_owner,/stale_clock,/canceled}
 require_pass TestRestoredFleetSource{,/reused_pid,/installation,/plan,/generation,/boot,/capacity,/executable,/digest,/unpinned,/invocation,/invalid_invocation}

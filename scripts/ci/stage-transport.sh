@@ -26,6 +26,6 @@ docker run --pull=never --rm --init --read-only --network none \
     sh /check
     exec /probe -test.v -test.timeout=3m -test.run="^TestInstalledStageTransport$"' \
   2>&1 | tee "$out/results"
-for name in TestInstalledStageTransport{,/success,/source_mismatch}; do
+for name in TestInstalledStageTransport{,/success,/source_mismatch,/node_restarted}; do
   grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$out/results"
 done

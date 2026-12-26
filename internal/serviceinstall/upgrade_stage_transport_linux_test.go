@@ -48,14 +48,14 @@ func TestInstalledStageTransport(t *testing.T) {
 		raw, err := io.ReadAll(io.LimitReader(os.Stdin, (128<<10)+1))
 		journalOK(t, err)
 		var checks int
-		client.local = transportObserver(t, ctx, raw, reviewed, boot, name == "source_mismatch", &checks)
+		client.local = transportObserver(t, ctx, raw, reviewed, boot, name, &checks)
 		err = client.begin(ctx, client.local.readySource.Load().digest)
 		switch name {
 		case "success":
 			if err != nil || checks != 1 || !client.local.pending(reviewed) || client.failed.Load() {
 				t.Fatal("missing authenticated begin")
 			}
-		case "source_mismatch":
+		case "source_mismatch", "node_restarted":
 			// A refused or lost transport reply alone cannot trip the mirror.
 			if err != ErrRecoveryRequired || checks != 0 || !client.failed.Load() || !client.local.failed.Load() {
 				t.Fatal("expected the local observer to refuse the source digest")
@@ -71,7 +71,7 @@ func TestInstalledStageTransport(t *testing.T) {
 		fmt.Println(checked + name)
 		return
 	}
-	for _, name := range []string{"success", "source_mismatch"} {
+	for _, name := range []string{"success", "source_mismatch", "node_restarted"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -90,7 +90,7 @@ func TestInstalledStageTransport(t *testing.T) {
 			e.Installed.Digest = planHash(e.Installed)
 			raw := upgradeJSON(t, e)
 			var checks int
-			peer := transportObserver(t, ctx, raw, reviewed, boot, false, &checks)
+			peer := transportObserver(t, ctx, raw, reviewed, boot, "success", &checks)
 			binary, err := os.Open("/proc/self/exe")
 			journalOK(t, err)
 			defer binary.Close()
@@ -140,7 +140,7 @@ func TestInstalledStageTransport(t *testing.T) {
 	}
 }
 
-func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, boot string, mismatch bool, checks *int) *stageObserver {
+func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, boot, mode string, checks *int) *stageObserver {
 	t.Helper()
 	var e upgradePlanEvidence
 	if len(raw) > 128<<10 || decode(raw, &e) != nil || e.Generation.BootID != boot {
@@ -167,9 +167,19 @@ func transportObserver(t *testing.T, ctx context.Context, raw []byte, reviewed, 
 	source.installation, source.reviewed = e.Installed.Digest, reviewed
 	source.generation, source.boot = e.Generation.SHA256(), boot
 	source.capacity, source.process.digest = e.Installed.Config.Runtime.Capacity, e.Installed.Agent.SHA256
-	if mismatch {
+	u := stageUnitsFixture()
+	u.bootID = boot
+	u.process = source.process
+	u.helper.MainPID, u.helper.invocation = source.process.pid, source.invocation
+	u.nodeProcess.digest, u.nodeProcess.executable = u.process.digest, u.process.executable
+	switch mode {
+	case "source_mismatch":
 		source.process.start++
+		u.process = source.process
+	case "node_restarted":
+		u.nodeProcess.start++
 	}
+	source.units = u.stageUnitsDigest()
 	journalOK(t, o.sourceReady(ctx, source, func(step context.Context) error {
 		return o.bindSource(step, source, hash([]byte("transport trust")), stagePeerLive)
 	}))
