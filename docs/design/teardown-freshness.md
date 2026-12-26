@@ -1183,6 +1183,17 @@ simulated. The caller must still provide a trusted observer holding the
 original DATA lock throughout and an independent handoff between phases.
 This adapter does not authorize apply or cover warm or mixed histories.
 
+### Final issuer snapshot on 26 December
+
+The final witness and locked installation callbacks run without a SQL
+connection. Either administrator can lose authorization while those
+callbacks run. The observer now takes another read-only issuer snapshot
+after both return. It checks the requester, the co-approver after
+disclosure, the exact audit tip and the installation evidence before
+returning a scope. A failed comparison or expired review returns no
+scope. This check covers changes visible in that snapshot. The caller
+must still revalidate under the original DATA lock before apply.
+
 ### Independent handoff after cold disclosure
 
 The [cold release path](../../internal/machines/teardown_installation_handoff.go)

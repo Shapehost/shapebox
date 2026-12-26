@@ -11913,3 +11913,17 @@ database is available and failure accounting on a closed pool.
 The [deployment work](../../design/upgrade-issuer-storage.md#remaining-deployment-work)
 includes authenticated policy decisions, suppression coordination and
 metric export. No production issuer is enabled. SEC-07 remains open.
+
+## Cold review after the final callback
+
+**S04.** On top of `6f4824526`, the [PostgreSQL fixture](../../../internal/machines/teardown_cold_source_integration_test.go)
+returned a scope when either administrator lost the role during the last
+local observation. The [final issuer snapshot](../../design/teardown-freshness.md#final-issuer-snapshot-on-26-december)
+now refuses both cases and an unrelated append at the same point.
+The role changes and restorations preserved the approved audit head.
+All 15 source cases and seven paired handoff cases passed on PostgreSQL
+16.16 with race detection. The late requester case also passed in
+isolation. Integration vet and shell syntax checks passed. The
+[Linux runner](../../../scripts/lab/teardown-joint-test.sh) now requires
+the five new cases. Installed custody and the final check under the
+original DATA lock remain open for INS-46 and L14.

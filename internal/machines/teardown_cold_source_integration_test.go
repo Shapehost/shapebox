@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
@@ -95,6 +96,16 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 			t.Fatal(err)
 		}
 		seen := map[[32]byte]bool{}
+		setAdmin := func(t *testing.T, actor string, enabled bool) {
+			t.Helper()
+			res, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET platform_admin=$1 WHERE id=$2 AND platform_admin<>$1", enabled, actor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if count, err := res.RowsAffected(); err != nil || count != 1 {
+				t.Fatal("expected one administrator change", count, err)
+			}
+		}
 		check := func(name string, retained teardownAssignmentAnchor, approved *approvedTeardownExport, accept bool) {
 			t.Helper()
 			t.Run(name, func(t *testing.T) {
@@ -113,6 +124,25 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 				locked := func(step context.Context) (teardownproof.Installation, error) {
 					idle(step)
 					locks++
+					if locks == 2 {
+						switch name {
+						case "late_append":
+							tx, err := f.Owner.BeginTx(step, nil)
+							if err != nil {
+								t.Fatal(err)
+							}
+							event := audit.Admin(scope.Actor, "node.revoke", audit.OutcomeSucceeded).Target("", "other").With("previous_state", "Validating")
+							if err = audit.RecordAndCommit(step, tx, event); err != nil {
+								t.Fatal(err)
+							}
+						case "late_actor_demoted":
+							setAdmin(t, scope.Actor, false)
+							t.Cleanup(func() { setAdmin(t, scope.Actor, true) })
+						case "late_admin_demoted":
+							setAdmin(t, export.SecondAdmin, false)
+							t.Cleanup(func() { setAdmin(t, export.SecondAdmin, true) })
+						}
+					}
 					got := local
 					if name == "changed_local" && locks == 2 {
 						got.DataIdentity[0] ^= 1
@@ -164,7 +194,7 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 					t.Fatal("failed review returned a scope or wrong error", err)
 				}
 				switch name {
-				case "changed_local":
+				case "changed_local", "late_append", "late_actor_demoted", "late_admin_demoted":
 					if locks != 2 || fetches != 2 {
 						t.Fatal("missing final local observation", locks, fetches)
 					}
@@ -228,20 +258,20 @@ func checkColdInstallation(t *testing.T, handoff, child string, fixture *coldRet
 		for _, name := range []string{"rollback", "wrong_successor", "changed_local", "authority_refusal"} {
 			check(name, head, approved, false)
 		}
-		setAdmin := func(enabled bool) {
-			t.Helper()
-			res, err := f.Owner.ExecContext(ctx, "UPDATE auth_users SET platform_admin=$1 WHERE id=$2 AND platform_admin<>$1", enabled, export.SecondAdmin)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if count, err := res.RowsAffected(); err != nil || count != 1 {
-				t.Fatal("expected one administrator change", count, err)
+		for _, tc := range []struct{ actor, demoted, restored, late string }{
+			{export.SecondAdmin, "admin_demoted", "restored", "late_admin_demoted"},
+			{scope.Actor, "actor_demoted", "actor_restored", "late_actor_demoted"},
+		} {
+			setAdmin(t, tc.actor, false)
+			check(tc.demoted, head, approved, false)
+			setAdmin(t, tc.actor, true)
+			check(tc.restored, head, approved, true)
+			check(tc.late, head, approved, false)
+			if _, got := testAssignmentHeads(t, f.Owner, ctx, scope); got != head {
+				t.Fatal("role checks changed audit history")
 			}
 		}
-		setAdmin(false)
-		check("admin_demoted", head, approved, false)
-		setAdmin(true)
-		check("restored", head, approved, true)
+		check("late_append", head, approved, false)
 	}
 	checkMixedSnapshotOwnersOnNode(t, "authorized", inspect, node.store, t.Context(), node.template, node.receipt, node.cert)
 	if node.directory != nil {

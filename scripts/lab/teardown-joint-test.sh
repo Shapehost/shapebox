@@ -303,7 +303,7 @@ done
 for name in TestTeardownColdRetainedHandoff{,/restart,/replaced_during_sign,/missing_at_recovery,/changed_at_recovery}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
-for name in TestTeardownColdInstallationSource{,/predecessor,/successor,/stale_predecessor,/missing_approval,/rollback,/wrong_successor,/changed_local,/authority_refusal,/admin_demoted,/restored}; do
+for name in TestTeardownColdInstallationSource{,/predecessor,/successor,/stale_predecessor,/missing_approval,/rollback,/wrong_successor,/changed_local,/authority_refusal,/admin_demoted,/restored,/actor_demoted,/actor_restored,/late_actor_demoted,/late_admin_demoted,/late_append}; do
   grep -Fq -- "--- PASS: $name (" "$tmp/result"
 done
 for name in TestTeardownRetainedDisclosurePair/custody{,/stable,/replay,/reordered,/changed_successor,/final_refusal,/final_cancel,/malformed_successor,/role_alias}; do
