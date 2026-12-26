@@ -639,10 +639,22 @@ func (d *Driver) stepDescribe(ctx context.Context) error {
 	return d.since(mark)
 }
 
+func (d *Driver) uploadAPK(ctx context.Context, label, machine, file string, apk []byte, sum, id, scenario string) (Upload, bool) {
+	up, err := d.API.UploadAPK(ctx, d.name(label), machine, file, apk, sum)
+	if err != nil {
+		return Upload{}, d.fail(id, scenario, err)
+	}
+	c := up.Upload.Command
+	if !up.Upload.Valid() || up.TransferID != c.TransferID || c.MachineID != machine ||
+		c.Name != file || c.ContentSHA256 != sum || c.Size != int64(len(apk)) {
+		return Upload{}, d.fail(id, scenario, errors.New("committed upload differs from the requested APK or machine"))
+	}
+	return up, d.check(id, scenario, "committed upload of the pinned APK", true, "sha256="+sum)
+}
+
 func (d *Driver) stepAPK(ctx context.Context) error {
-	up, e := d.API.UploadAPK(ctx, d.name("apk"), d.source.ID, uploadName("probe"), d.Config.APK, d.Config.APKSHA256)
-	if e != nil {
-		d.fail("M6-02.apk_upload", "APK upload", e)
+	up, ok := d.uploadAPK(ctx, "apk", d.source.ID, uploadName("probe"), d.Config.APK, d.Config.APKSHA256, "M6-02.apk_upload", "APK upload")
+	if !ok {
 		return errStop
 	}
 	b := d.binding

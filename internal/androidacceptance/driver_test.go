@@ -17,6 +17,7 @@ import (
 	"github.com/shapehost/shapebox/internal/androidops"
 	"github.com/shapehost/shapebox/internal/androidorientation"
 	"github.com/shapehost/shapebox/internal/androidruntime"
+	fs "github.com/shapehost/shapebox/internal/guestfilestream"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/userclient"
@@ -699,9 +700,29 @@ func (a fakeAPI) UploadAPK(ctx context.Context, name, machine, file string, apk 
 		return Upload{}, errFake
 	}
 	a.w.uploads[machine+"/"+file] = true
-	var u Upload
-	u.TransferID = hexN(11, 32)
-	u.Upload.Descriptor.ContentSHA256 = sum
+	f := a.w.machines[machine]
+	id := hexN(len(a.w.uploads)+10, 32)
+	now := a.w.now.UTC()
+	c := fs.Command{Version: fs.Version, Runtime: fs.Runtime{
+		GuestBootID: f.binding().GuestBootID, AgentEpoch: f.binding().AgentEpoch, ProjectID: fixtureProject, MachineID: machine,
+		AssignmentID: f.m.AssignmentID, StartOperationID: f.m.CurrentOperationID, StartCommandSHA256: hexN(1, 64),
+		NodeID: f.m.NodeID, NodeGenerationSHA256: f.m.NodeGenerationSHA256, MachineGeneration: f.m.Generation, AssignmentEpoch: f.m.AssignmentEpoch,
+	}, TransferID: id, Action: fs.ActionPut, Name: file, Size: int64(len(apk)), ContentSHA256: sum, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	ch, err := c.SHA256()
+	if err != nil {
+		return Upload{}, err
+	}
+	desc := fs.Descriptor{Version: fs.Version, TransferID: id, CommandSHA256: ch, Size: c.Size, ContentSHA256: sum}
+	dh, err := desc.SHA256()
+	if err != nil {
+		return Upload{}, err
+	}
+	u := Upload{TransferID: id, Upload: androidops.Upload{Command: c, Descriptor: desc, Receipt: fs.Receipt{
+		Version: fs.Version, TransferID: id, CommandSHA256: ch, DescriptorSHA256: dh, State: "committed", CompletedAt: now,
+	}}}
+	if a.w.on("changed_transfer:" + file) {
+		u.TransferID = hexN(999, 32)
+	}
 	return u, nil
 }
 
@@ -717,10 +738,18 @@ func (a fakeAPI) OpenViewer(ctx context.Context, id, orientation string) (Viewer
 		switch {
 		case a.w.on("limit_untyped"):
 			return nil, errFake
+		case a.w.on("limit_rate"):
+			return nil, &userclient.APIError{Status: 429, Code: "rate_limited"}
 		case a.w.on("limit_wrong_status"):
 			return nil, &userclient.APIError{Status: 403, Code: "desktop_denied"}
 		}
-		return nil, &userclient.APIError{Status: 429, Code: "desktop_capacity"}
+		scope := "user"
+		for _, other := range []string{"", "global", "project"} {
+			if a.w.on("limit_scope_" + other) {
+				scope = other
+			}
+		}
+		return nil, &userclient.APIError{Status: 429, Code: "desktop_capacity", DesktopCapacityScope: scope}
 	}
 	w, h := 720, 1280
 	if orientation == "landscape" {

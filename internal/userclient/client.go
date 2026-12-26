@@ -43,6 +43,9 @@ type Client struct {
 type APIError struct {
 	Status int
 	Code   string
+	// DesktopCapacityScope identifies the pool bound reported by a refused
+	// desktop attachment. Ordinary API responses and saved errors leave it empty.
+	DesktopCapacityScope string `json:"-"`
 	// Reason is the typed refusal reason some conflicts carry (for example a
 	// checkpoint transition cancellation refusal); empty otherwise.
 	Reason string

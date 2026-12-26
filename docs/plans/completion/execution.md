@@ -11800,3 +11800,10 @@ requires distinct host VMM identities on one boot across all cycles.
 passed both new cancellation cases. The opt-in real boot was skipped.
 The [node job at `a3f26094a`](https://github.com/Shapehost/shapebox/actions/runs/51896105237/job/160448525642)
 passed both formats of `TestPublicationRestoreLostSealReportAndLookup`.
+
+### Android attachment and upload evidence on 26 December
+
+**S31.** The [regression checks](../../reports/s31-android-graphics-2026-12-14.md#attachment-and-upload-evidence-on-26-december)
+distinguish per-user stream capacity from other refusals and require
+a committed upload for the probe and each app. M6-02 and M6-04 remain
+open pending installed evidence and the viewing protocol decision.
