@@ -24,7 +24,7 @@ type installedLifetime struct {
 	check               func(context.Context) error
 	done                chan struct{}
 	mu                  sync.Mutex
-	started             atomic.Bool
+	started, running    bool
 }
 
 // The caller derives scope independently from the authenticated proposal.
@@ -84,6 +84,9 @@ func (l *installedLifetime) intact(step context.Context) error {
 func (l *installedLifetime) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.running {
+		return ErrRecoveryRequired
+	}
 	ok := l.live()
 	l.stopForward()
 	l.cancel()

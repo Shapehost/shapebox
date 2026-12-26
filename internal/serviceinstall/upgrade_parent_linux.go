@@ -9,21 +9,35 @@ import (
 	"time"
 )
 
+// Only the error determines admission. The separate exit flag reports
+// whether a clean child acknowledged its own work, even on stage refusal.
 // runChild owns the channels and wait. Only the stage socket transfers to
 // serve. The caller retains the executable and the service grant through
 // return. No installed command is exposed until provisioning is available.
 func (l *installedLifetime) runChild(binary *os.File, args []string, input []byte,
-	serve func(context.Context, installedStagePeer) error, reply func(int, []byte) bool) (result error) {
-	if !l.started.CompareAndSwap(false, true) || serve == nil || reply == nil || len(args) == 0 || len(input) > 128<<10 || l.intact(l.forward) != nil {
-		return ErrRecoveryRequired
+	serve func(context.Context, installedStagePeer) error, expected string) (cleanExit bool, result error) {
+	l.mu.Lock()
+	if l.started || !l.live() {
+		l.mu.Unlock()
+		return false, ErrRecoveryRequired
+	}
+	l.started, l.running = true, true
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		l.running = false
+		l.mu.Unlock()
+	}()
+	if serve == nil || expected == "" || len(args) == 0 || len(input) > 128<<10 || l.intact(l.forward) != nil {
+		return false, ErrRecoveryRequired
 	}
 	stamp, err := upgradeLauncherStamp(binary)
 	if err != nil {
-		return ErrRecoveryRequired
+		return false, ErrRecoveryRequired
 	}
 	parent, child, err := newUpgradeSupervisor(l.ctx, l.scope.reviewed, l.scope.boot)
 	if err != nil {
-		return ErrRecoveryRequired
+		return false, ErrRecoveryRequired
 	}
 	defer func() {
 		if parent.Close() != nil || !l.live() {
@@ -33,7 +47,7 @@ func (l *installedLifetime) runChild(binary *os.File, args []string, input []byt
 	defer child.Close()
 	socket, stage, err := newStageSocketPair()
 	if err != nil {
-		return ErrRecoveryRequired
+		return false, ErrRecoveryRequired
 	}
 	defer stage.Close()
 	defer socket.Close()
@@ -59,7 +73,7 @@ func (l *installedLifetime) runChild(binary *os.File, args []string, input []byt
 	var out, diagnostics boundedOutput
 	cmd.Stdout, cmd.Stderr = &out, &diagnostics
 	if !intact() || upgradeReviewExpired(l.forward) || cmd.Start() != nil {
-		return ErrRecoveryRequired
+		return false, ErrRecoveryRequired
 	}
 	defer func() {
 		if cmd.ProcessState == nil {
@@ -78,9 +92,9 @@ func (l *installedLifetime) runChild(binary *os.File, args []string, input []byt
 	beforeWait := intact()
 	waitErr := cmd.Wait()
 	afterWait := intact()
-	if waitErr != nil || diagnostics.buf.Len() != 0 || !reply(cmd.Process.Pid, out.buf.Bytes()) ||
-		!admitted || !beforeWait || !afterWait || l.intact(l.forward) != nil {
-		return ErrRecoveryRequired
+	cleanExit = waitErr == nil && diagnostics.buf.Len() == 0 && out.buf.String() == expected
+	if !cleanExit || !admitted || !beforeWait || !afterWait || l.intact(l.forward) != nil {
+		return cleanExit, ErrRecoveryRequired
 	}
-	return nil
+	return cleanExit, nil
 }

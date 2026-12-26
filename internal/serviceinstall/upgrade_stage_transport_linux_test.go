@@ -1,7 +1,6 @@
 package serviceinstall
 
 import (
-	"bytes"
 	"context"
 	"flag"
 	"fmt"
@@ -109,13 +108,8 @@ func TestInstalledStageTransport(t *testing.T) {
 				defer child.socket.Close()
 				return peer.serveStages(step, child.socket, child.pid, image)
 			}
-			confirmed := false
-			verify := func(_ int, out []byte) bool {
-				confirmed = bytes.Contains(out, []byte(checked+name+"\n"))
-				return confirmed
-			}
 			args := []string{"-test.run=^TestInstalledStageTransport$", "--", "stage-transport-child", name}
-			err = life.runChild(binary, args, raw, serve, verify)
+			confirmed, err := life.runChild(binary, args, raw, serve, checked+name+"\nPASS\n")
 			if !confirmed || life.intact(life.forward) != nil {
 				t.Fatal("missing clean child exit under continuing supervision")
 			}
