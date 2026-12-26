@@ -18,11 +18,13 @@ func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServic
 		return zero, ErrRecoveryRequired
 	}
 	var identity *upgradeReportMarker
+	var lock *upgradeAgentLock
 	defer func() {
 		if identity != nil {
 			identity.close()
 		}
 	}()
+	var captured *freezePrefix
 	recording := false
 	check := func(step context.Context) error {
 		frozen, e := control.observe(step, false)
@@ -36,7 +38,7 @@ func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServic
 			}
 		}
 		if identity != nil {
-			fresh, e := checkReopenIdentity(step, data, pins)
+			fresh, e := lockedReopenIdentity(step, data, pins, lock)
 			if e != nil {
 				return ErrRecoveryRequired
 			}
@@ -61,12 +63,12 @@ func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServic
 		},
 		record: func(step context.Context, stable func(context.Context) error) error {
 			var e error
-			identity, e = checkReopenIdentity(step, data, pins)
+			identity, lock, e = pinReopenIdentity(step, data, pins)
 			if e != nil || stable(step) != nil {
 				return ErrRecoveryRequired
 			}
 			recording = true
-			advanced, e := recordAdmissionClosed(step, in.stage, staged, proof, plan, stable, (*os.File).Sync)
+			advanced, e := recordAdmissionClosed(step, in.stage, staged, proof, plan, stable, lock.syncAdmission(identity.state, (*os.File).Sync))
 			if e != nil {
 				return ErrRecoveryRequired
 			}
@@ -81,9 +83,30 @@ func (h *freezeHandoff) closeAdmission(ctx context.Context, roots *upgradeServic
 			if !reflect.DeepEqual(advanced, prefix.journal) {
 				return ErrRecoveryRequired
 			}
-			*closed = *prefix
+			captured = prefix
 			return nil
 		},
 	}
-	return stop.run(ctx, proof, helper)
+	// stop.run repeats the service and identity checks after record returns.
+	// Keep cooperating clients excluded through that final observation.
+	result, err := stop.run(ctx, proof, helper)
+	if lock != nil && lock.close() != nil {
+		return zero, ErrRecoveryRequired
+	}
+	if err != nil || captured == nil {
+		return zero, ErrRecoveryRequired
+	}
+	*closed = *captured
+	return result, nil
+}
+
+// Do not proceed to the directory sync if ownership was lost during the
+// record sync. Leave any new bytes in place for explicit recovery.
+func (lock *upgradeAgentLock) syncAdmission(state *os.File, syncFile func(*os.File) error) func(*os.File) error {
+	return func(file *os.File) error {
+		if !lock.matches(state) || syncFile(file) != nil || !lock.matches(state) {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}
 }

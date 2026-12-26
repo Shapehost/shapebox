@@ -11079,3 +11079,17 @@ The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51863952
 at `355047514` also recorded passes for `TestUpgradeJournalProcessDeath`
 and the rollback candidate store exits after write, file sync and directory
 sync. This predates the additional pending-marker cases in #1379.
+
+### Agent exclusion during admission closure on 26 December
+
+S08 [admission closure](../../design/upgrade-report.md#closing-admission)
+now holds the stopped agent lock across both journal syncs, inventory
+capture and final stopped checks. The Linux runner requires three
+[writer cases](../../../internal/serviceinstall/upgrade_helper_record_linux_test.go)
+by name. They use a second open file description to test contention,
+release the original lock during the file sync or downgrade it during
+the directory sync. The two failure cases require recovery, preservation
+of the written record and no successor. Linux amd64 test compilation,
+vet and runner syntax passed locally. Root-only execution remains pending
+in hosted Linux. Full service exclusion and the installed rehearsal
+remain open.

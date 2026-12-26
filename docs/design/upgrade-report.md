@@ -539,10 +539,21 @@ stop. It checks the monotonic transition time and requires the original
 helper and forwarding state through the durable `admission_closed` append.
 The command and checks share a 30-second deadline.
 
-The stopped identity is checked under the agent lock. Its directory and
-the entire journal must then match the inventory used for freezing.
-An uncertain stop or append requires recovery. The installer cannot
-repeat a stop from journal contents alone.
+The installer takes the existing agent state lock once after stop and
+retains that open file description while checking the saved identity,
+writing the record, capturing the freeze inventory and taking the final
+stopped sample. It verifies exclusive ownership before and after each
+sync. Loss of the lock during the record sync prevents the directory
+sync. A lost or downgraded lock cannot be reacquired to finish the
+attempt. The directory and entire journal must match the captured
+inventory. The caller receives that inventory only after the final
+checks and successful lock release.
+
+An uncertain stop or append requires recovery. Preserve any record
+already written. The installer cannot repeat a stop from journal
+contents alone. This lock excludes cooperating node clients during
+the append. The caller must still exclude external service operations
+throughout the upgrade.
 
 ### From thaw to helper shutdown
 
