@@ -14,6 +14,10 @@ type runningReportReview struct {
 // Only the authenticated journal and the independently pinned executable
 // select the target. Sample both processes on each side of the node-UID GET.
 func (r runningReportReview) compare(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp) (string, error) {
+	return r.compareDuring(ctx, proof, plan, target, nil)
+}
+
+func (r runningReportReview) compareDuring(ctx context.Context, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, inspect func(runningUpgradeUnits) error) (string, error) {
 	if r.observe == nil || r.generation == nil || upgradeReviewExpired(ctx) {
 		return "", ErrRecoveryRequired
 	}
@@ -22,8 +26,17 @@ func (r runningReportReview) compare(ctx context.Context, proof upgradeHistorica
 	if !ok || installed.Agent.SHA256 != digest || target.Size != plan.Binding.TargetAgentSize {
 		return "", ErrRecoveryRequired
 	}
+	return r.compareProcesses(ctx, installed, proof.Generation.BootID, target, func(g hostruntime.GenerationObservation) bool {
+		return compareUpgradeReportGeneration(plan, proof, g.Generation) == nil
+	}, inspect)
+}
+func (r runningReportReview) compareProcesses(ctx context.Context, installed Plan, boot string, target upgradeJournalStamp, accept func(hostruntime.GenerationObservation) bool, inspect func(runningUpgradeUnits) error) (string, error) {
+	if r.observe == nil || r.generation == nil || accept == nil || upgradeReviewExpired(ctx) {
+		return "", ErrRecoveryRequired
+	}
+	digest := installed.Agent.SHA256
 	before, err := r.observe(ctx, installed, digest)
-	if err != nil || upgradeReviewExpired(ctx) || before.bootID != proof.Generation.BootID || !before.node.validInvocation() ||
+	if err != nil || upgradeReviewExpired(ctx) || before.bootID != boot || !before.node.validInvocation() ||
 		before.process.pid != before.helper.MainPID || before.nodeProcess.pid != before.node.MainPID ||
 		before.process.pid == before.nodeProcess.pid {
 		return "", ErrRecoveryRequired
@@ -36,7 +49,10 @@ func (r runningReportReview) compare(ctx context.Context, proof upgradeHistorica
 	got, err := r.generation(ctx, before.process.pid)
 	if err != nil || upgradeReviewExpired(ctx) || !got.Valid() ||
 		got.Generation.CgroupDevice != before.cgroupDevice || got.Generation.CgroupInode != before.cgroupInode ||
-		compareUpgradeReportGeneration(plan, proof, got.Generation) != nil {
+		!accept(got) {
+		return "", ErrRecoveryRequired
+	}
+	if inspect != nil && (inspect(before) != nil || upgradeReviewExpired(ctx)) {
 		return "", ErrRecoveryRequired
 	}
 	after, err := r.observe(ctx, installed, digest)
