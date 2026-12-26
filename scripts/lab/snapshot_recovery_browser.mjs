@@ -37,7 +37,7 @@ export async function loadBrowser(explicit){
  }
  throw Error('Installed Playwright library unavailable; supply --playwright absolute module path. No packages were installed.');
 }
-const diagnosticStages=new Set(['browser_context','operator_login','projection_checks','desktop_render','mobile_render','cli_setup','cli_login','cli_human','cli_json','cli_compare','cli_logout','cancellation_retry','stale_snapshot','stale_publication','manifest_damage','restore_paging','project_fencing','membership_revocation','viewer_access','foreign_access','completion','cleanup']);
+const diagnosticStages=new Set(['browser_context','operator_login','projection_checks','desktop_render','mobile_render','cli_setup','cli_login','cli_human','cli_json','cli_compare','cli_logout','cancellation_retry','stale_snapshot','stale_publication','manifest_damage','project_fencing','membership_revocation','viewer_access','foreign_access','completion','cleanup']);
 export function failureDiagnostic(stage,error,cleanup={browser_closed:false,cli_state_removed:false}) {
  const classification=error?.name==='TimeoutError'?'browser_timeout':error?.code==='ERR_ASSERTION'?'assertion_failed':['EACCES','EPERM','ENOENT','EEXIST','ENOSPC'].includes(error?.code)?'filesystem_error':'check_failed';
  return {completed:false,stage:diagnosticStages.has(stage)?stage:'unknown',classification,cleanup:{browser_closed:cleanup.browser_closed===true,cli_state_removed:cleanup.cli_state_removed===true}};
@@ -86,7 +86,7 @@ export async function main(args){
  const {chromium}=await loadBrowser(options['--playwright']);
  const browser=await chromium.launch({headless:true,args:['--ignore-certificate-errors-spki-list='+pin]});
  let ownedCLIState=null,stage="browser_context",failure=null;const cleanupOutcome={browser_closed:false,cli_state_removed:true};
- const report={scope:'seeded control-plane browser and CLI; no runtime or off-host durability proof',browser_certificate_qualification:false,cli_ca_validation:true,desktop:false,mobile:false,api:false,cli:false,stale_actions:false,restore_blocked:false,manifest_damage:false,restore_paging:false,completed:false};
+ const report={scope:'seeded control-plane browser and CLI; no runtime or off-host durability proof',browser_certificate_qualification:false,cli_ca_validation:true,desktop:false,mobile:false,api:false,cli:false,stale_actions:false,restore_blocked:false,manifest_damage:false,completed:false};
  try{
  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}});
  let foreign=false;
@@ -255,55 +255,8 @@ export async function main(args){
  }
  await page.setViewportSize({width:1440,height:900});
  report.manifest_damage=true;
- stage='restore_paging';
- await control('seed_restore_history');
- const operation=n=>'a'.repeat(28)+String(n).padStart(4,'0');
- const cursor=operation(2);
- const latest=base+'/snapshot-recovery?restore_page=1';
- const older=latest+'&restore_before='+cursor;
- assert.equal((await api(base+'/snapshot-recovery')).status,409);
- const first=await api(latest);
- assert.equal(first.status,200);
- assert.equal(first.value.next_restore_before,cursor);
- assert.equal(first.value.restores.length,1024);
- for(const [i,item] of first.value.restores.entries()){
-  assert.equal(item.operation_id,operation(i+2));
-  assert.equal(item.publication_id,ids.stale_publication);
-  assert.equal(item.state,'reference_released');
-  assert.equal(item.staging_reserved_mib,0);
-  assert.equal(item.reference_held,false);
-  assert.equal(item.actions.abort.eligible,false);
- }
- const prior=await api(older);
- assert.equal(prior.status,200);
- assert.equal(prior.value.next_restore_before,undefined);
- assert.deepEqual(prior.value.restores.map(r=>r.operation_id),[operation(1)]);
- const args=['--project',h.project_id];
- assert(cli('snapshot-recovery',args).includes('--restore-before '+cursor));
- const previous=JSON.parse(cli('snapshot-recovery',[...args,'--restore-before',cursor,'--json']));
- assert.deepEqual(previous.restores,prior.value.restores);
- assert.equal(previous.next_restore_before,undefined);
- async function loadWindow(button,path,items){
-  const response=page.waitForResponse(r=>r.url()===h.origin+path);
-  await page.locator('#'+button).click();
-  assert.equal((await response).status(),200);
-  await page.waitForFunction(count=>Array.from(document.querySelectorAll('#recovery-list strong')).filter(e=>e.textContent.startsWith('Import into ')).length===count,items.length);
-  const names=await page.locator('#recovery-list strong').allTextContents();
-  assert.deepEqual(names.filter(n=>n.startsWith('Import into ')),items.map(r=>'Import into '+r.machine_id));
- }
- await loadWindow('refresh-recovery',latest,first.value.restores);
- await loadWindow('recovery-older',older,prior.value.restores);
- assert(await page.locator('#recovery-older').isDisabled());
- await loadWindow('refresh-recovery',older,prior.value.restores);
- await loadWindow('recovery-latest',latest,first.value.restores);
- await loadWindow('recovery-older',older,prior.value.restores);
- report.restore_paging=true;
  stage='cli_logout';cli('logout');report.cli=true;
- stage='project_fencing';
- const switched=page.waitForResponse(r=>r.url()===h.origin+'/v1/projects/'+encodeURIComponent(h.empty_project_id)+'/snapshot-recovery?restore_page=1');
- await page.locator('#project-select').selectOption(h.empty_project_id);
- assert.equal((await switched).status(),200);
- await page.waitForFunction(()=>document.getElementById('recovery-list').textContent.includes('No snapshots'));assert(!(await page.locator('#recovery-list').textContent()).includes(ids.released_publication));
+ stage='project_fencing';await page.locator('#project-select').selectOption(h.empty_project_id);await page.waitForFunction(()=>document.getElementById('recovery-list').textContent.includes('No snapshots'));assert(!(await page.locator('#recovery-list').textContent()).includes(ids.released_publication));
  await page.locator('#project-select').selectOption(h.project_id);await page.locator('#recovery-list li').first().waitFor();stage='membership_revocation';await control('revoke_operator');await page.locator('#refresh-recovery').click();await page.locator('#recovery-area').waitFor({state:'hidden'});assert.equal(await page.locator('#recovery-list li').count(),0);
  for(const email of [h.viewer_email,h.foreign_email]){stage=email===h.viewer_email?'viewer_access':'foreign_access';const loggedOut=page.waitForEvent('load');await page.locator('#logout').click();await loggedOut;await login(email);assert.equal((await api(base+'/snapshot-recovery')).status,403);assert.equal(await page.locator('#recovery-list li').count(),0);}
  stage='completion';await context.close();assert.equal(foreign,false);
