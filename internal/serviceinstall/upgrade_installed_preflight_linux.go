@@ -16,17 +16,16 @@ import (
 // Supplied by an independent owner of the installed paths and service
 // exclusion. A projection or a witness reply cannot establish that ownership.
 type installedUpgradeAttempt struct {
-	rollback                              prepareModernRestart
+	operator                              *installedOperator
 	opt, units, config, freezeDir, source *os.File
 	exclusive                             func(context.Context) error
-	prepare                               prepareUpgradeHeartbeat
 }
 
 func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgradeIssuerWitness, s upgradeCurrentSource, prior upgradeIssuerHead, rows []string, next upgradeProposal, reviewed string, approval upgradeProjectionApproval) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
 	var plan upgradeJournalPlan
 	var e upgradePlanEvidence
-	if upgradeReviewExpired(ctx) || a.exclusive == nil || a.prepare == nil || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
+	if upgradeReviewExpired(ctx) || a.exclusive == nil || !a.operator.available() || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
 		return zero, ErrRecoveryRequired
 	}
 	if !s.boundedPins() || len(rows) > 1024 {
@@ -49,7 +48,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		return zero, ErrRecoveryRequired
 	}
 	next.Clock = time.Now
-	h := freezeHandoff{opt: a.opt, source: a.source, nodeConfig: []byte(s.Initial.NodeConfig), prepare: a.prepare}
+	h := freezeHandoff{opt: a.opt, source: a.source, nodeConfig: []byte(s.Initial.NodeConfig), prepare: a.operator.forward}
 	var live runningUpgradeUnits
 	observe := func(step context.Context) (upgradeGenesisObservation, error) {
 		var none upgradeGenesisObservation
@@ -102,15 +101,15 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		p := verified.Installed
 		// The locked proposal review has authenticated every row through the
 		// challenged issuer head. Never substitute the journal receipt digest.
-		if a.rollback != nil {
+		if !pins.sourceWithoutCompat {
 			if selector, err := upgradegrant.ReadRollbackSelector(); err != nil || selector != nil {
 				return ErrRecoveryRequired
 			}
 			source := s.modernSource(pins.manifestSHA256)
-			if len(rows) == 0 || pins.sourceWithoutCompat || source.agent != p.Agent.SHA256 {
+			if len(rows) == 0 || a.operator.observer == nil || a.operator.load == nil || source.agent != p.Agent.SHA256 {
 				return ErrRecoveryRequired
 			}
-			h.rollback = installedModernRollback{source, upgradeIssuerHead{len(rows), hash([]byte(rows[len(rows)-1]))}, a.rollback}
+			h.rollback = installedModernRollback{source, upgradeIssuerHead{len(rows), hash([]byte(rows[len(rows)-1]))}, a.operator.rollback}
 		}
 		proof := upgradeHistoricalProof{upgradePlanEvidence: verified}
 		if intact(ctx) != nil || checkUpgradeConfig(ctx, p, s.Initial) != nil || checkUpgradeOriginals(ctx, a.units, a.config, proof, s.Initial) != nil {

@@ -1623,3 +1623,45 @@ still reports failure of the requested upgrade. The caller must reconcile
 the durable outcome with the independent inventory before another apply.
 No production operator provider is configured. The resource-envelope
 preflight and freeze restrictions remain in force.
+
+### Installer and operator exchange
+
+The operator connects to the installer on a [dedicated mutual TLS stream](../../internal/upgradegrant/operator_stream.go).
+Provision the operator and installer identities separately from the
+enrolled node. Verify the peer chain and the independently supplied SHA-256
+digest of its DER leaf certificate. Use TLS 1.3, ALPN
+`shapebox-upgrade-operator/1`, distinct public keys and a full handshake.
+Never use the enrolled node certificate for either endpoint. The original
+startup deadline, certificate lifetimes and a 180-second ceiling bound the
+exchange. Close on cancellation or any uncertain result.
+
+Each frame has a four-byte big-endian length and one canonical JSON
+document of at most 16 KiB. One connection handles one direction and
+one attempt.
+
+1. The [installer](../../internal/serviceinstall/upgrade_operator_linux.go)
+   sends the stopped rollback registration or forward startup registration.
+2. The [operator](../../internal/userclient/upgrade_operator.go) compares
+   that proposal with independently obtained review pins. It uses its
+   existing administrator session to register with the control plane.
+   The installer receives a fresh exchange identifier. The issuer handle,
+   administrator cookie and CSRF token stay on the operator host.
+3. The installer sends the identifier once. For rollback it also sends
+   the invocation it observed. The operator checks that invocation against
+   its own observation before and after consuming the heartbeat.
+4. For rollback the operator durably saves the confirmation through
+   [OperatorConfirmationArchive](../../internal/serviceinstall/upgrade_operator_store.go),
+   publishes its digest independently, reopens it and rechecks session
+   and invocation. The installer accepts only a matching confirmation
+   for the armed exchange. An uncertain reply consumes the attempt.
+
+The archive directory belongs on the operator host outside DATA and the
+private journal store. Bind both digest callbacks to the same reviewed
+node and plan. Publish exclusively once and read the digest independently
+on each side of a cold reopen. Never derive the expected digest from the
+record under review. Failure after publication may leave durable evidence.
+
+The exchange has been exercised with disposable identities and a test
+control plane. Live use still needs provisioned endpoints, independent
+review and observation services, a durable external digest store and
+installed trials. No public listener or default reviewer is enabled.

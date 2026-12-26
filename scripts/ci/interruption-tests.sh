@@ -25,9 +25,19 @@ case "${1:-}" in
     pattern='^TestPublicationImportUnixWriterMatchesFramedServer$'
     required=(TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
     ;;
+  userclient)
+    pattern='^Test(UpgradeOperatorExchange|ServeUpgradeOperator)$'
+    required=(TestUpgradeOperatorExchange TestUpgradeOperatorExchange/{forward,rollback,retention_failure,review_mismatch}
+              TestServeUpgradeOperator TestServeUpgradeOperator/{forward,rollback,read,invalid,wrong_direction,changed_review,wrong_plan,missing_observer,missing_store,register,arm}
+              TestServeUpgradeOperator/{poll_lost,wrong_id,missing_invocation,extra_invocation,wrong_invocation,confirm,retain,changed_process,demoted,canceled,reply})
+    ;;
   upgradegrant)
-    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackSelectorRetire|RollbackChannel)$'
-    required=(TestRollbackSelectorRetire TestRollbackSelectorRetire/{swap_intent,helper_started,nil,zero,wrong_installer,failed,binding,journal,source,generation,intent_time,rollback_time}
+    pattern='^Test(Publication|StartChannel|RollbackSelector|RollbackSelectorRetire|RollbackChannel|OperatorStream|OperatorAttempt)$'
+    required=(TestOperatorStream TestOperatorStream/{enrolled_peer,enrolled_local,duplicate_claim,round_trip,limit,wrong_pin,alpn,tls12,no_client_certificate,unverified_client,shared_key,resumed,expired,zero_pin,no_deadline}
+              TestOperatorStream/{canceled,empty,oversize,empty_header,oversize_header,truncated,read_cancel,write_cancel,parent_cancel,closed}
+              TestOperatorAttempt TestOperatorAttempt/{forward,rollback,invalid,unbounded,expired,future,wrong_arm,early,supply_invocation,missing_invocation,invalid_invocation}
+              TestOperatorAttempt/{lost_poll,lost_result,wrong_id,wrong_direction,pending,wrong_generation,wrong_restart,stale,future_reply,cancel,late_cancel,closed,pins_changed}
+              TestRollbackSelectorRetire TestRollbackSelectorRetire/{swap_intent,helper_started,nil,zero,wrong_installer,failed,binding,journal,source,generation,intent_time,rollback_time}
               TestRollbackSelectorRetire/{future,expired,missing,replacement,hard_link,symlink,parent,sync_failure,recreated,moved}
               TestRollbackSelector TestRollbackSelector/{absent,round_trip,exclusive,invalid,future,expired,stale,partial,oversize,noncanonical}
               TestRollbackSelector/{unknown_field,duplicate,wrong_mode,wrong_owner,wrong_group,hard_link,symlink,fifo,parent_symlink,parent_writable}

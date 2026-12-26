@@ -2,6 +2,7 @@
 # Run both complete packages. A root-only subtest can skip under a passing parent.
 set -euo pipefail
 bash scripts/ci/interruption-tests.sh upgradegrant
+bash scripts/ci/interruption-tests.sh userclient
 bash scripts/ci/interruption-tests.sh localhelper
 results=$(mktemp)
 trap 'rm -f "$results"' EXIT
@@ -119,6 +120,11 @@ require_pass TestUpgradePlanJournalElapsed
 require_pass TestUpgradePlanJournalElapsed/{,witness_}{before_grant_expiry,at_grant_expiry,at_certificate_margin,below_certificate_margin}
 require_pass TestUpgradeIssuerNext/frozen_{stable,grant,certificate,historical}
 require_pass TestUpgradeReviewClock/{before_grant,at_grant,at_certificate_margin,below_certificate_margin,middle_jump_then_stall,middle_jump_before_expiry}
+require_pass TestInstalledOperator TestInstalledOperator/{forward,rollback,no_peer,no_listener,no_observer,no_reader,mismatch,no_operator_pin,no_retention,expired,canceled}
+require_pass TestOperatorRetention TestOperatorRetention/{durable,uncertain,missing,wrong,changed,cancel,no_publish,no_reader}
+require_pass TestOperatorConfirmationStore TestOperatorConfirmationStore/{reopen,duplicate,node,plan,invalid,offset,future,expired,cancel,unsafe_directory}
+require_pass TestOperatorConfirmationStore/{file_sync,directory_sync,late_cancel,exchange,digest,other_node,other_plan,hard_link,symlink,unsafe_file}
+require_pass TestOperatorConfirmationStore/{read_sync,read_cancel,read_exchange,truncated,trailing,duplicate_field,version,oversize,historical}
 require_pass TestRestoredIdentity TestRestoredIdentity/{before,posted,missing,pre_replaced,early_post,no_post,in_place,old_link,wrong_sequence,skipped,wrong_expiry,certificate}
 require_pass TestRestoredIdentity/{node,plan,authorization,ca,server,pending,ack,temp,revoked,wrong_dir,unlocked,closed_original,canceled}
 require_pass TestModernRestartObserver TestModernRestartObserver/{swap,helper,source,missing_operator,registration,rollback_intent,attempt,clock,operator_error,wrong_sequence,wrong_invocation,future}

@@ -12259,3 +12259,18 @@ observer and 25 dispatch cases. These fixtures substitute the operator
 and service manager. Installed acceptance still requires the separate
 operator integration and a real restart, heartbeat, recovery and inventory
 advance. No installed apply was attempted.
+
+### S08 operator exchange, 26 December
+
+At `ee8204b63`, the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51919730409/job/160523893092)
+passed 19 receipt, 14 history, 14 signing and promotion, and 15 storage
+cases. This includes refusal after uncertain publication or promotion.
+
+The [operator exchange](../../design/upgrade-report.md#installer-and-operator-exchange)
+passed 112 portable cases under the race detector. These covered 25 TLS
+stream cases, 24 installer attempts, 22 operator session cases, four
+mutual TLS exchanges with authenticated HTTP fixtures, 29 archive cases
+and eight independent pin checks. Linux AMD64 serviceinstall tests
+compiled and vet passed for all three packages. Eleven installer adapter
+cases await Linux execution. Fixtures do not establish deployment,
+installed acceptance, production signing custody or readiness.
