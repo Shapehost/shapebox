@@ -1053,3 +1053,109 @@ func TestPublicationRestoreInterruptedManifestNeverCountsTowardAbort(t *testing.
 		}
 	}
 }
+
+// A sealed pair is still unavailable for start until its exact receipt
+// reaches the node journal. Seed the simulated control plane one counted
+// failure below abort, then keep the same node and backoff clock throughout.
+func TestPublicationRestoreLostSealReportAndLookup(t *testing.T) {
+	for _, version := range []int{snapshotexport.Version, snapshotexport.VersionV2} {
+		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
+			command, _, backend := publicationRestorePairVersion(t, version)
+			id := command.OperationID
+			c, h := newPublicationRestorePairHarness(t, backend, command)
+			const prior = machines.PublicationRestoreTerminalAttempts - 1
+			h.mu.Lock()
+			h.cp = true
+			h.counted[id] = prior
+			h.lostReply[id] = 1 // Commit the first report, then answer 503.
+			h.mu.Unlock()
+
+			runtime := c.publicationRestoreRuntime
+			seal, lookup := runtime.Seal, runtime.Lookup
+			lost := errors.New("lost seal reply")
+			runtime.Seal = func(ctx context.Context, socket string, cmd machines.Command, grant executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
+				if _, err := seal(ctx, socket, cmd, grant); err != nil {
+					t.Fatal(err)
+				}
+				return hostruntime.PublicationImportStatus{}, lost
+			}
+			lookups := 0
+			runtime.Lookup = func(ctx context.Context, socket string, cmd machines.Command) (hostruntime.PublicationImportStatus, bool, error) {
+				lookups++
+				status, found, err := lookup(ctx, socket, cmd)
+				if lookups == 2 {
+					spec := status.Spec
+					status.Spec.Source.PublicationManifestSHA256 = strings.Repeat("0", 64)
+					if !found || err != nil || status.State != "prepared" || !status.ValidFor(status.Spec) || status.ValidFor(spec) {
+						t.Fatal("expected a well-formed receipt for a different manifest")
+					}
+				}
+				return status, found, err
+			}
+			if err := c.SetPublicationRestoreRuntime(runtime); err != nil {
+				t.Fatal(err)
+			}
+			pass := func() {
+				t.Helper()
+				if err := c.ReconcilePublicationRestores(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			failed := func(attempt, counted int) {
+				t.Helper()
+				err := c.ReconcilePublicationRestores(t.Context())
+				if attempt == 1 && !errors.Is(err, lost) {
+					t.Fatal("missing lost seal error", err)
+				}
+				want := PublicationRestoreFailure{OperationID: id, Class: PublicationRestoreHelper, Attempt: attempt,
+					RetryAfter: publicationRestoreBackoff(attempt), Counted: counted}
+				if got := publicationRestoreFailuresOf(err); len(got) != 1 || got[0] != want {
+					t.Fatalf("got %+v, want %+v", got, want)
+				}
+				state, found, err := c.readPublicationRestore(command)
+				if err != nil || !found || state.Prepared != nil || state.Abort != nil {
+					t.Fatal("expected only a durable restore intent", err)
+				}
+				if _, err := c.RuntimeCommand(t.Context(), id, "start"); err == nil || err.Error() != "publication restore import not prepared" {
+					t.Fatal("start was not blocked before authorization", err)
+				}
+			}
+			failed(1, 0) // The node has no acknowledged count yet.
+			writes := h.writeCalls
+			if writes == 0 || !bytes.Equal(h.sealed[id], []byte("rooAdatA")) {
+				t.Fatal("seal did not retain the reconstructed pair")
+			}
+			h.advance(publicationRestoreBackoff(1) - time.Nanosecond)
+			pass()
+			reports := h.reportSnapshot()
+			if len(reports) != 2 || reports[0].Class != "helper" || reports[0] != reports[1] || lookups != 1 {
+				t.Fatal("expected only the identical pending report during backoff", reports, lookups)
+			}
+			h.advance(time.Nanosecond)
+			failed(2, prior)
+			h.advance(publicationRestoreBackoff(2) - time.Nanosecond)
+			pass()
+			if lookups != 2 {
+				t.Fatal("retried the rejected lookup early", lookups)
+			}
+			h.advance(time.Nanosecond)
+			pass()
+			pass() // The prepared journal now suffices without another lookup.
+			state, found, err := c.readPublicationRestore(command)
+			spec, specErr := command.PublicationRestoreSpec()
+			if err != nil || specErr != nil || !found || state.Prepared == nil || state.Prepared.State != "prepared" ||
+				!state.Prepared.ValidFor(spec) || state.Abort != nil || c.publicationRestoreFailures[id] != nil {
+				t.Fatal("exact prepared receipt did not settle the import", err, specErr)
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if len(h.reports) != 3 || h.reports[2].Class != "helper" || h.reports[2].AttemptID == reports[0].AttemptID ||
+				h.counted[id] != prior || h.terminal[id] || h.abortFor[id] != nil || h.drains.Load() != 0 || h.aborts[id] != 0 {
+				t.Fatal("helper failures changed accounting or triggered abort", h.reports, h.counted[id])
+			}
+			if lookups != 3 || h.opens.Load() != 1 || h.begins[id] != 1 || h.writeCalls != writes || h.seals[id] != 1 {
+				t.Fatal("prepared recovery repeated import work", lookups, h.opens.Load(), h.begins[id], h.writeCalls, h.seals[id])
+			}
+		})
+	}
+}

@@ -152,17 +152,30 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 	if !result.ValidFor(collection) {
 		return errors.New("publication collection report invalid")
 	}
-	var ack struct {
-		Tombstone machines.PublicationTombstone `json:"tombstone"`
-		Replayed  bool                          `json:"replayed"`
-	}
+	var ack collectionAcknowledgement
 	if e = c.publicationPost(ctx, "collection-complete", result, &ack); e != nil {
 		return e
 	}
-	if ack.Tombstone.PublicationID != collection.PublicationID || ack.Tombstone.OperationID != collection.TombstoneOperationID || ack.Tombstone.CollectedAt == nil {
+	if !ack.matches(collection, result) {
 		return errors.New("publication collection acknowledgement mismatch")
 	}
 	return nil
+}
+
+type collectionAcknowledgement struct {
+	Tombstone machines.PublicationTombstone `json:"tombstone"`
+	Replayed  bool                          `json:"replayed"`
+}
+
+// Both fresh and replayed completions must confirm the exact submitted result.
+// Reassignment can leave the original publication node distinct from the collector.
+func (a collectionAcknowledgement) matches(c machines.PublicationCollection, result machines.PublicationCollectionResult) bool {
+	t := a.Tombstone
+	return t.PublicationID == c.PublicationID && t.OperationID == c.TombstoneOperationID &&
+		t.ProjectID == c.ProjectID && t.CollectorNodeID == c.NodeID &&
+		t.RevokedAt == nil && t.RevokeOperationID == "" &&
+		t.CollectedAt != nil && !t.CollectedAt.IsZero() &&
+		t.Collection != nil && *t.Collection == result
 }
 
 // fetchPublicationCollection fetches the remaining pages of one hand-out in
