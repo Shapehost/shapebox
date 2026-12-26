@@ -37,10 +37,21 @@ class Review(unittest.TestCase):
         self.profile.write_text(json.dumps(dict(uid=61001, qualification_allow_probe_retry=False)))
         self.profile.chmod(0o600)
         self.snapshot = fixture / 'preflight-snapshot.json'
-        self.snapshot.write_text(json.dumps(dict(kernel='6.8.0-155-generic')))
+        self.snapshot.write_text(json.dumps(dict(kernel='6.8.0-155-generic', memory_total_bytes=32 << 30)))
         self.snapshot.chmod(0o600)
+        self.services = fixture / 'services.json'
+        managed = tool.v4.android.resources(android['cycles'])
+        self.runtime = dict(capacity=dict(uid_base=65536, gid_base=65536, **managed['runtime_capacity']),
+                            qualification_reserve=managed['qualification_reserve'],
+                            trust_file='/etc/shapebox-input/runtime-trust.json')
+        self.policy = dict(version=1, node=dict(memory_max_bytes=512 << 20, swap_max_bytes=0, transfer_slots=1),
+                           host=dict(system_reserve_bytes=2 << 30, helper_reserve_bytes=1 << 30,
+                                     node_reserve_bytes=1 << 30, runtime_budget_bytes=20 << 30))
+        self.services.write_text(json.dumps(dict(runtime=self.runtime, resource_policy=self.policy)))
+        self.services.chmod(0o600)
         self.plan = dict(preflight=dict(snapshot_sha256=tool.v4.build.sha_file(self.snapshot)),
-                         service_inputs=dict(smoke_profile_sha256=tool.v4.build.sha_file(self.profile)),
+                         service_inputs=dict(smoke_profile_sha256=tool.v4.build.sha_file(self.profile),
+                                             services_sha256=tool.v4.build.sha_file(self.services)),
                          android=android, service_plan={}, restore=True, review_sha256='a'*64,
                          node=dict(expected_node_id='private-node', artifact=dict(sha256='b'*64)),
                          artifacts=dict(initrd=dict(sha256='c'*64)))
@@ -55,13 +66,17 @@ class Review(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         if stdout is None:
             stdout = (self.receipt+'\n').encode()
-        with patch.object(tool.v4, 'review', return_value=self.plan), \
+        with patch.object(tool.v4, 'review', return_value=self.plan) as replay, \
                 patch.object(tool.subprocess, 'run', return_value=subprocess.CompletedProcess([], code, stdout)) as run, \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = tool.main(self.args)
         self.assertNotIn('private-', out.getvalue()+err.getvalue())
         if expected:
             self.assertEqual(status, 0)
+            for flag in ('linux-go', 'openssl'):
+                option = '--' + flag
+                value = self.args[self.args.index(option)+1] if option in self.args else None
+                self.assertEqual(getattr(replay.call_args.args[0], flag.replace('-', '_')), value)
             result = json.loads(out.getvalue())
             self.assertFalse(result['applicable'])
             self.assertEqual(result['initrd_sha256'], 'c'*64)
@@ -69,6 +84,12 @@ class Review(unittest.TestCase):
         else:
             self.assertEqual((status, out.getvalue()), (2, ''))
         return run
+
+    def test_linux_replay_keeps_openssl_selection(self):
+        self.args.extend(['--linux-go', '/trusted/go'])
+        self.invoke(True)
+        self.args.extend(['--openssl', '/trusted/openssl'])
+        self.invoke(True)
 
     def test_pinned_input_and_private_projection(self):
         run = self.invoke(True)
@@ -78,11 +99,27 @@ class Review(unittest.TestCase):
         data = json.loads(raw)
         self.assertEqual(raw, json.dumps(data, sort_keys=True, separators=(',', ':')).encode())
         expected = data['expected']
+        self.assertNotIn('resources', expected)
         self.assertEqual(expected['profile'], {'uid': 61001})
         self.assertEqual(expected['host_kernel_release'], '6.8.0-155-generic')
         self.assertEqual(expected['machine'], 'private-machine')
         self.assertEqual(expected['device'], 2**63+3)
         self.assertEqual(expected['artifacts'], dict(helper='b'*64, initrd='c'*64, architecture='amd64'))
+
+    def test_pinned_resource_envelope(self):
+        services = dict(runtime=self.runtime, resource_policy=self.policy, resource_envelope=True)
+        self.services.write_text(json.dumps(services))
+        self.invoke(False).assert_not_called()
+        self.plan['service_inputs']['services_sha256'] = tool.v4.build.sha_file(self.services)
+        expected = json.loads(self.invoke(True).call_args.kwargs['input'])['expected']
+        self.assertEqual(expected['resources'], dict(policy=self.policy, fleet=self.runtime['capacity'],
+                                                     qualification_reserve=self.runtime['qualification_reserve'],
+                                                     host_total_bytes=32 << 30))
+        services['resource_envelope'] = False
+        self.services.write_text(json.dumps(services))
+        self.invoke(False).assert_not_called()
+        self.plan['service_inputs']['services_sha256'] = tool.v4.build.sha_file(self.services)
+        self.assertNotIn('resources', json.loads(self.invoke(True).call_args.kwargs['input'])['expected'])
 
     def test_changed_preflight_refused_before_verifier(self):
         self.snapshot.write_text(json.dumps(dict(kernel='6.8.0-156-generic')))

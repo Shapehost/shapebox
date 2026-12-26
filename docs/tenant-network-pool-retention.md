@@ -63,7 +63,7 @@ Deviations and open items, decided in the implementation PR:
 - **This is not the last ceiling.** Fleet routes (`fleet/<op>.json`) are also
   never removed. `PersistentFleet.entries` refuses more than 2,048 entries
   in `fleet/` (`fleet_journal.go:132`), and runtime UIDs are never reused
-  (`fleet.go:522`). With pool pruning, the fleet directory binds next for
+  (`fleet.go:569`). With pool pruning, the fleet directory binds next for
   normal launches, at about 2,048 lifetime operations of any network mode.
   That is roughly 2.2× today's runway, not unbounded. For reboot
   registration and the service-install drain walk, the 16,384-entry bound
@@ -86,12 +86,12 @@ tenant record, found by grepping `readPool(`, `readPoolRecords(`,
 | # | Reader | What it reads of a released tenant `X` | Safe if `X` is pruned? |
 | --- | --- | --- | --- |
 | R1 | `readPool` / `readPoolRecords` (`network_pool_linux.go:271`, `:323`) | Every record. Counts IDs against 1,024 (`:390`), files against 5,120 (`:351-357`). Slot and link uniqueness only for unreleased (`:444`). | Absent: yes. **Midpoint** (released present, earlier records gone): refused today. Only `poolRetiringQualification` (`:230` at `f6163f95`) accepts that, and only for `ac-qualification-`. **Needs change.** |
-| R2 | `setup` reuse and capacity guard (`network_pool_linux.go:956`, `:970`) | Refuses an ID already in the pool, and refuses at 1,024 IDs. | Capacity: that is the point. Reuse: after a prune, `Setup(X)` is no longer refused by the pool. The primary guards are the owner's persistent history (`persistent.go:158`, replays the old status) and the exclusive route write (`fleet.go:557`, `:655`, `fleet_checkpoint.go:248`). **Add a tombstone check as defense in depth.** |
+| R2 | `setup` reuse and capacity guard (`network_pool_linux.go:956`, `:970`) | Refuses an ID already in the pool, and refuses at 1,024 IDs. | Capacity: that is the point. Reuse: after a prune, `Setup(X)` is no longer refused by the pool. The primary guards are the owner's persistent history (`persistent.go:158`, replays the old status) and the exclusive route write (`fleet.go:604`, `:702`, `fleet_checkpoint.go:248`). **Add a tombstone check as defense in depth.** |
 | R3 | `preflightInventory` (`network_pool_linux.go:711`) | Skips released entries. | Yes. |
 | R4 | `Close` (`network_pool_linux.go:1380-1390`) | Its own unreleased entry. | Yes: never a victim. |
 | R5 | Checkpoint network, `stagedOwnershipNetworkClaim` (`checkpoint_network_linux.go:122-138`, pool lock taken) | Its own live staged entry. | Yes: unreleased. |
 | R6 | Ownership, `ownershipNetworkClaim` (`persistent_ownership_linux.go:305-320`) | Its own live `.active.json` by name. | Yes: unreleased. |
-| R7 | Restore: `verifyRestoreKernel`, `verifyStageLocked`, `ActivateForRestore` (`network_pool_restore_linux.go:100`, `:177`, `:208`), under the pool lock | The live restore's own staged entry, plus the whole pool for foreign-resource rejection. The source slot comes from the manifest (`persistent_linux.go:301`), not the pool. | Yes, given R1's midpoint rule. |
+| R7 | Restore: `verifyRestoreKernel`, `verifyStageLocked`, `ActivateForRestore` (`network_pool_restore_linux.go:100`, `:177`, `:208`), under the pool lock | The live restore's own staged entry, plus the whole pool for foreign-resource rejection. The source slot comes from the manifest (`persistent_linux.go:314`), not the pool. | Yes, given R1's midpoint rule. |
 | R8 | Never-launched transitions, `transitionNeverNetworkAbsent` (`checkpoint_transition_never_linux.go:645-666`, pool lock) | `X` absent **or** released, then a kernel `VerifyGone`. | Yes: absent is accepted. |
 | R9 | Resume retirement, `retirementNetworkAbsent` (`checkpoint_resume_retirement_linux.go:801-822`, pool lock) | Same rule as R8. | Yes. |
 | R10 | Transition source absence, `transitionSourceResourcesAbsent` (`checkpoint_transition_launch_fence_linux.go:79-106`) | Kernel only (`VerifyGone`, `network_pool_linux.go:1190`). | Yes. |
@@ -396,7 +396,7 @@ fixed `class` words: `owner_busy`, `pool_lock`, `in_flight_session`,
   - Its drain verifier passes: unknown owner subdirectories and non-journal
     file names are ignored.
 - The implementation PR adds this to `docs/operator/upgrade.md` under
-  "Rollback limits" (`docs/operator/upgrade.md:833-834`). The release notes say: do not roll back below
+  "Rollback limits" (`docs/operator/upgrade.md:876-897`). The release notes say: do not roll back below
   this release on a node that may need reboot registration.
 - No CP or wire change, and no migration. The CP never reads pool files.
 
@@ -431,7 +431,7 @@ lane then cannot renew, and the node stops being qualified.
 | Ceiling | Where | Counts | Days at 120/day, 10 owners |
 | --- | --- | --- | --- |
 | `fleet/` entries ≤ 2,048 | `fleet_journal.go:132` | One route per launch of **any** network mode, plus one directory per owner | about 17 ((2,048 − 10) / 120) |
-| Runtime UIDs < base + 1,024 | `fleet.go:522` | Owners ever created (UIDs are never reused) | n/a (owners, not launches) |
+| Runtime UIDs < base + 1,024 | `fleet.go:569` | Owners ever created (UIDs are never reused) | n/a (owners, not launches) |
 | Owner history < 1,024 | `persistent.go:176` | Launches of one owner | about 85 days for one machine at 12/day |
 | Drain verifier walk ≤ 16,384 | `serviceinstall/forwarding_runtime_linux.go:385` | Files under the base, excluding skipped subtrees | depends on per-launch files |
 
@@ -449,7 +449,7 @@ once `fleet/` holds 1,024 live routes (`publication_import.go:150`). See
 [fleet-route-retention.md](fleet-route-retention.md) §7.
 
 **Fleet route retention is the next design.** A route is the reuse witness
-(`fleet.go:522-557`) and the reboot inventory's anchor (`reboot_inventory_linux.go:562`, `:597`), so it needs the same
+(`fleet.go:569-604`) and the reboot inventory's anchor (`reboot_inventory_linux.go:562`, `:597`), so it needs the same
 reference analysis. That is out of scope here.
 
 ## 7. Implementation outline (for the separate PR)

@@ -373,9 +373,14 @@ func TestUpgradeBackupFormsLocked(t *testing.T) {
 
 func pinnedUpgradeFormFixture(t *testing.T, backups, live map[string]upgradeBackupFile) *upgradeFormFiles {
 	t.Helper()
+	return pinnedUpgradeFormDirectories(t, backups, live, t.TempDir)
+}
+
+func pinnedUpgradeFormDirectories(t *testing.T, backups, live map[string]upgradeBackupFile, directory func() string) *upgradeFormFiles {
+	t.Helper()
 	pin := func(mode os.FileMode) *os.File {
 		t.Helper()
-		dir := t.TempDir()
+		dir := directory()
 		journalOK(t, os.Chown(dir, 0, 0))
 		journalOK(t, os.Chmod(dir, mode))
 		f, err := os.Open(dir)
@@ -433,5 +438,223 @@ func TestUpgradeFormReplacement(t *testing.T) {
 		if old, live, err := f.confirm(t.Context(), first); err != ErrRecoveryRequired || old != nil || live != nil {
 			t.Fatal("accepted a replacement between observations")
 		}
+	}
+}
+
+func TestObservationForms(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root-owned fixture directories")
+	}
+	for _, name := range []string{
+		"stable", "forwarding", "nil_data", "bad_plan", "missing_parent", "missing_backup",
+		"parent_mode", "backup_mode", "parent_link", "backup_link", "wrong_root", "closed_data",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := map[string]upgradeBackupFile{
+				unitPath(nodeUnitName):         {body: "node", mode: 0644},
+				unitPath(helperUnitName):       {body: "helper", mode: 0644},
+				configRoot + "/preflight.json": {body: "{}", mode: 0600},
+			}
+			forwarding := name == "forwarding"
+			if forwarding {
+				body[unitPath(networkUnitName)] = upgradeBackupFile{body: "forward", mode: 0644}
+			}
+			files := pinnedUpgradeFormFixture(t, nil, body)
+			roots := observationRoots{opt: files.backups, units: files.units, config: files.config}
+			data, err := os.Open(t.TempDir())
+			journalOK(t, err)
+			defer data.Close()
+			reviewed := hash([]byte("reviewed"))
+			parent := filepath.Join(data.Name(), upgradeBackupRootName)
+			dir := filepath.Join(parent, reviewed)
+			journalOK(t, os.MkdirAll(dir, 0700))
+			for path, file := range body {
+				journalOK(t, exclusive(filepath.Join(dir, filepath.Base(path)), []byte(file.body), os.FileMode(file.mode)))
+			}
+			switch name {
+			case "nil_data":
+				data = nil
+			case "bad_plan":
+				reviewed = "./" + reviewed
+			case "missing_parent":
+				journalOK(t, os.Rename(parent, parent+".old"))
+			case "missing_backup":
+				reviewed = hash([]byte("other"))
+			case "parent_mode":
+				journalOK(t, os.Chmod(parent, 0755))
+			case "backup_mode":
+				journalOK(t, os.Chmod(dir, 0755))
+			case "parent_link", "backup_link":
+				path := parent
+				if name == "backup_link" {
+					path = dir
+				}
+				journalOK(t, os.Rename(path, path+".old"))
+				journalOK(t, os.Symlink(path+".old", path))
+			case "wrong_root":
+				if roots.intact() || (observationRoots{}).intact() {
+					t.Fatal("accepted unbound installed directories")
+				}
+				return
+			case "closed_data":
+				journalOK(t, data.Close())
+			}
+			got, err := roots.openForms(data, reviewed, forwarding)
+			if got.backups != nil {
+				defer got.backups.Close()
+			}
+			if name != "stable" && !forwarding {
+				if err != ErrRecoveryRequired || got != (upgradeFormFiles{}) {
+					t.Fatal("unsafe backup handoff", got, err)
+				}
+				return
+			}
+			if err != nil || got.backups == nil || got.backups.Name() != dir || got.units != files.units || got.config != files.config || got.forwarding != forwarding {
+				t.Fatal("incorrect backup selection", got, err)
+			}
+			backup, live, err := got.observe(t.Context())
+			if err != nil || !maps.Equal(backup, body) || !maps.Equal(live, body) {
+				t.Fatal("incorrect file inventory", err)
+			}
+		})
+	}
+}
+
+func TestObservedRollbackFiles(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root-owned fixture directories")
+	}
+	for _, name := range []string{"restored", "target", "backup", "restored_unit", "original_unit", "wrong_digest"} {
+		t.Run(name, func(t *testing.T) {
+			c := newLockedCatalogFixture(t, "initial")
+			tail := writeInterruptedPrefix(t, c, "swap_intent")
+			journal, err := scanUpgradeRecords(c.j.data)
+			journalOK(t, err)
+			body := map[string]upgradeBackupFile{
+				unitPath(nodeUnitName):         {body: "node", mode: 0644},
+				unitPath(helperUnitName):       {body: "helper", mode: 0644},
+				configRoot + "/preflight.json": {body: "{}", mode: 0600},
+			}
+			if c.f.e.Installed.Forwarding != nil {
+				body[unitPath(networkUnitName)] = upgradeBackupFile{body: "forward", mode: 0644}
+			}
+			files := pinnedUpgradeFormFixture(t, nil, body)
+			roots := observationRoots{upgradeFixtureOpt(t), files.units, files.config}
+			fixtureInstalledAgent(t, roots.opt, c.f)
+			target := filepath.Join(roots.opt.Name(), filepath.Base(releaseRoot), "releases", hash([]byte("new")), "node-agent")
+			backup := filepath.Join(c.j.data.Name(), upgradeBackupRootName, tail.Reviewed)
+			journalOK(t, os.MkdirAll(backup, 0700))
+			for path, file := range body {
+				journalOK(t, exclusive(filepath.Join(backup, filepath.Base(path)), []byte(file.body), os.FileMode(file.mode)))
+			}
+			unit := filepath.Join(files.units.Name(), helperUnitName)
+			rewrite := func(path, text string, mode os.FileMode) {
+				journalOK(t, exclusive(path+".new", []byte(text), mode))
+				journalOK(t, os.Rename(path+".new", path))
+			}
+			o := stageObserver{roots: &roots, state: restoredObserverState{data: c.j.data}, reviewed: tail.Reviewed, evidence: c.f.e}
+			for _, stage := range []string{"plan", "intent", "staged", "admission_closed", "helper_quiescent", "helper_stopped", "swap_intent", "swapped", "helper_started", "rollback_intent", "boundary", "release", "capture"} {
+				refuse := false
+				switch stage {
+				case "intent":
+					if name == "original_unit" {
+						rewrite(unit, "helper", 0644)
+						refuse = true
+					}
+				case "staged":
+					upgradeFixtureReleaseDir(t, filepath.Dir(target))
+					value := "new"
+					if name == "wrong_digest" {
+						value = "bad"
+						refuse = true
+					}
+					journalOK(t, exclusive(target, []byte(value), 0555))
+				case "swapped":
+					rewrite(unit, "replacement", 0644)
+				case "rollback_intent":
+					if name == "backup" {
+						rewrite(filepath.Join(backup, helperUnitName), "helper", 0644)
+						refuse = true
+					}
+				case "boundary":
+					rewrite(unit, "helper", 0644)
+				case "release":
+					if name == "target" {
+						rewrite(target, "new", 0555)
+						refuse = true
+					}
+				case "capture":
+					if name == "restored_unit" {
+						rewrite(unit, "helper", 0644)
+						refuse = true
+					}
+				}
+				if o.scanFiles(t.Context(), stage, journal) == refuse {
+					t.Fatal("unexpected file review", stage)
+				}
+				if refuse {
+					return
+				}
+			}
+		})
+	}
+}
+
+func TestObservationReleases(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root-owned fixture directories")
+	}
+	for _, name := range []string{
+		"stable", "metadata", "nil_journal", "empty", "short_tail", "wrong_tail", "missing_staged",
+		"wrong_plan", "missing_old", "missing_target", "bad_old", "bad_target", "canceled",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			c := newLockedCatalogFixture(t, "initial")
+			tail := writeInterruptedPrefix(t, c, "swap_intent")
+			journal, err := scanUpgradeRecords(c.j.data)
+			journalOK(t, err)
+			roots := observationRoots{opt: upgradeFixtureOpt(t)}
+			releases := filepath.Join(roots.opt.Name(), filepath.Base(releaseRoot), "releases")
+			for role, body := range map[string]string{"old": "old", "target": "new"} {
+				if name == "missing_"+role {
+					continue
+				}
+				dir := filepath.Join(releases, hash([]byte(body)))
+				upgradeFixtureReleaseDir(t, dir)
+				if name == "bad_"+role {
+					body = "bad"
+				}
+				journalOK(t, exclusive(filepath.Join(dir, "node-agent"), []byte(body), 0555))
+			}
+			switch name {
+			case "nil_journal":
+				journal = nil
+			case "empty":
+				journal.attempts = nil
+			case "short_tail", "wrong_tail":
+				dir := "0001-" + hash([]byte("other"))
+				if name == "short_tail" {
+					dir = "x"
+				}
+				journal.records[dir] = tail.Records
+				journal.attempts = append(journal.attempts, dir)
+			case "missing_staged":
+				delete(journal.records[tail.Directory], "staged.json")
+			case "wrong_plan":
+				journal.records[tail.Directory]["plan.json"] += " "
+			case "canceled":
+				cancel()
+			}
+			got, err := roots.scanRelease(ctx, c.f.e.Installed.Agent.SHA256, tail.Reviewed, journal, name != "metadata")
+			if name == "stable" || name == "metadata" {
+				if err != nil || !got.targetPresent || got.installed[1].Ino == 0 || got.target[1].Ino == 0 || got.installed == got.target {
+					t.Fatal("incomplete release scan", got, err)
+				}
+			} else if err != ErrRecoveryRequired || got != (interruptedReleaseStamps{}) {
+				t.Fatal("unsafe release handoff", got, err)
+			}
+		})
 	}
 }

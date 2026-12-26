@@ -136,6 +136,9 @@ hashes, the admission history and the pins below.
 | Candidate manifest | `9d6601bd892520b4359da4e318da49b00b47753cd7e8d1d9100714d660e1ae22` |
 | Compressed transfer | `068ea01982e270285348f2da9719723c4ab464b4f72d013e896dc377727db3d4` |
 
+The compressed transfer measured 1,139,781,408 bytes on 26 December.
+The full SHA-256 matched the published digest above.
+
 The builder rehashed the unmounted root disk. Reading the guest agent
 with debugfs 1.47.0 reproduced the B.1 digest. The manifest review
 matched the builder and B.1 agent and returned `qualified=false`.
@@ -216,3 +219,26 @@ They exercised synthetic input, plan and capture replay, including refusal
 of changed pins and ambiguous loose disks. The simulated capture used
 substitute verifier responses. The Go receipt verifier passed its own
 package tests. No host was booked and no installed receipt was accepted.
+
+### Replacement package inventory on 26 December
+
+Following the [earlier inventory review](rel12-android-2026-12-14.md),
+run the [reader](../../scripts/release/android_guest_inventory.py) against
+the retained replacement transfer with the build date selected explicitly.
+
+```sh
+python3 -IB scripts/release/android_guest_inventory.py --build-date 2026-12-16 "$transfer" | sha256sum
+```
+
+Python 3.9.6 and 3.12.13 each passed seven synthetic tests and produced
+the same 79,312 bytes of unsigned SPDX JSON from the verified transfer.
+The 136 Ubuntu package records came from the build-time package table.
+
+| Input or output | SHA-256 |
+| --- | --- |
+| `packages.tsv` | `c97ae07e861c6532c3e31508b3ca887ebd48a5829245c1fe470d7276ae750fbf` |
+| SPDX JSON including trailing newline | `dbec0fca4701aea42f8461541f7d2a4289f7c62ea3b26eb9a54b5f5045304759` |
+
+This read left both disks compressed. The table cannot establish package
+architecture, final installation status or the ReDroid inventory. Disk
+verification, installed qualification and production signing are separate.

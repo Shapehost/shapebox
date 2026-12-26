@@ -118,6 +118,76 @@ class Capture(unittest.TestCase):
         self.invoke().assert_not_called()
         self.assertEqual(self.capture.read_bytes(), b'earlier evidence')
 
+    def test_replaced_request_during_query(self):
+        def replace(*args, **kwargs):
+            other = self.request.with_suffix('.copy')
+            other.write_bytes(self.request.read_bytes())
+            other.chmod(0o600)
+            other.replace(self.request)
+            return subprocess.CompletedProcess([], 0, line(self.row))
+
+        self.invoke(effect=replace).assert_called_once()
+        self.assertFalse(self.capture.exists())
+
+    def test_replaced_destination_during_query(self):
+        dest = self.capture.parent / 'output'
+        dest.mkdir(mode=0o700)
+        self.capture = dest / 'capture.json'
+        self.args[3] = str(self.capture)
+        moved = dest.with_name('previous')
+
+        def replace(*args, **kwargs):
+            dest.rename(moved)
+            dest.mkdir(mode=0o700)
+            return subprocess.CompletedProcess([], 0, line(self.row))
+
+        self.invoke(effect=replace).assert_called_once()
+        self.assertFalse(self.capture.exists())
+        self.assertFalse((moved / self.capture.name).exists())
+
+    def test_sync_and_exact_large_readback(self):
+        calls = []
+        sync = os.fsync
+
+        def record(fd):
+            calls.append(stat.S_ISDIR(os.fstat(fd).st_mode))
+            sync(fd)
+
+        with patch.object(tool.os, 'fsync', side_effect=record):
+            self.invoke(raw=line(dict(self.row, extra='a'*8192)), success=True)
+        self.assertEqual(calls, [False, True])
+
+    def test_no_digest_after_sync_failure_or_changed_evidence(self):
+        sync = os.fsync
+
+        def change(fd):
+            sync(fd)
+            if not stat.S_ISDIR(os.fstat(fd).st_mode):
+                return
+            if scenario == 'error':
+                raise OSError('private directory')
+            if scenario == 'truncate':
+                self.capture.write_bytes(b'partial')
+            elif scenario == 'replace':
+                other = self.capture.with_suffix('.copy')
+                other.write_bytes(line(self.row))
+                other.chmod(0o600)
+                other.replace(self.capture)
+            else:
+                self.request.chmod(0o640)
+
+        for scenario in ('error', 'truncate', 'replace', 'permissions'):
+            with self.subTest(scenario=scenario), patch.object(tool.os, 'fsync', side_effect=change):
+                self.invoke().assert_called_once()
+                self.assertEqual(self.capture.read_bytes(), b'partial' if scenario == 'truncate' else line(self.row))
+                self.capture.unlink()
+
+    def test_short_write_retains_partial_file(self):
+        write = os.write
+        with patch.object(tool.os, 'write', side_effect=lambda fd, data: write(fd, data[:7])):
+            self.invoke().assert_called_once()
+        self.assertEqual(self.capture.read_bytes(), line(self.row)[:7])
+
     def test_psql_error_timeout_or_wrong_framing(self):
         raw = line(self.row)
         for data in (b'', raw+raw, raw.rstrip(), b'\xff\n', b'[]\n', b' '*65536+raw,

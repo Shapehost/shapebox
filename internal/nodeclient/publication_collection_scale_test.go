@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
@@ -96,8 +95,7 @@ func TestPublicationCollectionPagedPlanExceedingOneResponseCompletes(t *testing.
 		mu.Lock()
 		completions = append(completions, in)
 		mu.Unlock()
-		now := time.Now().UTC()
-		json.NewEncoder(w).Encode(map[string]any{"tombstone": machines.PublicationTombstone{PublicationID: in.PublicationID, OperationID: in.TombstoneOperationID, CollectedAt: &now}})
+		json.NewEncoder(w).Encode(map[string]any{"tombstone": completedCollectionTombstone(*cp.collection, in)})
 	})
 	// The full plan of 1,024 protectors (the plan bound) is far above the
 	// 64 KiB node response bound.
@@ -180,8 +178,7 @@ func TestPublicationCollectionResumesAcrossRunsFromRecordedProgress(t *testing.T
 			return
 		}
 		completed++
-		now := time.Now().UTC()
-		json.NewEncoder(w).Encode(map[string]any{"tombstone": machines.PublicationTombstone{PublicationID: in.PublicationID, OperationID: in.TombstoneOperationID, CollectedAt: &now}})
+		json.NewEncoder(w).Encode(map[string]any{"tombstone": completedCollectionTombstone(*cp.collection, in)})
 	})
 	// A is the canceled upload's partial manifest-less debt here: sweep it.
 	inner.mu.Lock()

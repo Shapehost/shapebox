@@ -113,7 +113,7 @@ func scanCheckpointDamageFence(row scanner) (CheckpointDamageFenceOperation, err
 // refusal observation, the diagnosis names exactly r's resume, its class is
 // a damage class, and a D5 read failure is persistent under the policy.
 // held is true when a damage diagnosis exists but is not yet fenceable (a
-// D5 that is not persistent).
+// D5 that is not persistent or an observation outside pre-claim ownership).
 func checkpointDamageEligible(ctx context.Context, tx *sql.Tx, r CheckpointOperation, p checkpoint.DamagePolicy) (o hostruntime.CheckpointDamageObservation, ok, held bool, err error) {
 	if r.State != "resuming" || r.RefusalObservation != nil || r.ResumeCommand == nil || r.ResumeCommand.CheckpointResume == nil {
 		return o, false, false, nil
@@ -144,6 +144,9 @@ func checkpointDamageEligible(ctx context.Context, tx *sql.Tx, r CheckpointOpera
 	}
 	if first || !sameCheckpointJSON(o.Probe.Resume, r.ResumeCommand.CheckpointResume) || !checkpoint.DamageFenceable(o.Diagnosis) {
 		return o, false, false, nil
+	}
+	if !checkpoint.DamagePreclaimOwnership(o.Diagnosis) {
+		return o, false, true, nil
 	}
 	if o.Diagnosis.Class == checkpoint.DamageD5 && !checkpoint.DamageD5Persistent(all, p) {
 		return o, false, true, nil
@@ -361,7 +364,7 @@ func (s *Store) AuthorizeCheckpointDamageFence(ctx context.Context, leaf *x509.C
 	if e != nil {
 		return zero, e
 	}
-	if f.Result != nil || f.CommandSHA256 != hash {
+	if f.Result != nil || f.CommandSHA256 != hash || !checkpoint.DamagePreclaimOwnership(f.Command.Observation.Diagnosis) {
 		return zero, ErrConflict
 	}
 	if _, e = checkpointDamageFenceCurrent(ctx, tx, r); e != nil {

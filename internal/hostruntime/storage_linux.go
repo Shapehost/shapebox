@@ -81,6 +81,9 @@ func reflinkPinnedTimed(ctx context.Context, a Artifact, dest string, uid, gid u
 		return cancelEmptyArtifact(out, e)
 	}
 	launch.artifact(artifactClone, item)
+	if e = ctx.Err(); e != nil {
+		return cancelEmptyArtifact(out, e)
+	}
 	// A blocking ioctl or sync can outlive the launch deadline. Check the
 	// budget on return before advancing the timer or starting more I/O.
 	if e = clone(int(out.Fd()), int(src.Fd())); e != nil {
@@ -89,14 +92,13 @@ func reflinkPinnedTimed(ctx context.Context, a Artifact, dest string, uid, gid u
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	launch.artifact(artifactSync, item)
-	if e = out.Sync(); e != nil {
-		return e
-	}
-	if e = ctx.Err(); e != nil {
+	if e = syncLaunchClone(ctx, launch, item, out); e != nil {
 		return e
 	}
 	launch.artifact(verify, item)
+	if e = ctx.Err(); e != nil {
+		return e
+	}
 	if e = verifyArtifact(ctx, Artifact{Path: dest, SHA256: a.SHA256}, maximum); e != nil {
 		return e
 	}
@@ -104,24 +106,27 @@ func reflinkPinnedTimed(ctx context.Context, a Artifact, dest string, uid, gid u
 		return e
 	}
 	launch.artifact(artifactSetup, item)
-	if e = out.Chown(int(uid), int(gid)); e != nil {
+	if e = setArtifactOwnerAndMode(ctx, out, uid, gid, 0600); e != nil {
 		return e
 	}
-	if e = out.Chmod(0600); e != nil {
-		return e
-	}
-	if e = ctx.Err(); e != nil {
-		return e
-	}
-	launch.artifact(artifactSync, item)
-	if e = out.Sync(); e != nil {
-		return e
-	}
-	if e = ctx.Err(); e != nil {
+	if e = syncLaunchClone(ctx, launch, item, out); e != nil {
 		return e
 	}
 	if e = syncDir(filepath.Dir(dest)); e != nil {
 		return e
+	}
+	return ctx.Err()
+}
+
+// A timer update can cross the deadline. Check both sides of each
+// file sync, including the one after ownership and mode changes.
+func syncLaunchClone(ctx context.Context, launch *launchStageTimer, item artifactItem, out *os.File) error {
+	launch.artifact(artifactSync, item)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		return err
 	}
 	return ctx.Err()
 }
