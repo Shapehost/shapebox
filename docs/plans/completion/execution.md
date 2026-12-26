@@ -12929,3 +12929,16 @@ lock job requires replacement tests for the supervisor and persistent
 groups on both startup paths and for forwarding at two journal stages.
 No installed service ran. Resource envelope installations still require
 a safe failed-probe recovery path and a full running generation.
+
+### Rollback dispatch and Android handoff on 26 December
+
+At f7559a101 the [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51957933387/job/160644430438)
+passed all eight additional rollback dispatch refusals, including selector
+loss during the final resource check. The [guest export and restore readback](../../reports/android-qualification-2026-12-26.md#linux-guest-export-and-restore-readback)
+also passed. These checks ran without an installed recovery or guest boot.
+
+The [operator handoff](../../../scripts/lab/android_handoff.py) reproduces
+the two builder files from separately pinned Linux stdout. Across five
+focused Python suites 54 tests passed and the opt-in two-build test
+was skipped. A read-only builder preflight found a matching Paris hourly
+offer after 41 simulated rental and cleanup tests passed. No lease started.

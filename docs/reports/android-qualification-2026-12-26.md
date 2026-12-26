@@ -201,3 +201,24 @@ agent. The previous Linux rehearsal retained no release. Recheck a
 fresh B.1 build against its separate record digest and supply that
 release directory to the same inventory before building new disks.
 This review ran no guest and incurred no allocation.
+
+### Linux guest export and restore readback
+
+The [Linux rehearsal](https://github.com/Shapehost/shapebox/actions/runs/51957933451/job/160644429798)
+at `f7559a1018272a3aff92ea4b59d4226af63239dd` rechecked a 19-file
+release copy, verified all 17 extracted files and exported the guest agent.
+Its digest matched the signed inventory and disposable plan. GNU cpio
+listed dev, proc, newroot and init in the 6,441,472-byte initrd. The init
+program matched the release bootstrap byte for byte.
+
+| Output | SHA-256 |
+| --- | --- |
+| Record | `b0d06e9c6e38e3888d0155dec6d00a666a3b9fdf11dc8d5d762172bc8b7ffa92` |
+| Plan | `2d59723329f6e665e8a991bc41a3fbdfcc1baf851646006d939bf64b4e95f14e` |
+| Guest agent | `1da9864b85f05b22dda09e26155f3e51969aeb0d41eb07595646ae3ad4f48930` |
+| Bootstrap | `0d38301479e20e57a701c0881e78c8203ddc30775996e13fb1689ca79265f6dd` |
+| Initrd | `045fa0c3d4440c74f36f99b96ecfdc48896b0cf4930a451c19b20ac4e67b7b7c` |
+
+This ephemeral rehearsal retained no release. The agent matches the
+earlier 26 December comparison. The bootstrap includes revision metadata.
+Derive a fresh initrd for the selected build and verify it on the node.

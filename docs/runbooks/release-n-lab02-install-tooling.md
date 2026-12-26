@@ -447,6 +447,27 @@ neither host approval nor readiness to build. Discard failed bundles and
 generate a fresh UUID for each new run. Never change an existing VM's
 identity or install the copy on the physical parent.
 
+For a Linux build, the operator can independently reconstruct the two
+builder files from the original build and prepare stdout. Keep the two
+private, single-link files and their SHA-256 values separately from the
+transferred bundle. Use a trusted checkout of the same revision and a new
+absolute output directory under a private parent. Run the
+[handoff check](../../scripts/lab/android_handoff.py) on the operator host.
+
+```bash
+set -euo pipefail
+python3 -IB scripts/lab/android_handoff.py --rev "$REV" --record "$RECORD" \
+  --record-sha256 "$RECORD_SHA256" --receipt "$PREPARE_STDOUT" \
+  --receipt-sha256 "$PREPARE_SHA256" --out "$REPRODUCED"
+for file in plan.json build-android-disposable.sh; do
+  cmp "$BUNDLE/$file" "$REPRODUCED/$file"
+done
+```
+
+This checks metadata only. The Linux coordinator still has to recheck
+the retained release, verify the plan and compare the candidate after
+the build. Keep the original UUID for this one guest only.
+
 Export the release guest agent on the coordinator. Set `GUEST_AGENT` to
 a new absolute file path outside the release directory and bundle. Use
 an existing parent owned by the current user with mode 0700. Keep the

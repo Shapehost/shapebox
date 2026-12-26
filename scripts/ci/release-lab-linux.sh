@@ -63,6 +63,14 @@ common+=(--directory "$root/plan")
 plan=$(python3 -IB -c 'import json,sys; print(json.load(sys.stdin)["plan_sha256"])' <"$root/receipt")
 "${builder[@]}" verify "${common[@]}" --plan-sha256 "$plan" >"$root/replay"
 cmp "$root/receipt" "$root/replay"
+receipt_pin=$(sha256sum "$root/receipt" | cut -d' ' -f1)
+python3 -IB scripts/lab/android_handoff.py --rev "$REV" --record "$root/record" \
+  --record-sha256 "$pin" --receipt "$root/receipt" --receipt-sha256 "$receipt_pin" \
+  --out "$root/reproduced"
+for file in plan.json build-android-disposable.sh; do
+  cmp "$root/plan/$file" "$root/reproduced/$file"
+done
+echo 'Both disposable builder files reproduced from pinned stdout'
 python3 -IB - "$root" <<'PYTHON'
 import hashlib
 import json

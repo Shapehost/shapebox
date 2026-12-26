@@ -12,6 +12,7 @@ on:
       - scripts/lab/build-guest-initramfs.py
       - scripts/lab/release_n_android.py
       - scripts/lab/android_disposable_builder.py
+      - scripts/lab/android_handoff.py
 
 permissions:
   contents: read
