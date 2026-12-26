@@ -100,6 +100,7 @@ run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
 SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeoverAcrossClusters|ScheduledFencedStartup' \
   Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule} \
   ScheduledTakeoverAcrossClusters/{missing_receipt,changed_receipt,contradictory_receipt,wrong_signer,ready} \
+  ScheduledFencedStartup/ca_switch_{0,1,2}{,/source_verify,/displaced_receipt,/first,/second,/retirement,/restart} \
   ScheduledFencedStartup/{missing_receipt,retired_conflict}_{0,1,2} ScheduledFencedStartup/stale_{receipt,ca,execution}_{1,2}
 run_cases ./internal/cprecovery 'SealedMetadataAcrossClusters|SealedRecoveryAfterKeyCollision' \
   Sealed{MetadataAcrossClusters,RecoveryAfterKeyCollision}{,/source} \

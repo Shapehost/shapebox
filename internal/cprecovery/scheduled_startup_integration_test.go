@@ -128,7 +128,7 @@ func prepareScheduledStartup(t *testing.T, fresh restoreTarget) (config.Config, 
 	return cfg, roots, now
 }
 
-func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config) {
+func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config) time.Time {
 	t.Helper()
 	cfg, roots, now := prepareScheduledStartup(t, fresh)
 	// Each point has a positive startup below. A previous receipt is valid
@@ -224,9 +224,15 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		}
 	}
 
+	var original scheduledSourceNode
 	probeScheduledStartup(t, binary, fresh.configPath, cfg, roots, now, floor, func(ctx context.Context, client *http.Client, transport *http.Transport) {
-		scheduledEnrollment(t, ctx, db, prior, cfg, client, transport)
+		original = scheduledEnrollment(t, ctx, db, prior, cfg, client, transport)
 	})
+	checked := time.Now()
+	t.Run("ca_switch_"+strconv.Itoa(attempt), func(t *testing.T) {
+		scheduledCASwitch(t, binary, fresh, db, prior, original, floor, warning)
+	})
+	return checked
 }
 
 func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config, roots *x509.CertPool, now time.Time, floor int, probe func(context.Context, *http.Client, *http.Transport)) {

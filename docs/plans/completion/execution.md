@@ -11043,3 +11043,14 @@ repeated the interrupted hook, damaged seal, retained copy and three
 fenced startups under the race detector. Both servers stopped after
 database and role cleanup. This covers process exit on a single machine.
 Power loss, independent custody and installed recovery remain open.
+
+### Restored CA replacement on 26 December
+
+S33 exercised [two CA switches and retirement](../../reports/scheduled-fenced-2026-12-16.md#two-ca-replacements-after-fenced-recovery-on-26-december)
+after each of three fenced restores. The local PostgreSQL 16 race run
+verified twelve successful listener startups and 24 startup refusals.
+Each final restart accepted the receipt and second successor nodes and
+rejected the source and first successor certificates at mutual TLS.
+Native and Linux amd64 integration vet and shell syntax passed. The
+restore job requires each switch, refusal group, retirement and restart
+by name. L10 and L12 still require installed evidence.

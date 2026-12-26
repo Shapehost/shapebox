@@ -274,13 +274,15 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		if err != nil || floor.Floor != securityepoch.Current+i {
 			t.Fatal("wrong release floor at restored point", floor, err)
 		}
+		// Exclude the subsequent CA replacement drill from the recovery interval.
+		checked := time.Now()
 		if binary != "" {
-			scheduledStartup(t, binary, fresh, db, prior, floor.Floor, attempt, priorReceipt)
+			checked = scheduledStartup(t, binary, fresh, db, prior, floor.Floor, attempt, priorReceipt)
 			priorReceipt = fresh.cfg
 			if got, err := migrations.ReadSecurityFloor(t.Context(), db); err != nil || got != floor {
 				t.Fatal("restored startup changed release floor", got, err)
 			}
 		}
-		t.Logf("point=%d tables=%d rows=%d revoked=%d snapshot age at source removal=%s open through checks=%s", i, p.RestoreCheck.Tables, p.RestoreCheck.Rows, r.Fencing.RevokedSessions, loss.Sub(*p.SnapshotAt), time.Since(start))
+		t.Logf("point=%d tables=%d rows=%d revoked=%d snapshot age at source removal=%s open through checks=%s", i, p.RestoreCheck.Tables, p.RestoreCheck.Rows, r.Fencing.RevokedSessions, loss.Sub(*p.SnapshotAt), checked.Sub(start))
 	}
 }
