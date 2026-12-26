@@ -46,7 +46,7 @@ type upgradeStartWindow struct {
 // Failure here never authorizes retry or automatic rollback.
 func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, lease *hostruntime.FleetHandoff, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, rollback installedModernRollback, in upgradeCompletionInput, agent *stoppedAgent) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
-	if roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
+	if !in.support.allows(in.pins, proof.upgradePlanEvidence, plan) || roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return zero, ErrRecoveryRequired
 	}
 	if upgradeReviewExpired(ctx) || prepare == nil || certificate == [32]byte{} || !proof.CertificateExpires.After(time.Now()) ||

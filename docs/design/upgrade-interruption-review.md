@@ -1369,3 +1369,25 @@ and smoke groups must remain empty until release. Forward and modern
 rollback observations repeat these checks on both sides of the full
 generation probe. Release permits qualification to populate workload
 groups. The existing process and generation checks continue afterwards.
+
+## Release qualification before shutdown on 26 December
+
+The independent installation owner must review evidence for the
+ordered pair of releases before supplying the [support pins](../../internal/serviceinstall/upgrade_envelope_support.go).
+Version 1 requires controlled startup, stopped stack observations and
+full running generation checks on both binaries, marker-free rollback
+on the source and challenged limits on the candidate. Keep the review
+digest independent of the proposal. Never execute an unqualified
+candidate on the installation to discover its capabilities.
+
+Compute SHA-256 over ASCII `shapebox/upgrade-envelope-support/v1`,
+one NUL byte and five consecutive lowercase 64-character SHA-256
+values in order. Use source manifest, source agent, target manifest,
+target agent and the reviewed evidence file. The source manifest
+comes from authenticated history, which may have advanced since install.
+The grant and signed target must agree. Recheck the same value before
+intent publication, while staging before shutdown and after thaw.
+
+This comparison assumes trusted provisioning of the review digest.
+It cannot authenticate the reviewer or establish observed behavior.
+No release pair has been qualified here. Both installed holds remain.

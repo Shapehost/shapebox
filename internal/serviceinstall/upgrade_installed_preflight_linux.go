@@ -17,6 +17,7 @@ import (
 // Supplied by an independent owner of the installed paths and service
 // exclusion. A projection or a witness reply cannot establish that ownership.
 type installedUpgradeAttempt struct {
+	support  envelopeSupport
 	operator *installedOperator
 	// Consumed by run. A live launcher cannot substitute for exclusive.
 	launcherImage, supervision            *os.File
@@ -149,6 +150,9 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		return upgradeGenesisObservation{NodeID: pins.node, RuntimeTrustSHA256: hash(trust), CertificateExpires: expires, Host: host, Helper: generation}, nil
 	}
 	err = w.withLockedProposal(ctx, data, a.opt, s, prior, rows, next, reviewed, &approval, observe, func(before *upgradeJournalSnapshot, verified upgradePlanEvidence, pins upgradeHistoryPins, settled upgradeReplayHistory) error {
+		if !a.support.allows(pins, verified, plan) {
+			return ErrRecoveryRequired
+		}
 		p := verified.Installed
 		// The locked proposal review has authenticated every row through the
 		// challenged issuer head. Never substitute the journal receipt digest.
@@ -196,7 +200,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			return ErrRecoveryRequired
 		}
 		h.stageDir, h.backupRoot = stage, backups
-		h.input = upgradeCompletionInput{initial: s.Initial, pins: pins, settled: settled, reviewed: reviewed}
+		h.input = upgradeCompletionInput{support: a.support, initial: s.Initial, pins: pins, settled: settled, reviewed: reviewed}
 		return runInstalledForwardFreezeThen(ctx, data, a.freezeDir, a.units, a.config, next.Plan, after, verified, live.process, nil, intact, &h)
 	})
 	if err != nil {

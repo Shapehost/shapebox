@@ -13283,3 +13283,13 @@ on `5de9dc75e` passed both 132-table comparisons, privileged disconnect
 and managed owner verification with CREATEDB. The name and OID test
 passed in 5.57 seconds including the active-client diagnostic. Both
 temporary clusters stopped. This fixture leaves installed recovery open.
+
+## S08 release support on 26 December
+
+The [release review comparison](../../design/upgrade-interruption-review.md#release-qualification-before-shutdown-on-26-december)
+passed 22 local cases twice with an independently calculated digest
+vector. An initial negative test repeated the fixture commit and failed
+to change the manifest. The test now changes archive size. Candidate
+limits and modern rollback history tests passed twice. Linux AMD64 vet
+and test compilation passed. The installation still needs reviewed
+release evidence, independent observation and exclusive service control.

@@ -28,6 +28,9 @@ func (h *freezeHandoff) publishIntent(ctx context.Context, roots *upgradeService
 	if h.certificate == [32]byte{} || len(h.nodeCA) > nodepki.MaxPEMBytes || hash(h.nodeCA) != evidence.Installed.NodeCA.SHA256 || timer.sample().IsZero() || parent.Name() != data.Name()+"/service-upgrade-backups" || !rollbackRootMatches(parent, parent.Name()) || !rollbackRootMatches(h.opt, "/opt") || !in.pins.matches(evidence) || in.pins.manifestSHA256 == b.ManifestSHA256 {
 		return fail()
 	}
+	if !in.support.allows(in.pins, evidence, plan) {
+		return fail()
+	}
 	if !in.pins.sourceWithoutCompat && !h.rollback.eligible(in.pins, evidence, plan) {
 		return fail()
 	}
