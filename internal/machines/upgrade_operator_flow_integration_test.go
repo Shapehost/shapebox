@@ -1,0 +1,275 @@
+//go:build integration && (linux || darwin)
+
+package machines_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"github.com/shapehost/shapebox/internal/userclient"
+)
+
+// The installed journal and restart observation are fixture inputs. The
+// operator connects separately to the installer, custodian and observer over TLS.
+// The control plane checks the signed grant and consumes the actual first
+// enrollment heartbeat in PostgreSQL.
+func TestUpgradeOperatorFlow(t *testing.T) {
+	for _, name := range []string{"forward", "rollback", "custody_refused", "changed_invocation", "late_invocation", "wrong_registration", "wrong_readiness_registration", "readiness_refused"} {
+		t.Run(name, func(t *testing.T) {
+			direction := "rollback"
+			if name == "forward" {
+				direction = "forward"
+			}
+			f := machines.NewUpgradeHTTPFixture(t, direction)
+			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+			var workers sync.WaitGroup
+			defer func() { cancel(); workers.Wait() }()
+			receive := func(ch <-chan error) error {
+				t.Helper()
+				select {
+				case err := <-ch:
+					return err
+				case <-ctx.Done():
+					t.Fatal("exchange timeout")
+				}
+				return nil
+			}
+			var remote *os.File
+			client, principal, profile := newUpgradeAdmin(t, ctx, f)
+			endpoint, installer, ca := newUpgradeLink(t, ctx, "installer.test")
+			roots := upgradeReviewRoots{installer: ca}
+			cfg := userclient.UpgradeOperatorConfig{Installer: endpoint}
+			reviewed := upgradegrant.CoordinationRegistration{Forward: f.Evidence.Forward}
+			private := func() *os.File {
+				t.Helper()
+				root := t.TempDir()
+				if err := os.Chmod(root, 0700); err != nil {
+					t.Fatal(err)
+				}
+				d, err := os.Open(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { d.Close() })
+				return d
+			}
+			var listener serviceinstall.UpgradeListener
+			preflightFailure := name == "wrong_readiness_registration" || name == "readiness_refused"
+			readiness := make(chan error, 1)
+			readyCalls := 0
+			custody := make(chan error, 3)
+			observations := make(chan error, 3)
+			wantSamples := 0
+			beforeConsumption := name == "changed_invocation" || name == "wrong_registration"
+			if e := f.Evidence.Rollback; e != nil {
+				r := e.Registration
+				reviewed.Rollback = &r
+				if name != "rollback" {
+					cfg.Archive = private()
+				}
+				wantSamples = 3
+				if beforeConsumption {
+					wantSamples = 1
+				} else if name == "custody_refused" {
+					wantSamples = 2
+				}
+				var observer serviceinstall.UpgradeListener
+				cfg.Observer, observer, roots.observer = newUpgradeLink(t, ctx, "observer.test")
+				readyRegistration := r
+				if name == "wrong_readiness_registration" {
+					readyRegistration.Sequence++
+				}
+				observed := r
+				if name == "wrong_registration" {
+					observed.Sequence++
+				}
+				workers.Go(func() {
+					err := observer.ServeObservationReady(ctx, readyRegistration, func(step context.Context) error {
+						readyCalls++
+						if name == "readiness_refused" {
+							return serviceinstall.ErrRecoveryRequired
+						}
+						return step.Err()
+					})
+					readiness <- err
+					if err != nil || preflightFailure {
+						return
+					}
+					for i := 1; i <= wantSamples; i++ {
+						err := observer.ServeObservation(ctx, observed, func(context.Context) (string, error) {
+							if name == "changed_invocation" || (name == "late_invocation" && i == 3) {
+								return "a" + f.Invocation[1:], nil
+							}
+							return f.Invocation, nil
+						})
+						observations <- err
+						if err != nil {
+							return
+						}
+					}
+				})
+				remote = private()
+				cfg.Custodian, listener, roots.custodian = newUpgradeLink(t, ctx, "custodian.test")
+				if !beforeConsumption && !preflightFailure {
+					workers.Go(func() {
+						for i := 0; i < 3; i++ {
+							err := listener.ServePin(ctx, remote, r.Node, r.Binding.PlanSHA256, i == 0 && name != "custody_refused")
+							custody <- err
+							if err != nil {
+								return
+							}
+						}
+					})
+				}
+			}
+			if preflightFailure {
+				// No installer or custodian is serving. A mistaken dial must
+				// fail this test without waiting out the whole startup window.
+				step, stop := context.WithTimeout(ctx, 5*time.Second)
+				defer stop()
+				if err := client.RunUpgradeOperator(step, reviewed, cfg); err == nil || step.Err() != nil {
+					t.Fatal("expected prompt readiness refusal", err)
+				}
+				wantCalls := 1
+				if name == "wrong_readiness_registration" {
+					wantCalls = 0
+				}
+				select {
+				case err := <-readiness:
+					if err == nil || readyCalls != wantCalls {
+						t.Fatal("unexpected readiness decision", err, readyCalls)
+					}
+				case <-step.Done():
+					t.Fatal("missing readiness exchange")
+				}
+				// A completed TCP dial would still be queued even if the
+				// operator had closed its side without finishing TLS.
+				for _, endpoint := range []serviceinstall.UpgradeListener{installer, listener} {
+					if err := endpoint.Listener.SetDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+						t.Fatal(err)
+					}
+					conn, err := endpoint.Listener.AcceptTCP()
+					if conn != nil {
+						conn.Close()
+						t.Fatal("connected before readiness")
+					}
+					if !errors.Is(err, os.ErrDeadlineExceeded) {
+						t.Fatal("checking listener", err)
+					}
+				}
+				for _, dir := range []*os.File{cfg.Archive, remote} {
+					names, err := dir.Readdirnames(-1)
+					if err != nil || len(names) != 0 {
+						t.Fatal("unexpected retention before readiness", err)
+					}
+				}
+				var clean bool
+				err := f.DB.QueryRowContext(ctx, `SELECT upgrade_heartbeat IS NULL AND NOT EXISTS (
+ SELECT FROM audit_events WHERE target_id=$1 AND action IN ('node.upgrade.heartbeat.register','node.upgrade.heartbeat.confirm'))
+ FROM nodes WHERE id=$1`, f.Request.Node()).Scan(&clean)
+				if err != nil || !clean {
+					t.Fatal("heartbeat activity before readiness", err)
+				}
+				return
+			}
+			done := make(chan error, 1)
+			var directory string
+			if name == "forward" || name == "rollback" {
+				var pin string
+				directory, pin = writeUpgradeReview(t, profile.Origin, reviewed, cfg, roots)
+				if exe := os.Getenv("SHAPEBOX_UPGRADE_CLI"); exe != "" {
+					client.Close()
+					workers.Go(func() { done <- runUpgradeCLI(ctx, exe, profile, directory, pin) })
+				} else {
+					workers.Go(func() { done <- client.RunReviewedUpgrade(ctx, directory, pin) })
+				}
+			} else {
+				workers.Go(func() { done <- client.RunUpgradeOperator(ctx, reviewed, cfg) })
+			}
+			if direction == "rollback" {
+				if err := receive(readiness); err != nil || readyCalls != 1 {
+					t.Fatal("observer readiness", err, readyCalls)
+				}
+			}
+			stream, err := installer.AcceptInstaller(ctx)
+			if err != nil {
+				t.Fatal("installer accept", err)
+			}
+			attempt, err := upgradegrant.ArmOperator(ctx, stream, f.Request)
+			if err != nil {
+				t.Fatal("register", err)
+			}
+			defer attempt.Close()
+			accepted := f.Heartbeat()
+			got, confirmErr := attempt.Confirm(ctx, f.Invocation)
+			operatorErr := receive(done)
+			if ctx.Err() != nil {
+				t.Fatal("startup expired")
+			}
+			for i := 1; i <= wantSamples; i++ {
+				if err := receive(observations); (err != nil) != (name == "wrong_registration") {
+					t.Fatal("observation", i, err)
+				}
+			}
+			if name == "rollback" || name == "late_invocation" {
+				for i := 0; i < 3; i++ {
+					if err := receive(custody); err != nil {
+						t.Fatal("custody", err)
+					}
+				}
+			}
+			switch name {
+			case "forward":
+				if confirmErr != nil || operatorErr != nil || got.Forward == nil || got.Rollback != nil || !got.Forward.Matches(f.Request.Forward.HeartbeatAttempt) || !got.Forward.AcceptedAt.Equal(accepted) {
+					t.Fatal("forward", confirmErr, operatorErr)
+				}
+			case "rollback":
+				if confirmErr != nil || operatorErr != nil || got.Forward != nil || got.Rollback == nil || !got.Rollback.Matches(*f.Request.Rollback, f.Invocation) || !got.Rollback.AcceptedAt.Equal(accepted) {
+					t.Fatal("rollback", confirmErr, operatorErr)
+				}
+				checkUpgradeReviewArchive(t, directory, *got.Rollback)
+			default:
+				if confirmErr == nil || operatorErr == nil || got != (upgradegrant.CoordinationResult{}) {
+					t.Fatal("unexpected release")
+				}
+				if name == "custody_refused" {
+					if receive(custody) == nil {
+						t.Fatal("custody accepted publication")
+					}
+					names, err := remote.Readdirnames(-1)
+					if err != nil || len(names) != 0 {
+						t.Fatal("pin published", err)
+					}
+				}
+				if beforeConsumption {
+					names, err := cfg.Archive.Readdirnames(-1)
+					if err != nil || len(names) != 0 {
+						t.Fatal("unexpected retention", err)
+					}
+				}
+			}
+			if _, err := attempt.Confirm(ctx, f.Invocation); err == nil {
+				t.Fatal("reused attempt")
+			}
+			for _, action := range []string{"register", "confirm"} {
+				var events int
+				want := 1
+				if beforeConsumption && action == "confirm" {
+					want = 0
+				}
+				err := f.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE action=$1 AND actor_id=$2 AND auth_session_id=$3 AND target_id=$4 AND details->>'direction'=$5`,
+					"node.upgrade.heartbeat."+action, principal.User.ID, principal.SessionID, f.Request.Node(), direction).Scan(&events)
+				if err != nil || events != want {
+					t.Fatal(action, "audit count", events, err)
+				}
+			}
+		})
+	}
+}
