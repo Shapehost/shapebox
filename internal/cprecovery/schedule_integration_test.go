@@ -160,6 +160,11 @@ func TestScheduledBackupCycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := v.Manifest
+		// Keep the tampered inventory internally consistent so only a real restore detects it.
+		var ok bool
+		if m.Inventory, ok = inv.summary(); !ok {
+			t.Fatal("invalid fixture inventory")
+		}
 		sum, n, err := hashProtected(filepath.Join(tampered, inventoryFile))
 		if err != nil {
 			t.Fatal(err)
