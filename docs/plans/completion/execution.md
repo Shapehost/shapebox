@@ -12157,6 +12157,15 @@ Execution on Linux remains pending. These simulated observations do
 not establish an installed rollback. The live writer still needs the
 locked callback, running generation check and independent confirmation.
 
+## Receipt replacement during issuer refresh on 26 December
+
+The [PostgreSQL other job](https://github.com/Shapehost/shapebox/actions/runs/51916733821/job/160514291109)
+on the test merge of `c2a2759` reached the byte-identical receipt
+replacement and refused before the probe. The previous assertion
+required one probe. The first refresh must now stop after one issuer
+challenge and zero probes. Replacement on the final refresh still
+requires a probe. Both cases require recovery and release the lock.
+
 ## Locked Stage 1 observation on 26 December
 
 Both [audit unit tests](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501404807)
