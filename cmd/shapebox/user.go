@@ -19,6 +19,9 @@ import (
 
 func userCommand(args []string, out io.Writer) error { return userCommandInput(args, os.Stdin, out) }
 func userCommandInput(args []string, input io.Reader, out io.Writer) error {
+	if len(args) > 0 && args[0] == "upgrade-coordinate" {
+		return userUpgradeOperatorCommand(args[1:], out)
+	}
 	if len(args) > 0 && transitionUserCommand(args[0]) {
 		return userCheckpointTransitionCommand(args, out)
 	}
@@ -68,7 +71,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return userCertificateRecoveryCommand(args, out)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: shapebox user recovery-root-register|reboot-retire|reboot-collect|reboot-collect-repair|reboot-collect-status|checkpoint-transition-policy-approve|checkpoint-transition-policy-revoke|checkpoint-transition-prepare|checkpoint-resume-dispose|checkpoint-resume-disposal|checkpoint-resume-retire|admin-users|admin-projects|project-members|user-create|user-disable|project-create|member-set|member-remove|nodes|node-maintenance-plan|node-maintenance-set|node-revoke|node-ca-rotation|publication-holder|artifact-policies|enrollment-ticket|enrollment-ticket-cancel|certificate-recovery-ticket|certificate-recovery-cancel|artifact-policy-register|node-capacity-set|project-quota-set|template-register|idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-collect|checkpoint-cancel|checkpoint-abort|checkpoint-suspend-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|exec-job-start|exec-job-status|exec-job-cancel|exec-job-wait|file-upload|file-download|file-transfer|file-cancel|android-install|android-operation|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort|publication-delete|publication-delete-revoke|publication-retention|publication-collection-reassign [flags]")
+		return errors.New("usage: shapebox user upgrade-coordinate|recovery-root-register|reboot-retire|reboot-collect|reboot-collect-repair|reboot-collect-status|checkpoint-transition-policy-approve|checkpoint-transition-policy-revoke|checkpoint-transition-prepare|checkpoint-resume-dispose|checkpoint-resume-disposal|checkpoint-resume-retire|admin-users|admin-projects|project-members|user-create|user-disable|project-create|member-set|member-remove|nodes|node-maintenance-plan|node-maintenance-set|node-revoke|node-ca-rotation|publication-holder|artifact-policies|enrollment-ticket|enrollment-ticket-cancel|certificate-recovery-ticket|certificate-recovery-cancel|artifact-policy-register|node-capacity-set|project-quota-set|template-register|idle-policy|idle-policy-set|activity|wake|keepalive|keepalive-renew|keepalive-release|checkpoint-cold-recover-contained|checkpoint-cold-recover-uncertain|checkpoint-cold-dispose|checkpoint-cold-recover|checkpoint-cold-status|checkpoint-collect|checkpoint-cancel|checkpoint-abort|checkpoint-suspend-abort|checkpoint-delete|suspend|resume|checkpoint|checkpoint-refresh|login|logout|session|projects|templates|machines|create|start|stop|delete|operation|watch|exec|exec-result|exec-job-start|exec-job-status|exec-job-cancel|exec-job-wait|file-upload|file-download|file-transfer|file-cancel|android-install|android-operation|file-put|file-get|file-result|snapshot-recovery|snapshots|snapshot|snapshot-create|snapshot-delete|snapshot-restore|snapshot-publish|publications|publication|publication-cancel|publication-restore|publication-restore-abort|publication-delete|publication-delete-revoke|publication-retention|publication-collection-reassign [flags]")
 	}
 	action := args[0]
 	if action == "activity" || action == "idle-policy" || action == "idle-policy-set" || action == "wake" || action == "keepalive" || action == "keepalive-renew" || action == "keepalive-release" {
@@ -100,6 +103,16 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	dev := flags.Bool("dev-loopback", false, "allow literal loopback HTTP only")
 	jsonOutput := flags.Bool("json", false, "JSON output for snapshot-recovery")
 	project := flags.String("project", "", "project ID")
+	var restoreBefore string
+	if action == "snapshot-recovery" {
+		flags.Func("restore-before", "read imports older than this restore operation ID", func(id string) error {
+			if restoreBefore != "" || !userclient.ValidRestoreBefore(id) {
+				return errors.New("expected one restore operation ID (32 lowercase hex digits)")
+			}
+			restoreBefore = id
+			return nil
+		})
+	}
 	var view, after string
 	var limit int
 	if action == "machines" {
@@ -289,6 +302,9 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return print(data)
 	case "checkpoint-cold-status", "checkpoint", "projects", "templates", "operation", "snapshot-recovery", "snapshots", "snapshot", "publications", "publication", "publication-retention":
 		id := *operation
+		if action == "snapshot-recovery" {
+			id = restoreBefore
+		}
 		if action == "checkpoint-cold-status" {
 			id = *machine
 		}

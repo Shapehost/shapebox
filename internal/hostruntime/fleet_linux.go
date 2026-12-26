@@ -4,8 +4,10 @@ package hostruntime
 
 import (
 	"fmt"
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"golang.org/x/sys/unix"
 	"os"
+	"runtime"
 	"strings"
 )
 
@@ -44,14 +46,16 @@ func fleetDiskCapacity(st unix.Statfs_t, diskMiB int64) error {
 	return nil
 }
 
-func fleetIdentityLock(l FleetLimits) (*os.File, error) {
+const fleetIdentityPath = "/run/shapebox-fleet-identity.lock"
+
+func fleetIdentityRange(l FleetLimits) error {
 	for _, spec := range []struct {
 		path string
 		base uint32
 	}{{"/etc/passwd", l.UIDBase}, {"/etc/group", l.GIDBase}} {
 		raw, e := os.ReadFile(spec.path)
 		if e != nil {
-			return nil, e
+			return e
 		}
 		for _, line := range strings.Split(string(raw), "\n") {
 			fields := strings.Split(line, ":")
@@ -60,14 +64,33 @@ func fleetIdentityLock(l FleetLimits) (*os.File, error) {
 			}
 			var id uint32
 			if _, e = fmt.Sscanf(fields[2], "%d", &id); e != nil {
-				return nil, ErrRecoveryRequired
+				return ErrRecoveryRequired
 			}
 			if id >= spec.base && id < spec.base+1024 {
-				return nil, ErrProfileConflict
+				return ErrProfileConflict
 			}
 		}
 	}
-	fd, e := unix.Open("/run/shapebox-fleet-identity.lock", unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	return nil
+}
+
+func fleetIdentityIntact(f *os.File, limits FleetLimits) bool {
+	if f == nil || fleetIdentityRange(limits) != nil {
+		return false
+	}
+	defer runtime.KeepAlive(f)
+	fd := int(f.Fd())
+	var held, named unix.Stat_t
+	return unix.Fstat(fd, &held) == nil && held.Mode == unix.S_IFREG|0600 && held.Uid == uint32(os.Geteuid()) &&
+		held.Nlink == 1 && held.Size == 0 && unix.Lstat(fleetIdentityPath, &named) == nil &&
+		held.Dev == named.Dev && held.Ino == named.Ino && fsidentity.ExclusiveFlockHeld(fd, held.Ino)
+}
+
+func fleetIdentityLock(l FleetLimits) (*os.File, error) {
+	if err := fleetIdentityRange(l); err != nil {
+		return nil, err
+	}
+	fd, e := unix.Open(fleetIdentityPath, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if e != nil {
 		return nil, e
 	}
