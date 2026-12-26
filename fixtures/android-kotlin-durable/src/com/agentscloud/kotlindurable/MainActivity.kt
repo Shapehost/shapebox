@@ -16,10 +16,11 @@ import java.io.IOException
  * Kotlin durable-data fixture. A tap on the top band writes the next
  * generation to files/ac-durable/record (temporary file, fsync, rename,
  * directory fsync) and then to SharedPreferences with a synchronous commit.
- * The screen always shows what was read back from storage, never RAM state.
+ * A failed write overrides the file and preference read-back.
  */
 class MainActivity : Activity() {
     private lateinit var screen: DurableScreen
+    private val writes = DurableRecord.WriteStatus()
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -44,7 +45,7 @@ class MainActivity : Activity() {
         } catch (e: IOException) {
             return DurableRecord.Model(DurableRecord.BAD, 0, 0)
         }
-        return DurableRecord.evaluate(packageName, bytes, generation)
+        return writes.read(packageName, bytes, generation)
     }
 
     private fun readBounded(file: File): ByteArray {
@@ -64,7 +65,7 @@ class MainActivity : Activity() {
     private fun write() {
         val next = DurableRecord.next(read())
         if (next < 0) return
-        try {
+        val committed = try {
             val dir = dir()
             if (!dir.isDirectory && !dir.mkdir()) throw IOException("mkdir")
             val tmp = File(dir, "record.tmp")
@@ -75,10 +76,11 @@ class MainActivity : Activity() {
             if (!tmp.renameTo(File(dir, "record"))) throw IOException("rename")
             val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
             try { Os.fsync(fd) } finally { Os.close(fd) }
-            if (!getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY, next).commit()) throw IOException("commit")
+            getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY, next).commit()
         } catch (e: Exception) {
-            // The read-back below shows BAD for a partial write.
+            false
         }
+        writes.record(committed)
         screen.model = read()
     }
 

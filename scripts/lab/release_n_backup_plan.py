@@ -63,20 +63,14 @@ def check_capacity(budget):
     return {**{k: budget[k] for k in sizes}, 'required_free_bytes': required}
 
 
-def review(directory, review_pin, budget_pin):
-    with stage.private_directory(directory, os.geteuid()) as fd:
-        require(set(os.listdir(fd)) == {'installer.json', 'budget.json'}, 'unexpected files')
-        raw = sweep.read(fd, 'budget.json', 4096)
-        require(installer.digest(raw) == budget_pin, 'budget changed')
-        budget = decode(raw)
-        capacity = check_capacity(budget)
-        raw = sweep.read(fd, 'installer.json', 1 << 20)
+def checked_installer(raw, review_pin):
+    """Check the exact installation review shared by offline consumers."""
     plan = decode(raw)
     require(raw == record_text(plan).encode() and plan.pop('review_sha256') == review_pin
             and installer.digest(record_text(plan).encode()) == review_pin, 'installer review differs')
     require(plan['scope'] == 'offline-fresh-install-review' and plan['applicable'] is False
-            and REV_RE.fullmatch(plan['rev']) and plan['rev'] == budget['rev']
-            and SHA_RE.fullmatch(plan['record_sha256']) and plan['record_sha256'] == budget['record_sha256']
+            and REV_RE.fullmatch(plan['rev'])
+            and SHA_RE.fullmatch(plan['record_sha256'])
             and SHA_RE.fullmatch(plan['approval_sha256']) and SHA_RE.fullmatch(plan['archive_sha256']),
             'wrong review or release')
     cp = plan['control_plane']
@@ -86,6 +80,22 @@ def review(directory, review_pin, budget_pin):
     require(all(SHA_RE.fullmatch(v) for v in programs.values()) and cp['account'] == 'shapebox-cp'
             and cp['unit'] == 'share/systemd/shapebox-control-plane.service'
             and cp['packaging_sha256'] == FORMAT4_UNIT_PINS, 'unexpected release layout')
+    return plan
+
+
+def review(directory, review_pin, budget_pin):
+    with stage.private_directory(directory, os.geteuid()) as fd:
+        require(set(os.listdir(fd)) == {'installer.json', 'budget.json'}, 'unexpected files')
+        raw = sweep.read(fd, 'budget.json', 4096)
+        require(installer.digest(raw) == budget_pin, 'budget changed')
+        budget = decode(raw)
+        capacity = check_capacity(budget)
+        raw = sweep.read(fd, 'installer.json', 1 << 20)
+    plan = checked_installer(raw, review_pin)
+    require(plan['rev'] == budget['rev'] and plan['record_sha256'] == budget['record_sha256'],
+            'wrong budget release')
+    cp = plan['control_plane']
+    programs = cp['binaries']
     schedule = dict(version=1, server_config='/etc/shapebox/control-plane.json',
                     backup_root='/var/lib/shapebox-backup', postgres_bin='/usr/lib/postgresql/16/bin',
                     verify_database_url_file='/etc/shapebox/backup-verify.url',
