@@ -192,7 +192,8 @@ def backup_duration_s(status, schedule):
         # The local backup can succeed even when a configured hook fails.
         if not encrypted or offsite.get('result') not in ('succeeded', 'failed', 'timed_out'):
             return None
-        expected.append('offsite')
+        # copyAndRecheck also verifies the local seal after a hook error.
+        expected.extend(('offsite', 'recheck_seal'))
     elif offsite.get('result') != 'not_configured':
         return None
     expected.append('retention')
@@ -235,6 +236,18 @@ def milliseconds(value):
     if ms != int(ms):
         raise ValueError('sub-millisecond duration')
     return int(ms)
+
+
+def verified_publications(volume, artifacts, state):
+    """Match the manifest summary, fenced receipt and restored database."""
+    counts = (volume.get('artifact_references'), artifacts.get('references'), artifacts.get('verified'),
+              state.get('manifest_artifact_references'), state.get('restorable_publications'))
+    # Match cprecovery's maxArtifactReferences and validReceiptCounts.
+    if not all(type(n) is int and 0 <= n <= 100000 and n == counts[0] for n in counts):
+        return False
+    logical, duration = artifacts.get('logical_mib'), artifacts.get('duration_ms')
+    return (all(type(n) is int and 0 <= n < 2**63 for n in (logical, duration))
+            and (counts[0] != 0 or logical == 0))
 
 
 def verified_refusals(probes):
@@ -381,7 +394,7 @@ def evaluate(evidence, key_custody, objectives, tool):
             tag, ','.join(sorted(k for k, v in checks.items() if v is not True)) or 'none recorded'))
         refusals = r.get('startup_refusals') or {}
         ok &= need(verified_refusals(refusals), '%s: not all six startup refusals held' % tag)
-        rs = r.get('restored_state') or {}
+        rs = fields(r.get('restored_state'))
         ok &= need(rs.get('marker_rows_target') == 0 and rs.get('marker_after_snapshot_original') == 1,
                    '%s: marker not absent in the target or not on the original after the snapshot' % tag)
         ok &= need(rs.get('projects_missing_in_target') == 0 and (rs.get('projects_at_snapshot_original') or 0) >= 1,
@@ -395,6 +408,9 @@ def evaluate(evidence, key_custody, objectives, tool):
                           '%s: receipt not a complete fenced restore with fresh keys' % tag)
         receipt_ok &= need(checks.get('receipt_bytes_match') is True and checks.get('startup_receipt_pinned') is True,
                            '%s: missing receipt comparison or startup pin' % tag)
+        artifacts = fields(receipt.get('artifacts'))
+        receipt_ok &= need(verified_publications(fields(r.get('volume')), artifacts, rs),
+                           '%s: missing or inconsistent publication evidence' % tag)
         entry = r.get('entry_record') if isinstance(r.get('entry_record'), dict) else {}
         times = r.get('times_utc') if isinstance(r.get('times_utc'), dict) else {}
         manifest = entry.get('manifest_sha256')
@@ -438,7 +454,7 @@ def evaluate(evidence, key_custody, objectives, tool):
                     'rpo_s': r.get('rpo_s') if timing_ok else None, 'rto_s': d.get('rto_total'), 'rto_split_s': {k: d.get(k) for k in RTO_PARTS},
                     'receipt_total_ms': receipt.get('total_ms'), 'receipt_stages': receipt.get('stages'),
                     'receipt_sha256': receipt.get('sha256'), 'volume': r.get('volume'),
-                    'logical_mib': (receipt.get('artifacts') or {}).get('logical_mib')})
+                    'logical_mib': artifacts.get('logical_mib')})
         if ok and manifest:
             entries.add(manifest)
         per_run.append(rec)
