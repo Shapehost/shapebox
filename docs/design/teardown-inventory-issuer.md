@@ -799,10 +799,13 @@ inventory snapshot must agree on the audit tip. Paired-only history
 has no ordinary assignment head.
 
 The reader computes the statement digest from the reconstructed bytes
-and the original signature. A trusted callback records the expected
-digest before either administrator can receive an offer. The reader
-repeats the comparison after that callback and again after both
-signatures are sealed. These checks hold no database connection while
+and the original signature. The requester and second administrator
+each need a separately provisioned delivery callback. Each must return
+an acknowledgement matching its administrator ID, pinned public key
+and the reconstructed digest. The reader repeats the comparison after
+each delivery and after both signatures are sealed. Failure during the
+first delivery blocks the second. Both acknowledgements must pass before
+either administrator receives an offer. They do not replace signatures. These checks hold no database connection while
 waiting for commitment or submissions. An abandoned collection cannot
 accept later signatures. The issuer still checks both sessions in the
 final disclosure transaction.

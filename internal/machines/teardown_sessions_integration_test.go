@@ -317,9 +317,13 @@ func TestTeardownSessionHandoff(t *testing.T) {
 					for _, reason := range []string{"failed", "duplicate actor", "duplicate key", "duplicate recipient", "wrong digest", "canceled"} {
 						step, cancel := context.WithCancel(request)
 						failed := plain
-						attempts := 0
+						var attempts [2]int
+						failed.deliver[1-i] = func(_ context.Context, c teardownCommitment) (teardownCommitment, error) {
+							attempts[1-i]++
+							return c, nil
+						}
 						failed.deliver[i] = func(_ context.Context, c teardownCommitment) (teardownCommitment, error) {
-							attempts++
+							attempts[i]++
 							switch reason {
 							case "failed":
 								return c, ErrConflict
@@ -338,7 +342,7 @@ func TestTeardownSessionHandoff(t *testing.T) {
 						}
 						block(reason, withTeardownApprovalReview(step, failed), statement)
 						cancel()
-						if attempts != 1 {
+						if attempts != [2]int{1, i} {
 							t.Fatal("expected one commitment attempt", reason, i)
 						}
 					}
@@ -367,6 +371,12 @@ func TestTeardownSessionHandoff(t *testing.T) {
 				block("scope changed during commitment", withTeardownApprovalReview(request, drift), statement)
 				if !changedScope {
 					t.Fatal("commitment callback not reached")
+				}
+				changedScope = false
+				drift.deliver = [2]teardownDelivery{ack, drift.deliver[0]}
+				block("scope changed during second delivery", withTeardownApprovalReview(request, drift), statement)
+				if !changedScope {
+					t.Fatal("second delivery not reached")
 				}
 				var late func() error
 				abandon := WithTeardownSessionCollector(request, func(step context.Context, body []byte, submit func(context.Context, auth.Principal, []byte) error) error {
