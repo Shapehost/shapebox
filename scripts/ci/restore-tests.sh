@@ -201,6 +201,12 @@ if [[ ${1-} == --hosted-disks ]]; then
     export SHAPEBOX_TEST_S3_ACCESS_KEY="$access" SHAPEBOX_TEST_S3_SECRET_KEY="$secret"
     run_cases ./internal/machines ScheduledFencedDiskRecovery \
       ScheduledFencedDiskRecovery{,/schedule,/truncated_copy,/corrupt_chunk,/wrong_manifest,/restore_admission,/restore_admission/worker,/takeover}
+    for marker in 'scheduled disk inventory' 'scheduled disk rehearsal' 'scheduled disk worker'; do
+      [[ $(grep -c "$marker " "$tmp/results") == 1 ]] || {
+        echo "Missing or duplicate $marker" >&2
+        exit 1
+      }
+    done
     run_cases ./internal/nodeclient 'PublicationRestore(OnDisposableS3|LateDataFailureAndRetry|TerminalAtFifthCountedFailure)' \
       PublicationRestoreLateDataFailureAndRetry/{v1,v2}/{missing,corrupt} \
       PublicationRestoreTerminalAtFifthCountedFailure/{store_missing,integrity_mismatch} \

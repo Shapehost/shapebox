@@ -5,6 +5,7 @@ package machines
 import (
 	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"github.com/shapehost/shapebox/internal/cprecovery"
 	"github.com/shapehost/shapebox/internal/enrollment"
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/guestbootstrap"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/nodepki"
 )
 
@@ -137,6 +140,20 @@ func checkRecoveredAdmission(t *testing.T, db *sql.DB, signer *executiongrant.Si
 		spec.Source.BackendID != backend.ID || spec.Source.BackendConfigSHA256 != backend.ConfigSHA256 ||
 		spec.Source.BackendScope != backend.Scope {
 		t.Fatal("restore differs from verified publication", err)
+	}
+	// Exercise the guest parser on the actual replacement command before
+	// allowing import. The fixture never launches the synthetic disks.
+	var pins hostruntime.RuntimeArtifacts
+	if json.Unmarshal(cmd.Artifacts, &pins) != nil || pins.Initrd != snap.Command.InitrdSHA256 || pins.Kernel != snap.Command.KernelSHA256 {
+		t.Fatal("replacement boot artifacts changed")
+	}
+	args, err := spec.Restore.Identity.KernelArgs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := guestbootstrap.ParseKernelArgs(args)
+	if err != nil || identity == nil || *identity != spec.Restore.Identity || identity.SnapshotID != ref.SnapshotID || identity.MachineID != m.ID || identity.OperationID != m.OperationID {
+		t.Fatal("replacement boot identity mismatch", err)
 	}
 	if _, err := s.AuthorizePublicationRestore(ctx, cert, cmd.OperationID, cmd.SHA256(), executiongrant.PublicationRestoreBeginScope, backend); !errors.Is(err, ErrConflict) {
 		t.Fatal("grant before acknowledgement", err)

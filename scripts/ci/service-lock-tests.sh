@@ -84,6 +84,9 @@ require_pass TestUpgradeJournalProcessDeath TestUpgradeJournalProcessDeath/{plan
 require_pass TestUpgradeSwapProcessDeath TestUpgradeSwapProcessDeath/{swap,restore}
 require_pass TestUpgradeSwapProcessDeath/{swap,restore}/{helper,node,forwarding,preflight}_{written,file_sync,renamed}
 require_pass TestUpgradeSwapProcessDeath/{swap,restore}/{units_sync,config_sync}
+require_pass TestUpgradeSwapProcessDeath/unmanaged TestUpgradeSwapProcessDeath/unmanaged/{swap,restore}
+require_pass TestUpgradeSwapProcessDeath/unmanaged/{swap,restore}/{helper,node,preflight}_{written,file_sync,renamed}
+require_pass TestUpgradeSwapProcessDeath/unmanaged/{swap,restore}/{units_sync,config_sync}
 require_pass TestUpgradeTerminalProcessDeath TestUpgradeTerminalProcessDeath/{receipt_sync,written,file_sync,stage_sync,exchanged,exchange_state_sync,exchange_stage_sync,retired,retire_state_sync,retire_stage_sync,cleaned,cleanup_sync}
 require_pass TestUpgradeJournalProcessDeath/pending/{written,file_sync,stage_sync,renamed,state_sync,final_sync}
 require_pass TestUpgradeInterruptedPhaseTransitions TestUpgradeInterruptionRequiresExactIssuance TestUpgradeRollbackPhaseTransitions

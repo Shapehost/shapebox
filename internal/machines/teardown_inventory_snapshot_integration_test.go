@@ -147,6 +147,10 @@ func TestTeardownSnapshotHistory(t *testing.T) {
 	}
 
 	for name, q := range map[string]string{
+		"snapshot before capture admission":  `UPDATE disk_snapshots d SET created_at=o.created_at-interval '1 microsecond' FROM operations o WHERE o.id=d.create_operation_id AND d.id=(SELECT max(id) FROM disk_snapshots)`,
+		"snapshot after capture request":     `UPDATE disk_snapshots d SET created_at=s.requested_at+interval '1 microsecond' FROM snapshot_operations s WHERE s.operation_id=d.create_operation_id AND d.id=(SELECT max(id) FROM disk_snapshots)`,
+		"capture request before admission":   `UPDATE snapshot_operations s SET requested_at=o.created_at-interval '1 microsecond' FROM operations o WHERE o.id=s.operation_id AND s.action='create' AND s.snapshot_id=(SELECT max(id) FROM disk_snapshots)`,
+		"delete request after completion":    `UPDATE snapshot_operations SET requested_at=completed_at+interval '1 microsecond' WHERE action='delete' AND snapshot_id=(SELECT max(id) FROM disk_snapshots)`,
 		"last deletion missing release flag": `UPDATE snapshot_operations SET completion=completion-'disk_reservation_held' WHERE action='delete' AND snapshot_id=(SELECT max(id) FROM disk_snapshots)`,
 		"source project":                     `UPDATE operations SET project_id='foreign-project' WHERE action='machine.create'`,
 		"missing reservation":                `DELETE FROM snapshot_reservations`,

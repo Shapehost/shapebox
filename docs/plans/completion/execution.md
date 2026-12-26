@@ -11478,3 +11478,23 @@ imports the published helpers and requires the new paging exercise.
 The runner selection tests and Chromium fixture passed with
 `restore_paging`, schema cleanup and credential cleanup. No published
 digest changed and neither installed browser package was run.
+
+### Snapshot chronology and recovery prerequisites on 26 December
+
+**S01 and S04.** PostgreSQL 16.16 race tests passed three times for
+[deleted pairs](../../../internal/machines/teardown_inventory_snapshot_integration_test.go)
+and [fork review](../../../internal/machines/teardown_inventory_review_integration_test.go).
+Each refused early and late requests across the two suites. Moving the
+snapshot creation time one microsecond outside either bound also blocked
+the complete history. Valid two-pair history remained readable.
+
+**S08.** The [file replacement suite](../../../internal/serviceinstall/upgrade_swap_exit_linux_test.go)
+now covers 22 interruptions without managed forwarding in addition to
+the original 28. Each unmanaged case requires the network unit and its
+backup to remain absent. Linux amd64 cross-compilation and runner syntax
+checks passed. Process execution still needs hosted evidence.
+
+**S32.** The portable replacement admission fixture passed three times
+under the race detector including guest parser and boot artifact checks.
+The [disk timing requirements](../../reports/scheduled-fenced-2026-12-16.md#disk-recovery-measurements-required-on-26-december)
+still need a hosted run. No guest boot or independent recovery is claimed.

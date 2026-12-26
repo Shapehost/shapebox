@@ -290,6 +290,7 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 	if closeErr := f.Close(); err != nil || closeErr != nil || n < 2 || n != payload.Bytes || hex.EncodeToString(digest.Sum(nil)) != payload.SHA256 {
 		t.Fatal("copied sealed payload mismatch", err, closeErr)
 	}
+	truncateStart := time.Now()
 	// Lose only the final byte. A complete tar payload without a complete
 	// sealed envelope must not publish a usable manifest.
 	if !t.Run("truncated_copy", func(t *testing.T) {
@@ -316,6 +317,7 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 	}) {
 		return
 	}
+	openStart := time.Now()
 	opened := filepath.Join(recoveryDir(t), "backup")
 	if got, err := cprecovery.OpenSealed(sealed, key, status.ManifestSHA256, opened); err != nil || got != status.ManifestSHA256 {
 		t.Fatal("unseal", err)
@@ -340,6 +342,7 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		t.Fatal(err)
 	}
 	defer store.Close()
+	provisionStart := time.Now()
 	dsn, _, system := scheduledCluster(t)
 	if sourceSystem == system {
 		t.Fatal("expected independent target")
@@ -352,6 +355,7 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		Backends: map[cprecovery.BackendKey]snapshotpublication.Backend{backendKey: unavailableRecoveryChunks{store}},
 	}
 	ctx := t.Context()
+	refusalStart := time.Now()
 	refused, err := cprecovery.Restore(ctx, opts)
 	wantFailure := cprecovery.ArtifactFail{PublicationID: ref.PublicationID, Reason: "manifest or chunk missing"}
 	if !errors.Is(err, cprecovery.ErrRefused) || refused.Completed || refused.Artifacts == nil || refused.Artifacts.Verified != 0 ||
@@ -400,12 +404,22 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 	}) {
 		return
 	}
+	restoreStart := time.Now()
 	r, err := cprecovery.Restore(ctx, opts)
+	restored := time.Now()
 	if err != nil || !r.Completed || r.CleanupSyncUnconfirmed || r.Mode != cprecovery.ModeFenced ||
 		r.SourceKeys == nil || *r.SourceKeys != expected || r.Keys.NodeCACertSHA256 == expected.NodeCACertSHA256 ||
 		r.Keys.ExecutionSigningPublicKey == expected.ExecutionSigningPublicKey || r.Artifacts == nil || r.Artifacts.Verified != 1 ||
 		r.Fencing == nil || r.Fencing.RevokedNodes < 1 || r.Fencing.RetiredCertificates < 1 || r.Fencing.RevokedSessions < 1 || r.Fencing.ExpiredBootstrap != 1 {
 		t.Fatal("fenced recovery", err)
+	}
+	dumpBytes := v.Manifest.Files["metadata.dump"].Bytes
+	if dumpBytes <= 0 || v.Manifest.PgDump == "" || r.Artifacts.References != 1 || r.Artifacts.LogicalMiB != 256 || len(r.Artifacts.Failures) != 0 {
+		t.Fatal("unexpected scheduled disk recovery inventory")
+	}
+	stages, err := json.Marshal(r.Stages)
+	if err != nil || len(r.Stages) == 0 {
+		t.Fatal("missing scheduled disk restore stages", err)
 	}
 	verify := func(t *testing.T, target freshTarget, db *sql.DB, result cprecovery.Receipt) {
 		t.Helper()
@@ -490,7 +504,21 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		}
 	}
 	verify(t, fresh, db, r)
-	t.Logf("scheduled scratch check covered %d tables and %d rows, both 128 MiB disks rehashed after source removal in %s including refusal and target setup", status.RestoreCheck.Tables, status.RestoreCheck.Rows, time.Since(start))
+	checked := time.Now()
+	stamps := []time.Time{*status.SnapshotAt, start, truncateStart, openStart, provisionStart, refusalStart, restoreStart, restored, checked}
+	for i := 1; i < len(stamps); i++ {
+		if stamps[i].Before(stamps[i-1]) {
+			t.Fatal("out of order scheduled disk measurement", i)
+		}
+	}
+	t.Logf("scheduled disk inventory pg_dump=%q dump_bytes=%d tables=%d rows=%d references=%d verified=%d logical_mib=%d",
+		v.Manifest.PgDump, dumpBytes, status.RestoreCheck.Tables, status.RestoreCheck.Rows, r.Artifacts.References, r.Artifacts.Verified, r.Artifacts.LogicalMiB)
+	// End before takeover. Post-restore checks include admission probes and
+	// both disk hashes. They do not measure first guest readiness.
+	refusals := openStart.Sub(truncateStart) + restoreStart.Sub(refusalStart)
+	t.Logf("scheduled disk rehearsal snapshot_age_at_loss=%s through_checks=%s custody=%s open_and_verify=%s provision=%s pre_restore_refusals=%s restore=%s post_restore_checks=%s stages=%s",
+		start.Sub(*status.SnapshotAt), checked.Sub(start), truncateStart.Sub(start), provisionStart.Sub(openStart), refusalStart.Sub(provisionStart),
+		refusals, restored.Sub(restoreStart), checked.Sub(restored), stages)
 
 	t.Run("takeover", func(t *testing.T) {
 		ctx := t.Context()

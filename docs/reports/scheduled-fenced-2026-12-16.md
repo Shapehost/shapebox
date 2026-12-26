@@ -462,3 +462,23 @@ The early and late dumps held 126 and 127 rows, measured 742,292 and
 Both clusters had zero extra databases before removal. Detection,
 operator decisions, independent hardware provisioning, routing and
 disk recovery remain unmeasured. These are fixture observations only.
+
+## Disk recovery measurements required on 26 December
+
+The [disk fixture](../../internal/machines/recovery_scheduled_artifacts_integration_test.go)
+measures snapshot age at observed source removal. It checks the dump size
+and tool version, one verified reference and 256 logical MiB. The total
+through verification includes custody checks, deliberate refusal probes,
+opening the sealed copy, target provisioning, the successful restore,
+receipt checks, replacement admission and both disk hashes. The restore
+stages come from the successful receipt. Takeover follows separately.
+
+The [Linux worker](../../internal/machines/recovery_worker_integration_test.go)
+reports enrollment setup through heartbeat, qualification and admission
+checks, delivery, start refusal and import, journal verification and close,
+then the time from reopen to verified start authorization. These intervals
+are already included in the post-restore checks. The boot parser must
+recover the replacement machine, operation and original snapshot from the
+fork arguments. The kernel and initramfs pins must match the snapshot.
+The qualification and helper remain fixtures. The disks are synthetic
+and the worker stops before guest launch. Hosted timings are pending.

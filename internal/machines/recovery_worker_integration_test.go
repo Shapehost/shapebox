@@ -34,9 +34,13 @@ func TestScheduledFencedDiskRecovery(t *testing.T) {
 
 func recoveryWorker(store snapshotpublication.Backend, publicKey string, issuer *nodepki.Issuer, disks [2]*os.File) machines.RecoveryDelivery {
 	return func(t *testing.T, db *sql.DB, s *machines.Store, backend machines.PublicationBackend) (string, *x509.Certificate, func(machines.Command)) {
+		setup := time.Now()
 		cfg, cert := recoveredClient(t, db, s, issuer, backend)
+		enrolled := time.Now()
 		target := cfg.ExpectedNodeID
 		return target, cert, func(cmd machines.Command) {
+			admitted := time.Now()
+			var delivered, imported, reopening, authorized time.Time
 			helper, check := recoveredRuntime(t, cmd, publicKey, disks)
 			opens := 0
 			open := func(context.Context) (snapshotpublication.Backend, func(), error) {
@@ -78,6 +82,7 @@ func recoveryWorker(store snapshotpublication.Backend, publicKey string, issuer 
 					if err := executiongrant.VerifyFor(publicKey, grant, cmd.SHA256(), target, cmd.NodeGeneration, cmd.OperationID, time.Now()); err != nil {
 						t.Fatal("start grant", err)
 					}
+					authorized = time.Now()
 					return hostruntime.PersistentStatus{}, stop
 				}, nil, nil)
 				if receive {
@@ -85,6 +90,7 @@ func recoveryWorker(store snapshotpublication.Backend, publicKey string, issuer 
 					if err != nil || receipt == nil || receipt.OperationID != cmd.OperationID || receipt.CommandSHA256 != cmd.SHA256() || receipt.NodeID != target {
 						t.Fatal("worker delivery", err)
 					}
+					delivered = time.Now()
 					if _, err := client.RuntimeCommand(t.Context(), cmd.OperationID, "start"); err == nil || err.Error() != "publication restore import not prepared" {
 						t.Fatal("start before import", err)
 					}
@@ -92,7 +98,9 @@ func recoveryWorker(store snapshotpublication.Backend, publicKey string, issuer 
 				if err := client.ReconcilePublicationRestores(t.Context()); err != nil {
 					t.Fatal("worker import", err)
 				}
-				if !receive {
+				if receive {
+					imported = time.Now()
+				} else {
 					if _, err := client.RuntimeCommand(t.Context(), cmd.OperationID, "start"); !errors.Is(err, stop) || starts != 1 {
 						t.Fatal("start after reopening prepared import", err)
 					}
@@ -107,7 +115,15 @@ func recoveryWorker(store snapshotpublication.Backend, publicKey string, issuer 
 				check()
 			}
 			pass(true)
+			reopening = time.Now()
 			pass(false)
+			stamps := []time.Time{setup, enrolled, admitted, delivered, imported, reopening, authorized}
+			for i := 1; i < len(stamps); i++ {
+				if stamps[i].Before(stamps[i-1]) {
+					t.Fatal("out of order worker measurement", i)
+				}
+			}
+			t.Logf("scheduled disk worker setup_enroll_heartbeat=%s qualification_admission=%s delivery=%s start_refusal_and_import=%s journal_check_close=%s reopen_to_authorized=%s", enrolled.Sub(setup), admitted.Sub(enrolled), delivered.Sub(admitted), imported.Sub(delivered), reopening.Sub(imported), authorized.Sub(reopening))
 		}
 	}
 }

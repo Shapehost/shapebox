@@ -20,8 +20,17 @@ import (
 
 const swapExitChild = "SHAPEBOX_TEST_SWAP_EXIT"
 
-var swapExitPaths = []string{unitPath(helperUnitName), unitPath(nodeUnitName), unitPath(networkUnitName), configRoot + "/preflight.json"}
-var swapExitLabels = []string{"helper", "node", "forwarding", "preflight"}
+type swapExitForm struct {
+	path, label string
+}
+
+func swapExitForms(forwarding bool) []swapExitForm {
+	forms := []swapExitForm{{unitPath(helperUnitName), "helper"}, {unitPath(nodeUnitName), "node"}}
+	if forwarding {
+		forms = append(forms, swapExitForm{unitPath(networkUnitName), "forwarding"})
+	}
+	return append(forms, swapExitForm{configRoot + "/preflight.json", "preflight"})
+}
 
 // The supervisor owns the fixture and pins the original directories. The
 // writer opens its own descriptors so SIGKILL must release all three locks.
@@ -33,30 +42,36 @@ func TestUpgradeSwapProcessDeath(t *testing.T) {
 		runSwapExitWriter(t, boundary)
 		return
 	}
+	swapExitCases(t, true)
+	t.Run("unmanaged", func(t *testing.T) { swapExitCases(t, false) })
+}
+
+func swapExitCases(t *testing.T, forwarding bool) {
+	forms := swapExitForms(forwarding)
 	for _, direction := range []string{"swap", "restore"} {
 		t.Run(direction, func(t *testing.T) {
-			for i, label := range swapExitLabels {
+			for i, form := range forms {
 				for _, step := range []string{"written", "file_sync", "renamed"} {
-					t.Run(label+"_"+step, func(t *testing.T) {
+					t.Run(form.label+"_"+step, func(t *testing.T) {
 						renamed := step == "renamed"
 						prefix := i
 						if renamed {
 							prefix++
 						}
-						killSwapWriter(t, direction+"/"+label+"_"+step, prefix, !renamed)
+						killSwapWriter(t, forwarding, direction+"/"+form.label+"_"+step, prefix, !renamed)
 					})
 				}
 			}
 			for _, step := range []string{"units_sync", "config_sync"} {
 				t.Run(step, func(t *testing.T) {
-					killSwapWriter(t, direction+"/"+step, len(swapExitPaths), false)
+					killSwapWriter(t, forwarding, direction+"/"+step, len(forms), false)
 				})
 			}
 		})
 	}
 }
 
-func swapExitPins(t *testing.T, root string, create bool) (*os.File, upgradeFormFiles) {
+func swapExitPins(t *testing.T, root string, create, forwarding bool) (*os.File, upgradeFormFiles) {
 	t.Helper()
 	pin := func(name string, mode os.FileMode) *os.File {
 		path := filepath.Join(root, name)
@@ -70,19 +85,21 @@ func swapExitPins(t *testing.T, root string, create bool) (*os.File, upgradeForm
 		return f
 	}
 	return pin("DATA", 0700), upgradeFormFiles{
-		units: pin("units", 0755), config: pin("config", 0700), backups: pin("backups", 0700), forwarding: true,
+		units: pin("units", 0755), config: pin("config", 0700), backups: pin("backups", 0700), forwarding: forwarding,
 	}
 }
 
-func killSwapWriter(t *testing.T, boundary string, prefix int, staged bool) {
+func killSwapWriter(t *testing.T, forwarding bool, boundary string, prefix int, staged bool) {
 	t.Helper()
 	root := rootFixture(t)
-	data, files := swapExitPins(t, root, true)
+	data, files := swapExitPins(t, root, true, forwarding)
+	forms := swapExitForms(forwarding)
 	initial, next := "old ", "new "
 	if strings.HasPrefix(boundary, "restore/") {
 		initial, next = next, initial
 	}
-	for _, path := range swapExitPaths {
+	for _, form := range forms {
+		path := form.path
 		name := filepath.Base(path)
 		dir, mode := files.units, os.FileMode(0644)
 		if name == "preflight.json" {
@@ -107,6 +124,9 @@ func killSwapWriter(t *testing.T, boundary string, prefix int, staged bool) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestUpgradeSwapProcessDeath$")
 	cmd.Dir = root
+	if !forwarding {
+		boundary = "unmanaged/" + boundary
+	}
 	cmd.Env = []string{swapExitChild + "=" + boundary}
 	cmd.ExtraFiles = []*os.File{signal, block}
 	var output bytes.Buffer
@@ -144,9 +164,16 @@ func killSwapWriter(t *testing.T, boundary string, prefix int, staged bool) {
 	if before.dirs[0] != after.dirs[0] || !maps.Equal(before.stamps[0], after.stamps[0]) || !maps.Equal(before.files[0], after.files[0]) {
 		t.Fatal("original backups changed")
 	}
-	want := map[*os.File][]string{data: nil, files.units: {helperUnitName, nodeUnitName, networkUnitName}, files.config: {"preflight.json"}}
+	want := map[*os.File][]string{
+		data: nil, files.units: {helperUnitName, nodeUnitName}, files.config: {"preflight.json"},
+		files.backups: {helperUnitName, nodeUnitName, "preflight.json"},
+	}
+	if forwarding {
+		want[files.units] = append(want[files.units], networkUnitName)
+		want[files.backups] = append(want[files.backups], networkUnitName)
+	}
 	if staged {
-		path := swapExitPaths[prefix]
+		path := forms[prefix].path
 		dir := files.units
 		if filepath.Dir(path) == configRoot {
 			dir = files.config
@@ -169,7 +196,8 @@ func killSwapWriter(t *testing.T, boundary string, prefix int, staged bool) {
 			t.Fatal("unexpected residue", dir.Name(), got)
 		}
 	}
-	for i, path := range swapExitPaths {
+	for i, form := range forms {
+		path := form.path
 		pin := after.stamps[1][path]
 		if i < prefix {
 			if pin.Dev != pins[i].Dev || pin.Ino != pins[i].Ino || after.files[1][path].body != next+filepath.Base(path) {
@@ -191,13 +219,15 @@ func runSwapExitWriter(t *testing.T, boundary string) {
 		}
 		defer pipe.Close()
 	}
+	boundary, unmanaged := strings.CutPrefix(boundary, "unmanaged/")
+	forms := swapExitForms(!unmanaged)
 	direction, step, _ := strings.Cut(boundary, "/")
 	root, err := os.Getwd()
 	journalOK(t, err)
 	if filepath.Dir(root) != "/root" || !strings.HasPrefix(filepath.Base(root), "service-install-test-") {
 		t.Fatal("expected supervisor fixture")
 	}
-	data, files := swapExitPins(t, root, false)
+	data, files := swapExitPins(t, root, false, !unmanaged)
 	journalOK(t, unix.Flock(int(data.Fd()), unix.LOCK_EX|unix.LOCK_NB))
 	roots, err := lockUpgradeServiceRoots(data, files.units, files.config, files.units.Name(), files.config.Name())
 	journalOK(t, err)
@@ -207,7 +237,8 @@ func runSwapExitWriter(t *testing.T, boundary string) {
 	digest := hash([]byte("swap"))
 	replacements := maps.Clone(before.files[1])
 	var order []string
-	for _, path := range swapExitPaths {
+	for _, form := range forms {
+		path := form.path
 		name, dir := filepath.Base(path), files.units
 		if name == "preflight.json" {
 			dir = files.config
@@ -235,7 +266,7 @@ func runSwapExitWriter(t *testing.T, boundary string) {
 	check := func(context.Context) error {
 		if renamed < len(pins) {
 			if _, err := os.Lstat(order[renamed]); os.IsNotExist(err) {
-				pause(swapExitLabels[renamed] + "_renamed")
+				pause(forms[renamed].label + "_renamed")
 				renamed++
 			} else {
 				journalOK(t, err)
@@ -250,13 +281,13 @@ func runSwapExitWriter(t *testing.T, boundary string) {
 			t.Fatal("unexpected replacement order", i, f.Name())
 		}
 		syncs++
-		if i < len(swapExitPaths) {
+		if i < len(forms) {
 			var st unix.Stat_t
 			journalOK(t, unix.Fstat(int(f.Fd()), &st))
 			pins = append(pins, interruptedStamp(st))
-			pause(swapExitLabels[i] + "_written")
+			pause(forms[i].label + "_written")
 			journalOK(t, f.Sync())
-			pause(swapExitLabels[i] + "_file_sync")
+			pause(forms[i].label + "_file_sync")
 		} else {
 			journalOK(t, f.Sync())
 			pause(filepath.Base(f.Name()) + "_sync")
