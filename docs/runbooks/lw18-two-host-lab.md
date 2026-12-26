@@ -422,6 +422,15 @@ pilot followed by a failed cold readiness check can leave
 protected ledger and investigate before repeating the pilot. Reconcile
 the global `undiagnosed_runs` separately for other hosts and releases.
 
+Compare each historical completion with `selected_attempts` for that
+disk host, pilot or long run. A host that passed 100 disk cycles and
+later failed one of 100 can still contribute to the completed host count.
+Even after diagnosis and successful cleanup, `latest_complete` stays
+false until a later matching run completes. Check `latest_counts` against
+the last matching row and reconcile the `incomplete_runs` count with
+the original findings and reruns. If both latest fields are null, the
+ledger contains no attempt for that selection.
+
 Review `selected_cleanup` for each disk host and each selected pilot
 and long run. Compare `failed_runs` with `latest_ok` and check every
 failed cleanup against the protected receipts. A diagnosis or a clean
