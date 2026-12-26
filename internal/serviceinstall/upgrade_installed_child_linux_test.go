@@ -89,6 +89,13 @@ func TestInstalledChild(t *testing.T) {
 			if c != nil && (c.matches(ctx, ticket) != wantMatch || c.used.Load()) {
 				t.Fatal("incorrect ticket binding or premature consumption")
 			}
+			if name == "extended_deadline" {
+				step, stop := context.WithDeadline(ctx, c.scope.forward)
+				defer stop()
+				if !c.matches(step, ticket) {
+					t.Fatal("cleanup allowance should be capped to the forward deadline")
+				}
+			}
 			switch name {
 			case "preloaded_image":
 				c.attempt.launcherImage = pin

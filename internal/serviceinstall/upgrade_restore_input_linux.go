@@ -33,15 +33,20 @@ type pinnedObservationInput struct {
 	used  atomic.Bool
 }
 
+func (in installedObservationInput) cloneTrust() installedObservationInput {
+	in.witness.Key = slices.Clone(in.witness.Key)
+	in.catalog = in.catalog.clonePins()
+	in.rows = slices.Clone(in.rows)
+	in.ca = slices.Clone(in.ca)
+	return in
+}
+
 func (in installedObservationInput) pin(reviewed string) (*pinnedObservationInput, error) {
 	if in.state.data == nil || in.state.agent == nil || !stoppedUpgradeRoot(in.root) || in.protected == nil || !in.stages.pending(reviewed) || in.stages.roots == nil || !in.stages.roots.intact() || !in.roots.intact() ||
 		in.enrolled == [32]byte{} || len(in.ca) == 0 || len(in.ca) > nodepki.MaxPEMBytes || in.witness.Fetch == nil || len(in.witness.Key) != ed25519.PublicKeySize || in.catalog.Fetch == nil || !in.catalog.boundedPins() || len(in.rows) == 0 || len(in.rows) > 1024 {
 		return nil, ErrRecoveryRequired
 	}
-	in.witness.Key = slices.Clone(in.witness.Key)
-	in.catalog = in.catalog.clonePins()
-	in.rows = slices.Clone(in.rows)
-	in.ca = slices.Clone(in.ca)
+	in = in.cloneTrust()
 	trust := in.trustDigest(in.stages.evidence.Installed.NodeCA.SHA256)
 	if trust == "" {
 		return nil, ErrRecoveryRequired

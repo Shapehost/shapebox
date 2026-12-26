@@ -18,7 +18,6 @@ import (
 // return. No installed command is exposed until provisioning is available.
 func (l *installedLifetime) runChild(binary *os.File, args []string, input []byte,
 	serve func(context.Context, installedStagePeer) error, expected string) (cleanExit bool, result error) {
-
 	if expected == "" {
 		return false, ErrRecoveryRequired
 	}

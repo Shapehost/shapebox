@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"slices"
+
+	"github.com/shapehost/shapebox/internal/nodepki"
 	"sync/atomic"
 
 	"github.com/shapehost/shapebox/internal/upgradegrant"
@@ -68,13 +71,23 @@ func (c *installedChild) run(ctx context.Context, ticket []byte, image, control,
 		!validHash(c.approval.DocumentSHA256) || a.observation.protect == nil || a.observation.input.protected == nil ||
 		a.observation.channels.plan != c.scope.reviewed || a.observation.channels.node != c.scope.node ||
 		!a.observation.input.matchesInstaller(c.witness, c.source, c.prior, c.rows) ||
-		upgradeReviewExpired(step) || a.exclusive(step) != nil || upgradeReviewExpired(step) {
+		len(a.observation.input.ca) > nodepki.MaxPEMBytes || upgradeReviewExpired(step) {
+		return zero, ErrRecoveryRequired
+	}
+	// No callback may redirect the admitted attempt through the provisioning object.
+	scope, path, next, prior, approval := c.scope, c.path, c.next, c.prior, c.approval
+	witness, source, rows := c.witness, c.source.clonePins(), slices.Clone(c.rows)
+	witness.Key = slices.Clone(witness.Key)
+	observation := *a.observation
+	observation.input = observation.input.cloneTrust()
+	a.observation = &observation
+	if upgradeReviewExpired(step) || a.exclusive(step) != nil || upgradeReviewExpired(step) {
 		return zero, ErrRecoveryRequired
 	}
 	a.launcherImage, a.supervision, a.stageSocket = image, control, stage
 	image, control, stage = nil, nil, nil
-	terminal, err := a.run(step, c.path, c.witness, c.source, c.prior, c.rows, c.next, c.scope.reviewed, c.approval)
-	if err != nil || !c.scope.confirms(c.next.Plan, terminal) || upgradeReviewExpired(step) {
+	terminal, err := a.run(step, path, witness, source, prior, rows, next, scope.reviewed, approval)
+	if err != nil || !scope.confirms(next.Plan, terminal) || upgradeReviewExpired(step) {
 		return zero, ErrRecoveryRequired
 	}
 	return terminal, nil
