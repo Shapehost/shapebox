@@ -189,3 +189,42 @@ The focused suite passed 42 tests on CPython 3.11.15, 3.12.13 and 3.13.13.
 On 3.12.13 the wider network suite passed 104 tests and skipped five
 requiring a root-owned Linux bundle. Both runs used synthetic evidence.
 M0-08 still needs installed evidence.
+
+## Network ledger byte counts on 26 December
+
+The [reader](../../scripts/lab/checkpoint_network_cycle_evidence.py)
+checks the exact growth of each sampled ledger when the client sequence
+advances by one. The Go client appends a compact receipt and one newline
+to each ledger. For gaps the reader counts digits in each sequence range
+and allows each unseen UTC timestamp either zero or two through ten
+extra bytes for fractional seconds. One extra byte alone is impossible.
+These bounds cannot reconstruct or authenticate unseen rows.
+
+The [Go and Python test](../../internal/labnetwork/python_receipt_test.go)
+used a loopback witness and the real client. The two 11-row files matched
+each other and the acknowledged count. Python accepted each row's length
+and the combined growth from sequence 8 to 11. It refused both one-byte
+changes to each individual length. Both interoperability tests passed
+under the race detector. Both files used the same local filesystem.
+
+The Python network suite passed 108 tests with five root-owned Linux
+bundle tests skipped. It includes a synthetic 100-cycle run and a refusal
+after changing the ledger length in cycle 50. Installed network continuity,
+separate filesystems and independent witness evidence still require L08N.
+
+## Witness profile on 26 December
+
+The cycle reader at `38350dc92` accepted four inconsistent synthetic
+records. One had a text placeholder for process start, one a receipt
+dated 31 February, one consistent 4,096-byte exchanges and one a reused
+prefix digest after growth. The current reader rejected all four and
+accepted the unchanged control. The checkpoint launch explicitly requests
+the witness's existing 32,768-byte setting. The generic protocol test
+still uses 4,096 bytes.
+
+The [loopback test](../../internal/labnetwork/python_receipt_test.go)
+checked the actual Go process timestamp, eleven receipt timestamps and
+the exchange size in Python. Both interoperability tests passed with the
+race detector. The Python network suite passed 113 tests and skipped
+five Linux bundle cases. No installed checkpoint, separate storage,
+independent witness or live command approval is established.

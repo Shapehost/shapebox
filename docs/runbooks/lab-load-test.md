@@ -341,6 +341,16 @@ zero weights. A positive weight requires exactly one corresponding
 `report.json`. A disabled action has no such verdict. Each count must fit
 the successful action totals.
 
+For positive `session_workers`, require one `run_guest_sessions` verdict
+for the tenant. Passing requires steady guest sessions. Their count cannot
+exceed successful `session` actions. Browser streams and ordinary commands
+do not qualify. Disabled session workers produce no session actions.
+
+When `snapshot_budget` is set, require one `run_snapshot_budget` verdict.
+Count every `snapshot_create`, including refusals and uncertain outcomes.
+The count must match `snapshot_attempts` and fit the budget to pass.
+Zero attempts can pass this check. See the [reader comparison](../reports/s34-recording-accounting-2026-12-14.md#session-and-snapshot-checks-on-26-december).
+
 With `state_canary` enabled, require a `run_canary_verifications` verdict
 even when checkpoint cycles are disabled. The count must cover every
 verified checkpoint cycle. Stop/start and snapshot restore checks can
