@@ -11655,3 +11655,18 @@ CI requires each target verification by name.
 verified quota enforcement through rollback and reuse after a lost
 commit reply. Both boot paths passed three times alongside interrupted
 creation. Installed stop recovery and two-host placement remain open.
+
+### Stop publication and node replay on 26 December
+
+**S13.** The [stop checks](../../design/authorized-stop-retry.md#journal-continuity-and-applied-stop-reports)
+preserve the manager's ownership if the lifecycle directory moves and
+the node's applied terminal if a later report disagrees. Five PostgreSQL
+16.16 tests passed three times under the race detector in 8.174 seconds.
+They covered receipt replay, lost commits, rollback, failed startup and
+later reports. The disposable cluster was removed.
+
+The [interruption runner](../../../scripts/ci/interruption-tests.sh) selects
+both new journal cases and seven new node restart cases. Both test
+binaries compiled for Linux AMD64. Hosted execution remains pending.
+LNX-24 still needs the installed interruption drill. Automatic retry
+and helper restart repair remain disabled.
