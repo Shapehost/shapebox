@@ -101,16 +101,17 @@ POLICY_ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 SPEC_FILES = ('artifact-policy.json', 'node-capacity.json', 'project-quota.json')
 
 # ---- Android pins: filled by the Android pin PR from B.3a ----------------------
-ANDROID_CANDIDATE_NAME = PLACEHOLDER
+ANDROID_RECORD_SHA = '5a4468875c5c97ef511b2991895f3c0a981606b9cd1983c45be8cfe8704e4d25'
+ANDROID_CANDIDATE_NAME = 'candidate-1USfkXJO'
 ANDROID_CANDIDATE_PINS = {
-    'root.ext4': PLACEHOLDER,
-    'data.ext4': PLACEHOLDER,
-    'SHA256SUMS': PLACEHOLDER,
-    'android-profile.json': PLACEHOLDER,
+    'root.ext4': '1c955a2fd4e889035250a9bb95f1de2a690ddc5370d783d339a8cd3331e8943b',
+    'data.ext4': 'cce707ca0be84db4556559a1781ca30554d058c37334399fb01f771c4746c928',
+    'SHA256SUMS': '9d6601bd892520b4359da4e318da49b00b47753cd7e8d1d9100714d660e1ae22',
+    'android-profile.json': 'd983ed1d34365037e5f8ee959eb6bf253f4e38956e62e85bbed7047fb70f59e3',
 }
 # The snapshot bootstrap initrd the node qualifies with: a SHA-256, or '' for none
 # (RuntimeArtifacts.initrd is omitted). The placeholder refuses.
-ANDROID_INITRD_SHA = PLACEHOLDER
+ANDROID_INITRD_SHA = '71b522414d1369a259860456606aee27ee91369fc67d0e4640d7d2ebe6a1ea36'
 ANDROID_PIN_NAMES = ('root.ext4', 'data.ext4', 'SHA256SUMS', 'android-profile.json')
 
 
@@ -456,6 +457,7 @@ def registration_v4(args, runner):
         plan = v4.review(args, runner or v4.build.Runner())
         require('service_plan' in plan and plan['restore'] is True and 'android' in plan,
                 'complete Android service plan with restore required')
+        require(plan['record_sha256'] == ANDROID_RECORD_SHA, 'Android candidate belongs to a different release record')
         require(rows['guest-agent'] == plan['guest_agent_sha256'], 'candidate guest agent differs from release')
         android = plan['android']
         require(android['candidate_manifest_sha256'] == ANDROID_CANDIDATE_PINS['SHA256SUMS'],
