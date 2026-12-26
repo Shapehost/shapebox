@@ -53,27 +53,30 @@ func TestRollbackHeartbeatConfirmation(t *testing.T) {
 	}
 	allow := func(context.Context, *sql.Tx) error { return nil }
 	deny := func(context.Context, *sql.Tx) error { return ErrUnauthorized }
-	if wait, err := s.PrepareRollbackHeartbeat(ctx, r, deny, func(context.Context, *sql.Tx) error {
+	if wait, err := s.PrepareRollbackHeartbeat(ctx, r, testHeartbeatCommit, deny, func(context.Context, *sql.Tx) error {
 		t.Fatal("issuer reviewed after administrator refusal")
 		return nil
 	}); !errors.Is(err, ErrUnauthorized) || wait != nil {
 		t.Fatal("administrator refusal ignored", err)
 	}
-	if wait, err := s.PrepareRollbackHeartbeat(ctx, r, allow, deny); !errors.Is(err, ErrUnauthorized) || wait != nil {
+	if wait, err := s.PrepareRollbackHeartbeat(ctx, r, testHeartbeatCommit, allow, deny); !errors.Is(err, ErrUnauthorized) || wait != nil {
 		t.Fatal("issuer refusal ignored", err)
 	}
-	if wait, err := s.PrepareRollbackHeartbeat(ctx, r, nil, allow); err == nil || wait != nil {
+	if w, err := s.PrepareRollbackHeartbeat(ctx, r, nil, allow, allow); err == nil || w != nil {
+		t.Fatal("missing audit callback accepted")
+	}
+	if wait, err := s.PrepareRollbackHeartbeat(ctx, r, testHeartbeatCommit, nil, allow); err == nil || wait != nil {
 		t.Fatal("missing administrator authorization")
 	}
-	if wait, err := s.PrepareRollbackHeartbeat(ctx, r, allow, nil); err == nil || wait != nil {
+	if wait, err := s.PrepareRollbackHeartbeat(ctx, r, testHeartbeatCommit, allow, nil); err == nil || wait != nil {
 		t.Fatal("missing issuer review")
 	}
 	prepare := func(t *testing.T) func(context.Context, string) (upgradegrant.RollbackHeartbeatConfirmation, error) {
 		t.Helper()
 		var authTx *sql.Tx
 		reviewed := false
-		wait, err := s.PrepareRollbackHeartbeat(ctx, r, func(ctx context.Context, tx *sql.Tx) error {
-			checkLock(t, ctx, false)
+		wait, err := s.PrepareRollbackHeartbeat(ctx, r, testHeartbeatCommit, func(ctx context.Context, tx *sql.Tx) error {
+			checkLock(t, ctx, authTx == tx)
 			authTx = tx
 			return nil
 		}, func(ctx context.Context, tx *sql.Tx) error {
@@ -94,10 +97,10 @@ func TestRollbackHeartbeatConfirmation(t *testing.T) {
 		Generation: r.Generation, Pending: upgradegrant.Pending{Authorization: r.Binding.AuthorizationSHA256, Plan: r.Binding.PlanSHA256},
 	}
 	wait := prepare(t)
-	if w, err := s.PrepareUpgradeHeartbeat(ctx, forward, allow); !errors.Is(err, ErrConflict) || w != nil {
+	if w, err := s.PrepareUpgradeHeartbeat(ctx, forward, testHeartbeatCommit, allow, allow); !errors.Is(err, ErrConflict) || w != nil {
 		t.Fatal("forward registration replaced rollback", err)
 	}
-	if w, err := s.PrepareRollbackHeartbeat(ctx, r, allow, allow); !errors.Is(err, ErrConflict) || w != nil {
+	if w, err := s.PrepareRollbackHeartbeat(ctx, r, testHeartbeatCommit, allow, allow); !errors.Is(err, ErrConflict) || w != nil {
 		t.Fatal("duplicate rollback registration", err)
 	}
 	n := post(t, r.Sequence, caps)
@@ -111,11 +114,11 @@ func TestRollbackHeartbeatConfirmation(t *testing.T) {
 
 	r.Sequence += 3
 	forward.Sequence = r.Sequence
-	fw, err := s.PrepareUpgradeHeartbeat(ctx, forward, allow)
+	fw, err := s.PrepareUpgradeHeartbeat(ctx, forward, testHeartbeatCommit, allow, allow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w, err := s.PrepareRollbackHeartbeat(ctx, r, allow, allow); !errors.Is(err, ErrConflict) || w != nil {
+	if w, err := s.PrepareRollbackHeartbeat(ctx, r, testHeartbeatCommit, allow, allow); !errors.Is(err, ErrConflict) || w != nil {
 		t.Fatal("rollback replaced forward registration", err)
 	}
 	post(t, r.Sequence, caps)
@@ -155,7 +158,7 @@ func TestRollbackHeartbeatConfirmation(t *testing.T) {
 			if name == "wrong generation" || name == "wrong invocation" {
 				next := r
 				next.Sequence += 2
-				if w, err := s.PrepareRollbackHeartbeat(ctx, next, allow, allow); w != nil || !errors.Is(err, ErrConflict) {
+				if w, err := s.PrepareRollbackHeartbeat(ctx, next, testHeartbeatCommit, allow, allow); w != nil || !errors.Is(err, ErrConflict) {
 					t.Fatal("replaced unmatched commitment", err)
 				}
 				post(t, r.Sequence+1, caps)

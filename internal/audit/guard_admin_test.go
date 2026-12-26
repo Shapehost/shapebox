@@ -31,6 +31,8 @@ import (
 // A new administrator path without an entry fails the guard; so does an
 // entry whose action literal, recorder or read-only shape is gone.
 var adminSites = map[string]string{
+	"internal/machines/upgrade_heartbeat_reviewer.go heartbeatOperator": "node.upgrade.heartbeat.register|node.upgrade.heartbeat.confirm",
+
 	"internal/machines/preview_customer_proof.go lockCustomerProof":          "preview.customer.issue|preview.customer.verify",
 	"internal/machines/preview_customer_withdraw.go withdrawCustomerPreview": "preview.customer.withdraw",
 
@@ -390,6 +392,9 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 // (design §8, Q1). The other files read the flag without authorizing an
 // action.
 var adminFlagFiles = map[string]string{
+	"internal/machines/upgrade_heartbeat_reviewer.go": "locks the administrator and original session for both audited observation writes",
+	"internal/userclient/upgrade_coordinator.go":      "operator preflight checks the live session, the server independently authorizes each transaction",
+
 	"internal/machines/teardown_installation_audit.go":       "offline enrollment history comparison, covered by adminSites",
 	"internal/machines/teardown_inventory_paired_release.go": "read-only paired audit history, covered by adminSites",
 	"internal/nodeteardown/inventory_paired_revalidation.go": "offline paired nonce review only, covered by adminSites",

@@ -186,7 +186,7 @@ while those sources still exist with their pinned hashes. Enablement links are m
 - `node-revoke` requires `--confirm` with the same node ID and takes an optional reason
   (`cmd/shapebox/user_node_admin.go:48-49`). `RevokeWithReason` sets `Revoked` and records
   `node.revoke` with the reason in the same transaction
-  (`internal/enrollment/store.go:482-568`, `internal/audit/actions.go:106`, `:264-270`).
+  (`internal/enrollment/store.go:482-568`, `internal/audit/actions.go:106`, `:270-278`).
 - Revocation does not stop runtimes and does not release reservations
   (`docs/operator/nodes.md:127-128`). Checkpoint holds on a revoked node are counted
   separately, and "no receipt can release them" (`internal/machines/observability.go:228-230`,

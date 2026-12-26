@@ -57,7 +57,7 @@ func matchesRollbackIntent(binding upgradegrant.ReplayBinding, record string) bo
 // The actor comes from an authenticated administrator session with step-up.
 // Lock it before the node. Registration never authorizes a new grant,
 // service dispatch, admission or release of the restored process.
-func prepareRollbackRegistration(ctx context.Context, db *sql.DB, actor string, r rollbackRegistrationReview, request upgradegrant.RollbackHeartbeatRegistration) (func(context.Context, string) (upgradegrant.RollbackHeartbeatConfirmation, error), error) {
+func registerRollbackHeartbeat(ctx context.Context, db *sql.DB, actor string, r rollbackRegistrationReview, request upgradegrant.RollbackHeartbeatRegistration, record enrollment.HeartbeatCommit, authorize func(context.Context, *sql.Tx) error) (func(context.Context, string) (upgradegrant.RollbackHeartbeatConfirmation, error), error) {
 	h := r.Head
 	if ctx == nil || db == nil || !commandID.MatchString(actor) || !request.Valid() || !r.Registration.Valid() ||
 		!commandHash.MatchString(h.KeyID) || h.Sequence < 1 || len(r.IntentRecord) > 16384 ||
@@ -84,9 +84,7 @@ func prepareRollbackRegistration(ctx context.Context, db *sql.DB, actor string, 
 	}
 	ctx, cancel := context.WithDeadline(ctx, r.ReviewUntil)
 	defer cancel()
-	return enrollment.NewStore(db, nil).PrepareRollbackHeartbeat(ctx, request, func(ctx context.Context, tx *sql.Tx) error {
-		return admin(ctx, tx, actor)
-	}, func(ctx context.Context, tx *sql.Tx) error {
+	return enrollment.NewStore(db, nil).PrepareRollbackHeartbeat(ctx, request, record, authorize, func(ctx context.Context, tx *sql.Tx) error {
 		// Pin the current issuer head and the unreported outcome of the
 		// selected grant through the same commit that arms the heartbeat.
 		var raw []byte

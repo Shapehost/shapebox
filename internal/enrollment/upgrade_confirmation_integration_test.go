@@ -43,7 +43,7 @@ func TestUpgradeHeartbeatConfirmation(t *testing.T) {
 	reviewed := func(context.Context, *sql.Tx) error { return nil }
 	prepare := func(t *testing.T) func(context.Context) (upgradegrant.HeartbeatConfirmation, error) {
 		t.Helper()
-		wait, err := s.PrepareUpgradeHeartbeat(ctx, a, reviewed)
+		wait, err := s.PrepareUpgradeHeartbeat(ctx, a, testHeartbeatCommit, reviewed, reviewed)
 		if err != nil || wait == nil {
 			t.Fatal("registration failed", err)
 		}
@@ -51,15 +51,21 @@ func TestUpgradeHeartbeatConfirmation(t *testing.T) {
 	}
 	refuse := func(step context.Context, attempt upgradegrant.HeartbeatAttempt) {
 		t.Helper()
-		if wait, err := s.PrepareUpgradeHeartbeat(step, attempt, reviewed); err == nil || wait != nil {
+		if wait, err := s.PrepareUpgradeHeartbeat(step, attempt, testHeartbeatCommit, reviewed, reviewed); err == nil || wait != nil {
 			t.Fatal("unexpected registration")
 		}
 	}
 	post(t, 1, caps)
-	if w, err := s.PrepareUpgradeHeartbeat(ctx, a, nil); err == nil || w != nil {
+	if w, err := s.PrepareUpgradeHeartbeat(ctx, a, nil, reviewed, reviewed); err == nil || w != nil {
+		t.Fatal("missing audit callback accepted")
+	}
+	if w, err := s.PrepareUpgradeHeartbeat(ctx, a, testHeartbeatCommit, nil, reviewed); err == nil || w != nil {
+		t.Fatal("missing authorization")
+	}
+	if w, err := s.PrepareUpgradeHeartbeat(ctx, a, testHeartbeatCommit, reviewed, nil); err == nil || w != nil {
 		t.Fatal("missing reviewer")
 	}
-	if w, err := s.PrepareUpgradeHeartbeat(ctx, a, func(context.Context, *sql.Tx) error { return ErrUnauthorized }); !errors.Is(err, ErrUnauthorized) || w != nil {
+	if w, err := s.PrepareUpgradeHeartbeat(ctx, a, testHeartbeatCommit, reviewed, func(context.Context, *sql.Tx) error { return ErrUnauthorized }); !errors.Is(err, ErrUnauthorized) || w != nil {
 		t.Fatal("failed review armed registration", err)
 	}
 	stale := a
@@ -153,4 +159,10 @@ CREATE CONSTRAINT TRIGGER refuse_confirmation_commit AFTER UPDATE ON nodes
 			}
 		})
 	}
+}
+
+// The enrollment fixture isolates slot semantics. Machines integration
+// tests exercise the operator event and the real audit head lock.
+func testHeartbeatCommit(_ context.Context, tx *sql.Tx, _ bool, _, _ time.Time) error {
+	return tx.Commit()
 }

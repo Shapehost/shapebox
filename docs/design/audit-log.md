@@ -231,6 +231,16 @@ for the first release, keyed to §1:
   The event targets one node and records the secondary administrator and
   approval digests without copying the customer history. No live export
   endpoint is installed.
+  [Upgrade heartbeat coordination](upgrade-report.md#operator-coordination-on-26-december)
+  records `node.upgrade.heartbeat.register` when the administrator arms
+  an observation and `node.upgrade.heartbeat.confirm` when the administrator
+  consumes it. Each successful mutation requires its event in the same
+  transaction. Pending polls are reads. Both actions require a platform
+  administrator session and target the node. The four required details are
+  `direction` (`forward` or `rollback`), `authorization_sha256`, `plan_sha256`
+  and `generation_sha256`. The generation identifies the expected running
+  target or restored source. Keep handles, invocation IDs and credentials
+  out of the details. Neither event certifies readiness or a terminal outcome.
 - **lifecycle:** `machine.create`, `machine.stop`, `machine.start`, `machine.delete`,
   `machine.suspend`, `machine.resume`, `checkpoint.discovery.cancel`,
   `checkpoint.resume.abort`, `checkpoint.damage.fence`, `checkpoint.machine.delete`,

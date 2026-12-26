@@ -12050,6 +12050,24 @@ that configuration and lacks the independent NVMe device required by
 EPYC 8434P had low stock at €1.562 per hour. This observation establishes
 neither two-host availability nor runtime qualification. No order was placed.
 
+## Operator heartbeat audit on 26 December
+
+The [unit](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501404807)
+and [PostgreSQL other](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501405241)
+jobs on the test merge of `dc45de7` both detected missing administrator
+coverage. Registration and confirmation now commit their audit events
+with the slot change. The client precheck grants no server authority.
+
+PostgreSQL 16.16 race tests passed for both enrollment and registration
+directions. Forced event rejection left registration empty and preserved
+the accepted slot byte for byte on failed consumption. Successful retries
+and both rollback prefixes recorded exactly one event per change with
+matching session, administrator, node, direction and digests. Audit and
+grant unit tests and vet of the four affected packages passed.
+The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501405156)
+passed all eleven installed restart heartbeat cases on the earlier merge.
+These fixtures leave installed observer integration open.
+
 ## Installed restart evidence and operator checks on 26 December
 
 At base `ad2615637` the [restart path](../../design/upgrade-report.md#first-ordinary-heartbeat-of-the-installed-service)

@@ -24,11 +24,11 @@ type upgradeRegistrationReview struct {
 	ReviewUntil  time.Time
 }
 
-// prepareUpgradeRegistration corroborates use of an existing grant. It
+// registerUpgradeHeartbeat corroborates use of an existing grant. It
 // neither issues a new grant nor authorizes a second apply. The short review
 // deadline governs registration only. The caller retains the original
 // startup deadline for the returned waiter.
-func prepareUpgradeRegistration(ctx context.Context, db *sql.DB, r upgradeRegistrationReview, request upgradegrant.HeartbeatRegistration) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error) {
+func registerUpgradeHeartbeat(ctx context.Context, db *sql.DB, r upgradeRegistrationReview, request upgradegrant.HeartbeatRegistration, record enrollment.HeartbeatCommit, authorize func(context.Context, *sql.Tx) error) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error) {
 	h := r.Head
 	if ctx == nil || db == nil || !request.Valid() || !r.Registration.Valid() ||
 		!commandHash.MatchString(h.InstallSHA256) || !commandHash.MatchString(h.HeadSHA256) ||
@@ -47,7 +47,7 @@ func prepareUpgradeRegistration(ctx context.Context, db *sql.DB, r upgradeRegist
 	}
 	ctx, cancel := context.WithDeadline(ctx, r.ReviewUntil)
 	defer cancel()
-	return enrollment.NewStore(db, nil).PrepareUpgradeHeartbeat(ctx, request.HeartbeatAttempt, func(ctx context.Context, tx *sql.Tx) error {
+	return enrollment.NewStore(db, nil).PrepareUpgradeHeartbeat(ctx, request.HeartbeatAttempt, record, authorize, func(ctx context.Context, tx *sql.Tx) error {
 		// Enrollment already holds the schema and node locks. Keep the
 		// independently pinned issuer head and outcome locked until the
 		// observation is armed in this same transaction.
