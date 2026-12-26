@@ -210,7 +210,7 @@ func damageUnreadableSignature(d DamageDiagnosis) string {
 // diagnoses ending with it reports unreadable for exactly the same objects
 // with the same errno classes and holds at least p.D5Diagnoses diagnoses each
 // at least p.D5Spacing after the one before. A diagnosis of another class or
-// signature ends the run, so a transient fault that heals is never
+// signature, trigger or ownership ends the run, so a transient fault that heals is never
 // persistent. Diagnoses of another checkpoint or manifest make it false.
 func DamageD5Persistent(diagnoses []DamageDiagnosis, p DamagePolicy) bool {
 	if !p.Valid() || len(diagnoses) == 0 {
@@ -231,7 +231,8 @@ func DamageD5Persistent(diagnoses []DamageDiagnosis, p DamagePolicy) bool {
 	count, last := 1, newest.ObservedAt
 	for i := len(sorted) - 2; i >= 0 && count < p.D5Diagnoses; i-- {
 		d := sorted[i]
-		if damageUnreadableSignature(d) != sig {
+		if d.Trigger != newest.Trigger || d.OwnershipPhase != newest.OwnershipPhase ||
+			d.OwnershipRevision != newest.OwnershipRevision || damageUnreadableSignature(d) != sig {
 			break
 		}
 		if last.Sub(d.ObservedAt) >= p.D5Spacing() {
@@ -240,6 +241,14 @@ func DamageD5Persistent(diagnoses []DamageDiagnosis, p DamagePolicy) bool {
 		}
 	}
 	return count >= p.D5Diagnoses
+}
+
+// DamagePreclaimOwnership checks the ownership required to issue or
+// complete a resume fence. Other phases remain readable as diagnoses.
+// The helper must still repeat the observation under the lifecycle lock.
+func DamagePreclaimOwnership(d DamageDiagnosis) bool {
+	return d.Trigger == DamageTriggerResumePreclaim && d.Objects[6].State == ObjectIntact &&
+		d.OwnershipPhase == "source_exited" && d.OwnershipRevision == 1
 }
 
 // DamageFenceable reports whether a damage fence (S2, §2.2) may act on d: a
