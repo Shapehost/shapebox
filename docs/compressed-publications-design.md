@@ -340,3 +340,19 @@ if the helper accepted the write before the reply was lost.
 The ordinary writer uses the same checks and discards the receipt.
 The installed node still uses that path. Transport to the independent
 observer and installed measurement remain open.
+
+### Decoder socket fixture on 26 December
+
+The [worker test](../internal/nodeclient/publication_decoder_evidence_test.go)
+uses the production Unix writer for the gzip root and identity data
+extents in the Linux CI container. A [test peer](../internal/nodeclient/publication_decoder_socket_test.go)
+checks each frame against the command and snapshot, hashes the payload
+and returns its acknowledgement. The worker passes the verified root
+receipt to the synchronous observer and the offline comparison. The
+observer reads the prepared journal independently.
+
+When the peer omits the root index, the writer must return zero bytes
+and no receipt. The worker must leave an unprepared intent, record a
+helper failure and stop before the data write or Seal. The observer
+must reject EOF while waiting for the write. Begin, Seal, the peer and
+service telemetry remain fixtures. The installed path is unchanged.

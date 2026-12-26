@@ -11226,3 +11226,17 @@ Linux test compilation and shell syntax passed. Guest launch remains open.
 The [Linux unit log](https://github.com/Shapehost/shapebox/actions/runs/51864489278/job/160346921149)
 at `8f938d2c2` recorded all six pending marker writer interruption cases.
 These process exits do not establish installed rollback behavior.
+
+### Decoder socket and recovery startup on 26 December
+
+The [decoder socket fixture](../../compressed-publications-design.md#decoder-socket-fixture-on-26-december)
+adds required subtests for a verified acknowledgement and an omitted
+index in the Linux nodeclient job. Portable comparison and lost Seal
+passed under the race detector. Native and Linux amd64 vet, Linux test
+compilation and runner syntax passed. The socket cases still need Linux
+execution. Installed measurement remains open.
+
+The [separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/51870794903/job/160367270958)
+at `1e39718fb` recorded 236 passes including fenced startup, CA switches
+at four restore points and the compromised key preflight. This covers
+fixture restarts with test keys. Independent custody remains open.

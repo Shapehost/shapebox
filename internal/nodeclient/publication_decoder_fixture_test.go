@@ -40,7 +40,10 @@ func (d *decoderExtent) WriteAt(p []byte, off int64) (int, error) {
 
 // DecoderEvidenceFixture supplies validated worker records and the decoded
 // root write to the external test, which can import the local helper wire type.
-func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(), observe func(pins map[string]any, command machines.Command, boundary string, receipt any) error) (map[string]any, string, int64, string) {
+func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(),
+	observe func(pins map[string]any, command machines.Command, boundary string, receipt any) error,
+	write func(ctx context.Context, cmd machines.Command, role string, refresh func(context.Context) (executiongrant.Grant, error), p []byte) (any, error),
+) (map[string]any, string, int64, string) {
 	t.Helper()
 	root := decoderExtent{want: bytes.Repeat([]byte("root"), 1024)}
 	data := decoderExtent{want: []byte("data")}
@@ -168,6 +171,7 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(), observ
 	runtime := c.publicationRestoreRuntime
 	start, finish := runtime.Begin, runtime.Seal
 	var begin, seal hostruntime.PublicationImportStatus
+	var writeErr error
 	id := command.OperationID
 	runtime.Begin = func(ctx context.Context, socket string, cmd machines.Command, grant executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
 		status, err := start(ctx, socket, cmd, grant)
@@ -191,7 +195,13 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(), observ
 			return nil, errors.New("unknown disk")
 		}
 		disk.accept = func(p []byte, digest string) error {
-			if _, err := refresh(ctx); err != nil {
+			var ack any
+			if write != nil {
+				ack, writeErr = write(ctx, cmd, role, refresh, p)
+				if writeErr != nil {
+					return writeErr
+				}
+			} else if _, err := refresh(ctx); err != nil {
 				return err
 			}
 			helper.mu.Lock()
@@ -201,7 +211,10 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(), observ
 				return io.ErrShortWrite
 			}
 			if role == "root" {
-				return observe(pins, cmd, "write", map[string]any{"command_sha256": cmd.SHA256(), "role": role, "index": 0, "bytes": n, "sha256": digest})
+				if write == nil {
+					ack = map[string]any{"command_sha256": cmd.SHA256(), "role": role, "index": 0, "bytes": n, "sha256": digest}
+				}
+				return observe(pins, cmd, "write", ack)
 			}
 			return nil
 		}
@@ -241,14 +254,24 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(), observ
 	}
 	setup(c.cfg.StateDirectory)
 	err = c.ReconcilePublicationRestores(t.Context())
-	if onLostSeal != nil {
+	if writeErr != nil || onLostSeal != nil {
+		cause := writeErr
+		if cause == nil {
+			cause = lostSeal
+		}
 		want := PublicationRestoreFailure{OperationID: id, Class: PublicationRestoreHelper, Attempt: 1, RetryAfter: publicationRestoreBackoffBase}
-		if failures := publicationRestoreFailuresOf(err); !errors.Is(err, lostSeal) || len(failures) != 1 || failures[0] != want {
-			t.Fatalf("unexpected seal failure: %v, %+v", err, failures)
+		if failures := publicationRestoreFailuresOf(err); !errors.Is(err, cause) || len(failures) != 1 || failures[0] != want {
+			t.Fatalf("unexpected helper failure: %v, %+v", err, failures)
 		}
 		intent, found, readErr := c.readPublicationRestore(command)
 		if readErr != nil || !found || intent.Prepared != nil || intent.Abort != nil {
 			t.Fatal("expected intent without a prepared receipt", readErr)
+		}
+		if writeErr != nil {
+			if helper.begins[id] != 1 || helper.seals[id] != 0 {
+				t.Fatal("expected a single unsealed import after write refusal")
+			}
+			return nil, "", 0, ""
 		}
 		// Finish the observation before Lookup can repair the real journal.
 		onLostSeal()

@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"runtime"
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/localhelper"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/nodeclient"
@@ -23,8 +25,8 @@ func TestPublicationDecoderEvidenceContract(t *testing.T) {
 	}
 	t.Run("portable", func(t *testing.T) { checkDecoderObserver(t, python, false) })
 	t.Run("portable_lost_seal", func(t *testing.T) {
-		observe, finish := startDecoderObserver(t, python, true)
-		nodeclient.DecoderEvidenceFixture(t, false, finish, observe)
+		observe, finish := startDecoderObserver(t, python, "terminal journal")
+		nodeclient.DecoderEvidenceFixture(t, false, finish, observe, nil)
 	})
 	t.Run("worker", func(t *testing.T) {
 		if runtime.GOOS != "linux" {
@@ -32,25 +34,85 @@ func TestPublicationDecoderEvidenceContract(t *testing.T) {
 		}
 		checkDecoderObserver(t, python, true)
 	})
+	for _, name := range []string{"worker_unix", "worker_unix_missing_index"} {
+		t.Run(name, func(t *testing.T) {
+			if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+				t.Skip("helper peer verification requires the root Linux test container")
+			}
+			checkDecoderSocket(t, python, name == "worker_unix_missing_index")
+		})
+	}
 	t.Run("lost_seal", func(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("worker journals require Linux openat2")
 		}
-		observe, finish := startDecoderObserver(t, python, true)
-		nodeclient.DecoderEvidenceFixture(t, true, finish, observe)
+		observe, finish := startDecoderObserver(t, python, "terminal journal")
+		nodeclient.DecoderEvidenceFixture(t, true, finish, observe, nil)
 	})
 }
 
+func checkDecoderSocket(t *testing.T, python string, omitIndex bool) {
+	t.Helper()
+	socket, verify := decoderSocket(t, omitIndex)
+	expectedError := ""
+	if omitIndex {
+		expectedError = "incomplete or oversized receipt"
+	}
+	observe, finish := startDecoderObserver(t, python, expectedError)
+	var root localhelper.RuntimePublicationRestoreWriteAck
+	rejected := false
+	write := func(ctx context.Context, cmd machines.Command, role string, refresh func(context.Context) (executiongrant.Grant, error), p []byte) (any, error) {
+		w, err := localhelper.NewPublicationRestoreWriter(ctx, socket, cmd, role, refresh)
+		if err != nil {
+			return nil, err
+		}
+		n, ack, err := w.WriteAtWithAck(p, 0)
+		if err != nil {
+			if n != 0 || ack != (localhelper.RuntimePublicationRestoreWriteAck{}) {
+				t.Error("failed write exposed a receipt")
+			}
+			rejected = role == "root" && err.Error() == "publication restore acknowledgement differs"
+			return nil, err
+		}
+		if n != len(p) {
+			return nil, io.ErrShortWrite
+		}
+		if role == "root" {
+			root = ack
+		}
+		return ack, nil
+	}
+	evidence, _, _, _ := nodeclient.DecoderEvidenceFixture(t, true, nil, observe, write)
+	finish()
+	verify()
+	if omitIndex {
+		if !rejected || evidence != nil {
+			t.Fatal("missing index did not stop the import")
+		}
+		return
+	}
+	if evidence == nil {
+		t.Fatal("missing wire evidence")
+	}
+	evidence["write"] = root
+	compareDecoder(t, python, evidence)
+}
+
 func checkDecoderObserver(t *testing.T, python string, worker bool) {
-	observe, finish := startDecoderObserver(t, python, false)
-	evidence, command, size, digest := nodeclient.DecoderEvidenceFixture(t, worker, nil, observe)
+	observe, finish := startDecoderObserver(t, python, "")
+	evidence, command, size, digest := nodeclient.DecoderEvidenceFixture(t, worker, nil, observe, nil)
 	finish()
 	evidence["write"] = localhelper.RuntimePublicationRestoreWriteAck{CommandSHA256: command, Role: "root", Index: 0, Bytes: size, SHA256: digest}
+	compareDecoder(t, python, evidence)
+}
+
+func compareDecoder(t *testing.T, python string, evidence map[string]any) {
+	t.Helper()
 	input, err := json.Marshal(evidence)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Use simulated service telemetry and a projected acknowledgement. Pass canonical byte arrays intact
+	// Use simulated service telemetry. Pass canonical byte arrays intact
 	// through JSON instead of rebuilding the Go manifest or policy in Python.
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -96,7 +158,7 @@ else:
 
 // The fixture supplies the review inputs and state directory during setup.
 // The observer reads the terminal journal independently after receipt EOF.
-func startDecoderObserver(t *testing.T, python string, lostSeal bool) (func(map[string]any, machines.Command, string, any) error, func()) {
+func startDecoderObserver(t *testing.T, python string, expectedError string) (func(map[string]any, machines.Command, string, any) error, func()) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
@@ -127,10 +189,10 @@ with simulated_node(pins) as (leaf, _, _, _):
                 manifest=manifest, incoming=source, outgoing=sys.stdout.buffer,
                 read_journal=read_journal)
         except ValueError as exc:
-            if not setup['lost_seal'] or str(exc) != 'terminal journal':
+            if not setup['expected_error'] or str(exc) != setup['expected_error']:
                 raise
         else:
-            if setup['lost_seal']:
+            if setup['expected_error']:
                 raise AssertionError('peak accepted without a prepared journal')
             if peak != 35 << 20:
                 raise AssertionError('missing worker peak')
@@ -162,7 +224,7 @@ with simulated_node(pins) as (leaf, _, _, _):
 	observe := func(pins map[string]any, command machines.Command, boundary string, receipt any) error {
 		frame := map[string]any{"boundary": boundary, "receipt": receipt}
 		if boundary == "setup" {
-			frame = map[string]any{"pins": pins, "command": command, "review": receipt, "lost_seal": lostSeal}
+			frame = map[string]any{"pins": pins, "command": command, "review": receipt, "expected_error": expectedError}
 			boundary = "ready"
 		}
 		if err := enc.Encode(frame); err != nil {
