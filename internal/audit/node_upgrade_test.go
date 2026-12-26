@@ -96,3 +96,56 @@ func TestUpgradeAuditContract(t *testing.T) {
 		refuse(e)
 	}
 }
+
+func TestUpgradeAuthorizationRefusalContract(t *testing.T) {
+	ctx := WithRequest(t.Context(), Request{UserID: "admin", AuthnMethod: AuthnSession, AuthSessionID: "session"})
+	base := Admin("admin", "node.upgrade.authorize", OutcomeRefused).Target("", "node-a")
+	refused := base.Reason("conflict").With("suppressed", 0)
+	for _, e := range []Event{refused, refused.Reason("unauthorized").With("suppressed", int64(maxSafeInt))} {
+		spec, err := validate(e.fill(ctx))
+		if err != nil || spec.TargetKind != "node" {
+			t.Fatal("valid administrator refusal", err)
+		}
+	}
+
+	grant := base
+	grant.Outcome = OutcomeSucceeded
+	digest := strings.Repeat("a", 64)
+	grant = grant.With("authorization_sha256", digest, "class", "ii", "generation_sha256", digest,
+		"target_artifacts_sha256", digest, "expires_at", "2026-12-13T21:24:01Z")
+	if _, err := validate(grant.fill(ctx)); err != nil {
+		t.Fatal("grant contract changed after refusal", err)
+	}
+	withGrant := refused
+	withGrant.Details = grant.Details
+	for name, e := range map[string]Event{
+		"missing reason":    refused.Reason(""),
+		"other reason":      refused.Reason("throttled"),
+		"missing count":     base.Reason("conflict"),
+		"negative count":    refused.With("suppressed", -1),
+		"negative int64":    refused.With("suppressed", int64(-1)),
+		"unsafe count":      refused.With("suppressed", int64(maxSafeInt+1)),
+		"fraction":          refused.With("suppressed", 1.5),
+		"text count":        refused.With("suppressed", "1"),
+		"operation":         refused.Operation("op"),
+		"project":           refused.Target("project", "node-a"),
+		"long node":         refused.Target("", strings.Repeat("x", 129)),
+		"missing node":      refused.Target("", ""),
+		"grant data":        withGrant,
+		"extra digest":      refused.With("authorization_sha256", digest),
+		"grant with count":  grant.With("suppressed", 0),
+		"grant with reason": grant.Reason("unauthorized"),
+		"non-admin":         User("admin", base.Action, OutcomeRefused).Target("", "node-a").Reason("conflict").With("suppressed", 0),
+		"foreign session":   Admin("other", base.Action, OutcomeRefused).Target("", "node-a").Reason("conflict").With("suppressed", 0),
+		"non-session":       refused.Authn(AuthnAPIKey, ""),
+	} {
+		if _, err := validate(e.fill(ctx)); !errors.Is(err, ErrInvalidEvent) {
+			t.Errorf("%s: expected invalid event, got %v", name, err)
+		}
+	}
+	for _, e := range []Event{refused, refused.Authn(AuthnSession, "")} {
+		if _, err := validate(e.fill(t.Context())); !errors.Is(err, ErrInvalidEvent) {
+			t.Error("accepted a refusal without a session", err)
+		}
+	}
+}

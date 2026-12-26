@@ -74,14 +74,24 @@ Neither tool produces a capacity figure or an SLO (D-06 stays open).
      VMM exit before ready, serial capture errors and output over 2 MiB
      also fail it. Check the console through EOF after shutdown. Marks
      seen out of order complete the sample but make it invalid.
-   - *Teardown* (`teardown_seconds`): SIGTERM, then a 10 s wait, then SIGKILL.
-     Remove the namespace, the cgroup leaf and the run files. If the cgroup
-     still lists a process, everything is kept and `cleanup_verified` is
-     false. If cleanup cannot be verified, the run stops immediately.
-     Retain the receipt and investigate before starting any further samples.
-4. A failed sample ends the run. The receipt is still written, with that
-   sample's error. Exit status: 0 when every sample is valid, 1 when the run
-   finished but a sample is invalid or failed, 2 on a refusal.
+   - *Shutdown timing* starts immediately before SIGTERM and ends when
+     the child exits within the ten-second wait. Only then is
+     `teardown_seconds` recorded. Serial drain and resource cleanup happen
+     afterward. A timeout fails the sample without a shutdown measurement.
+   - *Cleanup* runs even on failure. The harness sends SIGKILL to a still
+     running child and waits up to ten seconds. It checks the pinned cgroup
+     leaf and confirms its removal before releasing the namespace and work
+     files. A busy leaf or uncertain removal retains those resources. The
+     harness only deletes resources whose identities it confirmed. If the
+     namespace creation reply was lost, inspect ownership before cleanup.
+4. A sample with an exception stops the run and records the error. A
+   completed sample with the wrong cache state or out-of-order marks can
+   continue to the next sample if cleanup succeeds. Both kinds count as
+   invalid and contribute no timing values to the summary.
+5. Stop on unverified cleanup. Inspect the receipt before any further run.
+   Exit 0 requires all requested samples to be valid and cleanup verified.
+   An invalid run exits 1. A refusal exits 2. A refusal before the run
+   starts may leave no receipt.
 
 ### Profile (version 1)
 
@@ -123,10 +133,15 @@ gains from the kernel, initrd and binaries.
 ### Receipt (`m0-boot-timing/v1`)
 
 The receipt is written to `/var/lib/agents-cloud/reports/bt-<12 hex>/receipt.json`
-and printed on stdout. Each sample's console log sits beside it as
-`<sample-id>.serial.log`. Fields:
+and printed on stdout. Keep the receipt and console logs private. Serial
+capture writes `<sample-id>.serial.log` beside the receipt. Failure before
+capture starts can leave a sample without a log.
 
-- **Run:** `run_id`, `passed`, `tool_sha256`, `started_at`, `finished_at`.
+- **Run fields** include `run_id`, `pairs_requested`, `passed`,
+  `tool_sha256`, `started_at`, `finished_at` and `cleanup_verified`.
+  Check `error` for run failures and `cleanup_error` for a problem
+  verifying or removing the run directory. Even if every sample cleaned
+  up successfully, a remaining run directory fails the run.
 - **Host:** hostname, SMBIOS UUID, kernel, the first CPU's vendor, family,
   model, stepping and microcode, `hypervisor_flag`, `MemTotal`, `nested`.
   The two original lab VMs remain nested even if the CPU flags omit
@@ -137,8 +152,9 @@ and printed on stdout. Each sample's console log sits beside it as
   input digest).
 - **`samples[]`:** `kind`, `prepare_seconds`, `drop_seconds`, `residency[]`,
   `cache_state_verified`, `resident_after_ready`, `marks_seconds`, `marks_in_order`,
-  `teardown_seconds`, `completed`, `valid`, `cleanup_verified`, and `error`
-  if any.
+  `teardown_seconds`, `completed`, `valid` and `cleanup_verified`.
+  Check `error` and the `cleanup_errors` list when present. Measurements
+  for stages the sample never reached can be absent.
 - **`summary`:** per kind, the count of valid and invalid samples, and
   count/min/p50/p95/max (nearest rank) of preparation, teardown and each
   mark.

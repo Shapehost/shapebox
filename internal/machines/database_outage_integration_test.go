@@ -191,3 +191,101 @@ func TestDatabaseOutageFailsClosedAndRetriesExactlyOnce(t *testing.T) {
 		t.Fatal("proxy was not exercised")
 	}
 }
+
+// A node keeps the command and its first running report across separate
+// database failures. Exercise both retries through the original CP pool.
+// The direct connection sees committed state even while the proxy is down.
+func TestDatabaseOutagePendingAckAndReportReplay(t *testing.T) {
+	for name, mode := range map[string]faultnet.Mode{"refuse": faultnet.Refuse, "blackhole": faultnet.Blackhole} {
+		t.Run(name, func(t *testing.T) {
+			direct, db, ctx, policy := admissionFixture(t)
+			if err := direct.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}); err != nil {
+				t.Fatal(err)
+			}
+			template := admissionTemplate(t, direct, ctx, policy, TemplateSpec{
+				Name: "persistent", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 1,
+				MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512,
+			})
+			cert := deliveryCert(t, db, ctx, "node-a")
+			m, _, err := direct.Create(ctx, "operator", "project", "outage-report", template.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pool, proxy := proxiedDB(t, ctx, db)
+			// Each failed call must reach the fault, not a stale idle socket.
+			pool.SetMaxIdleConns(0)
+			s := NewStore(pool)
+			c, err := s.NextCommand(ctx, cert)
+			if err != nil || c == nil || !c.Valid() || c.OperationID != m.OperationID {
+				t.Fatal("command before outage", err)
+			}
+			hash := c.SHA256()
+			check := func(wantACKs, wantReports int, wantMachine, wantOperation string) {
+				t.Helper()
+				var acks, reports, held, revision int
+				var machine, operation string
+				err := db.QueryRowContext(ctx, `SELECT
+					(SELECT count(*) FROM machine_command_receipts WHERE operation_id=o.id),
+					(SELECT count(*) FROM machine_runtime_observations WHERE operation_id=o.id),
+					(SELECT count(*) FROM machine_reservations WHERE machine_id=m.id
+					 AND released_at IS NULL AND compute_released_at IS NULL AND disk_released_at IS NULL),
+					m.observed_revision,m.observed_state,o.status
+					FROM machines m JOIN operations o ON o.id=m.current_operation_id
+					WHERE m.id=$1 AND o.id=$2`, m.ID, c.OperationID).Scan(&acks, &reports, &held, &revision, &machine, &operation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if acks != wantACKs || reports != wantReports || held != 1 || revision != wantReports || machine != wantMachine || operation != wantOperation {
+					t.Fatalf("acks=%d reports=%d held=%d revision=%d machine=%s operation=%s", acks, reports, held, revision, machine, operation)
+				}
+			}
+
+			proxy.Set(mode)
+			before := proxy.Accepted()
+			call, cancel := context.WithTimeout(ctx, 3*time.Second)
+			ack, err := s.AckCommand(call, cert, c.OperationID, hash)
+			cancel()
+			if err == nil || typedDomainError(err) || ack != (CommandReceipt{}) || proxy.Accepted() == before {
+				t.Fatal("ACK during outage", ack, err)
+			}
+			check(0, 0, "pending", "pending")
+			proxy.Set(faultnet.Forward)
+			next, err := s.NextCommand(ctx, cert)
+			if err != nil || next == nil || next.SHA256() != hash {
+				t.Fatal("command changed before ACK retry", err)
+			}
+			ack, err = s.AckCommand(ctx, cert, c.OperationID, hash)
+			if err != nil || ack.OperationID != c.OperationID || ack.AssignmentID != c.AssignmentID || ack.CommandSHA256 != hash || ack.Scope != "assignment_received" || ack.Executed {
+				t.Fatal("ACK retry", ack, err)
+			}
+			if again, err := s.AckCommand(ctx, cert, c.OperationID, hash); err != nil || again != ack {
+				t.Fatal("ACK replay changed", again, err)
+			}
+			check(1, 0, "pending", "pending")
+
+			report := runtimeReport(*c, "running", true)
+			proxy.Set(mode)
+			before = proxy.Accepted()
+			call, cancel = context.WithTimeout(ctx, 3*time.Second)
+			receipt, replay, err := s.ObserveRuntime(call, cert, report)
+			cancel()
+			if err == nil || typedDomainError(err) || replay || receipt != (ObservationReceipt{}) || proxy.Accepted() == before {
+				t.Fatal("report during outage", receipt, replay, err)
+			}
+			check(1, 0, "pending", "pending")
+			proxy.Set(faultnet.Forward)
+			if next, err := s.NextCommand(ctx, cert); err != nil || next != nil {
+				t.Fatal("acknowledged command redelivered before report retry", err)
+			}
+			receipt, replay, err = s.ObserveRuntime(ctx, cert, report)
+			if err != nil || replay || !receipt.Applied || !receipt.ReservationsHeld || receipt.ObservedState != "running" || receipt.ReportKey != report.ReportKey || receipt.CommandSHA != hash {
+				t.Fatal("report retry", receipt, replay, err)
+			}
+			check(1, 1, "running", "succeeded")
+			if again, replay, err := s.ObserveRuntime(ctx, cert, report); err != nil || !replay || again != receipt {
+				t.Fatal("report replay changed", again, replay, err)
+			}
+			check(1, 1, "running", "succeeded")
+		})
+	}
+}
