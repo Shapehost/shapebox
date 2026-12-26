@@ -330,6 +330,11 @@ for the live peer, failed handoffs, deadline checks, cancellation and
 thaw after cancellation. The fleet dispatch tests also require refusal
 on authority loss between releasing the lock and starting the helper.
 
+The [rollback observer tests](../internal/serviceinstall/upgrade_restore_fleet_linux_test.go)
+require seven source capture cases and sixteen restart comparisons.
+Nine additional listener cases cover missing ownership checks and loss
+of the holder before or during readiness and each of three reads.
+
 The step requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
 unit directory tests. The teardown configuration test must also pass.

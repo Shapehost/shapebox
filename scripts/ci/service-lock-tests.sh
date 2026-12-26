@@ -136,6 +136,10 @@ require_pass TestOperatorConfirmationStore/{file_sync,directory_sync,late_cancel
 require_pass TestOperatorConfirmationStore/{read_sync,read_cancel,read_exchange,truncated,trailing,duplicate_field,version,oversize,historical}
 require_pass TestRestoredIdentity TestRestoredIdentity/{before,posted,missing,pre_replaced,early_post,no_post,in_place,old_link,wrong_sequence,skipped,wrong_expiry,certificate}
 require_pass TestRestoredIdentity/{node,plan,authorization,ca,server,pending,ack,temp,revoked,wrong_dir,unlocked,closed_original,canceled}
+require_pass TestCaptureRestoredFleetSource{,/success,/wrong_generation,/drift,/first_owner,/second_owner,/stale_clock,/canceled}
+require_pass TestRestoredFleetSource{,/reused_pid,/installation,/plan,/generation,/boot,/capacity,/executable,/digest,/unpinned,/invocation,/invalid_invocation}
+require_pass TestRestoredFleetSource/{zero_capture,capture_at_start,capture_after_start,equal_ticks,older_restart}
+require_pass TestRestoredObservationListener/{missing_owner,lost_before_ready,lost_during_ready,lost_before_first,lost_before_second,lost_before_third,lost_during_first,lost_during_second,lost_during_third}
 require_pass TestRestoredObservationListener TestRestoredObservationListener/{success,ready_refused,wrong_ready_registration,second_process_drift,third_generation_drift,marker_during_first_read,wrong_registration,canceled}
 require_pass TestModernRestartObserver/{missing_data,missing_agent,wrong_root,dangling_marker,ack}
 require_pass TestModernRestartDispatch/{observer_marker_before,observer_marker_after,observer_ack_tmp,observer_revoked,observer_replaced_state,observer_identity_rename}

@@ -1920,6 +1920,20 @@ The supervisor supplies its own reviewed registration, evidence,
 directory descriptors and dedicated listener. It must coordinate node
 dispatch with readiness and cancel the observation on an aborted start.
 
+Before allowing shutdown, the observer opens its own fleet lock descriptor
+without claiming the lock. It [samples the running source](../../internal/serviceinstall/upgrade_restore_fleet_linux.go)
+on both sides of a live generation read and verifies the helper holds
+the lock. Only then can it wait for the separately reviewed rollback
+registration. It keeps the descriptor open throughout the wait.
+
+The restored helper must use the original release executable on the same
+boot with the reviewed plan, source generation and capacity. The systemd
+invocation must change, process start ticks must advance and the new
+monotonic start must follow the source observation. PID reuse alone
+cannot establish a restart. The observer checks ownership around readiness
+and around each authenticated read. These checks cover sample boundaries.
+The installer remains responsible for exclusion between samples.
+
 The [directory checks](../../internal/serviceinstall/upgrade_restore_observer_state_linux.go)
 compare the held DATA directory and its current path with the installed
 device and inode. Each lookup of service-agent must match the pinned

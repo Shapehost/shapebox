@@ -12695,3 +12695,16 @@ Linux AMD64 vet passed for the CLI and service installer. The local
 argument refusal, fleet dispatch, outbox and host path checks passed.
 The compiled self-exec and refusal cases still need Linux CI. No
 installed host, service manager or rollback was exercised by these checks.
+
+### S08 rollback fleet observation on 26 December
+
+The [supervisor unit job](https://github.com/Shapehost/shapebox/actions/runs/51945078119/job/160604098471)
+passed at e9894a1b6. The [launcher job](https://github.com/Shapehost/shapebox/actions/runs/51945857352/job/160606553236)
+passed at 3041cc7f1 with all eleven compiled launcher cases.
+
+The [Linux observer](../../design/upgrade-report.md#linux-restart-observation-service)
+now retains a separate fleet descriptor across source shutdown and rollback.
+Linux AMD64 vet, shell syntax, host path inventory, outbox and fleet
+dispatch checks passed locally. The added capture, restart comparison
+and listener cases require Linux CI. Independent registration provisioning,
+service exclusion and a timed installed rollback remain open.

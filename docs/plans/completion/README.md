@@ -200,8 +200,10 @@ bind the lock to the source, candidate and restored helper processes.
 The [installer](execution.md#s08-installer-supervisor-lifetime-on-26-december)
 checks its launcher's lifetime through cleanup. A
 [local rehearsal](execution.md#s08-supervisor-launcher-on-26-december)
-exercises the compiled launcher without changing a service. Installed service
-exclusion and rehearsal remain open.
+exercises the compiled launcher without changing a service. The
+[rollback observer](execution.md#s08-rollback-fleet-observation-on-26-december)
+compares the restored helper with a live sample taken before shutdown.
+Installed service exclusion and rehearsal remain open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery

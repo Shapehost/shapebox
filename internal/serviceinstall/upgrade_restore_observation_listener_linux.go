@@ -4,29 +4,58 @@ import (
 	"context"
 	"crypto/sha256"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
-// Run in the independent supervisor before node dispatch. The supervisor
-// supplies the reviewed pins, not any observations from the installer.
-// It owns the listener and cancels this window on an aborted restart.
-func (o modernRestartObserver) serveInstalledObservations(ctx context.Context, listener UpgradeListener, ready func(context.Context) error) error {
-	if ready == nil || upgradeReviewExpired(ctx) || o.operator != nil || o.retain != nil {
+// Run in the independent supervisor before permitting source shutdown.
+// await receives no process or lease data. It waits for the independently
+// reviewed rollback registration and restored helper, or returns an error
+// on abort. Cancel the lifetime if the candidate succeeds without rollback.
+func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, generation string, await func(context.Context) (modernRestartObserver, error), listener UpgradeListener, ready func(context.Context) error) (result error) {
+	if ready == nil || await == nil || upgradeReviewExpired(ctx) || installed.Config.Runtime == nil || ValidatePlan(installed) != nil {
 		return ErrRecoveryRequired
 	}
 	if _, bounded := ctx.Deadline(); !bounded {
 		return ErrRecoveryRequired
 	}
+	lease, err := hostruntime.PinFleetHandoff(installed.Config.Runtime.Capacity)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	defer func() {
+		if lease.Close() != nil || upgradeReviewExpired(ctx) {
+			result = ErrRecoveryRequired
+		}
+	}()
+	owns := func(step context.Context, process upgradeHelperProcess) bool {
+		return !upgradeReviewExpired(ctx) && process.holdsFleet(step, lease.HeldBy) && !upgradeReviewExpired(ctx)
+	}
+	live := runningReportReview{observeRunningUpgrade, runningHelperGeneration}
+	source, err := captureRestoredFleetSource(ctx, installed, reviewed, generation, live, owns, nodeHealthUsec)
+	if err != nil || !lease.Intact() || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	o, err := await(ctx)
+	if err != nil || o.operator != nil || o.retain != nil || upgradeReviewExpired(ctx) || !lease.Intact() {
+		return ErrRecoveryRequired
+	}
 	o.reader = nodeHealthReader{readNodeHealthJournal, nodeHealthUsec}
-	o.live = runningReportReview{observeRunningUpgrade, runningHelperGeneration}
+	o.live = live
 	session, err := o.beginSampling(ctx)
 	if err != nil {
 		return ErrRecoveryRequired
 	}
 	proof := session.evidence.proof
+	if !source.matches(proof, session.registration.Binding.PlanSHA256, session.helper) {
+		return ErrRecoveryRequired
+	}
+	if !owns(ctx, session.helper.process) {
+		return ErrRecoveryRequired
+	}
 	stopped, err := observeStoppedUpgrade(ctx, session.helper.process.digest, proof.Installed)
 	if err != nil || !session.helper.sameStoppedStart(stopped, proof.Host.MemoryTotalBytes) ||
-		!session.beforeStart(ctx, session.record.baseline.from) {
+		!owns(ctx, stopped.process) || !session.beforeStart(ctx, session.record.baseline.from) {
 		return ErrRecoveryRequired
 	}
 	return session.serveObservations(ctx, listener, func(step context.Context) error {
@@ -35,18 +64,18 @@ func (o modernRestartObserver) serveInstalledObservations(ctx context.Context, l
 			return ErrRecoveryRequired
 		}
 		return ready(step)
-	})
+	}, owns)
 }
 
 // Consume a dedicated observer for one operator attempt. Each read is
 // independent of the confirmation archive and must see the same processes.
 // The three reads surround confirmation and follow durable retention.
-func (o *modernObservation) serveObservations(ctx context.Context, l UpgradeListener, ready func(context.Context) error) error {
+func (o *modernObservation) serveObservations(ctx context.Context, l UpgradeListener, ready func(context.Context) error, owns func(context.Context, upgradeHelperProcess) bool) error {
 	if o == nil || o.operator != nil || o.retain != nil || o.serving || !o.started || o.reviewed || o.record.dispatch == 0 || o.units != (runningUpgradeUnits{}) {
 		return ErrRecoveryRequired
 	}
 	o.serving = true
-	if ready == nil || upgradeReviewExpired(ctx) || !o.state.intact(o.evidence.proof) {
+	if ready == nil || owns == nil || upgradeReviewExpired(ctx) || !o.state.intact(o.evidence.proof) {
 		return ErrRecoveryRequired
 	}
 	now, err := o.reader.clock()
@@ -64,7 +93,7 @@ func (o *modernObservation) serveObservations(ctx context.Context, l UpgradeList
 	l.Identity, l.Roots = cfg.Certificates[0], cfg.ClientCAs
 	// Only now can the supervisor allow the installer to dispatch the node.
 	if l.ServeObservationReady(step, o.registration, func(current context.Context) error {
-		if !o.state.intact(o.evidence.proof) || ready(current) != nil || !o.state.intact(o.evidence.proof) {
+		if !o.state.intact(o.evidence.proof) || !owns(current, o.helper.process) || ready(current) != nil || !owns(current, o.helper.process) || !o.state.intact(o.evidence.proof) {
 			return ErrRecoveryRequired
 		}
 		at, err := o.reader.clock()
@@ -76,8 +105,11 @@ func (o *modernObservation) serveObservations(ctx context.Context, l UpgradeList
 		return ErrRecoveryRequired
 	}
 	read := func(current context.Context) (string, error) {
+		if !owns(current, o.helper.process) {
+			return "", ErrRecoveryRequired
+		}
 		units, err := o.sample(current)
-		if err != nil {
+		if err != nil || !owns(current, units.process) || !o.state.intact(o.evidence.proof) || upgradeReviewExpired(current) {
 			return "", ErrRecoveryRequired
 		}
 		return units.node.invocation, nil
