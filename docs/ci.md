@@ -514,6 +514,13 @@ The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
 A skip or missing test fails the step even when `go test` exits successfully.
 The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
 
+The PostgreSQL `machines` job requires eight explicit passes from
+[the upgrade operator flow](../internal/machines/upgrade_operator_flow_integration_test.go)
+under the race detector before running the full package. The two
+readiness refusals check the installer and custodian sockets, the
+heartbeat slot and audit events. The fixture uses simulated restart
+observations and loopback TLS connections.
+
 The PostgreSQL `other` job also runs `TestPendingRegistrationIssuerHandoff`
 with the race detector and the pinned image's Python interpreter. It
 requires explicit passes for `inspect`, `inspect/persisted_history` and

@@ -12496,3 +12496,20 @@ The Linux AMD64 test binary compiled, Go vet passed for serviceinstall
 and the CI script passed shell syntax validation. Hosted execution of
 the new cases remains pending. They use agent-owned fixture directories
 and simulated service readings. Installed supervision remains open.
+
+### S08 observer readiness on 26 December
+
+The [Linux job at 486a1acbc](https://github.com/Shapehost/shapebox/actions/runs/51933430178/job/160567438312)
+passed all 30 dispatch cases, including all five process and generation
+refusals around operator confirmation. This predates the directory
+checks and the independent observation listener.
+
+The [readiness protocol](../../design/upgrade-report.md#observer-readiness-before-installer-contact)
+passed nine cases under the race detector. The updated CI command
+required and found all eight named PostgreSQL 16.16 flow passes locally.
+A different readiness registration and an explicit refusal both left
+the installer and custodian queues empty, the heartbeat slot unused,
+the archives empty and the audit log free of registration and
+confirmation events for the node. Linux AMD64 compilation and vet
+passed. Hosted readiness tests, installed supervision and the
+interruption rehearsal remain open.

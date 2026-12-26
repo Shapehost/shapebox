@@ -29,7 +29,13 @@ func (o modernRestartObserver) serveInstalledObservations(ctx context.Context, l
 		!session.beforeStart(ctx, session.record.baseline.from) {
 		return ErrRecoveryRequired
 	}
-	return session.serveObservations(ctx, listener, ready)
+	return session.serveObservations(ctx, listener, func(step context.Context) error {
+		current, err := observeStoppedUpgrade(step, session.helper.process.digest, proof.Installed)
+		if err != nil || !session.helper.sameStoppedStart(current, proof.Host.MemoryTotalBytes) {
+			return ErrRecoveryRequired
+		}
+		return ready(step)
+	})
 }
 
 // Consume a dedicated observer for one operator attempt. Each read is
@@ -57,7 +63,16 @@ func (o *modernObservation) serveObservations(ctx context.Context, l UpgradeList
 	}
 	l.Identity, l.Roots = cfg.Certificates[0], cfg.ClientCAs
 	// Only now can the supervisor allow the installer to dispatch the node.
-	if upgradeReviewExpired(step) || ready(step) != nil || upgradeReviewExpired(step) {
+	if l.ServeObservationReady(step, o.registration, func(current context.Context) error {
+		if !o.state.intact(o.evidence.proof) || ready(current) != nil || !o.state.intact(o.evidence.proof) {
+			return ErrRecoveryRequired
+		}
+		at, err := o.reader.clock()
+		if err != nil || at < now || o.record.baseline.remaining(at) == 0 {
+			return ErrRecoveryRequired
+		}
+		return nil
+	}) != nil || upgradeReviewExpired(step) {
 		return ErrRecoveryRequired
 	}
 	read := func(current context.Context) (string, error) {

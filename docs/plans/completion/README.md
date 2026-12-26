@@ -180,7 +180,9 @@ The [authenticated operator flow](execution.md#s08-authenticated-operator-integr
 passed five local PostgreSQL cases. The [independent observation channel](execution.md#s08-independent-observation-channel-on-26-december)
 extended this to six with a mismatched registration. The restart
 observations are still fixtures. The [Linux observation service](execution.md#s08-linux-restart-observation-service-on-26-december)
-requires separate provisioning and an installed rehearsal.
+requires separate provisioning and an installed rehearsal. The
+[readiness exchange](execution.md#s08-observer-readiness-on-26-december)
+brought the local PostgreSQL flow to eight cases.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery

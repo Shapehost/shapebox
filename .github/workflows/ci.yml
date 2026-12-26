@@ -330,6 +330,16 @@ jobs:
             /root/.cache/go-build
           key: go-pg-${{ matrix.suite }}-${{ hashFiles('go.sum') }}
           restore-keys: go-pg-${{ matrix.suite }}-
+      - name: Require authenticated upgrade and rollback operator flows
+        if: matrix.suite == 'machines'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestUpgradeOperatorFlow$' ./internal/machines 2>&1 | tee "$result"
+          for name in TestUpgradeOperatorFlow{,/forward,/rollback,/custody_refused,/changed_invocation,/late_invocation,/wrong_registration,/wrong_readiness_registration,/readiness_refused}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       # Not set, so these skip (docs/ci.md): SHAPEBOX_TEST_POSTGRES_BIN and
       # SHAPEBOX_TEST_RESTORE_DATABASE_URL (disaster recovery restore into a
       # second server, needs PostgreSQL client tools in the image).

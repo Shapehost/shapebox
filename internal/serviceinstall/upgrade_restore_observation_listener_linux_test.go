@@ -20,6 +20,7 @@ func TestRestoredObservationListener(t *testing.T) {
 	}{
 		{"success", 3, 3},
 		{"ready_refused", 0, 0},
+		{"wrong_ready_registration", 0, 0},
 		{"second_process_drift", 2, 2},
 		{"third_generation_drift", 3, 3},
 		{"marker_during_first_read", 1, 1},
@@ -91,6 +92,8 @@ func TestRestoredObservationListener(t *testing.T) {
 			now = f.window.until
 			client, server := custodyTLSFixture(t)
 			client.NextProtos = []string{upgradegrant.ObservationALPN}
+			readyClient := client.Clone()
+			readyClient.NextProtos = []string{upgradegrant.ObservationReadyALPN}
 			socket, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 			journalOK(t, err)
 			defer socket.Close()
@@ -99,7 +102,10 @@ func TestRestoredObservationListener(t *testing.T) {
 				Peer: sha256.Sum256(client.Certificates[0].Certificate[0]),
 			}
 			pin := sha256.Sum256(server.Certificates[0].Certificate[0])
-			reg := f.reg
+			reg, readyReg := f.reg, f.reg
+			if tc.name == "wrong_ready_registration" {
+				readyReg.Sequence++
+			}
 			if tc.name == "wrong_registration" {
 				reg.Sequence++
 			}
@@ -107,9 +113,20 @@ func TestRestoredObservationListener(t *testing.T) {
 				id  string
 				err error
 			}
+			readyResult := make(chan error, 1)
 			results := make(chan result, tc.requests)
 			go func() {
 				defer close(results)
+				conn, err := (&net.Dialer{}).DialContext(ctx, "tcp4", socket.Addr().String())
+				if err != nil {
+					readyResult <- err
+					return
+				}
+				err = upgradegrant.CheckObservationReady(ctx, tls.Client(conn, readyClient), pin, readyReg)
+				readyResult <- err
+				if err != nil {
+					return
+				}
 				for range tc.requests {
 					conn, err := (&net.Dialer{}).DialContext(ctx, "tcp4", socket.Addr().String())
 					if err != nil {
@@ -135,8 +152,13 @@ func TestRestoredObservationListener(t *testing.T) {
 				return nil
 			}
 			err = o.serveObservations(serve, listener, ready)
-			if readyCalls != 1 {
-				t.Fatal("missing readiness check")
+			wantReadyCalls := 1
+			if tc.name == "wrong_ready_registration" {
+				wantReadyCalls = 0
+			}
+			readyErr := <-readyResult
+			if readyCalls != wantReadyCalls || (readyErr == nil) != (tc.requests > 0) || tc.requests == 0 && reads != 0 {
+				t.Fatal("unexpected readiness outcome", readyErr, readyCalls, reads)
 			}
 			count := 0
 			for r := range results {
@@ -158,7 +180,7 @@ func TestRestoredObservationListener(t *testing.T) {
 			// A new caller deadline cannot reopen a consumed observation.
 			retry, done := context.WithTimeout(ctx, time.Second)
 			defer done()
-			if o.serveObservations(retry, listener, ready) == nil || retry.Err() != nil || probes != tc.probes {
+			if o.serveObservations(retry, listener, ready) == nil || retry.Err() != nil || probes != tc.probes || readyCalls != wantReadyCalls {
 				t.Fatal("reused listener or waited for another connection")
 			}
 		})

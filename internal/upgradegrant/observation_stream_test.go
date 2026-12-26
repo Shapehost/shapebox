@@ -146,3 +146,80 @@ func TestObservationStream(t *testing.T) {
 		})
 	}
 }
+
+func TestObservationReady(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	roots, serverCert, clientCert, _ := streamTestCertificates(t, now)
+	for _, name := range []string{"success", "wrong_sequence", "wrong_challenge", "invocation_reply", "read_protocol", "denied", "canceled", "expired", "enrolled"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			_, r := coordinationFixtures()
+			r.Intent, r.RollbackIntent, r.Expires = now.Add(-time.Hour), now.Add(-time.Minute), now.Add(time.Hour)
+			protocol := ObservationReadyALPN
+			clientPin := sha256.Sum256(clientCert.Certificate[0])
+			serverPin := sha256.Sum256(serverCert.Certificate[0])
+			switch name {
+			case "expired":
+				r.Expires = now.Add(-time.Second)
+			case "enrolled":
+				r.Certificate = clientPin
+			case "read_protocol":
+				protocol = ObservationALPN
+			}
+			remote := r
+			if name == "wrong_sequence" {
+				remote.Sequence++
+			}
+			if !r.Valid() || !remote.Valid() {
+				t.Fatal("invalid fixture")
+			}
+			a, b := net.Pipe()
+			defer a.Close()
+			defer b.Close()
+			client := tls.Client(a, &tls.Config{Certificates: []tls.Certificate{clientCert}, RootCAs: roots, ServerName: "installer.test", NextProtos: []string{protocol}, MinVersion: tls.VersionTLS13, SessionTicketsDisabled: true})
+			server := tls.Server(b, &tls.Config{Certificates: []tls.Certificate{serverCert}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert, NextProtos: []string{protocol}, MinVersion: tls.VersionTLS13, SessionTicketsDisabled: true})
+			done := make(chan error, 1)
+			go func() { done <- CheckObservationReady(ctx, client, serverPin, r) }()
+			calls := 0
+			malformed := name == "wrong_challenge" || name == "invocation_reply"
+			var err error
+			if malformed {
+				s, e := openPinnedSession(ctx, server, clientPin, ObservationReadyALPN)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer s.Close()
+				req, e := s.Read(ctx)
+				if e != nil || len(req) != 64 {
+					t.Fatal("request", e)
+				}
+				if name == "wrong_challenge" {
+					req[63] ^= 1
+				} else {
+					req = append(req, strings.Repeat("a", 32)...)
+				}
+				err = s.Write(ctx, req)
+			} else {
+				err = ServeObservationReady(ctx, server, clientPin, remote, func(step context.Context) error {
+					calls++
+					if name == "denied" {
+						return errOperatorStream
+					}
+					if name == "canceled" {
+						cancel()
+					}
+					return step.Err()
+				})
+			}
+			got := <-done
+			want := 0
+			if name == "success" || name == "denied" || name == "canceled" {
+				want = 1
+			}
+			if (got == nil) != (name == "success") || (err == nil) != (name == "success" || malformed) || calls != want || ctx.Err() == context.DeadlineExceeded {
+				t.Fatal("unexpected readiness outcome", got, err, calls)
+			}
+		})
+	}
+}

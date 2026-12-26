@@ -163,6 +163,14 @@ func (c *Client) RunUpgradeOperator(ctx context.Context, reviewed upgradegrant.C
 			return errCoordinator
 		}
 	}
+	// Do not arm the installer unless the independent observer is ready
+	// for this exact registration within the original administrator review.
+	if remote {
+		conn, err := cfg.Observer.dial(review, upgradegrant.ObservationReadyALPN)
+		if err != nil || upgradegrant.CheckObservationReady(review, conn, cfg.Observer.Peer, *reviewed.Rollback) != nil || !window.admin(review) {
+			return errCoordinator
+		}
+	}
 	conn, err := cfg.Installer.dial(review, upgradegrant.OperatorALPN)
 	if err != nil {
 		return errCoordinator

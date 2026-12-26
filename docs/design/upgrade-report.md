@@ -1880,3 +1880,20 @@ the first error. This reader cannot consume an operator confirmation or
 retain a receipt. The separate receipt witness uses the same directory
 checks. Independent provisioning and startup orchestration are still
 needed before running this on an installed node.
+
+### Observer readiness before installer contact
+
+For a remote rollback observer, the operator first opens a separate
+mutually authenticated connection using the readiness protocol. Both
+peers select the same registration independently. The operator requires
+the observer to echo the registration digest and a fresh challenge.
+The Linux supervisor checks the stopped helper again, checks the pinned
+directories around its readiness callback and checks the remaining
+startup budget. The callback must keep the node stopped. Dispatch still
+requires installer authorization.
+
+The operator rechecks its administrator session within the original
+review deadline before dialing the installer. Readiness cannot supply
+an invocation, consume a heartbeat or replace any of the three later
+measurements. A refusal ends the attempt. The supervisor must cancel
+the listener if the operator aborts after readiness.

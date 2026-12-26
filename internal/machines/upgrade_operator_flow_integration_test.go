@@ -4,6 +4,7 @@ package machines_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"sync"
 	"testing"
@@ -20,7 +21,7 @@ import (
 // The control plane checks the signed grant and consumes the actual first
 // enrollment heartbeat in PostgreSQL.
 func TestUpgradeOperatorFlow(t *testing.T) {
-	for _, name := range []string{"forward", "rollback", "custody_refused", "changed_invocation", "late_invocation", "wrong_registration"} {
+	for _, name := range []string{"forward", "rollback", "custody_refused", "changed_invocation", "late_invocation", "wrong_registration", "wrong_readiness_registration", "readiness_refused"} {
 		t.Run(name, func(t *testing.T) {
 			direction := "rollback"
 			if name == "forward" {
@@ -58,6 +59,10 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				t.Cleanup(func() { d.Close() })
 				return d
 			}
+			var listener serviceinstall.UpgradeListener
+			preflightFailure := name == "wrong_readiness_registration" || name == "readiness_refused"
+			readiness := make(chan error, 1)
+			readyCalls := 0
 			custody := make(chan error, 3)
 			observations := make(chan error, 3)
 			wantSamples := 0
@@ -74,11 +79,26 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				}
 				var observer serviceinstall.UpgradeListener
 				cfg.Observer, observer = newUpgradeLink(t, ctx, "observer.test")
+				readyRegistration := r
+				if name == "wrong_readiness_registration" {
+					readyRegistration.Sequence++
+				}
 				observed := r
 				if name == "wrong_registration" {
 					observed.Sequence++
 				}
 				workers.Go(func() {
+					err := observer.ServeObservationReady(ctx, readyRegistration, func(step context.Context) error {
+						readyCalls++
+						if name == "readiness_refused" {
+							return serviceinstall.ErrRecoveryRequired
+						}
+						return step.Err()
+					})
+					readiness <- err
+					if err != nil || preflightFailure {
+						return
+					}
 					for i := 1; i <= wantSamples; i++ {
 						err := observer.ServeObservation(ctx, observed, func(context.Context) (string, error) {
 							if name == "changed_invocation" || (name == "late_invocation" && i == 3) {
@@ -93,9 +113,8 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 					}
 				})
 				remote = private()
-				var listener serviceinstall.UpgradeListener
 				cfg.Custodian, listener = newUpgradeLink(t, ctx, "custodian.test")
-				if !beforeConsumption {
+				if !beforeConsumption && !preflightFailure {
 					workers.Go(func() {
 						for i := 0; i < 3; i++ {
 							err := listener.ServePin(ctx, remote, r.Node, r.Binding.PlanSHA256, i == 0 && name != "custody_refused")
@@ -107,8 +126,63 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 					})
 				}
 			}
+			if preflightFailure {
+				// No installer or custodian is serving. A mistaken dial must
+				// fail this test without waiting out the whole startup window.
+				step, stop := context.WithTimeout(ctx, 5*time.Second)
+				defer stop()
+				if err := client.RunUpgradeOperator(step, reviewed, cfg); err == nil || step.Err() != nil {
+					t.Fatal("expected prompt readiness refusal", err)
+				}
+				wantCalls := 1
+				if name == "wrong_readiness_registration" {
+					wantCalls = 0
+				}
+				select {
+				case err := <-readiness:
+					if err == nil || readyCalls != wantCalls {
+						t.Fatal("unexpected readiness decision", err, readyCalls)
+					}
+				case <-step.Done():
+					t.Fatal("missing readiness exchange")
+				}
+				// A completed TCP dial would still be queued even if the
+				// operator had closed its side without finishing TLS.
+				for _, endpoint := range []serviceinstall.UpgradeListener{installer, listener} {
+					if err := endpoint.Listener.SetDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+						t.Fatal(err)
+					}
+					conn, err := endpoint.Listener.AcceptTCP()
+					if conn != nil {
+						conn.Close()
+						t.Fatal("connected before readiness")
+					}
+					if !errors.Is(err, os.ErrDeadlineExceeded) {
+						t.Fatal("checking listener", err)
+					}
+				}
+				for _, dir := range []*os.File{cfg.Archive, remote} {
+					names, err := dir.Readdirnames(-1)
+					if err != nil || len(names) != 0 {
+						t.Fatal("unexpected retention before readiness", err)
+					}
+				}
+				var clean bool
+				err := f.DB.QueryRowContext(ctx, `SELECT upgrade_heartbeat IS NULL AND NOT EXISTS (
+ SELECT FROM audit_events WHERE target_id=$1 AND action IN ('node.upgrade.heartbeat.register','node.upgrade.heartbeat.confirm'))
+ FROM nodes WHERE id=$1`, f.Request.Node()).Scan(&clean)
+				if err != nil || !clean {
+					t.Fatal("heartbeat activity before readiness", err)
+				}
+				return
+			}
 			done := make(chan error, 1)
 			workers.Go(func() { done <- client.RunUpgradeOperator(ctx, reviewed, cfg) })
+			if direction == "rollback" {
+				if err := receive(readiness); err != nil || readyCalls != 1 {
+					t.Fatal("observer readiness", err, readyCalls)
+				}
+			}
 			stream, err := installer.AcceptInstaller(ctx)
 			if err != nil {
 				t.Fatal("installer accept", err)
