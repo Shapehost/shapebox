@@ -11815,3 +11815,10 @@ passed locally. The source must retain its probe after removal on the fork.
 Both fixture apps now report failed writes even when new data is readable.
 Historical APK pins remain unchanged. L15 still needs newly built fixtures
 and installed results for M6-02 and M6-04.
+
+### Literal text in the browser on 26 December
+
+**S31.** [Chromium and UI checks](../../android-managed-text.md#literal-text-in-chromium-on-26-december)
+verified the byte boundary, exact text submission and recovery after a
+mismatched container epoch. The runbook now distinguishes that browser
+fixture from the pending L15 focused-app delivery and replay evidence.

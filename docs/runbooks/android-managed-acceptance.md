@@ -57,8 +57,11 @@ fork would need capacity for a third runtime.
 Known limits of the evidence. Record these in the report; do not paper over them:
 
 - Typing: the probe has no editable field, so the run checks only that typed text
-  with no focused field is not reported as delivered. Positive literal typing is
-  covered by the managed-text browser receipt (`docs/android-managed-text.md`).
+  with no focused field is not reported as delivered. The [Chromium test](../android-managed-text.md#literal-text-in-chromium-on-26-december)
+  verifies submission against simulated replies. For positive delivery,
+  retain an installed browser receipt with the focused package, helper pin,
+  display epoch, matching submitted and observed probe hashes and exactly
+  one occurrence after replay of the same operation. That proof remains open.
 - The Binder and display checks rely on the guest's typed staged readiness
   (`android_observe`), which runs the product's fixed probes. There is no
   separate Binder service call.
