@@ -74,7 +74,7 @@ inapplicable items with a reason.
 | vCPU / RAM / device layout / CPU template | Pending | Not checked | Pending | Not checked |
 | Android / ReDroid / container runtime | Pending | Not checked | Pending | Not checked |
 | Binder / binderfs / memory sharing / software renderer | Pending | Not checked | Pending | Not checked |
-| ADB / scrcpy / sample APK and source | Pending | Not checked | Pending | Not checked |
+| ADB / signed native RFB and installed measurements / sample APK and source | Pending | Not checked | Pending | Not checked |
 | Desktop server / client / acceptance browser executable | Pending | Not checked | Pending | Not checked |
 | Independent object store / TLS / SDK / checksum contract | Pending | Not checked | Pending | Not checked |
 

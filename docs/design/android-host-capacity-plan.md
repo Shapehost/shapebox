@@ -4,8 +4,8 @@ Status: **Proposed.** This is a design for the owner and runs nothing in the lab
 the input to M6 decision 1 ("choose where managed Android runs") in the
 [M6/M7 exit-gate audit](../reports/m6-m7-exit-gate-audit-2026-11-30.md) (slice M6-S6).
 It also proposes the evidence-bound promotion that replaces the fixed
-`runtime_acceptance: "pending"`, and puts the RFB-versus-scrcpy viewer choice to the
-owner as a new question. Each owner decision is marked **OWNER**.
+`runtime_acceptance: "pending"`. The owner selected RFB for beta on 26 December
+2026 subject to installed acceptance and documented limits.
 
 Base: `codex/network-retention-integration` at `65500b6f`. The companion tooling,
 `scripts/lab/release_n_android.py` (M6-S5), is in the same PR
@@ -228,23 +228,17 @@ template, placement or admission.
   scheduling; GA or SLA claims; M6-04 representative apps. Those can be added later
   as a separate acceptance scope.
 
-## Viewer: RFB or scrcpy (**OWNER**, new question)
+## Beta viewer decision
 
-M6-02 calls for scrcpy. The [native RFB viewer](../android-viewer-input.md)
-uses the signed `android-rfb3.8-raw-v1` policy. The [managed drill](../runbooks/android-managed-acceptance.md)
-tests this viewer. The [decision](../decisions-brief.md#still-open-after-5-december)
-remains open.
-
-**Question.** Accept the native RFB viewer as M6-02's phone viewer for beta, or
-require scrcpy?
-
-**Recommendation: accept RFB for beta subject to installed measurements.**
-
-Why RFB:
+On 26 December 2026 the owner allowed the [native RFB viewer](../android-viewer-input.md)
+under the signed portrait and landscape policies for M6-02. The
+[installed acceptance](../runbooks/android-managed-acceptance.md#beta-viewer-acceptance)
+still requires frame-rate and interaction measurements and review of the
+documented limits. This decision grants no runtime qualification.
 
 - **It is built and reviewed.** It reuses the desktop session, tickets, leases, the
   relay and noVNC in the browser. The gateway checks the signed policy and exact
-  720×1280 geometry, and refuses viewer keyboard, pointer, clipboard, resize and
+  720×1280 portrait or 1280×720 landscape geometry, and refuses viewer keyboard, pointer, clipboard, resize and
   extension messages. Input is a fixed allowlist of tap, swipe and keys.
 - **It keeps G6.3 simple.** The guest agent runs fixed `docker exec <container>
   /system/bin/screencap -p` and `/system/bin/input` commands against the exact
@@ -264,7 +258,7 @@ Why RFB:
 
 What the owner accepts with RFB:
 
-- frames arrive **at most once every two seconds**
+- each connection waits **at least two seconds between captures**
   (`androiddisplay.FrameInterval = 2 * time.Second`,
   `internal/androiddisplay/display.go:16`, enforced before each capture at
   `internal/androiddisplay/rfb.go:159-177`). Each one is a full-screen raw RFB update
@@ -282,6 +276,6 @@ beta if the M6-S3 graphics profile (frame interval and CPU) shows RFB is not eno
    exception and the Hetzner token. B2 needs a "`nvme0n1` is expendable" answer.
 2. **H-AND:** the written run scope naming the chosen host, as in the
    [lab plan](../lab-evidence-plan.md).
-3. **Viewer:** accept RFB for M6-02 (recommended) or require scrcpy.
+3. **Viewer** — RFB allowed for beta subject to the conditions above.
 4. **Promotion:** approve the design above as the mechanism behind item 13, to be
    built as its own slice.

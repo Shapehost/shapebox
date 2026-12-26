@@ -18,15 +18,13 @@ import (
 	"github.com/shapehost/shapebox/internal/bootstrapfile"
 	"github.com/shapehost/shapebox/internal/config"
 	"github.com/shapehost/shapebox/internal/securityepoch"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
 	"github.com/shapehost/shapebox/migrations"
 )
 
 func run(args []string, out io.Writer) error {
-	if len(args) > 0 && args[0] == "__stopped-helper-probe" {
-		return upgradeProbeChild(args[1:], out)
-	}
-	if len(args) > 0 && args[0] == "__upgrade-helper-generation" {
-		return upgradeGenerationChild(args[1:], out)
+	if len(args) > 0 && serviceinstall.UpgradeProbeCommand(args[0]).Valid() {
+		return runUpgradeProbeChild(args[1:], out, serviceinstall.UpgradeProbeCommand(args[0]))
 	}
 	if len(args) > 0 && args[0] == "preview-operator" {
 		return previewOperatorCommand(args[1:], os.Stdin)

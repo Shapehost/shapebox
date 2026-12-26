@@ -11990,3 +11990,34 @@ plan cannot predate the node read. All eight restart tests passed,
 including equal and advancing heartbeat times for changed and unchanged
 generations. Three lab payload pin tests passed. The pinned writer and
 payloads are unchanged. R2 remains held.
+
+## Final three gate reviews on 26 December
+
+The [G5 through G7 review](../../reports/g5-g7-review-2026-12-26.md)
+covers the remaining 17 tasks and 431 findings at `62fe6a5cc`. Across
+all eight gates the reviewers retained seven bounded passes among 50
+tasks. All 702 assignments were reviewed. No gate closed. The
+[owner decisions](../../decisions-brief.md#owner-decisions-on-26-december-2026)
+allow signed RFB subject to installed measurements and specify independent
+upgrade and rollback confirmation.
+
+The Android driver reserves the built-in probe upload name for both
+durable and ABI rejection fixtures. The configuration refusal and
+passing app-set tests passed under the race detector. Vet passed for
+the driver and command. These tests use simulated devices.
+
+## Stage 1 observation on 26 December
+
+The [stopped stack](../../../internal/hostruntime/stopped_stack.go)
+has its own digest domain. The local helper exposes it separately from
+running generation observations. The installer probe pins the helper
+PID and requests the stack as the node account. Projection, invalid
+inputs, route handling and handler inventory passed under the race
+detector. Linux AMD64 vet passed for hostruntime, localhelper,
+serviceinstall and the CLI. The privileged Linux probe still needs a
+hosted run. This change confers no upgrade eligibility. Binding the
+probe to resource continuity and checking restored startup remain open.
+
+The [Linux timing job](https://github.com/Shapehost/shapebox/actions/runs/51908175212/job/160487052627)
+at test merge `7ab19e534` ran all 39 boot timing tests without failure
+or skip. This covers the Linux staging fixture only.

@@ -2150,3 +2150,19 @@ files under lock and reconcile pending state. The projections cannot
 prove scan completeness, recovery safety or exclusive runtime ownership.
 Drain, compatibility, rollback and installed interruption evidence remain
 prerequisites for execution. No upgrade command or live recovery path is enabled.
+
+### Stopped and running checks on 26 December
+
+For installations with a resource envelope, Stage 1 must verify the
+stopped-node stack separately. Compare the helper observation with the
+authorized stack projected without the live envelope. Bracket the probe
+and journal write with resource continuity checks on the same helper
+invocation and delegated cgroup. Never publish this projection as a
+generation or use it for admission. Hold the running node until the full
+generation, including the live envelope, matches the expected release.
+Require this on both forward and restored starts. Keep installations
+without the required hold and observation support ineligible.
+
+The [operator coordinator](upgrade-report.md#operator-coordination-on-26-december)
+obtains independent heartbeat proof. A successful stack probe alone
+cannot authorize release or recovery.

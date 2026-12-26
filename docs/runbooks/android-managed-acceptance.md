@@ -67,9 +67,8 @@ Known limits of the evidence. Record these in the report; do not paper over them
   separate Binder service call.
 - Public ADB reachability is tested only from the driver's vantage point and only
   for the configured targets.
-- This drill exercises the signed native RFB viewer. It supplies no scrcpy
-  evidence. Allow at least two seconds between screen captures on one
-  connection. Record observed delays separately from application frame rate.
+- This drill exercises the signed native RFB viewer. Apply the
+  [beta viewer acceptance criteria](#beta-viewer-acceptance) before closing M6-02.
   Use an acceptance driver and control plane from the same revision.
   The driver compares all nine template statements before creation.
   Mixing the earlier eight-statement version with this version in either
@@ -81,6 +80,31 @@ Known limits of the evidence. Record these in the report; do not paper over them
 - The Java probe checks activity RAM on every warm resume and package
   retention across cold restart and fork. To check durable app records,
   include the optional `m6_04` block.
+
+## Beta viewer acceptance
+
+On 26 December 2026 the owner allowed the existing signed RFB viewer for
+beta subject to installed acceptance. Verify `android-rfb3.8-raw-v1` in
+portrait and `android-rfb3.8-raw-landscape-v1` in landscape.
+M6-02 does not require scrcpy. Keep the following evidence with the
+installed candidate, browser version, host profile and run identifiers.
+
+- On the managed device, verify the first complete frame, both orientations,
+  visible tap and swipe effects and native screenshot through the installed
+  browser. Retain the separate focused text receipt described above.
+- Use the installed [graphics measurements](#reading-the-m6-04-measurements)
+  with the same candidate. Report frame intervals, swipe-to-frame delays
+  and observed viewer rate. For consecutive complete frames in one continuous
+  window, divide the number of intervals by their elapsed seconds. Record
+  the frame count and duration. Exclude gaps between scripts or connections.
+  Application FPS remains unknown.
+- Review whether the observed delays allow the tested interactions. Record
+  the result and any missed actions or timeouts. There is no automatic
+  performance threshold. A first frame alone leaves acceptance open.
+- Confirm the [documented limits](../android-limitations-and-fork.md#limitations-block-m6-05)
+  accompany the result. Each connection waits at least two seconds between
+  captures and delivery can take longer. Audio, clipboard and multi-touch
+  are unavailable. Managed text uses a separate action. Raw ADB stays denied.
 
 ## M6-04 steps (optional `m6_04` block)
 
@@ -116,19 +140,22 @@ project or global refusal, or admission of the extra stream fails the assertion.
 Historical clock replay still accepts four viewers for cycle timing alone.
 Review the attachment refusal and all APK assertions separately.
 
-Config block (add it to the config below; the APK paths are private files):
+Add this example block to the config below only after substituting the
+approved set name in both places, private APK paths and SHA-256 digests
+of the reviewed signed files. Each digest must be 64 lowercase hex
+characters. The placeholders below cannot authorize a run.
 
 ```json
 "m6_04": {
-  "app_set": "proposed-2026-11-30",
+  "app_set": "REVIEWED_SET_NAME",
   "app_sets": {
-    "proposed-2026-11-30": [
+    "REVIEWED_SET_NAME": [
       {"name": "kotlin-durable", "package": "com.agentscloud.kotlindurable", "kind": "durable",
-       "apk": "/ABS/PRIVATE/kotlin-durable.apk", "apk_sha256": "3d260da8657d9fece9c608301c8b3b0ce1e73dd8c60ddb0f355f90f9a859902d"},
+       "apk": "/ABS/PRIVATE/kotlin-durable.apk", "apk_sha256": "KOTLIN_SIGNED_APK_SHA256"},
       {"name": "jni-durable", "package": "com.agentscloud.jnidurable", "kind": "durable",
-       "apk": "/ABS/PRIVATE/jni-durable.apk", "apk_sha256": "0338f70e3a8f3e4d77faa9ca4d48b2853fcf94f04c5b07ef10fcf2809be1117e"},
+       "apk": "/ABS/PRIVATE/jni-durable.apk", "apk_sha256": "JNI_SIGNED_APK_SHA256"},
       {"name": "arm-only", "package": "com.agentscloud.armonly", "kind": "abi_refused",
-       "apk": "/ABS/PRIVATE/arm-only.apk", "apk_sha256": "b8d5b2c5b4b23ea301ad25ce5297cef757dc5ceff76583e91ebde1b332e17056"}
+       "apk": "/ABS/PRIVATE/arm-only.apk", "apk_sha256": "ARM_ONLY_SIGNED_APK_SHA256"}
     ]
   },
   "graphics_swipes": 20,
@@ -171,7 +198,8 @@ Known limits of the M6-04 evidence:
   hosts.
 - Each app upload uses its own guest file name
   (`agents-cloud-acceptance-NAME.apk`), because guest files are never
-  overwritten.
+  overwritten. The built-in probe reserves the name `probe` for its own
+  upload. Both durable and ABI-refusal apps must use other names.
 
 ## Preconditions (all required; stop if any is missing)
 
@@ -242,11 +270,14 @@ Known limits of the M6-04 evidence:
    `["192.0.2.10:5555", "192.0.2.10:5037", "[2001:db8::10]:5555", "[2001:db8::10]:5037"]`.
 9. **Toolchain.** Pinned Go 1.27.3 (`GOTOOLCHAIN=local`), per `docs/development.md`.
    The driver host needs no Docker.
-10. **M6-04 only.** The three sample APKs of the pinned `build-a` set in
-    [sample apps](../android-sample-apps.md) (or the set the owner approved),
-    as private files, with the hashes in the `m6_04` block. Do not rebuild
-    them: each build has its own signing identity. Also record the installed
-    `stream_shares` and the `concurrent_viewers` value derived from it.
+10. **M6-04 only.** Obtain the owner-approved [sample app set](../android-sample-apps.md).
+    Preserve `build-a` as historical evidence. Its durable APKs predate the
+    write failure checks. Require fresh signed builds of both updated
+    durable fixtures and their reviewed hashes before L15. Verify each
+    private APK against the `m6_04` block and use those exact files
+    throughout the run. A rebuild changes signing identity and requires
+    new pins. Record the installed `stream_shares` and the
+    `concurrent_viewers` value derived from it.
 
 ## Commands
 

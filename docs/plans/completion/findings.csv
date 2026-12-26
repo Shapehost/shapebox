@@ -352,7 +352,7 @@ CKP-33,medium,needs-lab-evidence,S25,L05 L13,G5,../../security/findings-register
 CKP-34,medium,needs-lab-evidence,S29,L08N,G5,../../security/findings-register.md#ckp-34,Joint replay and pinned staging passed offline. Independent installed network proof outstanding.,execution.md#checkpoint-hardware-and-rehearsal-evidence
 CKP-35,medium,needs-lab-evidence,S25,L05,G5,../../security/findings-register.md#ckp-35,pending,
 CKP-36,low,needs-lab-evidence,S19,L05,G5,../../security/findings-register.md#ckp-36,pending,
-CKP-37,medium,accepted-risk-proposed,S41,,G5,../../security/findings-register.md#ckp-37,owner packet prepared - no decision,human-review.md
+CKP-37,medium,accepted-risk-proposed,S41,,G5,../../security/findings-register.md#ckp-37,Fresh installed transition evidence required by the 5 December decision. Keep 13345 ineligible.,human-review.md
 CKP-38,low,accepted-risk,S43,,G5,../../security/findings-register.md#ckp-38,check scope,
 CKP-39,high,fixed,G5,,G5,../../security/findings-register.md#ckp-39,verify on impact,
 CKP-40,high,fixed,G5,,G5,../../security/findings-register.md#ckp-40,verify on impact,

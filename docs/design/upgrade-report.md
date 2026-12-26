@@ -1370,3 +1370,23 @@ process checks must agree on the device and on the helper unit, node
 and supervisor inodes. The helper unit inode remains the generation
 binding. A pair of observations cannot exclude a change between samples
 or establish continuous service ownership.
+
+### Operator coordination on 26 December
+
+The operator runs a separate coordinator using existing administrator
+authentication and step-up. It registers the reviewed attempt and obtains
+confirmation directly from the control plane. Apply stays offline. Never
+copy administrator credentials to the node or accept an installer report
+as independent confirmation. Recheck administrator authority before taking
+the node lock and bind registration to the current issuer history.
+
+For a modern rollback keep the pending marker absent throughout. Arm a
+distinct one-use confirmation before dispatch. Bind it to the authenticated
+rollback intent, source release, node, active certificate and expected next
+sequence. Match the first accepted ordinary heartbeat against independent
+observations of the new service invocation after dispatch and the full
+restored generation, including the fresh cgroup inode. A forward upgrade
+acknowledgement cannot serve this purpose. Missing proof, a second restart
+or disagreement leaves recovery pending. The legacy exception remains
+limited to its independently pinned source. This protocol still needs
+end-to-end implementation and installed evidence.

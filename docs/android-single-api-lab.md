@@ -85,8 +85,9 @@ The strict `product_proofs` object also contains:
 
 This expanded gate still does **not** implement or qualify the original plan's
 stronger-permission private session-scoped raw ADB tunnel. Native PNG/RFB is the
-implemented viewer transport; the planned scrcpy path or an explicitly measured
-and reviewed alternative remains a separate architectural disposition. Native
+beta viewer allowed on 26 December 2026. Its
+[installed measurements and acceptance](runbooks/android-managed-acceptance.md#beta-viewer-acceptance)
+remain open. Native
 APK compatibility, app persistence/fork, resume and 100-cycle qualification also
 remain separate. Capacity requirements, deadlines, existing evidence, candidate
 images and runtime services are unchanged by this receipt-only update.

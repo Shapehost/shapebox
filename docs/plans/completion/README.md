@@ -106,6 +106,11 @@ at `62fe6a5cc` recommends holding both gates. Of 17 tasks reviewed,
 three retain bounded passes. The two gates have 43 actionable findings
 among 117 assignments. The current register controls their disposition.
 
+The [G1 through G3 review](../../reports/g1-g3-review-2026-12-26.md)
+and [G5 through G7 review](../../reports/g5-g7-review-2026-12-26.md)
+complete the source review of all 50 tasks and 702 finding assignments.
+Seven tasks retain bounded passes. All eight gates remain open.
+
 The [Android cycle review](../../reports/m0-10-checkpoint-identity-2026-12-14.md#left-swipe-and-interrupted-dwell-on-26-december)
 now checks the tapped button during both left swipes and retains the
 cycle number on an interrupted dwell. The [network witness reader](../../reports/s29-network-cycle-evidence-2026-12-14.md#witness-profile-on-26-december)
