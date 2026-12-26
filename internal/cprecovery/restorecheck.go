@@ -128,9 +128,9 @@ func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, 
 	defer func() {
 		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
 		defer stop()
-		if r.Dropped = dropScratch(cleanup, admin, r.Database, oid); !r.Dropped && err == nil {
-			err = refuse("restore_check", fmt.Sprintf("scratch cleanup unverified for %s (OID %d); confirm identity before manual cleanup", r.Database, oid))
-		}
+		cleanupErr := dropScratch(cleanup, admin, r.Database, oid)
+		r.Dropped = cleanupErr == nil
+		err = restoreCheckResult(err, cleanupErr)
 	}()
 
 	scratchCfg := base.Copy()
@@ -184,24 +184,63 @@ func restoredInventory(ctx context.Context, db *sql.DB, v VerifiedBackup) (Inven
 	return inv, nil
 }
 
+// Keep the actionable warning inside the scheduler's 300-byte reason,
+// even when the restore refusal includes a long grant recommendation.
+func restoreCheckResult(restore, cleanup error) error {
+	if cleanup == nil {
+		return restore
+	}
+	if restore == nil {
+		return cleanup
+	}
+	return fmt.Errorf("%w. Restore also failed. %w", cleanup, restore)
+}
+
+// Only report recognized database conditions. Never wrap the driver's
+// error, which can include object names, connection details or SQL.
+func scratchCondition(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline exceeded"
+	}
+	var state interface{ SQLState() string }
+	if errors.As(err, &state) {
+		switch code := state.SQLState(); code {
+		case "55006", "42501", "3D000", "57014", "55P03":
+			return "SQLSTATE " + code
+		}
+	}
+	return "unavailable"
+}
+
 // dropScratch drops only the database this check created, identified by
 // name and OID, and reports whether it is verifiably gone.
-func dropScratch(ctx context.Context, admin *sql.DB, name string, oid uint32) bool {
+func dropScratch(ctx context.Context, admin *sql.DB, name string, oid uint32) error {
+	failed := func(reason string) error {
+		return refuse("restore_check", fmt.Sprintf("scratch cleanup unverified for %s (OID %d). Confirm identity before manual cleanup. %s", name, oid, reason))
+	}
 	var now uint32
 	switch err := admin.QueryRowContext(ctx, `SELECT oid FROM pg_database WHERE datname=$1`, name).Scan(&now); {
 	case errors.Is(err, sql.ErrNoRows):
 		// A rename frees the name but keeps the restored database. Check
 		// both identities below without following or dropping the new name.
-	case err != nil || now != oid:
-		return false
+	case err != nil:
+		return failed("Identity lookup " + scratchCondition(err))
+	case now != oid:
+		return failed("Database identity changed")
 	default:
-		if _, err := admin.ExecContext(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
-			return false
+		// Both restore clients have closed. Let PostgreSQL wait for departing
+		// backends. FORCE can require signaling a privileged session even
+		// when the managed verifier owns this database.
+		if _, err := admin.ExecContext(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
+			return failed("Drop " + scratchCondition(err))
 		}
 	}
 	var exists bool
 	if err := admin.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1 OR oid=$2)`, name, oid).Scan(&exists); err != nil {
-		return false
+		return failed("Final lookup " + scratchCondition(err))
 	}
-	return !exists
+	if exists {
+		return failed("Name or OID still present")
+	}
+	return nil
 }

@@ -30,7 +30,8 @@ import (
 )
 
 // The opt-in wrapper runs the Linux fixture on disposable storage. Keep the
-// SQL connection settings and both private signing keys in this process.
+// SQL settings here. Detached approval and assignment witness processes
+// receive no database settings.
 func TestTeardownJointOrdinaryInventory(t *testing.T) {
 	child := jointInventoryChild(t)
 	t.Run("single", func(t *testing.T) { jointInventory(t, child, jointtest.Start{}) })
@@ -42,7 +43,20 @@ func TestTeardownJointMixedAssignmentInventory(t *testing.T) {
 }
 
 func TestTeardownJointPairedInventory(t *testing.T) {
-	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true})
+	child := jointInventoryChild(t)
+	// The additional fault probes exceed one key's replay budget. Run
+	// the complete Linux exchange on a separate database and export.
+	t.Run("detached", func(t *testing.T) { jointInventoryRun(t, child, jointDetached, jointtest.Start{Fork: true}) })
+	t.Run("extended", func(t *testing.T) { jointInventory(t, child, jointtest.Start{Fork: true}) })
+
+	// Each probe gets a fresh disclosure, database and set of detached
+	// witnesses. No authority can change keys to extend its replay budget.
+	t.Run("selector_custody", func(t *testing.T) {
+		jointInventoryRun(t, child, jointSelectorCustody, jointtest.Start{Fork: true, ProbeOnly: true})
+	})
+	t.Run("qualified_issuer", func(t *testing.T) {
+		jointInventoryRun(t, child, jointQualifiedIssuer, jointtest.Start{Fork: true, ProbeOnly: true})
+	})
 }
 
 func TestTeardownJointWarmInventory(t *testing.T) {
@@ -122,6 +136,25 @@ func jointQualifiedCustody(t *testing.T, ctx context.Context, record [32]byte, o
 }
 
 func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
+	t.Helper()
+	jointInventoryRun(t, child, jointFull, starts...)
+}
+
+type jointInventoryMode uint8
+
+const (
+	jointFull jointInventoryMode = iota
+	jointDetached
+	jointSelectorCustody
+	jointQualifiedIssuer
+)
+
+func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, starts ...jointtest.Start) {
+	detachedCold := mode == jointDetached
+	probeOnly := mode == jointSelectorCustody || mode == jointQualifiedIssuer
+	if probeOnly && (len(starts) != 1 || starts[0] != (jointtest.Start{Fork: true, ProbeOnly: true})) {
+		t.Fatal("cold probes require a single paired disclosure")
+	}
 	f, readerRole, pool, readerURL := assignmentReaderLogin(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
@@ -336,32 +369,92 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		installation = scope.Installation
 	}
 	var exportSHA string
+	finishReview := func() {
+		t.Helper()
+		var done jointtest.Done
+		receive(&done)
+		if done.ExportSHA256 != exportSHA || exportSHA == "" {
+			t.Fatal("node reviewed a different inventory")
+		}
+		finish()
+	}
+
 	if starts[0].Fork && !mixedAssignment {
 
 		// Paired histories have no ordinary assignment head. Even here the
 		// Linux child only receives the bytes returned by the audited release.
-		authority, tip, nonces := testAssignmentAuthority(t, db, pool, ctx, scope)
+		_, tip := testAssignmentHeads(t, db, ctx, scope)
 		var approved *approvedTeardownExport
-		var source teardownReviewSource = func(context.Context) (teardownReviewScope, error) { return scope, nil }
+		var authority teardownAssignmentAuthority
+		var nonces, serviceNonces map[[32]byte]bool
+		detachedWitness := !cold || detachedCold || probeOnly
+		if detachedWitness {
+			authority, nonces = restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
+		} else {
+			authority, _, nonces = testAssignmentAuthority(t, db, pool, ctx, scope)
+		}
+		var source, serviceSource, qualifiedSource teardownReviewSource
+		var planSources [2]teardownReviewSource
+		var directNonces, qualifiedNonces map[[32]byte]bool
+		var planNonces [2]map[[32]byte]bool
+		source = func(context.Context) (teardownReviewScope, error) { return scope, nil }
 		if cold {
-			source = jointEnrolledSource(t, ctx, enrolled, pool, &scope, plan, tip, &approved)
+			// Allocate by observation before disclosure. Each plan observer sees
+			// six challenges per plan and checks history twice per observation.
+			keys := map[[32]byte]bool{[32]byte(authority.Witness): true}
+			observer := func(w teardownAssignmentAuthority) teardownReviewSource {
+				t.Helper()
+				key := [32]byte(w.Witness)
+				if keys[key] {
+					t.Fatal("reused enrollment witness")
+				}
+				keys[key] = true
+				return jointEnrolledSource(w, enrolled, pool, &scope, plan, tip, &approved)
+			}
+			fresh := func() (teardownReviewSource, map[[32]byte]bool) {
+				t.Helper()
+				w, seen := restartSnapshotWitness(t, db, pool, ctx, scope, tip, &approved)
+				return observer(w), seen
+			}
+			source, directNonces = fresh()
+			if mode == jointFull || mode == jointQualifiedIssuer {
+				// Reserve a separate replay ledger for the qualified
+				// issuer probes before any signatures or disclosure.
+				qualifiedSource, qualifiedNonces = fresh()
+			}
+			// Keep each plan witness independent throughout this disclosure.
+			for i := range planSources {
+				planSources[i], planNonces[i] = fresh()
+			}
+			if !probeOnly {
+				serviceSource, serviceNonces = fresh()
+			}
 		}
 		review := signJointPairs(t, ctx, s, scope, key, pairs, source)
-		pins, approve := testExportApprovals(t, db, scope, tip)
-		if cold {
-			signApprovals := approve
-			approve = func(ctx context.Context, statement []byte) ([2][]byte, error) {
-				signatures, err := signApprovals(ctx, statement)
-				if err != nil {
-					return [2][]byte{}, err
-				}
-				approved, err = pins.verify(teardownAssignmentReview{inventory: review.Signed}, signatures)
-				return signatures, err
+		// The extended cold case uses an in-process assignment witness to
+		// stay within its replay budget. The two one-shot approval processes
+		// are independent of that witness and apply to every paired release.
+		pins, freeze, signApprovals := detachedExportApprovals(t, db, pool, scope, tip, func(teardownAssignmentAnchor) teardownAssignmentReview {
+			return teardownAssignmentReview{inventory: review.Signed}
+		}, -1)
+		freeze()
+		approve := func(ctx context.Context, statement []byte) ([2][]byte, error) {
+			if approved != nil {
+				return [2][]byte{}, ErrConflict
 			}
+			signatures, err := signApprovals(ctx, statement)
+			if err != nil {
+				return [2][]byte{}, err
+			}
+			approved, err = pins.verify(teardownAssignmentReview{inventory: review.Signed}, signatures)
+			return signatures, err
 		}
 		released, refresh, err := s.releaseTeardownPairsWithRefresh(ctx, NewStore(pool), authority, pins, source, review.Signed, approve)
 		if err != nil || released == nil || refresh == nil || !bytes.Equal(released.Body, review.Signed.Body) || !bytes.Equal(released.Signature, review.Signed.Signature) {
 			t.Fatal("paired approval", err)
+		}
+		if cold {
+			t.Logf("cold pair released with detached approvals for %s", t.Name())
 		}
 		review.Signed = *released
 		exportSHA = review.ExportSHA256
@@ -437,14 +530,19 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			readOriginal := selected.Custody.commitmentFor(selected.LockedReview)
 			qualified, read := jointQualifiedCustody(t, ctx, selected.LockedReview, selected.Expected, selected.Plan, *review.Qualified, readOriginal)
 			selected.Custody = qualified
-			selected.Source = func(step context.Context) (teardownReviewScope, error) {
-				if got, err := readOriginal(step); err != nil || got != original {
-					if reopen {
-						t.Fatal("missing service plan custody before live scope check", err)
+			if reopen {
+				selected.Sources = [2]teardownReviewSource{serviceSource, serviceSource}
+			}
+			for i, observe := range selected.Sources {
+				selected.Sources[i] = func(step context.Context) (teardownReviewScope, error) {
+					if got, err := readOriginal(step); err != nil || got != original {
+						if reopen {
+							t.Fatal("missing service plan custody before live scope check", err)
+						}
+						return teardownReviewScope{}, ErrConflict
 					}
-					return teardownReviewScope{}, ErrConflict
+					return observe(step)
 				}
-				return source(step)
 			}
 			if reopen {
 				selected.retainServiceAnchor(t)
@@ -454,7 +552,10 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			return selected, read
 		}
 		total := 17
-		if cold {
+		if probeOnly {
+			// Two three-walk reviews and the first reopened plan.
+			total = 7
+		} else if cold {
 			// Replace and restore the service identity, then compare the
 			// qualified client in one additional in-process challenge.
 			total += 3
@@ -595,17 +696,20 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					t.Fatal("wrong witnessed pre-apply response", err)
 				}
 				operator.check(t, 18, 36, 18)
+				if len(serviceNonces) != 72 {
+					t.Fatal("missing service enrollment comparisons", len(serviceNonces))
+				}
 				send(jointtest.PairedRefreshResponse{Observation: selected.Expected, Signature: proof})
 				t.Log("fresh pre-apply issuer completed six custody processes and ten witness comparisons")
 			}
 			challenge := nextChallenge()
-			if i == total-1 {
+			if !probeOnly && i == total-1 {
 				setAdmin(false)
 			}
 			var observation teardownproof.PairedRevalidation
 			var sig []byte
 			var err error
-			if (challenge.Plan != nil) != (i >= 6 && i < total-2) {
+			if (challenge.Plan != nil) != (i >= 6 && (probeOnly || i < total-2)) {
 				t.Fatal("wrong paired challenge type", i)
 			}
 			qualified := cold && i == 17
@@ -640,7 +744,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					input = newInput(reviewed, lockedReview, custody)
 					input.Challenge = challenge.Nonce
 					if cold {
-						input.Source = source
+						input.Sources = planSources
 						qualifiedInput, qualifiedCustody = retainQualified(input, false)
 					}
 					input.retainAnchor(t)
@@ -655,6 +759,13 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				selected.Challenge = challenge.Nonce
 				before := len(nonces)
 				sig = exchangePairedChallenge(t, ctx, selected, authority, refreshSigner, "answer")
+				if cold {
+					for pos, seen := range planNonces {
+						if len(seen) != (i-5)*6*2 {
+							t.Fatal("missing enrollment observations", i, pos, len(seen))
+						}
+					}
+				}
 				if len(nonces) != before+10 {
 					t.Fatal("missing witnessed plan observations", i)
 				}
@@ -662,7 +773,7 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			} else {
 				observation, sig, err = refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, challenge.Nonce)
 			}
-			if i == total-1 {
+			if !probeOnly && i == total-1 {
 				if err == nil || observation != (teardownproof.PairedRevalidation{}) || len(sig) != 0 || ctx.Err() != nil {
 					t.Fatal("paired demotion failed to stop disclosure", err)
 				}
@@ -671,19 +782,73 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 			send(jointtest.PairedRefreshResponse{Observation: observation, Signature: sig})
 		}
-		// The last Linux walk demoted one administrator. Even a fresh
-		// process given the unchanged plan must now refuse recovery.
+		if probeOnly {
+			if len(seen) != 7 || len(nonces) != 5+2+6*4+10 || len(planNonces[0]) != 12 || len(planNonces[1]) != 12 {
+				t.Fatal("incomplete cold probe disclosure", len(seen), len(nonces), len(planNonces[0]), len(planNonces[1]))
+			}
+			finishReview()
+			// The short child ends on success. Revoke the administrator
+			// here before exercising the same refusal paths as a full run.
+			setAdmin(false)
+		} else if cold {
+			if len(directNonces) != 78 || len(planNonces[0]) != 144 || len(planNonces[1]) != 144 || len(serviceNonces) != 72 {
+				t.Fatal("wrong cold enrollment counts", len(directNonces), len(planNonces[0]), len(planNonces[1]), len(serviceNonces))
+			}
+			t.Logf("independent cold plan enrollment first=144 second=144 service=72 for %s", t.Name())
+		}
+		if detachedWitness && !probeOnly {
+			// Five for release, two for recovery, seven plain replies
+			// and nine reopened plans. Cold adds three plan replies,
+			// nine service walks and three service issuer exchanges.
+			want := 5 + 2 + 7*4 + 9*10
+			if cold {
+				want += 3*10 + 9*4 + 3*10
+				t.Logf("cold enrollment challenges direct=%d first=%d second=%d service=%d", len(directNonces), len(planNonces[0]), len(planNonces[1]), len(serviceNonces))
+			}
+			if len(nonces) != want {
+				t.Fatalf("paired Linux review used %d witness processes, want %d", len(nonces), want)
+			}
+			t.Logf("paired Linux review used %d witness processes for %s", len(nonces), fixture)
+		}
+		// Even a fresh process given the unchanged plan must refuse
+		// recovery after the administrator loses authority.
 		rand.Read(input.Challenge[:])
 		if seen[input.Challenge] || input.Challenge == [32]byte{} {
 			t.Fatal("missing fresh demotion challenge")
 		}
 		seen[input.Challenge] = true
 		exchangePairedChallenge(t, ctx, input, authority, refreshSigner, "demoted")
+		// Probe the service issuer independently of the completed Linux
+		// walks. Only the challenge and administrator membership change.
+		servicePreApply := func(scenario string) []byte {
+			t.Helper()
+			selected := serviceInput
+			rand.Read(selected.Challenge[:])
+			if selected.Challenge == [32]byte{} || seen[selected.Challenge] {
+				t.Fatal("missing fresh service pre-apply challenge")
+			}
+			seen[selected.Challenge] = true
+			proof := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, scenario, restartPreApply)
+			if scenario == "answer" {
+				review, err := selected.Expected.QualifiedPlanMessage(selected.Plan, *selected.Qualified, selected.Challenge)
+				if err != nil || ed25519.Verify(refreshKey, review, proof) {
+					t.Fatal("restored pre-apply proof accepted for review", err)
+				}
+			}
+			return proof
+		}
 		if cold {
 			challengeResponder(t, qualifiedInput, authority, refreshSigner, "demoted")
+		}
+		if cold && !probeOnly {
 			challengeResponder(t, serviceInput, authority, refreshSigner, "demoted")
 			serviceInput.custodian.reopened.check(t, 19, 37, 18)
 			t.Log("both qualified plans refused after administrator demotion")
+			before := len(nonces)
+			if proof := servicePreApply("demoted"); proof != nil || len(nonces) != before || len(serviceNonces) != 74 {
+				t.Fatal("demoted pre-apply did not stop at enrollment", len(nonces)-before, len(serviceNonces))
+			}
+			serviceInput.custodian.reopened.check(t, 20, 38, 18)
 		}
 		// Reuse every previously accepted plan field with a fresh challenge.
 		// The issuer must check both administrators again before signing.
@@ -695,8 +860,12 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 				t.Fatal("missing fresh plan challenge")
 			}
 			seen[fresh] = true
+			before := len(directNonces)
 			got, signature, failure := refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, fresh, reviewed, custody)
 			if want {
+				if cold && len(directNonces) != before+8 {
+					t.Fatal("missing direct enrollment observations", before, len(directNonces))
+				}
 				msg, err := refresh.expected.PlanMessage(reviewed, fresh)
 				if err != nil || failure != nil || got != refresh.expected || !ed25519.Verify(refreshKey, msg, signature) {
 					t.Fatal("plan control failed", err, failure)
@@ -706,22 +875,40 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			}
 		}
 		readCommitment := custody.commitmentFor(lockedReview)
-		probe(readCommitment, func(context.Context, []byte) ([]byte, error) {
-			t.Fatal("demoted administrator reached plan signer")
-			return nil, nil
-		}, false)
+		if !cold || !detachedCold {
+			probe(readCommitment, func(context.Context, []byte) ([]byte, error) {
+				t.Fatal("demoted administrator reached plan signer")
+				return nil, nil
+			}, false)
+		}
 		setAdmin(true)
-		if cold {
+		if cold && !probeOnly {
 			// Keep the plan and all retained files unchanged. A missing file
 			// must not masquerade as an administrator refusal.
 			before := len(nonces)
 			challengeResponder(t, serviceInput, authority, refreshSigner, "answer")
-			serviceInput.custodian.reopened.check(t, 25, 49, 24)
+			serviceInput.custodian.reopened.check(t, 26, 50, 24)
 			if len(nonces) != before+10 {
 				t.Fatal("missing restored service witness comparisons")
 			}
 			t.Log("service plan verified again after fixture administrator restoration")
-			if qualifiedInput.Source == nil || qualifiedInput.SelectorPath == "" || qualifiedInput.custodian == nil || !qualifiedInput.custodian.qualified || qualifiedInput.custodian.publication != nil || qualifiedInput.Enrollment != nil || qualifiedInput.Qualified == nil {
+			before = len(nonces)
+			if proof := servicePreApply("answer"); len(proof) != ed25519.SignatureSize || len(nonces) != before+10 || len(serviceNonces) != 122 {
+				t.Fatal("missing restored service pre-apply comparisons", len(nonces)-before, len(serviceNonces))
+			}
+			serviceInput.custodian.reopened.check(t, 32, 62, 30)
+			t.Logf("service pre-apply refused after demotion and verified after restoration for %s", t.Name())
+			if detachedCold {
+				if len(nonces) != 241 {
+					t.Fatal("unexpected detached issuer witness count", len(nonces))
+				}
+				finishReview()
+				t.Log("detached cold comparison completed with 122 service enrollment challenges after restoration")
+				return
+			}
+		}
+		if cold && mode != jointQualifiedIssuer {
+			if qualifiedInput.Sources[0] == nil || qualifiedInput.SelectorPath == "" || qualifiedInput.custodian == nil || !qualifiedInput.custodian.qualified || qualifiedInput.custodian.publication != nil || qualifiedInput.Enrollment != nil || qualifiedInput.Qualified == nil {
 				t.Fatal("missing qualified supervisor evidence")
 			}
 			func() {
@@ -789,7 +976,16 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 			changed.Qualified = &stale
 			challengeResponder(t, changed, authority, refreshSigner, "changed client")
 			for _, scenario := range []string{"pre-sign reference", "pre-sign selector", "late selector", "late anchor", "late envelope", "late scope", "answer"} {
+				before := [2]int{len(planNonces[0]), len(planNonces[1])}
 				challengeResponder(t, qualifiedInput, authority, refreshSigner, scenario)
+				if scenario == "answer" {
+					for pos, seen := range planNonces {
+						if len(seen) != before[pos]+12 {
+							t.Fatal("missing final enrollment comparisons", pos, before[pos], len(seen))
+						}
+					}
+					t.Logf("extended cold enrollment after fault probes first=%d second=%d", len(planNonces[0]), len(planNonces[1]))
+				}
 			}
 		}
 		noSign := func(context.Context, []byte) ([]byte, error) {
@@ -800,198 +996,211 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		probe(nil, noSign, false)
-		probe(func(context.Context) ([32]byte, error) { return [32]byte{}, nil }, noSign, false)
-		changed := original
-		changed[0] ^= 1
-		probe(func(context.Context) ([32]byte, error) { return changed, nil }, noSign, false)
-		probe(func(context.Context) ([32]byte, error) { return original, ErrConflict }, noSign, false)
-		wrong := custody
-		wrong.Pin[0] ^= 1
-		wrong.reload(t, ctx, false)
-		probe(wrong.commitmentFor(lockedReview), noSign, false)
-		wrong = custody
-		wrong.Observation.Snapshot++
-		probe(wrong.commitmentFor(lockedReview), noSign, false)
-		ref, err := custody.reference()
-		if err != nil {
-			t.Fatal(err)
-		}
-		originalRef, err := custody.Observation.ReferenceMessage(ref)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeRef := func(raw []byte) {
-			t.Helper()
-			if err := os.WriteFile(custody.Reference, raw, 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		// Even a self-consistent substitute reference must agree with
-		// both the independent witness pin and the signed envelope.
-		for _, field := range []string{"key", "digest", "inode"} {
-			changedRef := ref
-			switch field {
-			case "key":
-				changedRef.Key[0] ^= 1
-			case "digest":
-				changedRef.Digest[0] ^= 1
-			case "inode":
-				changedRef.Inode ^= 2
-			}
-			raw, err := custody.Observation.ReferenceMessage(changedRef)
+		if mode != jointQualifiedIssuer {
+			probe(nil, noSign, false)
+			probe(func(context.Context) ([32]byte, error) { return [32]byte{}, nil }, noSign, false)
+			changed := original
+			changed[0] ^= 1
+			probe(func(context.Context) ([32]byte, error) { return changed, nil }, noSign, false)
+			probe(func(context.Context) ([32]byte, error) { return original, ErrConflict }, noSign, false)
+			wrong := custody
+			wrong.Pin[0] ^= 1
+			wrong.reload(t, ctx, false)
+			probe(wrong.commitmentFor(lockedReview), noSign, false)
+			wrong = custody
+			wrong.Observation.Snapshot++
+			probe(wrong.commitmentFor(lockedReview), noSign, false)
+			ref, err := custody.reference()
 			if err != nil {
 				t.Fatal(err)
 			}
-			writeRef(raw)
+			originalRef, err := custody.Observation.ReferenceMessage(ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeRef := func(raw []byte) {
+				t.Helper()
+				if err := os.WriteFile(custody.Reference, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Even a self-consistent substitute reference must agree with
+			// both the independent witness pin and the signed envelope.
+			for _, field := range []string{"key", "digest", "inode"} {
+				changedRef := ref
+				switch field {
+				case "key":
+					changedRef.Key[0] ^= 1
+				case "digest":
+					changedRef.Digest[0] ^= 1
+				case "inode":
+					changedRef.Inode ^= 2
+				}
+				raw, err := custody.Observation.ReferenceMessage(changedRef)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeRef(raw)
+				custody.reload(t, ctx, false)
+				probe(readCommitment, noSign, false)
+				wrong = custody
+				wrong.Pin = sha256.Sum256(raw)
+				probe(wrong.commitmentFor(lockedReview), noSign, false)
+			}
+			writeRef(originalRef[:len(originalRef)-1])
 			custody.reload(t, ctx, false)
 			probe(readCommitment, noSign, false)
-			wrong = custody
-			wrong.Pin = sha256.Sum256(raw)
-			probe(wrong.commitmentFor(lockedReview), noSign, false)
-		}
-		writeRef(originalRef[:len(originalRef)-1])
-		custody.reload(t, ctx, false)
-		probe(readCommitment, noSign, false)
-		writeRef(originalRef)
-		probe(readCommitment, sign, true)
-		// Change only the read following each witnessed SQL scan. The first
-		// refusal must precede signing. The second must discard the signature.
-		for _, tc := range []struct{ read, signs int }{{2, 0}, {4, 1}} {
-			reads, signs := 0, 0
-			probe(func(ctx context.Context) ([32]byte, error) {
-				pin, err := readCommitment(ctx)
-				reads++
-				if reads == tc.read {
-					pin[0] ^= 1
-				}
-				return pin, err
-			}, func(ctx context.Context, b []byte) ([]byte, error) {
-				signs++
-				return sign(ctx, b)
-			}, false)
-			if reads != tc.read || signs != tc.signs {
-				t.Fatalf("custody drift at read %d: %d reads and %d signatures", tc.read, reads, signs)
-			}
-		}
-		// Keep custody valid but change one input before signing (2)
-		// or returning the signed response (4).
-		changes := []string{"installation", "administrator"}
-		if cold {
-			changes = append(changes, "ticket")
-		}
-		changeTicket := func(from, to []byte) {
-			t.Helper()
-			result, err := db.ExecContext(ctx, "UPDATE enrollment_tickets SET certificate_der=$3 WHERE id=$1 AND consumed_at IS NOT NULL AND certificate_der=$2", enrolled.pin.TicketID, from, to)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if n, err := result.RowsAffected(); err != nil || n != 1 {
-				t.Fatal("expected one consumed ticket transition", err)
-			}
-		}
-		for _, change := range changes {
+			writeRef(originalRef)
+			probe(readCommitment, sign, true)
+			// Change only the read following each witnessed SQL scan. The first
+			// refusal must precede signing. The second must discard the signature.
 			for _, tc := range []struct{ read, signs int }{{2, 0}, {4, 1}} {
-				var fresh [32]byte
-				rand.Read(fresh[:])
-				if fresh == [32]byte{} || seen[fresh] {
-					t.Fatal("missing fresh plan challenge")
-				}
-				seen[fresh] = true
 				reads, signs := 0, 0
-				drift := func(ctx context.Context) ([32]byte, error) {
+				probe(func(ctx context.Context) ([32]byte, error) {
 					pin, err := readCommitment(ctx)
 					reads++
 					if reads == tc.read {
-						if err != nil || pin != original {
-							t.Fatal("expected original custody before drift", err)
-						}
-						if change == "installation" {
-							scope.Installation.DataIdentity[0] ^= 1
-						} else if change == "ticket" {
-							changeTicket(cert.Raw, []byte("changed"))
-						} else {
-							setAdmin(false)
-						}
+						pin[0] ^= 1
 					}
 					return pin, err
-				}
-				countSign := func(ctx context.Context, b []byte) ([]byte, error) {
+				}, func(ctx context.Context, b []byte) ([]byte, error) {
 					signs++
 					return sign(ctx, b)
+				}, false)
+				if reads != tc.read || signs != tc.signs {
+					t.Fatalf("custody drift at read %d: %d reads and %d signatures", tc.read, reads, signs)
 				}
-				got, sig, failure := refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), countSign, fresh, reviewed, drift)
-				if reads >= tc.read {
-					if change == "installation" {
-						scope.Installation = installation
-					} else if change == "ticket" {
-						changeTicket([]byte("changed"), cert.Raw)
-					} else {
-						setAdmin(true)
-					}
-				}
-				if reads != tc.read || signs != tc.signs || failure != ErrConflict || got != (teardownproof.PairedRevalidation{}) || sig != nil || ctx.Err() != nil {
-					t.Errorf("%s drift at custody read %d: %d reads, %d signatures, error %v, response returned %t", change, tc.read, reads, signs, failure, sig != nil)
-				}
-				probe(readCommitment, sign, true)
 			}
-		}
-		// Corrupt the signed commitment in place, then lose the signature
-		// during signing. Only the original complete record may recover.
-		envelope, err := os.ReadFile(custody.Path)
-		if err != nil || len(envelope) != jointCustodySize {
-			t.Fatal("custody fixture", err)
-		}
-		overwrite := func(data []byte) {
-			t.Helper()
-			if err := os.WriteFile(custody.Path, data, 0600); err != nil {
+			// Keep custody valid but change one input before signing (2)
+			// or returning the signed response (4).
+			changes := []string{"installation", "administrator"}
+			if cold {
+				changes = append(changes, "ticket")
+			}
+			changeTicket := func(from, to []byte) {
+				t.Helper()
+				result, err := db.ExecContext(ctx, "UPDATE enrollment_tickets SET certificate_der=$3 WHERE id=$1 AND consumed_at IS NOT NULL AND certificate_der=$2", enrolled.pin.TicketID, from, to)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := result.RowsAffected(); err != nil || n != 1 {
+					t.Fatal("expected one consumed ticket transition", err)
+				}
+			}
+			for _, change := range changes {
+				for _, tc := range []struct{ read, signs int }{{2, 0}, {4, 1}} {
+					var fresh [32]byte
+					rand.Read(fresh[:])
+					if fresh == [32]byte{} || seen[fresh] {
+						t.Fatal("missing fresh plan challenge")
+					}
+					seen[fresh] = true
+					reads, signs := 0, 0
+					drift := func(ctx context.Context) ([32]byte, error) {
+						pin, err := readCommitment(ctx)
+						reads++
+						if reads == tc.read {
+							if err != nil || pin != original {
+								t.Fatal("expected original custody before drift", err)
+							}
+							if change == "installation" {
+								scope.Installation.DataIdentity[0] ^= 1
+							} else if change == "ticket" {
+								changeTicket(cert.Raw, []byte("changed"))
+							} else {
+								setAdmin(false)
+							}
+						}
+						return pin, err
+					}
+					countSign := func(ctx context.Context, b []byte) ([]byte, error) {
+						signs++
+						return sign(ctx, b)
+					}
+					got, sig, failure := refresh.answerPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), countSign, fresh, reviewed, drift)
+					if reads >= tc.read {
+						if change == "installation" {
+							scope.Installation = installation
+						} else if change == "ticket" {
+							changeTicket([]byte("changed"), cert.Raw)
+						} else {
+							setAdmin(true)
+						}
+					}
+					if reads != tc.read || signs != tc.signs || failure != ErrConflict || got != (teardownproof.PairedRevalidation{}) || sig != nil || ctx.Err() != nil {
+						t.Errorf("%s drift at custody read %d: %d reads, %d signatures, error %v, response returned %t", change, tc.read, reads, signs, failure, sig != nil)
+					}
+					probe(readCommitment, sign, true)
+				}
+			}
+			// Corrupt the signed commitment in place, then lose the signature
+			// during signing. Only the original complete record may recover.
+			envelope, err := os.ReadFile(custody.Path)
+			if err != nil || len(envelope) != jointCustodySize {
+				t.Fatal("custody fixture", err)
+			}
+			overwrite := func(data []byte) {
+				t.Helper()
+				if err := os.WriteFile(custody.Path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Neither a missing file nor a byte-identical copy at the same
+			// path can stand in for the writer's original file.
+			aside := custody.Path + ".original"
+			if err := os.Rename(custody.Path, aside); err != nil {
 				t.Fatal(err)
 			}
+			probe(readCommitment, noSign, false)
+			overwrite(envelope)
+			custody.reload(t, ctx, false)
+			probe(readCommitment, noSign, false)
+			if err := os.Rename(aside, custody.Path); err != nil {
+				t.Fatal(err)
+			}
+			probe(readCommitment, sign, true)
+			corrupt := bytes.Clone(envelope)
+			corrupt[jointCustodyBody-ed25519.PublicKeySize-1] ^= 1
+			overwrite(corrupt)
+			probe(readCommitment, noSign, false)
+			overwrite(envelope)
+			truncated := false
+			probe(readCommitment, func(ctx context.Context, b []byte) ([]byte, error) {
+				overwrite(envelope[:jointCustodyBody])
+				truncated = true
+				return sign(ctx, b)
+			}, false)
+			if !truncated {
+				t.Fatal("missed custody change during signing")
+			}
+			overwrite(envelope)
+			probe(readCommitment, sign, true)
+			// Change the same fixture role while the external signer holds the message.
+			calls := 0
+			probe(readCommitment, func(ctx context.Context, b []byte) ([]byte, error) {
+				calls++
+				setAdmin(false)
+				return sign(ctx, b)
+			}, false)
+			if calls != 1 {
+				t.Fatal("missed administrator transition during signing")
+			}
+			setAdmin(true)
+			probe(readCommitment, sign, true)
 		}
-		// Neither a missing file nor a byte-identical copy at the same
-		// path can stand in for the writer's original file.
-		aside := custody.Path + ".original"
-		if err := os.Rename(custody.Path, aside); err != nil {
-			t.Fatal(err)
+		if !cold {
+			// The extended custody and drift checks add 100 challenges.
+			if len(nonces) != 225 {
+				t.Fatal("incomplete paired custody checks", len(nonces))
+			}
+			t.Logf("paired custody checks used %d witness processes for %s", len(nonces), fixture)
 		}
-		probe(readCommitment, noSign, false)
-		overwrite(envelope)
-		custody.reload(t, ctx, false)
-		probe(readCommitment, noSign, false)
-		if err := os.Rename(aside, custody.Path); err != nil {
-			t.Fatal(err)
-		}
-		probe(readCommitment, sign, true)
-		corrupt := bytes.Clone(envelope)
-		corrupt[jointCustodyBody-ed25519.PublicKeySize-1] ^= 1
-		overwrite(corrupt)
-		probe(readCommitment, noSign, false)
-		overwrite(envelope)
-		truncated := false
-		probe(readCommitment, func(ctx context.Context, b []byte) ([]byte, error) {
-			overwrite(envelope[:jointCustodyBody])
-			truncated = true
-			return sign(ctx, b)
-		}, false)
-		if !truncated {
-			t.Fatal("missed custody change during signing")
-		}
-		overwrite(envelope)
-		probe(readCommitment, sign, true)
-		// Change the same fixture role while the external signer holds the message.
-		calls := 0
-		probe(readCommitment, func(ctx context.Context, b []byte) ([]byte, error) {
-			calls++
-			setAdmin(false)
-			return sign(ctx, b)
-		}, false)
-		if calls != 1 {
-			t.Fatal("missed administrator transition during signing")
-		}
-		setAdmin(true)
-		probe(readCommitment, sign, true)
-		if cold {
+		if cold && mode != jointSelectorCustody {
 			// The independent issuer probes reuse the reviewed SQL observation.
+			directTotal := len(directNonces)
+			if !probeOnly && directTotal != 202 || len(qualifiedNonces) != 0 {
+				t.Fatal("wrong enrollment witness phase", directTotal, len(qualifiedNonces))
+			}
 			client := *review.Qualified
 			check := func(signer teardownReviewSigner, legacy, want bool) {
 				t.Helper()
@@ -1008,13 +1217,17 @@ func jointInventory(t *testing.T, child string, starts ...jointtest.Start) {
 					t.Fatal("reused qualified challenge")
 				}
 				seen[fresh] = true
-				got, sig, err := refresh.answerQualifiedPlan(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer, fresh, reviewed,
+				before := len(qualifiedNonces)
+				got, sig, err := refresh.answerQualifiedPlan(ctx, s, NewStore(pool), authority, qualifiedSource, [32]byte(refreshKey), signer, fresh, reviewed,
 					func(context.Context) ([32]byte, error) { return retained, nil }, qualifiedPlanReview{pin: enrolled.pin, client: client})
 				if !want {
 					if err != ErrConflict || sig != nil || got != (teardownproof.PairedRevalidation{}) || ctx.Err() != nil {
 						t.Fatal("expected qualified refusal", err)
 					}
 					return
+				}
+				if len(qualifiedNonces) != before+8 {
+					t.Fatal("missing qualified plan enrollment comparisons", before, len(qualifiedNonces))
 				}
 				msg, e := refresh.expected.QualifiedPlanMessage(reviewed, client, fresh)
 				if err != nil || e != nil || got != refresh.expected || !ed25519.Verify(refreshKey, msg, sig) {
@@ -1094,7 +1307,8 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 					}
 					return sign(step, msg)
 				}
-				got, sig, err := refresh.answerQualifiedPreApply(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), signer,
+				before := len(qualifiedNonces)
+				got, sig, err := refresh.answerQualifiedPreApply(ctx, s, NewStore(pool), authority, qualifiedSource, [32]byte(refreshKey), signer,
 					nonce, reviewed, qualifiedCustody, qualifiedPlanReview{pin: enrolled.pin, client: client})
 				if tc.disable != "" {
 					setDisabled(tc.disable, false)
@@ -1106,6 +1320,9 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 					setRole(revoked, true)
 				}
 				if scenario == "current" || scenario == "restored" {
+					if len(qualifiedNonces) != before+8 {
+						t.Fatal("missing qualified pre-apply enrollment comparisons", before, len(qualifiedNonces))
+					}
 					if err != nil || got != refresh.expected || !ed25519.Verify(refreshKey, expected, sig) {
 						t.Fatal("missing pre-apply control", scenario, err)
 					}
@@ -1131,7 +1348,21 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 			check(noSign, false, false)
 			client.Sequence = advanced
 			check(sign, false, true)
+			if directTotal != len(directNonces) || len(qualifiedNonces) != 64 || !probeOnly &&
+				(len(serviceNonces) != 122 || len(planNonces[0]) != 228 || len(planNonces[1]) != 226) {
+				t.Fatal("wrong final enrollment counts", len(directNonces), len(qualifiedNonces), len(serviceNonces), len(planNonces[0]), len(planNonces[1]))
+			}
+			if !probeOnly {
+				t.Logf("extended enrollment witnesses direct=%d qualified=%d", directTotal, len(qualifiedNonces))
+			}
 			t.Log("heartbeat change withheld the signed response until a fresh sequence review")
+		}
+		if probeOnly {
+			if len(nonces) < 1 || len(nonces) > 256 || len(serviceNonces) != 0 {
+				t.Fatal("unexpected cold probe witness counts", len(nonces), len(serviceNonces))
+			}
+			t.Logf("cold probe witnesses issuer=%d direct=%d first=%d second=%d qualified=%d for %s", len(nonces), len(directNonces), len(planNonces[0]), len(planNonces[1]), len(qualifiedNonces), t.Name())
+			return
 		}
 	} else {
 		var baseline jointtest.OrdinaryBaseline
@@ -1139,7 +1370,7 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 		set, _ := fixtureAssignment(scope, first)
 		set.Owners[0].HeadOperationID = head.OperationID
 		set.Owners[0].CommandSHA256 = head.SHA256()
-		inspectAssignmentExport(t, db, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
+		inspectExportWithWitness(t, db, pool, s, ctx, scope, key, set, func(signed teardownproof.SignedReview, p InventoryTestProjection) {
 			if mixedAssignment {
 				// Only the final standalone create requires an assignment.
 				// The cold source and fork must match the paired journals.
@@ -1206,6 +1437,13 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 			// One more signed response races a byte-identical record replacement.
 			// A requests a fresh pre-apply observation under caller-held DATA.
 			const success = comparisons + "AWAWAWC"
+			// Seven challenges release the export. Each of three walks
+			// needs four issuer challenges for a refresh or eight for a
+			// reopened plan, plus one direct challenge from Linux.
+			const refreshed = 7 + 3*(4+1)
+			const reviewed = refreshed + 3*(8+1)
+			const preApply = reviewed + 3*(8+1)
+			milestones := map[int]int{len("RWRWRWC") - 1: refreshed, len(comparisons) - 1: reviewed, len(success) - 1: preApply}
 			sequence := success + "P" + "RWRWRW" + "R" + "RW" + "RWR"
 			if mixedAssignment {
 				// Reopen custody and revoke the second administrator after
@@ -1219,6 +1457,15 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 					receive(&got)
 					if got != pin {
 						t.Fatal("wrong ordinary commitment", i)
+					}
+					if p.witnessProcesses == nil {
+						t.Fatal("joint review requires detached signing")
+					}
+					if got := p.witnessProcesses(); got != milestones[i] {
+						t.Fatalf("joint step %d: got %d witness processes, want %d", i, got, milestones[i])
+					}
+					if i == len(success)-1 {
+						t.Logf("joint assignment verified %d witness processes through pre-apply mixed=%t restart=%t", p.witnessProcesses(), mixedAssignment, starts[0].Restart)
 					}
 					if i == len("RWRWRWC")-1 {
 						send(recordPin)
@@ -1306,14 +1553,9 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 				}
 				send(jointtest.Response{Tip: tip, Signature: sig})
 			}
-		}, refreshSigner)
+		}, true, refreshSigner)
 	}
-	var done jointtest.Done
-	receive(&done)
-	if done.ExportSHA256 != exportSHA || exportSHA == "" {
-		t.Fatal("node reviewed a different inventory")
-	}
-	finish()
+	finishReview()
 	if mixedAssignment {
 		t.Log("mixed assignment pre-apply verified three fresh responses and refused second administrator demotion under caller-held DATA")
 	}

@@ -271,7 +271,7 @@ func TestAuthenticationPolicyStepUpForSensitiveActions(t *testing.T) {
 	}
 	disable := "/v1/admin/users/" + f.user + "/disable"
 	body := `{"key":"` + strings.Repeat("2", 32) + `","spec":{}}`
-	for _, route := range [][2]string{{disable, body}, {"/v1/nodes/node-a/revoke", "{}"}, {"/v1/admin/users", `{"key":"` + strings.Repeat("3", 32) + `","spec":{"email":"new@example.test"},"password":"` + policyPassword + `"}`}} {
+	for _, route := range [][2]string{{disable, body}, {authzTeardownPath, authzTeardownBody}, {"/v1/nodes/node-a/revoke", "{}"}, {"/v1/admin/users", `{"key":"` + strings.Repeat("3", 32) + `","spec":{"email":"new@example.test"},"password":"` + policyPassword + `"}`}} {
 		w := f.do("POST", route[0], route[1], stale)
 		if w.Code != 401 || !strings.Contains(w.Body.String(), `"reauthentication_required"`) {
 			t.Fatal("stale sensitive action", route[0], w.Code, w.Body.String())
@@ -291,6 +291,9 @@ func TestAuthenticationPolicyStepUpForSensitiveActions(t *testing.T) {
 		t.Fatal("recent auth_time refused")
 	}
 	_ = authURL // the fake provider builds its own URL; oidclogin tests pin max_age
+	if w := f.do("POST", authzTeardownPath, authzTeardownBody, fresh); w.Code != 404 || !strings.Contains(w.Body.String(), `"not_found"`) {
+		t.Fatal("teardown approval without an inbox", w.Code, w.Body.String())
+	}
 	if w := f.do("POST", disable, body, fresh); w.Code != 200 {
 		t.Fatal("fresh sensitive action", w.Code, w.Body.String())
 	}
