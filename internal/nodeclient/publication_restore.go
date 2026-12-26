@@ -364,6 +364,10 @@ func (c *Client) auditPublicationRestores(ctx context.Context, commands map[stri
 // deferred with a per-operation backoff; abort handling never is. The returned
 // error carries every failure as a PublicationRestoreFailure.
 func (c *Client) ReconcilePublicationRestores(ctx context.Context) error {
+	return c.reconcilePublicationRestores(ctx, nil)
+}
+
+func (c *Client) reconcilePublicationRestores(ctx context.Context, recovered *[]PublicationRestoreFailure) error {
 	c.publicationRestoreMu.Lock()
 	defer c.publicationRestoreMu.Unlock()
 	c.mu.Lock()
@@ -408,11 +412,24 @@ func (c *Client) ReconcilePublicationRestores(ctx context.Context) error {
 		}
 		// A report the control plane did not acknowledge last pass goes
 		// first, so a new failure never hides an older one it counts.
-		c.flushPublicationRestoreReport(ctx, command)
+		flushPending := func() {
+			if f := c.flushPublicationRestoreReport(ctx, command); f != nil && f.Terminal && recovered != nil {
+				*recovered = append(*recovered, *f)
+			}
+		}
+		flushPending()
 		done, imported, err := c.reconcilePublicationRestore(ctx, command, settings, runtime, socket, now)
 		if err != nil {
 			failure := c.publicationRestoreFailed(id, err, PublicationRestoreInternal, imported)
-			failures = append(failures, withReport(failure, c.flushPublicationRestoreReport(ctx, command)))
+			if imported {
+				if f := c.flushPublicationRestoreReport(ctx, command); f != nil {
+					failure.failure = *f
+				}
+			} else {
+				// A retry here still belongs to the previous import.
+				flushPending()
+			}
+			failures = append(failures, failure)
 		} else if done {
 			delete(c.publicationRestoreFailures, id)
 		}
@@ -423,18 +440,22 @@ func (c *Client) ReconcilePublicationRestores(ctx context.Context) error {
 	return errors.Join(append(failures, ctx.Err())...)
 }
 
-// reconcilePublicationRestore handles one restore. done means it needs no
-// further import (prepared or terminal); imported means an import ran.
+// reconcilePublicationRestore handles one restore. done permits dropping
+// the in-memory failure record. imported means an import ran.
 func (c *Client) reconcilePublicationRestore(ctx context.Context, command machines.Command, settings publicationBackendSettings, runtime PublicationRestoreRuntime, socket string, now time.Time) (done, imported bool, err error) {
 	state, found, err := c.readPublicationRestore(command)
 	if err != nil {
 		return false, false, restoreStage(PublicationRestoreJournal, err)
 	}
+	// Abort can finish while the failure endpoint is unavailable. Keep
+	// trying the original report without repeating release or import.
+	record := c.publicationRestoreFailures[command.OperationID]
+	ackPending := record != nil && record.report != nil
 	if found && (state.AbortReleased != nil || state.AbortSuperseded != nil) {
-		return true, false, nil
+		return !ackPending, false, nil
 	}
 	if handled, err := c.reconcilePublicationRestoreAbort(ctx, command, runtime, socket); err != nil || handled {
-		return handled && err == nil, false, restoreStage(PublicationRestoreAbortFailed, err)
+		return handled && err == nil && !ackPending, false, restoreStage(PublicationRestoreAbortFailed, err)
 	}
 	prepared, err := c.publicationRestorePrepared(command)
 	if err != nil {
@@ -455,10 +476,22 @@ func (c *Client) reconcilePublicationRestore(ctx context.Context, command machin
 // RunPublicationRestoreWorker reports every failed pass with its typed,
 // secret-free failures; the raw error text is never passed out.
 func (c *Client) RunPublicationRestoreWorker(ctx context.Context, onError func([]PublicationRestoreFailure)) {
+	c.RunPublicationRestoreWorkerWithRecovery(ctx, onError, nil)
+}
+
+// RunPublicationRestoreWorkerWithRecovery also reports delayed terminal
+// acknowledgements after unlocking, independently of this pass's failures.
+func (c *Client) RunPublicationRestoreWorkerWithRecovery(ctx context.Context, onError func([]PublicationRestoreFailure), onRecovered func(PublicationRestoreFailure)) {
 	for ctx.Err() == nil {
 		job, cancel := context.WithTimeout(ctx, 30*time.Minute)
-		err := c.ReconcilePublicationRestores(job)
+		var recovered []PublicationRestoreFailure
+		err := c.reconcilePublicationRestores(job, &recovered)
 		cancel()
+		if onRecovered != nil {
+			for _, f := range recovered {
+				onRecovered(f)
+			}
+		}
 		if err != nil && ctx.Err() == nil && onError != nil {
 			onError(publicationRestoreFailuresOf(err))
 		}

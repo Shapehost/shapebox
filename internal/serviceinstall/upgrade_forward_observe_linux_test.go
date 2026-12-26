@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/installer"
 	"github.com/shapehost/shapebox/internal/localhelper"
 	"golang.org/x/sys/unix"
@@ -52,6 +53,10 @@ func TestUpgradeForwardObservations(t *testing.T) {
 		success     bool
 	}{
 		{"stable", complete, true},
+		{"policy only", complete, true},
+		{"policy drift", complete, false},
+		{"policy invalid", complete, false},
+		{"policy limit", prepared, false},
 		{"unmanaged group", complete, true},
 		{"forwarding present", complete, true},
 		{"forwarding absent", complete, true},
@@ -66,6 +71,16 @@ func TestUpgradeForwardObservations(t *testing.T) {
 		{"authority before inventory", attempted + " owner thaw", false},
 		{"authority before probe", drained, false},
 		{"authority before host", complete, false},
+		{"authority before stack", complete, false},
+		{"stack missing", "", false},
+		{"stack error", complete, false},
+		{"stack invalid", complete, false},
+		{"stack full", complete, false},
+		{"stack inode", complete, false},
+		{"stack cancel", complete, false},
+		{"stack restart", complete, false},
+		{"stack replacement", complete, false},
+		{"stack limit", complete, false},
 		{"absent node", complete, true},
 		{"active node", "", false},
 		{"node pid", "", false},
@@ -251,6 +266,7 @@ func TestUpgradeForwardObservations(t *testing.T) {
 				},
 			}
 			var phases []string
+			stackCalls := 0
 			// Refuse only after the preceding observation has returned. An
 			// earlier authority check cannot cover time spent in that call.
 			var next string
@@ -278,6 +294,11 @@ func TestUpgradeForwardObservations(t *testing.T) {
 					next = "inventory"
 				case drained:
 					next = "probe"
+				case complete:
+					next = "stack"
+					if stackCalls != 0 {
+						next = "host"
+					}
 				default:
 					next = ""
 				}
@@ -371,7 +392,63 @@ func TestUpgradeForwardObservations(t *testing.T) {
 			if tc.name == "host certificate" {
 				f.e.CertificateExpires = f.now.Add(29 * time.Minute)
 			}
-			bound, err := bindForwardObservations(root, f.e, proc, observe, inventory, probe, host, func() time.Time { return f.now }, w)
+			controls := g.ResourceEnvelope
+			policyOnly := strings.HasPrefix(tc.name, "policy ")
+			if policyOnly {
+				f.e.Installed.Config.ResourceEnvelope = false
+				f.e.Installed = sealFixture(f.e.Installed)
+				g.ResourceEnvelope = nil
+			}
+			generationCalls := 0
+			generation := func(ctx context.Context, pid int) (hostruntime.GenerationObservation, error) {
+				generationCalls++
+				if !policyOnly || frozen || pid != proc.pid || ctx.Err() != nil {
+					t.Fatal("unexpected generation observation")
+				}
+				current := *g
+				if tc.name == "policy drift" {
+					current.CgroupInode++
+				}
+				return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Ready: tc.name == "policy invalid", Generation: current, SHA256: current.SHA256()}, nil
+			}
+			stack := func(ctx context.Context, pid int) (hostruntime.StoppedStackObservation, error) {
+				stackCalls++
+				if _, ok := ctx.Deadline(); !ok || policyOnly || frozen || pid != proc.pid || ctx.Err() != nil || strings.Join(steps, " ") != complete || hostCalls != 0 {
+					t.Fatal("stack observation outside the original helper window")
+				}
+				got := hostruntime.StoppedStackObservation{Version: 1, Scope: "stopped_stack_observation", SHA256: g.StoppedStackSHA256()}
+				switch tc.name {
+				case "stack error":
+					return got, os.ErrPermission
+				case "stack invalid":
+					got.Scope = "generation_observation"
+				case "stack full":
+					got.SHA256 = g.SHA256()
+				case "stack inode":
+					changed := *g
+					changed.CgroupInode++
+					got.SHA256 = changed.StoppedStackSHA256()
+				case "stack cancel":
+					cancel()
+				case "stack restart":
+					units.process.start++
+				case "stack replacement":
+					replace()
+				case "stack limit":
+					write(dir+nodeMemoryCgroup+"/memory.max", "max\n")
+				}
+				return got, nil
+			}
+			if tc.name == "stack missing" || policyOnly {
+				stack = nil
+			}
+			bound, err := bindForwardObservations(root, f.e, controls, generation, stack, proc, observe, inventory, probe, host, func() time.Time { return f.now }, w)
+			if tc.name == "stack missing" {
+				if err != ErrRecoveryRequired || len(steps) != 0 {
+					t.Fatal("bound a resource envelope without a stopped stack reader")
+				}
+				return
+			}
 			journalOK(t, err)
 			bound.intent = func(ctx context.Context) error {
 				record(ctx, "intent")
@@ -384,7 +461,7 @@ func TestUpgradeForwardObservations(t *testing.T) {
 					units.node.changed++
 				case "restart at intent":
 					units.process.start++
-				case "limit at intent":
+				case "limit at intent", "policy limit":
 					write(dir+nodeMemoryCgroup+"/memory.max", "max\n")
 				}
 				return nil
@@ -409,10 +486,26 @@ func TestUpgradeForwardObservations(t *testing.T) {
 			if (tc.success || tc.name == "forwarding thread" || strings.HasPrefix(tc.name, "host ")) && hostCalls != 1 {
 				t.Fatal("missing fresh host observation")
 			}
+			if strings.HasPrefix(tc.name, "stack ") && (stackCalls != 1 || hostCalls != 0) {
+				t.Fatal("stack refusal did not stop before host observation")
+			}
+			if (tc.name == "authority before stack" || tc.name == "restart during probe" || tc.name == "replace during probe") && stackCalls != 0 {
+				t.Fatal("read the stack after losing the original helper or authority")
+			}
+			if policyOnly && tc.name != "policy limit" && (generationCalls != 1 || g.ResourceEnvelope != nil) {
+				t.Fatal("missing or contaminated policy-only observation")
+			}
 			var want error = ErrRecoveryRequired
 			if tc.success {
 				want = nil
-				if got := strings.Join(phases, "|"); got != strings.Join([]string{"", prepared, attempted, inspected, cleaned, drained, complete}, "|") {
+				wantPhases := []string{"", prepared, attempted, inspected, cleaned, drained, complete}
+				if !policyOnly {
+					if stackCalls != 1 {
+						t.Fatal("missing original helper stack observation")
+					}
+					wantPhases = append(wantPhases, complete, complete)
+				}
+				if got := strings.Join(phases, "|"); got != strings.Join(wantPhases, "|") {
 					t.Fatalf("unexpected observation phases %q", got)
 				}
 			}

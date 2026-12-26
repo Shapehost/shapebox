@@ -23,7 +23,7 @@ From `docs/lab-evidence-plan.md:97` (LW3), `:101` (LW7) and `:176` (LW11).
 | Tool | Facts that bound its use |
 | --- | --- |
 | `cmd/soak-harness` (`run`, `report`, `combine`, `inventory`, `inventory-compare`, `check-config`; [soak runbook](soak.md)) | One harness process drives **one** user, project and template. Weighted actions are `create`, `stop_start`, `delete`, `snapshot`, `checkpoint_cycle`, `storage_pressure` and the optional `snapshot_restore`, `publication_restore` and `stream` (`internal/soak/config.go:63-76`, picked at `internal/soak/runner.go:553`). Limits: `workers` 1–64, `max_machines` 1–1024, `session_workers` 0–256 (`internal/soak/config.go:256-257`); `mix.create` must be positive (`internal/soak/config.go:271-272`). Each recorded step has an outcome of `success` or `failure` with an error category on failure (`internal/soak/runner.go:427-444`). It reads only the user API and the metrics listeners |
-| `shapebox user user-create`, `project-create`, `member-set`, `project-quota-set`, `template-register` (`cmd/shapebox/user.go:68`) | create the tenants, as in [M3 fresh cycle D.4](m3-lab02-fresh-cycle.md#d4-users-projects-and-sessions) |
+| `shapebox user user-create`, `project-create`, `member-set`, `project-quota-set`, `template-register` (`cmd/shapebox/user.go:71`) | create the tenants, as in [M3 fresh cycle D.4](m3-lab02-fresh-cycle.md#d4-users-projects-and-sessions) |
 | Metrics listeners | CP `"metrics": {"listen": "127.0.0.1:9464"}`, node `"metrics_listen": "127.0.0.1:9465"` and `"metrics_filesystems"` ([soak runbook, what it needs](soak.md#what-it-needs)) |
 | Alert rules and dashboards (#676, #695, #734) | `packaging/prometheus/*-alerts.yml` and `packaging/grafana/{control-plane,node-agent,backup}.json`; their drift tests prove every panel names an exported family ([observability, dashboards](../observability.md#dashboards)). No installed Grafana has rendered them. They are **not** evidence here; the harness samples are |
 
@@ -341,6 +341,16 @@ zero weights. A positive weight requires exactly one corresponding
 `report.json`. A disabled action has no such verdict. Each count must fit
 the successful action totals.
 
+For positive `session_workers`, require one `run_guest_sessions` verdict
+for the tenant. Passing requires steady guest sessions. Their count cannot
+exceed successful `session` actions. Browser streams and ordinary commands
+do not qualify. Disabled session workers produce no session actions.
+
+When `snapshot_budget` is set, require one `run_snapshot_budget` verdict.
+Count every `snapshot_create`, including refusals and uncertain outcomes.
+The count must match `snapshot_attempts` and fit the budget to pass.
+Zero attempts can pass this check. See the [reader comparison](../reports/s34-recording-accounting-2026-12-14.md#session-and-snapshot-checks-on-26-december).
+
 With `state_canary` enabled, require a `run_canary_verifications` verdict
 even when checkpoint cycles are disabled. The count must cover every
 verified checkpoint cycle. Stop/start and snapshot restore checks can
@@ -350,6 +360,13 @@ A positive `mix.publication_restore` requires `run_publication_restores`.
 The harness can omit a zero weight. Passing requires at least one attempt
 and verification of every attempt. One unverified restore fails the run
 even when the verified count is positive.
+
+For version 1, retain the process verdict for every target. Compare
+the resident memory peak with both endpoints and the final garbage
+collection pause with the recorded tolerance. Go omits the final value
+when the pause is zero. Keep the check itself. Review the running
+machine count on every successful control-plane scrape and investigate
+any extra labels before using the peak for a proposal.
 
 A failed verdict stops the ladder even if another tenant passes. Missing,
 skipped, duplicate or contradictory evidence gives exit 2. If a version 1

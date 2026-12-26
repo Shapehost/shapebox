@@ -14,6 +14,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 	"github.com/shapehost/shapebox/migrations"
 )
 
@@ -27,7 +28,8 @@ type upgradeCompletionReview struct {
 	Head                          upgradeAppendHead
 	Report                        upgradeReportRetry
 	Envelope, Receipt             []byte
-	ReviewUntil                   time.Time
+	ReviewUntil, HeartbeatAt      time.Time
+	Capabilities                  []byte
 }
 
 func (r upgradeCompletionReview) valid() bool {
@@ -40,13 +42,13 @@ func (r upgradeCompletionReview) valid() bool {
 		upgradeHistoryHash(r.Envelope) == r.Report.Authorization
 }
 
-// settleCompletedUpgrade consumes only a generation already accepted by
+// settleCompletedUpgrade consumes only a terminal report already accepted by
 // enrollment.Heartbeat. It never writes heartbeat state or supplies evidence
 // to the node. For a lost reply after review expiry or head advancement use
 // matchCompletedUpgradeRetry, which requires no new installation observation.
 func settleCompletedUpgrade(ctx context.Context, db *sql.DB, leaf *x509.Certificate, r upgradeCompletionReview) error {
 	if ctx == nil || db == nil || leaf == nil || len(leaf.Raw) == 0 || len(leaf.Raw) > 16<<10 ||
-		len(r.Envelope) == 0 || len(r.Envelope) > 16<<10 || len(r.Receipt) == 0 || len(r.Receipt) > 16<<10 {
+		len(r.Capabilities) > 16<<10 || len(r.Envelope) == 0 || len(r.Envelope) > 16<<10 || len(r.Receipt) == 0 || len(r.Receipt) > 16<<10 {
 		return ErrInvalid
 	}
 	peer := &x509.Certificate{Raw: bytes.Clone(leaf.Raw)}
@@ -54,6 +56,14 @@ func settleCompletedUpgrade(ctx context.Context, db *sql.DB, leaf *x509.Certific
 	fp := sha256.Sum256(peer.Raw)
 	if r.Fingerprint != hex.EncodeToString(fp[:]) || !r.valid() {
 		return ErrInvalid
+	}
+	r.Capabilities = bytes.Clone(r.Capabilities)
+	terminal, generation, _, valid := upgradegrant.ParseTerminalCapabilities(r.Capabilities)
+	if !valid {
+		return ErrInvalid
+	}
+	if upgradeReportRetry(terminal) != r.Report || generation != r.Generation {
+		return ErrConflict
 	}
 	completion, ok := r.Report.parseReceipt(r.Receipt)
 	if !ok || completion == nil {
@@ -77,6 +87,9 @@ func settleCompletedUpgrade(ctx context.Context, db *sql.DB, leaf *x509.Certific
 		return err
 	}
 	if err := authenticateUpgradeReporter(ctx, tx, peer, r.Node); err != nil {
+		return err
+	}
+	if err := (upgradeInventoryPin{r.LastSequence, r.HeartbeatAt, r.Generation, r.Capabilities}).check(ctx, tx, r.Node); err != nil {
 		return err
 	}
 	h := r.Head
@@ -104,7 +117,7 @@ func settleCompletedUpgrade(ctx context.Context, db *sql.DB, leaf *x509.Certific
  JOIN nodes n ON n.id=u.node_id JOIN node_certificates c ON c.node_id=n.id AND c.fingerprint=$7
  WHERE u.node_id=$1 AND u.install_receipt_sha256=decode($2,'hex')
  AND u.envelope_sha256=decode($3,'hex') AND u.envelope=$4
- AND n.last_sequence=$5 AND n.reported_generation=$6 AND n.capabilities->>'host_generation_sha256'=$6
+ AND n.last_sequence=$5 AND n.reported_generation=$6
  AND n.last_heartbeat_at>=u.issued_at AND n.last_heartbeat_at<=clock_timestamp()
  AND (u.generation_sha256=decode($6,'hex') OR o.voided_at IS NOT NULL OR u.expires_at<=n.last_heartbeat_at OR o.expired_at IS NOT NULL)
  FOR UPDATE OF o`, r.Node, h.InstallSHA256, r.Report.Authorization, r.Envelope, r.LastSequence,
