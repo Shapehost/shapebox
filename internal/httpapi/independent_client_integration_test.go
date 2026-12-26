@@ -249,3 +249,40 @@ func checkIndependentProjectCreate(t *testing.T, loss string) {
 		t.Fatal("project receipt changed after retry")
 	}
 }
+
+func TestIndependentInventoryContinuation(t *testing.T) {
+	f, machine, _ := terminalRunningFixture(t)
+	viewer, remove := gatewayMember(t, f, f.project, "viewer")
+	if err := insertInventoryHistory(t, f, machine, "hist-2", "hist-4", "hist-6").Commit(); err != nil {
+		t.Fatal("cannot seed inventory")
+	}
+	var cursor string
+	run := func(phase, token string) {
+		t.Helper()
+		out := independentProbe(t, f, f.server.URL, token, map[string]string{
+			"inventory_phase": phase, "project": f.project, "machine": machine, "cursor": cursor,
+		})
+		if phase == "first" {
+			var page struct {
+				Next string `json:"next_after"`
+			}
+			if json.Unmarshal(out, &page) != nil || page.Next != "hist-2" {
+				t.Fatal("missing first history cursor")
+			}
+			cursor = page.Next
+		} else if string(out) != "ok\n" {
+			t.Fatalf("missing %s inventory confirmation", phase)
+		}
+	}
+	// The first read overlaps an open transaction. Its new rows fall on
+	// opposite sides of the cursor once the writer commits.
+	writer := insertInventoryHistory(t, f, machine, "hist-1", "hist-5")
+	run("first", viewer)
+	if err := writer.Commit(); err != nil {
+		t.Fatal("cannot commit inventory changes")
+	}
+	run("continued", viewer)
+	remove()
+	run("removed", viewer)
+	run("owner", f.token)
+}

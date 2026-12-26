@@ -339,14 +339,14 @@ jobs:
             /root/.cache/go-build
           key: go-pg-${{ matrix.suite }}-${{ hashFiles('go.sum') }}
           restore-keys: go-pg-${{ matrix.suite }}-
-      - name: Require independent operation replay across API restarts
+      - name: Require independent inventory and operation replay across API restarts
         if: matrix.suite == 'httpapi'
         run: |
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestIndependent(ClientPreviewMatrix|OperationRestart|ProjectCreateRestart)$' ./internal/httpapi 2>&1 | tee "$result"
-          for name in TestIndependentProjectCreateRestart{,/discard,/disconnect} TestIndependentOperationRestart TestIndependentClientPreviewMatrix{,/terminal_{true,false}/preview_{true,false}}; do
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestIndependent(ClientPreviewMatrix|OperationRestart|ProjectCreateRestart|InventoryContinuation)$' ./internal/httpapi 2>&1 | tee "$result"
+          for name in TestIndependentInventoryContinuation TestIndependentProjectCreateRestart{,/discard,/disconnect} TestIndependentOperationRestart TestIndependentClientPreviewMatrix{,/terminal_{true,false}/preview_{true,false}}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Require independent upgrade review routing
@@ -507,6 +507,18 @@ jobs:
             -v "$RUNNER_TEMP/go-mod:/cache/mod" -v "$RUNNER_TEMP/go-build:/cache/build" \
             mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
             chown -R "$(id -u):$(id -g)" /cache/mod /cache/build
+
+  stage-transport:
+    name: Isolated upgrade stage transport
+    if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require independent stage admission and interruption
+        run: bash scripts/ci/stage-transport.sh
 
   hostruntime-guards:
     name: hostruntime source guards

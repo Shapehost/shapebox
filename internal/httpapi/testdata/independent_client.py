@@ -145,6 +145,49 @@ def create_probe(f, url, cookie, session):
     assert create(f["name"] + " changed", 409) == {"error": "provisioning_conflict"}
 
 
+def inventory_probe(f, get):
+    phase = f["inventory_phase"]
+    assert phase in ("first", "continued", "removed", "owner")
+    projects = get("/v1/projects")["projects"]
+    cursor = f["cursor"]
+    if phase == "removed":
+        assert projects == [] and cursor == "hist-2"
+        query = urllib.parse.urlencode({"view": "history", "limit": 2, "after": cursor})
+        path = "/v1/projects/" + f["project"] + "/machines?" + query
+        assert get(path, 403) == {"error": "unauthorized"}
+        return
+
+    role = "owner" if phase == "owner" else "viewer"
+    assert len(projects) == 1
+    project = projects[0]
+    assert project["id"] == f["project"] and project["role"] == role
+    path = "/v1/projects/" + project["id"] + "/machines"
+
+    def page(query, expected, next_after=None):
+        data = get(path + ("?" + urllib.parse.urlencode(query) if query else ""))
+        assert all(m["project_id"] == project["id"] for m in data["machines"])
+        assert [m["id"] for m in data["machines"]] == expected
+        if next_after is None:
+            assert "next_after" not in data
+        else:
+            assert data["next_after"] == next_after
+            return data["next_after"]
+
+    if phase == "first":
+        first = page({"view": "history", "limit": 1}, ["hist-2"], "hist-2")
+        return {"next_after": first}
+
+    assert cursor == "hist-2"
+    after = page({"view": "history", "limit": 2, "after": cursor}, ["hist-4", "hist-5"], "hist-5")
+    page({"view": "history", "limit": 2, "after": after}, ["hist-6"])
+    # The insertion behind the cursor becomes visible only on a fresh walk.
+    history = ["hist-1", "hist-2", "hist-4", "hist-5", "hist-6"]
+    after = page({"view": "history", "limit": 3}, history[:3], "hist-4")
+    page({"view": "history", "limit": 3, "after": after}, history[3:])
+    page({"view": "active"}, [f["machine"]])
+    page({}, sorted([f["machine"], *history]))
+
+
 def main():
     f = json.load(sys.stdin)
     url = urllib.parse.urlsplit(f["address"])
@@ -178,6 +221,8 @@ def main():
         return restart_probe(f, get, cookie, logout)
 
     session = get("/v1/session")
+    if "inventory_phase" in f:
+        return inventory_probe(f, get)
     if "create_phase" in f:
         return create_probe(f, url, cookie, session)
     assert session["terminal_relay_enabled"] is f["terminal"]
