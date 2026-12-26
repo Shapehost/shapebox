@@ -13708,3 +13708,18 @@ The [replacement integration job](https://github.com/Shapehost/shapebox/actions/
 at `3da87c595` passed. Its main serviceinstall suite completed in 84.838
 seconds. That job reports package results only. It cannot identify the
 cause of the earlier probe failure at `794e45df6`.
+
+## Parent lifetime and create timing on 27 December
+
+At `ac656634c` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52021632668/job/160847152692)
+passed 12 stage exchange cases including the probe and three observer
+refusals. All six installed observation preflight refusals passed.
+This predates the new [parent supervision checks](../../design/upgrade-interruption-review.md#parent-supervision-on-27-december).
+
+At `555f6a3d3` the hosted tests must verify grant scope, asynchronous
+revocation, retirement after reaping and refusal after owner loss during
+readiness. The [timer comparison](../../../internal/hostruntime/r8_create_timing_test.go)
+at `91b8f2aed` exercises 156 synthetic timer prefixes and their legacy
+projections through the Python R8 reviewer. It also requires 16 invalid
+events to fail. These results await CI. Installed interruption, rollback
+and release decisions remain open.

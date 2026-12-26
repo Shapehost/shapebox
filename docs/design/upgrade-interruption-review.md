@@ -1530,3 +1530,25 @@ The exec test exercises the transport with a fixture handler. Installed
 launch, independent operator and listener access to the observed files,
 continuous service exclusion, trust provisioning and the interruption
 drill remain open. Keep the installed restrictions in place.
+
+## Parent supervision on 27 December
+
+The private [launch scope](../../internal/serviceinstall/upgrade_launch_scope_linux.go)
+binds the signed proposal and canonical host observation to the node,
+installation, generation, DATA identity, ordered services and deadlines.
+It checks rollback eligibility even if the candidate could have started
+before its journal entry. The independently supplied grant must match
+this scope. A matching proposal alone cannot prevent service starts.
+
+The [parent](../../internal/serviceinstall/upgrade_parent_linux.go)
+retains its executable and supervision socket through child exit. A
+failed stage exchange closes the stage socket. The child can still
+ask for bounded thaw while ownership remains intact. Loss of ownership
+cancels the child lifetime even during a blocked exchange. Retirement
+requires the child to have been reaped. A clean child exit cannot turn
+a refused exchange into successful admission.
+
+The Linux tests use synthetic grants. Actual exclusion must come from
+an independent owner that can prevent competing starts and notify the
+launcher immediately if its authority is lost. No installed command
+or external enforcement mechanism is enabled by these changes.
