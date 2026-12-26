@@ -74,7 +74,8 @@ def main(argv=None, runner=None):
         parser.add_argument('--' + name, required=True)
     for name in ('start-us', 'end-us'):
         parser.add_argument('--' + name, type=int, required=True)
-    parser.add_argument('--openssl', default=v4.build.MAC_OPENSSL)
+    parser.add_argument('--openssl', help='absolute trusted OpenSSL executable for the selected host')
+    parser.add_argument('--linux-go', help='absolute Go path selecting the Linux AMD64 B.1 verifier')
     v4.archive_options(parser)
     args = parser.parse_args(argv)
     try:

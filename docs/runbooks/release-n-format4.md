@@ -126,6 +126,15 @@ of 17 files, wrong-version refusal and scratch removal. This verifies
 release replay only. Keep any Android plan, its independent receipt and
 disk evidence separately. Rechecking grants no installation or signing authority.
 
+Use the same explicit `--linux-go "$LINUX_GO"` option for
+`release_n_lab02_install_v4.py`, Android qualification replay,
+`specs-v4`, `template-v4` and the [DR identity check](../reports/s32-current-dr-identity-2026-12-14.md).
+The Linux profile defaults to `/usr/bin/openssl`. Omitting the flag
+selects Darwin ARM64. Rebuild and independently pin the native
+[service plan verifier](#optional-comparison-with-the-generated-service-plan)
+on the review host. A changed verifier requires a new approval and replay
+digest. Keep the candidate and approval pins tied to the same build.
+
 ## Rehearse extraction on the Mac
 
 Keep the protected tools directory free of other writers. The

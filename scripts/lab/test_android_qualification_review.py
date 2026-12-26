@@ -66,13 +66,17 @@ class Review(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         if stdout is None:
             stdout = (self.receipt+'\n').encode()
-        with patch.object(tool.v4, 'review', return_value=self.plan), \
+        with patch.object(tool.v4, 'review', return_value=self.plan) as replay, \
                 patch.object(tool.subprocess, 'run', return_value=subprocess.CompletedProcess([], code, stdout)) as run, \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = tool.main(self.args)
         self.assertNotIn('private-', out.getvalue()+err.getvalue())
         if expected:
             self.assertEqual(status, 0)
+            for flag in ('linux-go', 'openssl'):
+                option = '--' + flag
+                value = self.args[self.args.index(option)+1] if option in self.args else None
+                self.assertEqual(getattr(replay.call_args.args[0], flag.replace('-', '_')), value)
             result = json.loads(out.getvalue())
             self.assertFalse(result['applicable'])
             self.assertEqual(result['initrd_sha256'], 'c'*64)
@@ -80,6 +84,12 @@ class Review(unittest.TestCase):
         else:
             self.assertEqual((status, out.getvalue()), (2, ''))
         return run
+
+    def test_linux_replay_keeps_openssl_selection(self):
+        self.args.extend(['--linux-go', '/trusted/go'])
+        self.invoke(True)
+        self.args.extend(['--openssl', '/trusted/openssl'])
+        self.invoke(True)
 
     def test_pinned_input_and_private_projection(self):
         run = self.invoke(True)

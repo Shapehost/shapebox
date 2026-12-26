@@ -26,9 +26,9 @@ Subcommands, in order:
                    the managed BusyBox row, release N's guest agent, and a candidate
                    other than every earlier one. Prints the pins block for the
                    Android pin PR.
-  specs-v4         Mac, offline: replay the approved Android service plan and
+  specs-v4         Offline: replay the approved Android service plan and
                    prepare three private registration specs. No dispatch.
-  template-v4      Mac, offline: repeat that review and bind a policy receipt
+  template-v4      Offline: repeat that review and bind a policy receipt
                    before preparing the isolated template. No dispatch.
   specs            Historical releases only, writes: a new 0700 directory with artifact-policy.json,
                    node-capacity.json and project-quota.json for the Android node and
@@ -451,8 +451,6 @@ def registration_v4(args, runner):
     require(ANDROID_INITRD_SHA, 'managed Android requires a pinned initrd')
     require(SHA.fullmatch(args.replay_sha256) and SHA.fullmatch(args.approval_sha256),
             'independent approval and review digests required')
-    if args.openssl is None:
-        args.openssl = v4.build.MAC_OPENSSL
     try:
         rows = candidate_rows_v4(args.candidate_metadata)
         plan = v4.review(args, runner or v4.build.Runner())
@@ -553,6 +551,7 @@ def main(argv=None, validator=default_validator, runner=None):
         p.add_argument('--tools', required=True)
         p.add_argument('--plan-verifier', type=Path, required=True)
         p.add_argument('--openssl')
+        p.add_argument('--linux-go', help='absolute Go path selecting the Linux AMD64 B.1 verifier')
     for p in (specs, template, specs_v4, template_v4):
         p.add_argument('--out', required=True, help='new absolute directory')
     for p in (specs, specs_v4):

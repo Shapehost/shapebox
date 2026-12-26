@@ -12942,3 +12942,26 @@ the two builder files from separately pinned Linux stdout. Across five
 focused Python suites 54 tests passed and the opt-in two-build test
 was skipped. A read-only builder preflight found a matching Paris hourly
 offer after 41 simulated rental and cleanup tests passed. No lease started.
+
+### Stopped hierarchy and Linux review profiles on 26 December
+
+At 69dd173f9 the [Linux service lock tests](https://github.com/Shapehost/shapebox/actions/runs/51958535312/job/160646274464)
+passed all six additional cgroup replacement cases. Both helper starts
+rejected supervisor and persistent group replacement. Both forwarding
+journal stages rejected replacement between reviews.
+
+At 246573b3d the [Linux handoff](https://github.com/Shapehost/shapebox/actions/runs/51959671789/job/160649837945)
+reproduced both builder files byte for byte from the two pinned outputs.
+The release record digest was
+`de8bbf7ac99c68c6e5fc7eb11fcf8236d02c59669efa05ef11a4ccec0b4b05ae`.
+The plan digest was
+`2e82d740f50e4af11bbf2cfae088525b1c688aae41c797cab7df7a09e9d07913`.
+The runner retained no artifacts.
+
+The [Linux verifier profile](../../runbooks/release-n-format4.md#relocate-a-linux-amd64-build)
+now reaches the installation review, Android qualification, registration
+file preparation and DR identity comparison. Five local suites passed
+127 tests with simulated release inputs. Linux CI now checks a synthetic
+DR identity against the relocated build. This gives no installed DR or
+Android acceptance. The separate loose disk review and pin changes
+remain outstanding.

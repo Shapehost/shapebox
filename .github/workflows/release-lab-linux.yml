@@ -9,6 +9,9 @@ on:
       - scripts/ci/release-lab-linux.sh
       - scripts/lab/release_n_build.py
       - scripts/lab/release_n_extract.py
+      - scripts/lab/release_n_dr_review.py
+      - scripts/lab/release_n_lab02_install_v4.py
+      - scripts/lab/android_qualification_review.py
       - scripts/lab/build-guest-initramfs.py
       - scripts/lab/release_n_android.py
       - scripts/lab/android_disposable_builder.py

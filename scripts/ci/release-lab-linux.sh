@@ -42,6 +42,23 @@ common+=(--tools "$root/retained")
 "${build[@]}" check "${source_args[@]}" "${common[@]}" >"$root/relocated"
 cmp "$root/record" "$root/relocated"
 echo 'Relocated Linux release verified against original stdout (19 files)'
+# Synthetic path map only. This exercises the real Linux verifier against
+# the copied artifacts and makes no claim about an installed DR host.
+observation=$(mktemp -d /tmp/shapebox-identity.XXXXXXXX)
+python3 -IB - "$root" "$observation" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+files = json.loads((root / 'record').read_bytes())['manifest_files']
+identities = {'/opt/shapebox/bin/' + name: files['bin/' + name]
+              for name in ('control-plane', 'control-plane-recovery', 'shapebox')}
+(Path(sys.argv[2]) / 'identity.json').write_text(json.dumps({'release_sha256': identities}))
+PYTHON
+python3 -IB scripts/lab/release_n_dr_review.py "${common[@]}" --observation-dir "$observation" >"$root/dr-review"
+rm "$observation/identity.json"
+rmdir "$observation"
+echo 'Linux verifier accepted the synthetic recovery identity map'
 mkdir "$root/stage"
 python3 -IB scripts/lab/release_n_extract.py "${common[@]}" \
   --guest-agent-out "$root/stage/guest-agent" | tee "$root/extraction"

@@ -687,7 +687,7 @@ the [capacity plan](../design/android-host-capacity-plan.md#template-promotion-d
 
 ### Prepare format 4 Android registration offline
 
-**Hold registration.** These Mac commands prepare private files for review.
+**Hold registration.** These offline commands prepare private files for review.
 They perform no enrollment, policy change, quota change or template registration.
 The Android pin PR must supply the qualifying node's actual initrd digest for
 this managed restore path. An empty initrd pin refuses.
@@ -709,7 +709,11 @@ from that control plane as `NODES`. For a shared control plane replace
 `--standalone-install` with `--linux-node "$LINUX_NODE" --linux-project "$LW_PROJECT"`.
 Use private 0600 inputs, fresh absolute output directories and a trusted
 parent with no concurrent writers. In Bash, using the default OpenSSL path,
-prepare the policy, capacity and quota together.
+prepare the policy, capacity and quota together. For a Linux AMD64
+release, append `review+=(--linux-go "$LINUX_GO")` after defining the
+array and before invoking either command. Use the same trusted Go path
+as for B.1. Both commands require a separate loose disk review. A
+different build record still requires independently reviewed Android pins.
 
 ```bash
 review=(--fixture "$FIXTURE" --approval-sha256 "$APPROVAL_SHA256"
