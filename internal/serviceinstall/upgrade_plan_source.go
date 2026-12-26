@@ -53,10 +53,13 @@ func (a upgradeReleaseArchive) matches(ctx context.Context, proof upgradePlanEvi
 type upgradeCurrentSource struct {
 	// Provisioned separately from the journal, inventory and release catalog.
 	rollbackSource legacyNodeSource
-	Initial        upgradeInitialInstall
-	Releases       map[string]upgradeReleaseArchive
-	NodeID         string
-	Witness        ed25519.PublicKey
+	// Trusted source manifest to agent digest. Each completed upgrade can
+	// change the current source, so retain pins for earlier restarts too.
+	modernSources map[string]string
+	Initial       upgradeInitialInstall
+	Releases      map[string]upgradeReleaseArchive
+	NodeID        string
+	Witness       ed25519.PublicKey
 	// Fetch must honor the review context on both witness reads.
 	Fetch func(ctx context.Context, node string, challenge [32]byte) (upgradeCurrentReply, error)
 	// Set only on the first-delivery reader's private copy.
@@ -451,7 +454,19 @@ func (s upgradeCurrentSource) verifyHistoryAfterPin(ctx context.Context, scan up
 	return used, nil
 }
 
+func (s upgradeCurrentSource) modernSource(manifest string) modernNodeSource {
+	return modernNodeSource{manifest: manifest, agent: s.modernSources[manifest]}
+}
+
 func (s upgradeCurrentSource) boundedPins() bool {
+	if len(s.modernSources) > maxUpgradeCatalogEntries {
+		return false
+	}
+	for manifest, agent := range s.modernSources {
+		if len(manifest) != 64 || len(agent) != 64 || !validHash(manifest) || !validHash(agent) || manifest == s.rollbackSource.manifest {
+			return false
+		}
+	}
 	if len(s.Witness) != ed25519.PublicKeySize || len(s.Releases) > maxUpgradeCatalogEntries {
 		return false
 	}
@@ -465,6 +480,7 @@ func (s upgradeCurrentSource) boundedPins() bool {
 
 func (s upgradeCurrentSource) clonePins() upgradeCurrentSource {
 	s.Witness = slices.Clone(s.Witness)
+	s.modernSources = maps.Clone(s.modernSources)
 	s.Releases = maps.Clone(s.Releases)
 	for digest, archive := range s.Releases {
 		archive.Key = slices.Clone(archive.Key)
@@ -495,6 +511,9 @@ func (s upgradeCurrentSource) verifySnapshotHistory(ctx context.Context, r upgra
 // or to validate an unsigned candidate before independent review.
 func (s upgradeCurrentSource) replaySnapshot(ctx context.Context, snapshot upgradeSnapshot, proofs []string, scan upgradeScanner) (verifiedUpgradeHistory, error) {
 	var zero verifiedUpgradeHistory
+	if !s.boundedPins() {
+		return zero, ErrRecoveryRequired
+	}
 	inv := upgradeInventory{NodeID: s.NodeID}
 	used := make(upgradeConsumption)
 	pins, err := s.initialPins(ctx, snapshot)
@@ -538,7 +557,7 @@ func (s upgradeCurrentSource) replaySnapshot(ctx context.Context, snapshot upgra
 		manifest, err := release.Canonical(proof.Manifest)
 		targetManifestSHA256 := hash(manifest)
 		archive := s.Releases[targetManifestSHA256]
-		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advanceHistory(proof, a, s.Initial, targetManifestSHA256, s.rollbackSource, rollback, records["plan.json"]) {
+		if err != nil || !archive.independent(pins.nonPublishers) || !archive.matches(ctx, proof.upgradePlanEvidence) || !pins.advancePinnedHistory(proof, a, s.Initial, targetManifestSHA256, s.rollbackSource, s.modernSource(pins.manifestSHA256), rollback, records["plan.json"]) {
 			return upgradeReplayAttempt{}, ErrRecoveryRequired
 		}
 		used[a.Intent.AuthorizationSHA256] = a.AuthorizationID

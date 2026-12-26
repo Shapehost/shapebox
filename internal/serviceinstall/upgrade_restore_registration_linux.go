@@ -9,24 +9,6 @@ import (
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
-// Independently pin a source release known to implement the controlled
-// rollback protocol. Compatibility metadata alone says nothing about it.
-// After a completed upgrade the current source can differ from the install.
-type modernNodeSource struct {
-	manifest, agent string
-}
-
-func (s modernNodeSource) matches(pins upgradeHistoryPins, proof upgradeHistoricalProof, plan upgradeJournalPlan) bool {
-	if pins.sourceWithoutCompat || !validHash(s.manifest) || !validHash(s.agent) ||
-		s.manifest != pins.manifestSHA256 || s.manifest == plan.Binding.ManifestSHA256 ||
-		s.agent != proof.Installed.Agent.SHA256 || s.agent != proof.Generation.HelperSHA256 || proof.Compat == nil {
-		return false
-	}
-	// A candidate start can precede its durable record.
-	disposition, err := rollbackDisposition(proof, 7)
-	return err == nil && disposition == upgradeInspectBackups
-}
-
 // Project the stopped writer's request for independent operator review.
 // The caller supplies the authenticated current issuer head, startHealthPins,
 // and the fresh cgroup inode and expected digest from restored helper review.

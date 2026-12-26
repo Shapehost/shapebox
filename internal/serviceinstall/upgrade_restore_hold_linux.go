@@ -23,6 +23,9 @@ type modernRollbackHold struct {
 	authorize    func(context.Context, int, string) error
 	confirm      func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error)
 	release      func(context.Context, upgradegrant.RollbackHeartbeatConfirmation) error
+	window       nodeJournalWindow
+	journal      string
+	units        runningUpgradeUnits
 	attempted    bool
 	confirmation upgradegrant.RollbackHeartbeatConfirmation
 }
@@ -68,13 +71,24 @@ func (h *modernRollbackHold) verify(ctx context.Context, proof upgradeHistorical
 		want.CgroupInode = g.Generation.CgroupInode
 		return reflect.DeepEqual(want, g.Generation)
 	}
+	var window nodeJournalWindow
+	var journal string
+	capture := func(ctx context.Context, b nodeHealthBaseline, w nodeJournalWindow) (uint64, error) {
+		return reader.checkWindow(ctx, b, w, func(checked nodeJournalWindow, raw []byte) error {
+			if checked.verify(raw) != nil {
+				return ErrRecoveryRequired
+			}
+			window, journal = checked, string(raw)
+			return nil
+		})
+	}
 	// Each comparison surrounds the generation and journal reads with both
 	// process observations. Keep the same invocation across all three.
 	sample := func() bool {
 		if !intact() {
 			return false
 		}
-		got, e := b.reviewWindow(step, proof, plan, reader, reader.check, func(current context.Context, inspect func(runningUpgradeUnits) error) (string, error) {
+		got, e := b.reviewWindow(step, proof, plan, reader, capture, func(current context.Context, inspect func(runningUpgradeUnits) error) (string, error) {
 			return h.live.compareProcesses(current, proof.Installed, helper.bootID, helper.process.executable, accept, func(u runningUpgradeUnits) error {
 				if u.node.MainPID != pid || u.node.started < h.dispatch || u.helper != helper.helper || u.forwarding != helper.forwarding ||
 					u.process != helper.process || u.nodeProcess.start <= helper.process.start || pinned.node.MainPID != 0 && pinned != u {
@@ -99,6 +113,7 @@ func (h *modernRollbackHold) verify(ctx context.Context, proof upgradeHistorical
 		!sample() || h.release(step, c) != nil || !sample() {
 		return zero, ErrRecoveryRequired
 	}
-	h.confirmation = c
+	h.confirmation = canonicalRollbackConfirmation(c)
+	h.units, h.window, h.journal = pinned, window, journal
 	return pinned, nil
 }

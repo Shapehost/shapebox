@@ -1564,3 +1564,34 @@ absence. The installer may retire the exact selector only after verifying
 a durable successful receipt under continued exclusion. A directory sync
 failure after removal leaves durability uncertain. Never repeat the start
 or infer successful retirement from absence alone.
+
+### Retaining independent evidence for a modern rollback
+
+The receipt remains an operational record. It contains neither private
+journal messages nor administrator credentials. The separate
+[observation store](../../internal/serviceinstall/upgrade_rollback_storage.go)
+preserves version 1 bytes for legacy observations. Version 2 includes
+the control-plane confirmation in addition to the pre-start anchor,
+dispatch time, journal window, historical proof and exact receipt.
+Retain its digest independently. A failed write or uncertain sync cannot
+supply that digest for recovery.
+
+Each reader needs its own trusted mapping from source manifest digest to
+the agent digest that implements controlled restart. Replay checks the
+source in effect at that attempt, including after an earlier upgrade.
+A manifest cannot select both protocols. A missing confirmation cannot
+turn a modern restart into a legacy restart.
+
+Before and after signing or advancing the inventory head, the
+[signer](../../internal/serviceinstall/upgrade_rollback_witness.go)
+compares the observation to a separately retained operator confirmation.
+It rechecks the issuer head, receipt predecessor, restored generation,
+rollback intent and invocation. A mismatch after promotion requires
+recovery. The signer cannot infer the outcome from a lost reply or
+compensate by writing an older head.
+
+The receipt writer checks the independent observation between live
+process samples on both sides of publication. It retires the selector
+only after file and directory sync and final checks. These internal
+interfaces still require a configured operator evidence provider and
+installed dispatch. Keep envelope apply disabled.

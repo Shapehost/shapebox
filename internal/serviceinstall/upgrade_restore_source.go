@@ -31,3 +31,26 @@ func (source legacyNodeSource) matches(pins upgradeHistoryPins, initial upgradeI
 	_, _, ok := pins.target(proof.upgradePlanEvidence, initial)
 	return ok
 }
+
+// Independently pin a source release known to implement the controlled
+// rollback protocol. Compatibility metadata alone says nothing about it.
+// After a completed upgrade the current source can differ from the install.
+type modernNodeSource struct {
+	manifest, agent string
+}
+
+func (s modernNodeSource) matches(pins upgradeHistoryPins, proof upgradeHistoricalProof, plan upgradeJournalPlan) bool {
+	if pins.sourceWithoutCompat || !validHash(s.manifest) || !validHash(s.agent) ||
+		s.manifest != pins.manifestSHA256 || s.manifest == plan.Binding.ManifestSHA256 ||
+		s.agent != proof.Installed.Agent.SHA256 || s.agent != proof.Generation.HelperSHA256 || proof.Compat == nil ||
+		!pins.matches(proof.upgradePlanEvidence) || plan.Version != 1 || proof.IntentTime.Before(plan.Authorization.Payload.IssuedAt) {
+		return false
+	}
+	auth, err := json.Marshal(plan.Authorization)
+	if err != nil || validateUpgradePlanAuthority(plan.Binding, auth, proof.upgradePlanEvidence, proof.IntentTime) != nil {
+		return false
+	}
+	// A candidate start can precede its durable record.
+	disposition, err := rollbackDisposition(proof, 7)
+	return err == nil && disposition == upgradeInspectBackups
+}

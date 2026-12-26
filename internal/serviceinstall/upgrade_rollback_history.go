@@ -24,14 +24,27 @@ func decodeSettledReceipt(raw string) (upgradeJournalReceipt, *upgradegrant.Roll
 // Only the signed snapshot reader and its independent responder have the
 // installation and publisher evidence needed to accept a full rollback.
 func (pins *upgradeHistoryPins) advanceHistory(proof upgradeHistoricalProof, a upgradeReplayAttempt, initial upgradeInitialInstall, targetManifest string, source legacyNodeSource, r *upgradegrant.RollbackReceipt, rawPlan string) bool {
+	return pins.advancePinnedHistory(proof, a, initial, targetManifest, source, modernNodeSource{}, r, rawPlan)
+}
+
+func (pins *upgradeHistoryPins) advancePinnedHistory(proof upgradeHistoricalProof, a upgradeReplayAttempt, initial upgradeInitialInstall, targetManifest string, legacy legacyNodeSource, modern modernNodeSource, r *upgradegrant.RollbackReceipt, rawPlan string) bool {
 	next := *pins
 	if !next.advance(proof, a, initial, targetManifest) {
 		return false
 	}
 	if r != nil {
 		var plan upgradeJournalPlan
-		if !canonicalUpgradeRecord(rawPlan, &plan) || !source.matches(*pins, initial, proof, plan) ||
+		if !canonicalUpgradeRecord(rawPlan, &plan) ||
 			proof.IntentTime.Before(plan.Authorization.Payload.IssuedAt) || !pins.matchesRollback(proof, plan.Binding, r) {
+			return false
+		}
+		// Choose the protocol from the authenticated source history. The
+		// independent signer checks the corresponding heartbeat evidence.
+		if pins.sourceWithoutCompat {
+			if !legacy.matches(*pins, initial, proof, plan) {
+				return false
+			}
+		} else if !modern.matches(*pins, proof, plan) || !r.VerifiedAt.Before(proof.CertificateExpires) {
 			return false
 		}
 		next.lastObservationFloor = r.VerifiedAt

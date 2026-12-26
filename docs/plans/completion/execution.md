@@ -12227,3 +12227,19 @@ execution of the 23 registration, 27 running review, 22 retirement and
 two selector timing cases remains pending. Live dispatch, the operator
 connection, terminal receipt integration and installed trials remain open.
 No installed service or lab state changed.
+
+### S08 independent rollback evidence, 26 December
+
+At `d71ddfb4e`, the [node-client job](https://github.com/Shapehost/shapebox/actions/runs/51918151931/job/160518809849)
+passed all 25 held heartbeat cases. The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51918151931/job/160518809903)
+passed 28 selector and 24 channel cases. These counts precede the
+retirement and timing changes in `149d56366`.
+
+The [retained evidence implementation](../../design/upgrade-report.md#retaining-independent-evidence-for-a-modern-rollback)
+passed 14 modern history cases, 14 signer and promotion cases and
+15 storage cases, including a separate writer process and cold reopen.
+Focused race tests also passed for legacy replay and successors, both
+release catalogs and issuer review. Linux AMD64 serviceinstall tests
+compiled and vet passed. The 19 Linux receipt cases still need hosted
+execution. The independent operator store, installed dispatch and live
+recovery remain unverified. No gate changed.

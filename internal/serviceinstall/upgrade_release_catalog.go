@@ -46,7 +46,10 @@ func (s upgradeCurrentSource) withReleaseCatalog(ctx context.Context, index io.R
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	s.Witness = bytes.Clone(s.Witness)
+	if !s.boundedPins() {
+		return zero, ErrRecoveryRequired
+	}
+	s = s.clonePins()
 	// Reuse the responder's separation check for the entire catalog,
 	// including historical publishers and retired execution keys.
 	roles := upgradeIssuerResponder{
