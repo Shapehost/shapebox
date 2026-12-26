@@ -13163,3 +13163,13 @@ The [new regression job](https://github.com/Shapehost/shapebox/actions/runs/5196
 passed on `af840206a`, including the privileged disconnect, scheduled
 managed role, both 132-table comparisons and scratch name and OID checks.
 Both jobs stopped their two temporary clusters.
+
+## S08 resource continuity during candidate recovery on 26 December
+
+The [failed helper review](../../design/upgrade-interruption-review.md#failed-helper-continuity-on-26-december)
+preserves the original target hierarchy across rollback intent. Linux
+AMD64 vet and test compilation passed. The Linux suite requires 11 new
+continuity cases, four recovery refusals with zero stop calls and two
+wrong-digest refusals. Runtime results are pending. The stopped probe
+cannot establish candidate-specific failure and the installed action
+remains disabled for resource envelopes.

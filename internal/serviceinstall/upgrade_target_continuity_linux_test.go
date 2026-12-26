@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,9 @@ func TestTargetResourceContinuity(t *testing.T) {
 		"source", "stamp", "changed_process", "invocation", "device", "original_group", "other_group",
 		"advance_during_probe", "regress_during_probe", "late_limit", "late_invocation",
 		"replaced_supervisor", "replaced_persistent",
+		"failed_advance", "failed_missing_target", "failed_missing_identity", "failed_zero_identity",
+		"failed_verified", "failed_wrong_link", "failed_pending", "failed_reopen",
+		"failed_replaced_supervisor", "failed_changed_invocation", "failed_intent_during_probe",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newUpgradeFixture(t)
@@ -108,6 +112,9 @@ func TestTargetResourceContinuity(t *testing.T) {
 					if name == "advance_during_probe" && probes == 1 {
 						tail.Records["helper_verified.json"] = verified
 					}
+					if name == "failed_intent_during_probe" && probes == 2 {
+						addRollbackIntent(t, tail, "helper_started")
+					}
 					if name == "regress_during_probe" && probes == 4 {
 						delete(tail.Records, "helper_verified.json")
 					}
@@ -119,6 +126,66 @@ func TestTargetResourceContinuity(t *testing.T) {
 						Snapshot: installer.Snapshot{BootID: g.BootID, DataDir: f.e.Installed.Config.Installer.DataDir, ObservedAt: f.now, Status: "Blocked"},
 					}, nil
 				},
+			}
+			if strings.HasPrefix(name, "failed_") {
+				// Pin the target hierarchy under the ordinary forward review.
+				// Failure handling must use the same sample on both sides of intent.
+				r.target = &targetResourcePin{sample, dev, ino, target}
+				journalOK(t, r.compare(t.Context(), root, prior, tail))
+				pinned = *r.identity
+				if pinned.groups[2] != ino || scans != 2 || probes != 1 {
+					t.Fatal("missing initial target observation")
+				}
+				r.failedTarget = true
+				switch name {
+				case "failed_advance":
+					journalOK(t, r.compare(t.Context(), root, prior, tail))
+					addRollbackIntent(t, tail, "helper_started")
+					journalOK(t, r.compare(t.Context(), root, prior, tail))
+					if *r.identity != pinned || scans != 6 || probes != 3 {
+						t.Fatal("incomplete failed target review", scans, probes)
+					}
+					return
+				case "failed_missing_target":
+					r.target = nil
+				case "failed_missing_identity":
+					r.identity = nil
+				case "failed_zero_identity":
+					r.identity = &stoppedResourceIdentity{}
+					pinned = stoppedResourceIdentity{}
+				case "failed_verified":
+					tail.Records["helper_verified.json"] = verified
+				case "failed_wrong_link":
+					addRollbackIntent(t, tail, "swap_intent")
+				case "failed_intent_during_probe":
+					// The probe adds the otherwise valid intent between reads.
+				default:
+					addRollbackIntent(t, tail, "helper_started")
+					switch name {
+					case "failed_pending":
+						tail.Pending = upgradeMarkerPresent
+					case "failed_reopen":
+						tail.Reopen = upgradeMarkerPresent
+					case "failed_replaced_supervisor":
+						replaceContinuityLeaf(t, dir, "replaced_supervisor", pinned)
+					case "failed_changed_invocation":
+						sample.helper.invocation = "1123456789abcdef0123456789abcdef"
+					}
+				}
+				if err := r.compare(t.Context(), root, prior, tail); err != ErrRecoveryRequired {
+					t.Fatal("accepted uncertain failed target", err)
+				}
+				wantScans, wantProbes := 2, 1
+				switch name {
+				case "failed_replaced_supervisor", "failed_changed_invocation":
+					wantScans = 3
+				case "failed_intent_during_probe":
+					wantScans, wantProbes = 4, 2
+				}
+				if scans != wantScans || probes != wantProbes || r.identity != nil && *r.identity != pinned {
+					t.Fatal("unexpected failed target refusal", scans, probes)
+				}
+				return
 			}
 			expected, err := expectedUpgradeGeneration(plan, tail.Proof, false, ino)
 			journalOK(t, err)

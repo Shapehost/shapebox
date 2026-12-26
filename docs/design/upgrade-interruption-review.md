@@ -1302,3 +1302,20 @@ A missing callback, cancellation or changed observation stops dispatch.
 These checks do not authorize an envelope installation. A full generation
 is still required before release. Safe treatment of failed stopped stack
 probes and installed interruption evidence remain open.
+
+## Failed helper continuity on 26 December
+
+The active [writer](../../internal/serviceinstall/upgrade_writer_stack_linux.go)
+retains its first target process and resource hierarchy while the node
+is stopped. The [candidate stop](../../internal/serviceinstall/upgrade_candidate_restore_linux.go)
+requires that same hierarchy before and after the rollback intent write
+and during both final live helper samples. The writer supplies the
+expected journal snapshot to each check. The only allowed advance is
+from `helper_started` to an authenticated `rollback_intent` linked to
+that exact prefix. Ordinary target review still rejects rollback tails.
+
+A missing sample, a changed invocation, a replaced cgroup or uncertainty
+after appending intent stops recovery before dispatch. The existing
+stopped-stack digest has no independent negative result that identifies
+a failed candidate. Even a well-formed digest from the original generation
+cannot authorize a stop. Installed envelope apply remains disabled.

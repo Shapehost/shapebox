@@ -50,7 +50,9 @@ func (in upgradeCompletionInput) writerStack(root *os.File, proof upgradeHistori
 	// Separate writerStack instances belong to separate helper starts.
 	// Within one start, retain the first full sample across journal advances.
 	var identity stoppedResourceIdentity
-	return stoppedStackReview{probe: stoppedHelperStack, continuity: func(ctx context.Context, first stoppedUpgradeUnits, dev, ino uint64) error {
+	var initial stoppedUpgradeUnits
+	var prefix map[string]string
+	stack := stoppedStackReview{probe: stoppedHelperStack, continuity: func(ctx context.Context, first stoppedUpgradeUnits, dev, ino uint64) error {
 		expected := current()
 		tail, err := in.stackTail(ctx, proof, plan, expected, restored, protected)
 		if err != nil {
@@ -69,7 +71,39 @@ func (in upgradeCompletionInput) writerStack(root *os.File, proof upgradeHistori
 		if _, err := in.stackTail(ctx, proof, plan, expected, restored, protected); err != nil || current() != expected || !stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
 			return ErrRecoveryRequired
 		}
+		if !restored && prefix == nil && len(tail.Records) == 9 {
+			initial, prefix = first, maps.Clone(tail.Records)
+		}
 		identity = pending
 		return nil
 	}}
+	if !restored {
+		// This callback only rechecks continuity. It cannot classify a probe
+		// failure or give the writer permission to stop a helper.
+		stack.failedResources = func(ctx context.Context, expected *upgradeJournalSnapshot, first stoppedUpgradeUnits, dev, ino uint64) error {
+			if prefix == nil || expected == nil || len(expected.attempts) == 0 || !first.sameStoppedStart(initial, proof.Host.MemoryTotalBytes) {
+				return ErrRecoveryRequired
+			}
+			records := expected.records[expected.attempts[len(expected.attempts)-1]]
+			_, rollback := records["rollback_intent.json"]
+			tail, err := in.stackTail(ctx, proof, plan, expected, rollback, protected)
+			if err != nil {
+				return ErrRecoveryRequired
+			}
+			forward := maps.Clone(tail.Records)
+			delete(forward, "rollback_intent.json")
+			if !maps.Equal(prefix, forward) {
+				return ErrRecoveryRequired
+			}
+			retained := identity
+			if checkTargetResources(root, in.settled, tail, original, in.target, &retained, true)(ctx, first, dev, ino) != nil || retained != identity {
+				return ErrRecoveryRequired
+			}
+			if _, err := in.stackTail(ctx, proof, plan, expected, rollback, protected); err != nil || !stoppedUpgradeRoot(root) || upgradeReviewExpired(ctx) {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+	}
+	return stack
 }

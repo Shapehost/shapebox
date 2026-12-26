@@ -419,7 +419,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			return swapCheck(step)
 		}
 		stop := candidateStop(pin, proof, installed, failed.process, fleet, swapCheck)
-		restored, sample, e := recoverStartedCandidate(ctx, roots, files, forms, in, proof, plan, started, halted, failed, inode, stop, revalidate, installedSwapReload())
+		restored, sample, e := recoverStartedCandidate(ctx, roots, files, forms, in, proof, plan, started, halted, failed, inode, stop, revalidate, installedSwapReload(), health.stack.failedResources)
 		if e != nil || restartFrom(ctx, restored, sample, inode) != nil {
 			return zero, ErrRecoveryRequired
 		}

@@ -16,12 +16,15 @@ import (
 )
 
 func TestRecoverStartedCandidate(t *testing.T) {
-	for _, fault := range []string{"success", "intent", "lost_reply", "late_journal", "verify", "reload", "reload_authority", "reload_marker", "reload_files"} {
+	for _, fault := range []string{"success", "missing_resources", "resources_before_append", "resources_after_append", "resources_before_stop", "intent", "lost_reply", "late_journal", "verify", "reload", "reload_authority", "reload_marker", "reload_files"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx := t.Context()
 			c := newLockedCatalogFixture(t, "initial")
 			data := c.j.data
 			prior, tail := interruptedUpgradeFixture(t, c.f, 8)
+			if tail.Proof.Generation.ResourceEnvelope == nil {
+				t.Fatal("candidate fixture requires a resource envelope")
+			}
 			pins, err := c.s.initialPins(ctx, upgradeSnapshot{
 				InstallIntentSHA256:  hash(installIntentBytes(tail.Proof.Installed)),
 				InstallReceiptSHA256: c.f.b.FromReceiptSHA256,
@@ -100,12 +103,48 @@ func TestRecoverStartedCandidate(t *testing.T) {
 			if fault == "intent" {
 				reopen()
 			}
-			var stops, reloads int
+			var stops, reloads, runningReads int
+			var snapshots []bool
+			// The initial observation and the pre-append check see the
+			// candidate prefix. The durable append and both stop samples
+			// must see the exact rollback intent.
+			wantSnapshots := []bool{false, false, true, true, true}
+			resources := func(step context.Context, expected *upgradeJournalSnapshot, units stoppedUpgradeUnits, device, inode uint64) error {
+				if step.Err() != nil || stops != 0 || runningReads != len(snapshots)+1 || expected == nil ||
+					units != candidate || device != tail.Proof.Generation.CgroupDevice || inode != 4 {
+					t.Fatal("resource check outside the pinned candidate observation")
+				}
+				appended := expected.records[tail.Directory]["rollback_intent.json"] != ""
+				snapshots = append(snapshots, appended)
+				if len(snapshots) > len(wantSnapshots) || !slices.Equal(snapshots, wantSnapshots[:len(snapshots)]) {
+					t.Fatal("unexpected candidate journal transition", snapshots)
+				}
+				if !appended && !reflect.DeepEqual(expected, held) {
+					t.Fatal("changed candidate prefix trusted before append")
+				}
+				if fault != "intent" {
+					current, e := scanUpgradeRecords(data)
+					journalOK(t, e)
+					if !reflect.DeepEqual(expected, current) {
+						t.Fatal("resource check used stale journal")
+					}
+				}
+				if fault == "resources_before_append" && len(snapshots) == 2 ||
+					fault == "resources_after_append" && len(snapshots) == 3 ||
+					fault == "resources_before_stop" && len(snapshots) == 5 {
+					return ErrRecoveryRequired
+				}
+				return nil
+			}
+			if fault == "missing_resources" {
+				resources = nil
+			}
 			h := helperStop{
 				before: func(context.Context) (stoppedUpgradeUnits, error) {
 					if stops != 0 {
 						t.Fatal("running read after stop")
 					}
+					runningReads++
 					return candidate, nil
 				},
 				check: func(context.Context) error {
@@ -121,6 +160,9 @@ func TestRecoverStartedCandidate(t *testing.T) {
 					return 120, nil
 				},
 				stop: func(step context.Context) error {
+					if !slices.Equal(snapshots, wantSnapshots) || runningReads != len(snapshots) {
+						t.Fatal("stop without resource continuity", snapshots)
+					}
 					stops++
 					if deadline, ok := step.Deadline(); !ok || time.Until(deadline) > 40*time.Second || stops != 1 {
 						t.Fatal("unbounded or repeated stop")
@@ -185,7 +227,7 @@ func TestRecoverStartedCandidate(t *testing.T) {
 				}
 				return nil
 			}
-			after, sample, err := recoverStartedCandidate(ctx, roots, *files, swapped, in, tail.Proof, plan, held, previous, candidate, 4, h, revalidate, manager)
+			after, sample, err := recoverStartedCandidate(ctx, roots, *files, swapped, in, tail.Proof, plan, held, previous, candidate, 4, h, revalidate, manager, resources)
 			if fault == "success" {
 				journalOK(t, err)
 				current, e := scanUpgradeRecords(data)
@@ -197,7 +239,28 @@ func TestRecoverStartedCandidate(t *testing.T) {
 				t.Fatal("unsafe recovery result", err)
 			}
 			wantReload := fault == "success" || fault == "reload" || fault == "reload_authority" || fault == "reload_marker" || fault == "reload_files"
-			if (stops == 1) != (fault != "intent") || reloads > 1 || (reloads == 1) != wantReload {
+			wantStops := 1
+			switch fault {
+			case "intent":
+				wantStops = 0
+			case "missing_resources", "resources_before_append", "resources_after_append", "resources_before_stop":
+				wantStops = 0
+				wantReads := map[string]int{"missing_resources": 0, "resources_before_append": 2, "resources_after_append": 3, "resources_before_stop": 5}[fault]
+				if runningReads != wantReads || len(snapshots) != wantReads {
+					t.Fatal("wrong resource refusal boundary", runningReads, snapshots)
+				}
+				current, e := scanUpgradeRecords(data)
+				journalOK(t, e)
+				if wantReads < 3 {
+					if !reflect.DeepEqual(current, held) {
+						t.Fatal("journal changed before resource approval")
+					}
+				} else {
+					tail.Records = current.records[tail.Directory]
+					journalOK(t, checkUpgradeRollbackIntent(prior, tail))
+				}
+			}
+			if stops != wantStops || reloads > 1 || (reloads == 1) != wantReload {
 				t.Fatal("dispatch counts", stops, reloads)
 			}
 			raw, err := os.ReadFile(filepath.Join(dir, "receipt.json"))

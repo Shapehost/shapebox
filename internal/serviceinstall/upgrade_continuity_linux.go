@@ -59,13 +59,14 @@ type stoppedResourceIdentity struct {
 }
 
 type upgradeResourceReview struct {
-	identity *stoppedResourceIdentity
-	probe    upgradeNodeProbe
-	original upgradeHelperProcess
-	observe  func(context.Context) (stoppedUpgradeUnits, error)
-	clock    func() time.Time
-	restored *restoredResourcePin
-	target   *targetResourcePin
+	failedTarget bool
+	identity     *stoppedResourceIdentity
+	probe        upgradeNodeProbe
+	original     upgradeHelperProcess
+	observe      func(context.Context) (stoppedUpgradeUnits, error)
+	clock        func() time.Time
+	restored     *restoredResourcePin
+	target       *targetResourcePin
 }
 
 // The active writer supplies the original, authenticated rollback tail
@@ -108,6 +109,10 @@ type targetResourcePin struct {
 // from helper_started to helper_verified between calls, never during the
 // two observations of a single invocation.
 func targetResourceContinuity(root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess, target upgradeJournalStamp, identity *stoppedResourceIdentity) func(context.Context, stoppedUpgradeUnits, uint64, uint64) error {
+	return checkTargetResources(root, prior, tail, original, target, identity, false)
+}
+
+func checkTargetResources(root *os.File, prior upgradeReplayHistory, tail upgradeInterruptedTail, original upgradeHelperProcess, target upgradeJournalStamp, identity *stoppedResourceIdentity, failed bool) func(context.Context, stoppedUpgradeUnits, uint64, uint64) error {
 	var records map[string]string
 	if len(tail.Records) == 9 || len(tail.Records) == 10 {
 		records = maps.Clone(tail.Records)
@@ -122,7 +127,7 @@ func targetResourceContinuity(root *os.File, prior upgradeReplayHistory, tail up
 		}
 		r := upgradeResourceReview{
 			identity: identity, original: original, clock: time.Now, probe: installedWorkspaceProbe(installed),
-			target: &targetResourcePin{first, dev, ino, target},
+			target: &targetResourcePin{first, dev, ino, target}, failedTarget: failed,
 			observe: func(step context.Context) (stoppedUpgradeUnits, error) {
 				return observeStoppedUpgrade(step, installed.Agent.SHA256, installed)
 			},
@@ -134,6 +139,19 @@ func targetResourceContinuity(root *os.File, prior upgradeReplayHistory, tail up
 // Only the two rollback branches taken by the active writer can reach
 // Stage 1. The historical rollback reader also recognizes other prefixes.
 func (r upgradeResourceReview) checkPrefix(prior upgradeReplayHistory, tail upgradeInterruptedTail) error {
+	if r.failedTarget {
+		// The running target must already have been measured by this writer.
+		// Rollback intent never establishes a new resource baseline.
+		if r.target == nil || r.restored != nil || r.identity == nil || r.identity.groups[0] == 0 || r.identity.groups[2] != r.target.ino || r.target.ino == 0 || tail.Records["helper_started.json"] == "" {
+			return ErrRecoveryRequired
+		}
+		if len(tail.Records) == 10 {
+			return checkUpgradeRollbackIntent(prior, tail)
+		}
+		if len(tail.Records) != 9 {
+			return ErrRecoveryRequired
+		}
+	}
 	if r.restored != nil {
 		n := len(tail.Records) - 2 // Exclude the plan and rollback intent.
 		if r.target != nil || n != 6 && n != 8 {

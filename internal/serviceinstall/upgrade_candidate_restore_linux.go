@@ -9,7 +9,7 @@ import (
 
 // Called only by the writer that observed the failed generation probe.
 // The retained intent must cover the stop as well as file restoration.
-func recoverStartedCandidate(ctx context.Context, roots *upgradeServiceRoots, files upgradeFormFiles, swapped upgradeFormScan, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, started *upgradeJournalSnapshot, previous stoppedGroupSample, candidate stoppedUpgradeUnits, inode uint64, h helperStop, revalidate func(context.Context) error, manager upgradeSwapReload) (*restoredSwap, stoppedGroupSample, error) {
+func recoverStartedCandidate(ctx context.Context, roots *upgradeServiceRoots, files upgradeFormFiles, swapped upgradeFormScan, in upgradeCompletionInput, proof upgradeHistoricalProof, plan upgradeJournalPlan, started *upgradeJournalSnapshot, previous stoppedGroupSample, candidate stoppedUpgradeUnits, inode uint64, h helperStop, revalidate func(context.Context) error, manager upgradeSwapReload, resources func(context.Context, *upgradeJournalSnapshot, stoppedUpgradeUnits, uint64, uint64) error) (*restoredSwap, stoppedGroupSample, error) {
 	var zero stoppedGroupSample
 	if upgradeReviewExpired(ctx) || roots == nil || in.stage == nil || in.stage.data != roots.data || files.backups != in.backups || files.units != roots.units.pin || files.config != roots.config.pin || started == nil || len(started.attempts) == 0 || h.check == nil || revalidate == nil || !roots.intact() || !in.stage.intact() {
 		return nil, zero, ErrRecoveryRequired
@@ -36,20 +36,37 @@ func recoverStartedCandidate(ctx context.Context, roots *upgradeServiceRoots, fi
 		}
 		return review(step)
 	}
+	expected := started
+	envelope := proof.Generation.ResourceEnvelope != nil
+	if envelope != installed.Config.ResourceEnvelope || envelope != (resources != nil) || h.before == nil {
+		return nil, zero, ErrRecoveryRequired
+	}
+	if envelope {
+		before := h.before
+		h.before = func(step context.Context) (stoppedUpgradeUnits, error) {
+			live, err := before(step)
+			if err != nil || !live.sameStoppedStart(candidate, proof.Host.MemoryTotalBytes) || resources(step, expected, live, proof.Generation.CgroupDevice, inode) != nil || upgradeReviewExpired(step) {
+				return stoppedUpgradeUnits{}, ErrRecoveryRequired
+			}
+			return live, nil
+		}
+	}
 	var intentAt time.Time
 	var held *upgradeJournalSnapshot
 	intent := func(step context.Context, stable func(context.Context) error) (func(context.Context) error, error) {
-		updated, e := recordRollbackIntent(step, in.stage, started, proof, plan, func(current context.Context) error {
+		updated, _, e := appendCheckedJournal(step, in.stage, started, proof, plan, 8, true, func(current context.Context, snapshot *upgradeJournalSnapshot) error {
+			expected = snapshot
 			if revalidate(current) != nil {
 				return ErrRecoveryRequired
 			}
 			return stable(current)
-		}, (*os.File).Sync)
+		}, (*os.File).Sync, nil)
 		if e != nil || updated == nil {
 			return nil, ErrRecoveryRequired
 		}
 		intentAt = time.Now().UTC()
 		held = updated
+		expected = updated
 		return func(current context.Context) error {
 			live, e := scanUpgradeRecords(roots.data)
 			if e != nil || !reflect.DeepEqual(live, held) || upgradeReviewExpired(current) {

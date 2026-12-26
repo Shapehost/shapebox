@@ -13,8 +13,9 @@ import (
 // observer must authenticate the current journal phase and bind both
 // resource samples to the supplied process and cgroup at that phase.
 type stoppedStackReview struct {
-	probe      func(context.Context, int) (hostruntime.StoppedStackObservation, error)
-	continuity func(context.Context, stoppedUpgradeUnits, uint64, uint64) error
+	failedResources func(context.Context, *upgradeJournalSnapshot, stoppedUpgradeUnits, uint64, uint64) error
+	probe           func(context.Context, int) (hostruntime.StoppedStackObservation, error)
+	continuity      func(context.Context, stoppedUpgradeUnits, uint64, uint64) error
 }
 
 type helperHealthReview struct {
