@@ -158,6 +158,52 @@ func TestParseStatusIsStrict(t *testing.T) {
 	}
 }
 
+func TestAmbiguousHostStackEvidence(t *testing.T) {
+	for _, raw := range []string{
+		`{"version":1,"state":"unverified","state":"unbaselined"}`,
+		`{"version":1,"state":"unverified","st\u0061te":"unbaselined"}`,
+		`{"version":1,"State":"unbaselined"}`,
+	} {
+		if _, err := ParseStatus([]byte(raw)); err == nil {
+			t.Fatal("ambiguous heartbeat accepted", raw)
+		}
+	}
+
+	// Keep the signed-off stack digest valid under a last-value-wins
+	// decoder, including one that replaces invalid UTF-8 with U+FFFD.
+	stack := testStack()
+	stack.Kernel += "\uFFFD"
+	baseline, err := NewBaseline(stack, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(raw)
+	if b, err := DecodeBaseline(strings.NewReader(doc)); err != nil || b == nil || b.Stack != stack {
+		t.Fatal("valid baseline refused", err)
+	}
+	for name, damaged := range map[string]string{
+		"duplicate source":  strings.Replace(doc, `"source":`, `"source":"other","source":`, 1),
+		"duplicate kernel":  strings.Replace(doc, `"kernel":`, `"kernel":"other","kernel":`, 1),
+		"escaped duplicate": strings.Replace(doc, `"kernel":`, `"kernel":"other","kern\u0065l":`, 1),
+		"case alias":        strings.Replace(doc, `"kernel":`, `"Kernel":`, 1),
+		"invalid UTF-8":     strings.Replace(doc, "\uFFFD", "\xff", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if damaged == doc {
+				t.Fatal("fixture did not change")
+			}
+			b, err := DecodeBaseline(strings.NewReader(damaged))
+			if b != nil || err == nil || Evaluate(b, err, &stack).RefusalReason() != ReasonUnverified {
+				t.Fatal("malformed baseline did not block RAM resume", err)
+			}
+		})
+	}
+}
+
 func TestBaselineFileRules(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, BaselineFileName)

@@ -179,7 +179,9 @@ func Combine(dirs []string) (Report, error) {
 		}
 		info.StateCanary = info.StateCanary || ri.StateCanary
 		// The stream checks apply when any run asked for streams.
-		info.Mix.Stream += ri.Mix.Stream
+		if ri.Mix.Stream > 0 {
+			info.Mix.Stream = 1
+		}
 		samples = append(samples, r.samples...)
 		events = append(events, r.events...)
 		streams = append(streams, r.streams...)
@@ -226,9 +228,9 @@ func Combine(dirs []string) (Report, error) {
 		rep.Runs = append(rep.Runs, r.info.RunID)
 		rep.Checks = append(rep.Checks, rep.recordedRunCheck(r.info, r.samples, r.events))
 		rep.addWorkloadChecks(r.info, r.events)
-		n := verifiedSessions(r.info, r.streams)
-		verified += n
+		n := rep.verifiedSessions(r.info, r.events, r.streams)
 		if r.info.Mix.Stream > 0 {
+			verified += n
 			rep.Checks = append(rep.Checks, Check{Name: "run_stream_sessions", Target: r.info.RunID, Status: statusOf(n > 0), Final: float64(n), Limit: "> 0 verified sessions when mix.stream > 0"})
 		}
 	}
