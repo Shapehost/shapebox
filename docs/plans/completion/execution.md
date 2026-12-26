@@ -11264,3 +11264,20 @@ The [isolated inventory job](https://github.com/Shapehost/shapebox/actions/runs/
 at `61f590e76` recorded all six detached approval refusals. Swapped
 signatures, wrong actor, wrong inventory, changed history and refusal
 by either signer passed. No retained inventory was released.
+
+### Worker receipt handling and scheduled copy interruption on 26 December
+
+The [runtime adapter](../../compressed-publications-design.md#worker-receipt-handling-on-26-december)
+passed portable race tests for selected and unrelated writes, bad
+Write and Seal replies, a short write, an unsupported writer, helper
+failure and a failed reconciliation after Seal. Native and Linux amd64
+vet, Linux test compilation and runner syntax passed. The Linux job
+must still verify that a damaged observer reply preserves a prepared
+import while an incomplete helper acknowledgement prevents Seal.
+
+The [earlier worker and portable cases](https://github.com/Shapehost/shapebox/actions/runs/51871446831/job/160369371774)
+passed at `d2074f28e` before the adapter. At `42cf74c56` the
+[separate-cluster log](https://github.com/Shapehost/shapebox/actions/runs/51869222609/job/160362106869)
+records passes for `TestScheduledCopyAfterLocalRetention`,
+`TestScheduledHookProcessExit` and `TestScheduledHookPayloadChange`.
+Independent copy custody and installed recovery remain open.

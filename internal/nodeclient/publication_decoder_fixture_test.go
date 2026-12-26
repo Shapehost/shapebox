@@ -38,11 +38,20 @@ func (d *decoderExtent) WriteAt(p []byte, off int64) (int, error) {
 	return len(p), nil
 }
 
+// DecoderWire connects a real writer and a one-pass runtime observer.
+// The helper fixture still checks the decoded bytes before Seal.
+type DecoderWire struct {
+	Writer         func(context.Context, machines.Command, string, func(context.Context) (executiongrant.Grant, error), io.WriterAt) (io.WriterAt, error)
+	Wrap           func(PublicationRestoreRuntime) (PublicationRestoreRuntime, func(error) error, error)
+	WriteErr       error
+	ObservationErr error
+}
+
 // DecoderEvidenceFixture supplies validated worker records and the decoded
 // root write to the external test, which can import the local helper wire type.
 func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(),
 	observe func(pins map[string]any, command machines.Command, boundary string, receipt any) error,
-	write func(ctx context.Context, cmd machines.Command, role string, refresh func(context.Context) (executiongrant.Grant, error), p []byte) (any, error),
+	wire *DecoderWire,
 ) (map[string]any, string, int64, string) {
 	t.Helper()
 	root := decoderExtent{want: bytes.Repeat([]byte("root"), 1024)}
@@ -171,7 +180,7 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(),
 	runtime := c.publicationRestoreRuntime
 	start, finish := runtime.Begin, runtime.Seal
 	var begin, seal hostruntime.PublicationImportStatus
-	var writeErr error
+	var finishObservation func(error) error
 	id := command.OperationID
 	runtime.Begin = func(ctx context.Context, socket string, cmd machines.Command, grant executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
 		status, err := start(ctx, socket, cmd, grant)
@@ -185,6 +194,9 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(),
 		helper.written[id] = make([]byte, len(root.want)+len(data.want))
 		helper.mu.Unlock()
 		begin = status
+		if wire != nil {
+			return status, nil
+		}
 		return status, observe(pins, cmd, "begin", status)
 	}
 	runtime.Writer = func(ctx context.Context, _ string, cmd machines.Command, role string, refresh func(context.Context) (executiongrant.Grant, error)) (io.WriterAt, error) {
@@ -195,14 +207,10 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(),
 			return nil, errors.New("unknown disk")
 		}
 		disk.accept = func(p []byte, digest string) error {
-			var ack any
-			if write != nil {
-				ack, writeErr = write(ctx, cmd, role, refresh, p)
-				if writeErr != nil {
-					return writeErr
+			if wire == nil {
+				if _, err := refresh(ctx); err != nil {
+					return err
 				}
-			} else if _, err := refresh(ctx); err != nil {
-				return err
 			}
 			helper.mu.Lock()
 			n := copy(helper.written[id][offset:], p)
@@ -210,13 +218,13 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(),
 			if n != len(p) {
 				return io.ErrShortWrite
 			}
-			if role == "root" {
-				if write == nil {
-					ack = map[string]any{"command_sha256": cmd.SHA256(), "role": role, "index": 0, "bytes": n, "sha256": digest}
-				}
-				return observe(pins, cmd, "write", ack)
+			if wire == nil && role == "root" {
+				return observe(pins, cmd, "write", map[string]any{"command_sha256": cmd.SHA256(), "role": role, "index": 0, "bytes": n, "sha256": digest})
 			}
 			return nil
+		}
+		if wire != nil {
+			return wire.Writer(ctx, cmd, role, refresh, disk)
 		}
 		return disk, nil
 	}
@@ -233,6 +241,9 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(),
 			return status, errors.New("invalid sealed pair")
 		}
 		seal = status
+		if wire != nil {
+			return status, nil
+		}
 		if err := observe(pins, cmd, "seal", status); err != nil {
 			return status, err
 		}
@@ -240,9 +251,6 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(),
 			return hostruntime.PublicationImportStatus{}, lostSeal
 		}
 		return status, nil
-	}
-	if err := c.SetPublicationRestoreRuntime(runtime); err != nil {
-		t.Fatal(err)
 	}
 	// Pin the real journal directory before the worker creates its first record.
 	dir, err := c.ensureCommandJournal("publication-restores")
@@ -253,7 +261,21 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(),
 		t.Fatal(err)
 	}
 	setup(c.cfg.StateDirectory)
+	if wire != nil {
+		runtime, finishObservation, err = wire.Wrap(runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.SetPublicationRestoreRuntime(runtime); err != nil {
+		t.Fatal(err)
+	}
 	err = c.ReconcilePublicationRestores(t.Context())
+	var writeErr error
+	if wire != nil {
+		wire.ObservationErr = finishObservation(err)
+		writeErr = wire.WriteErr
+	}
 	if writeErr != nil || onLostSeal != nil {
 		cause := writeErr
 		if cause == nil {

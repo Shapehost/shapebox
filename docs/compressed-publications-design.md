@@ -375,3 +375,27 @@ Only the supervisor can validate the journal after EOF.
 The test harness supplies its own review data before starting the
 receipt protocol. The sender writes only receipt frames. Installed
 stream provisioning, independent witnessing and measurement remain open.
+
+### Worker receipt handling on 26 December
+
+For one serial reconciliation pass, call [Session.Wrap](../internal/decoderobserver/runtime.go)
+with the existing restore runtime. The wrapper matches the reviewed
+operation and command digest. It forwards Begin and Seal statuses and
+calls the helper's acknowledgement method only for the selected disk
+and byte offset. Other writes use the ordinary writer. The wrapper
+preserves the helper's result and never repeats a write. A synchronous
+exchange can delay the worker up to the shared deadline.
+
+Pass the reconciliation error to the returned finish function once,
+after the worker has returned. It closes the sending end. A failed
+observation leaves a successful import intact. If a final reply is
+wrong or journal publication fails after Seal, the sender attempts to
+invalidate the transcript with an extra LF before closing. A broken
+stream may prevent that byte from reaching the supervisor. Require
+both a successful finish and independent supervisor acceptance of the
+prepared journal. Discard either result alone. A later Lookup replay
+cannot complete the observation.
+
+The Linux worker fixture installs the wrapper for its Unix cases.
+The installed service has no new configuration or exposure. Private
+stream provisioning and a witnessed measurement remain open.
