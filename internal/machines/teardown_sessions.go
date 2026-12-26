@@ -117,7 +117,7 @@ func hasTeardownApprover(ctx context.Context, p teardownExportPins, offline tear
 	collector, _ := ctx.Value(teardownCollectorKey{}).(TeardownSessionCollector)
 	if online {
 		r, ok := ctx.Value(teardownApprovalReviewKey{}).(teardownApprovalReview)
-		return ok && r.pins == p && r.commit != nil && collector != nil && offline == nil && teardownRequesterMatches(ctx, p.Scope.Actor)
+		return ok && r.pins == p && r.deliver[0] != nil && r.deliver[1] != nil && collector != nil && offline == nil && teardownRequesterMatches(ctx, p.Scope.Actor)
 	}
 	return collector == nil && offline != nil
 }
@@ -142,15 +142,25 @@ func collectTeardownApprovals(ctx context.Context, p teardownExportPins, stateme
 	defer cancel()
 	expected, err := review.verify(step, inv)
 	actual := sha256.Sum256(round.statement)
-	if err != nil || expected != hex.EncodeToString(actual[:]) || !window.live(step) ||
-		review.commit(step, expected) != nil || !window.live(step) {
+	if err != nil || expected != hex.EncodeToString(actual[:]) || !window.live(step) {
 		return ctx, zero, ErrUnauthorized
 	}
-	// A commitment may block while the source, witness or administrator
-	// state changes. Never offer an inventory that no longer reconstructs.
-	current, err := review.verify(step, inv)
-	if err != nil || current != expected || !window.live(step) {
-		return ctx, zero, ErrUnauthorized
+	// No offer until both recipients have independently acknowledged the
+	// same review. Recheck after each external call, including the first:
+	// loss of authority during delivery must stop the second disclosure.
+	for i, actor := range [2]string{p.Scope.Actor, p.SecondAdmin} {
+		want := teardownCommitment{Actor: actor, Key: p.Keys[i], Digest: expected}
+		if !window.live(step) {
+			return ctx, zero, ErrUnauthorized
+		}
+		got, err := review.deliver[i](step, want)
+		if err != nil || got != want || !window.live(step) {
+			return ctx, zero, ErrUnauthorized
+		}
+		current, err := review.verify(step, inv)
+		if err != nil || current != expected || !window.live(step) {
+			return ctx, zero, ErrUnauthorized
+		}
 	}
 	// A retained submit callback must expire with this collection even
 	// if the caller later supplies a fresh authenticated request.
@@ -164,7 +174,7 @@ func collectTeardownApprovals(ctx context.Context, p teardownExportPins, stateme
 	}
 	// The issuer rechecks its own inputs before disclosure. Recheck the
 	// independent reader too, after both signatures are sealed.
-	current, err = review.verify(step, inv)
+	current, err := review.verify(step, inv)
 	if err != nil || current != expected || !window.live(step) {
 		return ctx, zero, ErrUnauthorized
 	}

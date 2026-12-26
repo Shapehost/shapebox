@@ -5,10 +5,9 @@ import (
 	"context"
 	"os"
 	"slices"
-
-	"github.com/shapehost/shapebox/internal/nodepki"
 	"sync/atomic"
 
+	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 

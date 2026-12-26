@@ -57,6 +57,7 @@ require_pass() {
 
 require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent,/missing_stage,/aliased_stage,/stage_file}
 require_pass TestInstalledParent{,/success,/blocked,/after_wait,/wrong_reply}
+require_pass TestInstalledChildAdmission{,/refused,/history_drift,/channel_drift,/short_parent,/missing_pin,/replay}
 require_pass TestInstalledChild{,/matching,/nil_child,/empty_ticket,/ticket_suffix,/other_ticket,/other_path,/other_node,/other_plan,/other_observation,/other_units,/other_installation,/other_cleanup,/short_deadline,/extended_deadline,/canceled,/missing_image,/missing_control,/missing_stage,/aliased_stage,/preloaded_image,/preloaded_control,/preloaded_stage,/legacy_operator,/retry}
 require_pass TestInstalledResponse{,/valid,/plan,/authorization,/receipt,/outcome,/suffix,/wrong_source,/oversized}
 require_pass TestInstalledLaunchScope TestInstalledObservationLifetime

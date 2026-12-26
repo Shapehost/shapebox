@@ -206,12 +206,12 @@ func TestTeardownSessionHandoff(t *testing.T) {
 				admins := authenticatedTeardownAdmins(t, ctx, s, p)
 				source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 				sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }
-				var expected string
+				var expected [2]string
 				calls := 0
 				collect := TeardownSessionCollector(func(request context.Context, statement []byte, submit func(context.Context, auth.Principal, []byte) error) error {
 					calls++
 					sum := sha256.Sum256(statement)
-					if expected != hex.EncodeToString(sum[:]) {
+					if expected[0] != hex.EncodeToString(sum[:]) || expected[1] != expected[0] {
 						t.Fatal("collector received an unreviewed statement")
 					}
 					if pool.Stats().InUse != 0 || f.Owner.Stats().InUse != 0 {
@@ -243,13 +243,17 @@ func TestTeardownSessionHandoff(t *testing.T) {
 				reader := NewStore(pool)
 				review := teardownApprovalReview{
 					store: s, reader: reader, authority: authority, pins: p, source: source, paired: history == "authorized",
-					commit: func(step context.Context, digest string) error {
-						if step.Err() != nil || expected != "" || calls != 0 || digest == "" {
-							t.Fatal("unexpected approval commitment")
+				}
+				actors := [2]string{scope.Actor, p.SecondAdmin}
+				for i := range actors {
+					review.deliver[i] = func(step context.Context, c teardownCommitment) (teardownCommitment, error) {
+						if step.Err() != nil || expected[i] != "" || calls != 0 || c.Digest == "" ||
+							i == 1 && expected[0] == "" || c.Actor != actors[i] || c.Key != p.Keys[i] || pool.Stats().InUse != 0 || f.Owner.Stats().InUse != 0 {
+							t.Fatal("unexpected approval commitment", i)
 						}
-						expected = digest
-						return nil
-					},
+						expected[i] = c.Digest
+						return c, nil
+					}
 				}
 				issue := func(at time.Time) teardownAssignmentReview {
 					t.Helper()
@@ -290,7 +294,7 @@ func TestTeardownSessionHandoff(t *testing.T) {
 				block := func(reason string, step context.Context, offer []byte) {
 					t.Helper()
 					_, pair, err := collectTeardownApprovals(step, p, offer, candidate.inventory, nil)
-					if err == nil || pair[0] != nil || pair[1] != nil || calls != 0 || expected != "" {
+					if err == nil || pair[0] != nil || pair[1] != nil || calls != 0 || expected != [2]string{} {
 						t.Fatal("approval escaped refusal", reason)
 					}
 				}
@@ -303,17 +307,51 @@ func TestTeardownSessionHandoff(t *testing.T) {
 					t.Fatal(err)
 				}
 				block("changed statement", withTeardownApprovalReview(request, review), changed)
-				failed := review
-				attempts := 0
-				failed.commit = func(context.Context, string) error {
-					attempts++
-					return ErrConflict
+				ack := func(_ context.Context, c teardownCommitment) (teardownCommitment, error) { return c, nil }
+				plain := review
+				plain.deliver = [2]teardownDelivery{ack, ack}
+				for i := range actors {
+					missing := review
+					missing.deliver[i] = nil
+					block("missing delivery", withTeardownApprovalReview(request, missing), statement)
+					for _, reason := range []string{"failed", "duplicate actor", "duplicate key", "duplicate recipient", "wrong digest", "canceled"} {
+						step, cancel := context.WithCancel(request)
+						failed := plain
+						attempts := 0
+						failed.deliver[i] = func(_ context.Context, c teardownCommitment) (teardownCommitment, error) {
+							attempts++
+							switch reason {
+							case "failed":
+								return c, ErrConflict
+							case "duplicate actor":
+								c.Actor = actors[1-i]
+							case "duplicate key":
+								c.Key = p.Keys[1-i]
+							case "duplicate recipient":
+								c.Actor, c.Key = actors[1-i], p.Keys[1-i]
+							case "wrong digest":
+								c.Digest = hex.EncodeToString(p.Keys[i][:])
+							case "canceled":
+								cancel()
+							}
+							return c, nil
+						}
+						block(reason, withTeardownApprovalReview(step, failed), statement)
+						cancel()
+						if attempts != 1 {
+							t.Fatal("expected one commitment attempt", reason, i)
+						}
+					}
 				}
-				block("failed commitment", withTeardownApprovalReview(request, failed), statement)
-				if attempts != 1 {
-					t.Fatal("expected one commitment attempt")
+				swapped := plain
+				for i := range actors {
+					swapped.deliver[i] = func(_ context.Context, c teardownCommitment) (teardownCommitment, error) {
+						c.Actor, c.Key = actors[1-i], p.Keys[1-i]
+						return c, nil
+					}
 				}
-				drift := review
+				block("swapped recipients", withTeardownApprovalReview(request, swapped), statement)
+				drift := plain
 				changedScope := false
 				drift.source = func(context.Context) (teardownReviewScope, error) {
 					if changedScope {
@@ -321,13 +359,15 @@ func TestTeardownSessionHandoff(t *testing.T) {
 					}
 					return scope, nil
 				}
-				drift.commit = func(context.Context, string) error { changedScope = true; return nil }
+				drift.deliver[0] = func(_ context.Context, c teardownCommitment) (teardownCommitment, error) {
+					changedScope = true
+					return c, nil
+				}
+				drift.deliver[1] = review.deliver[1]
 				block("scope changed during commitment", withTeardownApprovalReview(request, drift), statement)
 				if !changedScope {
 					t.Fatal("commitment callback not reached")
 				}
-				aborted := review
-				aborted.commit = func(context.Context, string) error { return nil }
 				var late func() error
 				abandon := WithTeardownSessionCollector(request, func(step context.Context, body []byte, submit func(context.Context, auth.Principal, []byte) error) error {
 					pair, err := approve(step, body)
@@ -337,12 +377,12 @@ func TestTeardownSessionHandoff(t *testing.T) {
 					late = func() error { return submit(admins.requests[0], admins.principals[0], pair[0]) }
 					return ErrConflict
 				})
-				block("aborted collector", withTeardownApprovalReview(abandon, aborted), statement)
+				block("aborted collector", withTeardownApprovalReview(abandon, plain), statement)
 				if late == nil || late() == nil {
 					t.Fatal("abandoned round accepted a new approval")
 				}
 				changedScope = false
-				drift.commit = aborted.commit
+				drift.deliver = plain.deliver
 				moved := WithTeardownSessionCollector(request, func(step context.Context, body []byte, submit func(context.Context, auth.Principal, []byte) error) error {
 					pair, err := approve(step, body)
 					if err != nil {

@@ -33,7 +33,7 @@ SEC-60,medium,fixed,G7,,G7,../../security/findings-register.md#sec-60,verify on 
 SEC-59,low,fixed,G7,,G7,../../security/findings-register.md#sec-59,verify on impact,
 SEC-58,low,fixed,G7,,G7,../../security/findings-register.md#sec-58,verify on impact,
 SEC-02,blocker,needs-lab-evidence,S15,L06,G7,../../security/findings-register.md#sec-02,Collector rejected eight malformed observations at c60f17c1f. The 59 payload and pin cases and ten inventory cases do not measure installed guest bandwidth or connection limits. L06 remains open.,execution.md#integrated-build-and-interruption-tests
-SEC-25,blocker,needs-lab-evidence,S15,L06,G7,../../security/findings-register.md#sec-25,Collector rejected eight malformed observations at c60f17c1f. The d59f16339 drill verified IPv6 denial only. Full hostile guest isolation still needs L06.,execution.md#integrated-build-and-interruption-tests
+SEC-25,blocker,needs-lab-evidence,S15,L06,G7,../../security/findings-register.md#sec-25,Collector rejected eight malformed observations at c60f17c1f. The d59f16339 drill passed ten network checks including IPv6 denial. Full hostile guest isolation still needs L06.,../../reports/r8-fresh-install-drill-2026-12-14-third.md#qualification-failure
 SEC-26,high,needs-lab-evidence,S31,L15,G7,../../security/findings-register.md#sec-26,pending,
 SEC-84,high,needs-lab-evidence,S31,L15,G7,../../security/findings-register.md#sec-84,pending,
 SEC-27,high,needs-lab-evidence,S33,L10 L12,G7,../../security/findings-register.md#sec-27,pending,

@@ -10,6 +10,17 @@ import (
 	"time"
 )
 
+// Each trusted delivery must commit to its independently provisioned
+// recipient and return that recipient's acknowledgement. A successful
+// delivery cannot replace either live administrator session or signature.
+type teardownCommitment struct {
+	Actor  string
+	Key    [ed25519.PublicKeySize]byte
+	Digest string
+}
+
+type teardownDelivery func(context.Context, teardownCommitment) (teardownCommitment, error)
+
 // Provision these inputs separately from the issuer's offer. Only the
 // reviewed digest leaves the comparison, never the history or a signing key.
 type teardownApprovalReview struct {
@@ -18,7 +29,7 @@ type teardownApprovalReview struct {
 	pins          teardownExportPins
 	source        teardownReviewSource
 	paired        bool // paired-only, without ordinary assignments
-	commit        func(context.Context, string) error
+	deliver       [2]teardownDelivery
 }
 
 type teardownApprovalReviewKey struct{}

@@ -20,7 +20,9 @@ import (
 	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/guestpty"
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/qualificationtest"
 	"github.com/shapehost/shapebox/internal/streamlimit"
 	"github.com/shapehost/shapebox/internal/terminalrelay"
 )
@@ -128,10 +130,18 @@ func (g *coldRestartGuest) pty(q guestpty.Request) *guestpty.Result {
 // the generation-1 start command kept, so the test can drive stop and start.
 func coldRestartFixture(t *testing.T) (*eventFixture, *machines.Store, *x509.Certificate, auth.Principal, string, machines.Command, machines.RuntimeObservation, *terminalrelay.Broker) {
 	t.Helper()
-	return coldRestartSource(t, false)
+	return coldRestartSource(t, terminalSource)
 }
 
-func coldRestartSource(t *testing.T, snapshot bool) (*eventFixture, *machines.Store, *x509.Certificate, auth.Principal, string, machines.Command, machines.RuntimeObservation, *terminalrelay.Broker) {
+type coldSourceKind int
+
+const (
+	terminalSource coldSourceKind = iota
+	linuxForkSource
+	androidForkSource
+)
+
+func coldRestartSource(t *testing.T, kind coldSourceKind) (*eventFixture, *machines.Store, *x509.Certificate, auth.Principal, string, machines.Command, machines.RuntimeObservation, *terminalrelay.Broker) {
 	t.Helper()
 	f := newEventFixture(t)
 	p, e := f.service.Authenticate(f.ctx, f.token)
@@ -140,9 +150,12 @@ func coldRestartSource(t *testing.T, snapshot bool) (*eventFixture, *machines.St
 	}
 	manifest := map[string]string{"architecture": "amd64", "helper": strings.Repeat("1", 64), "firecracker": strings.Repeat("2", 64), "jailer": strings.Repeat("3", 64), "kernel": strings.Repeat("4", 64), "rootfs": strings.Repeat("5", 64), "data_disk": strings.Repeat("6", 64)}
 	diskMiB := int64(1536)
-	if snapshot {
+	if kind != terminalSource {
 		manifest["initrd"] = strings.Repeat("9", 64)
 		diskMiB = 4096 // Hold the stopped source, snapshot and fork together.
+	}
+	if kind == androidForkSource {
+		manifest["kernel"] = hostruntime.AndroidKernelSHA256
 	}
 	raw, _ := json.Marshal(manifest)
 	policy := strings.Repeat("c", 32)
@@ -161,13 +174,37 @@ func coldRestartSource(t *testing.T, snapshot bool) (*eventFixture, *machines.St
 	}
 	s := machines.NewStoreWithSigner(f.db, signer)
 	f.handler.machines = s
-	if e = s.ConfigureCapacity(f.ctx, p.User.ID, "node-a", machines.Capacity{VCPUs: 4, MemoryMiB: 1536, DiskMiB: diskMiB}); e != nil {
+	capacity := machines.Capacity{VCPUs: 4, MemoryMiB: 1536, DiskMiB: diskMiB}
+	quota := machines.Quota{Pool: "lab", Machines: 4, VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}
+	spec := machines.TemplateSpec{Name: "terminal", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512}
+	if kind == androidForkSource {
+		shape := hostruntime.AndroidRuntimeShape()
+		profile, err := json.Marshal(shape)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requalify(t, f.ctx, f.db, "node-a", qualificationtest.Requalification{
+			Receipt: `jsonb_set(q.receipt,'{host_generation}',(q.receipt->'host_generation') ||
+				jsonb_build_object('runtime_profile',$2::jsonb,'runtime_profile_sha256',$3::text))`,
+			Args: []any{string(profile), shape.SHA256()},
+		})
+		if _, err := f.db.ExecContext(f.ctx, `UPDATE nodes SET capabilities=jsonb_build_object(
+			'runtime_profiles',jsonb_build_array($1::text),'runtime_profiles_generation_sha256',reported_generation) WHERE id='node-a'`, shape.SHA256()); err != nil {
+			t.Fatal(err)
+		}
+		capacity = machines.Capacity{VCPUs: 10, MemoryMiB: 20000, DiskMiB: 100000}
+		quota.MemoryMiB, quota.DiskMiB = capacity.MemoryMiB, capacity.DiskMiB
+		spec = machines.TemplateSpec{Name: "android", Pool: "lab", ArtifactPolicyID: policy,
+			VCPUs: shape.VCPUs, MemoryMiB: shape.MemoryMiB, OverheadMiB: shape.OverheadMiB,
+			DiskMiB: shape.DiskMiB, SnapshotMiB: shape.SnapshotMiB, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256()}
+	}
+	if e = s.ConfigureCapacity(f.ctx, p.User.ID, "node-a", capacity); e != nil {
 		t.Fatal(e)
 	}
-	if e = s.ConfigureQuota(f.ctx, p.User.ID, f.project, machines.Quota{Pool: "lab", Machines: 4, VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}); e != nil {
+	if e = s.ConfigureQuota(f.ctx, p.User.ID, f.project, quota); e != nil {
 		t.Fatal(e)
 	}
-	template, _, e := s.RegisterTemplate(f.ctx, p.User.ID, "terminal-template", machines.TemplateSpec{Name: "terminal", Pool: "lab", ArtifactPolicyID: policy, VCPUs: 1, MemoryMiB: 256, OverheadMiB: 512, DiskMiB: 256, SnapshotMiB: 512})
+	template, _, e := s.RegisterTemplate(f.ctx, p.User.ID, "terminal-template", spec)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -183,6 +220,15 @@ func coldRestartSource(t *testing.T, snapshot bool) (*eventFixture, *machines.St
 		t.Fatal(e)
 	}
 	report := terminalRuntimeReport(*command, "running", true)
+	if shape := spec.RuntimeProfile; shape != nil {
+		report.Status.RuntimeProfile = shape
+		report.Status.RuntimeProfileSHA256 = shape.SHA256()
+		report.Status.Evidence.CgroupLimits = map[string]string{
+			"memory.max": fmt.Sprint(shape.MemoryBudgetMiB() << 20),
+			"cpu.max":    fmt.Sprintf("%d 100000", shape.VCPUs*100000),
+			"pids.max":   fmt.Sprint(shape.PidsMax),
+		}
+	}
 	report.ReportKey = strings.Repeat("4", 32)
 	if _, _, e = s.ObserveRuntime(f.ctx, cert, report); e != nil {
 		t.Fatal(e)

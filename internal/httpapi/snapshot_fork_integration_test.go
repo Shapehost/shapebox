@@ -22,7 +22,20 @@ import (
 // The node observations and disk hashes are synthetic. Drive the real
 // admission, replay, reservations and browser authorization through HTTP.
 func TestSnapshotForkAdmissionHTTP(t *testing.T) {
-	f, s, cert, owner, source, start, stopped, _ := coldRestartSource(t, true)
+	checkSnapshotForkAdmissionHTTP(t, linuxForkSource)
+}
+
+func TestAndroidSnapshotForkAdmissionHTTP(t *testing.T) {
+	checkSnapshotForkAdmissionHTTP(t, androidForkSource)
+}
+
+func checkSnapshotForkAdmissionHTTP(t *testing.T, kind coldSourceKind) {
+	t.Helper()
+	f, s, cert, owner, source, start, stopped, _ := coldRestartSource(t, kind)
+	want := machines.LinuxForkDisclosure()
+	if kind == androidForkSource {
+		want = androidruntime.AndroidForkDisclosure()
+	}
 	requalify(t, f.ctx, f.db, start.NodeID, qualificationtest.Requalification{
 		Receipt: `jsonb_set(q.receipt,'{host_generation,profile_sha256}',to_jsonb(repeat('7',64)))`,
 	})
@@ -49,6 +62,9 @@ func TestSnapshotForkAdmissionHTTP(t *testing.T) {
 	}
 	data := root
 	data.UUID = authzHex(t)
+	if kind == androidForkSource {
+		root.FilesystemBytes, data.FilesystemBytes = 4<<30, 8<<30
+	}
 	exit := 0
 	stopped.Status.Shutdown = &hostruntime.ShutdownEvidence{
 		Version: 1, StopOperationID: q.StopOperationID, StartOperationID: q.StartOperationID,
@@ -70,8 +86,8 @@ func TestSnapshotForkAdmissionHTTP(t *testing.T) {
 	}
 	manifest := hostruntime.SnapshotManifest{
 		Version: 1, Command: snap.Command, Consistency: "offline", Durability: "local_ready",
-		Root:      hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)},
-		Data:      hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)},
+		Root:      hostruntime.SnapshotDisk{Bytes: root.FilesystemBytes, SHA256: strings.Repeat("a", 64)},
+		Data:      hostruntime.SnapshotDisk{Bytes: data.FilesystemBytes, SHA256: strings.Repeat("b", 64)},
 		CreatedAt: snap.Command.IssuedAt.Add(time.Millisecond),
 	}
 	if _, _, err := s.CompleteSnapshot(f.ctx, cert, hostruntime.SnapshotResult{
@@ -101,7 +117,8 @@ func TestSnapshotForkAdmissionHTTP(t *testing.T) {
 	m := first.Machine
 	if first.Replayed == nil || *first.Replayed || m.ID == source || m.ProjectID != f.project ||
 		m.OperationID == start.OperationID || m.AssignmentID == start.AssignmentID || m.Generation != 1 ||
-		!reflect.DeepEqual(first.Disclosure, machines.LinuxForkDisclosure()) ||
+		m.TemplateID != snap.TemplateID || !reflect.DeepEqual(first.Disclosure, want) ||
+		slices.Contains(first.Disclosure.Copied, "android_device_identifiers") != (kind == androidForkSource) ||
 		!slices.Contains(first.Disclosure.Copied, "app_credentials_and_tokens") ||
 		!slices.Contains(first.Disclosure.Reset, "ssh_host_keys") {
 		t.Fatal("unexpected fork identity or disclosure")
@@ -141,5 +158,19 @@ func TestSnapshotForkAdmissionHTTP(t *testing.T) {
 		cmd.RestoreIdentity.SnapshotID != snap.ID || cmd.SnapshotManifestSHA256 != manifest.SHA256() ||
 		cmd.RestoreProjectID != f.project || cmd.AssignmentID != m.AssignmentID {
 		t.Fatal("queued restore does not bind the admitted fork to the disk pair")
+	}
+	if kind == androidForkSource {
+		shape := hostruntime.AndroidRuntimeShape()
+		var artifacts hostruntime.RuntimeArtifacts
+		if cmd.Template.RuntimeProfile == nil || *cmd.Template.RuntimeProfile != shape ||
+			cmd.Template.RuntimeProfileSHA256 != shape.SHA256() || json.Unmarshal(cmd.Artifacts, &artifacts) != nil ||
+			artifacts.Kernel != hostruntime.AndroidKernelSHA256 || artifacts.Initrd != strings.Repeat("9", 64) {
+			t.Fatal("Android fork lost the runtime profile, kernel or early-boot identity gate")
+		}
+		for _, copied := range []string{"android_keystore_keys", "adb_keys", "installed_apps_and_app_data"} {
+			if !slices.Contains(first.Disclosure.Copied, copied) || slices.Contains(first.Disclosure.Reset, copied) {
+				t.Fatal("incorrect Android disclosure for", copied)
+			}
+		}
 	}
 }

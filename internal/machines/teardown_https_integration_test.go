@@ -26,7 +26,7 @@ import (
 func TestTeardownHTTPSApprovals(t *testing.T) {
 	for _, history := range []string{"ordinary assignment", "authorized"} {
 		t.Run(history, func(t *testing.T) {
-			machines.RunTeardownSessionFixture(t, history, func(db *sql.DB, actors [2]string, keys [2]ed25519.PrivateKey) (auth.Principal, func(string), machines.TeardownSessionCollector) {
+			machines.RunTeardownSessionFixture(t, history, func(db *sql.DB, actors [2]string, keys [2]ed25519.PrivateKey) (auth.Principal, [2]machines.TeardownFixtureDelivery, machines.TeardownSessionCollector) {
 				ctx := t.Context()
 				svc := auth.NewService(db)
 				server := httptest.NewUnstartedServer(nil)
@@ -38,19 +38,26 @@ func TestTeardownHTTPSApprovals(t *testing.T) {
 					t.Fatal(err)
 				}
 				var clients [2]*userclient.Client
-				var pin string
-				commit := func(reviewed string) {
-					if pin != "" || len(reviewed) != 64 {
-						t.Fatal("missing or replaced independent approval digest")
+				var pins [2]string
+				var recipients [2]machines.TeardownFixtureDelivery
+				for i := range recipients {
+					recipients[i] = func(step context.Context, message machines.TeardownFixtureCommitment) (machines.TeardownFixtureCommitment, error) {
+						key := [32]byte(keys[i].Public().(ed25519.PublicKey))
+						if step.Err() != nil || clients[i] == nil || pins[i] != "" || message.Actor != actors[i] ||
+							message.Key != key || len(message.Digest) != 64 {
+							t.Fatal("missing, substituted or repeated administrator commitment", i)
+						}
+						pins[i] = message.Digest
+						return machines.TeardownFixtureCommitment{Actor: actors[i], Key: key, Digest: pins[i]}, nil
 					}
-					pin = reviewed
 				}
 				review := func(step context.Context, statement []byte) error {
 					sum := sha256.Sum256(statement)
-					if pin != hex.EncodeToString(sum[:]) {
-						t.Fatal("HTTPS offer differed from the precommitted digest")
+					if pins[0] != hex.EncodeToString(sum[:]) || pins[1] != pins[0] {
+						t.Fatal("HTTPS offer differed from an administrator's precommitted digest")
 					}
 					for _, i := range []int{1, 0} {
+						pin := pins[i]
 						key := [32]byte(keys[i].Public().(ed25519.PublicKey))
 						var signature []byte
 						sign := func(ctx context.Context, reviewed []byte) ([]byte, error) {
@@ -129,7 +136,7 @@ func TestTeardownHTTPSApprovals(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				return p, commit, collector
+				return p, recipients, collector
 			})
 		})
 	}
