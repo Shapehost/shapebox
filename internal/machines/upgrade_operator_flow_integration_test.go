@@ -42,7 +42,7 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				return nil
 			}
 			var remote *os.File
-			client, principal, profile := newUpgradeAdmin(t, ctx, f)
+			client, principal, profile, offerFresh := newUpgradeAdmin(t, ctx, f)
 			endpoint, installer, ca := newUpgradeLink(t, ctx, "installer.test")
 			roots := upgradeReviewRoots{installer: ca}
 			cfg := userclient.UpgradeOperatorConfig{Installer: endpoint}
@@ -207,6 +207,11 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				t.Fatal("register", err)
 			}
 			defer attempt.Close()
+			if name == "forward" || name == "rollback" {
+				if err := offerFresh(); err == nil {
+					t.Fatal("fresh review replaced a registered attempt")
+				}
+			}
 			accepted := f.Heartbeat()
 			got, confirmErr := attempt.Confirm(ctx, f.Invocation)
 			operatorErr := receive(done)

@@ -1797,6 +1797,29 @@ node, plan and publication permission independently on every call.
 A fresh read needs a fresh authenticated connection. No default listener
 or permission to apply an upgrade follows from these checks.
 
+### Pairing an upgrade with an administrator login
+
+Before serving, a trusted supervisor can enable
+[review routing](../../internal/httpapi/upgrade_heartbeat_server.go)
+on the same HTTPS handler that serves login and machine requests.
+The registry starts empty. Only the in-process supervisor receives the
+function that offers a review. Normal startup leaves this disabled.
+
+The supervisor must independently select the administrator and the
+exact successful login event. The control plane checks the event row
+and its hash, resolves the session and checks current administrator
+status and session freshness. A single event check cannot establish
+the integrity of the whole audit chain. The operator still authenticates
+each request. Neither the login reference nor an HTTP proposal supplies
+the installer observations or grants permission to apply.
+
+Each node can have one live review or active registration. They share
+a limit of 64 nodes per process. A busy registration keeps its place
+during database work. The original observation deadline still applies.
+An expired idle handle can be reclaimed. Losing observation prevents
+confirmation, and a pending handle may occupy its place until the next
+poll or timeout. There is no automatic replacement after a restart.
+
 ### Authenticated operator integration
 
 [The PostgreSQL flow](../../internal/machines/upgrade_operator_flow_integration_test.go)

@@ -100,10 +100,13 @@ func (s *Store) ReviewUpgradeHeartbeat(observer context.Context, p auth.Principa
 	return reviewer, nil
 }
 
+// SharesDatabase checks store identity without exposing the database handle.
+func (s *Store) SharesDatabase(db *sql.DB) bool { return s != nil && db != nil && s.db == db }
+
 // ReadyFor checks wiring before installing the reviewer on a server.
 // It does not claim the review or authorize a registration.
 func (r UpgradeHeartbeatReviewer) ReadyFor(s *Store, db *sql.DB) bool {
-	if s == nil || db == nil || s.db != db || r.db != db || r.observer == nil || r.claimed == nil ||
+	if !s.SharesDatabase(db) || r.db != db || r.observer == nil || r.claimed == nil ||
 		r.claimed.Load() || (r.forward == nil) == (r.rollback == nil) || r.live(r.observer) != nil {
 		return false
 	}
@@ -119,4 +122,17 @@ func validHeartbeatHead(h UpgradeIssuerHead) bool {
 		len(h.PublicKey) == base64.RawURLEncoding.EncodedLen(ed25519.PublicKeySize) &&
 		commandHash.MatchString(h.KeyID) && executiongrant.KeyIDFor(h.PublicKey) == h.KeyID &&
 		h.Sequence >= 1 && h.Sequence <= 1024 && h.CanonicalBytes >= 1 && h.CanonicalBytes <= 16<<20
+}
+
+// ReviewedNode returns the independently selected routing key only while
+// this review is eligible for registration on the supplied database.
+// Register still verifies the exact proposal, session and issuer history.
+func (r UpgradeHeartbeatReviewer) ReviewedNode(store *Store, db *sql.DB) string {
+	if !r.ReadyFor(store, db) {
+		return ""
+	}
+	if r.forward != nil {
+		return r.forward.Registration.Node
+	}
+	return r.rollback.Registration.Node
 }

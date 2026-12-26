@@ -12536,3 +12536,29 @@ and preserved the exact rollback confirmation. The child binary ran
 without the race detector. These runs used loopback peers and fixture
 process readings. Hosted CLI execution, independent provisioning,
 installed service ownership and recovery remain open.
+
+### S08 login pairing on 26 December
+
+The [Linux job at c533294da](https://github.com/Shapehost/shapebox/actions/runs/51935022487/job/160572489932)
+passed seven listener, 29 restart observer and 36 dispatch cases before
+readiness changed. The required operator flow step passed at
+[2f55f1aff](https://github.com/Shapehost/shapebox/actions/runs/51935662575/job/160574495599)
+with readiness and at
+[26f673682](https://github.com/Shapehost/shapebox/actions/runs/51936449668/job/160576987738)
+with the compiled CLI. Neither run included login pairing.
+
+The [review registry](../../design/upgrade-report.md#pairing-an-upgrade-with-an-administrator-login)
+keeps the original HTTPS handler through login, registration and
+confirmation. PostgreSQL 16.16 tests under the race detector accepted
+only the reviewed session even when the administrator logged in again.
+Concurrent startup and offers admitted one winner each. A busy
+registration counted once at the 64-node limit. After expiration,
+only an idle handle could make room for a new review.
+
+All eight local operator cases passed again with the login reference
+and a single handler. Both successful directions used the compiled
+CLI. An additional live review could not replace either registration.
+Audit unit tests and integration vet passed. The observer still needs
+an independent source of installed evidence and a production supervisor
+to select the event, offer the review and cancel on lost continuity.
+No installed recovery or release gate changed.

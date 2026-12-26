@@ -185,6 +185,8 @@ requires separate provisioning and an installed rehearsal. The
 brought the local PostgreSQL flow to eight cases. The
 [operator command](execution.md#s08-operator-command-on-26-december)
 also completed both successful exchanges in separate processes.
+[Login pairing](execution.md#s08-login-pairing-on-26-december) uses
+one HTTPS handler throughout. Installed supervision remains open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)
 covered customer publication, active relay shutdown, snapshot recovery

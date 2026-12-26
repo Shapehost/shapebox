@@ -514,11 +514,18 @@ The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
 A skip or missing test fails the step even when `go test` exits successfully.
 The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
 
+The PostgreSQL `httpapi` job runs the upgrade review routing tests
+under the race detector. It requires explicit passes for concurrent
+offers, cancellation, mixed capacity and stale review cleanup, alongside
+the constructor, HTTP and handle tests.
+
 The PostgreSQL `machines` job requires eight explicit passes from
 [the upgrade operator flow](../internal/machines/upgrade_operator_flow_integration_test.go)
 under the race detector before running the full package. The forward
 and rollback success cases launch the compiled operator CLI with the
-existing test profile and a pinned review directory. The CLI runs
+existing test profile and a pinned review directory. Login, registration
+and polling use the same HTTPS handler. The fixture pairs the reviewed
+administrator with the login event before registration. The CLI runs
 outside the race detector with no database settings inherited. The two
 readiness refusals check the installer and custodian sockets, the
 heartbeat slot and audit events. The fixture uses simulated restart

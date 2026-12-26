@@ -28,11 +28,14 @@ var _ heartbeatReviewer = (*machines.UpgradeHeartbeatReviewer)(nil)
 // Handles refer to one process only. Losing that process loses confirmation.
 // Never re-arm automatically or use a client-supplied registration at poll time.
 type heartbeatRegistry struct {
-	reviewer heartbeatReviewer
-	mu       sync.Mutex
-	slots    map[string]*heartbeatHandle
+	reviewer     heartbeatReviewer
+	offers       map[string]machines.UpgradeHeartbeatReviewer
+	reviewedNode func(machines.UpgradeHeartbeatReviewer) string
+	mu           sync.Mutex
+	slots        map[string]*heartbeatHandle
 }
 type heartbeatHandle struct {
+	reviewer       heartbeatReviewer
 	actor, session string
 	registration   upgradegrant.CoordinationRegistration
 	until          time.Time
@@ -60,7 +63,7 @@ func (b *heartbeatRegistry) reserve(p auth.Principal, request upgradegrant.Coord
 			return "", nil
 		}
 	}
-	if len(b.slots) >= 64 || b.slots[key] != nil || !(upgradegrant.CoordinationPoll{ID: key}).Valid() {
+	if len(b.slots) >= heartbeatCapacity || b.slots[key] != nil || !(upgradegrant.CoordinationPoll{ID: key}).Valid() {
 		return "", nil
 	}
 	until := now.Add(180 * time.Second)
@@ -70,7 +73,15 @@ func (b *heartbeatRegistry) reserve(p auth.Principal, request upgradegrant.Coord
 	if !now.Before(until) {
 		return "", nil
 	}
-	s := &heartbeatHandle{actor: p.User.ID, session: p.SessionID, registration: request, until: until, busy: true}
+	reviewer := b.reviewer
+	if b.offers != nil {
+		r, ok := b.offers[request.Node()]
+		if !ok || b.reviewedNode(r) == "" {
+			return "", nil
+		}
+		reviewer = r
+	}
+	s := &heartbeatHandle{reviewer: reviewer, actor: p.User.ID, session: p.SessionID, registration: request, until: until, busy: true}
 	b.slots[key] = s
 	return key, s
 }
@@ -90,6 +101,12 @@ func (b *heartbeatRegistry) claim(p auth.Principal, node string, poll upgradegra
 func (b *heartbeatRegistry) finish(id string, s *heartbeatHandle, pending bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.offers != nil {
+		node := s.registration.Node()
+		if r, ok := b.offers[node]; ok && (pending || b.reviewedNode(r) == "") {
+			delete(b.offers, node)
+		}
+	}
 	if pending && time.Now().Before(s.until) {
 		s.busy = false
 	} else {
@@ -149,7 +166,7 @@ func (h *Handler) upgradeHeartbeatRequest(w http.ResponseWriter, r *http.Request
 			failure(w, 400, "invalid_request")
 			return true
 		}
-		if b == nil || b.reviewer == nil {
+		if b == nil || b.reviewer == nil && b.offers == nil {
 			failure(w, 404, "not_found")
 			return true
 		}
@@ -159,7 +176,7 @@ func (h *Handler) upgradeHeartbeatRequest(w http.ResponseWriter, r *http.Request
 			return true
 		}
 		defer func() { b.finish(result.ID, s, pending) }()
-		s.wait, err = b.reviewer.Register(r.Context(), p, h.policy.MaxAuthAge(), req)
+		s.wait, err = s.reviewer.Register(r.Context(), p, h.policy.MaxAuthAge(), req)
 		if err != nil || s.wait == nil {
 			failure(w, 409, "conflict")
 			return true
@@ -171,7 +188,7 @@ func (h *Handler) upgradeHeartbeatRequest(w http.ResponseWriter, r *http.Request
 			failure(w, 400, "invalid_request")
 			return true
 		}
-		if b == nil || b.reviewer == nil {
+		if b == nil || b.reviewer == nil && b.offers == nil {
 			failure(w, 404, "not_found")
 			return true
 		}

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/pem"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -20,7 +19,7 @@ import (
 	"github.com/shapehost/shapebox/internal/userclient"
 )
 
-func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFixture) (*userclient.Client, auth.Principal, userclient.Config) {
+func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFixture) (*userclient.Client, auth.Principal, userclient.Config, func() error) {
 	t.Helper()
 	svc := auth.NewService(f.DB)
 	const email = "issuer@example.test"
@@ -30,19 +29,24 @@ func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFi
 	if _, err := svc.RecoverLocalAdministrator(ctx, email, password); err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	server := httptest.NewTLSServer(mux)
+	server := httptest.NewUnstartedServer(nil)
 	t.Cleanup(server.Close)
 	cfg := config.Config{
-		Listen: server.Listener.Addr().String(), ExternalOrigin: server.URL,
+		Listen: server.Listener.Addr().String(), ExternalOrigin: "https://" + server.Listener.Addr().String(),
 		DatabaseURLFile: "/unused", TLSCertFile: "/cert", TLSKeyFile: "/key",
 		AuthenticationPolicy: &config.AuthenticationPolicyConfig{MaxAuthAgeSeconds: 600},
 	}
-	login, err := httpapi.New(svc, cfg)
+	store := machines.NewStore(f.DB)
+	handler, err := httpapi.NewWithMachines(svc, cfg, nil, store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux.Handle("/v1/login", login)
+	offer, err := httpapi.EnableUpgradeHeartbeatReviews(handler)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Config.Handler = handler
+	server.StartTLS()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -64,25 +68,27 @@ func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFi
 	// Bind the independent review to the session created by this login.
 	// Keep the bearer cookie and CSRF token entirely in the operator client.
 	var p auth.Principal
-	err = f.DB.QueryRowContext(ctx, `SELECT u.id,u.email,u.platform_admin,s.id,s.expires_at
- FROM auth_users u JOIN auth_sessions s ON s.user_id=u.id
- WHERE u.email=$1 AND u.platform_admin AND u.disabled_at IS NULL
- AND s.revoked_at IS NULL AND s.expires_at=$2 AND s.expires_at>clock_timestamp()`,
-		email, client.LoginExpiresAt()).Scan(&p.User.ID, &p.User.Email, &p.User.PlatformAdmin, &p.SessionID, &p.ExpiresAt)
+	var eventID string
+	// This isolated fixture has one login. Refuse ambiguous event selection.
+	err = f.DB.QueryRowContext(ctx, `SELECT min(event_id),min(actor_id),min(auth_session_id)
+ FROM audit_events WHERE action='auth.login' HAVING count(*)=1`).Scan(&eventID, &p.User.ID, &p.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	observer, cancel := context.WithTimeout(ctx, time.Minute)
-	t.Cleanup(cancel)
-	store := machines.NewStore(f.DB)
-	reviewer, err := store.ReviewUpgradeHeartbeat(observer, p, f.Evidence)
-	if err != nil {
-		t.Fatal(err)
+	// Each offer holds its own live observation and one-shot claim. Keep
+	// the original evidence deadline even when testing a second offer.
+	offerFresh := func() error {
+		t.Helper()
+		observer, cancel := context.WithTimeout(ctx, time.Minute)
+		t.Cleanup(cancel)
+		reviewer, err := store.ReviewUpgradeHeartbeatLogin(observer, p.User.ID, eventID, 10*time.Minute, f.Evidence)
+		if err != nil || !reviewer.ReadyFor(store, f.DB) {
+			t.Fatal("fresh review unavailable", err)
+		}
+		return offer(reviewer)
 	}
-	h, err := httpapi.NewWithUpgradeHeartbeat(svc, cfg, store, reviewer)
-	if err != nil {
-		t.Fatal(err)
+	if err := offerFresh(); err != nil {
+		t.Fatal("initial review", err)
 	}
-	mux.Handle("/", h)
-	return client, p, profile
+	return client, p, profile, offerFresh
 }
