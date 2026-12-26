@@ -226,7 +226,8 @@ export SHAPEBOX_TEST_DATABASE_URL="postgres://postgres@/shapebox_test?host=$tmp&
 export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
 # The full inventory suite took 492 seconds before adding two independent
-# disclosures. Keep individual child and challenge deadlines unchanged.
+# disclosures. The extended SQL case has three minutes including its
+# post-review probes. Child and individual challenge deadlines are unchanged.
 go test -tags integration -race -count=1 -v -timeout=16m -run '^Test(CustodianChallengeDeadline|AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
 engine rm -f "$approvals" >/dev/null

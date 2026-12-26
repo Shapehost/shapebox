@@ -13419,3 +13419,15 @@ on `24de56d5d` passed 24 stage observer, 11 clock and 16 restored
 capture cases. Dispatch timing and installed continuity remain open.
 The [fresh Android build and independent receiver](../../reports/android-builder-2026-12-26.md)
 verified the same revision through offline disk readback. L15 remains held.
+
+## S04 extended fixture deadline on 26 December
+
+The [joint Linux job](https://github.com/Shapehost/shapebox/actions/runs/52004822411/job/160793234356)
+at `389edec71` reached 228 and 226 plan observations before its SQL
+context expired during administrator restoration. The subtest ran for
+120.98 seconds. The extended case now verifies the final export and waits
+for the Linux child immediately after the service comparison. Its SQL
+context allows three minutes for the complete run, including subsequent
+issuer faults. The child retains its two-minute deadline. Individual
+challenge deadlines, witness counts and the 16-minute package limit
+remain unchanged. This change affects the isolated test only.

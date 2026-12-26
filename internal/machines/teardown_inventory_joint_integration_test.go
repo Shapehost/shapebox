@@ -156,7 +156,14 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 		t.Fatal("cold probes require a single paired disclosure")
 	}
 	f, readerRole, pool, readerURL := assignmentReaderLogin(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	cold := len(starts) == 1 && starts[0].Fork && !starts[0].Warm
+	limit := 2 * time.Minute
+	if cold && mode == jointFull {
+		// The extended run continues through both sets of issuer faults
+		// after the Linux child exits. Its deadline stays at two minutes.
+		limit = 3 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
 	defer cancel()
 	fixture := "TestTeardownJointOrdinaryFixture"
 	var args []string
@@ -189,7 +196,6 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 	prior := machinesDatabase
 	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, ctx }
 	defer func() { machinesDatabase = prior }()
-	cold := len(starts) == 1 && starts[0].Fork && !starts[0].Warm
 	db := f.Owner
 	var s *Store
 	var cert *x509.Certificate
@@ -898,11 +904,12 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 			}
 			serviceInput.custodian.reopened.check(t, 32, 62, 30)
 			t.Logf("service pre-apply refused after demotion and verified after restoration for %s", t.Name())
+			// Verify the final export and reap the child before SQL-only faults.
+			finishReview()
 			if detachedCold {
 				if len(nonces) != 241 {
 					t.Fatal("unexpected detached issuer witness count", len(nonces))
 				}
-				finishReview()
 				t.Log("detached cold comparison completed with 122 service enrollment challenges after restoration")
 				return
 			}
@@ -1555,7 +1562,9 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 			}
 		}, true, refreshSigner)
 	}
-	finishReview()
+	if !cold {
+		finishReview()
+	}
 	if mixedAssignment {
 		t.Log("mixed assignment pre-apply verified three fresh responses and refused second administrator demotion under caller-held DATA")
 	}
