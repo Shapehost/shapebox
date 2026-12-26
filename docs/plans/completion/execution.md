@@ -13595,3 +13595,23 @@ The [restart fixture](../../design/independent-client-review.md#operation-replay
 now commits both transitions while the API and client processes are
 absent. The PostgreSQL fixture stays online. Hosted verification of
 both changes is pending.
+
+## Supervisor stage admission and session isolation on 27 December
+
+The independent supervisor now constructs its own stage observer from
+the reviewed plan, supplied directory pins and original observation.
+It checks the grant, node, installation and generation before serving
+the installer's first request. The child waits for the source digest.
+The parent consumes the stage socket synchronously, then handles
+forward retirement or restored observation. A lost release reply
+requires recovery and leaves any published evidence intact.
+
+Linux tests require a real child to receive no digest on an unbound
+source, failed guard or missing roots. The CLI remains rehearsal only.
+Independent input provisioning, continuous service exclusion, live
+upgrade and interruption evidence remain open.
+
+The [independent client](../../design/independent-client-review.md#operation-replay-across-process-exits)
+now exercises HTTP logout and tests the revoked session alongside a
+second session for the same account across process replacements.
+Hosted verification remains pending.

@@ -3,7 +3,10 @@ package serviceinstall
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
+	"os"
 	"sync"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
@@ -32,8 +35,8 @@ func (l UpgradeListener) withObservationReady(ctx context.Context, enrolled [32]
 	if err != nil {
 		return ErrRecoveryRequired
 	}
-	// The packet server can receive begin before the callback returns.
-	// Keep checking the borrowed listener while the digest is published.
+	// Bind a check that stays live after the callback returns, including
+	// when the packet server receives begin.
 	available := func(step context.Context) bool {
 		_, err := pinObservationListener(step, pinned, enrolled)
 		return err == nil
@@ -44,17 +47,51 @@ func (l UpgradeListener) withObservationReady(ctx context.Context, enrolled [32]
 	return nil
 }
 
-// Run in the independent supervisor before permitting source shutdown.
-// sourceReady permits shutdown after the original fleet sample. The later
-// ready signal belongs to the restored helper. Cancel the bounded lifetime
-// on forward success so waiting for rollback cannot outlive this attempt.
-func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, generation string, input installedObservationInput, sourceReady func(context.Context) error, listener UpgradeListener, ready func(context.Context) error) (result error) {
-	if ready == nil || sourceReady == nil || upgradeReviewExpired(ctx) || installed.Config.Runtime == nil || ValidatePlan(installed) != nil {
+// The launcher retains the child and its executable until the observer
+// returns. Only the stage socket transfers to this call. Supervision and
+// exclusion must continue through cleanup and the final child wait.
+type installedStagePeer struct {
+	socket, binary *os.File
+	pid            int
+}
+
+func (o *stageObserver) acceptsProposal(raw, node string, now time.Time) bool {
+	var plan upgradeJournalPlan
+	e := o.evidence
+	if !canonicalUpgradeRecord(raw, &plan) || plan.Version != 1 || hash([]byte(raw)) != o.reviewed ||
+		node == "" || e.NodeID != node || e.Installed.Config.ResourceEnvelope ||
+		e.Installed.Config.ResourcePolicy == nil || e.Generation.ResourceEnvelope != nil {
+		return false
+	}
+	auth, err := json.Marshal(plan.Authorization)
+	return err == nil && validateUpgradePlanAuthority(plan.Binding, auth, e, now) == nil
+}
+
+// Run only in the independent supervisor. The installer cannot pass begin
+// until the supervisor has captured its own source and bound its guards.
+// The later ready signal permits dispatch of the restored helper.
+func serveInstalledObservations(ctx context.Context, peer installedStagePeer, reviewed, plan, observation string, input installedObservationInput, protect func(context.Context, bool) error, listener UpgradeListener, ready func(context.Context) error) (result error) {
+	if peer.socket == nil {
 		return ErrRecoveryRequired
 	}
-	if _, bounded := ctx.Deadline(); !bounded {
+	defer func() {
+		if peer.socket.Close() != nil || upgradeReviewExpired(ctx) {
+			result = ErrRecoveryRequired
+		}
+	}()
+	if _, ok := stageSocketFD(ctx, peer.socket); !ok || peer.pid <= 1 || peer.pid == os.Getpid() || ready == nil || input.stages != nil {
 		return ErrRecoveryRequired
 	}
+	image, err := upgradeLauncherStamp(peer.binary)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	input.stages, err = newInstalledStageObserver(input.state, reviewed, observation, protect, input.roots)
+	if err != nil || !input.stages.acceptsProposal(plan, input.catalog.NodeID, time.Now()) {
+		return ErrRecoveryRequired
+	}
+	installed := input.stages.evidence.Installed
+	generation := input.stages.evidence.Generation.SHA256()
 	pinned, err := input.pin(reviewed)
 	if err != nil {
 		return ErrRecoveryRequired
@@ -67,8 +104,8 @@ func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, g
 	if err != nil {
 		return ErrRecoveryRequired
 	}
-	// The packet server and listening goroutine share this pin after
-	// readiness. Even Intact updates the handoff's permanent failure bit.
+	// Even Intact updates the handoff's permanent failure bit. Serialize
+	// all checks, including the listener callbacks.
 	var mu sync.Mutex
 	intact := func() bool {
 		mu.Lock()
@@ -106,16 +143,15 @@ func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, g
 				guard := func(step context.Context) bool {
 					return live(step) && available(step)
 				}
-				if pinned.stages.bindSource(c, source, guard) != nil {
-					return ErrRecoveryRequired
-				}
-				return sourceReady(c)
+				return pinned.stages.bindSource(c, source, guard)
 			}
 			if listener.withObservationReady(current, pinned.enrolled, announce) != nil || !live(current) {
 				pinned.stages.fail()
 				return ErrRecoveryRequired
 			}
-			return nil
+			// Serve synchronously. A failed release reply must not revoke
+			// already published evidence by going through the failure above.
+			return pinned.stages.serveStages(current, peer.socket, peer.pid, image)
 		})
 	}
 	o, err := observeAfterCapture(ctx, source, signal, intact, pinned.observe)

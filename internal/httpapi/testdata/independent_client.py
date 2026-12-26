@@ -57,9 +57,9 @@ def check_history(f, history, start, stop=3):
         assert isinstance(event["created_at"], str) and event["created_at"]
 
 
-def restart_probe(f, get, cookie):
+def restart_probe(f, get, cookie, logout):
     phase = f["restart_phase"]
-    assert phase in ("initial", "resume", "gap", "revoked")
+    assert phase in ("initial", "resume_logout", "resume", "gap", "revoked")
     operation = "/v1/projects/" + f["project"] + "/operations/" + f["operation"]
     path = operation + "/events"
     headers = cookie.copy()
@@ -84,6 +84,7 @@ def restart_probe(f, get, cookie):
         check_snapshot(0, "pending")
         return {"cursor": initial[0]}
     if phase == "revoked":
+        assert get("/v1/session", 401, decode=refusal) == {"error": "unauthorized"}
         assert get(path, 401, headers, refusal) == {"error": "unauthorized"}
         assert get(operation, 401, decode=refusal) == {"error": "unauthorized"}
         return
@@ -93,6 +94,10 @@ def restart_probe(f, get, cookie):
         history = get(path, headers=headers, decode=lambda r: list(operation_events(r, strict=True)))
         check_history(f, history, 1)
     check_snapshot(2, "succeeded")
+    if phase == "resume_logout":
+        logout(get("/v1/session"))
+    elif phase == "resume":
+        assert get("/v1/session")["csrf"]
 
 
 def main():
@@ -113,8 +118,19 @@ def main():
         finally:
             client.close()
 
+    def logout(session):
+        client = http.client.HTTPConnection(url.hostname, url.port, timeout=4)
+        try:
+            headers = {**cookie, "Origin": f["address"], "Content-Type": "application/json",
+                       "X-CSRF-Token": session["csrf"]}
+            client.request("POST", "/v1/logout", body=b"{}", headers=headers)
+            with client.getresponse() as result:
+                assert result.status == 204 and result.read() == b""
+        finally:
+            client.close()
+
     if "restart_phase" in f:
-        return restart_probe(f, get, cookie)
+        return restart_probe(f, get, cookie, logout)
 
     session = get("/v1/session")
     assert session["terminal_relay_enabled"] is f["terminal"]
@@ -186,15 +202,7 @@ def main():
         _, initial = next(events)
         assert initial["operation_id"] == f["pending"] and initial["revision"] == 0
         assert initial["type"] == "operation.requested"
-        client = http.client.HTTPConnection(url.hostname, url.port, timeout=4)
-        try:
-            headers = {**cookie, "Origin": f["address"], "Content-Type": "application/json",
-                       "X-CSRF-Token": session["csrf"]}
-            client.request("POST", "/v1/logout", body=b"{}", headers=headers)
-            with client.getresponse() as result:
-                assert result.status == 204 and result.read() == b""
-        finally:
-            client.close()
+        logout(session)
         # The pending operation cannot end the stream. Wait for server-side EOF.
         assert list(events) == []
 

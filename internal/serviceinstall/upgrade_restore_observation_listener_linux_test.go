@@ -328,3 +328,50 @@ func TestObservationListenerPreflight(t *testing.T) {
 		})
 	}
 }
+
+func TestStageProposal(t *testing.T) {
+	for _, name := range []string{"valid", "wrong_plan", "wrong_node", "expired", "envelope", "interrupted", "version", "receipt", "noncanonical"} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			if name != "envelope" {
+				f.e.Installed.Config.ResourceEnvelope = false
+				f.e.Installed = sealFixture(f.e.Installed)
+				f.b.FromPlanSHA256 = f.e.Installed.Digest
+				f.e.Generation.ResourceEnvelope = nil
+				f.b.GenerationSHA256 = f.e.Generation.SHA256()
+				f.a.GenerationSHA256 = f.b.GenerationSHA256
+			}
+			raw := f.sign(t)
+			f.check(t, raw, nil)
+			var auth upgradeAuthorization
+			if !canonicalUpgradeRecord(string(raw), &auth) {
+				t.Fatal("authorization")
+			}
+			plan := upgradeJournalPlan{1, f.b, auth}
+			now, node := f.now, f.e.NodeID
+			switch name {
+			case "wrong_node":
+				node += "other"
+			case "expired":
+				now = now.Add(24 * time.Hour)
+			case "interrupted":
+				f.e.Interrupted = true
+			case "version":
+				plan.Version++
+			case "receipt":
+				plan.Binding.FromReceiptSHA256 = hash(nil)
+			}
+			body := string(upgradeJSON(t, plan))
+			if name == "noncanonical" {
+				body += " "
+			}
+			o := stageObserver{reviewed: hash([]byte(body)), evidence: f.e}
+			if name == "wrong_plan" {
+				o.reviewed = hash(nil)
+			}
+			if o.acceptsProposal(body, node, now) != (name == "valid") {
+				t.Fatal("unexpected proposal decision")
+			}
+		})
+	}
+}

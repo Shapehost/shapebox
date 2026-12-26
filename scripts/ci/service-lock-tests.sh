@@ -162,6 +162,8 @@ require_pass TestUpgradeStageResponseRefusal TestUpgradeStageResponseRefusal/{em
 require_pass TestStageRetirement TestStageRetirement/{forward,not_waiting,failed,canceled,lost_reply}
 require_pass TestSupervisorPoll TestSupervisorPoll/{immediate,last_retry,readable,persistent,other_error}
 require_pass TestStageDescriptors TestStageDescriptors/{cloexec,same_file,duplicate_socket,reopened_image,closed,nil}
+require_pass TestUpgradeStageExec/{observer_unbound,observer_dead_guard,observer_missing_roots}
+require_pass TestStageProposal TestStageProposal/{valid,wrong_plan,wrong_node,expired,envelope,interrupted,version,receipt,noncanonical}
 require_pass TestUpgradeStageExec TestUpgradeStageExec/{success,probe,probe_to_installer,installer_to_probe,wrong_plan,wrong_image,wrong_source,refused_boundary,wrong_reply}
 require_pass TestUpgradeStagePacket TestUpgradeStagePacket/{begin,plan,intent,staged,admission_closed,helper_quiescent,helper_stopped,swap_intent,swapped,helper_started,rollback_intent,boundary,release,forward}
 require_pass TestUpgradeStageClock TestUpgradeStageClock/{fresh,confirmed,changed,stale,future,zero,zone,error,lost,canceled,missing}

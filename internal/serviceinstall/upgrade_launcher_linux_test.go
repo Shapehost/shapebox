@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -170,6 +171,14 @@ func TestUpgradeStageExec(t *testing.T) {
 			}
 			return
 		}
+		if strings.HasPrefix(name, "observer_") {
+			// A mismatched digest could make begin fail even with a reply.
+			// Require the observer to withhold the source digest entirely.
+			if value, err := c.exchange(ctx, "begin", 0); err != ErrRecoveryRequired || value != "" {
+				t.Fatal("observer acknowledged an unsafe begin", err)
+			}
+			return
+		}
 		err = c.begin(ctx, hash([]byte("source")))
 		if name == "installer_to_probe" || name == "wrong_plan" || name == "wrong_image" || name == "wrong_source" {
 			if err != ErrRecoveryRequired {
@@ -204,7 +213,7 @@ func TestUpgradeStageExec(t *testing.T) {
 		return
 	}
 
-	for _, name := range []string{"success", "probe", "probe_to_installer", "installer_to_probe", "wrong_plan", "wrong_image", "wrong_source", "refused_boundary", "wrong_reply"} {
+	for _, name := range []string{"success", "probe", "probe_to_installer", "installer_to_probe", "wrong_plan", "wrong_image", "wrong_source", "refused_boundary", "wrong_reply", "observer_unbound", "observer_dead_guard", "observer_missing_roots"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -286,7 +295,39 @@ func TestUpgradeStageExec(t *testing.T) {
 					return "ok", nil
 				}
 			}
-			if name == "probe" || name == "installer_to_probe" {
+			if strings.HasPrefix(name, "observer_") {
+				want = 0
+				o := &stageObserver{
+					reviewed: reviewed, done: make(chan struct{}), now: time.Now, clock: nodeHealthUsec,
+					protected: func(context.Context, bool) error {
+						t.Fatal("accessed installed state before source and root checks")
+						return ErrRecoveryRequired
+					},
+				}
+				o.evidence.Generation.BootID = boot
+				if name != "observer_unbound" {
+					want = 1
+					o.readySource.Store(&stageReadiness{digest: hash([]byte("source")), live: func(step context.Context) bool {
+						if step.Value(stagePeerKey{}) == nil || !stagePeerLive(step) {
+							t.Fatal("missing authenticated child")
+						}
+						calls++
+						return name != "observer_dead_guard"
+					}})
+				}
+				err = o.serveStages(ctx, socket, cmd.Process.Pid, image)
+				if err != ErrRecoveryRequired || !o.serving.Load() || !o.failed.Load() || o.retired.Load() {
+					t.Fatal("observer did not fail permanently on begin", err)
+				}
+				select {
+				case <-o.done:
+				default:
+					t.Fatal("observer left rollback readers blocked")
+				}
+				if got, e := o.wait(ctx, reviewed); e != ErrRecoveryRequired || !reflect.ValueOf(got).IsZero() {
+					t.Fatal("refused begin released rollback evidence", e)
+				}
+			} else if name == "probe" || name == "installer_to_probe" {
 				err = serveStageProbe(ctx, socket, cmd.Process.Pid, image, plan, boot)
 			} else {
 				err = serveStagePackets(ctx, socket, cmd.Process.Pid, image, plan, boot, handle)

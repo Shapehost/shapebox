@@ -122,11 +122,11 @@ func TestIndependentOperationRestart(t *testing.T) {
 	f := newEventFixture(t)
 	f.server.Close()
 	var cursor string
-	run := func(phase string) {
+	run := func(phase, token string) {
 		t.Helper()
 		withIndependentServer(t, f, func(address string) {
 			input, err := json.Marshal(map[string]string{
-				"address": address, "cookie": f.handler.cookie + "=" + f.token,
+				"address": address, "cookie": f.handler.cookie + "=" + token,
 				"project": f.project, "operation": f.operation, "restart_phase": phase, "cursor": cursor,
 			})
 			if err != nil {
@@ -154,7 +154,7 @@ func TestIndependentOperationRestart(t *testing.T) {
 			}
 		})
 	}
-	run("initial")
+	run("initial", f.token)
 	if t.Failed() {
 		return
 	}
@@ -166,7 +166,15 @@ func TestIndependentOperationRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run("resume")
+	// A second session for the same user must survive the first session's
+	// HTTP logout and replay the same cursor after another process exit.
+	second, err := f.service.Login(f.ctx, "events-http@example.test", "long HTTP events password")
+	if err != nil || second.SessionToken == "" || second.SessionToken == f.token {
+		t.Fatal("expected a separate session")
+	}
+	run("resume_logout", f.token)
+	run("revoked", f.token)
+	run("resume", second.SessionToken)
 	// A restart cannot repair missing durable history. Keep the operation
 	// itself intact so the client can reconcile against its snapshot.
 	r, err := f.db.ExecContext(f.ctx, `DELETE FROM outbox_events WHERE operation_id=$1 AND event_type='operation.transitioned' AND operation_revision=1`, f.operation)
@@ -176,9 +184,6 @@ func TestIndependentOperationRestart(t *testing.T) {
 	if n, err := r.RowsAffected(); err != nil || n != 1 {
 		t.Fatal("expected a single history gap", n, err)
 	}
-	run("gap")
-	if err := f.service.Logout(f.ctx, f.token); err != nil {
-		t.Fatal(err)
-	}
-	run("revoked")
+	run("gap", second.SessionToken)
+	run("revoked", f.token)
 }

@@ -183,7 +183,11 @@ succeeded transitions. The next client must receive exactly revisions
 one and two, reach EOF and read the matching succeeded snapshot. Removing the middle lifecycle row in
 the disposable schema must return HTTP 409 with no partial stream.
 The client then reads the operation snapshot and checks the terminal
-status and revision. After logout both requests must return HTTP 401.
+status and revision. The original client signs out over HTTP using the session CSRF token
+and matching origin. Across process replacements its session, stream
+and snapshot requests must return HTTP 401 before and after the gap.
+A second session for the same account must still replay the cursor
+before the gap and read the intact snapshot afterward.
 
 This covers a process boundary on loopback. The database stays available
 throughout. Database failover, restore epochs, installed upgrades and
