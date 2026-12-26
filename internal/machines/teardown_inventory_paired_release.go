@@ -152,7 +152,7 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 		if !live() {
 			return nil, nil, ErrConflict
 		}
-		retained, err = handoff.successor(ctx)
+		retained, err = handoff.custody.resolve(ctx, approved, witness)
 		if err != nil || !live() || !exactColdSuccessor(p.Tip, retained) {
 			return nil, nil, ErrConflict
 		}
@@ -167,6 +167,12 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if handoff != nil {
+		final, err := handoff.custody.resolve(ctx, approved, witness)
+		if err != nil || final != retained || !live() {
+			return nil, nil, ErrConflict
+		}
 	}
 	return released, &pairedRevalidation{
 		pins: p, candidate: review, approvals: sigs, witness: witness, expected: approved.pairedObservation(successor),
