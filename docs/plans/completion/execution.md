@@ -11212,3 +11212,17 @@ At `002f458f0` the [separate-cluster restore log](https://github.com/Shapehost/s
 records passes for `TestScheduledCopyAfterLocalRetention` and
 `TestScheduledHookPayloadChange`. These support fixture retention and
 payload checks. Independent backup custody remains open.
+
+### Fenced recovery and interruption checks on 26 December
+
+The [earlier hosted run](https://github.com/Shapehost/shapebox/actions/runs/51876338060/job/160385053456)
+passed admission and both disk comparisons at `386bc40b2`. The next
+[replacement worker test](../../reports/scheduled-fenced-2026-12-16.md#replacement-worker-on-26-december)
+requires a separate Linux worker pass. Portable admission and source
+loss passed under PostgreSQL 16 with the race detector. Both clusters
+stopped after database and role cleanup. Native and Linux amd64 vet,
+Linux test compilation and shell syntax passed. Guest launch remains open.
+
+The [Linux unit log](https://github.com/Shapehost/shapebox/actions/runs/51864489278/job/160346921149)
+at `8f938d2c2` recorded all six pending marker writer interruption cases.
+These process exits do not establish installed rollback behavior.

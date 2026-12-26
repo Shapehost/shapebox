@@ -389,11 +389,24 @@ the publication, manifest version and digest, snapshot, disk pair and
 backend. Begin failed before acknowledgement. Begin, Write and Seal
 grants verified after acknowledgement.
 
-The [scheduled disk test](../../internal/machines/recovery_scheduled_artifacts_integration_test.go)
-now pins the initrd in the source policy. After a fenced restore it
-uses the execution key checked against the recovery receipt. The test
-must reconstruct and rehash both disks after verifying Write and before
-requesting Seal. Takeover retains the separate disk comparison. The
-hosted run is pending. The replacement qualification and certificate
-are test fixtures. No guest has booted in this check. OPS-19 and L12
-remain open.
+At `386bc40b2` the [hosted disk test](https://github.com/Shapehost/shapebox/actions/runs/51876338060/job/160385053456)
+passed all six subtests, including fenced admission and takeover.
+The fixture pinned the initrd, checked the execution key against the
+recovery receipt and rehashed both 128 MiB disks. The replacement
+certificate and qualification were fixtures in that run.
+
+### Replacement worker on 26 December
+
+The next [Linux test](../../internal/machines/recovery_worker_integration_test.go)
+uses the restored node CA to redeem a fresh ticket. The replacement
+sends a heartbeat, receives and acknowledges the command over mutual TLS
+and must refuse start before import. A helper fixture checks signed grants,
+writes both scratch disks and verifies their contents before returning
+prepared status. Reopening the worker must preserve the prepared journal
+without another transfer. A test callback checks the new start grant
+and stops before launch.
+
+The portable admission test passed under the PostgreSQL 16 race detector
+with ticket redemption, heartbeat and signed start authorization. Linux
+worker execution is pending. Qualification remains a fixture. OPS-19
+and L12 still require independent custody and installed recovery evidence.

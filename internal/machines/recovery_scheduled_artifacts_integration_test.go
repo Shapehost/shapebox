@@ -22,6 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/shapehost/shapebox/internal/cprecovery"
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"github.com/shapehost/shapebox/internal/nodepki"
 	"github.com/shapehost/shapebox/internal/pgtestcluster"
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
 	"github.com/shapehost/shapebox/internal/snapshotstore"
@@ -142,7 +143,9 @@ func (r *corruptRecoveryChunk) Read(p []byte) (int, error) {
 
 // The caller provides a disposable loopback bucket and removes it afterwards.
 // Neither the source database nor its object client survives the schedule step.
-func TestScheduledFencedDiskRecovery(t *testing.T) {
+type RecoveryWorker func(snapshotpublication.Backend, string, *nodepki.Issuer, [2]*os.File) RecoveryDelivery
+
+func CheckScheduledFencedDiskRecovery(t *testing.T, worker RecoveryWorker) {
 	if os.Getenv("SHAPEBOX_TEST_RECOVERY_DISKS") != "1" {
 		t.Skip("requires disposable loopback S3 bucket and PostgreSQL 16 tools")
 	}
@@ -460,13 +463,24 @@ cp "$SHAPEBOX_BACKUP_RECORD" verification.json
 		}
 		if result.Mode == cprecovery.ModeFenced {
 			if !t.Run("restore_admission", func(t *testing.T) {
-				verified := false
-				checkRecoveredAdmission(t, db, signer, ref, func() {
-					rehashRecoveryPair(t, store, set.References[0])
-					verified = true
-				})
-				if !verified {
-					t.Fatal("missing reconstructed disk pair")
+				issuer, err := nodepki.Load(cfg.NodeCACertFile, cfg.NodeCAKeyFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if worker == nil {
+					checkRecoveredAdmission(t, db, signer, issuer, ref, func() { rehashRecoveryPair(t, store, ref) }, nil)
+					return
+				}
+				if !t.Run("worker", func(t *testing.T) {
+					disks := recoveryScratchPair(t, ref)
+					deliver := worker(store, signer.PublicKey(), issuer, disks)
+					if deliver == nil {
+						t.Fatal("missing worker delivery")
+					}
+					checkRecoveredAdmission(t, db, signer, issuer, ref, nil, deliver)
+					checkRecoveryScratchPair(t, disks, ref)
+				}) {
+					t.FailNow()
 				}
 			}) {
 				t.FailNow()
@@ -519,6 +533,15 @@ func rehashRecoveryPair(t *testing.T, store snapshotpublication.Backend, recover
 	if err != nil {
 		t.Fatal(err)
 	}
+	disks := recoveryScratchPair(t, recovered)
+	if _, err := engine.RestoreVersionedPinnedToScratch(t.Context(), recovered.Source, recovered.PublicationID, recovered.ManifestVersion, recovered.ManifestSHA256, disks[0], disks[1]); err != nil {
+		t.Fatal(err)
+	}
+	checkRecoveryScratchPair(t, disks, recovered)
+}
+
+func recoveryScratchPair(t *testing.T, recovered cprecovery.ArtifactReference) [2]*os.File {
+	t.Helper()
 	scratch := recoveryDir(t)
 	disk := func(name string, size int64) *os.File {
 		t.Helper()
@@ -535,11 +558,12 @@ func rehashRecoveryPair(t *testing.T, store snapshotpublication.Backend, recover
 		}
 		return f
 	}
-	rootDisk := disk("root", recovered.Source.Root.Bytes)
-	dataDisk := disk("data", recovered.Source.Data.Bytes)
-	if _, err := engine.RestoreVersionedPinnedToScratch(t.Context(), recovered.Source, recovered.PublicationID, recovered.ManifestVersion, recovered.ManifestSHA256, rootDisk, dataDisk); err != nil {
-		t.Fatal(err)
-	}
+	return [2]*os.File{disk("root", recovered.Source.Root.Bytes), disk("data", recovered.Source.Data.Bytes)}
+}
+
+func checkRecoveryScratchPair(t *testing.T, disks [2]*os.File, recovered cprecovery.ArtifactReference) {
+	t.Helper()
+	rootDisk, dataDisk := disks[0], disks[1]
 	for f, want := range map[*os.File]string{rootDisk: recovered.Source.Root.SHA256, dataDisk: recovered.Source.Data.SHA256} {
 		if err := f.Close(); err != nil {
 			t.Fatal(err)
