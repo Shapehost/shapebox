@@ -27,9 +27,15 @@ func (h *Handler) checkpointOrdinaryDisposalRequest(w http.ResponseWriter, r *ht
 	if e != nil {
 		machineError(w, e)
 	} else {
+		annotateOrdinaryDisposal(r, &v)
 		writeJSON(w, 202, map[string]any{"disposal": v, "replayed": replay})
 	}
 	return true
+}
+
+func annotateOrdinaryDisposal(r *http.Request, v *machines.OrdinaryResumeDisposalOperation) {
+	source := &v.Command.Recovery.Command.Resume.Manifest.Source
+	annotateRecovery(r, "machine.checkpoint.ordinary-resume-dispose", v.Command.OperationID, source.MachineID, source.NodeID)
 }
 
 // Routed only through the existing POST/JSON and authenticated-node boundary.
