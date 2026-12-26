@@ -13644,3 +13644,18 @@ poll cases. The earlier [integration job at 794e45df6](https://github.com/Shapeh
 failed in the stage probe. The child reported a refused exchange with no
 syscall detail. The bounded interrupted-poll retry is now also present at
 `3da87c595`. The earlier error does not establish its cause.
+
+## Child cleanup and project replay on 27 December
+
+At `3ded7de98` the [launcher rehearsal](../../../internal/serviceinstall/upgrade_launcher_linux.go)
+uses the same deadline for its supervisor packet and child process. The
+child caps thaw at the forward deadline plus thirty seconds even if the
+owner grants more time. The Linux tests check that exact boundary, a
+one-second overrun and real forward expiry. Only the probe can revoke
+immediately after a failed exchange. Installed cleanup remains unverified.
+
+The disposable [stage admission fixture](../../../internal/serviceinstall/upgrade_stage_begin_linux_test.go)
+checks two directory readers in a private root. It tests agreement, trust
+mismatch, a pending marker and a replaced configuration directory. It
+calls the observers directly. These checks and the [project replay test](../../design/independent-client-review.md#project-creation-after-response-loss)
+await hosted results. Installed transport and release gates remain open.
