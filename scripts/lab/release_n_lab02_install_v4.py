@@ -663,7 +663,7 @@ def review(args, runner):
     observed = document(directory / 'observed.json')
     check_observation(approval, observed)
     cfg = build.Config(LAB.parents[1], approval['rev'], approval['day'], args.tools,
-                       approval['key_mode'], openssl=args.openssl)
+                       approval['key_mode'], openssl=args.openssl, linux_go=getattr(args, 'linux_go', None))
     private(cfg.release, directory=True)
     record = build.check_release(cfg, runner, approval['record_sha256'])
     # installer.hashArtifact bounds the node agent independently of whether
@@ -734,7 +734,8 @@ def main(argv=None, runner=None):
     parser.add_argument('--approval-sha256', required=True, help='independently retained approval.json digest')
     parser.add_argument('--tools', required=True, help='absolute TOOLS directory from the build')
     parser.add_argument('--plan-verifier', type=Path, help='trusted offline Go service plan verifier')
-    parser.add_argument('--openssl', default=build.MAC_OPENSSL)
+    parser.add_argument('--openssl', help='absolute trusted OpenSSL executable for the selected host')
+    parser.add_argument('--linux-go', help='absolute Go path selecting the Linux AMD64 B.1 verifier')
     parser.add_argument('--replay-sha256', help='prior review_sha256 for repeat review')
     archive_options(parser)
     args = parser.parse_args(argv)

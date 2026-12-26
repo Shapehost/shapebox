@@ -153,3 +153,27 @@ retained entry when the snapshot timestamps shared a UTC date. Require
 distinct database dates and verify both entries still exist before
 selecting them for a drill. The local intervals include shutdown and
 exclude remote retrieval. D-06 and installed L12 remain open.
+
+## Recovery from scheduled copies on 26 December
+
+The [fenced startup fixture](../../../internal/cprecovery/scheduled_fenced_integration_test.go)
+used the scheduler's copy hook for two sealed backups with different
+wrapping keys. Local retention removed the earlier entry. After source
+database, configuration and local backup removal, each restore checked
+the original verification record digest, sealed bytes, custody bundle
+and installation key identity. The replacement control planes rejected
+the source ticket and certificate and accepted a fresh enrollment and
+heartbeat over loopback TLS.
+
+| Point in restore order | Rows across 132 tables | Age at source removal | Open through checks |
+| --- | ---: | ---: | ---: |
+| Later | 126 | 1.033 s | 1.203 s |
+| Earlier | 125 | 2.091 s | 0.936 s |
+| Later again | 126 | 1.033 s | 0.931 s |
+
+The final local PostgreSQL 16 race run timed each successful unseal
+through target setup, wrong-pin refusal, restore and startup checks.
+The intervals exclude retrieval, preliminary copy inspection and the
+wrong-key and wrong-manifest unseal probes. Both clusters, copies and
+test keys shared one machine. Independent custody, separate installed
+recovery, a usable workload and owner-approved objectives remain open.

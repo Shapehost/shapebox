@@ -36,6 +36,18 @@ SHA-256 and expiry, the execution-signing public key, the exact migration
 identities (version, name, checksum) and the source `external_origin`. A
 missing `manifest.json` marks an incomplete attempt.
 
+Verification checks table, row and sequence totals against the inventory
+and compares excluded publication counts by state against the artifact
+file. Duplicate JSON names, incorrect field casing and invalid UTF-8
+invalidate recovery documents. Keep the original files intact on refusal.
+Check the independently retained pin and select another verified copy
+if necessary. A matching pin alone cannot resolve contradictory counts.
+
+Scheduled retention treats a record with absent or null row counts,
+sequence count, verification duration or encryption flag as foreign.
+Startup requires explicit artifact reference, verification, logical MiB
+and duration counts even for an empty set. Preserve explicit zeros.
+
 `artifacts.json` lists every **restorable** remote publication: state
 `verified` or `released`, a verified node result, an unreleased remote charge
 and no cancellation. Each entry pins the manifest SHA-256 recorded by the
@@ -329,7 +341,7 @@ the database is current or authenticate the operator's attestation.
 When `recovery_receipt_file` is set, the control plane refuses to start unless
 the protected receipt is complete (all artifacts verified, [fencing recorded](#fencing-counts-in-the-startup-receipt),
 attestation present for takeover), its target origin equals the configured
-`external_origin` (and a fenced restore differs from the original origin), the
+`external_origin` (and a fenced restore [differs from the original origin](#fenced-origin-comparison)), the
 selected schema and the leading `schema_migrations` rows match the restored
 plan before migrations run, and the loaded node CA certificate and execution
 signing public key equal the restored identities.
@@ -766,3 +778,14 @@ security filtering. A failed command can leave a partial file. Discard
 that output and use a new name. On success, preserve the digest, snapshot
 time bounds and provenance in protected custody for the
 [offline comparison](#compare-account-inventories-offline).
+
+## Fenced origin comparison
+
+Check existing fenced configurations before upgrading. Restore preflight
+and startup compare source and target by scheme, normalized host and
+effective port. DNS case, a trailing dot, internationalized name encoding,
+IPv6 spelling and an explicit default port cannot establish separation.
+Fenced mode refuses ambiguous numeric hosts, scoped IPv6 addresses and
+names that fail IDNA conversion. Keep the configured target exactly as
+recorded in the receipt. The comparison performs no DNS lookup. Independently
+confirm the routing and isolation of the target. Takeover remains separate.

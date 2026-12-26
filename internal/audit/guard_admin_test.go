@@ -31,6 +31,11 @@ import (
 // A new administrator path without an entry fails the guard; so does an
 // entry whose action literal, recorder or read-only shape is gone.
 var adminSites = map[string]string{
+	"internal/machines/teardown_sessions.go submit":                            "read: verifies one signature in memory, releaseTeardownExport locks both sessions and audits the disclosure",
+	"internal/machines/upgrade_heartbeat_login.go ReviewUpgradeHeartbeatLogin": "read: pairs a reviewed login with the current administrator and locked session before registration",
+	"internal/machines/upgrade_heartbeat_source.go ReviewUpgradeHeartbeat":     "read: validates a snapshot in memory. Registration and confirmation each audit the original session under lock",
+	"internal/machines/upgrade_heartbeat_reviewer.go heartbeatOperator":        "node.upgrade.heartbeat.register|node.upgrade.heartbeat.confirm",
+
 	"internal/machines/preview_customer_proof.go lockCustomerProof":          "preview.customer.issue|preview.customer.verify",
 	"internal/machines/preview_customer_withdraw.go withdrawCustomerPreview": "preview.customer.withdraw",
 
@@ -390,6 +395,15 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 // (design §8, Q1). The other files read the flag without authorizing an
 // action.
 var adminFlagFiles = map[string]string{
+	"internal/httpapi/teardown_approval.go":           "refuses non-administrators before buffering. The issuer rechecks both administrators at release",
+	"internal/userclient/teardown_approval.go":        "checks the current session before submitting a detached signature. The server independently checks both sessions",
+	"internal/machines/teardown_sessions.go":          "checks administrator status on each detached approval before disclosure",
+	"internal/machines/upgrade_heartbeat_login.go":    "checks current administrator status for login pairing. heartbeatOperator reauthorizes both writes",
+	"internal/machines/upgrade_heartbeat_source.go":   "checks the observer session before constructing a review. heartbeatOperator reauthorizes both writes",
+	"internal/machines/upgrade_heartbeat_reviewer.go": "locks the administrator and original session for both audited observation writes",
+	"internal/httpapi/upgrade_heartbeat.go":           "refuses non-administrators before buffering. heartbeatOperator independently checks both audited writes",
+	"internal/userclient/upgrade_coordinator.go":      "operator preflight checks the live session, the server independently authorizes each transaction",
+
 	"internal/machines/teardown_installation_audit.go":       "offline enrollment history comparison, covered by adminSites",
 	"internal/machines/teardown_inventory_paired_release.go": "read-only paired audit history, covered by adminSites",
 	"internal/nodeteardown/inventory_paired_revalidation.go": "offline paired nonce review only, covered by adminSites",
@@ -422,6 +436,7 @@ var adminFlagFiles = map[string]string{
 	"internal/audit/actions.go":             "validates the upgrade event's platform_admin evidence only",
 	"internal/audit/audit.go":               "the event's platform_admin column",
 	"internal/audit/canonical.go":           "the event's platform_admin column",
+	"internal/audit/upgrade_login.go":       "validates administrator status recorded at login for upgrade pairing",
 	"internal/audit/enrollment.go":          "checks the original event's platform_admin column after enrollment.admin authorizes reconciliation",
 	"internal/audit/record.go":              "the event's platform_admin column",
 	"internal/audit/verify.go":              "the event's platform_admin column",
