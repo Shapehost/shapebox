@@ -67,6 +67,19 @@ byte. The build reports contain different output paths and are excluded.
 This checks repeatability on one runner. The lint job keeps a single
 build on pull requests and pushes.
 
+The [Linux lab release workflow](../.github/workflows/release-lab-linux.yml)
+checks the exact PR head on a hosted VM when its build or planning inputs
+change. The [script](../scripts/ci/release-lab-linux.sh) uses Go from
+the pinned image to build a separate host CLI. It checks B.1 twice-built
+outputs and copies the 19 required files to a fresh private directory.
+It checks that copy against the original stdout digest and compares
+the records byte for byte. From the copy it verifies extraction and
+compares the Android builder plan receipt with its replay. It checks the
+exported guest agent against the signed inventory and plan. GNU cpio
+lists the restore initrd and streams its init program for a byte comparison
+with the release bootstrap. Only disposable signing is allowed. No guest runs and
+the workflow uploads no artifacts.
+
 The [release reproduction workflow](../.github/workflows/release-reproduction.yml)
 runs separately on manual dispatch and on same-repository pull requests
 that change the listed build or verification inputs. Two GitHub-hosted
@@ -303,16 +316,42 @@ the service is published on the runner's loopback only (`127.0.0.1:5432:5432`),
 and the tests run in the pinned `golang:1.27.3` image with `--network host`, as
 root without `--privileged` and with the same tmpfs `/tmp`. The guard is
 unchanged. The job requires a recorded pass for each of those four tests
-and for `TestAuditCheckRetentionPostgreSQL`. The latter creates disposable
+and for `TestDBMigrateCommand`, the checksum and future-version cases of
+`TestInstallPreflightRefusesIncompatibleBootstrap`, and
+`TestAuditCheckRetentionPostgreSQL`. The latter creates disposable
 roles and a database on the test server. It can skip without a superuser,
 so a successful package exit alone cannot establish that it ran.
 
 The job also runs `TestLocalRecoveryDatabaseGuardRejectsOverrides`,
 which is integration-tagged and needs no database.
 
+The Linux unit job requires the two ownership handoff cases of
+`TestInitializationCanceledWithRealOwnership`. They transfer temporary
+volume ownership, cancel initialization and check cleanup and retry.
+
 The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
-It requires explicit passes for all 13 service root cases, 18 directory
+The [launcher test](../internal/serviceinstall/upgrade_launcher_linux_test.go)
+uses the compiled CLI in the existing disposable Linux probe step.
+It requires one live self-exec exchange and ten refusal cases. The
+revoked descriptor fixture also uses a different parent executable.
+The separate supervisor EOF and cancellation tests isolate channel loss.
+
+The [supervisor cases](../internal/serviceinstall/upgrade_supervisor_linux_test.go)
+use a direct child and an inherited descriptor. The step requires passes
+for the live peer, failed handoffs, deadline checks, cancellation and
+thaw after cancellation. Two cases change the expected executable
+identity during forward work and cleanup and require permanent refusal.
+A third holds a real child past the forward deadline and checks that
+cleanup can still run. The fleet dispatch tests also require refusal
+on authority loss between releasing the lock and starting the helper.
+
+The [rollback observer tests](../internal/serviceinstall/upgrade_restore_fleet_linux_test.go)
+require seven source capture cases and sixteen restart comparisons.
+Nine additional listener cases cover missing ownership checks and loss
+of the holder before or during readiness and each of three reads.
+
+The step requires explicit passes for all 13 service root cases, 18 directory
 identity cases, 16 rollback lock cases and the installer and teardown
 unit directory tests. The teardown configuration test must also pass.
 It checks contention before fresh writes and on resume, forwarding with
@@ -447,6 +486,34 @@ The job prepares the environment from
 warning. A new source guard is picked up when its name matches the pattern;
 otherwise add its name to `GUARD_PATTERN`.
 
+The job also runs
+[TestDelegatedFleetStartup](../internal/hostruntime/fleet_startup_linux_test.go)
+in its disposable Linux container. A second process tries to acquire
+the real fleet identity lock while the first is in a simulated preparation
+callback. The step requires explicit passes for contention, a second
+link to the lock file and cancellation before and during preparation.
+It performs no cgroup writes. Use only a fresh container with its own
+`/run` and no existing fleet identity lock.
+The same step then runs
+[TestFleetHandoff](../internal/hostruntime/fleet_handoff_linux_test.go)
+against the unlocked file left by startup. It requires explicit passes
+for forward and rollback contention, an occupied lock, an alias, lock
+loss and a missing file. The job uses a dedicated tmpfs for `/run`.
+[TestFleetHolder](../internal/hostruntime/fleet_holder_linux_test.go)
+then checks a child process holding the lock, a different process with
+the same file open, release, shared access, cancellation and a competing
+installer claim. The parser and each child case must pass explicitly.
+The [startup gate](../internal/hostruntime/fleet_start_gate_linux_test.go)
+then checks a two-step handoff, refusal, a legacy start, an abandoned
+socket and a second process trying to take the lease. A sixth case forces
+a competing lock between release and acquisition. The selected helper
+must report contention and receive no grant.
+
+A separate [hosted job](../.github/workflows/helper-activation.yml)
+starts a temporary notify service running only a sleeper. It checks the
+activating unit (Type=notify) and pending start job (JobType=start) twice, stops the service and removes
+the temporary file. It uses no installed Shapebox service.
+
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
 the existing Linux jobs. The unit job requires the six newest-backup
 retention cases, including sparse files up to 5 GiB, and checks both
@@ -507,6 +574,37 @@ and `TestReleaseNServices`, `TestReleaseNPlanReview` and
 The job checks `$TMPDIR/profiles.log` for a top-level pass from each test.
 A skip or missing test fails the step even when `go test` exits successfully.
 The separate [Python job](#python-tests) runs the tooling tests on Python 3.12.
+
+The unit job requires explicit Linux passes for the inherited upgrade
+observer socket pair and refusal of named, abstract, unconnected and
+sequenced-packet sockets.
+
+The PostgreSQL `httpapi` job runs the upgrade review routing tests
+under the race detector. It requires explicit passes for concurrent
+offers, cancellation, mixed capacity and stale review cleanup, alongside
+the constructor, HTTP and handle tests.
+
+The same job checks the private stream handshake, malformed frames,
+unexpected data and cancellation before and after the offer receipt.
+
+The PostgreSQL `machines` job requires both packet directions and
+eleven explicit passes from
+[the upgrade operator flow](../internal/machines/upgrade_operator_flow_integration_test.go).
+The test process runs under the race detector. The compiled CLI and
+control plane run without it. Login, registration and polling use one
+HTTPS handler. Each success runs the CLI with the existing test profile
+and a pinned review directory. The two readiness refusals check the
+installer and custodian sockets, the heartbeat slot and audit events.
+
+The three observer cases start a
+[control-plane child](../internal/machines/upgrade_operator_process_integration_test.go)
+with the inherited socket. Before migration, the fixture verifies that
+the child URL resolves the same disposable schema, database user and
+upgrade table as the parent. The child reads its database URL from a
+private file. Neither child inherits database environment variables.
+CI requires three verified mutual TLS heartbeats and three clean exits.
+The full package run also covers the in-process handler without either
+executable override. Restart measurements remain simulated.
 
 The PostgreSQL `other` job also runs `TestPendingRegistrationIssuerHandoff`
 with the race detector and the pinned image's Python interpreter. It
@@ -733,7 +831,11 @@ non-root user for `initdb` and a local Docker socket. This job runs on
 GitHub-hosted Ubuntu 24.04 directly. It verifies the Go 1.27.3 archive,
 uses PostgreSQL 16 over a private Unix socket and pulls the pinned
 Alpine image before starting the tests. The Linux children have no
-network or host mounts. Two additional containers exercise ordinary
+network or host mounts. The [approval container](design/teardown-freshness.md#linux-approval-accounts-on-26-december)
+uses two separate unprivileged accounts. Both swapped roles and an
+extra environment variable must fail before key generation. The SQL
+parent must verify a pair from the expected accounts. Two additional
+containers exercise ordinary
 inventory review with a standalone configuration mount and with the
 installation planner's shared configuration filesystem. For both initial
 and restarted workspaces, the stable review must pass and the reviewer

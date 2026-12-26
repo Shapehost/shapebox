@@ -56,7 +56,7 @@ def protected(path, limit, *, metadata=False):
 
 def reviewed(raw, pin):
     require(sha_text(raw) == pin, 'plan differs from reviewed digest')
-    # Only the Mac authenticates B.1. Reconstruct the exact expected plan on
+    # The coordinator authenticates B.1. Reconstruct the exact expected plan on
     # guest using its independently pinned bytes, never execute its contents.
     plan = json.loads(raw)
     release = plan['release']
