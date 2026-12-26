@@ -110,8 +110,22 @@ func (h *Handler) teardownApprovalRequest(w http.ResponseWriter, r *http.Request
 		StatementSHA256 string `json:"statement_sha256"`
 		Signature       []byte `json:"signature"`
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 512))
-	if err != nil || json.Unmarshal(raw, &input) != nil || len(input.Signature) != ed25519.SignatureSize {
+	// Leave room for MaxBytesReader to detect overflow at the limit.
+	body := http.MaxBytesReader(w, r.Body, 512)
+	var buf [513]byte
+	raw := buf[:0]
+	for {
+		n, err := body.Read(buf[len(raw):])
+		raw = buf[:len(raw)+n]
+		if err == io.EOF {
+			break
+		}
+		if err != nil || n == 0 {
+			failure(w, 400, "invalid_request")
+			return true
+		}
+	}
+	if json.Unmarshal(raw, &input) != nil || len(input.Signature) != ed25519.SignatureSize {
 		failure(w, 400, "invalid_request")
 		return true
 	}
