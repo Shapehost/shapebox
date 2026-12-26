@@ -4,6 +4,7 @@ package machines
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
 	"errors"
@@ -144,5 +145,67 @@ func TestDeletionCompletionOutboxFailureRollsBackRelease(t *testing.T) {
 	var intact bool
 	if e = db.QueryRowContext(ctx, `SELECT m.observed_state='stopped' AND r.released_at IS NULL AND d.completed_at IS NULL AND o.status='pending' AND o.revision=0 FROM machines m JOIN machine_reservations r ON r.machine_id=m.id JOIN machine_deletions d ON d.machine_id=m.id JOIN operations o ON o.id=d.operation_id WHERE m.id=$1`, c.MachineID).Scan(&intact); e != nil || !intact {
 		t.Fatal("partial deletion committed", e)
+	}
+}
+
+func TestDeletionCompletionRequiresOriginalAdmission(t *testing.T) {
+	s, db, ctx, cert, c, prior := deletionFixture(t)
+	d, replay, err := s.Delete(ctx, "operator", "project", c.MachineID, "delete-drift")
+	if err != nil || replay {
+		t.Fatal("delete admission", err)
+	}
+	receipt := deleteReceipt(c, d, prior)
+	request := deleteRequestBytes(c.MachineID)
+	digest := sha256.Sum256(request)
+	events := auditCount(t, ctx, db)
+	for _, tc := range []struct {
+		field           string
+		wrong, original any
+	}{
+		{"project_id", "foreign-project", "project"},
+		{"action", "machine.stop", "machine.delete"},
+		{"status", "running", "pending"},
+		{"revision", 1, 0},
+		{"observed_state", "{}", nil},
+		{"desired_state", string(deleteStopRequestBytes(c.MachineID, d.OperationID)), string(request)},
+		{"request_sha256", make([]byte, sha256.Size), digest[:]},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			set := func(value any) {
+				t.Helper()
+				result, err := db.ExecContext(ctx, "UPDATE operations SET "+tc.field+"=$1 WHERE id=$2", value, d.OperationID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := result.RowsAffected(); err != nil || n != 1 {
+					t.Fatal("expected one changed operation", n, err)
+				}
+			}
+			set(tc.wrong)
+			defer set(tc.original)
+			got, replay, err := s.CompleteDelete(ctx, cert, receipt)
+			if !errors.Is(err, ErrConflict) || replay || got != (DeletionCompletion{}) {
+				t.Fatal("changed admission returned a completion", got, replay, err)
+			}
+			var intact bool
+			err = db.QueryRowContext(ctx, `SELECT m.observed_state='stopped' AND m.desired_state='deleted'
+ AND r.released_at IS NULL AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL
+ AND d.completed_at IS NULL AND d.receipt_sha256 IS NULL AND d.runtime_receipt IS NULL AND d.completion IS NULL
+ AND NOT EXISTS (SELECT 1 FROM operation_transitions WHERE operation_id=d.operation_id)
+ AND NOT EXISTS (SELECT 1 FROM outbox_events WHERE operation_id=d.operation_id AND event_type<>'operation.requested')
+ FROM machines m JOIN machine_reservations r ON r.machine_id=m.id
+ JOIN machine_deletions d ON d.machine_id=m.id WHERE d.operation_id=$1`, d.OperationID).Scan(&intact)
+			if err != nil || !intact || auditCount(t, ctx, db) != events {
+				t.Fatal("changed admission modified deletion state", err)
+			}
+		})
+	}
+	done, replay, err := s.CompleteDelete(ctx, cert, receipt)
+	if err != nil || replay || !done.ResourcesReleased || done.OperationID != d.OperationID {
+		t.Fatal("restored admission", done, replay, err)
+	}
+	again, replay, err := s.CompleteDelete(ctx, cert, receipt)
+	if err != nil || !replay || again != done {
+		t.Fatal("completion replay", again, replay, err)
 	}
 }

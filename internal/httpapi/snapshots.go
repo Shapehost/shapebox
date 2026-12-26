@@ -67,6 +67,10 @@ func (h *Handler) snapshotRequest(w http.ResponseWriter, r *http.Request, actor 
 			if e != nil {
 				machineError(w, e)
 			} else {
+				telemetry.Annotate(r.Context(), telemetry.Correlation{
+					Operation: v.OperationID, Machine: v.Command.SourceMachineID,
+					Node: v.NodeID, Generation: v.Command.SourceGeneration,
+				}, "snapshot.delete")
 				writeJSON(w, 202, map[string]any{"operation": v, "replayed": replay})
 			}
 		} else {
@@ -74,7 +78,7 @@ func (h *Handler) snapshotRequest(w http.ResponseWriter, r *http.Request, actor 
 			if e != nil {
 				machineError(w, e)
 			} else {
-				h.writeRestore(w, r, v, replay)
+				h.writeRestore(w, r, v, replay, "machine.restore")
 			}
 		}
 		return true
@@ -148,7 +152,12 @@ func (h *Handler) nodeSnapshotRequest(w http.ResponseWriter, r *http.Request) bo
 // it. If the disclosure cannot be read the admitted fork is not reported as
 // accepted; the caller retries the same idempotency key and receives the
 // replayed machine.
-func (h *Handler) writeRestore(w http.ResponseWriter, r *http.Request, m machines.Machine, replay bool) {
+func (h *Handler) writeRestore(w http.ResponseWriter, r *http.Request, m machines.Machine, replay bool, opType string) {
+	// Admission has committed before disclosure lookup. Keep the original
+	// restore ID on replay, even if a different operation is now current.
+	telemetry.Annotate(r.Context(), telemetry.Correlation{
+		Operation: m.OperationID, Machine: m.ID, Node: m.NodeID, Generation: m.Generation,
+	}, opType)
 	disclosure, e := h.machines.ForkDisclosure(r.Context(), m.TemplateID)
 	if e != nil {
 		machineError(w, e)
