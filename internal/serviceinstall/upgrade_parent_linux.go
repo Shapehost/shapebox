@@ -84,7 +84,7 @@ func (l *installedLifetime) runChild(binary *os.File, args []string, input []byt
 	channelErr, stageErr := child.Close(), stage.Close()
 	admitted := channelErr == nil && stageErr == nil && intact() && !upgradeReviewExpired(l.forward)
 	if admitted {
-		admitted = serve(l.forward, installedStagePeer{socket: socket, binary: binary, pid: cmd.Process.Pid}) == nil
+		admitted = serve(l.forward, installedStagePeer{lifetime: l, socket: socket, binary: binary, pid: cmd.Process.Pid}) == nil
 	}
 	// Wake a child whose observer refused the exchange. Its supervision
 	// remains valid through bounded thaw even after forward time runs out.

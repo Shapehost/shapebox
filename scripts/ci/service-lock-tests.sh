@@ -38,7 +38,7 @@ go test -count=1 -timeout 3m -v -run '^Test(ControlledHeartbeat|RunRefusesStartW
   rm -- "$stage/shapebox"
   env -i HOME=/root TMPDIR="$private" SHAPEBOX_TEST_NODE_PROBE=1 \
     "$stage/serviceinstall.test" -test.v -test.timeout=90s \
-    -test.run='^Test(UpgradeLauncher|HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess|UpgradePublicationPeer|InstalledStageBegin)$' 2>&1 | tee "$private/probes.log"
+    -test.run='^Test(UpgradeLauncher|HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess|UpgradePublicationPeer|InstalledStageBegin|InstalledParent)$' 2>&1 | tee "$private/probes.log"
   if grep -F -- '--- SKIP:' "$private/probes.log"; then exit 1; fi
   cat "$private/probes.log" >> "$results"
 )

@@ -51,6 +51,7 @@ func (l UpgradeListener) withObservationReady(ctx context.Context, enrolled [32]
 // returns. Only the stage socket transfers to this call. Supervision and
 // exclusion must continue through cleanup and the final child wait.
 type installedStagePeer struct {
+	lifetime       *installedLifetime
 	socket, binary *os.File
 	pid            int
 }
@@ -91,6 +92,28 @@ func serveInstalledObservations(ctx context.Context, peer installedStagePeer, re
 	input.stages, err = newInstalledStageObserver(input.state, reviewed, observation, protect, input.roots)
 	if err != nil || !input.stages.acceptsProposal(plan, input.catalog.NodeID, time.Now()) {
 		return ErrRecoveryRequired
+	}
+	// Do not accept a detached observer or a proposal different from the
+	// grant that owns this process. Keep both independent guards in force.
+	life := peer.lifetime
+	if life == nil || ctx != life.forward || input.protected == nil || protect == nil {
+		return ErrRecoveryRequired
+	}
+	scope, err := installedLaunchScope(reviewed, plan, observation, life.scope.forward)
+	if err != nil || scope != life.scope || life.intact(ctx) != nil {
+		return ErrRecoveryRequired
+	}
+	defer func() {
+		if life.intact(ctx) != nil {
+			result = ErrRecoveryRequired
+		}
+	}()
+	original := input.protected
+	input.protected = func(step context.Context) error {
+		return life.guard(step, original)
+	}
+	input.stages.protected = func(step context.Context, stopped bool) error {
+		return life.guard(step, func(c context.Context) error { return protect(c, stopped) })
 	}
 	installed := input.stages.evidence.Installed
 	generation := input.stages.evidence.Generation.SHA256()
@@ -186,7 +209,7 @@ func serveInstalledObservations(ctx context.Context, peer installedStagePeer, re
 		if err != nil || !session.helper.sameStoppedStart(current, proof.Host.MemoryTotalBytes) {
 			return ErrRecoveryRequired
 		}
-		return ready(step)
+		return life.guard(step, ready)
 	}, owns)
 }
 

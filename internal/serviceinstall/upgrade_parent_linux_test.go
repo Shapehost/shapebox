@@ -12,6 +12,9 @@ import (
 )
 
 func TestInstalledParent(t *testing.T) {
+	if flag.NArg() == 0 && os.Getenv("SHAPEBOX_TEST_NODE_PROBE") != "1" {
+		t.Skip("requires disposable executable fixture")
+	}
 	if os.Geteuid() != 0 || os.Getegid() != 0 {
 		t.Skip("requires root supervisor credentials")
 	}
@@ -71,6 +74,7 @@ func TestInstalledParent(t *testing.T) {
 			l, err := newInstalledLifetime(owner, scope, grant)
 			journalOK(t, err)
 			defer l.Close()
+			var revoked time.Time
 			pid := 0
 			serve := func(step context.Context, peer installedStagePeer) error {
 				defer peer.socket.Close()
@@ -85,6 +89,7 @@ func TestInstalledParent(t *testing.T) {
 					if readErr != nil || string(ready) != "waiting" {
 						t.Fatal("child did not finish its probe", readErr)
 					}
+					revoked = time.Now()
 					close(lost)
 					select {
 					case <-step.Done():
@@ -101,6 +106,9 @@ func TestInstalledParent(t *testing.T) {
 			clean, err := l.runChild(binary, []string{"-test.run=^TestInstalledParent$", "--", "parent-child", name}, nil, serve, expected)
 			if !served || pid <= 1 || (err == nil) != (name == "success") || clean != (name == "success" || name == "after_wait") {
 				t.Fatal("unexpected child result", served, clean, err)
+			}
+			if name == "blocked" && (revoked.IsZero() || time.Since(revoked) > 5*time.Second) {
+				t.Fatal("delayed child reaping after loss")
 			}
 			var status unix.WaitStatus
 			if _, e := unix.Wait4(pid, &status, unix.WNOHANG, nil); e != unix.ECHILD {

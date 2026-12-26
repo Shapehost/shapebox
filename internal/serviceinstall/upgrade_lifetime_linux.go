@@ -81,6 +81,13 @@ func (l *installedLifetime) intact(step context.Context) error {
 	return nil
 }
 
+func (l *installedLifetime) guard(step context.Context, action func(context.Context) error) error {
+	if l.intact(step) != nil || action(step) != nil || l.intact(step) != nil {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
 func (l *installedLifetime) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
