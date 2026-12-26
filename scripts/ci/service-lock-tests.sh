@@ -57,7 +57,7 @@ require_pass() {
 
 require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent,/missing_stage,/aliased_stage,/stage_file}
 require_pass TestInstalledStageBegin{,/success,/mismatched_digest,/marker,/replaced_root}
-require_pass TestUpgradeSupervisor{,/owner_loss,/owner_canceled,/owner_expired_during_check,/cleanup_limit,/late_cleanup,/image_drift,/thaw_image_drift,/rejected_attempt,/launcher_cancel,/live,/eof,/unexpected_data,/canceled,/wrong_plan,/wrong_boot,/expired,/non_parent,/unbounded,/extended_deadline,/short_margin,/thaw_eof,/thaw_data,/thaw_overrun}
+require_pass TestUpgradeSupervisor{,/owner_loss,/owner_canceled,/owner_cancel_after_success,/owner_loss_at_cancel,/cleanup_limit,/late_cleanup,/image_drift,/thaw_image_drift,/rejected_attempt,/launcher_cancel,/live,/eof,/unexpected_data,/canceled,/wrong_plan,/wrong_boot,/expired,/non_parent,/unbounded,/extended_deadline,/short_margin,/thaw_eof,/thaw_data,/thaw_overrun}
 require_pass TestUpgradeThawLimit{,/partial,/spent}
 require_pass TestUpgradeFreezeWindow{,/cancel_during_inventory,/lost_ownership,/cancel_during_thaw}
 require_pass TestUpgradeFleetWindow TestUpgradeFleetWindow/{forward_and_rollback,expired,pin_before,authority,pin_after}

@@ -25,7 +25,9 @@ type installedUpgradeAttempt struct {
 	// Consumed by run. A live launcher cannot substitute for exclusive.
 	launcherImage, supervision            *os.File
 	opt, units, config, freezeDir, source *os.File
-	exclusive                             func(context.Context) error
+	// Return ctx.Err() verbatim only for cancellation without any
+	// ownership failure. Ambiguous or combined errors revoke authority.
+	exclusive func(context.Context) error
 }
 
 // Check independent exclusion even after the installer releases DATA and

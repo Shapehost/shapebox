@@ -339,7 +339,7 @@ jobs:
             /root/.cache/go-build
           key: go-pg-${{ matrix.suite }}-${{ hashFiles('go.sum') }}
           restore-keys: go-pg-${{ matrix.suite }}-
-      - name: Require independent inventory and operation replay across API restarts
+      - name: Require inventory continuation and replay operations across API restarts
         if: matrix.suite == 'httpapi'
         run: |
           set -euo pipefail
