@@ -224,6 +224,15 @@ def microcode_revision(value):
     return int(value, 16)
 
 
+def memory_kib(text):
+    # Count malformed declarations too, so one valid row cannot hide another.
+    rows = [line for line in text.split('\n') if re.match(r'\s*MemTotal\b', line)]
+    check(len(rows) == 1, 'missing or ambiguous memory inventory')
+    match = re.fullmatch(r'MemTotal:[ \t]+([1-9][0-9]*) kB', rows[0])
+    check(match, 'invalid memory inventory')
+    return int(match.group(1))
+
+
 def inspect(document):
     raw = document['raw']
     fields = set(FILES) | set(COMMANDS) | {
@@ -246,9 +255,9 @@ def inspect(document):
           and raw['cgroup'].strip() == 'cgroup2', 'unsupported host profile')
     topology = list(topology_rows(raw['topology']))
     check([row['data'] for label, row in topology if label == 'Architecture'] == [raw['arch']]
-          and not any(label == 'Hypervisor vendor' and row['data'] for label, row in topology)
-          and re.search(r'^MemTotal:\s+[1-9]\d* kB$', raw['memory'], re.M),
-          'missing topology or memory')
+          and not any(label == 'Hypervisor vendor' and row['data'] for label, row in topology),
+          'missing topology')
+    memory_kib(raw['memory'])
     cpus = processors(raw)
     vendor = cpus[0]['vendor_id']
     flag, microcode = {'GenuineIntel': ('vmx', 'intel-microcode'),
@@ -395,10 +404,8 @@ def comparison_fields(document, pins, directory):
     cpus = sorted(processor_fields(c) for c in processors(raw))
     fields = {k: raw[k].strip() for k in ('release', 'build', 'kernel_sha256', 'cmdline_sha256',
               'bios_vendor', 'bios_version', 'bios_date', 'model', 'firmware_rev', 'pci_vendor', 'sectors')}
-    totals = re.findall(r'^MemTotal:\s+([1-9][0-9]*) kB$', raw['memory'], re.M)
-    check(len(totals) == 1, 'ambiguous memory inventory')
     fields.update(topology_counts(raw['topology']))
-    fields.update(packages_sha256=summary['packages_sha256'], processors=cpus, memory_kib=int(totals[0]),
+    fields.update(packages_sha256=summary['packages_sha256'], processors=cpus, memory_kib=memory_kib(raw['memory']),
                   microcode=microcode_revision(raw['microcode']),
                   os_image=pins['artifacts']['os.img'], bios_image=pins['artifacts']['bios.bin'])
     for name, metadata in pins['packages'].items():

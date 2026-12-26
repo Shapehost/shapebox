@@ -34,10 +34,10 @@ Code at `origin/codex/network-retention-integration` `d5f993d2`.
 
 | Question | Answer |
 | --- | --- |
-| Entry points | `control-plane-recovery verify-backup --publication-backend FILE` (`cmd/control-plane-recovery/main.go:153-169`), and the `artifacts` stage of `restore` (`internal/cprecovery/restore.go:414-422`). Both call `VerifyArtifacts` (`internal/cprecovery/artifacts.go:178`) |
-| Scheduled restore check | **Does not verify artifacts.** `scheduled-backup` runs `VerifyBackup` (file digests) and `VerifyRestore`, which "checks the metadata dump only" (`internal/cprecovery/restorecheck.go:48`, `internal/cprecovery/schedule.go:431`). Remote publications are verified only when an operator runs `verify-backup` with a backend, or by `restore` |
-| Deadlines | `restore`: one overall deadline, 2 h by default (`internal/cprecovery/restore.go:350`), shared with `pg_restore`; `--timeout` has no upper bound. `verify-backup`: no deadline (only SIGINT/SIGTERM). The scheduled run's 1 h default (bounded 1 min–24 h, `internal/cprecovery/schedule.go:179`) does not cover artifacts. Each object GET has a 30 s whole-request timeout (`internal/publicationconfig/config.go:80`), so one 8 MiB chunk needs at least about 280 KiB/s or verification fails |
-| Database rows | **None.** The reference list comes from `artifacts.json` in the backup directory (`internal/cprecovery/restore.go:107-114`). Backup wrote it from `CollectArtifacts` in its repeatable-read snapshot (`internal/cprecovery/artifacts.go:62-117`) |
+| Entry points | `control-plane-recovery verify-backup --publication-backend FILE` (`cmd/control-plane-recovery/main.go:153-169`), and the `artifacts` stage of `restore` (`internal/cprecovery/restore.go:403-411`). Both call `VerifyArtifacts` (`internal/cprecovery/artifacts.go:178`) |
+| Scheduled restore check | **Does not verify artifacts.** `scheduled-backup` runs `VerifyBackup` (file digests) and `VerifyRestore`, which "checks the metadata dump only" (`internal/cprecovery/restorecheck.go:48`, `internal/cprecovery/schedule.go:432`). Remote publications are verified only when an operator runs `verify-backup` with a backend, or by `restore` |
+| Deadlines | `restore`: one overall deadline, 2 h by default (`internal/cprecovery/restore.go:339`), shared with `pg_restore`; `--timeout` has no upper bound. `verify-backup`: no deadline (only SIGINT/SIGTERM). The scheduled run's 1 h default (bounded 1 min–24 h, `internal/cprecovery/schedule.go:180`) does not cover artifacts. Each object GET has a 30 s whole-request timeout (`internal/publicationconfig/config.go:80`), so one 8 MiB chunk needs at least about 280 KiB/s or verification fails |
+| Database rows | **None.** The reference list comes from `artifacts.json` in the backup directory (`internal/cprecovery/restore.go:92-99`). Backup wrote it from `CollectArtifacts` in its repeatable-read snapshot (`internal/cprecovery/artifacts.go:62-117`) |
 | Objects | Per reference: one manifest GET, then one GET for each non-zero extent (`internal/snapshotpublication/versioned.go:195`, `internal/snapshotexport/stream.go:148`). Zero extents are not fetched (`internal/snapshotexport/stream.go:169`). Content-addressed chunks shared by several publications are fetched once per publication |
 | Hashing | v1: SHA-256 of each chunk, plus the full-disk SHA-256 (`stream.go:191`, `:205`), so 2 passes per logical byte. v2 adds the stored-object digest and the decoded digest (`internal/snapshotexport/compressed.go:250`, `:271`). For a `raw` v2 extent the same bytes are hashed 4 times, and a `gzip` extent is also decompressed. Zero extents are still hashed twice |
 | Concurrency | None. References are verified one after another (`artifacts.go:192`), and chunks one after another, with no overlap between the fetch and the hashing. The S3 client allows 2 connections (`internal/snapshotstore/s3.go:128`) but uses one |
@@ -156,7 +156,7 @@ time.
 (`internal/cprecovery/artifacts.go:54`), and backup writes the set with
 `json.MarshalIndent` (`internal/cprecovery/protect.go:118`). `VerifyBackup` reads it
 with a 64 MiB cap (`internal/cprecovery/protect.go:31`,
-`internal/cprecovery/restore.go:108`), and opening a sealed entry applies the same cap
+`internal/cprecovery/restore.go:93`), and opening a sealed entry applies the same cap
 (`internal/cprecovery/seal.go:305`). With these short identifiers (`project-N`, an
 11-character backend ID) the crossing point is about 64,700 references. Identifier
 length moves it: 1-character IDs take 985 bytes per reference (about 68,100), and
@@ -200,7 +200,7 @@ check; no WAN provider was measured.
   documents that today.
 - **Scheduled restore-check window: not applicable.** Artifact verification is not in
   the scheduled run (above). The DR runbook's "verify integrity and full artifact
-  readability at any time" (`docs/runbooks/disaster-recovery.md:90-92`) is manual and
+  readability at any time" (`docs/runbooks/disaster-recovery.md:102-104`) is manual and
   has no deadline. The time a full verification takes is the same as in the table.
 - **Limiting resource:** one verifier core on fast stores, and serial per-GET latency
   on remote ones. It is never memory. Memory is bounded by about 80 MiB, plus at most
