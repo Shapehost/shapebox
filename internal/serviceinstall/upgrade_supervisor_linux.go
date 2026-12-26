@@ -19,6 +19,8 @@ import (
 // It neither inhibits service starts nor supplies authority to mutate a host.
 // Only the child endpoint goes through ExtraFiles. The launcher closes its
 // copy of that endpoint after Start and retains the other through teardown.
+const upgradeCleanupGrace = 30 * time.Second
+
 type upgradeSupervisor struct {
 	mu              sync.Mutex
 	socket, process *os.File
@@ -142,10 +144,11 @@ func acceptUpgradeSupervisor(ctx context.Context, child *os.File, reviewed, boot
 	until, ok := readSupervisorPacket(fd, peer, reviewed, boot)
 	// The freezer cleanup has its own thirty-second budget even when
 	// the entire forward deadline has already been consumed.
-	if !ok || deadline.Add(30*time.Second).After(until) {
+	// Even a longer owner lease cannot extend the child process lifetime.
+	s.until = deadline.Add(upgradeCleanupGrace)
+	if !ok || s.until.After(until) {
 		return nil, ErrRecoveryRequired
 	}
-	s.until = until
 	if s.check(ctx) != nil {
 		return nil, ErrRecoveryRequired
 	}

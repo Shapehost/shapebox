@@ -38,7 +38,7 @@ go test -count=1 -timeout 3m -v -run '^Test(ControlledHeartbeat|RunRefusesStartW
   rm -- "$stage/shapebox"
   env -i HOME=/root TMPDIR="$private" SHAPEBOX_TEST_NODE_PROBE=1 \
     "$stage/serviceinstall.test" -test.v -test.timeout=90s \
-    -test.run='^Test(UpgradeLauncher|HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess|UpgradePublicationPeer)$' 2>&1 | tee "$private/probes.log"
+    -test.run='^Test(UpgradeLauncher|HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess|UpgradePublicationPeer|InstalledStageBegin)$' 2>&1 | tee "$private/probes.log"
   if grep -F -- '--- SKIP:' "$private/probes.log"; then exit 1; fi
   cat "$private/probes.log" >> "$results"
 )
@@ -56,7 +56,8 @@ require_pass() {
 }
 
 require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent,/missing_stage,/aliased_stage,/stage_file}
-require_pass TestUpgradeSupervisor{,/late_cleanup,/image_drift,/thaw_image_drift,/rejected_attempt,/launcher_cancel,/live,/eof,/unexpected_data,/canceled,/wrong_plan,/wrong_boot,/expired,/non_parent,/unbounded,/extended_deadline,/short_margin,/thaw_eof,/thaw_data,/thaw_overrun}
+require_pass TestInstalledStageBegin{,/success,/mismatched_digest,/marker,/replaced_root}
+require_pass TestUpgradeSupervisor{,/cleanup_limit,/late_cleanup,/image_drift,/thaw_image_drift,/rejected_attempt,/launcher_cancel,/live,/eof,/unexpected_data,/canceled,/wrong_plan,/wrong_boot,/expired,/non_parent,/unbounded,/extended_deadline,/short_margin,/thaw_eof,/thaw_data,/thaw_overrun}
 require_pass TestUpgradeThawLimit{,/partial,/spent}
 require_pass TestUpgradeFreezeWindow{,/cancel_during_inventory,/lost_ownership,/cancel_during_thaw}
 require_pass TestUpgradeFleetWindow TestUpgradeFleetWindow/{forward_and_rollback,expired,pin_before,authority,pin_after}

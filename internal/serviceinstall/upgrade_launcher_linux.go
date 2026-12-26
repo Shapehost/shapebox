@@ -63,7 +63,7 @@ func checkUpgradeLauncher(ctx context.Context, binary *os.File, reviewed, boot s
 	if !ok {
 		return ErrRecoveryRequired
 	}
-	deadline := until.Add(-30 * time.Second)
+	deadline := until.Add(-upgradeCleanupGrace)
 	if limit := time.Now().Add(30 * time.Second); deadline.After(limit) {
 		deadline = limit
 	}
@@ -73,7 +73,11 @@ func checkUpgradeLauncher(ctx context.Context, binary *os.File, reviewed, boot s
 	if err != nil || upgradeReviewExpired(forward) {
 		return ErrRecoveryRequired
 	}
-	parent, child, err := newUpgradeSupervisor(ctx, reviewed, boot)
+	// Forward expiry disallows success, but the supervisor retains its
+	// independent cleanup interval. Only its revocation kills the child.
+	lifetime, revoke := upgradeChildLifetime(ctx, deadline)
+	defer revoke()
+	parent, child, err := newUpgradeSupervisor(lifetime, reviewed, boot)
 	if err != nil {
 		return ErrRecoveryRequired
 	}
@@ -100,10 +104,6 @@ func checkUpgradeLauncher(ctx context.Context, binary *os.File, reviewed, boot s
 	}
 	defer socket.Close()
 	defer stage.Close()
-	// Forward expiry disallows success, but the supervisor retains its
-	// independent cleanup interval. Only its revocation kills the child.
-	lifetime, revoke := upgradeChildLifetime(ctx, deadline)
-	defer revoke()
 	cmd := exec.CommandContext(lifetime, "/proc/self/fd/3", UpgradeSupervisorChildCommand,
 		reviewed, boot, deadline.UTC().Format(time.RFC3339Nano))
 	cmd.Dir = "/"
@@ -133,5 +133,5 @@ func checkUpgradeLauncher(ctx context.Context, binary *os.File, reviewed, boot s
 }
 
 func upgradeChildLifetime(owner context.Context, forward time.Time) (context.Context, context.CancelFunc) {
-	return context.WithDeadline(owner, forward.Add(30*time.Second))
+	return context.WithDeadline(owner, forward.Add(upgradeCleanupGrace))
 }

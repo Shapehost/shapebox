@@ -62,7 +62,7 @@ func TestUpgradeSupervisor(t *testing.T) {
 			t.Fatal("created an unbounded supervisor")
 		}
 	})
-	for _, name := range []string{"live", "eof", "launcher_cancel", "unexpected_data", "canceled", "wrong_plan", "wrong_boot", "expired", "non_parent", "extended_deadline", "short_margin", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "late_cleanup"} {
+	for _, name := range []string{"live", "eof", "launcher_cancel", "unexpected_data", "canceled", "wrong_plan", "wrong_boot", "expired", "non_parent", "extended_deadline", "short_margin", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "cleanup_limit", "late_cleanup"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
@@ -74,9 +74,9 @@ func TestUpgradeSupervisor(t *testing.T) {
 			defer child.Close()
 			exe, err := os.Executable()
 			journalOK(t, err)
-			forward := time.Now().Add(25 * time.Second)
+			forward := time.Now().Add(10 * time.Second)
 			if name == "late_cleanup" {
-				forward = time.Now().Add(100 * time.Millisecond)
+				forward = time.Now().Add(2 * time.Second)
 			}
 			lifetime, finish := upgradeChildLifetime(ctx, forward)
 			defer finish()
@@ -84,7 +84,7 @@ func TestUpgradeSupervisor(t *testing.T) {
 				t.Fatal("missing reserved cleanup interval")
 			}
 			cmd := exec.CommandContext(lifetime, exe, "-test.run=^TestUpgradeSupervisor$")
-			cmd.Env = []string{upgradeSupervisorChild + "=" + name}
+			cmd.Env = []string{upgradeSupervisorChild + "=" + name, "TEST_UPGRADE_FORWARD=" + forward.UTC().Format(time.RFC3339Nano)}
 			cmd.ExtraFiles = []*os.File{child}
 			var log bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &log, &log
@@ -113,7 +113,7 @@ func TestUpgradeSupervisor(t *testing.T) {
 			journalOK(t, signal.Close())
 			journalOK(t, resume.Close())
 			switch name {
-			case "live", "eof", "launcher_cancel", "unexpected_data", "canceled", "expired", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "late_cleanup":
+			case "live", "eof", "launcher_cancel", "unexpected_data", "canceled", "expired", "thaw_eof", "thaw_data", "thaw_overrun", "image_drift", "thaw_image_drift", "cleanup_limit", "late_cleanup":
 				var b [1]byte
 				if _, err := io.ReadFull(ready, b[:]); err != nil || b[0] != 'R' {
 					t.Fatal("child did not accept supervisor", err)
@@ -160,25 +160,26 @@ func testUpgradeSupervisorChild(t *testing.T, mode, reviewed, boot string) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestUpgradeSupervisor$")
-		cmd.Env = []string{upgradeSupervisorChild + "=grandchild"}
+		cmd.Env = []string{upgradeSupervisorChild + "=grandchild", "TEST_UPGRADE_FORWARD=" + os.Getenv("TEST_UPGRADE_FORWARD")}
 		cmd.ExtraFiles = []*os.File{child}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("non-parent refusal: %v\n%s", err, out)
 		}
 		return
 	}
-	budget := 10 * time.Second
+	forward, err := time.Parse(time.RFC3339Nano, os.Getenv("TEST_UPGRADE_FORWARD"))
+	journalOK(t, err)
 	switch mode {
 	case "wrong_plan":
 		reviewed = strings.Repeat("b", 64)
 	case "wrong_boot":
 		boot = "11111111-2222-4333-8444-555555555555"
 	case "extended_deadline":
-		budget = 2 * time.Minute
+		forward = time.Now().Add(2 * time.Minute)
 	case "short_margin":
-		budget = 40 * time.Second
+		forward = time.Now().Add(40 * time.Second)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), budget)
+	ctx, cancel := context.WithDeadline(t.Context(), forward)
 	defer cancel()
 	supervisor, err := acceptUpgradeSupervisor(ctx, child, reviewed, boot)
 	switch mode {
@@ -223,7 +224,20 @@ func testUpgradeSupervisorChild(t *testing.T, mode, reviewed, boot string) {
 		return
 	case "canceled":
 		cancel()
-	case "expired", "late_cleanup":
+	case "cleanup_limit":
+		atLimit, stop := context.WithDeadline(t.Context(), forward.Add(30*time.Second))
+		defer stop()
+		journalOK(t, supervisor.checkThaw(atLimit))
+		beyond, end := context.WithDeadline(t.Context(), forward.Add(31*time.Second))
+		defer end()
+		if supervisor.checkThaw(beyond) == nil {
+			t.Fatal("cleanup exceeded child lifetime inside owner lease")
+		}
+		journalOK(t, supervisor.Close())
+		return
+	case "late_cleanup":
+		<-ctx.Done()
+	case "expired":
 		expired, done := context.WithDeadline(ctx, time.Now().Add(-time.Second))
 		defer done()
 		ctx = expired

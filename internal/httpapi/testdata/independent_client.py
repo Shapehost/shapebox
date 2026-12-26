@@ -100,6 +100,45 @@ def restart_probe(f, get, cookie, logout):
         assert get("/v1/session")["csrf"]
 
 
+def create_probe(f, url, cookie, session):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    owner = session["user"]["id"]
+    headers = {**cookie, "Origin": f["address"], "Content-Type": "application/json",
+               "X-CSRF-Token": session["csrf"]}
+
+    def create(name, status=200, barrier=None):
+        body = json.dumps({"key": f["key"], "spec": {"name": name, "owner_id": owner}})
+        client = http.client.HTTPConnection(url.hostname, url.port, timeout=4)
+        try:
+            if barrier:
+                barrier.wait(timeout=4)
+            client.request("POST", "/v1/admin/projects", body=body, headers=headers)
+            with client.getresponse() as response:
+                assert response.status == status
+                assert response.getheader("Cache-Control") == "no-store"
+                assert response.getheader("Content-Type") == "application/json"
+                if f["create_phase"] == "retry":
+                    return json.load(response)
+        finally:
+            client.close()
+
+    if f["create_phase"] == "discard":
+        return create(f["name"])
+    assert f["create_phase"] == "retry"
+    receipt = json.loads(f["receipt"])
+    assert set(receipt) == {"id", "action", "project_id", "user_id", "role", "created_at"}
+    assert receipt["action"] == "project.create" and receipt["role"] == "owner"
+    assert receipt["user_id"] == owner and receipt["created_at"]
+    barrier = Barrier(2)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        retries = [pool.submit(create, f["name"], 200, barrier) for _ in range(2)]
+        for retry in retries:
+            assert retry.result() == receipt
+    assert create(f["name"] + " changed", 409) == {"error": "provisioning_conflict"}
+
+
 def main():
     f = json.load(sys.stdin)
     url = urllib.parse.urlsplit(f["address"])
@@ -133,6 +172,8 @@ def main():
         return restart_probe(f, get, cookie, logout)
 
     session = get("/v1/session")
+    if "create_phase" in f:
+        return create_probe(f, url, cookie, session)
     assert session["terminal_relay_enabled"] is f["terminal"]
     assert session["preview_enabled"] is f["preview"]
     assert session["desktop_relay_enabled"] is False and session["file_stream_enabled"] is False

@@ -90,7 +90,7 @@ func (w upgradeFreezeWindow) inspect(ctx context.Context, intact func() bool) (e
 	defer func() {
 		// A late return from freeze may already have used part of the
 		// reserved interval. Use the remaining time without renewing it.
-		deadline := time.Now().Add(30 * time.Second)
+		deadline := time.Now().Add(upgradeCleanupGrace)
 		if limit, ok := ctx.Value(upgradeThawLimit{}).(time.Time); ok && limit.Before(deadline) {
 			deadline = limit
 		}

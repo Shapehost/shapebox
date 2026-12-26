@@ -116,6 +116,25 @@ func TestIndependentClientPreviewMatrix(t *testing.T) {
 	}
 }
 
+func independentProbe(t *testing.T, f *eventFixture, address, token string, fields map[string]string) []byte {
+	t.Helper()
+	fields["address"], fields["cookie"] = address, f.handler.cookie+"="+token
+	input, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "-IB", "testdata/independent_client.py")
+	cmd.Stdin = bytes.NewReader(input)
+	cmd.Env = []string{"LC_ALL=C"}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("independent HTTP client failed: %v", err)
+	}
+	return out
+}
+
 // Preserve only the database and the cursor across API and client
 // process exits. The original loopback handler must not answer a replay.
 func TestIndependentOperationRestart(t *testing.T) {
@@ -125,22 +144,9 @@ func TestIndependentOperationRestart(t *testing.T) {
 	run := func(phase, token string) {
 		t.Helper()
 		withIndependentServer(t, f, func(address string) {
-			input, err := json.Marshal(map[string]string{
-				"address": address, "cookie": f.handler.cookie + "=" + token,
+			out := independentProbe(t, f, address, token, map[string]string{
 				"project": f.project, "operation": f.operation, "restart_phase": phase, "cursor": cursor,
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(f.ctx, 8*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, "python3", "-IB", "testdata/independent_client.py")
-			cmd.Stdin = bytes.NewReader(input)
-			cmd.Env = []string{"LC_ALL=C"}
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("independent %s client: %v", phase, err)
-			}
 			if phase == "initial" {
 				var saved struct {
 					Cursor string `json:"cursor"`
@@ -186,4 +192,54 @@ func TestIndependentOperationRestart(t *testing.T) {
 	}
 	run("gap", second.SessionToken)
 	run("revoked", f.token)
+}
+
+func TestIndependentProjectCreateRestart(t *testing.T) {
+	f := newEventFixture(t)
+	f.server.Close()
+	admin, err := f.service.Authenticate(f.ctx, f.token)
+	if err != nil {
+		t.Fatal("missing fixture administrator")
+	}
+	const key = "1234567890abcdef1234567890abcdef"
+	const name = "Independent creation"
+	run := func(phase, receipt string) {
+		t.Helper()
+		withIndependentServer(t, f, func(address string) {
+			out := independentProbe(t, f, address, f.token, map[string]string{
+				"create_phase": phase, "key": key, "name": name, "receipt": receipt,
+			})
+			if string(out) != "ok\n" {
+				t.Fatal("missing project creation confirmation")
+			}
+		})
+	}
+	// The first client discards the body. Independently establish the commit
+	// before allowing retries, then check the same receipt and effects again.
+	committed := func() string {
+		t.Helper()
+		const query = `SELECT o.observed_state::text FROM operations o
+ JOIN projects p ON p.id=o.observed_state->>'project_id'
+ JOIN project_memberships m ON m.project_id=p.id
+ JOIN audit_events a ON a.operation_id=o.id AND a.project_id=p.id
+ WHERE o.action='admin.project.create' AND o.project_id='admin:'||$1 AND o.idempotency_key=$2
+ AND o.status='succeeded' AND o.observed_state->>'id'=o.id AND p.name=$3
+ AND m.role='owner' AND m.user_id=$1 AND a.actor_id=$1 AND a.auth_session_id=$4
+ AND a.action='project.create' AND a.outcome='succeeded' AND a.target_id=p.id
+ AND (SELECT count(*) FROM operations WHERE action='admin.project.create')=1
+ AND (SELECT count(*) FROM audit_events WHERE action='project.create')=1
+ AND (SELECT count(*) FROM projects WHERE id<>$5)=1
+ AND (SELECT count(*) FROM project_memberships WHERE project_id=p.id)=1`
+		var receipt string
+		if f.db.QueryRowContext(f.ctx, query, admin.User.ID, key, name, admin.SessionID, f.project).Scan(&receipt) != nil {
+			t.Fatal("expected one committed project, owner, receipt and audit event")
+		}
+		return receipt
+	}
+	run("discard", "")
+	receipt := committed()
+	run("retry", receipt)
+	if committed() != receipt {
+		t.Fatal("project receipt changed after retry")
+	}
 }
