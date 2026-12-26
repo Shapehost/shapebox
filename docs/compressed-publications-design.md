@@ -291,6 +291,30 @@ uses a simulated helper and store. The Linux case exercises the worker
 inbox, grant exchange, reconstruction and saved journal. The portable case
 calls the reconstruction engine directly. Both use a separate Python
 process with simulated service counters. The test supplies its own review
-inputs and copies the journal for comparison. An installed transport,
+inputs and state directory. Only the portable fixture projects a journal. An installed transport,
 independent custody of those inputs and a witnessed measurement remain
 open. No service endpoint or compressed admission was enabled.
+
+### Decoder observation through journal readback on 26 December 2026
+
+Before sending ready, check the service memory and swap limits and take
+a baseline. Check the process, limits, local event counters, peak and
+monotonic time at every handoff and again after reading the journal.
+A failure invalidates the run even after a Seal reply. The result still
+reports the peak at Seal. The final sample covers readback and does not
+extend the measured import. The observer checks the held directory's
+Linux mount ID against the cgroup2 mount and each opened counter and
+membership file against the directory.
+
+Use the [journal reader](../scripts/lab/publication_decoder_journal.py)
+with an independently reviewed canonical state path, service UID and
+the reviewed command's operation ID. Enter its context before starting
+the supervisor and pass the yielded function as `read_journal`. Both
+the state directory and private `publication-restores` directory must
+already exist. The reader opens each component without following links.
+After EOF it reads the operation's JSON file once, checks ownership,
+mode 0600, one link and a maximum of 65,536 bytes, then checks the
+directory identities and record again. The supervisor compares the
+entire parsed record with the expected prepared state. These checks do
+not independently prove durability after power loss or the provenance
+of the caller's review inputs.

@@ -11063,3 +11063,19 @@ startup, pre-backup grant verification across three restores and
 four upgrade history cases. The restore job requires the compromised
 preflight, fourth startup sequence and both compromised history cases
 by name. L12 remains open for installed recovery and independent custody.
+
+### Decoder observation through journal readback on 26 December
+
+The [supervisor](../../compressed-publications-design.md#decoder-observation-through-journal-readback-on-26-december-2026)
+now checks the service before ready and through journal readback.
+The Linux fixture reads the worker's own file after EOF. The portable
+fixture writes a projected record. Its Go race test, Linux amd64 vet and
+28 Python tests passed locally. The real Linux descriptor test skipped
+on macOS. Hosted execution of that test and the changed worker remains
+pending. Installed transport, independent review and witnessed service
+measurements remain open. Compressed admission stays disabled.
+
+The [Linux unit job](https://github.com/Shapehost/shapebox/actions/runs/51863952282/job/160345246425)
+at `355047514` also recorded passes for `TestUpgradeJournalProcessDeath`
+and the rollback candidate store exits after write, file sync and directory
+sync. This predates the additional pending-marker cases in #1379.

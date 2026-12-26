@@ -37,10 +37,20 @@ def _events(raw):
     return counters
 
 
+def _fd_mount(fd):
+    raw = read(f'/proc/self/fdinfo/{fd}', 4096)
+    ids = [line for line in raw.split('\n') if line.startswith('mnt_id:')]
+    require(len(ids) == 1 and re.fullmatch(r'mnt_id:\t[1-9][0-9]*', ids[0]),
+            'invalid descriptor mount ID')
+    return _counter(ids[0].split('\t')[1])
+
+
 def _leaf_read(directory, name):
     fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
     try:
         require(stat.S_ISREG(os.fstat(fd).st_mode), 'unexpected cgroup entry')
+        # A transient bind can disappear from mountinfo while its fd stays open.
+        require(_fd_mount(fd) == _fd_mount(directory), 'unexpected cgroup entry mount')
         raw = bytearray()
         while len(raw) <= 4096:
             block = os.read(fd, 4097 - len(raw))
@@ -79,20 +89,24 @@ def _open_node(stack, digest):
 def _mounts():
     raw = read('/proc/self/mountinfo')
     check_mounts(raw)
+    mount_id = 0
     for line in raw.splitlines():
         fields = line.split(' ')
         target = fields[4]
         if target == '/sys/fs/cgroup':
             require(fields[3] == '/', 'unexpected cgroup root')
+            mount_id = _counter(fields[0])
         elif target.startswith('/sys/fs/cgroup/'):
             service = '/sys/fs/cgroup' + CG
             require(not (service == target or service.startswith(target + '/')
                          or target.startswith(service + '/')), 'overlaid service cgroup')
+    require(mount_id > 0, 'invalid cgroup mount ID')
+    return mount_id
 
 
 def _identity(directory, node, watcher):
     path, fd, expected = node
-    _mounts()
+    require(_mounts() == _fd_mount(directory), 'service cgroup mount changed')
     own = read('/proc/self/cgroup').removesuffix('\n')
     require(own.startswith('0::/') and '\n' not in own and own != '0::' + CG
             and not own.startswith('0::' + CG + '/'), 'observer inside node service')
@@ -149,7 +163,10 @@ def decoder_window(*, pins, command):
         stack.callback(os.close, pidfd)
         watcher.register(pidfd, select.POLLIN)
 
+        previous = None
+
         def sample():
+            nonlocal previous
             require(_identity(directory, node, watcher) == initial, 'changed node identity')
             reading = _memory(directory)
             tick = time.monotonic_ns()
@@ -157,8 +174,16 @@ def decoder_window(*, pins, command):
             require(reading['memory.max'] == limit and reading['memory.swap.max'] == 0
                     and 0 < reading['memory.current'] <= reading['memory.peak'] <= limit,
                     'service memory interval')
-            return dict(initial, monotonic_ns=tick, **reading)
+            if previous is not None:
+                require(tick > previous['monotonic_ns'] and
+                        reading['memory.peak'] >= previous['memory.peak'],
+                        'service memory interval')
+                require(reading['memory.events.local'] == previous['memory.events.local'],
+                        'memory event drift')
+            previous = dict(initial, monotonic_ns=tick, **reading)
+            return previous
 
+        sample()  # Check the effective limits and event baseline before ready.
         window = _Window(pins, command, sample)
         stack.callback(window.close)
         yield window
@@ -193,9 +218,13 @@ class _Window:
         self._sample = sample
 
     def finish(self, *, release, manifest, journal):
-        ready = self._sample and len(self._rows) == 3
+        sample = self._sample
+        ready = sample and len(self._rows) == 3
         self.close()
         require(ready, 'incomplete observation')
+        # Recheck the live service after journal readback. The reported
+        # peak still ends at Seal, before journal persistence.
+        sample()
         return compare_decoder(pins=self._pins, command=self._command, samples=self._rows,
                                release=release, manifest=manifest, journal=journal)
 

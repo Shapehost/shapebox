@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -17,6 +18,7 @@ from test_publication_decoder_evidence import fixture
 EVENTS = 'low 0\nhigh 0\nmax 0\noom 2\noom_kill 1\noom_group_kill 0\n'
 BOOT = '11111111-1111-1111-1111-111111111111\n'
 MOUNTS = '1 2 0:1 / /proc rw - proc proc rw\n3 2 0:2 / /sys/fs/cgroup rw - cgroup2 none rw\n'
+FDINFO = 'pos:\t0\nflags:\t02100000\nmnt_id:\t3\nino:\t123\n'
 
 
 @contextmanager
@@ -37,6 +39,12 @@ def simulated_node(pins):
                 '/proc/sys/kernel/random/boot_id': BOOT}
         state = dict(start_ticks='12', state='S')
 
+        def read(path, *_):
+            if path.startswith('/proc/self/fdinfo/'):
+                os.fstat(int(path.rsplit('/', 1)[1]))
+                return FDINFO
+            return proc[path]
+
         def identity(path):
             st = os.stat(path)
             return [st.st_dev, st.st_ino]
@@ -53,7 +61,7 @@ def simulated_node(pins):
                 'st_mode', 'st_dev', 'st_ino', 'st_size', 'st_ctime_ns', 'st_mtime_ns')}))
 
         for key, value in dict(LEAF=str(leaf), node_executable=lambda _: executable,
-                               read=lambda path, *_: proc[path], process=lambda *_: state,
+                               read=read, process=lambda *_: state,
                                protected_directory=identity, _stamp=owned).items():
             stack.enter_context(patch.object(observer, key, value))
         stack.enter_context(patch.object(observer.os, 'pidfd_open', fake_pidfd, create=True))
@@ -69,6 +77,21 @@ def measured(case):
                 (leaf / 'memory.peak').write_text(str((33 + index) << 20) + '\n')
                 window.record(sample['boundary'], sample.get('ack', sample.get('status')))
             return window.finish(**{k: case[k] for k in ('release', 'manifest', 'journal')})
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'requires Linux procfs')
+class DescriptorTests(unittest.TestCase):
+    def test_kernel_mount_id(self):
+        with tempfile.TemporaryDirectory() as home:
+            (Path(home) / 'counter').write_bytes(b'42\n')
+            fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                mount = observer._fd_mount(fd)
+                inventory = Path('/proc/self/mountinfo').read_bytes().splitlines()
+                self.assertIn(str(mount).encode(), [line.split()[0] for line in inventory])
+                self.assertEqual(observer._leaf_read(fd, 'counter'), '42\n')
+            finally:
+                os.close(fd)
 
 
 class ObserverTests(unittest.TestCase):
@@ -104,6 +127,36 @@ class ObserverTests(unittest.TestCase):
             with self.subTest(sent=sent), self.assertRaises(ValueError):
                 self.stream(data, replies, lambda: self.fail('unexpected journal read'))
             self.assertEqual(len(replies.getvalue().splitlines()), sent)
+
+    def test_interval_before_reply(self):
+        memory = observer._memory
+        for index, field, value, error in (
+                (0, 'memory.max', 1, 'service memory interval'),
+                (1, 'memory.events.local', {}, 'memory event drift'),
+                (2, 'memory.peak', 4096, 'service memory interval'),
+                (3, 'memory.events.local', {}, 'memory event drift'),
+                (4, 'memory.events.local', {}, 'memory event drift')):
+            calls = iter(range(5))
+
+            def changed(directory):
+                row = memory(directory)
+                if next(calls) == index:
+                    row[field] = value
+                return row
+
+            replies = io.BytesIO()
+            with self.subTest(index=index), patch.object(observer, '_memory', changed):
+                with self.assertRaisesRegex(ValueError, error):
+                    self.stream(b''.join(self.frames()), replies, lambda: self.case['journal'])
+                self.assertEqual(len(replies.getvalue().splitlines()), index)
+
+    def test_exit_during_journal_read(self):
+        def read():
+            self.poll.poll.return_value = [(42, 1)]
+            return self.case['journal']
+
+        with self.assertRaisesRegex(ValueError, 'node exited'):
+            self.stream(b''.join(self.frames()), io.BytesIO(), read)
 
     def test_stream_requires_committed_journal(self):
         replies = io.BytesIO()
@@ -195,6 +248,40 @@ class ObserverTests(unittest.TestCase):
                     self.record(window, 0)
                 with self.assertRaisesRegex(ValueError, 'overlaid service cgroup'):
                     self.window()
+
+    def test_mount_change_and_unrelated_sibling(self):
+        self.proc['/proc/self/mountinfo'] += (
+            '4 3 0:2 /other /sys/fs/cgroup/system.slice/shapebox-node.service-other rw - cgroup2 none rw\n')
+        window = self.window()
+        self.record(window, 0)
+        self.proc['/proc/self/mountinfo'] = MOUNTS.replace('3 2 0:2', '5 2 0:2')
+        with self.assertRaisesRegex(ValueError, 'service cgroup mount changed'):
+            self.record(window, 1)
+
+    def test_bad_descriptor_mount_id(self):
+        for raw in ('pos:\t0\n', FDINFO + 'mnt_id:\t3\n', 'mnt_id:\t03\n', 'mnt_id:\t3x\n'):
+            with self.subTest(raw=raw), patch.object(observer, 'read', return_value=raw):
+                with self.assertRaisesRegex(ValueError, 'invalid descriptor mount ID'):
+                    observer._fd_mount(42)
+
+    def test_transient_entry_mount(self):
+        read = observer.read
+        for name in ('cgroup.procs', 'memory.peak', 'memory.events.local'):
+            window = self.window()
+            target = (self.leaf / name).stat()
+
+            def changed(path, *args):
+                if path.startswith('/proc/self/fdinfo/'):
+                    fd = int(path.rsplit('/', 1)[1])
+                    if os.path.samestat(os.fstat(fd), target):
+                        return 'mnt_id:\t4\n'
+                return read(path, *args)
+
+            with self.subTest(name=name), patch.object(observer, 'read', changed):
+                with self.assertRaisesRegex(ValueError, 'unexpected cgroup entry mount'):
+                    self.record(window, 0)
+            with self.assertRaisesRegex(ValueError, 'unexpected boundary'):
+                self.record(window, 0)
 
     def test_bad_counter_or_membership(self):
         for name, value in [('memory.current', '8193'), ('memory.max', 'max'),

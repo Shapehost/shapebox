@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -98,11 +100,28 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 		"command_sha256": command.SHA256(), "publication_manifest_sha256": pub.ManifestSHA256, "export_operation_id": export.OperationID, "export_command_sha256": export.SHA256(),
 		"resource_policy_sha256": publicationHash(raw), "policy_json": raw}
 
-	if err := observe(pins, command, "setup", map[string]any{"manifest": manifest, "release": release}); err != nil {
-		t.Fatal("observer setup", err)
+	setup := func(stateDir string) {
+		t.Helper()
+		absolute, err := filepath.Abs(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := filepath.EvalSymlinks(absolute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := observe(pins, command, "setup", map[string]any{"manifest": manifest, "release": release, "state_dir": state}); err != nil {
+			t.Fatal("observer setup", err)
+		}
 	}
 	if !worker {
 		// Exercise the same synchronous pipe with portable, projected receipts.
+		state := filepath.Join(t.TempDir(), "state")
+		dir := filepath.Join(state, "publication-restores")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		setup(state)
 		begin := hostruntime.PublicationImportStatus{Version: 1, Spec: spec, CommandSHA256: command.SHA256(), State: "receiving"}
 		if !begin.ValidFor(spec) {
 			t.Fatal("invalid import status")
@@ -125,6 +144,13 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 			t.Fatal("invalid journal")
 		}
 		if err := observe(pins, command, "seal", seal); err != nil {
+			t.Fatal(err)
+		}
+		record, err := json.Marshal(journal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, command.OperationID+".json"), record, 0600); err != nil {
 			t.Fatal(err)
 		}
 		return map[string]any{"manifest": manifest, "command": command, "release": release, "journal": journal, "begin": begin, "seal": seal, "pins": pins}, command.SHA256(), m.Root.Bytes, root.sum
@@ -192,6 +218,15 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 	if err := c.SetPublicationRestoreRuntime(runtime); err != nil {
 		t.Fatal(err)
 	}
+	// Pin the real journal directory before the worker creates its first record.
+	dir, err := c.ensureCommandJournal("publication-restores")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.Close(); err != nil {
+		t.Fatal(err)
+	}
+	setup(c.cfg.StateDirectory)
 	if err := c.ReconcilePublicationRestores(t.Context()); err != nil {
 		t.Fatal("restore worker", err)
 	}

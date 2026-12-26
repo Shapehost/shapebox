@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -33,16 +31,8 @@ func TestPublicationDecoderEvidenceContract(t *testing.T) {
 }
 
 func checkDecoderObserver(t *testing.T, python string, worker bool) {
-	journal := filepath.Join(t.TempDir(), "journal")
-	observe, finish := startDecoderObserver(t, python, journal)
+	observe, finish := startDecoderObserver(t, python)
 	evidence, command, size, digest := nodeclient.DecoderEvidenceFixture(t, worker, observe)
-	raw, err := json.Marshal(evidence["journal"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(journal, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
 	finish()
 	evidence["write"] = localhelper.RuntimePublicationRestoreWriteAck{CommandSHA256: command, Role: "root", Index: 0, Bytes: size, SHA256: digest}
 	input, err := json.Marshal(evidence)
@@ -93,16 +83,16 @@ else:
 	}
 }
 
-// The fixture alone supplies both the review inputs and a copy of the
-// worker journal. Only the three receipt frames use the observer protocol.
-func startDecoderObserver(t *testing.T, python, journal string) (func(map[string]any, machines.Command, string, any) error, func()) {
+// The fixture supplies the review inputs and state directory during setup.
+// The observer reads the terminal journal independently after receipt EOF.
+func startDecoderObserver(t *testing.T, python string) (func(map[string]any, machines.Command, string, any) error, func()) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, python, "-IB", "-c", `
 import base64, json, os, sys
 sys.path.insert(0, os.getcwd())
-from pathlib import Path
+from publication_decoder_journal import journal_reader
 from unittest.mock import patch
 import publication_decoder_observer as observer
 from test_publication_decoder_observer import simulated_node
@@ -113,19 +103,20 @@ pins = setup['pins']
 pins['policy_json'] = base64.b64decode(pins['policy_json'], validate=True)
 manifest = base64.b64decode(setup['review']['manifest'], validate=True)
 memory = observer._memory
-peaks = iter((33, 34, 35))
+peaks = iter((32, 33, 34, 35, 35))
 with simulated_node(pins) as (leaf, _, _, _):
     def sample(directory):
         (leaf / 'memory.peak').write_text(str(next(peaks) << 20) + '\n')
         return memory(directory)
-    with patch.object(observer, '_memory', sample):
+    with patch.object(observer, '_memory', sample), journal_reader(
+            setup['review']['state_dir'], os.getuid(), setup['command']['operation_id']) as read_journal:
         peak = observer.supervise_decoder(
             pins=pins, command=setup['command'], release=setup['review']['release'],
             manifest=manifest, incoming=source, outgoing=sys.stdout.buffer,
-            read_journal=lambda: json.loads(Path(sys.argv[1]).read_bytes()))
+            read_journal=read_journal)
         if peak != 35 << 20:
             raise AssertionError('missing worker peak')
-`, journal)
+`)
 	cmd.Dir = "../../scripts/lab"
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
