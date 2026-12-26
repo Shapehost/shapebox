@@ -397,6 +397,12 @@ paths, payloads, tickets and credentials are never added. The package is
   request ID, the correlation fields, route class, method, status, duration
   and operation type. It never contains paths, query strings, bodies or
   cookies.
+  For snapshot and checkpoint recovery, match the operation ID to the
+  admitted action. A repeated request can return a record containing
+  several earlier commands. For example, a cold disposal uses its own
+  operation ID, even when the response also includes the original cold
+  launch. Repair, cancellation and revocation also have distinct IDs.
+  Discovery refresh creates no operation and keeps the request trace.
 - **Node agent:** each timed helper call logs one `helper_call` event with the
   correlation, call, outcome and duration. Error text is not logged.
   `heartbeat_preflight` times the local helper probe. A successful response
@@ -722,8 +728,8 @@ These parts of M7-04 are still open:
 
 - The multi-day load/soak run on lab hosts, with its measured p99,
   memory-growth and GC results (plan §17). The [harness and
-  runbook](runbooks/soak.md) are ready but have only been validated against
-  fakes.
+  runbook](runbooks/soak.md) have [short local checks](reports/s35-soak-evidence-2026-12-14.md).
+  The uninterrupted installed run remains open.
 - A tracing backend. [Trace context](#trace-context) is in logs only: no
   span is recorded or exported, and node requests outside an assignment
   carry none. Choosing an exporter and a backend (and an OpenTelemetry

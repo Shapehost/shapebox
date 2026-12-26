@@ -704,8 +704,10 @@ attached request against the pinned requester. It must identify that
 administrator and carry session authentication with a 32-character
 lowercase hexadecimal session ID. The second approver cannot substitute
 their session for the requester's. Private offline reviews may omit the
-request context. These checks enforce attribution consistency. A live
-endpoint would still need to authenticate the session.
+request context. A request carrying session attribution must use the
+[session approval round](../../internal/machines/teardown_sessions.go).
+There is no public export endpoint. Its future handler must authenticate
+each request independently and enforce the existing browser protections.
 
 1. Select one installation and cordoned node. Supply the two registered
    administrator identities and their Ed25519 verification keys through
@@ -746,6 +748,44 @@ also blocks disclosure. A session with asynchronous commits returns no inventory
 and leaves the audit head unchanged. After the setting is restored,
 concurrent attempts yield one release and one event.
 The test grants no deletion authority.
+
+#### Approval sessions on 26 December
+
+The issuer supplies the two registered keys and the exact statement.
+The collector receives a copy and submits the two detached signatures
+separately. Each submission needs an authenticated platform administrator
+whose identity and session match that request. Each slot accepts one
+signature. Neither slot can borrow the other session. The issuer seals
+one snapshot under the original requesting session. It holds no database
+connection while waiting. The offline signing callback cannot substitute
+for the collector on a request.
+
+For a session export the final transaction also pins the installation's
+`auth_sessions` table. It holds both matching rows for share through the
+audit append. Each session must still belong to its administrator, remain
+unrevoked and have the same expiry. The earlier of the two expiries and
+the inventory deadline limits the audit commit and return of the bytes.
+An audit request alone cannot authorize release. The assignment reader
+needs no new permissions.
+
+The [integration fixture](../../internal/machines/teardown_sessions_integration_test.go)
+seeds two session rows to keep the reviewed audit head stable and uses
+the authentication service to resolve each token. It supplies test keys
+and checks the resulting event.
+
+The optional [HTTPS collector](../../internal/httpapi/teardown_approval.go)
+accepts one active review for at most five minutes. The issuer distributes
+the exact statement separately. Each [administrator client](../../internal/userclient/teardown_approval.go)
+checks its current session and posts a detached signature and statement
+digest once to `/v1/admin/teardown-approval`. A successful reply confirms
+only that submission. It contains neither inventory nor permission to
+delete. A lost reply leaves acceptance unknown. When configured, each
+session's creation time plus `max_auth_age` also limits the final commit.
+
+The [HTTPS fixture](../../internal/machines/teardown_https_integration_test.go)
+enables the collector before serving and logs in both administrators.
+Normal startup leaves it disabled. Independent signing custody, trusted
+statement distribution and installed review remain open.
 
 #### Refreshing ordinary assignments after an export
 
@@ -881,7 +921,17 @@ during composition. The request has no fields for these proofs.
   The installed path still needs independent confirmation of the local records.
 - Match [disk_snapshots and snapshot_operations](../../internal/machines/snapshot_delivery.go)
   to source owner, start command, project, manifest, disk size and completed
-  capture and deletion results. Require released snapshot reservations and
+  capture and deletion results. For capture and deletion, require the
+  [request timestamp](../../internal/machines/teardown_inventory_snapshot.go)
+  to fall between operation admission and completion. The snapshot row
+  must be created between capture admission and the capture request.
+  Verify the source stop request digest, its last applied observation
+  for that incarnation and the compute release receipt. Database times
+  must place stop admission before or at the request, the observation
+  between request and completion, and completion at or before capture
+  issue. Later machine starts have their own observation history.
+  Equal timestamps are valid at database precision. A contradiction
+  blocks the whole inventory. Require released snapshot reservations and
   no live restore or transfer references. Bind each [fork](../../internal/machines/reboot_restore.go)
   to its restore command, machine and `snapshot_restore_references` row.
 
