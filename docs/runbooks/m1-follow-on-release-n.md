@@ -219,7 +219,10 @@ restart second. Require exit zero, `consistent: true` and scope
 `R2-workstation-cleanup-only`. The review compares delete and settlement
 records, the drained plan, the final step list and the pass file. The
 optional helper observation needs an advancing heartbeat sequence after
-restart. The original create remains the current operation on the
+restart. As with the control-plane and node restarts, require Ready,
+current Linux smoke, approved artifact policy and the `linux_microvm`
+readiness scope even when the generation stays unchanged.
+The original create remains the current operation on the
 deleted machine. The writer omits the lifecycle operation ID, the settled
 operation ID and the plan's machine list. Compare those separately and
 retain the independent process observations. Never rerun a mutation to

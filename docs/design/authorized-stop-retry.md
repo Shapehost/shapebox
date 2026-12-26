@@ -675,3 +675,31 @@ cleanup but cannot repeat the guest request or settle the operation.
 The [Linux regression cases](../../internal/hostruntime/persistent_terminal_linux_test.go)
 exercise that boundary in one manager. They grant no restart repair or
 automatic retry and do not establish installed recovery after power loss.
+
+## Journal continuity and applied stop reports
+
+For an ordinary authorized stop the manager keeps the pinned workspace
+and lifecycle directory open. After backend cleanup and again after
+syncing the terminal, it compares the directory's device and inode with
+the entry beneath that workspace. A mismatch leaves the original
+observation, session, ownership lock and unfinished shutdown in place.
+The [Linux scenarios](../../internal/hostruntime/persistent_terminal_linux_test.go)
+move the journal immediately after the successful intent or terminal
+directory sync. They require the replacement to remain empty and the
+original evidence to survive redelivery and close. These checks cover
+the two boundaries. They cannot exclude changes after the final check.
+
+The [node report writer](../../internal/nodeclient/runtime_reports.go)
+keeps the first stopped status with an applied receipt. This includes
+a receipt recovered while flushing a pending observation. An exact
+repeat needs no new report. A different timestamp or a later running
+lookup requires investigation before any replacement. A prior running
+report or an unapplied receipt can still be superseded.
+
+The [PostgreSQL test](../../internal/machines/stop_shutdown_integration_test.go)
+submits a stop one nanosecond later and a running report under fresh
+keys after the original shutdown was applied. Both receive replayable
+receipts with `applied=false` and the machine remains stopped. Completion
+refuses the changed status and accepts the original. The original
+observation still replays after completion. These paths do not grant
+another shutdown or enable source verification retry.

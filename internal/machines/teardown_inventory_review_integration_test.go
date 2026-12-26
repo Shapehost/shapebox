@@ -115,6 +115,8 @@ func TestTeardownReviewSnapshotAndFork(t *testing.T) {
 		}
 		return teardownOwnerDeletion(ctx, tx, owner, source.NodeID, source.NodeGeneration, 1, hostruntime.RecoveryRestoreBinding{})
 	}, map[string]string{
+		"early delete request":         `UPDATE snapshot_operations s SET requested_at=o.created_at-interval '1 microsecond' FROM operations o WHERE o.id=s.operation_id AND s.action='delete'`,
+		"late capture request":         `UPDATE snapshot_operations SET requested_at=completed_at+interval '1 microsecond' WHERE action='create'`,
 		"null deletion release flag":   `UPDATE snapshot_operations SET completion=jsonb_set(completion,'{disk_reservation_held}','null') WHERE action='delete'`,
 		"fork release not applied":     `UPDATE machine_runtime_observations v SET receipt=jsonb_set(receipt,'{applied}','false') FROM snapshot_restore_references r WHERE v.operation_id=r.operation_id AND v.received_at=r.released_at AND v.receipt->>'applied'='true'`,
 		"fork wrong receipt time":      `UPDATE machine_runtime_observations v SET receipt=jsonb_set(receipt,'{received_at}',to_jsonb(v.received_at+interval '1 second')) FROM snapshot_restore_references r WHERE v.operation_id=r.operation_id AND v.received_at=r.released_at`,

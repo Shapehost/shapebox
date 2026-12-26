@@ -20,6 +20,7 @@ func addResourceGauges(m map[string]float64) {
 }
 
 func TestCapacityEvidence(t *testing.T) {
+	const running = `shapebox_machines{state="running"}`
 	const timestamp = "shapebox_observability_snapshot_timestamp_seconds"
 	const disk = `shapebox_capacity_reserved{resource="disk_mib"}`
 	const cpu = `shapebox_capacity_allocatable{resource="vcpu"}`
@@ -29,6 +30,17 @@ func TestCapacityEvidence(t *testing.T) {
 		pass   bool
 	}{
 		{"complete", func([]Sample) {}, true},
+		{"legacy without states", func(s []Sample) {
+			for _, sample := range s {
+				delete(sample.Values, running)
+			}
+		}, true},
+		{"other state", func(s []Sample) { s[1].Values[`shapebox_machines{state="other"}`] = 1 }, true},
+		{"extra running labels", func(s []Sample) { s[1].Values[`shapebox_machines{extra="x",state="running"}`] = 500 }, false},
+		{"missing running", func(s []Sample) { delete(s[1].Values, running) }, false},
+		{"fractional running", func(s []Sample) { s[1].Values[running] = 4.5 }, false},
+		{"negative running", func(s []Sample) { s[1].Values[running] = -1 }, false},
+		{"oversized running", func(s []Sample) { s[1].Values[running] = 1 << 63 }, false},
 		{"complete with timestamp", func(s []Sample) {
 			for _, sample := range s {
 				sample.Values[timestamp] = 100
@@ -61,7 +73,9 @@ func TestCapacityEvidence(t *testing.T) {
 			var samples []Sample
 			for i, phase := range []string{PhaseBaseline, PhaseSteady, PhaseFinal} {
 				values := withProcessGauges(map[string]float64{"shapebox_capacity_reserved_machines": 1})
+				values[running] = 0
 				if phase == PhaseSteady {
+					values[running] = 4
 					values["shapebox_capacity_reserved_machines"] = 5
 				}
 				addResourceGauges(values)
@@ -69,6 +83,9 @@ func TestCapacityEvidence(t *testing.T) {
 			}
 			tc.mutate(samples)
 			rep := Evaluate(RunInfo{}, samples, []Event{{Phase: PhaseSteady, Action: "create", Outcome: "success"}})
+			if (tc.name == "extra running labels" || tc.name == "complete") && rep.Capacity.PeakRunningMachines != 4 {
+				t.Fatalf("wrong running peak: %v", rep.Capacity.PeakRunningMachines)
+			}
 			if tc.name == "absent at peak" {
 				_, staleDisk := rep.Capacity.PeakReserved["disk_mib"]
 				_, staleCPU := rep.Capacity.AllocatableAtPeak["vcpu"]
