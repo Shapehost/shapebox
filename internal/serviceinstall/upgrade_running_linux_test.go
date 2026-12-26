@@ -3,14 +3,20 @@ package serviceinstall
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestRunningUpgradeUnits(t *testing.T) {
 	const invocation = "0123456789abcdef0123456789abcdef"
-	const properties = "NRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
+	const properties = "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
 	invalid := map[string][2]string{
+		"result_failure":       {"Result=success", "Result=exit-code"},
+		"result_missing":       {"Result=success\n", ""},
 		"restarted":            {"NRestarts=0", "NRestarts=1"},
 		"restart_format":       {"NRestarts=0", "NRestarts=00"},
 		"restart_missing":      {"NRestarts=0\n", ""},
@@ -31,8 +37,10 @@ func TestRunningUpgradeUnits(t *testing.T) {
 	cases := []string{
 		"stable", "disabled", "forwarding", "node_stopped", "no_node_group", "shared_pid",
 		"node_transition", "helper_transition", "forwarding_transition", "pending_job", "boot_change",
-		"health_pid", "wrong_digest", "wrong_executable", "canceled", "cgroup_change",
+		"health_pid", "wrong_digest", "wrong_executable", "canceled", "cgroup_change", "node_replaced", "supervisor_replaced",
 		"start_equal", "late_restart", "invocation_drift", "start_drift",
+		"helper_missing", "helper_failed", "helper_restarted",
+		"helper_invocation_drift", "helper_start_drift", "helper_late_restart",
 	}
 	for name := range invalid {
 		cases = append(cases, name)
@@ -87,6 +95,26 @@ func TestRunningUpgradeUnits(t *testing.T) {
 							changed++
 						}
 					case helperUnitName:
+						const helperID = "abcdef0123456789abcdef0123456789"
+						extra = strings.Replace(properties, invocation, helperID, 1)
+						switch name {
+						case "helper_missing":
+							extra = ""
+						case "helper_failed":
+							extra = strings.Replace(extra, "Result=success", "Result=exit-code", 1)
+						case "helper_restarted":
+							extra = strings.Replace(extra, "NRestarts=0", "NRestarts=1", 1)
+						}
+						if calls == 2 {
+							switch name {
+							case "helper_invocation_drift":
+								extra = strings.Replace(extra, helperID, strings.Repeat("b", 32), 1)
+							case "helper_start_drift":
+								extra = strings.Replace(extra, "=90\n", "=91\n", 1)
+							case "helper_late_restart":
+								extra = strings.Replace(extra, "NRestarts=0", "NRestarts=1", 1)
+							}
+						}
 						if name != "shared_pid" {
 							pid = 234
 						}
@@ -113,6 +141,13 @@ func TestRunningUpgradeUnits(t *testing.T) {
 					return o, err
 				}
 				o.cgroupDevice, o.cgroupInode = 1, 2
+				o.nodeInode, o.supervisorInode = 4, 6
+				if calls == 2 && name == "node_replaced" {
+					o.nodeInode++
+				}
+				if calls == 2 && name == "supervisor_replaced" {
+					o.supervisorInode++
+				}
 				if calls == 2 && name == "cgroup_change" {
 					o.cgroupInode++
 				}
@@ -122,7 +157,8 @@ func TestRunningUpgradeUnits(t *testing.T) {
 				return o, nil
 			}
 			first, err := read()
-			if _, bad := invalid[name]; bad || name == "node_stopped" || name == "no_node_group" || name == "shared_pid" {
+			if _, bad := invalid[name]; bad || name == "node_stopped" || name == "no_node_group" || name == "shared_pid" ||
+				name == "helper_missing" || name == "helper_failed" || name == "helper_restarted" {
 				if err != ErrRecoveryRequired || first != (runningUpgradeUnits{}) {
 					t.Fatal("accepted invalid units", first, err)
 				}
@@ -152,7 +188,8 @@ func TestRunningUpgradeUnits(t *testing.T) {
 				if err != nil || got != first || calls != 2 || (got.forwarding.changed != 0) != (installed.Forwarding != nil) {
 					t.Fatal("lost running service observation", got, err)
 				}
-			} else if (name == "late_restart" || name == "invocation_drift" || name == "start_drift") && calls != 2 {
+			} else if (name == "late_restart" || name == "invocation_drift" || name == "start_drift" ||
+				name == "helper_invocation_drift" || name == "helper_start_drift" || name == "helper_late_restart") && calls != 2 {
 				t.Fatal("did not reach second observation")
 			} else if err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) {
 				t.Fatal("released changed observation", got, err)
@@ -172,5 +209,106 @@ func TestUpgradeNodeStart(t *testing.T) {
 	}
 	if _, err := upgradeProcessStart(731, stat, []byte(strings.Replace(string(status), "61002", "0", 1)), UID); err != ErrRecoveryRequired {
 		t.Fatal("inconsistent node credentials")
+	}
+}
+
+func TestActiveHelperPin(t *testing.T) {
+	const invocation = "0123456789abcdef0123456789abcdef"
+	base := fmt.Sprintf("Id=%s\nLoadState=loaded\nActiveState=active\nSubState=running\nFragmentPath=%s\nDropInPaths=\nMainPID=234\nUnitFileState=enabled\nControlPID=0\nJob=\nTriggeredBy=\nControlGroup=%s\nStateChangeTimestampMonotonic=100\n", helperUnitName, unitPath(helperUnitName), helperMemoryCgroup)
+	raw := base + "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
+	initial, err := parseUpgradeUnitState([]byte(raw), helperUnitName, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string][2]string{
+		"invocation_drift": {invocation, strings.Repeat("a", 32)},
+		"start_drift":      {"=90\n", "=91\n"},
+		"stable":           {"234", "234"}, "pid": {"234\n", "235\n"}, "invocation": {invocation, strings.Repeat("0", 32)}, "changed": {"=100\n", "=101\n"}, "failure": {"Result=success", "Result=exit-code"}, "restart": {"NRestarts=0", "NRestarts=1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := checkActiveHelper(initial, []byte(strings.Replace(raw, change[0], change[1], 1)))
+			if name == "stable" {
+				if err != nil || initial.invocation != invocation || initial.started != 90 {
+					t.Fatal("helper pin", err)
+				}
+			} else if err != ErrRecoveryRequired {
+				t.Fatal("accepted changed helper", err)
+			}
+		})
+	}
+}
+
+func TestRunningUpgradeGroups(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root-owned fixture directories")
+	}
+	for _, name := range []string{"stable", "node_extra", "supervisor_extra", "helper_extra", "node_child", "supervisor_child", "helper_child", "slice_freezing", "helper_frozen", "node_empty", "supervisor_threaded", "node_link"} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			root, err := os.Open(base)
+			journalOK(t, err)
+			defer root.Close()
+			slice := filepath.Join(base, "system.slice")
+			helper, node := filepath.Join(slice, helperUnitName), filepath.Join(slice, nodeUnitName)
+			supervisor := filepath.Join(helper, "supervisor")
+			mkdir := func(path string) { t.Helper(); journalOK(t, os.MkdirAll(path, 0755)) }
+			write := func(path, file, value string) {
+				t.Helper()
+				journalOK(t, os.WriteFile(filepath.Join(path, file), []byte(value), 0600))
+			}
+			for _, path := range []string{slice, helper, supervisor, node} {
+				mkdir(path)
+				write(path, "cgroup.type", "domain\n")
+				write(path, "cgroup.freeze", "0\n")
+				write(path, "cgroup.events", "populated 1\nfrozen 0\n")
+				write(path, "cgroup.procs", "")
+			}
+			mkdir(filepath.Join(slice, "unrelated.service"))
+			mkdir(filepath.Join(helper, "persistent"))
+			mkdir(filepath.Join(helper, "smoke"))
+			write(node, "cgroup.procs", "123\n")
+			write(supervisor, "cgroup.procs", "234\n")
+			switch name {
+			case "node_extra":
+				write(node, "cgroup.procs", "123\n456\n")
+			case "supervisor_extra":
+				write(supervisor, "cgroup.procs", "234\n456\n")
+			case "helper_extra":
+				write(helper, "cgroup.procs", "456\n")
+			case "node_child":
+				mkdir(filepath.Join(node, "extra"))
+			case "supervisor_child":
+				mkdir(filepath.Join(supervisor, "extra"))
+			case "helper_child":
+				mkdir(filepath.Join(helper, "extra"))
+			case "slice_freezing":
+				write(slice, "cgroup.freeze", "1\n")
+			case "helper_frozen":
+				write(helper, "cgroup.events", "populated 1\nfrozen 1\n")
+			case "node_empty":
+				write(node, "cgroup.events", "populated 0\nfrozen 0\n")
+			case "supervisor_threaded":
+				write(supervisor, "cgroup.type", "threaded\n")
+			case "node_link":
+				journalOK(t, os.Rename(node, node+".saved"))
+				journalOK(t, os.Symlink(node+".saved", node))
+			}
+			var o runningUpgradeUnits
+			o.node.MainPID, o.helper.MainPID = 123, 234
+			before := o
+			err = o.readRunningGroups(int(root.Fd()))
+			if name == "stable" {
+				journalOK(t, err)
+				for path, ino := range map[string]uint64{node: o.nodeInode, supervisor: o.supervisorInode, helper: o.cgroupInode} {
+					var st unix.Stat_t
+					journalOK(t, unix.Lstat(path, &st))
+					if uint64(st.Dev) != o.cgroupDevice || st.Ino != ino {
+						t.Fatal("wrong running cgroup identity", path)
+					}
+				}
+			} else if err != ErrRecoveryRequired || o != before {
+				t.Fatal("accepted uncertain running group", err)
+			}
+		})
 	}
 }

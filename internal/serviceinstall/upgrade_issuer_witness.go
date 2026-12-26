@@ -105,15 +105,12 @@ func (w upgradeIssuerWitness) review(ctx context.Context, s upgradeCurrentSource
 	// Own every mutable input before the first callback, including publisher
 	// pins which the nested journal review will consume only later.
 	w.Key = bytes.Clone(w.Key)
-	s.Witness = bytes.Clone(s.Witness)
+	s = s.clonePins()
 	rows = slices.Clone(rows)
-	s.Releases = maps.Clone(s.Releases)
-	for digest, archive := range s.Releases {
+	for _, archive := range s.Releases {
 		if bytes.Equal(w.Key, archive.Key) {
 			return zero, ErrRecoveryRequired
 		}
-		archive.Key = bytes.Clone(archive.Key)
-		s.Releases[digest] = archive
 	}
 	install, trustHash := hash([]byte(s.Initial.Completion)), hash(trust)
 	var timer upgradeReviewClock

@@ -181,7 +181,7 @@ func (f *fakeCluster) RestoreSnapshot(ctx context.Context, snapshot string) (str
 	if f.onTransition != nil {
 		f.onTransition("restore", g)
 	}
-	return id, "", nil
+	return id, fmt.Sprintf("%032x", f.seq), nil
 }
 
 func (f *fakeCluster) CreateSnapshot(ctx context.Context, machine string) (string, string, error) {
@@ -205,7 +205,7 @@ func (f *fakeCluster) CreateSnapshot(ctx context.Context, machine string) (strin
 	if f.onSnapshot != nil {
 		f.onSnapshot()
 	}
-	return id, "", nil
+	return id, fmt.Sprintf("%032x", f.seq), nil
 }
 
 func (f *fakeCluster) DeleteSnapshot(ctx context.Context, id string) (string, error) {
