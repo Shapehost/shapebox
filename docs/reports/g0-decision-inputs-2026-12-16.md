@@ -104,3 +104,21 @@ retained five early attempts overall, including two for the chosen
 Android configuration and one for the chosen network configuration.
 Later successes left those counts intact. These tests cover reporting
 only. Installed runs and the four independent decisions remain open.
+
+## Selected attempts on 26 December
+
+At `38350dc92` two synthetic ledgers produced identical summaries.
+Both hosts had previously passed. Host A then recorded a diagnosed
+failure after 99 passes with clean teardown. Only one ledger assigned
+that failure to the chosen release.
+
+The [campaign reader](../../scripts/lab/lw18_campaigns.py) now reports
+one incomplete attempt and a failed latest result for A on that release.
+The other ledger still reports 100 passes and zero incomplete attempts
+for the selection. A subsequent successful rerun preserves the earlier
+incomplete count. The unwrapped ledger format is unchanged.
+
+All 62 LW18 fixture tests passed. The [report template](../lab-qualification-report-template.md#optional-offline-check-of-cycle-rows)
+keeps the original pilot order, diagnosis and cleanup checks separate.
+The result grants neither host admission nor qualification. No physical
+pair or human disposition was available for this comparison.

@@ -96,9 +96,15 @@ func teardownSnapshotHistory(ctx context.Context, tx *sql.Tx, node string, g hos
 // incarnation and its acknowledged start and clean shutdown instead.
 func teardownSnapshotSource(ctx context.Context, tx *sql.Tx, e *teardownSnapshotEvidence, g hostruntime.HostGeneration) error {
 	c := e.Capture
-	var payload, receipt, hash []byte
+	var payload, receipt, hash, report, reportHash, applied, completion []byte
+	var completed time.Time
+	var received sql.NullTime
+	request := sha256.Sum256(stopRequestBytes(c.SourceMachineID))
+	// The machine may have restarted since capture. Recover the last
+	// applied revision of this incarnation, not the current machine head.
 	err := tx.QueryRowContext(ctx, `
- SELECT ev.payload,s.runtime_receipt,s.receipt_sha256
+ SELECT ev.payload,s.runtime_receipt,s.receipt_sha256,s.completion,s.completed_at,
+        v.report,v.request_sha256,v.receipt,v.received_at
  FROM machine_incarnations i
  JOIN operations start ON start.id=i.operation_id AND start.project_id=$10 AND start.status='succeeded'
  JOIN outbox_events ev ON ev.operation_id=i.operation_id AND start.action=ev.payload->>'action' AND ev.event_type='operation.requested' AND ev.operation_revision=0
@@ -107,10 +113,16 @@ func teardownSnapshotSource(ctx context.Context, tx *sql.Tx, e *teardownSnapshot
  JOIN machine_stops s ON s.create_operation_id=i.operation_id AND s.machine_id=i.machine_id AND s.node_id=i.node_id
    AND s.operation_id=$9 AND s.command_sha256=a.command_sha256 AND s.completed_at IS NOT NULL
  JOIN operations o ON o.id=s.operation_id AND o.project_id=$10 AND o.status='succeeded' AND o.action='machine.stop'
-   AND o.desired_state->>'machine_id'=i.machine_id AND o.observed_state=s.runtime_receipt
+   AND o.desired_state=jsonb_build_object('machine_id',i.machine_id) AND o.observed_state=s.runtime_receipt
+   AND o.request_sha256=$11 AND o.created_at<=s.requested_at AND s.completed_at<=$12
+ JOIN LATERAL (SELECT report,request_sha256,receipt,received_at,machine_id,node_id,report_key
+   FROM machine_runtime_observations WHERE operation_id=i.operation_id AND applied_revision IS NOT NULL
+   ORDER BY applied_revision DESC LIMIT 1) v ON v.machine_id=i.machine_id AND v.node_id=i.node_id
+   AND v.received_at BETWEEN s.requested_at AND s.completed_at
+   AND v.report_key=v.report->>'report_key' AND v.report->'status'=s.runtime_receipt->'status'
  WHERE i.operation_id=$1 AND i.machine_id=$2 AND i.node_id=$3 AND i.node_generation_sha256=$4
  AND i.generation=$5 AND i.assignment_id=$6 AND i.assignment_epoch=$7 AND i.transition_canceled_at IS NULL`,
-		c.SourceStartOperationID, c.SourceMachineID, c.SourceNodeID, c.SourceNodeGenerationSHA256, c.SourceGeneration, c.SourceAssignmentID, c.SourceAssignmentEpoch, c.SourceStartCommandSHA256, c.StopOperationID, c.ProjectID).Scan(&payload, &receipt, &hash)
+		c.SourceStartOperationID, c.SourceMachineID, c.SourceNodeID, c.SourceNodeGenerationSHA256, c.SourceGeneration, c.SourceAssignmentID, c.SourceAssignmentEpoch, c.SourceStartCommandSHA256, c.StopOperationID, c.ProjectID, request[:], c.IssuedAt).Scan(&payload, &receipt, &hash, &completion, &completed, &report, &reportHash, &applied, &received)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrConflict
 	}
@@ -135,7 +147,15 @@ func teardownSnapshotSource(ctx context.Context, tx *sql.Tx, e *teardownSnapshot
 	if owner != c.DiskOwnerOperationID || !teardownHashedJSON(receipt, hash, &stop) || stop.StopOperationID != c.StopOperationID ||
 		stop.CommandSHA256 != c.SourceStartCommandSHA256 || stop.Status.CommandSHA256 != stop.CommandSHA256 || stop.Status.OperationID != start.OperationID ||
 		!stop.Status.ValidObservation() || stop.Status.State != "stopped" || !stop.Status.StartedSuccessfully() ||
-		!commandRuntimeProfileMatches(start, stop.Status) || stop.Status.NetworkMode != start.Template.EffectiveNetworkMode() {
+		!start.MatchesCheckpointRuntime(stop.Status) || !commandRuntimeProfileMatches(start, stop.Status) || stop.Status.NetworkMode != start.Template.EffectiveNetworkMode() {
+		return ErrConflict
+	}
+	var observation RuntimeObservation
+	var done StopCompletion
+	want := StopCompletion{ComputeReleased: true, MachineID: start.MachineID, OperationID: c.StopOperationID, CreateOperationID: start.OperationID, NodeID: start.NodeID, CommandSHA256: stop.CommandSHA256, ObservedState: "stopped", ReservationsHeld: true, CompletedAt: completed.UTC()}
+	if !teardownHashedJSON(report, reportHash, &observation) || observation.ObservedAt.IsZero() || observation.OperationID != start.OperationID || observation.CommandSHA256 != stop.CommandSHA256 ||
+		!teardownAppliedReceipt(applied, received, start.MachineID, start.NodeID, observation) ||
+		len(completion) > 65536 || decodeStrictJSON(completion, &done) != nil || done != want {
 		return ErrConflict
 	}
 	proof := stop.Status.Shutdown
@@ -158,7 +178,10 @@ func teardownSnapshotOperations(ctx context.Context, tx *sql.Tx, e *teardownSnap
  SELECT s.action,s.operation_id,s.command,s.command_sha256,s.result,s.result_sha256,s.completion,s.completed_at,o.created_at
  FROM snapshot_operations s
  JOIN operations o ON o.id=s.operation_id AND o.project_id=$3 AND o.status='succeeded' AND o.action='snapshot.'||s.action
- AND o.observed_state=s.result AND o.created_at<=s.completed_at
+ AND o.observed_state=s.result AND o.created_at<=s.requested_at AND s.requested_at<=s.completed_at
+ AND (s.action<>'create' OR EXISTS (
+   SELECT FROM disk_snapshots d WHERE d.id=s.snapshot_id AND d.create_operation_id=s.operation_id
+   AND d.created_at BETWEEN o.created_at AND s.requested_at))
  AND o.request_sha256=CASE WHEN s.action='create' THEN $5::bytea ELSE $6::bytea END
  AND o.desired_state=jsonb_build_object('target',CASE WHEN s.action='create' THEN $4::text ELSE $1::text END)
  JOIN outbox_events ev ON ev.operation_id=s.operation_id AND ev.event_type='operation.requested' AND ev.operation_revision=0 AND ev.payload=s.command

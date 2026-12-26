@@ -478,7 +478,16 @@ and privilege verdict. The guest container name remains unchanged.
 Compare the button SHA-256 values in `M6-02.input.probe_visible` and
 `M0-10.cold.probe_visible`. Both should show the original untapped image.
 The two `.tap` assertions must show a different, matching pair of digests.
+On each launch, require `swipe left button <digest>` in the
+`.swipe_left` observation. Compare it with the tapped digest before
+checking the right swipe's `.button_retained`. Older direction-only
+observations cannot establish retention during the left swipe.
 Each `M0-10.app_state` assertion must retain that second digest.
+
+A passing report must have no skipped steps. If the dwell is interrupted,
+preserve the `M0-10.dwell` failure with its cycle number and cause. Verify
+teardown separately and investigate the interrupted cycle before retrying.
+
 The driver compares settled button pixels and samples the swipe colour.
 It does not read the number from the text or establish process continuity
 from pixels alone. A rendering change can also cause a mismatch.
@@ -545,6 +554,14 @@ passes. Outside it, the distance to the nearer endpoint must be at most
 the tolerance. The separate `clock_skew_ms` equals guest milliseconds minus
 the host midpoint rounded down. Its magnitude can exceed the tolerance
 when the interval is wide.
+
+Check the first node binding before the initial input probe. Across
+successive cycles the same node reads the host clock after another
+suspend and dwell. Require the next `host_before_unix_ms` to exceed the
+previous `host_after_unix_ms`. Overlap, equality or regression leaves
+the sequence unverified even if the operation IDs and individual skews
+agree. Investigate host clock adjustments before repeating the run.
+Verify dwell separately using the controller's elapsed times.
 
 The driver repeats these checks before issuing a pass. Older version 1
 reports without the sample remain readable, but the skew alone cannot

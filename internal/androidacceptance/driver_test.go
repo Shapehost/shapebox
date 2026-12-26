@@ -832,6 +832,13 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 	if v.frozen != nil {
 		app = v.frozen
 	}
+	// Change only the visible left frame. The right frame returns to the
+	// original tapped state, so checking it alone misses this fault.
+	if app.swipe == SwipeLeft && v.w.on("left_button_at:"+v.f.phase) {
+		changed := *app
+		changed.taps++
+		app = &changed
+	}
 	launched := app.launched && !v.blank && !v.w.hit("blank_probe_frame")
 	key := fmt.Sprintf("probe:%d:%d:%t:%d:%s", v.width, v.height, launched, app.taps, app.swipe)
 	if pix, ok := frameCache.Load(key); ok {
@@ -896,7 +903,7 @@ func (v *fakeViewer) Swipe(ctx context.Context, x1, y1, x2, y2 int) error {
 		if x2 < x1 {
 			v.f.app.swipe = SwipeLeft
 		}
-		if v.w.on("swipe_taps") || v.w.hit("swipe_taps_at:"+v.f.phase) || (v.f.phase == "resume" && v.w.hit("resume_swipe_taps")) {
+		if v.w.hit("swipe_taps_at:"+v.f.phase) || (v.f.phase == "resume" && v.w.hit("resume_swipe_taps")) {
 			v.f.app.taps++
 		}
 	}
@@ -1238,7 +1245,7 @@ var failureCases = []struct {
 	{"M6-02.input.tap", map[string]int{"tap_ignored": -1}},
 	{"M6-02.input.swipe_left", map[string]int{"swipe_ignored": 1}},
 	{"M6-02.input.swipe_right", map[string]int{"swipe_ignored": 2}},
-	{"M6-02.input.button_retained", map[string]int{"swipe_taps": -1}},
+	{"M6-02.input.button_retained", map[string]int{"swipe_taps_at:cold": 2}},
 	{"M6-05.raw_exec_refused", map[string]int{"raw_exec_accepted": -1}},
 	{"M6-05.raw_files_refused", map[string]int{"raw_files_accepted": -1}},
 	{"M6-05.raw_terminals_refused", map[string]int{"raw_terminals_accepted": -1}},
@@ -1328,6 +1335,8 @@ func TestProbeLifecycleContinuity(t *testing.T) {
 		{"foreign_restart_container", "M6-01.cold_restart_describe", 0},
 		{"cold_keeps_taps", "M0-10.cold.probe_visible", 0},
 		{"cold_double_tap", "M0-10.cold.tap", 0},
+		{"left_button_at:cold", "M6-02.input.swipe_left", 0},
+		{"left_button_at:restart", "M0-10.cold.swipe_left", 0},
 		{"resume_agent_changed", "M0-10.same_incarnation", 2},
 		{"resume_profile_changed", "M0-10.same_incarnation", 2},
 	} {
@@ -1671,17 +1680,21 @@ func TestCancelledRunFails(t *testing.T) {
 		w := newWorld()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		d := driver(w, 1)
+		d := driver(w, 2)
 		d.Config.SuspendDwell = 7 * time.Second
 		d.Sleep = func(ctx context.Context, dur time.Duration) error {
-			if dur == 7*time.Second {
+			if dur == 7*time.Second && d.cycle == 2 {
 				cancel() // ends the context during the checkpoint dwell
 			}
 			w.now = w.now.Add(dur)
 			return ctx.Err()
 		}
 		r := d.Run(ctx)
-		if r.Passed || !failedIDs(r)["checkpoint_cycles"] {
+		if r.Passed || !failedIDs(r)["M0-10.dwell"] || len(r.Cycles) != 2 || !r.Cycles[0].Passed ||
+			r.Cycles[1].Passed || len(r.Cycles[1].Failures) != 1 || len(r.Failures) != 1 ||
+			r.Cycles[1].Failures[0] != r.Failures[0] || !strings.Contains(r.Failures[0], "M0-10.dwell (cycle 2)") ||
+			!strings.Contains(r.Failures[0], context.Canceled.Error()) || r.Cycles[1].ResumeOperationID != "" ||
+			w.machines[r.Identity["machine_id"]].resumes != 1 || r.Teardown["passed"] != true {
 			t.Fatalf("run cancelled in its last step passed=%t failures=%v", r.Passed, r.Failures)
 		}
 	})

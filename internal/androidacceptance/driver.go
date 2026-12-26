@@ -398,7 +398,7 @@ func (d *Driver) establishState(ctx context.Context, v Viewer, prefix string) bo
 		return d.fail(prefix+".swipe_left", "M6-02 swipe", e)
 	}
 	left, _, e := d.waitScreen(ctx, v, func(s ProbeScreen) bool { return s.Swipe == SwipeLeft })
-	if !d.check(prefix+".swipe_left", "M6-02 swipe", "swipe area turns 'left' (green)", e == nil, errText(e, "swipe "+left.Swipe)) {
+	if !d.check(prefix+".swipe_left", "M6-02 swipe", "left swipe retains the tapped button state", e == nil && left.ButtonSHA256 == tapped.ButtonSHA256, errText(e, "swipe "+left.Swipe+" button "+left.ButtonSHA256)) {
 		return false
 	}
 	if e = v.Swipe(ctx, 180, mid, 540, mid); e != nil {
@@ -1159,7 +1159,8 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	d.r.sample("checkpoint_suspend", c.SuspendSeconds)
 	dwell := d.Now()
 	if e = d.Sleep(ctx, d.Config.SuspendDwell); e != nil {
-		return e
+		d.fail("M0-10.dwell", "checkpoint dwell", e)
+		return errStop
 	}
 	t = d.Now()
 	c.DwellSeconds = t.Sub(dwell).Seconds()

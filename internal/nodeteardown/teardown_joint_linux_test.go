@@ -93,9 +93,15 @@ func jointComparator(t *testing.T, history jointHistory) {
 	if len(q.Owners) != wantOwners {
 		t.Fatal("unexpected joint owner count")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
 	phase, dir := os.Getenv("SHAPEBOX_TEST_JOINT_PHASE"), os.Getenv("SHAPEBOX_TEST_JOINT_DIR")
+	limit := 45 * time.Second
+	// Only the second cold phase runs all 438 enrollment challenges
+	// alongside the 221 issuer challenges. Keep each custody call bounded.
+	if history == jointPaired && phase == "second" {
+		limit = 90 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
+	defer cancel()
 	if paired {
 		requirePairedScratch(t)
 		if (phase != "first" && phase != "second") || dir == "" {
