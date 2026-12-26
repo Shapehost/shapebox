@@ -288,7 +288,9 @@ action or installed evidence.
    separate service enrollment observations from issuer challenges. Independent
    retention and direct review on an installed host remain open.
    The [session checks](execution.md#s04-approval-sessions-on-26-december)
-   recheck both administrators in the disclosure transaction.
+   recheck both administrators in the disclosure transaction. The
+   [HTTPS fixture](execution.md#s04-https-approvals-on-26-december)
+   exercises both logins with test keys. Installed custody remains open.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)

@@ -28,6 +28,7 @@ type teardownSessionApprovals struct {
 	digest     [32]byte
 	sessions   [2]string
 	expires    [2]time.Time
+	maxAge     [2]time.Duration
 	signatures [2][ed25519.SignatureSize]byte
 }
 type teardownSessionsKey struct{}
@@ -61,6 +62,11 @@ func (r *teardownApprovalRound) submit(ctx context.Context, principal auth.Princ
 		!ed25519.Verify(r.pins.Keys[i][:], r.statement, signature[:]) || !time.Now().Before(principal.ExpiresAt) || assignmentReviewExpired(ctx) {
 		return ErrUnauthorized
 	}
+	age, _ := ctx.Value(teardownAgeKey{}).(time.Duration)
+	if age < 0 {
+		return ErrUnauthorized
+	}
+	a.maxAge[i] = age
 	a.sessions[i], a.expires[i], a.signatures[i] = principal.SessionID, principal.ExpiresAt, signature
 	return nil
 }
@@ -87,12 +93,26 @@ func (r *teardownApprovalRound) context(ctx context.Context) (context.Context, e
 // An authenticated export has no fallback to the offline signing callback.
 // The caller supplies separate authenticated requests, without holding a
 // database connection while the administrators review the statement.
-type teardownSessionCollector func(context.Context, []byte, func(context.Context, auth.Principal, []byte) error) error
+type TeardownSessionCollector func(context.Context, []byte, func(context.Context, auth.Principal, []byte) error) error
 type teardownCollectorKey struct{}
+
+// WithTeardownSessionCollector binds the trusted issuer's collection channel
+// to the original requester. HTTP requests cannot install their own collector.
+func WithTeardownSessionCollector(ctx context.Context, collect TeardownSessionCollector) context.Context {
+	return context.WithValue(ctx, teardownCollectorKey{}, collect)
+}
+
+type teardownAgeKey struct{}
+
+// WithTeardownApprovalAge carries the server's authentication age policy
+// through the short submission request to the final audit transaction.
+func WithTeardownApprovalAge(ctx context.Context, age time.Duration) context.Context {
+	return context.WithValue(ctx, teardownAgeKey{}, age)
+}
 
 func hasTeardownApprover(ctx context.Context, p teardownExportPins, offline teardownExportApprover) bool {
 	_, online := audit.RequestFrom(ctx)
-	collector, _ := ctx.Value(teardownCollectorKey{}).(teardownSessionCollector)
+	collector, _ := ctx.Value(teardownCollectorKey{}).(TeardownSessionCollector)
 	if online {
 		return collector != nil && offline == nil && teardownRequesterMatches(ctx, p.Scope.Actor)
 	}
@@ -108,7 +128,7 @@ func collectTeardownApprovals(ctx context.Context, p teardownExportPins, stateme
 		pair, err := offline(ctx, statement)
 		return ctx, pair, err
 	}
-	collector := ctx.Value(teardownCollectorKey{}).(teardownSessionCollector)
+	collector := ctx.Value(teardownCollectorKey{}).(TeardownSessionCollector)
 	round, err := newTeardownApprovalRound(p, statement)
 	if err != nil || collector(ctx, bytes.Clone(statement), round.submit) != nil {
 		return ctx, zero, ErrUnauthorized
@@ -136,14 +156,17 @@ func (e *approvedTeardownExport) lockSessions(ctx context.Context, tx *sql.Tx, s
 		return time.Time{}, err
 	}
 	for i, user := range []string{e.pins.Scope.Actor, e.pins.SecondAdmin} {
-		var expires time.Time
+		var created, expires time.Time
 		if !bytes.Equal(signatures[i], a.signatures[i][:]) || !commandID.MatchString(a.sessions[i]) {
 			return time.Time{}, ErrUnauthorized
 		}
-		err := tx.QueryRowContext(ctx, `SELECT expires_at FROM auth_sessions WHERE id=$1 AND user_id=$2
- AND revoked_at IS NULL AND expires_at>pg_catalog.clock_timestamp() FOR SHARE`, a.sessions[i], user).Scan(&expires)
+		err := tx.QueryRowContext(ctx, `SELECT created_at,expires_at FROM auth_sessions WHERE id=$1 AND user_id=$2
+ AND revoked_at IS NULL AND expires_at>pg_catalog.clock_timestamp() FOR SHARE`, a.sessions[i], user).Scan(&created, &expires)
 		if err != nil || !expires.Equal(a.expires[i]) {
 			return time.Time{}, ErrUnauthorized
+		}
+		if age := a.maxAge[i]; age > 0 && created.Add(age).Before(end) {
+			end = created.Add(age)
 		}
 		if expires.Before(end) {
 			end = expires

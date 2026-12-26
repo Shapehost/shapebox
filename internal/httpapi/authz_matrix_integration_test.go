@@ -678,6 +678,14 @@ func (f *authzFixture) digest(t *testing.T) map[string]string {
 // separation. All refusal phases must leave the database unchanged.
 func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 	f := newAuthzFixture(t)
+	// Enable the administrator gate without offering a statement. A disabled
+	// inbox returns 404 before it can exercise the non-admin refusals.
+	if _, err := EnableTeardownApprovals(f.h, func(context.Context, []byte) error {
+		t.Fatal("matrix must not start a teardown review")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// Use a real running collection on a separately fenced machine.
 	(&authzNodeMatrix{f: f, victim: map[string]authzNodeValues{}}).seedReboot(t)
 	before := f.digest(t)
@@ -1014,6 +1022,9 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 				q.body = authzEmpty
 			}
 			got := f.do(t, q)
+			if route.Path == authzTeardownPath && (got.status != 409 || got.code() != "conflict") {
+				t.Errorf("%s without an active review: %s", route.name(), got)
+			}
 			if strings.HasPrefix(route.Path, authzHeartbeatPath) && (got.status != 400 || got.code() != "invalid_request") {
 				t.Errorf("%s malformed probe: %s", route.name(), got)
 			}

@@ -395,6 +395,8 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 // (design §8, Q1). The other files read the flag without authorizing an
 // action.
 var adminFlagFiles = map[string]string{
+	"internal/httpapi/teardown_approval.go":           "refuses non-administrators before buffering. The issuer rechecks both administrators at release",
+	"internal/userclient/teardown_approval.go":        "checks the current session before submitting a detached signature. The server independently checks both sessions",
 	"internal/machines/teardown_sessions.go":          "checks administrator status on each detached approval before disclosure",
 	"internal/machines/upgrade_heartbeat_login.go":    "checks current administrator status for login pairing. heartbeatOperator reauthorizes both writes",
 	"internal/machines/upgrade_heartbeat_source.go":   "checks the observer session before constructing a review. heartbeatOperator reauthorizes both writes",

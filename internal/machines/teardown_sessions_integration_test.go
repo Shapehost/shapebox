@@ -111,7 +111,7 @@ func TestTeardownApprovalSessions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"no_signatures", "requester_only", "swapped_signatures", "revoked_second", "expired_second", "fresh_pair"} {
+		for _, name := range []string{"no_signatures", "requester_only", "swapped_signatures", "revoked_second", "expired_second", "stale_authentication", "fresh_pair"} {
 			t.Run(name, func(t *testing.T) {
 				f := newTeardownSessionFixture(t, ctx, s, pins, review)
 				request := f.requests[0]
@@ -131,6 +131,12 @@ func TestTeardownApprovalSessions(t *testing.T) {
 					}
 					if _, err := f.round.context(request); err == nil {
 						t.Fatal("issued a context before both approvals")
+					}
+				case "stale_authentication":
+					f.requests[1] = WithTeardownApprovalAge(f.requests[1], time.Minute)
+					request = f.approve(t, pair)
+					if _, err := s.db.ExecContext(ctx, "UPDATE auth_sessions SET created_at=clock_timestamp()-interval '2 minutes' WHERE id=$1", f.principals[1].SessionID); err != nil {
+						t.Fatal(err)
 					}
 				case "revoked_second", "expired_second":
 					request = f.approve(t, pair)
@@ -190,7 +196,7 @@ func TestTeardownSessionHandoff(t *testing.T) {
 				source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 				sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }
 				calls := 0
-				collect := teardownSessionCollector(func(request context.Context, statement []byte, submit func(context.Context, auth.Principal, []byte) error) error {
+				collect := TeardownSessionCollector(func(request context.Context, statement []byte, submit func(context.Context, auth.Principal, []byte) error) error {
 					calls++
 					if pool.Stats().InUse != 0 || f.Owner.Stats().InUse != 0 {
 						t.Fatal("database connection held during review")
@@ -214,7 +220,7 @@ func TestTeardownSessionHandoff(t *testing.T) {
 					}
 					return nil
 				})
-				request := context.WithValue(admins.requests[0], teardownCollectorKey{}, collect)
+				request := WithTeardownSessionCollector(admins.requests[0], collect)
 				if hasTeardownApprover(request, p, approve) || hasTeardownApprover(admins.requests[0], p, approve) {
 					t.Fatal("request accepted offline fallback")
 				}

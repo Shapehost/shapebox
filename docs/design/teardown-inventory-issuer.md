@@ -771,8 +771,21 @@ needs no new permissions.
 The [integration fixture](../../internal/machines/teardown_sessions_integration_test.go)
 seeds two session rows to keep the reviewed audit head stable and uses
 the authentication service to resolve each token. It supplies test keys
-and checks the resulting event. This leaves real administrator login,
-independent signing custody and installed teardown review open.
+and checks the resulting event.
+
+The optional [HTTPS collector](../../internal/httpapi/teardown_approval.go)
+accepts one active review for at most five minutes. The issuer distributes
+the exact statement separately. Each [administrator client](../../internal/userclient/teardown_approval.go)
+checks its current session and posts a detached signature and statement
+digest once to `/v1/admin/teardown-approval`. A successful reply confirms
+only that submission. It contains neither inventory nor permission to
+delete. A lost reply leaves acceptance unknown. When configured, each
+session's creation time plus `max_auth_age` also limits the final commit.
+
+The [HTTPS fixture](../../internal/machines/teardown_https_integration_test.go)
+enables the collector before serving and logs in both administrators.
+Normal startup leaves it disabled. Independent signing custody, trusted
+statement distribution and installed review remain open.
 
 #### Refreshing ordinary assignments after an export
 

@@ -12776,3 +12776,22 @@ The existing simultaneous disclosure, lost commit reply and handoff
 refusal tests also passed. The fixture used two seeded sessions and
 local signing keys. Live authenticated transport, independent custody
 and the installed review under the original lock remain open.
+
+### S04 HTTPS approvals on 26 December
+
+At faa46b226 the [unit job](https://github.com/Shapehost/shapebox/actions/runs/51950354712/job/160620650268)
+and [PostgreSQL job](https://github.com/Shapehost/shapebox/actions/runs/51950354712/job/160620650307)
+flagged the missing administrator inventory entries for signature
+submission. Both local audit guards passed after the inventory update
+at 0fc01a112. Disclosure still requires the audited transaction.
+
+On disposable PostgreSQL 16.16 with the Go race detector, the
+[HTTPS collector](../../design/teardown-inventory-issuer.md#approval-sessions-on-26-december)
+accepted two separate administrator logins for both ordinary and paired
+handoffs. The tests checked the resulting export event and refused swapped
+and duplicate signatures. The session tests also refused stale authentication
+at release. Step-up, route coverage and client preflight tests passed.
+Two authorization matrix phases ran 262 cases over a catalog of 150 browser
+and 172 node routes. Non-administrators were refused. An administrator
+without an active offer received HTTP 409. The test keys and disposable
+database establish no authority over retained markers.
