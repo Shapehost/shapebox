@@ -4,8 +4,8 @@
 unless configured. No deployment window has been selected. Operation
 history retention and dispatcher decisions remain with the owner (§7).
 
-Base: `codex/network-retention-integration` at `7c494421` (after #745). Every `path:line`
-citation is against that commit. On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
+Base: `codex/network-retention-integration` at `7c494421` (after #745).
+Unpinned citations refer to current lines. Citations marked with a commit refer to that revision.
 
 Finding: [OPS-12](../security/findings-register.md#ops-12) (medium), "No outbox dispatcher;
 outbox backlog grows unbounded". Source: `docs/observability.md:125-127` at `7c494421`. Also read: every
