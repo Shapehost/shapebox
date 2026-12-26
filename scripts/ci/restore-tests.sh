@@ -123,7 +123,8 @@ if [[ $(uname -s) == Linux ]]; then
     CustomerDNSConfig{,/stable,/identical_replacement} CustomerDNSReviewHandoff \
     CustomerDNSConfigRefusals{,/withdrawn,/stale_floor,/private_server,/duplicate_field,/wrong_pin}
 fi
-run_cases ./internal/machines PublicationRestoreTerminalFailureReleasesThroughAbort \
+run_cases ./internal/machines 'PublicationRestoreTerminalFailureReleasesThroughAbort|PublicationRestoreSourceLostBeforeRelease' \
+  PublicationRestoreSourceLostBeforeRelease{,/control,/store_missing,/integrity_mismatch} \
   PublicationRestoreTerminalFailureReleasesThroughAbort{,/store_missing,/integrity_mismatch}
 run_cases ./internal/machines RuntimeReplayAfterSourceRemoval \
   RuntimeReplayAfterSourceRemoval{,/source,/fenced,/takeover}

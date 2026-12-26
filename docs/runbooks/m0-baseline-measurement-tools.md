@@ -239,8 +239,12 @@ pixel data within five seconds of starting the pointer write. The
 [deadline tests](../reports/m0-interaction-deadlines-2026-12-14.md)
 cover late updates. The receipt includes these fields.
 
-- `latency_ns`: from just before the PointerEvent to the header of the first
-  FramebufferUpdate that has a rectangle within 32 px of the new position;
+- `latency_ns` measures from just before the PointerEvent to the complete
+  four-byte header of the first qualifying FramebufferUpdate. Its type
+  byte must be read at or after the start of the pointer write and a
+  rectangle must reach within 32 px of the new position. If the client
+  read the type byte before the write, the update still counts toward
+  traffic even when the remaining header bytes arrive afterward.
 - `complete_ns`: when that update's pixels were fully read;
 - `updates` counts updates consumed up to and including the pointer hit.
 - `rfb_cycle` spans the move, sleep interval and following quiet check.

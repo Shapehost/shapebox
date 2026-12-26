@@ -11939,3 +11939,12 @@ creation timeout leaves no serial log and fails run cleanup verification.
 Locally 38 tests passed. The separate mount test skipped because it
 requires `/dev/shm`. No guest was booted. M0-11 and INS-18 still need
 dedicated-host measurements.
+
+## Source loss and pointer timing on 26 December
+
+**S23 and S34.** The [source loss scenarios](../../reports/m4-recovery-2026-12-16.md#terminal-abort-with-the-source-unavailable-on-26-december)
+passed twice on PostgreSQL 16.16 with the race detector, including one
+run through the focused CI selection. The [desktop measurement](../../reports/m0-interaction-deadlines-2026-12-14.md#split-desktop-headers-on-26-december)
+regression failed with the earlier eligibility predicate and passed
+with the type-byte check. Both Go vet configurations passed for machines
+and the interaction client. M4-02 and M0-11 need installed measurements.

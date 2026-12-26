@@ -115,6 +115,11 @@ reports after a database outage and the operation IDs recorded for
 checkpoint recovery. The installed Android run needs new durable APKs.
 The browser test leaves delivery to a focused field open.
 
+The [source loss and pointer tests](execution.md#source-loss-and-pointer-timing-on-26-december)
+covered fresh restore admission after each terminal fault and a desktop
+update that began before the pointer write. The fixtures supply neither
+independent host evidence nor installed latency measurements.
+
 ## Local verification through 25 December
 
 The [terminal reconnect test](../../reports/s18-early-reconnect-2026-12-14.md#uncertain-open-after-a-busy-reconnect-on-25-december)
