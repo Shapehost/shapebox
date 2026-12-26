@@ -99,6 +99,16 @@ matched two builds and both network inventories. The full inventory
 had 117,053 bytes to spare. Native Linux verification of this candidate
 remains outstanding.
 
+## Local verification on 26 December
+
+The [Android cycle review](../../reports/m0-10-checkpoint-identity-2026-12-14.md#left-swipe-and-interrupted-dwell-on-26-december)
+now checks the tapped button during both left swipes and retains the
+cycle number on an interrupted dwell. The [network witness reader](../../reports/s29-network-cycle-evidence-2026-12-14.md#witness-profile-on-26-december)
+checks the configured exchange size and the time and ledger evidence.
+The [two-host summary](../../reports/g0-decision-inputs-2026-12-16.md#selected-attempts-on-26-december)
+distinguishes an earlier completed campaign from the latest attempt.
+Installed runs and the four M0-12 decisions remain outstanding.
+
 ## Local verification through 25 December
 
 The [terminal reconnect test](../../reports/s18-early-reconnect-2026-12-14.md#uncertain-open-after-a-busy-reconnect-on-25-december)

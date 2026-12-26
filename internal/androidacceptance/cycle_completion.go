@@ -97,7 +97,7 @@ func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 		return buttonDigest.MatchString(r.Screenshots[prefix+"-initial"]) && buttonDigest.MatchString(png) &&
 			match(prefix+".probe_visible", "swipe "+SwipeNone+" button "+initial) &&
 			match(prefix+".tap", "button "+button) &&
-			match(prefix+".swipe_left", "swipe "+SwipeLeft) &&
+			match(prefix+".swipe_left", "swipe "+SwipeLeft+" button "+button) &&
 			match(prefix+".swipe_right", "swipe "+SwipeRight) &&
 			match(prefix+".screenshot", "png sha256 "+png) &&
 			match(prefix+".button_retained", button)
@@ -150,6 +150,9 @@ var resumeIncarnation = regexp.MustCompile(`^boot (` + guestBootPattern + `) con
 
 // checkSequence checks the evidence shared by live and archived reports.
 func (r *Report) checkSequence(operations []string, frames []float64, minimumDwell float64) error {
+	if len(r.Skipped) != 0 {
+		return fmt.Errorf("acceptance step skipped")
+	}
 	if len(frames) != len(r.Cycles) {
 		return fmt.Errorf("expected one frame time per cycle")
 	}

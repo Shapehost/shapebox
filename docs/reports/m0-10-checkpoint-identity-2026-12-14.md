@@ -224,3 +224,21 @@ advance. Only the latter establishes ordering. The full acceptance package
 passed under the race detector in 271.980 seconds. A wall clock adjustment
 can invalidate this evidence. The checks cannot authenticate clock readings
 or substitute for installed cycles.
+
+## Left swipe and interrupted dwell on 26 December
+
+At `38350dc92` a settled left frame with a changed button followed by
+a correct right frame passed both launch scenarios. Both reviewers
+accepted a skipped checkpoint step in otherwise passing two-cycle and
+100-cycle simulations. Cancelling during the second dwell left an empty
+cycle failure list and only a generic step error.
+
+The [driver](../../internal/androidacceptance/driver.go) now compares
+the left frame with the tapped image on both launches. The shared
+[review](../../internal/androidacceptance/cycle_completion.go) checks the
+digest in that observation and rejects skipped steps. Cancellation
+records the cause on cycle two, allows no second resume and still runs
+cleanup. The full Android acceptance package passed. Seven focused
+tests and the Android CLI package passed with the race detector. Both
+vet configurations passed. These simulations do not establish device
+readiness, tap counts from text, or 100 installed cycles.

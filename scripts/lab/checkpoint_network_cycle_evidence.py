@@ -5,7 +5,7 @@ import json
 import re
 
 from checkpoint_network_cycle_count import MAX_NETWORK_LEDGER_BYTES, MAX_NETWORK_REQUESTS
-from checkpoint_network_fixture import canonical, payload, validate_network_restore
+from checkpoint_network_fixture import WITNESS_PAYLOAD_BYTES, canonical, canonical_utc, payload, validate_network_restore
 
 
 def require(ok, message):
@@ -125,7 +125,8 @@ def check_cycles(product, proof):
             'Incomplete network cycle evidence')
     checkpoints, operations, assignments = set(), set(), set()
     previous_network = None
-    prior = process = payload_size = None
+    prior = process = None
+    ledger_hashes = set()
     last_probe = None
     sequence = length = 0
     for i, (cycle, net) in enumerate(zip(managed['cycles'], network['cycles']), 1):
@@ -168,6 +169,7 @@ def check_cycles(product, proof):
             identity = tuple(client[k] for k in ('pid', 'start_ticks', 'boot_id', 'process_started_at', 'pinned_ipv4'))
             require(positive(client['pid']) and client['pid'] > 1 and positive(client['start_ticks'])
                     and all(type(v) is str and v for v in identity[2:])
+                    and canonical_utc(client['process_started_at'])
                     and ipaddress.IPv4Address(client['pinned_ipv4']).is_global
                     and client['boot_id'] == request['guest_boot_id']
                     and (process is None or identity == process), 'Network client identity changed')
@@ -175,12 +177,12 @@ def check_cycles(product, proof):
             seq, size = client['sequence'], receipt['payload_bytes']
             require(type(receipt['version']) is int and receipt['version'] == 1
                     and re.fullmatch('[0-9a-f]{64}', receipt['mac'])
-                    and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{0,8}[1-9])?Z', receipt['committed_at'], re.ASCII)
+                    and canonical_utc(receipt['committed_at'])
                     and positive(seq) and sequence < seq <= MAX_NETWORK_REQUESTS
                     and positive(client['ledger_bytes']) and length < client['ledger_bytes'] <= MAX_NETWORK_LEDGER_BYTES
                     and re.fullmatch('[0-9a-f]{64}', client['ledger_sha256'])
                     and positive(receipt['sequence']) and receipt['sequence'] == seq and receipt['run_id'] == run
-                    and positive(size) and size <= 65536 and payload_size in (None, size),
+                    and positive(size) and size == WITNESS_PAYLOAD_BYTES,
                     'Invalid client progress')
             for direction, key in [('request', 'payload_sha256'), ('response', 'response_sha256')]:
                 count = client['verified_' + direction + '_payload_bytes']
@@ -188,7 +190,9 @@ def check_cycles(product, proof):
                         and receipt[key] == digest(payload(run, seq, direction, size)),
                         'Invalid deterministic receipt')
             check_ledger_growth(receipt, sequence, client['ledger_bytes'] - length)
-            sequence, length, payload_size = seq, client['ledger_bytes'], size
+            require(client['ledger_sha256'] not in ledger_hashes, 'Reused network ledger prefix digest')
+            ledger_hashes.add(client['ledger_sha256'])
+            sequence, length = seq, client['ledger_bytes']
     # Each stream already pins its process across all cycles. The fixture
     # starts three concurrent guest services, in this order, before suspend.
     first = network['cycles'][0]

@@ -211,3 +211,20 @@ The Python network suite passed 108 tests with five root-owned Linux
 bundle tests skipped. It includes a synthetic 100-cycle run and a refusal
 after changing the ledger length in cycle 50. Installed network continuity,
 separate filesystems and independent witness evidence still require L08N.
+
+## Witness profile on 26 December
+
+The cycle reader at `38350dc92` accepted four inconsistent synthetic
+records. One had a text placeholder for process start, one a receipt
+dated 31 February, one consistent 4,096-byte exchanges and one a reused
+prefix digest after growth. The current reader rejected all four and
+accepted the unchanged control. The checkpoint launch explicitly requests
+the witness's existing 32,768-byte setting. The generic protocol test
+still uses 4,096 bytes.
+
+The [loopback test](../../internal/labnetwork/python_receipt_test.go)
+checked the actual Go process timestamp, eleven receipt timestamps and
+the exchange size in Python. Both interoperability tests passed with the
+race detector. The Python network suite passed 113 tests and skipped
+five Linux bundle cases. No installed checkpoint, separate storage,
+independent witness or live command approval is established.

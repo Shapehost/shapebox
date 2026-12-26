@@ -170,6 +170,8 @@ func checkLaunchEvidence(t *testing.T, r *Report) {
 	for _, tc := range []struct{ name, id, observed string }{
 		{"initial_tap", "M6-02.input.tap", "button " + strings.Repeat("a", 64)},
 		{"cold_retained_tap", "M0-10.cold.probe_visible", "swipe none " + tapped},
+		{"initial_left_button", "M6-02.input.swipe_left", "swipe left button " + strings.Repeat("a", 64)},
+		{"cold_left_button", "M0-10.cold.swipe_left", "swipe left button " + strings.Repeat("a", 64)},
 		{"cold_wrong_direction", "M0-10.cold.swipe_left", "swipe right"},
 		{"cold_wrong_screenshot", "M0-10.cold.screenshot", "png sha256 " + strings.Repeat("f", 64)},
 	} {
@@ -240,6 +242,11 @@ func TestCheckpointObservationsMatchVerdict(t *testing.T) {
 			r := run(t, nil, n)
 			r.RunID = "android-accept-abcdef123456"
 			checkReportEvidence(t, r, true)
+			t.Run("skipped_step", func(t *testing.T) {
+				r.Skipped = []string{"checkpoint_cycles: context ended"}
+				defer func() { r.Skipped = nil }()
+				checkReportEvidence(t, r, false)
+			})
 			t.Run("launch_evidence", func(t *testing.T) { checkLaunchEvidence(t, r) })
 			t.Run("relabelled_clock", func(t *testing.T) {
 				prior, last := r.Cycles[n-2], &r.Cycles[n-1]

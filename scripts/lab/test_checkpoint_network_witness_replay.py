@@ -139,10 +139,35 @@ class ReplayTests(unittest.TestCase):
         self.check_resealed_report(report, 'ledger receipt fields')
 
     def test_replay_refuses_noncanonical_ledger_timestamp(self):
-        report = json.loads((self.directory/'lab-result.json').read_bytes())
-        sample = report['linux_product_candidate']['checkpoint_network']['cycles'][0]['after']
-        sample['receipt']['committed_at'] = '2026-11-15T00:00:01.120Z'
-        self.check_resealed_report(report, 'Invalid client progress')
+        original = (self.directory/'lab-result.json').read_bytes()
+        for stamp in ('2026-11-15T00:00:01.120Z', '2026-02-29T00:00:01.123Z', '2026-11-15T24:00:01.123Z'):
+            report = json.loads(original)
+            sample = report['linux_product_candidate']['checkpoint_network']['cycles'][0]['after']
+            sample['receipt']['committed_at'] = stamp
+            with self.subTest(stamp=stamp):
+                self.check_resealed_report(report, 'Invalid client progress')
+
+    def test_replay_refuses_reused_ledger_hash(self):
+        original = (self.directory/'lab-result.json').read_bytes()
+        for index, phase in ((0, 'after'), (1, 'before')):
+            report = json.loads(original)
+            cycles = report['linux_product_candidate']['checkpoint_network']['cycles']
+            cycles[index][phase]['ledger_sha256'] = cycles[0]['before']['ledger_sha256']
+            with self.subTest(index=index):
+                self.check_resealed_report(report, 'Reused network ledger prefix digest')
+
+    def test_replay_requires_checkpoint_profile(self):
+        original = (self.directory/'lab-result.json').read_bytes()
+        for fault, reason in [('start', 'Network client identity'), ('size', 'Invalid client progress')]:
+            report = json.loads(original)
+            for cycle in report['linux_product_candidate']['checkpoint_network']['cycles']:
+                for phase in ('before', 'after'):
+                    if fault == 'start':
+                        cycle[phase]['process_started_at'] = '0001-01-01T00:00:00Z'
+                    else:
+                        cycle[phase] = controller.client(cycle[phase]['sequence'], size=4096)
+            with self.subTest(fault=fault):
+                self.check_resealed_report(report, reason)
 
     def test_skipped_ledger_rows(self):
         # The skipped rows have one, two and three sequence digits. Use

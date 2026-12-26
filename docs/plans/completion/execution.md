@@ -11724,3 +11724,19 @@ schedule objective boundary with a 250 ms recheck.
 preserved all 16 Go session and budget verdicts. The reader refused
 all 16 reports with the corresponding check removed. Installed capacity
 and soak evidence remain outstanding.
+
+### Lifecycle evidence on 26 December
+
+**S31, S07 and S29.** The [Android simulations](../../reports/m0-10-checkpoint-identity-2026-12-14.md#left-swipe-and-interrupted-dwell-on-26-december)
+caught changed button state and skipped steps and kept the interrupted
+cycle's cause. The [pair review](../../reports/g0-decision-inputs-2026-12-16.md#selected-attempts-on-26-december)
+separates the latest attempt from historical success. The
+[network comparison](../../reports/s29-network-cycle-evidence-2026-12-14.md#witness-profile-on-26-december)
+verified the selected workload and refused inconsistent evidence.
+M0-10 and M0-12 remain open.
+
+**S08 and S28.** The [Linux job at `01cc31736`](https://github.com/Shapehost/shapebox/actions/runs/51891717365/job/160434465270)
+passed all nine managed and seven unmanaged cases of
+`TestUpgradeBackupProcessDeath`. The [host runtime job at `5303fe4dd`](https://github.com/Shapehost/shapebox/actions/runs/51895458274/job/160446456593)
+passed all five clock order cases including reversed observations and
+the exact duration boundary. Installed restart and clock checks remain open.
