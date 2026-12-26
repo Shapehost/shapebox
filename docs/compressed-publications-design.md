@@ -291,7 +291,15 @@ uses a simulated helper and store. The Linux case exercises the worker
 inbox, grant exchange, reconstruction and saved journal. The portable case
 calls the reconstruction engine directly. Both use a separate Python
 process with simulated service counters. The test supplies its own review
-inputs and state directory. Only the portable fixture projects a journal. An installed transport,
+inputs and state directory. Only the portable fixture projects a journal. In the
+lost Seal test the observer acknowledges all three receipts, but the
+worker receives an error before it can persist the prepared status.
+The observer must reject the intent alone at EOF. After the retry delay
+the worker can recover the prepared status from the helper without
+reopening the store or repeating the transfer. Recovery does not validate
+the discarded observation.
+
+An installed transport,
 independent custody of those inputs and a witnessed measurement remain
 open. No service endpoint or compressed admission was enabled.
 

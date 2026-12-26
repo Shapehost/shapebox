@@ -40,7 +40,7 @@ func (d *decoderExtent) WriteAt(p []byte, off int64) (int, error) {
 
 // DecoderEvidenceFixture supplies validated worker records and the decoded
 // root write to the external test, which can import the local helper wire type.
-func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[string]any, command machines.Command, boundary string, receipt any) error) (map[string]any, string, int64, string) {
+func DecoderEvidenceFixture(t *testing.T, worker bool, onLostSeal func(), observe func(pins map[string]any, command machines.Command, boundary string, receipt any) error) (map[string]any, string, int64, string) {
 	t.Helper()
 	root := decoderExtent{want: bytes.Repeat([]byte("root"), 1024)}
 	data := decoderExtent{want: []byte("data")}
@@ -146,12 +146,18 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 		if err := observe(pins, command, "seal", seal); err != nil {
 			t.Fatal(err)
 		}
+		if onLostSeal != nil {
+			journal.Prepared = nil
+		}
 		record, err := json.Marshal(journal)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, command.OperationID+".json"), record, 0600); err != nil {
 			t.Fatal(err)
+		}
+		if onLostSeal != nil {
+			onLostSeal()
 		}
 		return map[string]any{"manifest": manifest, "command": command, "release": release, "journal": journal, "begin": begin, "seal": seal, "pins": pins}, command.SHA256(), m.Root.Bytes, root.sum
 	}
@@ -201,6 +207,7 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 		}
 		return disk, nil
 	}
+	lostSeal := errors.New("lost seal reply")
 	runtime.Seal = func(ctx context.Context, socket string, cmd machines.Command, grant executiongrant.Grant) (hostruntime.PublicationImportStatus, error) {
 		if root.sum != m.Root.SHA256 || data.sum != m.Data.SHA256 {
 			return hostruntime.PublicationImportStatus{}, errors.New("incomplete reconstruction")
@@ -213,7 +220,13 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 			return status, errors.New("invalid sealed pair")
 		}
 		seal = status
-		return status, observe(pins, cmd, "seal", status)
+		if err := observe(pins, cmd, "seal", status); err != nil {
+			return status, err
+		}
+		if onLostSeal != nil {
+			return hostruntime.PublicationImportStatus{}, lostSeal
+		}
+		return status, nil
 	}
 	if err := c.SetPublicationRestoreRuntime(runtime); err != nil {
 		t.Fatal(err)
@@ -227,11 +240,30 @@ func DecoderEvidenceFixture(t *testing.T, worker bool, observe func(pins map[str
 		t.Fatal(err)
 	}
 	setup(c.cfg.StateDirectory)
-	if err := c.ReconcilePublicationRestores(t.Context()); err != nil {
+	err = c.ReconcilePublicationRestores(t.Context())
+	if onLostSeal != nil {
+		want := PublicationRestoreFailure{OperationID: id, Class: PublicationRestoreHelper, Attempt: 1, RetryAfter: publicationRestoreBackoffBase}
+		if failures := publicationRestoreFailuresOf(err); !errors.Is(err, lostSeal) || len(failures) != 1 || failures[0] != want {
+			t.Fatalf("unexpected seal failure: %v, %+v", err, failures)
+		}
+		intent, found, readErr := c.readPublicationRestore(command)
+		if readErr != nil || !found || intent.Prepared != nil || intent.Abort != nil {
+			t.Fatal("expected intent without a prepared receipt", readErr)
+		}
+		// Finish the observation before Lookup can repair the real journal.
+		onLostSeal()
+		opens := helper.opens.Load()
+		helper.advance(publicationRestoreBackoffBase)
+		err = c.ReconcilePublicationRestores(t.Context())
+		if helper.opens.Load() != opens || len(c.publicationRestoreFailures) != 0 {
+			t.Fatal("prepared lookup retried transfer or left a failure")
+		}
+	}
+	if err != nil {
 		t.Fatal("restore worker", err)
 	}
 	journal, found, err := c.readPublicationRestore(command)
-	if err != nil || !found || journal.Prepared == nil || helper.begins[id] != 1 || helper.seals[id] != 1 {
+	if err != nil || !found || journal.Prepared == nil || !journal.Prepared.ValidFor(spec) || journal.Prepared.State != seal.State || helper.begins[id] != 1 || helper.seals[id] != 1 {
 		t.Fatal("missing prepared worker journal", err)
 	}
 	return map[string]any{

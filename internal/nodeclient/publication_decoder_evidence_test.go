@@ -22,17 +22,28 @@ func TestPublicationDecoderEvidenceContract(t *testing.T) {
 		t.Skip("Python 3 required for the decoder evidence comparison")
 	}
 	t.Run("portable", func(t *testing.T) { checkDecoderObserver(t, python, false) })
+	t.Run("portable_lost_seal", func(t *testing.T) {
+		observe, finish := startDecoderObserver(t, python, true)
+		nodeclient.DecoderEvidenceFixture(t, false, finish, observe)
+	})
 	t.Run("worker", func(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("worker journals require Linux openat2")
 		}
 		checkDecoderObserver(t, python, true)
 	})
+	t.Run("lost_seal", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("worker journals require Linux openat2")
+		}
+		observe, finish := startDecoderObserver(t, python, true)
+		nodeclient.DecoderEvidenceFixture(t, true, finish, observe)
+	})
 }
 
 func checkDecoderObserver(t *testing.T, python string, worker bool) {
-	observe, finish := startDecoderObserver(t, python)
-	evidence, command, size, digest := nodeclient.DecoderEvidenceFixture(t, worker, observe)
+	observe, finish := startDecoderObserver(t, python, false)
+	evidence, command, size, digest := nodeclient.DecoderEvidenceFixture(t, worker, nil, observe)
 	finish()
 	evidence["write"] = localhelper.RuntimePublicationRestoreWriteAck{CommandSHA256: command, Role: "root", Index: 0, Bytes: size, SHA256: digest}
 	input, err := json.Marshal(evidence)
@@ -85,7 +96,7 @@ else:
 
 // The fixture supplies the review inputs and state directory during setup.
 // The observer reads the terminal journal independently after receipt EOF.
-func startDecoderObserver(t *testing.T, python string) (func(map[string]any, machines.Command, string, any) error, func()) {
+func startDecoderObserver(t *testing.T, python string, lostSeal bool) (func(map[string]any, machines.Command, string, any) error, func()) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
@@ -110,12 +121,19 @@ with simulated_node(pins) as (leaf, _, _, _):
         return memory(directory)
     with patch.object(observer, '_memory', sample), journal_reader(
             setup['review']['state_dir'], os.getuid(), setup['command']['operation_id']) as read_journal:
-        peak = observer.supervise_decoder(
-            pins=pins, command=setup['command'], release=setup['review']['release'],
-            manifest=manifest, incoming=source, outgoing=sys.stdout.buffer,
-            read_journal=read_journal)
-        if peak != 35 << 20:
-            raise AssertionError('missing worker peak')
+        try:
+            peak = observer.supervise_decoder(
+                pins=pins, command=setup['command'], release=setup['review']['release'],
+                manifest=manifest, incoming=source, outgoing=sys.stdout.buffer,
+                read_journal=read_journal)
+        except ValueError as exc:
+            if not setup['lost_seal'] or str(exc) != 'terminal journal':
+                raise
+        else:
+            if setup['lost_seal']:
+                raise AssertionError('peak accepted without a prepared journal')
+            if peak != 35 << 20:
+                raise AssertionError('missing worker peak')
 `)
 	cmd.Dir = "../../scripts/lab"
 	var stderr bytes.Buffer
@@ -144,7 +162,7 @@ with simulated_node(pins) as (leaf, _, _, _):
 	observe := func(pins map[string]any, command machines.Command, boundary string, receipt any) error {
 		frame := map[string]any{"boundary": boundary, "receipt": receipt}
 		if boundary == "setup" {
-			frame = map[string]any{"pins": pins, "command": command, "review": receipt}
+			frame = map[string]any{"pins": pins, "command": command, "review": receipt, "lost_seal": lostSeal}
 			boundary = "ready"
 		}
 		if err := enc.Encode(frame); err != nil {

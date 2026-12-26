@@ -11148,3 +11148,17 @@ Installed service control and recovery remain open.
 
 The earlier Linux results at `b83c0c0ad` and `bf2465885` each reached
 20 passing checks in the PR summary. They predate this change.
+
+### Lost Seal reply on 26 December
+
+At `d2074f28e` the [Linux nodeclient job](https://github.com/Shapehost/shapebox/actions/runs/51871446831/job/160369371774)
+passed both decoder cases, including the worker writing its own journal
+for the observer to read by descriptor. The helper, store and service
+counters were simulated.
+
+The new [lost reply cases](../../compressed-publications-design.md)
+require the observer to reject an intent without a prepared receipt
+even after acknowledging Seal. Both portable cases passed locally.
+Linux amd64 vet, test compilation and shell syntax passed. The Linux
+worker still needs to demonstrate rejection before retry and recovery
+without repeating the transfer. Installed measurement remains open.
