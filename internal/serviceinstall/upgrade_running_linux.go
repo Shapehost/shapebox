@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const runningNodeProperties = upgradeUnitProperties + ",NRestarts,InvocationID,ExecMainStartTimestampMonotonic"
+const activeServiceProperties = upgradeUnitProperties + ",Result,NRestarts,InvocationID,ExecMainStartTimestampMonotonic"
 
 // A manual start can reset NRestarts. Pin the invocation and start time
 // across both samples even if systemd reports zero automatic restarts.
@@ -17,25 +17,44 @@ func (u upgradeUnitObservation) validInvocation() bool {
 		u.started > 0 && u.started <= u.changed
 }
 
+// Recheck the helper after the other units have been read. The final
+// sample must match the invocation seen on both sides of the process hash.
+func pinActiveHelper(ctx context.Context, helper upgradeUnitObservation) error {
+	raw, err := showRunningUpgradeUnit(ctx, helperUnitName)
+	if err != nil || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	return checkActiveHelper(helper, raw)
+}
+
+func checkActiveHelper(helper upgradeUnitObservation, raw []byte) error {
+	sample, err := parseUpgradeUnitState(raw, helperUnitName, true)
+	if err != nil || sample != helper || sample.MainPID <= 1 || sample.ActiveState != "active" || sample.SubState != "running" || sample.control != helperMemoryCgroup {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
 func showRunningUpgradeUnit(ctx context.Context, unit string) ([]byte, error) {
-	if unit != nodeUnitName {
+	if unit != nodeUnitName && unit != helperUnitName {
 		return showUpgradeUnit(ctx, unit)
 	}
-	return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+runningNodeProperties)
+	return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+activeServiceProperties)
 }
 
 // Preserve both process identities across a generation GET. The caller
 // holds DATA and excludes service and namespace changes throughout.
 type runningUpgradeUnits struct {
-	node, helper, forwarding  upgradeUnitObservation
-	process, nodeProcess      upgradeHelperProcess
-	bootID                    string
-	cgroupDevice, cgroupInode uint64
+	node, helper, forwarding   upgradeUnitObservation
+	process, nodeProcess       upgradeHelperProcess
+	bootID                     string
+	cgroupDevice, cgroupInode  uint64
+	nodeInode, supervisorInode uint64
 }
 
 func observeRunningUpgrade(ctx context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
 	const path = releaseRoot + "/releases"
-	if upgradeReviewExpired(ctx) || os.Geteuid() != 0 || len(digest) != 64 || !validHash(digest) ||
+	if upgradeReviewExpired(ctx) || os.Geteuid() != 0 || !upgradeReleaseDigest.MatchString(digest) ||
 		installed.Agent.SHA256 != digest || rootPath(path, true) != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
@@ -70,7 +89,7 @@ func observeRunningUpgrade(ctx context.Context, installed Plan, digest string) (
 				return runningUpgradeUnits{}, ErrRecoveryRequired
 			}
 		}
-		o.cgroupDevice, o.cgroupInode, err = runningUpgradeCgroup()
+		err = o.pinRunningGroups()
 		if err != nil || upgradeReviewExpired(ctx) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
@@ -93,7 +112,94 @@ func observeRunningUpgrade(ctx context.Context, installed Plan, digest string) (
 	if err != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
-	return confirmRunningUpgrade(ctx, first, digest, health, helper, node, read)
+	confirmed, err := confirmRunningUpgrade(ctx, first, digest, health, helper, node, read)
+	if err != nil || pinActiveHelper(ctx, confirmed.helper) != nil {
+		return runningUpgradeUnits{}, ErrRecoveryRequired
+	}
+	return confirmed, nil
+}
+
+// A process's own membership does not establish that it is alone. Pin
+// both leaves even when the optional memory envelope is absent. The
+// helper unit itself remains the generation identity.
+func (o *runningUpgradeUnits) pinRunningGroups() error {
+	root, err := os.Open("/sys/fs/cgroup")
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	defer root.Close()
+	if !stoppedUpgradeRoot(root) || o.readRunningGroups(int(root.Fd())) != nil || !stoppedUpgradeRoot(root) {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+func (o *runningUpgradeUnits) readRunningGroups(root int) error {
+	var st unix.Stat_t
+	if unix.Fstat(root, &st) != nil || st.Dev == 0 || o.node.MainPID <= 1 || o.helper.MainPID <= 1 || o.node.MainPID == o.helper.MainPID {
+		return ErrRecoveryRequired
+	}
+	device := uint64(st.Dev)
+	// Open each child relative to its retained parent. Recheck all names
+	// at the end so a replaced ancestor cannot hide a detached leaf.
+	const slice, helper, supervisor, node = 0, 1, 2, 3
+	groups := [...]struct {
+		name   string
+		parent int
+		pid    int
+		fd     int
+		ino    uint64
+	}{
+		slice:      {name: "system.slice", parent: -1},
+		helper:     {name: helperUnitName, parent: slice},
+		supervisor: {name: "supervisor", parent: helper, pid: o.helper.MainPID},
+		node:       {name: nodeUnitName, parent: slice, pid: o.node.MainPID},
+	}
+	parentFD := func(i int) int {
+		if i == slice {
+			return root
+		}
+		return groups[groups[i].parent].fd
+	}
+	for i := range groups {
+		g := &groups[i]
+		fd, err := interruptedOpen(parentFD(i), g.name, unix.O_DIRECTORY)
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		defer unix.Close(fd)
+		if unix.Fstat(fd, &st) != nil || !stoppedGroupDir(st, device) || st.Gid != 0 ||
+			!stoppedGroupValue(fd, "cgroup.type", "domain\n") ||
+			!stoppedGroupValue(fd, "cgroup.freeze", "0\n") ||
+			!stoppedGroupValue(fd, "cgroup.events", "populated 1\nfrozen 0\n") {
+			return ErrRecoveryRequired
+		}
+		g.fd, g.ino = fd, st.Ino
+		if i == slice {
+			continue // system.slice includes unrelated services
+		}
+		want := ""
+		if g.pid > 0 {
+			want = strconv.Itoa(g.pid) + "\n"
+		}
+		if !stoppedGroupValue(fd, "cgroup.procs", want) || !stoppedGroupChildren(fd, i == helper) {
+			return ErrRecoveryRequired
+		}
+	}
+	for i := len(groups) - 1; i >= 0; i-- {
+		g := groups[i]
+		named, err := interruptedOpen(parentFD(i), g.name, unix.O_DIRECTORY)
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		err = unix.Fstat(named, &st)
+		if unix.Close(named) != nil || err != nil || !stoppedGroupDir(st, device) || st.Ino != g.ino || st.Gid != 0 {
+			return ErrRecoveryRequired
+		}
+	}
+	o.cgroupDevice, o.cgroupInode = device, groups[helper].ino
+	o.supervisorInode, o.nodeInode = groups[supervisor].ino, groups[node].ino
+	return nil
 }
 
 // Read the unit cgroup itself, not the helper's supervisor subgroup.
@@ -147,7 +253,7 @@ func readRunningUpgradeUnits(ctx context.Context, installed Plan, boot string, s
 		if err != nil || upgradeReviewExpired(ctx) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
-		got, err := parseUpgradeUnitState(raw, unit.name, unit.name == nodeUnitName)
+		got, err := parseUpgradeUnitState(raw, unit.name, unit.name != networkUnitName)
 		if err != nil {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
@@ -169,7 +275,7 @@ func readRunningUpgradeUnits(ctx context.Context, installed Plan, boot string, s
 }
 
 func confirmRunningUpgrade(ctx context.Context, first runningUpgradeUnits, digest string, health Result, helper, node upgradeHelperProcess, read func() (runningUpgradeUnits, error)) (runningUpgradeUnits, error) {
-	if upgradeReviewExpired(ctx) || read == nil || !first.node.validInvocation() || first.cgroupDevice == 0 || first.cgroupInode == 0 ||
+	if upgradeReviewExpired(ctx) || read == nil || !first.node.validInvocation() || !first.helper.validInvocation() || first.cgroupDevice == 0 || first.cgroupInode == 0 || first.nodeInode == 0 || first.supervisorInode == 0 ||
 		health.Node != first.node.ServiceState || health.Helper != first.helper.ServiceState ||
 		!helper.pinned() || !node.pinned() || helper.pid != first.helper.MainPID || node.pid != first.node.MainPID ||
 		helper.digest != digest || node.digest != digest || node.executable != helper.executable {
