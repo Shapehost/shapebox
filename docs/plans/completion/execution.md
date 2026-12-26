@@ -13237,3 +13237,18 @@ checks also passed. The fixture stopped cleanly. An earlier setup
 attempt omitted the test password from the isolated dump subprocess.
 It stopped after the dump failed. The original hosted incident still
 has no recorded SQLSTATE. L12 remains open.
+
+## S08 running generation checks on 26 December
+
+The [running generation checks](../../design/upgrade-report.md#rechecking-the-running-node-before-each-grant-on-26-december)
+cover two waits in the installer. Linux AMD64 vet and test compilation
+passed. Twelve new runtime cases remain pending. The tests inject a
+restart on either side of the probe, a different generation, an
+unavailable probe, deadline exhaustion and file replacement at both
+waits. They require zero heartbeat grants after uncertain registration
+and zero releases after uncertain verification.
+
+The [Linux manager job](https://github.com/Shapehost/shapebox/actions/runs/51971766704/job/160688092837)
+passed 11 freshness cases and 24 reload cases at `18e31160f`, including
+the missing reader and stale manager. These fixtures do not demonstrate
+installed exclusion.

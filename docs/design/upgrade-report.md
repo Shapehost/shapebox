@@ -2065,3 +2065,20 @@ review deadline before dialing the installer. Readiness cannot supply
 an invocation, consume a heartbeat or replace any of the three later
 measurements. A refusal ends the attempt. The supervisor must cancel
 the listener if the operator aborts after readiness.
+
+## Rechecking the running node before each grant on 26 December
+
+The [forward start window](../../internal/serviceinstall/upgrade_start_window_linux.go)
+retains the first running sample through registration, heartbeat
+confirmation and the durable verification write. After registration
+returns, it remeasures the complete generation before granting the
+first heartbeat. After syncing verification, it repeats that measurement
+before releasing the node for qualification.
+
+Each measurement compares the processes, invocations and cgroups on
+both sides of the helper request with the first sample. The expected
+generation stays fixed. The installer checks the original identity
+before granting the heartbeat and the pinned acknowledgement before
+release, including changes during the extra reads. These checks use
+the original deadline. Failure after verification leaves the durable
+prefix for recovery and withholds release.

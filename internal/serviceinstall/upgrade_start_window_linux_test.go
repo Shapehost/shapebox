@@ -17,12 +17,12 @@ import (
 // callbacks model service control, the baseline and live host observations.
 func TestUpgradeStartWindow(t *testing.T) {
 	for _, name := range []string{
-		"certificate_missing", "prepare_missing", "prepare_error", "prepare_nil", "prepare_cancel", "prepare_deadline", "prepare_identity", "prepare_state", "prepare_authority",
+		"certificate_missing", "prepare_missing", "prepare_restart", "prepare_late_restart", "prepare_generation", "prepare_probe_error", "prepare_probe_deadline", "prepare_probe_exchange", "prepare_error", "prepare_nil", "prepare_cancel", "prepare_deadline", "prepare_identity", "prepare_state", "prepare_authority",
 		"cp_error", "cp_certificate", "cp_expiry", "cp_late", "cp_generation", "cp_plan", "cp_authorization", "cp_node",
 		"release_missing", "release_error", "release_deadline", "release_cancel", "release_authority", "release_ack_exchange", "release_marker_exchange", "release_progress",
 		"accept_error", "accept_pid", "grant_error", "grant_deadline", "grant_identity", "grant_state", "grant_drift", "stage_one_generation", "grant_generation", "grant_missing", "cp_mismatch", "post_grant_restart",
 		"publication_missing", "publication_error", "publication_pid", "publication_ack", "publication_exchange", "publication_ctime", "publication_deadline",
-		"verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority", "verify_missing",
+		"verify_restart", "verify_late_restart", "verify_generation", "verify_probe_error", "verify_probe_deadline", "verify_probe_exchange", "verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority", "verify_missing",
 		"stable", "invalid_grant", "other_data", "lost_units", "lost_config", "lost_data", "authority",
 		"late_authority", "deadline", "stopped_drift", "helper_drift", "start_error",
 		"record_error", "missing_ack", "marker_exchange", "identity_exchange",
@@ -204,7 +204,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 				},
 				grant: func(step context.Context, pid int, ack upgradegrant.HeartbeatAck) error {
 					grants++
-					if _, ok := step.Deadline(); !ok || prepares != 1 || grants != 1 || samples != 2 || pid != window.pid || ack != (upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: window.invocation, Sequence: 17, Generation: g.SHA256(), Pending: pending}) {
+					if _, ok := step.Deadline(); !ok || prepares != 1 || grants != 1 || samples != 4 || pid != window.pid || ack != (upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: window.invocation, Sequence: 17, Generation: g.SHA256(), Pending: pending}) {
 						t.Fatal("wrong grant")
 					}
 					switch name {
@@ -324,7 +324,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 				},
 				release: func(step context.Context, pid int, p upgradegrant.Publication) error {
 					releases++
-					if _, ok := step.Deadline(); !ok || step.Err() != nil || releases != 1 || verifications != 1 || pid != window.pid || p != publication {
+					if _, ok := step.Deadline(); !ok || step.Err() != nil || releases != 1 || observations != 4 || verifications != 1 || pid != window.pid || p != publication {
 						t.Fatal("unbound release")
 					}
 					switch name {
@@ -443,18 +443,49 @@ func TestUpgradeStartWindow(t *testing.T) {
 					observe: func(context.Context, Plan, string) (runningUpgradeUnits, error) {
 						if grants == 0 {
 							samples++
-							if samples == 2 && name == "grant_drift" {
+							if samples == 2 && name == "grant_drift" || samples == 3 && name == "prepare_restart" || samples == 4 && name == "prepare_late_restart" {
 								after.nodeProcess.start++
 							}
 							return after, nil
 						}
 						observations++
+						if observations == 3 && name == "verify_restart" || observations == 4 && name == "verify_late_restart" {
+							after.nodeProcess.start++
+						}
 						if name == "lost_data" && observations == 2 {
 							journalOK(t, unix.Flock(int(j.data.Fd()), unix.LOCK_UN))
 						}
 						return after, nil
 					},
 					generation: func(_ context.Context, pid int) (hostruntime.GenerationObservation, error) {
+						phase := ""
+						if prepares == 1 && grants == 0 {
+							phase = "prepare"
+						}
+						if verifications == 1 {
+							phase = "verify"
+						}
+						if phase != "" {
+							switch name {
+							case phase + "_generation":
+								changed := g
+								changed.Kernel += "-changed"
+								return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: changed, SHA256: changed.SHA256()}, nil
+							case phase + "_probe_error":
+								return hostruntime.GenerationObservation{}, ErrRecoveryRequired
+							case phase + "_probe_deadline":
+								now = window.from + nodeHealthLimit
+							case phase + "_probe_exchange":
+								if phase == "prepare" {
+									exchange(identity, []byte("identity"), 0600)
+								} else {
+									path := state + nodeHealthAckName
+									raw, e := os.ReadFile(path)
+									journalOK(t, e)
+									exchange(path, raw, 0400)
+								}
+							}
+						}
 						if name == "grant_generation" {
 							return hostruntime.GenerationObservation{}, ErrRecoveryRequired
 						}
@@ -523,7 +554,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 						t.Fatal("unexpected journal bytes", file)
 					}
 				}
-				if err != nil || got != g.SHA256() || observations != 2 || waits != 1 || !roots.intact() {
+				if err != nil || got != g.SHA256() || observations != 4 || waits != 1 || !roots.intact() {
 					t.Fatal("incomplete start window", err, stops, captures, starts, records, waits, observations)
 				}
 				return
@@ -539,7 +570,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 			}
 			switch name {
 			case "release_error", "release_deadline", "release_cancel", "release_authority", "release_ack_exchange", "release_marker_exchange":
-			case "verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority":
+			case "verify_restart", "verify_late_restart", "verify_generation", "verify_probe_error", "verify_probe_deadline", "verify_probe_exchange", "verify_error", "verify_deadline", "verify_cancel", "verify_ack_exchange", "verify_authority":
 			case "publication_error", "publication_ack", "publication_ctime", "publication_exchange", "publication_deadline":
 				if received != 1 || observations != 0 {
 					t.Fatal("continued after uncertain publication")
@@ -576,7 +607,7 @@ func TestUpgradeStartWindow(t *testing.T) {
 				if grants != 1 || waits != 0 {
 					t.Fatal("continued after uncertain grant")
 				}
-			case "prepare_error", "prepare_nil", "prepare_cancel", "prepare_deadline", "prepare_identity", "prepare_state", "prepare_authority":
+			case "prepare_restart", "prepare_late_restart", "prepare_generation", "prepare_probe_error", "prepare_probe_deadline", "prepare_probe_exchange", "prepare_error", "prepare_nil", "prepare_cancel", "prepare_deadline", "prepare_identity", "prepare_state", "prepare_authority":
 				if prepares != 1 || grants != 0 || waits != 0 {
 					t.Fatal("granted after uncertain registration")
 				}

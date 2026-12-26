@@ -701,14 +701,14 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 		return "", ErrRecoveryRequired
 	}
 	var selected runningUpgradeUnits
-	granted := false
+	pinned := false
 	observe := w.live.observe
 	w.live.observe = func(step context.Context, p Plan, id string) (runningUpgradeUnits, error) {
 		if !owned(step) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
 		r, err := observe(step, p, id)
-		if err != nil || granted && r != selected || r.node.MainPID != pid || r.nodeProcess.pid != pid || r.node.started < dispatch || r.node.started > returned || !first.sameStartHelper(r) || !owned(step) {
+		if err != nil || pinned && r != selected || r.node.MainPID != pid || r.nodeProcess.pid != pid || r.node.started < dispatch || r.node.started > returned || !first.sameStartHelper(r) || !owned(step) {
 			return runningUpgradeUnits{}, ErrRecoveryRequired
 		}
 		return r, nil
@@ -720,6 +720,14 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	})
 	if err != nil || generation != w.verifiedGeneration || !valid() {
 		return "", ErrRecoveryRequired
+	}
+	// Registration and verification sync can block. Pin the first sample
+	// across both waits and remeasure the complete generation before each
+	// grant. A second internally consistent pair cannot replace the first.
+	pinned = true
+	stillRunning := func() bool {
+		current, err := w.live.compare(ctx, proof, plan, target)
+		return err == nil && current == w.verifiedGeneration && valid()
 	}
 	expected := upgradegrant.HeartbeatAck{Version: 1, Node: proof.NodeID, Invocation: selected.node.invocation, Sequence: a.beforeSequence + 1, Generation: generation, Pending: pair}
 	// The service invocation stays local. Register the independently
@@ -751,7 +759,9 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	if err != nil || wait == nil || !readyToGrant() {
 		return "", ErrRecoveryRequired
 	}
-	granted = true
+	if !stillRunning() || !readyToGrant() {
+		return "", ErrRecoveryRequired
+	}
 	if w.grant(ctx, pid, expected) != nil || !valid() {
 		return "", ErrRecoveryRequired
 	}
@@ -799,7 +809,7 @@ func (w upgradeStartWindow) run(ctx context.Context, roots *upgradeServiceRoots,
 	// original files, ownership and deadline. Qualification can now change
 	// the parent directory stamp. A failed send or subsequent uncertainty
 	// requires recovery even if the agent may already have resumed.
-	if w.release(ctx, pid, published) != nil || !valid() || !unchanged(true) {
+	if !stillRunning() || !unchanged(false) || w.release(ctx, pid, published) != nil || !valid() || !unchanged(true) {
 		return "", ErrRecoveryRequired
 	}
 	return generation, nil
