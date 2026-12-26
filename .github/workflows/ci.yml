@@ -346,7 +346,7 @@ jobs:
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
           go test -tags integration -race -count=1 -timeout 3m -v -run '^TestIndependent(ClientPreviewMatrix|OperationRestart|ProjectCreateRestart)$' ./internal/httpapi 2>&1 | tee "$result"
-          for name in TestIndependentProjectCreateRestart TestIndependentOperationRestart TestIndependentClientPreviewMatrix{,/terminal_{true,false}/preview_{true,false}}; do
+          for name in TestIndependentProjectCreateRestart{,/discard,/disconnect} TestIndependentOperationRestart TestIndependentClientPreviewMatrix{,/terminal_{true,false}/preview_{true,false}}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Require independent upgrade review routing

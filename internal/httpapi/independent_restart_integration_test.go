@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -26,6 +27,7 @@ const independentChild = "SHAPEBOX_TEST_INDEPENDENT_HTTP_CHILD"
 
 type independentFixture struct {
 	DSN, Schema string
+	DropCreate  bool
 }
 
 func independentSchema(t *testing.T, ctx context.Context, db *sql.DB) string {
@@ -44,7 +46,12 @@ func independentSchema(t *testing.T, ctx context.Context, db *sql.DB) string {
 // to close before a replacement starts or the fixture drops its schema.
 func withIndependentServer(t *testing.T, f *eventFixture, run func(address string)) {
 	t.Helper()
-	input := independentFixture{os.Getenv("SHAPEBOX_TEST_DATABASE_URL"), independentSchema(t, f.ctx, f.db)}
+	withIndependentTransport(t, f, false, run)
+}
+
+func withIndependentTransport(t *testing.T, f *eventFixture, dropCreate bool, run func(address string)) {
+	t.Helper()
+	input := independentFixture{os.Getenv("SHAPEBOX_TEST_DATABASE_URL"), independentSchema(t, f.ctx, f.db), dropCreate}
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal("cannot locate HTTP test binary")
@@ -128,6 +135,24 @@ func TestIndependentHTTPChild(t *testing.T) {
 		t.Fatal("cannot initialize HTTP handler")
 	}
 	server.Config.Handler = handler
+	if input.DropCreate {
+		// Hold the entire response until the real handler has returned.
+		// Abort only the successful create before net/http writes headers.
+		server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.Path != "/v1/admin/projects" {
+				handler.ServeHTTP(w, r)
+				return
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+				t.Error("expected successful project creation before disconnect")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			panic(http.ErrAbortHandler)
+		})
+	}
 	server.Start()
 	defer server.Close()
 	if _, err := fmt.Fprintln(os.Stdout, addr); err != nil || decoder.Decode(&input) != io.EOF {

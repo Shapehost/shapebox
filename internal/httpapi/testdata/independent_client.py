@@ -115,6 +115,12 @@ def create_probe(f, url, cookie, session):
             if barrier:
                 barrier.wait(timeout=4)
             client.request("POST", "/v1/admin/projects", body=body, headers=headers)
+            if f["create_phase"] == "disconnect":
+                try:
+                    client.getresponse()
+                except http.client.RemoteDisconnected:
+                    return
+                raise AssertionError("unexpected project response headers")
             with client.getresponse() as response:
                 assert response.status == status
                 assert response.getheader("Cache-Control") == "no-store"
@@ -124,7 +130,7 @@ def create_probe(f, url, cookie, session):
         finally:
             client.close()
 
-    if f["create_phase"] == "discard":
+    if f["create_phase"] in ("discard", "disconnect"):
         return create(f["name"])
     assert f["create_phase"] == "retry"
     receipt = json.loads(f["receipt"])

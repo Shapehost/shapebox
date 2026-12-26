@@ -195,6 +195,12 @@ func TestIndependentOperationRestart(t *testing.T) {
 }
 
 func TestIndependentProjectCreateRestart(t *testing.T) {
+	for _, loss := range []string{"discard", "disconnect"} {
+		t.Run(loss, func(t *testing.T) { checkIndependentProjectCreate(t, loss) })
+	}
+}
+
+func checkIndependentProjectCreate(t *testing.T, loss string) {
 	f := newEventFixture(t)
 	f.server.Close()
 	admin, err := f.service.Authenticate(f.ctx, f.token)
@@ -205,7 +211,7 @@ func TestIndependentProjectCreateRestart(t *testing.T) {
 	const name = "Independent creation"
 	run := func(phase, receipt string) {
 		t.Helper()
-		withIndependentServer(t, f, func(address string) {
+		withIndependentTransport(t, f, phase == "disconnect", func(address string) {
 			out := independentProbe(t, f, address, f.token, map[string]string{
 				"create_phase": phase, "key": key, "name": name, "receipt": receipt,
 			})
@@ -214,7 +220,7 @@ func TestIndependentProjectCreateRestart(t *testing.T) {
 			}
 		})
 	}
-	// The first client discards the body. Independently establish the commit
+	// The first client receives no receipt. Independently establish the commit
 	// before allowing retries, then check the same receipt and effects again.
 	committed := func() string {
 		t.Helper()
@@ -236,7 +242,7 @@ func TestIndependentProjectCreateRestart(t *testing.T) {
 		}
 		return receipt
 	}
-	run("discard", "")
+	run(loss, "")
 	receipt := committed()
 	run("retry", receipt)
 	if committed() != receipt {
