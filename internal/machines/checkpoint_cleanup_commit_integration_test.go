@@ -55,7 +55,7 @@ func TestCheckpointDeleteCommitConfirmation(t *testing.T) {
 				operation = id
 			}
 			cp, replay, err := admit(s)
-			if err != nil || !replay {
+			if err != nil || !replay || cp.AdmissionOperationID != operation {
 				t.Fatal("delete replay", err)
 			}
 			if kind == "damaged" {

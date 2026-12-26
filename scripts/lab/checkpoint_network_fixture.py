@@ -5,6 +5,7 @@ One live process owns the sequence and any in-flight request through snapshots.
 This module does not open host gates, alter allocation, or claim TCP survival.
 """
 import base64
+import datetime
 import hashlib
 import hmac
 import ipaddress
@@ -18,6 +19,24 @@ import stat
 import subprocess
 import time
 from urllib.parse import urlsplit
+
+
+# The witness unit in network_endpoint_transition and the checkpoint
+# client agree on this size. Generic protocol vectors use other sizes.
+WITNESS_PAYLOAD_BYTES = 32768
+
+
+def canonical_utc(value):
+    # Go time.Time emits UTC RFC3339Nano without trailing fractional zeros.
+    # Check calendar fields separately so nanoseconds are never rounded.
+    if type(value) is not str or not re.fullmatch(
+            r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{0,8}[1-9])?Z', value, re.ASCII):
+        return False
+    try:
+        datetime.datetime.fromisoformat(value[:19])
+    except ValueError:
+        return False
+    return value != '0001-01-01T00:00:00Z'
 
 
 def check(ok, message):
@@ -73,7 +92,7 @@ def validate_progress(p, *, run_id, endpoint, secret):
     check(r.get('version') == 1 and r.get('run_id') == run_id and r.get('sequence') == seq and
           r.get('payload_sha256') == request_sha and r.get('response_sha256') == response_sha and
           base64.b64decode(r.get('response', ''), validate=True) == response and
-          isinstance(r.get('committed_at'), str) and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z', r['committed_at']),
+          canonical_utc(r.get('committed_at')),
           'Invalid deterministic witness receipt')
     identity = dict(Domain='agents-cloud-lab-network-request-v1', Method='POST', Path='/v1/exchange',
                     Version=1, RunID=run_id, Sequence=seq, Bytes=size, PayloadSHA256=request_sha)
@@ -225,6 +244,7 @@ class NetworkCheckpointCycles:
         self.peer_check = peer_check
         self.gate_observer = gate_observer
         self.previous = None
+        self.ledger_hashes = set()
         self.control = '/run/agents-cloud-network-' + run_id
         self.root_ledger = '/var/lib/agents-cloud-network-' + run_id + '.jsonl'
         self.data_ledger = '/data/agents-cloud-network-' + run_id + '.jsonl'
@@ -293,7 +313,8 @@ class NetworkCheckpointCycles:
                       '--property=NoNewPrivileges=yes', self.control + '/client', '--endpoint', self.endpoint,
                       '--credential-file', self.control + '/credential', '--run-id', self.run_id,
                       '--root-ledger', self.root_ledger, '--data-ledger', self.data_ledger,
-                      '--progress-file', self.control + '/progress.json', '--retry-window', '5m'])
+                      '--progress-file', self.control + '/progress.json', '--retry-window', '5m',
+                      '--payload-bytes', str(WITNESS_PAYLOAD_BYTES)])
 
     def observe(self):
         # Atomic client publication is copied once so chunked authenticated exec
@@ -310,6 +331,8 @@ class NetworkCheckpointCycles:
         raw = ''.join(self.execute(['/usr/bin/dd', 'if=' + snap, 'bs=14000', 'skip=' + str(i),
                                    'count=1', 'status=none']) for i in range((size + 13999) // 14000))
         p = json.loads(raw)
+        check(type(p.get('payload_bytes')) is int and p['payload_bytes'] == WITNESS_PAYLOAD_BYTES
+              and canonical_utc(p.get('process_started_at')), 'Invalid checkpoint client profile')
         # The client publishes a bound sequence-zero state before its first HTTP
         # attempt. Let that same process reconnect within the startup budget.
         if self.previous is None and p.get('sequence') == 0:
@@ -343,10 +366,20 @@ class NetworkCheckpointCycles:
                         verified_response_payload_bytes=p['verified_response_payload_bytes'],
                         connections_opened=p['connections_opened'], retries=p['retries'], receipt=receipt,
                         pinned_ipv4=p['pinned_ipv4'])
+        return self._record_observation(observed)
+
+    def _record_observation(self, observed):
         if self.previous:
             check(all(observed[k] == self.previous[k] for k in ('pid', 'start_ticks', 'boot_id', 'process_started_at', 'pinned_ipv4')),
                   'Network workload restarted or changed witness identity')
             check(observed['sequence'] >= self.previous['sequence'], 'Network sequence regressed')
+        if self.previous and observed['sequence'] == self.previous['sequence']:
+            check(observed == self.previous, 'Network acknowledgment changed at the same sequence')
+        else:
+            check((not self.previous or observed['ledger_bytes'] > self.previous['ledger_bytes'])
+                  and observed['ledger_sha256'] not in self.ledger_hashes,
+                  'Network ledger prefix did not advance')
+            self.ledger_hashes.add(observed['ledger_sha256'])
         self.previous = observed
         return observed
 
