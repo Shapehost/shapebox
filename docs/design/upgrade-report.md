@@ -1920,6 +1920,17 @@ The supervisor supplies its own reviewed registration, evidence,
 directory descriptors and dedicated listener. It must coordinate node
 dispatch with readiness and cancel the observation on an aborted start.
 
+For a modern rollback the [writer](../../internal/serviceinstall/upgrade_restore_dispatch_linux.go)
+takes separate monotonic timestamps immediately before the synchronous
+node start job and on successful return. The first must follow or equal
+the witness dispatch. Both must fit the original witness budget. Every
+writer observation must place the node's systemd
+`ExecMainStartTimestampMonotonic` within those bounds, including equal
+microsecond timestamps. A later invocation cannot receive the earlier
+job's heartbeat authorization. Clock errors and regressions stop the
+attempt with the selector retained. The independent observer still
+uses its own dispatch time and checks the restored generation.
+
 Before allowing shutdown, the observer opens its own fleet lock descriptor
 without claiming the lock. It [samples the running source](../../internal/serviceinstall/upgrade_restore_fleet_linux.go)
 on both sides of a live generation read and verifies the helper holds

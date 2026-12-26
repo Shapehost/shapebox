@@ -109,7 +109,17 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 		return ErrRecoveryRequired
 	}
 	from, err := d.reader.clock()
-	if err != nil || b.remaining(from) == 0 || !witness.beforeStart(step, from) || prefix(step) != nil || d.identity(step, false) != nil || upgradeReviewExpired(step) || d.start(step) != nil || prefix(step) != nil {
+	if err != nil || b.remaining(from) == 0 || !witness.beforeStart(step, from) || prefix(step) != nil || d.identity(step, false) != nil || upgradeReviewExpired(step) {
+		return ErrRecoveryRequired
+	}
+	// Keep from for witness ordering. Only an invocation that began during
+	// the synchronous start job may receive heartbeat authority.
+	dispatch, err := d.reader.clock()
+	if err != nil || dispatch < witness.record.dispatch || witness.record.baseline.remaining(dispatch) == 0 || upgradeReviewExpired(step) || d.start(step) != nil {
+		return ErrRecoveryRequired
+	}
+	returned, err := d.reader.clock()
+	if err != nil || witness.record.baseline.remaining(returned) == 0 || prefix(step) != nil || upgradeReviewExpired(step) {
 		return ErrRecoveryRequired
 	}
 	peer, pid, err := listener.Accept(step)
@@ -117,6 +127,14 @@ func (r *restoredSwap) dispatchModern(ctx context.Context, in upgradeCompletionI
 		return ErrRecoveryRequired
 	}
 	defer peer.Close()
+	observe := d.live.observe
+	d.live.observe = func(current context.Context, installed Plan, digest string) (runningUpgradeUnits, error) {
+		units, err := observe(current, installed, digest)
+		if err != nil || units.node.started < dispatch || units.node.started > returned {
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		return units, nil
+	}
 	var invocation string
 	posted := false
 	running := func(current context.Context) error {

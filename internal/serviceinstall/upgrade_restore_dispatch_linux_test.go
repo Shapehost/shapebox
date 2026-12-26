@@ -2,6 +2,7 @@ package serviceinstall
 
 import (
 	"context"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -41,7 +42,23 @@ func (p *dispatchTestPeer) Close() error { p.closed = true; return nil }
 // reply at any boundary must not start another node or retire an uncertain hold.
 func TestModernRestartDispatch(t *testing.T) {
 	phases := []string{"prepare", "listen", "publish", "unlock", "start", "accept", "authorize", "confirm", "release", "operator", "retain", "load", "retire"}
-	for _, fault := range []string{"swap", "helper", "prepare", "observer_registration", "observer_identity_rename", "listen", "publish", "selector", "stopped", "missing_continuity", "registration_drift", "selector_drift", "selector_during_check", "late_cgroup", "late_helper", "late_lock", "continuity_cancel", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_marker_after", "observer_replaced_state", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"} {
+	// The witness and the writer capture the stopped baseline independently.
+	// Keep the journal and observed process unchanged across these tests.
+	stopBefore := map[string]string{
+		"same_tick":            "",
+		"early_invocation":     "authorize",
+		"late_invocation":      "authorize",
+		"dispatch_clock_error": "start",
+		"dispatch_regression":  "start",
+		"behind_witness":       "start",
+		"dispatch_expired":     "start",
+		"return_clock_error":   "accept",
+		"return_regression":    "accept",
+		"return_expired":       "accept",
+	}
+	faults := []string{"swap", "helper", "prepare", "observer_registration", "observer_identity_rename", "listen", "publish", "selector", "stopped", "missing_continuity", "registration_drift", "selector_drift", "selector_during_check", "late_cgroup", "late_helper", "late_lock", "continuity_cancel", "unlock", "start", "accept", "peer_pid", "identity", "authorize", "observer_marker_before", "observer_ack_tmp", "observer_revoked", "observer_process_before", "observer_invocation_before", "observer_generation_before", "observer_marker_after", "observer_replaced_state", "observer_process_after", "observer_generation_after", "confirm", "confirmation", "posted_identity", "release", "operator", "retain", "load", "retire", "canceled", "late_selector", "exhausted_sequence"}
+	faults = append(faults, slices.Sorted(maps.Keys(stopBefore))...)
+	for _, fault := range faults {
 		t.Run(fault, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
@@ -59,6 +76,8 @@ func TestModernRestartDispatch(t *testing.T) {
 			}
 			w := f.window
 			now := w.from
+			stop, windowCase := stopBefore[fault]
+			var lowerRead, upperRead, jobReturned, observed bool
 			var events []string
 			var confirmation upgradegrant.RollbackHeartbeatConfirmation
 			var retained rollbackWitnessEvidence
@@ -97,7 +116,10 @@ func TestModernRestartDispatch(t *testing.T) {
 				},
 			}
 			live := runningReportReview{
-				observe: func(context.Context, Plan, string) (runningUpgradeUnits, error) { return f.units, nil },
+				observe: func(context.Context, Plan, string) (runningUpgradeUnits, error) {
+					observed = true
+					return f.units, nil
+				},
 				generation: func(_ context.Context, pid int) (hostruntime.GenerationObservation, error) {
 					if pid != f.helper.process.pid {
 						t.Fatal("wrong helper")
@@ -227,6 +249,13 @@ func TestModernRestartDispatch(t *testing.T) {
 				},
 			}
 			listener := &dispatchTestListener{accept: func(context.Context) (modernPeer, int, error) {
+				if windowCase {
+					if !upperRead {
+						t.Fatal("accepted a peer before sampling the job return")
+					}
+					// Even a late process looks current by the time Accept returns.
+					now = w.until
+				}
 				if err := record("accept"); err != nil {
 					return nil, 0, err
 				}
@@ -284,7 +313,12 @@ func TestModernRestartDispatch(t *testing.T) {
 			}
 			d := modernRestartDispatch{
 				source: f.source, agent: f.agent, helper: f.helper, reader: reader, live: live,
-				protected: func(step context.Context) error { return step.Err() },
+				protected: func(step context.Context) error {
+					if windowCase && (lowerRead && !jobReturned || jobReturned && !upperRead) {
+						t.Fatal("intervening check widened start window")
+					}
+					return step.Err()
+				},
 				identity: func(_ context.Context, posted bool) error {
 					if posted {
 						post++
@@ -314,7 +348,14 @@ func TestModernRestartDispatch(t *testing.T) {
 					if stops != 3 || checks != 3 {
 						t.Fatal("start without stopped recheck")
 					}
-					now = w.until
+					if windowCase {
+						if !lowerRead || upperRead {
+							t.Fatal("missing fresh clock before start")
+						}
+						jobReturned = true
+					} else {
+						now = w.until
+					}
 					if fault == "canceled" {
 						cancel()
 					}
@@ -348,15 +389,74 @@ func TestModernRestartDispatch(t *testing.T) {
 					return selector, nil
 				},
 			}
+			if windowCase {
+				// Let only the writer's baseline advance in the expiry cases.
+				// Its own budget still has one tick left when the witness expires.
+				d.reader.clock = func() (uint64, error) {
+					switch {
+					case pre < 2:
+						if fault == "dispatch_expired" || fault == "return_expired" {
+							now = w.from + 1
+						}
+						return now, nil
+					case !jobReturned:
+						lowerRead = true
+						switch fault {
+						case "dispatch_clock_error":
+							return 0, ErrRecoveryRequired
+						case "dispatch_regression":
+							return w.from - 1, nil
+						case "behind_witness":
+							return w.from, nil
+						case "dispatch_expired":
+							return w.from + nodeHealthLimit, nil
+						case "late_invocation":
+							return w.started - 2, nil
+						case "early_invocation":
+							return w.started + 1, nil
+						}
+						return w.started, nil
+					case !upperRead:
+						upperRead = true
+						switch fault {
+						case "return_clock_error":
+							return 0, ErrRecoveryRequired
+						case "return_regression", "late_invocation":
+							return w.started - 1, nil
+						case "return_expired":
+							return w.from + nodeHealthLimit, nil
+						case "same_tick":
+							return w.started, nil
+						}
+						return w.started + 2, nil
+					default:
+						return now, nil
+					}
+				}
+				if fault == "behind_witness" {
+					review.observer.reader.clock = func() (uint64, error) {
+						if pre == 1 {
+							return w.from + 1, nil
+						}
+						return now, nil
+					}
+				}
+			}
 			dispatch := func(step context.Context) error { return f.r.dispatchModern(step, f.in, f.proof, f.plan, reg, d) }
 			err := dispatch(ctx)
-			success := fault == "swap" || fault == "helper" || fault == "observer_identity_rename"
+			success := fault == "same_tick" || fault == "swap" || fault == "helper" || fault == "observer_identity_rename"
 			if success {
 				if err != nil || !slices.Equal(events, phases) {
 					t.Fatal("incomplete dispatch", err, events)
 				}
 			} else if err != ErrRecoveryRequired {
 				t.Fatal("uncertain dispatch accepted", err)
+			}
+			if windowCase && !success {
+				if observed != (stop == "authorize") || !lowerRead || upperRead != (stop != "start") || !slices.Equal(events, phases[:slices.Index(phases, stop)]) ||
+					!selector.Intact() || selector.Registration() != reg || !confirmation.AcceptedAt.IsZero() {
+					t.Fatal("invalid start window advanced or discarded selector", events)
+				}
 			}
 			if slices.Contains(events, "listen") && fault != "listen" && !listener.closed || slices.Contains(events, "accept") && fault != "accept" && !peer.closed {
 				t.Fatal("leaked channel")

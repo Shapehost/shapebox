@@ -12986,7 +12986,8 @@ passed both paired cases, including 72 enrollment challenges. The
 at ddb404e20 passed the deadline test, all 72 challenges and both
 paired cases before a checksum correction superseded the job. The job
 was cancelled. The [replacement run](https://github.com/Shapehost/shapebox/actions/runs/51962339110/job/160658317527)
-must finish separately. Neither result identifies the original cause.
+at e2760b668 passed the deadline test, all 72 challenges and both paired
+cases. The original cause remains unknown.
 
 ### Linux release transfer on 26 December
 
@@ -13021,3 +13022,22 @@ They covered pin mismatch, file replacement, loop attachments, size limits
 and diagnostics. The hosted check uses the exported agent in a disposable
 ext4 fixture. Installed acceptance still needs the actual B.3a disks,
 independent comparison of the receipt and manifest, and qualification.
+
+At a39cee03b the [hosted ext4 check](https://github.com/Shapehost/shapebox/actions/runs/51963695493/job/160662521829)
+read the exported release agent from an unmounted 4 GiB fixture and
+refused an incorrect agent digest. The verified SHA-256 matched
+`1da9864b85f05b22dda09e26155f3e51969aeb0d41eb07595646ae3ad4f48930`.
+The job built no Android data disk and retained no candidate.
+
+### S08 rollback restart timing on 26 December
+
+The first process observation can arrive after the systemd job returns.
+Previously the writer checked only the lower time bound. The
+[modern rollback check](../../design/upgrade-report.md#operator-coordination-on-26-december)
+now brackets the start job and requires the observed invocation to fall
+inside it before the first heartbeat authorization. The witness retains
+its separate timeline. The Linux service lock job requires ten new
+cases, including same-tick success, clock failure and a later invocation
+that is already running when the listener accepts the connection.
+Linux AMD64 vet and compilation passed locally. Installed rollback
+and service exclusion remain open.
