@@ -29,11 +29,16 @@ type enrolledDirectory struct {
 
 func openEnrolledDirectory(t *testing.T, child, nodeID string) (*enrolledDirectory, teardownInstallationPins, string) {
 	t.Helper()
+	return openInstallationDirectory(t, child, nodeID, "TestTeardownEnrolledDirectoryChild", "enrolled-directory")
+}
+
+func openInstallationDirectory(t *testing.T, child, nodeID, fixture, mode string) (*enrolledDirectory, teardownInstallationPins, string) {
+	t.Helper()
 	public, _, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	send, receive, finish := openJointFixture(t, child, "TestTeardownEnrolledDirectoryChild", public, "enrolled-directory")
+	send, receive, finish := openJointFixture(t, child, fixture, public, mode)
 	send(nodeID)
 	var first teardownproof.Installation
 	receive(&first)

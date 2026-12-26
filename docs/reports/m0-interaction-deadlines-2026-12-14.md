@@ -92,3 +92,19 @@ inconsistent warmups, an unconfirmed close, impossible timing and an
 oversized input. Go vet and three shuffled race runs of the client passed
 locally. These cases exercise receipt accounting only. Installed terminal
 and desktop measurement and D-06 thresholds remain open.
+
+## Split desktop headers on 26 December
+
+The [split-header regression](../../scripts/lab/interaction-latency-client/main_test.go)
+places a pointer write between the type byte and the rest of an RFB
+update header. With the earlier header-only comparison, the first update
+qualified two milliseconds after the write even though its type byte
+preceded the write. The client now checks the type-byte read time before
+accepting the complete header. The next update qualified at 19 ms and
+finished at 32 ms on the fixture clock. Both updates contributed to the
+34 bytes read. All 31 top-level client tests passed under race detection.
+
+These times illustrate the test sequence. A real update in the pointer
+region can still be unrelated to input. Earlier receipts lack the
+type-byte observation and cannot be reclassified offline. Repeat installed
+measurements with the corrected client before using them for M0-11.

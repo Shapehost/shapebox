@@ -107,7 +107,7 @@ REL-14,high,fixed,G7,,G7,../../security/findings-register.md#rel-14,verify on im
 REL-15,medium,fixed,G7,,G7,../../security/findings-register.md#rel-15,verify on impact,
 REL-16,low,fixed,G7,,G7,../../security/findings-register.md#rel-16,verify on impact,
 REL-17,low,fixed,G7,,G7,../../security/findings-register.md#rel-17,verify on impact,
-INS-01,blocker,open,S03,L10,G1,../../security/findings-register.md#ins-01,Signed plan and locked memory observations checked. Installed upgrade outstanding. e1cfc2519 tested the data floor after an interrupted swap. Six interrupted stages compared under lock at d47151839.,../../design/node-service-upgrade.md
+INS-01,blocker,open,S03,L10,G1,../../security/findings-register.md#ins-01,Signed plan and locked memory observations checked. Installed upgrade outstanding. e1cfc2519 tested the data floor after an interrupted swap. Six interrupted stages compared under lock at d47151839. Linux fixtures passed candidate recovery at 9a5333ef7 and unverified node receipts at c0495d331. Installed rollback remains open.,../../design/node-service-upgrade.md
 INS-02,high,open,S11,L03,G1,../../security/findings-register.md#ins-02,9ef971478 checks exact OIDC strength and authorized party names. Provider testing pending.,../../design/identity-access-matrix.md
 INS-03,high,open,S07,L18,G1,../../security/findings-register.md#ins-03,inventory reviewed - retain baseline status,../../reports/hardware-admission-2026-12-13.md
 INS-04,high,open,S16,L07,G1,../../security/findings-register.md#ins-04,Ready helper membership verified locally. Live OOM drill open.,execution.md#helper-memory-and-reboot-inventory-on-16-december
@@ -192,7 +192,7 @@ BRW-13,low,open,S20,L02,G3,../../security/findings-register.md#brw-13,Loopback t
 BRW-14,low,fixed,G3,,G3,../../security/findings-register.md#brw-14,verify on impact,
 BRW-15,low,open,S21,L17,G3,../../security/findings-register.md#brw-15,fixed for installed private warm wake only at 21481528e,execution.md#private-preview-and-release-evidence
 BRW-16,blocker,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-16,Pre-issued tickets and active sessions rejected locally after removal. Installed L03 pending. 7bb8adecd checked project-scoped exec removal with the same session on PostgreSQL.,../../reports/s20-membership-revocation-2026-12-14.md
-BRW-17,high,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-17,pending,
+BRW-17,high,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-17,Installed W1 passed only at 85718976. Synthetic desktop phases passed 18/19/3 at 55baff0dc. Repeat installed W1 on the selected release.,../../reports/m3-lab02-step3-rerun9-2026-11-19.md
 BRW-18,medium,needs-lab-evidence,S19,L02 L13,G3,../../security/findings-register.md#brw-18,pending,
 BRW-19,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-19,Separate B1 run approved. Immediate recovery counts. Prove expiry independently.,../../reports/s20-browser-lifecycle-2026-12-14.md#browser-closure-and-lease-expiry
 BRW-20,medium,needs-lab-evidence,S19,L02,G3,../../security/findings-register.md#brw-20,pending,
@@ -324,7 +324,7 @@ CKP-05,high,open,S26,L13,G5,../../security/findings-register.md#ckp-05,pending,
 CKP-06,high,open,S26,L13,G5,../../security/findings-register.md#ckp-06,Pinned qualification revalidation tested locally. New record families and installed proof remain open.,execution.md#helper-memory-and-reboot-inventory-on-16-december
 CKP-07,high,open,S26,L13,G5,../../security/findings-register.md#ckp-07,pending,
 CKP-08,high,open,S27,L18R,G5,../../security/findings-register.md#ckp-08,Remote suspend disabled pending key management. Encrypt before any real guest memory upload. Fencing and second-host proof outstanding.,execution.md#remote-suspend-decision
-CKP-09,high,open,S03,L10,G5,../../security/findings-register.md#ckp-09,signed head and canonical records tested - installed upgrade outstanding,execution.md#source-verification
+CKP-09,high,open,S03,L10,G5,../../security/findings-register.md#ckp-09,Signed head and canonical records tested. Candidate recovery at 9a5333ef7 leaves the node stopped. Installed warm resume across a helper upgrade remains unverified.,execution.md#source-verification
 CKP-10,medium,open,S25,L05,G5,../../security/findings-register.md#ckp-10,pending,
 CKP-11,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-11,verify on impact,
 CKP-12,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-12,verify on impact,
@@ -352,7 +352,7 @@ CKP-33,medium,needs-lab-evidence,S25,L05 L13,G5,../../security/findings-register
 CKP-34,medium,needs-lab-evidence,S29,L08N,G5,../../security/findings-register.md#ckp-34,Joint replay and pinned staging passed offline. Independent installed network proof outstanding.,execution.md#checkpoint-hardware-and-rehearsal-evidence
 CKP-35,medium,needs-lab-evidence,S25,L05,G5,../../security/findings-register.md#ckp-35,pending,
 CKP-36,low,needs-lab-evidence,S19,L05,G5,../../security/findings-register.md#ckp-36,pending,
-CKP-37,medium,accepted-risk-proposed,S41,,G5,../../security/findings-register.md#ckp-37,owner packet prepared - no decision,human-review.md
+CKP-37,medium,accepted-risk-proposed,S41,,G5,../../security/findings-register.md#ckp-37,Fresh installed transition evidence required by the 5 December decision. Keep 13345 ineligible.,human-review.md
 CKP-38,low,accepted-risk,S43,,G5,../../security/findings-register.md#ckp-38,check scope,
 CKP-39,high,fixed,G5,,G5,../../security/findings-register.md#ckp-39,verify on impact,
 CKP-40,high,fixed,G5,,G5,../../security/findings-register.md#ckp-40,verify on impact,

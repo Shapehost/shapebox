@@ -97,6 +97,9 @@ type state struct {
 	NodeCAHash     string                 `json:"node_ca_sha256"`
 }
 type Client struct {
+	restartSource                 *restartSource  // immutable after installed service startup
+	terminalSource                *terminalSource // guarded by mu, installed service only
+	serviceUpgradePending         bool            // guarded by mu, consumed before the startup exchange
 	qualificationProvenanceLookup QualificationProvenanceLookup
 	qualificationProvenanceBind   QualificationProvenanceBind
 
@@ -166,7 +169,6 @@ type Client struct {
 	qualificationFence      QualificationFence
 	qualificationAllowRetry QualificationAllowRetryObserver
 	helperProbe             HelperProbe
-
 	// vmmExits remembers each operation's last dead-VMM report (INS-40),
 	// guarded by lifecycleMu; it only suppresses repeats.
 	vmmExits       map[string]vmmExitAttempt
@@ -336,38 +338,48 @@ func (c Config) Validate() error {
 	}
 	return nil
 }
-func Open(c Config) (*Client, error) { return openClient(c, false) }
+func Open(c Config) (*Client, error) { return openClient(c, false, nil, false) }
 
 // OpenHistoricalRecovery never generates a new identity or redeems a ticket.
 // The installed identity and all ordinary configuration remain unchanged.
-func OpenHistoricalRecovery(c Config) (*Client, error) { return openClient(c, true) }
+func OpenHistoricalRecovery(c Config) (*Client, error) { return openClient(c, true, nil, false) }
 
-func openClient(c Config, existingOnly bool) (*Client, error) {
+func openClient(c Config, existingOnly bool, root *os.File, controlled bool) (*Client, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	if existingOnly {
-		if _, err := os.Lstat(c.StateDirectory); err != nil {
-			return nil, errors.New("existing node state directory required")
+	if root == nil {
+		var err error
+		if existingOnly {
+			if _, err := os.Lstat(c.StateDirectory); err != nil {
+				return nil, errors.New("existing node state directory required")
+			}
 		}
+		if err := os.MkdirAll(c.StateDirectory, 0700); err != nil {
+			return nil, err
+		}
+		// SEC-90 slice 3: the state directory is pinned once and checked on
+		// its descriptor; the lock, the identity and the revocation marker are
+		// opened, read and written below it.
+		root, err = pinStateRoot(c.StateDirectory)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
 	}
-	if err := os.MkdirAll(c.StateDirectory, 0700); err != nil {
-		return nil, err
-	}
-	// SEC-90 slice 3: the state directory is pinned once and checked on
-	// its descriptor; the lock, the identity and the revocation marker are
-	// opened, read and written below it.
-	root, err := pinStateRoot(c.StateDirectory)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
 	if st, err := journalStat(root); err != nil {
 		return nil, err
 	} else if st.Mode&0o077 != 0 {
 		return nil, errUnsafeStateDirectory
 	}
-	lock, err := openJournalAt(root, "lock", syscall.O_CREAT|syscall.O_RDWR|syscall.O_NONBLOCK, 0600)
+	flags := syscall.O_RDWR | syscall.O_NONBLOCK
+	// openat2 requires mode zero when opening an existing lock without O_CREAT.
+	var mode uint32
+	if !controlled {
+		flags |= syscall.O_CREAT
+		mode = 0600
+	}
+	lock, err := openJournalAt(root, "lock", flags, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -406,6 +418,12 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 	serverHash := sha256.Sum256(client.rootPEM)
 	nodeHash := sha256.Sum256(client.nodeCA)
 	data, err := readStateSecretAt(root, "identity.json")
+	if controlled {
+		defer clear(data)
+		if err != nil {
+			return nil, errors.New("installed identity required for upgrade")
+		}
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		if existingOnly {
 			return nil, errors.New("installed identity required for historical recovery")
@@ -439,7 +457,7 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 		}
 		// OPS-05 K3: a changed node CA file is accepted only through the
 		// rebind record of shapebox node trust-stage (node_trust.go).
-		if client.state.NodeCAHash != hex.EncodeToString(nodeHash[:]) && client.rebindNodeTrust(root, nodeHash) != nil {
+		if client.state.NodeCAHash != hex.EncodeToString(nodeHash[:]) && (controlled || client.rebindNodeTrust(root, nodeHash) != nil) {
 			return nil, errors.New("node state trust mismatch")
 		}
 	}
@@ -480,8 +498,11 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 	if err = client.validatePending(); err != nil {
 		return nil, err
 	}
-	if existingOnly {
+	if existingOnly || controlled {
 		if len(client.state.NodeID) != 32 || len(client.state.CertificatePEM) == 0 {
+			if controlled {
+				return nil, errors.New("installed certificate required for upgrade")
+			}
 			return nil, errors.New("installed certificate required for historical recovery")
 		}
 		if err = client.validateIssued(client.installedIdentity(client.state.NodeID), client.state.KeyPEM); err != nil {
@@ -807,6 +828,10 @@ func (c *Client) enroll(ctx context.Context) error {
 // helper probe, generation validation, control-plane call and qualification
 // all run without mu.
 func (c *Client) Heartbeat(ctx context.Context) error {
+	return c.heartbeat(ctx, nil)
+}
+
+func (c *Client) heartbeat(ctx context.Context, upgrade *upgradeHeartbeat) error {
 	c.heartbeatMu.Lock()
 	defer c.heartbeatMu.Unlock()
 	start := time.Now()
@@ -833,6 +858,18 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	if c.state.Sequence == math.MaxInt64 {
 		c.mu.Unlock()
 		return errors.New("heartbeat sequence exhausted")
+	}
+	var identity upgradeHeartbeatIdentity
+	if upgrade != nil {
+		attempt := *upgrade
+		upgrade = &attempt
+		if ctx == nil || ctx.Err() != nil || upgrade.preflight == nil || upgrade.publish == nil || !upgrade.expected.Valid() ||
+			upgrade.expected.Node != c.state.NodeID || upgrade.expected.Sequence != c.state.Sequence+1 ||
+			!c.cfg.AutoQualification || c.cfg.HelperSocket == "" || c.generationProbe == nil || c.qualificationSmoke == nil {
+			c.mu.Unlock()
+			return errUpgradeHeartbeat
+		}
+		identity = c.upgradeHeartbeatIdentityLocked()
 	}
 	c.state.Sequence++
 	if err := c.save(); err != nil {
@@ -906,17 +943,33 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 		// stack, never a sanctioned one.
 		caps["host_stack"] = c.evaluateHostStack(observed)
 	}
-	var result struct {
-		LinuxSmokeCurrent bool   `json:"linux_smoke_current"`
-		ID                string `json:"id"`
-		State             string `json:"state"`
-		Sequence          int64  `json:"sequence"`
+	var result heartbeatResponse
+	var raw json.RawMessage
+	var reply any = &result
+	if upgrade != nil {
+		if generationErr != nil || generation != upgrade.expected.Generation || !upgrade.preflight(ctx) {
+			return errUpgradeHeartbeat
+		}
+		if err := c.checkUpgradeHeartbeat(ctx, identity, upgrade); err != nil {
+			return err
+		}
+		caps["service_upgrade"] = upgrade.expected.Pending
+		reply = &raw
+	} else {
+		c.addTerminalReport(ctx, node, sequence, caps)
+		c.addRestartObservation(ctx, node, sequence, generation, caps)
 	}
-	// Each attempt carries a new, already persisted sequence, so a heartbeat
-	// whose reply was not read is repeated like a lost one.
+	// The sequence was persisted before posting. Ordinary heartbeats may
+	// advance after a lost reply. An upgrade requires this exact sequence.
 	post := time.Now()
-	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": sequence, "capabilities": caps}, &result, true); err != nil {
+	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": sequence, "capabilities": caps}, reply, true); err != nil {
+		if upgrade != nil && !errors.Is(err, ErrNodeRevoked) {
+			return errUpgradeHeartbeat
+		}
 		return oversizedRetry("heartbeat", err)
+	}
+	if upgrade != nil && !upgrade.decode(raw, &result) {
+		return errUpgradeHeartbeat
 	}
 	if result.ID != node || result.Sequence != sequence || (result.State != "Validating" && result.State != "Ready") {
 		return errors.New("unexpected heartbeat acknowledgement")
@@ -926,6 +979,16 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 		previous.logSpacing(start, post)
 		c.lastHeartbeat = heartbeatTiming{post: post, ack: ack, end: time.Now()}
 	}()
+	if upgrade != nil {
+		// Record only acceptance of the heartbeat. Qualification can
+		// independently defer, fail or require recovery after this point.
+		checkIdentity := func() error {
+			return c.checkUpgradeHeartbeat(ctx, identity, upgrade)
+		}
+		if err := upgrade.publishChecked(ctx, checkIdentity); err != nil {
+			return err
+		}
+	}
 	if c.cfg.AutoQualification {
 		if generationErr != nil {
 			return qualificationHeartbeatError(&RequestError{Retryable: true})

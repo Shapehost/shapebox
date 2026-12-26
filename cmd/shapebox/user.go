@@ -100,6 +100,16 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	dev := flags.Bool("dev-loopback", false, "allow literal loopback HTTP only")
 	jsonOutput := flags.Bool("json", false, "JSON output for snapshot-recovery")
 	project := flags.String("project", "", "project ID")
+	var restoreBefore string
+	if action == "snapshot-recovery" {
+		flags.Func("restore-before", "read imports older than this restore operation ID", func(id string) error {
+			if restoreBefore != "" || !userclient.ValidRestoreBefore(id) {
+				return errors.New("expected one restore operation ID (32 lowercase hex digits)")
+			}
+			restoreBefore = id
+			return nil
+		})
+	}
 	var view, after string
 	var limit int
 	if action == "machines" {
@@ -289,6 +299,9 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 		return print(data)
 	case "checkpoint-cold-status", "checkpoint", "projects", "templates", "operation", "snapshot-recovery", "snapshots", "snapshot", "publications", "publication", "publication-retention":
 		id := *operation
+		if action == "snapshot-recovery" {
+			id = restoreBefore
+		}
 		if action == "checkpoint-cold-status" {
 			id = *machine
 		}

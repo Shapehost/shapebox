@@ -258,8 +258,10 @@ which history is current.
 
 A production caller still needs authenticated administrator transport,
 protected installation observations, a trusted release catalog, independent
-witness publication and retention, signing-key rotation, refusal auditing
-and completion reconciliation. A restored database may contain an older
+witness publication and retention, signing-key rotation and completion
+reconciliation. Connect the [refusal recorder](audit-log.md#42-refusals-and-failures)
+after the administrator's policy decision and rollback. Export its failure
+counter and coordinate suppression across issuers. A restored database may contain an older
 consistent history. Reconcile outstanding grants and node intents against
 independent checkpoints before any issuance after restore. A database
 change cannot recall signed bytes already delivered. Installed interruption

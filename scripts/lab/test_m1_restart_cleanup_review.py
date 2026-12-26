@@ -18,7 +18,7 @@ def utc(sec):
 
 
 class Cleanup(unittest.TestCase):
-    def generate(self, helper=False, changed=False):
+    def generate(self, helper=False, changed=False, plan_second=32):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.directory = Path(tmp.name) / 'm1f'
@@ -35,7 +35,8 @@ class Cleanup(unittest.TestCase):
                        observed_state='running', runtime_current=True, observed_at=utc(4), observed_revision=2)
         node = dict(state='Ready', sequence=5, last_heartbeat=utc(4), linux_smoke_current=True,
                     artifact_policy_approved=True, readiness_scope='linux_microvm', certificate_expires_at=utc(59))
-        plan = dict(machines=[], runtime_drained=True, retained_disks=0, reported_generation_sha256='7'*64)
+        plan = dict(machines=[], runtime_drained=True, retained_disks=0, reported_generation_sha256='7'*64,
+                    inventory_state='Ready', heartbeat_current=True, last_heartbeat=utc(4))
         responses = dict(templates=dict(can_manage=True, templates=[dict(id=conf['TEMPLATE'])]),
                          create=dict(machine=machine), delete=dict(deletion=dict(operation_id='8'*32)))
         session.vm = lambda role, action, *args: responses[action]
@@ -59,6 +60,7 @@ class Cleanup(unittest.TestCase):
                 self.args.extend(['--helper-restart', utc(30)])
                 now.return_value = utc(33)
                 node.update(sequence=14, last_heartbeat=utc(32))
+                plan.update(inventory_state='Ready', heartbeat_current=True, last_heartbeat=utc(plan_second))
                 if changed:
                     plan.update(reported_generation_sha256='d'*64)
                 self.assertEqual(live.step_rediscovered_helper(session, utc(30), 0), 0)
@@ -98,6 +100,8 @@ class Cleanup(unittest.TestCase):
         self.verify(extra=['--helper-restart', utc(30)])
         for step, field, value in (
                 ('precheck', 'shapebox_sha256', 'd'*64), ('precheck', 'plan.runtime_drained', False),
+                ('precheck', 'plan.inventory_state', 'Validating'), ('precheck', 'plan.heartbeat_current', 1),
+                ('precheck', 'plan.last_heartbeat', None),
                 ('precheck', 'project_machines', False), ('rediscovered-cp', 'after.machine.generation', 2),
                 ('delete', 'machine_id', '6'*32), ('delete', 'request', 'different'),
                 ('delete', 'operation_id', '5'*32), ('delete', 'outcome', 'fail'),
@@ -119,6 +123,11 @@ class Cleanup(unittest.TestCase):
             for sequence in (None, True, 0, 12, 13):
                 with self.subTest(sequence=sequence, changed=changed):
                     self.reject_change('rediscovered-helper', 'after.node.sequence', sequence)
+            for field, values in (('artifact_policy_approved', (None, False, 1)),
+                                  ('readiness_scope', (None, '', 'other'))):
+                for value in values:
+                    with self.subTest(field=field, value=value, changed=changed):
+                        self.reject_change('rediscovered-helper', 'after.node.' + field, value)
             self.reject_change('rediscovered-node', 'after.node.last_heartbeat', utc(30))
             self.reject_change('rediscovered-helper', 'generation_changed', not changed)
             self.reject_change('rediscovered-helper', 'after.node.last_heartbeat', utc(30))
@@ -126,6 +135,18 @@ class Cleanup(unittest.TestCase):
             self.reject_change('r2-result', 'required', list(review.STEPS))
             self.args = self.args[:-2]
             self.verify()
+
+    def test_helper_plan_follows_node(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                self.generate(helper=True, changed=changed, plan_second=33)
+                self.verify(True)
+            for field, values in (('inventory_state', (None, 'Validating', 'Revoked')),
+                                  ('heartbeat_current', (None, False, 1)),
+                                  ('last_heartbeat', (None, 'invalid', utc(31)))):
+                for value in values:
+                    with self.subTest(field=field, value=value, changed=changed):
+                        self.reject_change('rediscovered-helper', 'after.plan.' + field, value)
 
     def test_required_evidence(self):
         self.generate()

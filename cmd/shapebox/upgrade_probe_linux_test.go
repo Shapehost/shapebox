@@ -11,7 +11,7 @@ func TestUpgradeProbeChildRejectsMalformedPID(t *testing.T) {
 		nil, {""}, {"0"}, {"1"}, {"-2"}, {"+2"}, {"02"}, {" 2"}, {"2\n"},
 		{"0x10"}, {"2147483648"}, {"2", "/alternate.sock"},
 	} {
-		for _, command := range []string{"__stopped-helper-probe", "__upgrade-helper-generation"} {
+		for _, command := range []string{"__stopped-helper-probe", "__upgrade-helper-generation", "__upgrade-helper-stopped-stack"} {
 			var out bytes.Buffer
 			if err := run(append([]string{command}, args...), &out); err != errUpgradeProbePID || out.Len() != 0 {
 				t.Fatalf("%s args %q returned %v and %d bytes", command, args, err, out.Len())
@@ -25,7 +25,7 @@ func TestUpgradeProbeChildRejectsRoot(t *testing.T) {
 		t.Skip("requires root to exercise root client refusal")
 	}
 	for _, pid := range []string{"2", "2147483647"} {
-		for _, command := range []string{"__stopped-helper-probe", "__upgrade-helper-generation"} {
+		for _, command := range []string{"__stopped-helper-probe", "__upgrade-helper-generation", "__upgrade-helper-stopped-stack"} {
 			var out bytes.Buffer
 			if err := run([]string{command, pid}, &out); err != errUpgradeProbeIdentity || out.Len() != 0 {
 				t.Fatalf("root %s with PID %s returned %v and %d bytes", command, pid, err, out.Len())

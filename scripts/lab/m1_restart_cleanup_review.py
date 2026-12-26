@@ -24,6 +24,11 @@ def drained(plan):
     require(plan['runtime_drained'] is True and type(plan['retained_disks']) is int and plan['retained_disks'] == 0)
 
 
+def ready_plan_heartbeat(plan):
+    require(plan['inventory_state'] == 'Ready' and plan['heartbeat_current'] is True)
+    return stamp(plan['last_heartbeat'])
+
+
 def empty(detail):
     require(type(detail['live_machines']) is int and detail['live_machines'] == 0)
     drained(detail['plan'])
@@ -36,7 +41,11 @@ def check_helper(row, settled, prior_node, args):
     after = row['after']
     empty(after)
     node = after['node']
-    require(after['mismatch'] == [] and node['state'] == 'Ready' and node['linux_smoke_current'] is True)
+    require(after['mismatch'] == [])
+    inventory.check_ready_node(node)
+    # The writer reads the node before the maintenance plan. A heartbeat
+    # may advance between the reads but must not regress.
+    require(ready_plan_heartbeat(after['plan']) >= stamp(node['last_heartbeat']))
     require(restart > stamp(prior_node['last_heartbeat']))
     require(positive(node['sequence']) > positive(prior_node['sequence']))
     require(restart + inventory.SECOND <= stamp(node['last_heartbeat']) < stamp(node['certificate_expires_at']))
@@ -70,6 +79,7 @@ def review(directory, args):
     require(pre['shapebox_sha256'] == args.cli_sha256 and type(pre['project_machines']) is int
             and pre['project_machines'] >= 0)
     drained(pre['plan'])
+    ready_plan_heartbeat(pre['plan'])
     deletion = rows['delete']
     require(deletion['request'] == args.run + '-delete' and deletion['machine_id'] == args.machine
             and deletion['operation_id'] == args.delete_operation)

@@ -118,25 +118,44 @@ func TestFailedLiveLaunchCleanupRetry(t *testing.T) {
 
 func TestAuthorizedStopLifecyclePublicationFailure(t *testing.T) {
 	for _, tc := range []struct {
-		name, suffix string
-		syncFailure  bool
+		name, suffix          string
+		syncFailure, displace bool
 	}{
-		{"cleanup_failure", "stop-intent", false},
-		{"occupied_intent", "stop-intent", false},
-		{"occupied_terminal", "stopped", false},
-		{"visible_intent", "stop-intent", true},
-		{"visible_terminal", "stopped", true},
+		{"cleanup_failure", "stop-intent", false, false},
+		{"occupied_intent", "stop-intent", false, false},
+		{"occupied_terminal", "stopped", false, false},
+		{"visible_intent", "stop-intent", true, false},
+		{"visible_terminal", "stopped", true, false},
+		{"displaced_intent", "stop-intent", false, true},
+		{"displaced_terminal", "stopped", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, backend := activeShutdownFixture(t)
 			running, lock := m.active, m.lock
 			stopID := strings.Repeat("d", 32)
-			base := filepath.Join(m.p.Workspace, persistentJournalName, running.OperationID)
+			dir := filepath.Join(m.p.Workspace, persistentJournalName)
+			base := filepath.Join(dir, running.OperationID)
 			path := base + "." + tc.suffix + ".json"
 			want := os.ErrExist
 			if tc.name == "cleanup_failure" {
 				want = errors.New("backend cleanup failed")
 				backend.err = want
+			} else if tc.displace {
+				want = ErrRecoveryRequired
+				durableHook = func(op durableOp) error {
+					if op.Kind == "dirfsync" && op.Label == "dir:"+persistentJournalName && op.Done && op.Err == nil {
+						if _, err := os.Stat(path); err == nil {
+							if err := os.Rename(dir, dir+".held"); err != nil {
+								t.Fatal(err)
+							}
+							if err := os.Mkdir(dir, 0700); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					return nil
+				}
+				defer func() { durableHook = nil }()
 			} else if tc.syncFailure {
 				// Fail the directory barrier only once the selected lifecycle
 				// record is visible. The guest shutdown journal is separate.
@@ -161,12 +180,16 @@ func TestAuthorizedStopLifecyclePublicationFailure(t *testing.T) {
 			if !errors.Is(err, want) || got.ValidObservation() || got.Shutdown != nil || got.StoppedAt != nil {
 				t.Fatal("publication failure returned proof or lost cause", got.State, err)
 			}
+			if tc.displace {
+				base = filepath.Join(dir+".held", running.OperationID)
+				path = base + "." + tc.suffix + ".json"
+			}
 			raw, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
 			backend.err = nil // A later physical cleanup can now succeed.
-			if tc.syncFailure || tc.name == "cleanup_failure" {
+			if tc.syncFailure || tc.displace || tc.name == "cleanup_failure" {
 				var visible PersistentStatus
 				if err = json.Unmarshal(raw, &visible); err != nil || !visible.ValidObservation() {
 					t.Fatal("missing visible record", err)
@@ -190,6 +213,11 @@ func TestAuthorizedStopLifecyclePublicationFailure(t *testing.T) {
 				}
 				if current, err := os.ReadFile(path); err != nil || string(current) != string(raw) {
 					t.Fatal("lifecycle record changed", err)
+				}
+				if tc.displace {
+					if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+						t.Fatal("replacement journal changed", entries, err)
+					}
 				}
 				if tc.suffix == "stop-intent" {
 					if _, err := os.Lstat(base + ".stopped.json"); !os.IsNotExist(err) {
