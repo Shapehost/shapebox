@@ -288,3 +288,21 @@ completion released compute and delete completion released disk.
 Replaying deletion preserved the release time. The observations were
 synthetic. The original timeout remains unexplained and installed
 launch, cleanup and resource absence still need independent evidence.
+
+
+## Ownership boundary on 26 December
+
+At `86f1135cd` the disk clone path checked the deadline after verification,
+then updated the stage timer before changing ownership. Cancellation
+during that update could still reach the ownership syscall. The shared
+metadata helper now checks the context on entry and again between the
+ownership and mode changes. This cannot interrupt a syscall in progress.
+
+The [Linux fixture](../../internal/hostruntime/launch_artifact_cancel_linux_test.go)
+cancels during the transition from root or data verification to setup.
+It uses a small synthetic clone and requires the same root-owned inode
+and mode afterwards. The two other cases change both UID and GID on a
+private file. They cancel when the open descriptor first shows the new
+owner and require the original read-only mode to survive. Hosted results
+are pending. These checks do not prove installed cleanup or real reflink
+performance.

@@ -13551,3 +13551,14 @@ observation cases. The latter covered a future sample, a changed intent
 time, a future dispatch boundary, lost peer and a valid timeline.
 The journal cases used standalone fixtures. Installed file ownership,
 supervisor provisioning and live interruption remain unverified.
+
+
+## Stop and create cancellation evidence on 26 December
+
+On `ecf8bce42` the [host runtime job](https://github.com/Shapehost/shapebox/actions/runs/52014146173/job/160823200639)
+passed both displaced lifecycle journal cases, the two same-owner
+cancellation checks, both clone verification cases and eight partial
+copy interruptions. The [node job](https://github.com/Shapehost/shapebox/actions/runs/52014146173/job/160823201054)
+passed all seven applied stop restart cases. This resolves the hosted
+execution question for those fixtures. The [ownership boundary](../../reports/launch-cancellation-2026-12-16.md#ownership-boundary-on-26-december)
+has separate checks. LNX-24 and LNX-25 remain open for installed evidence.
