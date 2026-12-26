@@ -193,7 +193,7 @@ if [[ ${1-} == --hosted-disks ]]; then
     export SHAPEBOX_TEST_RECOVERY_DISKS=1 SHAPEBOX_TEST_S3_ENDPOINT="$endpoint" SHAPEBOX_TEST_S3_BUCKET="$bucket"
     export SHAPEBOX_TEST_S3_ACCESS_KEY="$access" SHAPEBOX_TEST_S3_SECRET_KEY="$secret"
     run_cases ./internal/machines ScheduledFencedDiskRecovery \
-      ScheduledFencedDiskRecovery{,/schedule,/truncated_copy,/corrupt_chunk,/wrong_manifest,/takeover}
+      ScheduledFencedDiskRecovery{,/schedule,/truncated_copy,/corrupt_chunk,/wrong_manifest,/restore_admission,/takeover}
     run_cases ./internal/nodeclient 'PublicationRestore(OnDisposableS3|LateDataFailureAndRetry|TerminalAtFifthCountedFailure)' \
       PublicationRestoreLateDataFailureAndRetry/{v1,v2}/{missing,corrupt} \
       PublicationRestoreTerminalAtFifthCountedFailure/{store_missing,integrity_mismatch} \

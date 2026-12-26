@@ -377,3 +377,23 @@ All three targeted race runs passed and cleaned up the temporary roles,
 databases and servers. These disposable fixtures do not establish
 authenticated report delivery, independent key custody or installed
 recovery. Operators still decide source key disposition.
+
+## Replacement admission on 26 December
+
+The [admission fixture](../../internal/machines/recovery_admission_integration_test.go)
+starts with a verified publication and a revoked source node. The
+PostgreSQL 16 race test refused placement without replacement capacity.
+After adding a qualified fixture node it admitted one new machine and
+returned that same machine on replay. The delivered command matched
+the publication, manifest version and digest, snapshot, disk pair and
+backend. Begin failed before acknowledgement. Begin, Write and Seal
+grants verified after acknowledgement.
+
+The [scheduled disk test](../../internal/machines/recovery_scheduled_artifacts_integration_test.go)
+now pins the initrd in the source policy. After a fenced restore it
+uses the execution key checked against the recovery receipt. The test
+must reconstruct and rehash both disks after verifying Write and before
+requesting Seal. Takeover retains the separate disk comparison. The
+hosted run is pending. The replacement qualification and certificate
+are test fixtures. No guest has booted in this check. OPS-19 and L12
+remain open.

@@ -11179,3 +11179,14 @@ groups passed. Temporary databases and roles were removed and both
 servers stopped. Native and Linux amd64 vet, Linux test compilation
 and shell syntax passed. The updated Linux account checks remain pending.
 Independent administrator custody and installed review remain open.
+
+### Fenced recovery and workload admission on 26 December
+
+The [replacement admission check](../../reports/scheduled-fenced-2026-12-16.md#replacement-admission-on-26-december)
+and existing publication restore lifecycle passed under the PostgreSQL
+16 race detector with a small fixture. Temporary databases and roles
+were removed and both servers stopped. Native and Linux amd64 vet,
+Linux test compilation and runner syntax passed. The hosted disk test
+now requires a named admission pass after fenced restore. That run,
+independent custody and a working guest on a separate installation
+remain outstanding.
