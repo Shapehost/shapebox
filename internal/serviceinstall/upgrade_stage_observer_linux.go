@@ -27,21 +27,22 @@ type observedRollbackStages struct {
 }
 
 type stageObserver struct {
-	mu        sync.Mutex
-	failed    atomic.Bool
-	done      chan struct{}
-	notify    sync.Once
-	roots     *observationRoots
-	state     restoredObserverState
-	reviewed  string
-	evidence  upgradePlanEvidence
-	protected func(context.Context, bool) error
-	now       func() time.Time
-	clock     func() (uint64, error)
-	released  bool
-	previous  string
-	last      time.Time
-	complete  bool
+	mu              sync.Mutex
+	failed          atomic.Bool
+	admissionClosed atomic.Bool
+	done            chan struct{}
+	notify          sync.Once
+	roots           *observationRoots
+	state           restoredObserverState
+	reviewed        string
+	evidence        upgradePlanEvidence
+	protected       func(context.Context, bool) error
+	now             func() time.Time
+	clock           func() (uint64, error)
+	released        bool
+	previous        string
+	last            time.Time
+	complete        bool
 	observedRollbackStages
 }
 
@@ -57,6 +58,30 @@ func newStageObserver(state restoredObserverState, reviewed, observation string,
 		return nil, ErrRecoveryRequired
 	}
 	return o, nil
+}
+
+// Source readiness permits shutdown. Reject stale or unrelated observers
+// before signaling the writer, including a failure during fleet capture.
+func (o *stageObserver) pending(reviewed string) bool {
+	if o == nil || o.done == nil || reviewed != o.reviewed || !validHash(reviewed) {
+		return false
+	}
+	select {
+	case <-o.done:
+		return false
+	default:
+		return !o.failed.Load() && !o.admissionClosed.Load()
+	}
+}
+
+func (o *stageObserver) sourceReady(ctx context.Context, source restoredFleetSource, ready func(context.Context) error) error {
+	if upgradeReviewExpired(ctx) || ready == nil || !o.pending(source.reviewed) ||
+		source.installation != o.evidence.Installed.Digest || source.generation != o.evidence.Generation.SHA256() ||
+		source.boot != o.evidence.Generation.BootID || source.process.digest != o.evidence.Installed.Agent.SHA256 ||
+		!source.process.pinned() || source.captured == 0 || !o.pending(source.reviewed) || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	return ready(ctx)
 }
 
 type stageGuardKey struct{}
@@ -173,6 +198,9 @@ func (o *stageObserver) sample(ctx context.Context, stage string) (time.Time, er
 		return refuse()
 	}
 	stopped := n >= 2
+	if stopped {
+		o.admissionClosed.Store(true)
+	}
 	proof := upgradeHistoricalProof{upgradePlanEvidence: o.evidence}
 	intact := func() bool {
 		if upgradeReviewExpired(ctx) || o.guard(ctx, stopped) != nil || !o.state.intact(proof) || upgradeReviewExpired(ctx) {

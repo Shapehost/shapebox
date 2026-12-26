@@ -14,7 +14,7 @@ func newInstalledOperator(ctx context.Context, channels witnessChannels, source 
 	if upgradeReviewExpired(ctx) || source.reviewed != channels.plan || input.catalog.NodeID != channels.node || input.enrolled != channels.enrolled || !source.process.pinned() || source.captured == 0 || !validHash(source.generation) {
 		return nil, ErrRecoveryRequired
 	}
-	pinned, err := input.pin()
+	pinned, err := input.pin(channels.plan)
 	if err != nil {
 		return nil, ErrRecoveryRequired
 	}

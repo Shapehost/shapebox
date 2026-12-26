@@ -32,8 +32,8 @@ type pinnedObservationInput struct {
 	used atomic.Bool
 }
 
-func (in installedObservationInput) pin() (*pinnedObservationInput, error) {
-	if in.state.data == nil || in.state.agent == nil || !stoppedUpgradeRoot(in.root) || in.protected == nil || in.stages == nil || in.stages.roots == nil || !in.roots.intact() ||
+func (in installedObservationInput) pin(reviewed string) (*pinnedObservationInput, error) {
+	if in.state.data == nil || in.state.agent == nil || !stoppedUpgradeRoot(in.root) || in.protected == nil || !in.stages.pending(reviewed) || in.stages.roots == nil || !in.stages.roots.intact() || !in.roots.intact() ||
 		in.enrolled == [32]byte{} || len(in.ca) == 0 || len(in.ca) > nodepki.MaxPEMBytes || in.witness.Fetch == nil || len(in.witness.Key) != ed25519.PublicKeySize || in.catalog.Fetch == nil || !in.catalog.boundedPins() || len(in.rows) == 0 || len(in.rows) > 1024 {
 		return nil, ErrRecoveryRequired
 	}

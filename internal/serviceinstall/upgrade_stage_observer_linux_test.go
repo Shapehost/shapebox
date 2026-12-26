@@ -28,6 +28,51 @@ func (c stageWaitContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
+func TestStageSourceReady(t *testing.T) {
+	for _, name := range []string{"live", "wrong_plan", "wrong_install", "wrong_generation", "wrong_boot", "wrong_digest", "closed", "failed", "terminal", "canceled", "missing_clock", "missing_channel"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f := newUpgradeFixture(t)
+			o := &stageObserver{reviewed: hash([]byte("plan")), done: make(chan struct{}), evidence: f.e}
+			source := restoredFleetSource{reviewed: o.reviewed, installation: f.e.Installed.Digest, generation: f.e.Generation.SHA256(), boot: f.e.Generation.BootID, captured: 4, process: upgradeHelperProcess{pid: 42, start: 2, digest: f.e.Installed.Agent.SHA256, executable: upgradeJournalStamp{Dev: 1, Ino: 2, Size: 3}}}
+			switch name {
+			case "wrong_plan":
+				source.reviewed = hash(nil)
+			case "wrong_install":
+				source.installation = hash(nil)
+			case "wrong_generation":
+				source.generation = hash(nil)
+			case "wrong_boot":
+				source.boot = "other"
+			case "wrong_digest":
+				source.process.digest = hash(nil)
+			case "closed":
+				o.admissionClosed.Store(true)
+			case "failed":
+				o.fail()
+			case "terminal":
+				o.signal()
+			case "canceled":
+				cancel()
+			case "missing_clock":
+				o = nil
+			case "missing_channel":
+				o.done = nil
+			}
+			calls := 0
+			err := o.sourceReady(ctx, source, func(context.Context) error { calls++; return nil })
+			if name == "live" {
+				if err != nil || calls != 1 {
+					t.Fatal("missed readiness", err)
+				}
+			} else if err != ErrRecoveryRequired || calls != 0 {
+				t.Fatal("unsafe shutdown signal", err, calls)
+			}
+		})
+	}
+}
+
 func TestUpgradeStageObserver(t *testing.T) {
 	for _, name := range []string{
 		"wait_release", "wait_failure", "wait_canceled", "wait_reentrant", "wait_scope",

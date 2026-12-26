@@ -19,7 +19,7 @@ func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, g
 	if _, bounded := ctx.Deadline(); !bounded {
 		return ErrRecoveryRequired
 	}
-	pinned, err := input.pin()
+	pinned, err := input.pin(reviewed)
 	if err != nil {
 		return ErrRecoveryRequired
 	}
@@ -40,7 +40,13 @@ func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, g
 	if err != nil || !lease.Intact() || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
-	o, err := observeAfterCapture(ctx, source, sourceReady, lease.Intact, pinned.observe)
+	signal := func(step context.Context) error {
+		if !pinned.roots.intact() || !pinned.stages.roots.intact() || !lease.Intact() {
+			return ErrRecoveryRequired
+		}
+		return pinned.stages.sourceReady(step, source, sourceReady)
+	}
+	o, err := observeAfterCapture(ctx, source, signal, lease.Intact, pinned.observe)
 	if err != nil || o.operator != nil || o.retain != nil || upgradeReviewExpired(ctx) || !lease.Intact() {
 		return ErrRecoveryRequired
 	}
