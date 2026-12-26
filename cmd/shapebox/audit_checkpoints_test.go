@@ -42,6 +42,9 @@ func TestCheckpointCLITrustInputs(t *testing.T) {
 		}
 	}
 	for _, extra := range [][]string{
+		{"--retention-boundary", "--retention-boundary=false", "--proposed-cut=1"},
+		{"--retention-boundary=1"}, {"--retention-boundary=false"}, {"--retention-boundary", "--retention-boundary"},
+		{"--timeout=1s", "--timeout=2s"},
 		{"--require-exact-age-cut"}, {"--proposed-cut=1", "--require-exact-age-cut=false"},
 		{"--proposed-cut=1", "--require-exact-age-cut", "--require-exact-age-cut"},
 		{"--retained-rows-pin"}, {"--retained-rows-pin", "--rows-pin", "--proposed-cut=1"},
@@ -97,5 +100,14 @@ func TestAuditRejectsBlankURL(t *testing.T) {
 	if db, err := auditDB(path); err == nil {
 		db.Close()
 		t.Fatal("blank URL used database defaults")
+	}
+}
+
+func TestAuditRetentionConflictingFlags(t *testing.T) {
+	for _, extra := range [][]string{{"--database-url-file=second"}, {"--timeout=1s", "--timeout=2s"}, {"--checkpoint-candidate", "--checkpoint-candidate=false"}, {"--checkpoint-candidate=1"}, {"--checkpoint-candidate=false"}} {
+		args := append([]string{"check-retention", "--database-url-file=first"}, extra...)
+		if err := auditCommand(args, io.Discard); err == nil || !strings.HasPrefix(err.Error(), "usage: shapebox audit check-retention") {
+			t.Fatal("accepted conflicting review flags", extra, err)
+		}
 	}
 }
