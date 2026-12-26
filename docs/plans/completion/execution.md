@@ -12050,6 +12050,24 @@ that configuration and lacks the independent NVMe device required by
 EPYC 8434P had low stock at €1.562 per hour. This observation establishes
 neither two-host availability nor runtime qualification. No order was placed.
 
+## Operator heartbeat audit on 26 December
+
+The [unit](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501404807)
+and [PostgreSQL other](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501405241)
+jobs on the test merge of `dc45de7` both detected missing administrator
+coverage. Registration and confirmation now commit their audit events
+with the slot change. The client precheck grants no server authority.
+
+PostgreSQL 16.16 race tests passed for both enrollment and registration
+directions. Forced event rejection left registration empty and preserved
+the accepted slot byte for byte on failed consumption. Successful retries
+and both rollback prefixes recorded exactly one event per change with
+matching session, administrator, node, direction and digests. Audit and
+grant unit tests and vet of the four affected packages passed.
+The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/51912696725/job/160501405156)
+passed all eleven installed restart heartbeat cases on the earlier merge.
+These fixtures leave installed observer integration open.
+
 ## Installed restart evidence and operator checks on 26 December
 
 At base `ad2615637` the [restart path](../../design/upgrade-report.md#first-ordinary-heartbeat-of-the-installed-service)
@@ -12096,3 +12114,24 @@ on test merge `35a6e66` passed source loss before release for control,
 missing store and integrity mismatch, both terminal abort cases and
 both fifth-failure cases. No restore target database remained. These
 fixtures do not establish installed recovery.
+
+## Installer observation lifetime on 26 December
+
+The control plane now shares one registration claim across copies of
+an installer review. Its deadline covers registration and subsequent
+polls even when an HTTP request finishes. A new review requires fresh
+independent evidence. The server still has no installed observer.
+
+PostgreSQL 16.16 race tests exercised observation loss during a blocked
+registration, a pending poll, an accepted heartbeat and blocked
+consumption. The lock cases observed the database blocker before
+cancellation. None returned proof or changed the slot after cancellation.
+Both registration directions, HTTP coordination and handle isolation
+passed. The audit guard, route inventory, sensitive route check and ten
+decoder seeds also passed.
+
+The [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51911915603/job/160498935007)
+passed all nine stack cases for each of the target and restored helper.
+The fixtures tested missing or incorrect stack evidence, observation
+changes, restart, inode replacement and timeout alongside success.
+They leave live resource continuity and running release open.

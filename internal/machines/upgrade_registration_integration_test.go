@@ -49,7 +49,7 @@ func TestUpgradeRegistration(t *testing.T) {
 	review := upgradeRegistrationReview{Head: f.pin, Registration: request, ReviewUntil: f.review.ReviewUntil}
 	operator := heartbeatTestOperator(t, f)
 	register := func(r upgradeRegistrationReview, req upgradegrant.HeartbeatRegistration) (func(context.Context, string) (upgradegrant.CoordinationResult, error), error) {
-		return reviewedUpgradeHeartbeat(f.db, operator, &r, nil).Register(f.ctx, operator, time.Minute, upgradegrant.CoordinationRegistration{Forward: &req})
+		return reviewedUpgradeHeartbeat(heartbeatTestWindow(t, f.ctx), f.db, operator, &r, nil).Register(f.ctx, operator, time.Minute, upgradegrant.CoordinationRegistration{Forward: &req})
 	}
 	refuse := func(t *testing.T, r upgradeRegistrationReview, req upgradegrant.HeartbeatRegistration) {
 		t.Helper()
@@ -108,7 +108,7 @@ func TestUpgradeRegistration(t *testing.T) {
 	refuse(t, review, request)
 	// A fresh review still identifies the original grant by digest.
 	review.Head, f.review.Head = f.pin, f.pin
-	snapshot := reviewedUpgradeHeartbeat(f.db, operator, &review, nil)
+	snapshot := reviewedUpgradeHeartbeat(heartbeatTestWindow(t, f.ctx), f.db, operator, &review, nil)
 	proposal := upgradegrant.CoordinationRegistration{Forward: &request}
 	for _, name := range []string{"wrong_session", "not_admin", "wrong_expiry", "negative_age", "expired_step_up", "revoked_session"} {
 		t.Run(name, func(t *testing.T) {
@@ -133,13 +133,33 @@ func TestUpgradeRegistration(t *testing.T) {
 			}
 			reviewer := snapshot
 			if name == "revoked_session" {
-				reviewer = reviewedUpgradeHeartbeat(f.db, principal, &review, nil)
+				reviewer = reviewedUpgradeHeartbeat(heartbeatTestWindow(t, f.ctx), f.db, principal, &review, nil)
 			}
 			if wait, err := reviewer.Register(f.ctx, principal, age, proposal); wait != nil || !errors.Is(err, ErrUnauthorized) {
 				t.Fatal("unverified operator registration", err)
 			}
 		})
 	}
+	execAuditDDL := func(query string) {
+		t.Helper()
+		if _, err := f.db.ExecContext(f.ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slot := func() []byte {
+		t.Helper()
+		var raw []byte
+		if err := f.db.QueryRowContext(f.ctx, "SELECT upgrade_heartbeat FROM nodes WHERE id=$1", f.node).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	const drop = "ALTER TABLE audit_events DROP CONSTRAINT refuse_heartbeat"
+	execAuditDDL("ALTER TABLE audit_events ADD CONSTRAINT refuse_heartbeat CHECK(action <> 'node.upgrade.heartbeat.register') NOT VALID")
+	if w, err := register(review, request); w != nil || err == nil || slot() != nil {
+		t.Fatal("registration survived audit refusal", err)
+	}
+	execAuditDDL(drop)
 	wait, err := register(review, request)
 	if err != nil || wait == nil {
 		t.Fatal("registration", err)
@@ -167,10 +187,25 @@ func TestUpgradeRegistration(t *testing.T) {
 	if _, err := f.db.ExecContext(ctx, "UPDATE auth_sessions SET created_at=clock_timestamp() WHERE id=$1", operator.SessionID); err != nil {
 		t.Fatal(err)
 	}
+	before := slot()
+	execAuditDDL("ALTER TABLE audit_events ADD CONSTRAINT refuse_heartbeat CHECK(action <> 'node.upgrade.heartbeat.confirm') NOT VALID")
+	if got, err := wait(enrollment.WithHeartbeatPoll(ctx), ""); err == nil || got != (upgradegrant.CoordinationResult{}) || len(before) == 0 || string(slot()) != string(before) {
+		t.Fatal("confirmation survived audit refusal", err)
+	}
+	execAuditDDL(drop)
 	result, err := wait(enrollment.WithHeartbeatPoll(ctx), "")
 	got := result.Forward
 	if err != nil || got == nil || result.Rollback != nil || !got.Matches(request.HeartbeatAttempt) || n.LastHeartbeat == nil || !got.AcceptedAt.Equal(*n.LastHeartbeat) {
 		t.Fatal("missing committed confirmation", err)
+	}
+	for _, action := range []string{"node.upgrade.heartbeat.register", "node.upgrade.heartbeat.confirm"} {
+		var total, matched int
+		if err := f.db.QueryRowContext(f.ctx, `SELECT count(*), count(*) FILTER (WHERE platform_admin AND authn_method='session'
+ AND actor_id=$2 AND auth_session_id=$3 AND target_id=$4 AND details->>'direction'='forward'
+ AND details->>'authorization_sha256'=$5 AND details->>'plan_sha256'=$6 AND details->>'generation_sha256'=$7)
+ FROM audit_events WHERE action=$1`, action, operator.User.ID, operator.SessionID, f.node, request.Pending.Authorization, request.Pending.Plan, request.Generation).Scan(&total, &matched); err != nil || total != 1 || matched != total {
+			t.Fatal(action, total, matched, err)
+		}
 	}
 	var voided bool
 	if err := f.db.QueryRowContext(f.ctx, `SELECT voided_at IS NOT NULL AND void_reason='generation_changed' AND reported_at IS NULL

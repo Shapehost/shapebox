@@ -57,7 +57,7 @@ func TestRollbackRegistration(t *testing.T) {
 	review.Registration = req
 	operator := heartbeatTestOperator(t, f)
 	register := func(r rollbackRegistrationReview, request upgradegrant.RollbackHeartbeatRegistration) (func(context.Context, string) (upgradegrant.CoordinationResult, error), error) {
-		return reviewedUpgradeHeartbeat(f.db, operator, nil, &r).Register(f.ctx, operator, 0, upgradegrant.CoordinationRegistration{Rollback: &request})
+		return reviewedUpgradeHeartbeat(heartbeatTestWindow(t, f.ctx), f.db, operator, nil, &r).Register(f.ctx, operator, 0, upgradegrant.CoordinationRegistration{Rollback: &request})
 	}
 	refuse := func(t *testing.T, r rollbackRegistrationReview, request upgradegrant.RollbackHeartbeatRegistration) {
 		t.Helper()
@@ -191,6 +191,15 @@ func TestRollbackRegistration(t *testing.T) {
 		cancel()
 		if err != nil || got == nil || result.Forward != nil || !got.Matches(req, id) || !got.AcceptedAt.Equal(f.review.HeartbeatAt) {
 			t.Fatal("unconfirmed rollback", err)
+		}
+	}
+	for _, action := range []string{"node.upgrade.heartbeat.register", "node.upgrade.heartbeat.confirm"} {
+		var total, matched int
+		if err := f.db.QueryRowContext(f.ctx, `SELECT count(*), count(*) FILTER (WHERE platform_admin AND authn_method='session'
+ AND actor_id=$2 AND auth_session_id=$3 AND target_id=$4 AND details->>'direction'='rollback'
+ AND details->>'authorization_sha256'=$5 AND details->>'plan_sha256'=$6 AND details->>'generation_sha256'=$7)
+ FROM audit_events WHERE action=$1`, action, operator.User.ID, operator.SessionID, f.node, req.Binding.AuthorizationSHA256, req.Binding.PlanSHA256, req.Generation).Scan(&total, &matched); err != nil || total != 2 || matched != total {
+			t.Fatal(action, total, matched, err)
 		}
 	}
 	req.Sequence++

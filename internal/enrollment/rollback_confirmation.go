@@ -71,12 +71,12 @@ func confirmRollbackPost(slot []byte, previous int64, fingerprint []byte, leaf *
 // authorize must lock current administrator authority at registration and on every poll. review authenticates
 // the exact rollback intent, issuer history and restored generation under
 // the node lock. Neither function may be selected by the reporting node.
-func (s *Store) PrepareRollbackHeartbeat(ctx context.Context, r upgradegrant.RollbackHeartbeatRegistration, authorize, review func(context.Context, *sql.Tx) error) (func(context.Context, string) (upgradegrant.RollbackHeartbeatConfirmation, error), error) {
-	if ctx == nil || !r.Valid() || authorize == nil || review == nil {
+func (s *Store) PrepareRollbackHeartbeat(ctx context.Context, r upgradegrant.RollbackHeartbeatRegistration, record HeartbeatCommit, authorize, review func(context.Context, *sql.Tx) error) (func(context.Context, string) (upgradegrant.RollbackHeartbeatConfirmation, error), error) {
+	if ctx == nil || !r.Valid() || record == nil || authorize == nil || review == nil {
 		return nil, ErrInvalid
 	}
 	a := heartbeatTarget{r.Node, r.Certificate, r.Expires, r.Sequence, r.Generation}
-	wait, err := s.armHeartbeat(ctx, a, authorize, review, func(deadline, baseline int64) []byte { return rollbackSlot(deadline, baseline, r) })
+	wait, err := s.armHeartbeat(ctx, a, record, authorize, review, func(deadline, baseline int64) []byte { return rollbackSlot(deadline, baseline, r) })
 	if err != nil {
 		return nil, err
 	}

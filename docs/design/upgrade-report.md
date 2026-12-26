@@ -1474,3 +1474,11 @@ These endpoints confer no permission to dispatch a service, reapply a
 grant, declare readiness or settle a terminal outcome. Production still
 requires a trusted source for the live installation review and a
 continuous hold on the node through release.
+
+The trusted observer must supply a cancellable observation with at most
+180 seconds remaining and cancel it on any gap in observation. Copies
+share a single registration claim. Ending the registration HTTP request
+does not end observation. Each poll retains its own cancellation and
+inherits the original deadline. Observation loss interrupts database
+waits and prevents the caller from receiving confirmation. If the
+commit outcome is uncertain, keep the node on hold for recovery.

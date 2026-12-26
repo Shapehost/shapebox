@@ -121,6 +121,14 @@ var Actions = map[string]Spec{
 		RefusalReasons: []string{"unauthorized", "conflict"},
 		Details:        map[string]Kind{"authorization_sha256": String, "class": String, "generation_sha256": String, "target_artifacts_sha256": String, "expires_at": String},
 	},
+	"node.upgrade.heartbeat.register": {
+		TargetKind: "node", Actors: userActor, Outcomes: succeeded,
+		Details: map[string]Kind{"direction": String, "authorization_sha256": String, "plan_sha256": String, "generation_sha256": String},
+	},
+	"node.upgrade.heartbeat.confirm": {
+		TargetKind: "node", Actors: userActor, Outcomes: succeeded,
+		Details: map[string]Kind{"direction": String, "authorization_sha256": String, "plan_sha256": String, "generation_sha256": String},
+	},
 	"node.upgrade.reported": {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"authorization_sha256": String, "outcome": String, "receipt_sha256": String, "generation_sha256": String, "authorization_state": String}},
 	"node.upgrade.expired":  {TargetKind: "node", Actors: []ActorKind{ActorSystem}, Outcomes: succeeded, Details: map[string]Kind{"authorization_sha256": String}},
 	"node.upgrade.voided":   {TargetKind: "node", Actors: []ActorKind{ActorSystem}, Outcomes: succeeded, Reasons: []string{"uncordoned", "placement", "generation_changed"}, Details: map[string]Kind{"authorization_sha256": String}},
@@ -425,6 +433,9 @@ func validUpgradeEvent(e Event, spec Spec) bool {
 		raw := e.Details["expires_at"].(string)
 		expiry, err := time.Parse(time.RFC3339Nano, raw)
 		return e.Details["class"] == "ii" && err == nil && !expiry.IsZero() && expiry.UTC().Format(time.RFC3339Nano) == raw
+	case "node.upgrade.heartbeat.register", "node.upgrade.heartbeat.confirm":
+		return e.AuthnMethod == AuthnSession && e.AuthSessionID != "" && e.OperationID == "" &&
+			(e.Details["direction"] == "forward" || e.Details["direction"] == "rollback")
 	case "node.upgrade.reported":
 		if e.AuthnMethod != AuthnNodeMTLS || e.ActorID != e.TargetID || e.AuthSessionID != "" ||
 			(e.Details["authorization_state"] != "open" && e.Details["authorization_state"] != "voided") {
