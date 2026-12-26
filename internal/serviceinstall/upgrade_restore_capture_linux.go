@@ -38,9 +38,7 @@ type restoredCapture struct {
 
 // Only fields that become available after source capture cross the wait.
 type stoppedEvidence struct {
-	identity   observerIdentity
-	historical string
-	times      []time.Time
+	observedRollbackStages
 	target     upgradeJournalStamp
 	forms      upgradeFormFiles
 	helperFrom uint64
@@ -49,7 +47,7 @@ type stoppedEvidence struct {
 func (s restoredObserverState) prepareObserver(ctx context.Context, c restoredCapture, w upgradeIssuerWitness, catalog upgradeCurrentSource, prior upgradeIssuerHead, rows []string, healthFor func(restoredPrefix) helperHealthReview, protected func(context.Context) error) (modernRestartObserver, error) {
 	var zero modernRestartObserver
 	n := len(c.times)
-	if upgradeReviewExpired(ctx) || healthFor == nil || protected == nil || s.data == nil || s.agent == nil || n != 7 && n != 9 || len(c.nodeCA) > nodepki.MaxPEMBytes || c.certificate == [32]byte{} || c.helperFrom <= c.fleet.captured || !validHash(c.identity.digest) {
+	if upgradeReviewExpired(ctx) || healthFor == nil || protected == nil || s.data == nil || s.agent == nil || n != 7 && n != 9 || len(c.nodeCA) > nodepki.MaxPEMBytes || c.certificate == [32]byte{} || c.helperFrom <= c.fleet.captured || c.journal == nil || !validHash(c.identity.digest) {
 		return zero, ErrRecoveryRequired
 	}
 	c.nodeCA = slices.Clone(c.nodeCA)
@@ -76,8 +74,18 @@ func (s restoredObserverState) prepareObserver(ctx context.Context, c restoredCa
 		}
 		return nil
 	}
+	sameJournal := func() bool {
+		if held(ctx) != nil {
+			return false
+		}
+		current, err := scanUpgradeRecords(s.data)
+		return err == nil && reflect.DeepEqual(current, c.journal) && held(ctx) == nil
+	}
+	if !sameJournal() {
+		return zero, ErrRecoveryRequired
+	}
 	prefix, err := s.reviewPrefix(ctx, w, catalog, prior, rows, c.fleet.reviewed, c.historical, held)
-	if err != nil || len(prefix.records) != n+1 {
+	if err != nil || len(prefix.records) != n+1 || !sameJournal() {
 		return zero, ErrRecoveryRequired
 	}
 	p, plan := prefix.proof, prefix.plan

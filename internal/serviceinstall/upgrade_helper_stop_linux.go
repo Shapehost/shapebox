@@ -125,12 +125,18 @@ func stopBeforeSwap(ctx context.Context, freezer *upgradeFreezerPin, original up
 		},
 		record: func(step context.Context, stable func(context.Context) error) error {
 			next, err := recordHelperStopped(step, in.stage, authenticated, proof, plan, stable, (*os.File).Sync)
-			at := time.Now().UTC()
-			if err != nil || at.Before(in.prior[len(in.prior)-1]) {
+			if err != nil {
+				return ErrRecoveryRequired
+			}
+			at, err := in.recordedTime(step, "helper_stopped", next, stable)
+			if err != nil {
 				return ErrRecoveryRequired
 			}
 			advanced, err = recordSwapIntent(step, in.stage, next, proof, plan, stable, (*os.File).Sync)
-			intentAt := time.Now().UTC()
+			if err != nil {
+				return ErrRecoveryRequired
+			}
+			intentAt, err := in.recordedTime(step, "swap_intent", advanced, stable)
 			if err != nil || intentAt.Before(at) {
 				return ErrRecoveryRequired
 			}

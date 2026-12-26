@@ -13364,3 +13364,18 @@ and test compilation passed. Eight source readiness and four single-use
 capture cases await Linux execution. The registration fixture now scans
 the same underlying replacement files on both sides and requires the
 complete attempt to match. No installed supervisor or restart was run.
+
+## S08 rollback stage observation on 26 December
+
+The [candidate limits job](https://github.com/Shapehost/shapebox/actions/runs/51975705994/job/160700501851)
+on `e07dc81f8` passed both localhelper runs. The [rollback job](https://github.com/Shapehost/shapebox/actions/runs/51978368548/job/160708876148)
+on `bfaf2e89e` passed 14 prefix and 14 capture cases. The
+[listener job](https://github.com/Shapehost/shapebox/actions/runs/51980037096/job/160714148613)
+on `5f4f21d88` passed eight source readiness, four single-use capture
+and 14 restored capture cases.
+
+The [stage observer](../../design/upgrade-interruption-review.md#synchronous-rollback-stage-observation-on-26-december)
+binds both rollback branches to the writer's exact stage times and
+the original journal files. The Linux suite requires 24 observer cases,
+11 clock cases and two additional capture refusals. Installed exclusion,
+dispatch timing, rollback heartbeat and interruption drills remain open.

@@ -1449,3 +1449,25 @@ The coordinator checks this response before contacting the installer.
 The supervisor still needs to capture stage events and enforce service
 exclusion for the lifetime of the attempt. The entry points remain
 internal. Installed resource-envelope upgrades remain disabled.
+
+## Synchronous rollback stage observation on 26 December
+
+The [supervisor](../../internal/serviceinstall/upgrade_stage_observer_linux.go)
+takes only a stage name from the writer. It reads the reviewed plan from
+its own DATA descriptor and reserves the intent time before publication.
+The durable intent must confirm that reservation. Later times follow
+the corresponding appends. The [writer](../../internal/serviceinstall/upgrade_stage_clock_linux.go)
+checks each new sample against its local UTC clock and the previous
+stage, with ownership checks around the call.
+
+Each append must preserve the install records, prior attempts, earlier
+stage files and attempt directory identity. The observer pins the node
+identity at admission closure. Only rollback intent after swap intent
+or helper start releases a timeline. Both consumers get independent
+copies and check the same journal before and after authenticating the
+prefix. File timestamps cannot supply missed events.
+
+Modern preflight requires the clock. Installed operation still needs
+supervisor provisioning, continuous exclusion, protected replacement
+files, monotonic helper dispatch evidence and installed fault tests.
+Stage capture alone grants no restart or release authority.

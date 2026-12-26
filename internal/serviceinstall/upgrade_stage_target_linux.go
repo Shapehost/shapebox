@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"reflect"
-	"time"
 )
 
 // The intent publisher has already returned under the same service locks.
@@ -81,7 +80,11 @@ func (h *freezeHandoff) stageTarget(ctx context.Context, roots *upgradeServiceRo
 	if err != nil || !reflect.DeepEqual(current, advanced) {
 		return ErrRecoveryRequired
 	}
-	in.prior = append(in.prior, time.Now().UTC())
+	at, err := in.recordedTime(ctx, "staged", advanced, stable)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	in.prior = append(in.prior, at)
 	if !in.validObservations(proof) {
 		return ErrRecoveryRequired
 	}

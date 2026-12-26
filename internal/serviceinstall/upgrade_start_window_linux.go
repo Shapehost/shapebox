@@ -46,7 +46,7 @@ type upgradeStartWindow struct {
 // Failure here never authorizes retry or automatic rollback.
 func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, proof upgradeHistoricalProof, plan upgradeJournalPlan, target upgradeJournalStamp, original upgradeHelperProcess, freezer *upgradeFreezerPin, opt *os.File, nodeConfig, nodeCA []byte, certificate [32]byte, authenticated *upgradeJournalSnapshot, lease *hostruntime.FleetHandoff, exclusive func(context.Context) error, prepare prepareUpgradeHeartbeat, rollback installedModernRollback, in upgradeCompletionInput, agent *stoppedAgent) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
-	if !in.support.allows(in.pins, proof.upgradePlanEvidence, plan) || roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
+	if !in.pins.sourceWithoutCompat && in.stageClock == nil || !in.support.allows(in.pins, proof.upgradePlanEvidence, plan) || roots == nil || exclusive == nil || in.stage == nil || in.stage.data != roots.data || !in.stage.intact() || !in.valid(proof) || !roots.intact() || !rollbackRootMatches(roots.units.pin, TeardownUnitDir) || !rollbackRootMatches(roots.config.pin, configRoot) {
 		return zero, ErrRecoveryRequired
 	}
 	if upgradeReviewExpired(ctx) || prepare == nil || certificate == [32]byte{} || !proof.CertificateExpires.After(time.Now()) ||
@@ -323,8 +323,17 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		}
 		return restartFrom(step, restored, halted, proof.Generation.CgroupInode)
 	})
-	swappedAt := time.Now().UTC()
-	if err != nil || swappedAt.Before(in.prior[len(in.prior)-1]) {
+	if err != nil {
+		return zero, ErrRecoveryRequired
+	}
+	swappedAt, err := in.recordedTime(ctx, "swapped", authenticated, func(step context.Context) error {
+		if stillStopped(step) != nil {
+			return ErrRecoveryRequired
+		}
+		_, _, err := files.confirm(step, forms)
+		return err
+	})
+	if err != nil {
 		return zero, ErrRecoveryRequired
 	}
 	in.forms = forms
@@ -337,6 +346,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return e
 	}
 	var started *upgradeJournalSnapshot
+	var startedAt time.Time
 	dispatch := helperDispatch{
 		clock: nodeHealthUsec, observe: func(step context.Context, p Plan) (rollbackUnits, error) {
 			current, e := observeStoppedGroups(step, freezer.root, proof)
@@ -363,15 +373,18 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		record: func(step context.Context) error {
 			var e error
 			started, e = recordHelperStarted(step, in.stage, authenticated, proof, plan, protected, (*os.File).Sync)
+			if e != nil {
+				return ErrRecoveryRequired
+			}
+			startedAt, e = in.recordedTime(step, "helper_started", started, protected)
 			return e
 		},
 	}
 	before, from, err := dispatch.run(ctx, installed, proof.Generation.BootID)
-	at := time.Now().UTC()
-	if err != nil || started == nil || at.Before(in.prior[len(in.prior)-1]) {
+	if err != nil || started == nil || startedAt.IsZero() {
 		return zero, ErrRecoveryRequired
 	}
-	in.prior = append(in.prior, at)
+	in.prior = append(in.prior, startedAt)
 	observe := func(step context.Context, digest string, p Plan) (stoppedUpgradeUnits, error) {
 		now, e := observeHolder(step, digest, p)
 		if e != nil || !before.unchangedPeers(now) {

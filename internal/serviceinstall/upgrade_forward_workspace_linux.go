@@ -27,7 +27,7 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 		// The stopped stack cannot release a running node. The modern
 		// rollback hold and independent confirmation are still required.
 		// Refuse before publishing intent or performing any service operation.
-		if publish != nil || handoff.lease == nil || handoff.backupRoot == nil || handoff.input.backups != nil || len(handoff.input.prior) != 0 || handoff.source == nil || handoff.target != (upgradeJournalStamp{}) || handoff.stageDir == nil || handoff.opt == nil || handoff.prepare == nil || handoff.terminal.Valid() || evidence.Generation.ResourceEnvelope != nil || evidence.Installed.Config.ResourceEnvelope {
+		if !handoff.input.pins.sourceWithoutCompat && handoff.input.stageClock == nil || publish != nil || handoff.lease == nil || handoff.backupRoot == nil || handoff.input.backups != nil || len(handoff.input.prior) != 0 || handoff.source == nil || handoff.target != (upgradeJournalStamp{}) || handoff.stageDir == nil || handoff.opt == nil || handoff.prepare == nil || handoff.terminal.Valid() || evidence.Generation.ResourceEnvelope != nil || evidence.Installed.Config.ResourceEnvelope {
 			return ErrRecoveryRequired
 		}
 	}
@@ -172,7 +172,20 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 				return ErrRecoveryRequired
 			}
 			admission = &stopped
-			in.prior = append(in.prior, time.Now().UTC())
+			at := time.Now().UTC()
+			if in.stageClock != nil {
+				at, e = in.stageTime(step, "admission_closed", in.prior[len(in.prior)-1], func(current context.Context) error {
+					if !agent.intact() || verify(current) != nil || closed.verify(data) != nil {
+						return ErrRecoveryRequired
+					}
+					_, err := observe(current)
+					return err
+				})
+				if e != nil {
+					return ErrRecoveryRequired
+				}
+			}
+			in.prior = append(in.prior, at)
 			if !in.validObservations(proof) {
 				return ErrRecoveryRequired
 			}
@@ -184,8 +197,16 @@ func runInstalledForwardFreezeThen(ctx context.Context, data, dir, units, config
 				return ErrRecoveryRequired
 			}
 			advanced, e = commitHelperQuiescent(step, prefix, stage, proof, plan, stable, agent.lock.syncAdmission(agent.identity.state, (*os.File).Sync))
-			recorded := time.Now().UTC()
-			if e != nil || recorded.Before(in.prior[len(in.prior)-1]) {
+			if e != nil {
+				return ErrRecoveryRequired
+			}
+			recorded, e := in.recordedTime(step, "helper_quiescent", advanced, func(current context.Context) error {
+				if !agent.intact() {
+					return ErrRecoveryRequired
+				}
+				return stable(current)
+			})
+			if e != nil {
 				return ErrRecoveryRequired
 			}
 			in.prior = append(in.prior, recorded)
