@@ -516,6 +516,12 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	if _, statErr := os.Lstat(filepath.Join(out, "keyless")); !os.IsNotExist(statErr) {
 		t.Fatal("refused key-less backup left output", statErr)
 	}
+	srcExecKey, _ := os.ReadFile(srcCfg.ExecutionSigningKeyFile)
+	srcSigner, err := executiongrant.NewSigner(srcExecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGrant := sourceGrantCheck(t, srcSigner, anchor.node, generation, src.operation)
 	manifest, err := cprecovery.Backup(ctx, cprecovery.BackupOptions{Config: srcCfg, Output: filepath.Join(out, "backup"), PostgresBin: pgBin, Timeout: 5 * time.Minute})
 	if err != nil {
 		t.Fatal("backup", err)
@@ -569,11 +575,6 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		return o
 	}
 	srcCAKey, _ := os.ReadFile(srcCfg.NodeCAKeyFile)
-	srcExecKey, _ := os.ReadFile(srcCfg.ExecutionSigningKeyFile)
-	srcSigner, err := executiongrant.NewSigner(srcExecKey)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if id, err := cprecovery.VerifyKeyBundle(backupDir, bundle, wrap); err != nil || id != manifest.Keys {
 		t.Fatal("key bundle does not verify in custody", err)
 	}
@@ -786,13 +787,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(retired, []string{srcSigner.PublicKey()}) {
 			t.Fatal("restored retired keys", retired, err)
 		}
-		restoredStore, err := NewStoreWithExecutionKeys(tdb, installedSigner, retired)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !restoredStore.verifyRetainedGrant(sourceGrant(t, tdb, srcSigner)) {
-			t.Fatal("a retained source grant no longer verifies after a fenced restore")
-		}
+		checkGrant(t, tdb, installedSigner, retired, false, true)
 		if _, err = cprecovery.Restore(ctx, opts(target)); err == nil {
 			t.Fatal("second restore into the same installation accepted")
 		}
@@ -938,13 +933,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 			t.Fatal("startup accepts the compromised source key as a retired key")
 		}
 		checkRecoveryPublication(t, ctx, tdb, ref)
-		restoredStore, err := NewStoreWithExecutionKeys(tdb, installedSigner, retired)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if restoredStore.verifyRetainedGrant(sourceGrant(t, tdb, srcSigner)) {
-			t.Fatal("a retained grant under the compromised source key still verifies")
-		}
+		checkGrant(t, tdb, installedSigner, retired, false, false)
 	})
 
 	t.Run("takeover keeps node identities", func(t *testing.T) {
@@ -970,6 +959,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 		}
 		var active int
 		tdb := openTarget(t, target.dsn)
+		checkGrant(t, tdb, installedSigner, nil, true, true)
 		if err = tdb.QueryRow(`SELECT count(*) FROM nodes WHERE state<>'Revoked'`).Scan(&active); err != nil || active < 1 {
 			t.Fatal("takeover revoked node identities", err)
 		}
@@ -1061,19 +1051,31 @@ func checkRecoveryPublication(t *testing.T, ctx context.Context, db *sql.DB, ref
 	}
 }
 
-// sourceGrant returns a retained-grant check for a grant the source signed
-// for one of the restored nodes.
-func sourceGrant(t *testing.T, db *sql.DB, source *executiongrant.Signer) func(string) bool {
+// Sign one synthetic command before backup. Replay verification at fixed
+// instants so restore duration cannot mask a signer policy regression.
+func sourceGrantCheck(t *testing.T, source *executiongrant.Signer, node, generation, operation string) func(*testing.T, *sql.DB, *executiongrant.Signer, []string, bool, bool) {
 	t.Helper()
-	var node string
-	if err := db.QueryRow(`SELECT id FROM nodes ORDER BY id LIMIT 1`).Scan(&node); err != nil {
-		t.Fatal(err)
-	}
-	g, err := source.Sign(strings.Repeat("a", 64), node, strings.Repeat("b", 64), strings.Repeat("c", 32), time.Now())
+	hash := strings.Repeat("a", 64)
+	g, err := source.Sign(hash, node, generation, operation, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return func(publicKey string) bool { return executiongrant.Verify(publicKey, g, time.Now()) == nil }
+	return func(t *testing.T, db *sql.DB, active *executiongrant.Signer, retired []string, wantActive, wantTrusted bool) {
+		t.Helper()
+		store, err := NewStoreWithExecutionKeys(db, active, retired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, at := range []time.Time{g.Payload.IssuedAt, g.Payload.ExpiresAt.Add(-time.Nanosecond), g.Payload.ExpiresAt} {
+			verify := func(key string) bool {
+				return executiongrant.VerifyFor(key, g, hash, node, generation, operation, at) == nil
+			}
+			live := at.Before(g.Payload.ExpiresAt)
+			if verify(active.PublicKey()) != (live && wantActive) || store.verifyRetainedGrant(verify) != (live && wantTrusted) {
+				t.Fatalf("unexpected source grant acceptance at %v from issuance", at.Sub(g.Payload.IssuedAt))
+			}
+		}
+	}
 }
 
 // assertNoKeyMaterial scans every file under root for each private key: its

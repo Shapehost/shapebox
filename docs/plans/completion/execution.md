@@ -11054,3 +11054,12 @@ rejected the source and first successor certificates at mutual TLS.
 Native and Linux amd64 integration vet and shell syntax passed. The
 restore job requires each switch, refusal group, retirement and restart
 by name. L10 and L12 still require installed evidence.
+
+### Source signer disposition on 26 December
+
+S33 compared [retained and compromised source keys](../../reports/scheduled-fenced-2026-12-16.md#source-signer-disposition-on-26-december)
+on the same backup. Local PostgreSQL 16 race tests passed for scheduled
+startup, pre-backup grant verification across three restores and
+four upgrade history cases. The restore job requires the compromised
+preflight, fourth startup sequence and both compromised history cases
+by name. L12 remains open for installed recovery and independent custody.

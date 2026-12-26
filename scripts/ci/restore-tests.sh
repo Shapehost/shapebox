@@ -100,8 +100,8 @@ run_cases ./internal/cprecovery RoleSplitBackupRestoreRoundTrip \
 SHAPEBOX_TEST_RECOVERY_STARTUP=1 run_cases ./internal/cprecovery 'ScheduledTakeoverAcrossClusters|ScheduledFencedStartup' \
   Scheduled{TakeoverAcrossClusters,FencedStartup}{,/schedule} \
   ScheduledTakeoverAcrossClusters/{missing_receipt,changed_receipt,contradictory_receipt,wrong_signer,ready} \
-  ScheduledFencedStartup/ca_switch_{0,1,2}{,/source_verify,/displaced_receipt,/first,/second,/retirement,/restart} \
-  ScheduledFencedStartup/{missing_receipt,retired_conflict}_{0,1,2} ScheduledFencedStartup/stale_{receipt,ca,execution}_{1,2}
+  ScheduledFencedStartup/compromised_preflight ScheduledFencedStartup/ca_switch_{0,1,2,3}{,/source_verify,/displaced_receipt,/first,/second,/retirement,/restart} \
+  ScheduledFencedStartup/{missing_receipt,retired_conflict}_{0,1,2,3} ScheduledFencedStartup/stale_{receipt,ca,execution}_{1,2,3}
 run_cases ./internal/cprecovery 'SealedMetadataAcrossClusters|SealedRecoveryAfterKeyCollision' \
   Sealed{MetadataAcrossClusters,RecoveryAfterKeyCollision}{,/source} \
   SealedRecoveryAfterKeyCollision/partial_key_installation
@@ -110,7 +110,7 @@ run_cases ./internal/cprecovery 'RestoreAuditEventAges|RestoreBeforeActorRemoval
 run_cases ./internal/machines 'CustomerApproval(Archive)?Restore|Customer(Route|Access)FencedRestore|UpgradeReconcileFencedBackups' \
   CustomerApproval{,Archive}Restore{,/signature,/nonce_replay,/unknown_signer,/denied,/unavailable,/signed_error,/installation,/project,/binding,/generation,/assignment,/receipt,/cancelled} \
   CustomerApproval{,Archive}Restore/reload_{stale_floor,replay,unavailable,cancelled,signed_error} \
-  CustomerRouteFencedRestore CustomerAccessFencedRestore UpgradeReconcileFencedBackups{,/before-report,/after-report}
+  CustomerRouteFencedRestore CustomerAccessFencedRestore UpgradeReconcileFencedBackups{,/before-report,/after-report,/compromised-before-report,/compromised-after-report}
 if [[ $(uname -s) == Linux ]]; then
   run_cases ./internal/machines 'CustomerDNS(Config|ConfigRefusals|ReviewHandoff)' \
     CustomerDNSConfig{,/stable,/identical_replacement} CustomerDNSReviewHandoff \

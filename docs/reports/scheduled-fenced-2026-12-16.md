@@ -345,3 +345,35 @@ and roles and stopped both servers. The fixture used disposable keys on
 one machine and called the store directly for administrative actions.
 Installed node evacuation, replacement, qualification, workload recovery
 and independent operator custody remain open.
+
+## Source signer disposition on 26 December
+
+The fourth scheduled restore used the same later recovery point as
+the third, with the source execution key marked compromised. Four
+unrelated retired keys remained usable as configuration. Substituting
+the source key in that list caused two independent refusals. Restore
+preflight left the target untouched, and the control plane refused
+startup after a successful restore with the valid list. Across all
+four restores the fixture checked 16 successful listener startups and
+33 startup refusals, including the CA replacement checks above.
+
+Two further PostgreSQL 16 tests checked what the signer decision means
+for records created before backup.
+
+- `TestControlPlaneDisasterRecovery` checked one synthetic command grant
+  at issuance, one nanosecond before expiry and at expiry. Before expiry
+  only takeover verified it with the active key. Fenced recovery needed
+  the retained source key. Compromise excluded it. Every mode rejected
+  the expired grant. The test executed no command.
+- `TestUpgradeReconcileFencedBackups` restored points before and after a
+  synthetic upgrade report under both decisions. With the retained key,
+  reconciliation counted one consumed but unreported issuance or one
+  reported issuance respectively. With compromise it returned a conflict
+  and zero counts even with matching issuer and journal evidence.
+  Binary row comparisons confirmed the issuer head, issuance and outcome
+  matched the selected snapshot before and after reconciliation.
+
+All three targeted race runs passed and cleaned up the temporary roles,
+databases and servers. These disposable fixtures do not establish
+authenticated report delivery, independent key custody or installed
+recovery. Operators still decide source key disposition.

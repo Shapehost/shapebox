@@ -186,7 +186,15 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 	}
 	previous := []KeyIdentity{sourceKeys}
 	var priorReceipt config.Config
-	for attempt, i := range []int{1, 0, 1} {
+	// Repeat the same late point with a different source-key disposition.
+	for attempt, test := range []struct {
+		point       int
+		disposition string
+	}{
+		{1, SourceExecutionKeyRetained}, {0, SourceExecutionKeyRetained},
+		{1, SourceExecutionKeyRetained}, {1, SourceExecutionKeyCompromised},
+	} {
+		i := test.point
 		p := points[i]
 		if p.KeyIdentity.BundleSHA256 != bundlePin {
 			t.Fatal("custody bundle changed", i)
@@ -228,12 +236,37 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		name := target.database(owner)
 		dsn := target.url(name, owner, pw, "public")
 		fresh := newRestoreTarget(t, name, dsn)
-		opts := RestoreOptions{Backup: opened, BackupManifestSHA256: points[1-i].ManifestSHA256, TargetConfigPath: fresh.configPath, PostgresBin: pg, Mode: ModeFenced, SourceExecutionKey: SourceExecutionKeyRetained, Timeout: 5 * time.Minute}
+		opts := RestoreOptions{Backup: opened, BackupManifestSHA256: points[1-i].ManifestSHA256, TargetConfigPath: fresh.configPath, PostgresBin: pg, Mode: ModeFenced, SourceExecutionKey: test.disposition, Timeout: 5 * time.Minute}
 		if refused, err := Restore(t.Context(), opts); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "manifest changed") || refused.Completed {
 			t.Fatal("expected refusal for another recovery point", err)
 		}
 		fresh.untouched(t, target, "public")
 		opts.BackupManifestSHA256 = p.ManifestSHA256
+		if test.disposition == SourceExecutionKeyCompromised {
+			// All four slots can be used by unrelated predecessors. Listing
+			// the source instead must fail before any target changes.
+			fresh.cfg.ExecutionRetiredPublicKeys = otherPublicKeys(t, maxRetiredExecutionKeys)
+			t.Run("compromised_preflight", func(t *testing.T) {
+				bad := fresh.cfg
+				bad.ExecutionRetiredPublicKeys = append([]string{sourceKeys.ExecutionSigningPublicKey}, fresh.cfg.ExecutionRetiredPublicKeys[1:]...)
+				raw, err := json.Marshal(bad)
+				if err != nil {
+					t.Fatal(err)
+				}
+				badOpts := opts
+				badOpts.TargetConfigPath = filepath.Join(privateDir(t), "listed.json")
+				writeSecret(t, badOpts.TargetConfigPath, raw)
+				if refused, err := Restore(t.Context(), badOpts); !errors.Is(err, ErrRefused) || refused.Completed || !strings.Contains(err.Error(), "compromised source execution key") {
+					t.Fatal("expected compromised signer refusal", err)
+				}
+				fresh.untouched(t, target, "public")
+			})
+			raw, err := json.Marshal(fresh.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeSecret(t, fresh.configPath, raw)
+		}
 		result, err := Restore(t.Context(), opts)
 		if err != nil || !result.Completed || result.CleanupSyncUnconfirmed {
 			t.Fatal("restore", err)
@@ -245,7 +278,7 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		fresh.cfg.RecoveryReceiptSHA256 = sha256Hex(append(expected, '\n'))
 		db := target.open(dsn)
 		r, err := LoadConfiguredReceipt(fresh.cfg)
-		if err != nil || r.Mode != ModeFenced || r.BackupManifestSHA256 != p.ManifestSHA256 || !r.SourceSnapshotAt.Equal(*p.SnapshotAt) || r.CheckDatabase(t.Context(), db) != nil || r.Fencing == nil || r.Fencing.RevokedSessions != int64(i+1) || r.Fencing.RevokedNodes != 1 || r.Fencing.RetiredCertificates != 1 || r.Fencing.ExpiredEnrollment != 1 {
+		if err != nil || r.Mode != ModeFenced || r.SourceExecutionKey != test.disposition || r.BackupManifestSHA256 != p.ManifestSHA256 || !r.SourceSnapshotAt.Equal(*p.SnapshotAt) || r.CheckDatabase(t.Context(), db) != nil || r.Fencing == nil || r.Fencing.RevokedSessions != int64(i+1) || r.Fencing.RevokedNodes != 1 || r.Fencing.RetiredCertificates != 1 || r.Fencing.ExpiredEnrollment != 1 {
 			t.Fatal("fenced receipt", err)
 		}
 		material, installed, err := loadInstallationKeys(fresh.cfg)
@@ -277,12 +310,12 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		// Exclude the subsequent CA replacement drill from the recovery interval.
 		checked := time.Now()
 		if binary != "" {
-			checked = scheduledStartup(t, binary, fresh, db, prior, floor.Floor, attempt, priorReceipt)
+			checked = scheduledStartup(t, binary, fresh, db, prior, floor.Floor, attempt, priorReceipt, test.disposition)
 			priorReceipt = fresh.cfg
 			if got, err := migrations.ReadSecurityFloor(t.Context(), db); err != nil || got != floor {
 				t.Fatal("restored startup changed release floor", got, err)
 			}
 		}
-		t.Logf("point=%d tables=%d rows=%d revoked=%d snapshot age at source removal=%s open through checks=%s", i, p.RestoreCheck.Tables, p.RestoreCheck.Rows, r.Fencing.RevokedSessions, loss.Sub(*p.SnapshotAt), checked.Sub(start))
+		t.Logf("point=%d signer=%s tables=%d rows=%d revoked=%d snapshot age at source removal=%s open through checks=%s", i, test.disposition, p.RestoreCheck.Tables, p.RestoreCheck.Rows, r.Fencing.RevokedSessions, loss.Sub(*p.SnapshotAt), checked.Sub(start))
 	}
 }
