@@ -104,6 +104,55 @@ func damageMachineState(t *testing.T, ctx context.Context, db *sql.DB, machine s
 	return out
 }
 
+func TestCheckpointDamageFenceRequiresSourceExitedRevisionOne(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	for _, tc := range []struct {
+		name, phase string
+		revision    int64
+	}{
+		{"claimed", "resume_claimed", 1},
+		{"advanced", "source_exited", 2},
+		{"missing", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ageDamageDiagnoses(t, ctx, db, current.CheckpointResume.Manifest.CheckpointID, 11*time.Minute)
+			q, _, err := s.CheckpointDamageProbe(ctx, cert, current.OperationID, current.SHA256())
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := damageDiagnosisKind(t, q.Resume.Manifest, q.Trigger, q.IssuedAt, "d1")
+			d.OwnershipPhase, d.OwnershipRevision = tc.phase, tc.revision
+			o := hostruntime.CheckpointDamageObservation{Version: 1, Probe: q, RequestSHA256: q.SHA256(), Diagnosis: d}
+			if _, _, err := s.ObserveCheckpointDamage(ctx, cert, o); err != nil {
+				t.Fatal("valid diagnostic observation refused", err)
+			}
+			cmd := hostruntime.CheckpointDamageFenceCommand{Version: 1, OperationID: strings.Repeat("f2", 16), Observation: o, IssuedAt: d.ObservedAt}
+			receipt := hostruntime.CheckpointDamageFenceResult{Version: 1, Command: cmd, CommandSHA256: cmd.SHA256(), Diagnosis: d, CompletedAt: d.ObservedAt}
+			if !cmd.Valid() || receipt.ValidFor(cmd) || receipt.SHA256() != "" {
+				t.Fatal("invalid ownership produced a valid receipt or lost command compatibility")
+			}
+			list, err := s.List(ctx, "viewer", execProject)
+			if err != nil || len(list) != 1 || list[0].CheckpointDamage == nil || list[0].CheckpointDamage.State != "diagnosed" || list[0].CheckpointDamage.FenceAvailable {
+				t.Fatal("expected a single machine without a fence offer", err)
+			}
+			if _, _, err := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, tc.name); !errors.Is(err, ErrConflict) {
+				t.Fatal("expected fence conflict", err)
+			}
+			if got := damageMachineState(t, ctx, db, current.MachineID); got != "running/resuming/resuming/false/true/1" {
+				t.Fatal("refusal changed machine, checkpoint or holds", got)
+			}
+		})
+	}
+	// A new pre-claim diagnosis can proceed. Refusal did not consume the key.
+	recordDamage(t, s, db, ctx, cert, current, "d1")
+	if _, replay, err := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "missing"); err != nil || replay {
+		t.Fatal("fresh ownership refused", err, replay)
+	}
+	completeDamageFence(t, s, ctx, cert, false)
+}
+
 func TestCheckpointDamageFenceOperatorClassToPlatformAccount(t *testing.T) {
 	testCheckpointDamageFenceIncident(t, false)
 }
@@ -250,10 +299,15 @@ func testCheckpointDamageFenceIncident(t *testing.T, inject bool) {
 	if _, _, e = s.DeleteCheckpointMachine(ctx, "viewer", execProject, current.MachineID, "d1"); !errors.Is(e, ErrUnauthorized) {
 		t.Fatal("viewer deleted", e)
 	}
-	if _, _, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d1"); e != nil {
+	deleted, _, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d1")
+	if e != nil {
 		t.Fatal("delete", e)
 	}
-	if _, replay, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d1"); e != nil || !replay {
+	var deletionID string
+	if err := db.QueryRowContext(ctx, `SELECT id FROM operations WHERE project_id=$1 AND action='machine.checkpoint.delete' AND idempotency_key='d1'`, execProject).Scan(&deletionID); err != nil || deleted.AdmissionOperationID != deletionID {
+		t.Fatal("delete operation correlation", err)
+	}
+	if again, replay, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d1"); e != nil || !replay || again.AdmissionOperationID != deletionID {
 		t.Fatal("delete replay", e)
 	}
 	if _, _, e = s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "d2"); !errors.Is(e, ErrConflict) {

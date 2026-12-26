@@ -170,3 +170,31 @@ The pending operation stayed open throughout sign-out. This separates
 stream closure from normal operation completion. The fixture still uses
 injected brokers. Standalone installation, upgrade and recovery without
 integrations and a repeat at candidate freeze remain required for X13.
+
+## Operation replay across process exits
+
+The [restart fixture](../../internal/httpapi/independent_client_integration_test.go)
+uses a separate API process and Python client for each request sequence.
+The first client disconnects after the requested event, saves its
+revision-zero cursor and checks a pending snapshot. Only after both
+processes exit does the fixture commit the running and succeeded
+transitions. The replacement client must receive exactly revisions
+one and two, reach EOF and read the matching succeeded snapshot.
+
+The original session signs out over HTTP with a CSRF token and
+matching origin. A second session for the same account must still
+replay the cursor. Removing the middle lifecycle row in the disposable
+schema must then return HTTP 409 with no partial stream. The second
+session must still read the terminal snapshot. The revoked session
+must receive HTTP 401 for session, stream and snapshot requests both
+before and after the gap.
+
+At `794e45df6` the [PostgreSQL HTTP job](https://github.com/Shapehost/shapebox/actions/runs/52020106180/job/160842339360)
+passed all four terminal and preview combinations and ran the initial
+process restart case successfully in 2.89 seconds. That earlier case
+started with a completed operation and revoked a session directly.
+Disconnected progress and two-session logout need separate results.
+
+This covers a process boundary on loopback. The database stays available
+throughout. Database failover, restore epochs, installed upgrades and
+delegated access remain open.

@@ -1,0 +1,317 @@
+package serviceinstall
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/fsidentity"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"golang.org/x/sys/unix"
+)
+
+type stagePacket struct {
+	Version             int
+	Plan, Boot, Attempt string
+	Sequence            uint64
+	Operation           string
+	From                uint64
+	Until               string
+	Value               string
+}
+
+func stageInstant(s string) (time.Time, bool) {
+	at, err := time.Parse(time.RFC3339Nano, s)
+	return at, err == nil && !at.IsZero() && at.UTC().Format(time.RFC3339Nano) == s
+}
+
+func parseStageRequest(raw []byte, reviewed, boot, attempt string, seq uint64, limit time.Time) (stagePacket, time.Time, error) {
+	return decodeStageRequest(raw, reviewed, boot, attempt, seq, limit, false)
+}
+
+// The CLI check can only exchange one probe. It cannot start a real
+// observation or obtain any evidence from an installed stage server.
+func decodeStageRequest(raw []byte, reviewed, boot, attempt string, seq uint64, limit time.Time, probe bool) (stagePacket, time.Time, error) {
+	var p stagePacket
+	if len(raw) <= stagePacketLimit && canonicalUpgradeRecord(string(raw), &p) && p.Version == 1 && p.Value == "" &&
+		validHash(reviewed) && p.Plan == reviewed && fsidentity.ValidUUID(boot) && p.Boot == boot &&
+		upgradeID.MatchString(p.Attempt) && p.Attempt != "00000000000000000000000000000000" &&
+		seq >= 1 && seq <= 13 && p.Sequence == seq && ((probe && seq == 1 && p.Operation == "probe") || (!probe && (seq == 1) == (p.Operation == "begin"))) &&
+		((seq == 1 && attempt == "") || (seq > 1 && attempt == p.Attempt)) && (p.From != 0) == (p.Operation == "release") {
+		until, ok := stageInstant(p.Until)
+		allowed := probe || slices.Contains(upgradegrant.CompletedStages()[:8], p.Operation) || slices.Contains([]string{"begin", "plan", "rollback_intent", "boundary", "release", "forward"}, p.Operation)
+		if ok && allowed && time.Now().Before(until) && !until.After(limit) {
+			return p, until, nil
+		}
+	}
+	return stagePacket{}, time.Time{}, ErrRecoveryRequired
+}
+
+func (p stagePacket) response(raw []byte) (string, error) {
+	var q stagePacket
+	if len(raw) > stagePacketLimit || !canonicalUpgradeRecord(string(raw), &q) {
+		return "", ErrRecoveryRequired
+	}
+	v := q.Value
+	q.Value = ""
+	if p != q {
+		return "", ErrRecoveryRequired
+	}
+	var ok bool
+	switch p.Operation {
+	case "begin":
+		ok = validHash(v)
+	case "probe", "release", "forward":
+		ok = v == "ok"
+	case "boundary":
+		n, e := strconv.ParseUint(v, 10, 64)
+		ok = e == nil && n > 0 && strconv.FormatUint(n, 10) == v
+	default:
+		_, ok = stageInstant(v)
+	}
+	if !ok {
+		return "", ErrRecoveryRequired
+	}
+	return v, nil
+}
+
+// The launcher retains the child until this returns. A pidfd alone
+// cannot detect exec, and the socket creator is not the packet sender.
+func serveStagePackets(ctx context.Context, socket *os.File, pid int, image upgradeJournalStamp, reviewed, boot string, handle func(context.Context, string, uint64) (string, error)) error {
+	return serveStageSession(ctx, socket, pid, image, reviewed, boot, false, handle)
+}
+
+func serveStageProbe(ctx context.Context, socket *os.File, pid int, image upgradeJournalStamp, reviewed, boot string) error {
+	return serveStageSession(ctx, socket, pid, image, reviewed, boot, true, func(step context.Context, op string, from uint64) (string, error) {
+		if op != "probe" || from != 0 || !stagePeerLive(step) {
+			return "", ErrRecoveryRequired
+		}
+		return "ok", nil
+	})
+}
+
+func serveStageSession(ctx context.Context, socket *os.File, pid int, image upgradeJournalStamp, reviewed, boot string, probe bool, handle func(context.Context, string, uint64) (string, error)) error {
+	limit, ok := supervisorDeadline(ctx, reviewed, boot)
+	if !ok || pid <= 1 || pid == os.Getpid() || handle == nil {
+		return ErrRecoveryRequired
+	}
+	fd, err := unix.PidfdOpen(pid, 0)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	defer unix.Close(fd)
+	live := func() bool {
+		var parent, child unix.Stat_t
+		n, e := supervisorPoll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, unix.Poll)
+		return e == nil && n == 0 && unix.Stat("/proc/self/exe", &parent) == nil && interruptedStamp(parent) == image &&
+			unix.Stat("/proc/"+strconv.Itoa(pid)+"/exe", &child) == nil && interruptedStamp(child) == image && !upgradeReviewExpired(ctx)
+	}
+	attempt := ""
+	for seq := uint64(1); seq <= 13; seq++ {
+		raw, err := stageReceive(ctx, socket, pid)
+		if err != nil || !live() {
+			return ErrRecoveryRequired
+		}
+		p, until, err := decodeStageRequest(raw, reviewed, boot, attempt, seq, limit, probe)
+		if err != nil {
+			return ErrRecoveryRequired
+		}
+		attempt = p.Attempt
+		step, cancel := context.WithDeadline(ctx, until)
+		value, err := handle(context.WithValue(step, stagePeerKey{}, live), p.Operation, p.From)
+		p.Value = value
+		reply, encodeErr := json.Marshal(p)
+		failed := err != nil || encodeErr != nil || !live() || stageSend(step, socket, reply) != nil
+		cancel()
+		if failed {
+			return ErrRecoveryRequired
+		}
+		if probe || p.Operation == "release" || p.Operation == "forward" {
+			return nil
+		}
+	}
+	return ErrRecoveryRequired
+}
+
+type stagePeerKey struct{}
+
+func stagePeerLive(ctx context.Context) bool {
+	if upgradeReviewExpired(ctx) {
+		return false
+	}
+	live, ok := ctx.Value(stagePeerKey{}).(func() bool)
+	return !ok || live()
+}
+
+type stageClient struct {
+	local                   *stageObserver
+	terminal                bool
+	mu                      sync.Mutex
+	failed                  atomic.Bool
+	socket                  *os.File
+	supervisor              *upgradeSupervisor
+	reviewed, boot, attempt string
+	seq                     uint64
+	limit                   time.Time
+}
+
+// Inspect all inherited descriptors before consuming any of them.
+func separateStageFiles(files ...*os.File) bool {
+	seen := make(map[[2]uint64]bool)
+	for _, f := range files {
+		if f == nil {
+			return false
+		}
+		fd := int(f.Fd())
+		var st unix.Stat_t
+		if fd < 3 || unix.Fstat(fd, &st) != nil {
+			return false
+		}
+		if _, err := unix.FcntlInt(f.Fd(), unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
+			return false
+		}
+		key := [2]uint64{uint64(st.Dev), st.Ino}
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
+}
+
+func newStageClient(ctx context.Context, stage *os.File, s *upgradeSupervisor, reviewed, boot string) (*stageClient, error) {
+	socket := consumeSupervisorSocket(stage)
+	if socket == nil {
+		return nil, ErrRecoveryRequired
+	}
+	limit, valid := supervisorDeadline(ctx, reviewed, boot)
+	fd, ok := stageSocketFD(ctx, socket)
+	if valid && ok && s.check(ctx) == nil && s.image != (upgradeJournalStamp{}) {
+		peer, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
+		if err == nil && int(peer.Pid) == s.parent && peer.Uid == 0 && peer.Gid == 0 {
+			var id [16]byte
+			rand.Read(id[:])
+			return &stageClient{socket: socket, supervisor: s, reviewed: reviewed, boot: boot, attempt: hex.EncodeToString(id[:]), limit: limit}, nil
+		}
+	}
+	socket.Close()
+	return nil, ErrRecoveryRequired
+}
+
+func (c *stageClient) close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.socket == nil || c.socket.Close() != nil || c.failed.Load() || !c.terminal {
+		return ErrRecoveryRequired
+	}
+	c.socket = nil
+	return nil
+}
+
+func (c *stageClient) exchange(ctx context.Context, op string, from uint64) (string, error) {
+	refuse := func() (string, error) { c.failed.Store(true); return "", ErrRecoveryRequired }
+	if !c.mu.TryLock() {
+		return refuse()
+	}
+	defer c.mu.Unlock()
+	if op == "probe" && (c.seq != 0 || c.local != nil) || c.terminal || c.failed.Load() || c.socket == nil || c.supervisor.check(ctx) != nil {
+		return refuse()
+	}
+	until, ok := ctx.Deadline()
+	if !ok || until.After(c.limit) {
+		return refuse()
+	}
+	c.seq++
+	p := stagePacket{1, c.reviewed, c.boot, c.attempt, c.seq, op, from, until.UTC().Format(time.RFC3339Nano), ""}
+	raw, e := json.Marshal(p)
+	if e != nil || stageSend(ctx, c.socket, raw) != nil {
+		return refuse()
+	}
+	reply, e := stageReceive(ctx, c.socket, c.supervisor.parent)
+	if e != nil {
+		return refuse()
+	}
+	v, e := p.response(reply)
+	if e != nil || c.failed.Load() || c.supervisor.check(ctx) != nil {
+		return refuse()
+	}
+	// Include parent liveness in each local scan, especially the last
+	// check immediately before publishing a restored timeline.
+	step := context.WithValue(ctx, stagePeerKey{}, func() bool { return c.supervisor.check(ctx) == nil })
+	if c.local != nil && !c.local.confirmPacket(step, op, from, v) {
+		c.local.fail()
+		return refuse()
+	}
+	c.terminal = op == "probe" || op == "release" || op == "forward"
+	return v, nil
+}
+
+// Reopen the local journal and files while the writer is still paused.
+// Only timestamps and the dispatch boundary come from the parent.
+func (o *stageObserver) confirmPacket(ctx context.Context, op string, from uint64, value string) bool {
+	switch op {
+	case "begin":
+		source := o.readySource.Load()
+		return source != nil && source.digest == value && o.beginStages(ctx)
+	case "boundary":
+		n, e := strconv.ParseUint(value, 10, 64)
+		if e != nil || n == 0 {
+			return false
+		}
+		got, e := o.boundaryAt(ctx, n)
+		return e == nil && got == n
+	case "release":
+		return o.release(ctx, from) == nil
+	case "forward":
+		if !o.forwardStages(ctx) {
+			return false
+		}
+		o.retire()
+		return true
+	default:
+		at, ok := stageInstant(value)
+		if !ok {
+			return false
+		}
+		got, e := o.sampleAt(ctx, op, at)
+		return e == nil && at.Equal(got)
+	}
+}
+
+func (c *stageClient) begin(ctx context.Context, digest string) error {
+	got, err := c.exchange(ctx, "begin", 0)
+	if err != nil || !validHash(digest) || got != digest {
+		c.failed.Store(true)
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+func (c *stageClient) sample(ctx context.Context, name string) (time.Time, error) {
+	v, err := c.exchange(ctx, name, 0)
+	if err != nil {
+		return time.Time{}, err
+	}
+	at, ok := stageInstant(v)
+	if !ok {
+		return time.Time{}, ErrRecoveryRequired
+	}
+	return at, nil
+}
+func (c *stageClient) boundary(ctx context.Context) (uint64, error) {
+	v, err := c.exchange(ctx, "boundary", 0)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseUint(v, 10, 64)
+}
+func (c *stageClient) release(ctx context.Context, from uint64) error {
+	_, err := c.exchange(ctx, "release", from)
+	return err
+}

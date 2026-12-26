@@ -1,0 +1,259 @@
+//go:build integration
+
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/auth"
+)
+
+type teardownSessionFixture struct {
+	round      *teardownApprovalRound
+	requests   [2]context.Context
+	principals [2]auth.Principal
+}
+
+// Seed only the session rows. Login audit events would move the already
+// reviewed chain head. Authenticate the two bearer tokens independently.
+func newTeardownSessionFixture(t *testing.T, ctx context.Context, s *Store, pins teardownExportPins, review teardownAssignmentReview) teardownSessionFixture {
+	t.Helper()
+	statement, err := pins.statement(review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	round, err := newTeardownApprovalRound(pins, statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := authenticatedTeardownAdmins(t, ctx, s, pins)
+	f.round = round
+	return f
+}
+
+func authenticatedTeardownAdmins(t *testing.T, ctx context.Context, s *Store, pins teardownExportPins) teardownSessionFixture {
+	t.Helper()
+	var f teardownSessionFixture
+	svc := auth.NewService(s.db)
+	for i, actor := range []string{pins.Scope.Actor, pins.SecondAdmin} {
+		session, err := id()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var secret [32]byte
+		rand.Read(secret[:])
+		digest := sha256.Sum256(append([]byte("agents-cloud/session/v1\x00"), secret[:]...))
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO auth_sessions(id,user_id,token_hash,expires_at)
+ VALUES($1,$2,$3,clock_timestamp()+interval '1 hour')`, session, actor, digest[:]); err != nil {
+			t.Fatal(err)
+		}
+		principal, err := svc.Authenticate(ctx, base64.RawURLEncoding.EncodeToString(secret[:]))
+		if err != nil || principal.User.ID != actor || !principal.User.PlatformAdmin || principal.SessionID != session {
+			t.Fatal("administrator session authentication failed", err)
+		}
+		f.principals[i] = principal
+		f.requests[i] = audit.WithRequest(ctx, audit.Request{UserID: principal.User.ID, AuthnMethod: audit.AuthnSession, AuthSessionID: principal.SessionID})
+	}
+	return f
+}
+
+func (f teardownSessionFixture) approve(t *testing.T, pair [2][]byte) context.Context {
+	t.Helper()
+	for i, sig := range pair {
+		if err := f.round.submit(f.requests[i], f.principals[i], sig); err != nil {
+			t.Fatal("administrator submission", i, err)
+		}
+	}
+	ctx, err := f.round.context(f.requests[0])
+	if err != nil || ctx == nil {
+		t.Fatal("approval context", err)
+	}
+	return ctx
+}
+
+func approvedTeardownSession(t *testing.T, ctx context.Context, s *Store, pins teardownExportPins, review teardownAssignmentReview, pair [2][]byte) (context.Context, string) {
+	t.Helper()
+	f := newTeardownSessionFixture(t, ctx, s, pins, review)
+	return f.approve(t, pair), f.principals[0].SessionID
+}
+
+func TestTeardownApprovalSessions(t *testing.T) {
+	checkMixedSnapshotOwners(t, "ordinary assignment", func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, ordinary Command) {
+		_, head := fixtureAssignment(scope, ordinary)
+		var tip []byte
+		if err := s.db.QueryRowContext(ctx, "SELECT seq,row_hash FROM audit_chain_head").Scan(&head.Anchor.Seq, &tip); err != nil {
+			t.Fatal(err)
+		}
+		head.Anchor.Hash = [32]byte(tip)
+		pins, sign := testExportApprovals(t, s.db, scope, head.Anchor)
+		source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+		issue := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }
+		candidate, err := s.reviewTeardownInventory(ctx, source, issue, time.Now, &head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		review := teardownAssignmentReview{*candidate, head}
+		statement, err := pins.statement(review)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pair, err := sign(ctx, statement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"no_signatures", "requester_only", "swapped_signatures", "revoked_second", "expired_second", "stale_authentication", "future_requester", "future_second", "fresh_pair"} {
+			t.Run(name, func(t *testing.T) {
+				f := newTeardownSessionFixture(t, ctx, s, pins, review)
+				request := f.requests[0]
+				switch name {
+				case "no_signatures", "requester_only", "swapped_signatures":
+					if name == "requester_only" {
+						if err := f.round.submit(request, f.principals[0], pair[0]); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if name == "swapped_signatures" {
+						for i, principal := range f.principals {
+							if err := f.round.submit(f.requests[i], principal, pair[1-i]); !errors.Is(err, ErrUnauthorized) {
+								t.Fatal("accepted other administrator's signature", i, err)
+							}
+						}
+					}
+					if _, err := f.round.context(request); err == nil {
+						t.Fatal("issued a context before both approvals")
+					}
+				case "future_requester", "future_second":
+					i := 0
+					if name == "future_second" {
+						i = 1
+						f.requests[i] = WithTeardownApprovalAge(f.requests[i], time.Minute)
+					}
+					request = f.approve(t, pair)
+					if _, err := s.db.ExecContext(ctx, "UPDATE auth_sessions SET created_at=clock_timestamp()+interval '2 minutes' WHERE id=$1", f.principals[i].SessionID); err != nil {
+						t.Fatal(err)
+					}
+				case "stale_authentication":
+					f.requests[1] = WithTeardownApprovalAge(f.requests[1], time.Minute)
+					request = f.approve(t, pair)
+					if _, err := s.db.ExecContext(ctx, "UPDATE auth_sessions SET created_at=clock_timestamp()-interval '2 minutes' WHERE id=$1", f.principals[1].SessionID); err != nil {
+						t.Fatal(err)
+					}
+				case "revoked_second", "expired_second":
+					request = f.approve(t, pair)
+					query := "UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1"
+					if name == "expired_second" {
+						query = "UPDATE auth_sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1"
+					}
+					if _, err := s.db.ExecContext(ctx, query, f.principals[1].SessionID); err != nil {
+						t.Fatal(err)
+					}
+				case "fresh_pair":
+					request = f.approve(t, pair)
+					if _, err := f.round.context(f.requests[0]); err == nil {
+						t.Fatal("sealed one approval round twice")
+					}
+				}
+				out, err := s.releaseTeardownExport(request, pins, review, pair)
+				if name == "fresh_pair" {
+					if err != nil || out == nil || !bytes.Equal(out.Body, candidate.Body) || !bytes.Equal(out.Signature, candidate.Signature) {
+						t.Fatal("fresh approvals failed to release original inventory", err)
+					}
+					var committed bool
+					err = s.db.QueryRowContext(ctx, `SELECT count(*)=1 FROM audit_events e JOIN audit_chain_head h
+ ON h.seq=e.seq AND h.row_hash=e.row_hash WHERE e.action='node.inventory.export' AND e.seq=$1
+ AND e.prev_hash=$2 AND e.actor_id=$3 AND e.auth_session_id=$4 AND e.details->>'second_admin_id'=$5`,
+						head.Anchor.Seq+1, tip, scope.Actor, f.principals[0].SessionID, pins.SecondAdmin).Scan(&committed)
+					if err != nil || !committed {
+						t.Fatal("fresh approvals did not commit the attributed successor", err)
+					}
+					return
+				}
+				if out != nil || !errors.Is(err, ErrUnauthorized) {
+					t.Fatal("expected refusal before disclosure", err)
+				}
+				var clean bool
+				err = s.db.QueryRowContext(ctx, `SELECT seq=$1 AND row_hash=$2 AND NOT EXISTS
+ (SELECT 1 FROM audit_events WHERE action='node.inventory.export') FROM audit_chain_head`, head.Anchor.Seq, tip).Scan(&clean)
+				if err != nil || !clean {
+					t.Fatal("refusal changed the reviewed audit head", err)
+				}
+			})
+		}
+	})
+}
+
+func TestTeardownSessionHandoff(t *testing.T) {
+	for _, history := range []string{"ordinary assignment", "authorized"} {
+		t.Run(history, func(t *testing.T) {
+			f, _, pool := assignmentReaderFixture(t)
+			prior := machinesDatabase
+			machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, t.Context() }
+			defer func() { machinesDatabase = prior }()
+			checkMixedSnapshotOwners(t, history, func(s *Store, ctx context.Context, scope teardownReviewScope, key ed25519.PrivateKey, _ Command) {
+				authority, tip, _ := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
+				p, approve := testExportApprovals(t, f.Owner, scope, tip)
+				admins := authenticatedTeardownAdmins(t, ctx, s, p)
+				source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
+				sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }
+				calls := 0
+				collect := TeardownSessionCollector(func(request context.Context, statement []byte, submit func(context.Context, auth.Principal, []byte) error) error {
+					calls++
+					if pool.Stats().InUse != 0 || f.Owner.Stats().InUse != 0 {
+						t.Fatal("database connection held during review")
+					}
+					pair, err := approve(request, statement)
+					if err != nil {
+						return err
+					}
+					statement[0] ^= 1
+					for _, i := range []int{1, 0} {
+						if submit(admins.requests[1-i], admins.principals[i], pair[i]) == nil {
+							t.Fatal("accepted conflicting request")
+						}
+						if err := submit(admins.requests[i], admins.principals[i], pair[i]); err != nil {
+							return err
+						}
+						if submit(admins.requests[i], admins.principals[i], pair[i]) == nil {
+							t.Fatal("duplicate signature accepted")
+						}
+						pair[i][0] ^= 1
+					}
+					return nil
+				})
+				request := WithTeardownSessionCollector(admins.requests[0], collect)
+				if hasTeardownApprover(request, p, approve) || hasTeardownApprover(admins.requests[0], p, approve) {
+					t.Fatal("request accepted offline fallback")
+				}
+				reader := NewStore(pool)
+				if history == "authorized" {
+					signed, err := s.reviewTeardownJournal(request, source, sign, time.Now)
+					if err != nil {
+						t.Fatal(err)
+					}
+					out, state, err := s.releaseTeardownPairsWithRefresh(request, reader, authority, p, source, *signed, nil)
+					if err != nil || out == nil || state == nil {
+						t.Fatal("session paired handoff", err)
+					}
+				} else {
+					out, err := s.reviewAndReleaseTeardownAssignments(request, reader, authority, p, source, sign, nil)
+					if err != nil || out == nil {
+						t.Fatal("session assignment handoff", err)
+					}
+				}
+				if calls != 1 {
+					t.Fatal("unexpected administrator review count", calls)
+				}
+			})
+		})
+	}
+}
