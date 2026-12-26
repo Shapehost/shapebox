@@ -45,6 +45,14 @@ func TestValidateEveryDrillTemplate(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &r); err != nil {
 				t.Fatal(err)
 			}
+			if d.ID == "m7-network-partition" {
+				if r.Partition == nil || r.Partition.Variant != "" || r.Partition.PartialStartedAt != nil {
+					t.Fatal("expected an unselected partition")
+				}
+				r.Partition.Variant = "blackhole"
+			} else if r.Partition != nil {
+				t.Fatal("unexpected partition")
+			}
 			r.Revision = strings.Repeat("a", 40)
 			r.Environment = "synthetic rehearsal"
 			r.StartedAt = time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
@@ -79,7 +87,46 @@ func TestValidateEveryDrillTemplate(t *testing.T) {
 					t.Fatalf("%s: unexpected result %q", label, out.String())
 				}
 			}
+			if d.ID == "m7-object-store-outage" {
+				o := r.ObjectStoreOutage
+				if o == nil || o.Variant != "" || o.StoredChunks != nil || len(o.WorkerPasses) != 0 {
+					t.Fatal("expected an unselected object store outage")
+				}
+				check("unselected outage", false)
+				o.Variant = "before_first_put"
+				o.WorkerPasses = []time.Time{r.FaultInjectedAt, r.FaultInjectedAt.Add(time.Minute), r.FaultInjectedAt.Add(2 * time.Minute)}
+				check("missing explicit chunk count", false)
+				chunks := 0
+				o.StoredChunks = &chunks
+				check("before first PUT", true)
+				chunks = 1
+				o.Variant = "mid_upload"
+				check("mid upload", true)
+				chunks = 3
+				o.Variant = "at_manifest"
+				check("at manifest", true)
+				o.WorkerPasses = o.WorkerPasses[:2]
+				check("short outage", false)
+				o.WorkerPasses = append(o.WorkerPasses, r.FaultClearedAt.Add(-time.Nanosecond))
+			} else if r.ObjectStoreOutage != nil {
+				t.Fatal("unexpected object store outage")
+			}
 			check("complete", true)
+			if d.ID == "m7-network-partition" {
+				r.FaultClearedAt = r.FaultClearedAt.Add(-time.Nanosecond)
+				check("short blackhole", false)
+				r.Partition.Variant = "rst_then_partial"
+				check("missing transition", false)
+				at := r.FaultInjectedAt.Add(30 * time.Second)
+				r.Partition.PartialStartedAt = &at
+				r.FaultClearedAt = at
+				check("missing partial interval", false)
+				r.FaultClearedAt = at.Add(time.Second)
+				check("RST followed by partial", true)
+				at = at.Add(-time.Nanosecond)
+				check("short RST", false)
+				at = at.Add(time.Nanosecond)
+			}
 			for _, evidence := range d.RequiredEvidence() {
 				value := r.Observations[evidence.Key]
 				delete(r.Observations, evidence.Key)

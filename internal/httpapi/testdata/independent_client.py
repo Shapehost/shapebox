@@ -7,7 +7,7 @@ import sys
 import urllib.parse
 
 
-def operation_events(response):
+def operation_events(response, *, strict=False):
     assert response.getheader("Content-Type") == "text/event-stream"
     # Each fixture sends an initial comment and at most three event frames.
     for frame_index in range(4):
@@ -21,6 +21,12 @@ def operation_events(response):
             assert len(frame) <= 2048
             if line == b"\n":
                 break
+        if strict:
+            if frame_index == 0:
+                assert frame == b": operation lifecycle notifications; refresh the operation snapshot\n\n"
+                continue
+            assert frame.startswith(b"id: ") and frame.count(b"\n") == 4
+            assert b"\nevent: operation\ndata: " in frame
         lines = [line for line in frame.decode().split("\n") if line and not line.startswith(":")]
         if not lines:
             continue
@@ -32,6 +38,61 @@ def operation_events(response):
 
 def read_events(response):
     return list(operation_events(response))
+
+
+def event_scope(f):
+    return ":".join(base64.urlsafe_b64encode(f[key].encode()).decode().rstrip("=")
+                    for key in ("project", "operation"))
+
+
+def check_history(f, history, start, stop=3):
+    scope = event_scope(f)
+    assert len(history) == stop - start
+    for revision, (cursor, event) in enumerate(history, start):
+        assert cursor == f"v1:{scope}:{revision}"
+        assert set(event) == {"operation_id", "type", "revision", "created_at"}
+        assert type(event["revision"]) is int
+        assert event["operation_id"] == f["operation"] and event["revision"] == revision
+        assert event["type"] == ("operation.requested" if revision == 0 else "operation.transitioned")
+        assert isinstance(event["created_at"], str) and event["created_at"]
+
+
+def restart_probe(f, get, cookie):
+    phase = f["restart_phase"]
+    assert phase in ("initial", "resume", "gap", "revoked")
+    operation = "/v1/projects/" + f["project"] + "/operations/" + f["operation"]
+    path = operation + "/events"
+    headers = cookie.copy()
+    if phase != "initial":
+        assert f["cursor"] == f"v1:{event_scope(f)}:0"
+        headers["Last-Event-ID"] = f["cursor"]
+
+    def refusal(response):
+        assert response.getheader("Content-Type") == "application/json"
+        return json.load(response)
+
+    def check_snapshot(revision, status):
+        snapshot = get(operation)
+        assert snapshot["ID"] == f["operation"] and snapshot["ProjectID"] == f["project"]
+        assert type(snapshot["Revision"]) is int and snapshot["Revision"] == revision
+        assert snapshot["Status"] == status
+
+    if phase == "initial":
+        # Disconnect after the first complete frame without waiting for terminal EOF.
+        initial = get(path, decode=lambda r: next(operation_events(r, strict=True)))
+        check_history(f, [initial], 0, stop=1)
+        check_snapshot(0, "pending")
+        return {"cursor": initial[0]}
+    if phase == "revoked":
+        assert get(path, 401, headers, refusal) == {"error": "unauthorized"}
+        assert get(operation, 401, decode=refusal) == {"error": "unauthorized"}
+        return
+    if phase == "gap":
+        assert get(path, 409, headers, refusal) == {"error": "event_history_unavailable"}
+    else:
+        history = get(path, headers=headers, decode=lambda r: list(operation_events(r, strict=True)))
+        check_history(f, history, 1)
+    check_snapshot(2, "succeeded")
 
 
 def main():
@@ -51,6 +112,9 @@ def main():
             return decode(response)
         finally:
             client.close()
+
+    if "restart_phase" in f:
+        return restart_probe(f, get, cookie)
 
     session = get("/v1/session")
     assert session["terminal_relay_enabled"] is f["terminal"]
@@ -90,15 +154,8 @@ def main():
 
     path = base + operation + "/events"
     history = get(path, decode=read_events)
-    assert len(history) == 3
-    scope = ":".join(base64.urlsafe_b64encode(f[key].encode()).decode().rstrip("=")
-                     for key in ("project", "operation"))
-    for revision, (cursor, event) in enumerate(history):
-        assert cursor == f"v1:{scope}:{revision}"
-        assert set(event) == {"operation_id", "type", "revision", "created_at"}
-        assert event["operation_id"] == f["operation"] and event["revision"] == revision
-        assert event["type"] == ("operation.requested" if revision == 0 else "operation.transitioned")
-        assert isinstance(event["created_at"], str) and event["created_at"]
+    scope = event_scope(f)
+    check_history(f, history, 0)
 
     def resume(cursor):
         return {**cookie, "Last-Event-ID": cursor}
@@ -148,11 +205,11 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("probe requires assertions")
     try:
-        main()
+        result = main()
     except Exception as error:
         # Keep all response bodies, request headers and fixture values out of CI logs.
         trace = error.__traceback__
         while trace.tb_next is not None and trace.tb_next.tb_frame.f_code.co_filename == __file__:
             trace = trace.tb_next
         raise SystemExit(f"{type(error).__name__} at probe line {trace.tb_lineno}") from None
-    print("ok")
+    print("ok" if result is None else json.dumps(result, separators=(",", ":")))

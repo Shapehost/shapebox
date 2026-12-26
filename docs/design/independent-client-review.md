@@ -170,3 +170,21 @@ The pending operation stayed open throughout sign-out. This separates
 stream closure from normal operation completion. The fixture still uses
 injected brokers. Standalone installation, upgrade and recovery without
 integrations and a repeat at candidate freeze remain required for X13.
+
+## Operation replay across process exits
+
+The [restart fixture](../../internal/httpapi/independent_client_integration_test.go)
+uses a separate API process and Python client for each request sequence.
+Only the synthetic PostgreSQL schema, fixture identifiers, session and
+saved revision-zero cursor carry over. The first client disconnects after
+the requested event and checks a pending snapshot at revision zero.
+Only after both processes exit does the fixture commit the running and
+succeeded transitions. The next client must receive exactly revisions
+one and two, reach EOF and read the matching succeeded snapshot. Removing the middle lifecycle row in
+the disposable schema must return HTTP 409 with no partial stream.
+The client then reads the operation snapshot and checks the terminal
+status and revision. After logout both requests must return HTTP 401.
+
+This covers a process boundary on loopback. The database stays available
+throughout. Database failover, restore epochs, installed upgrades and
+delegated access remain open.

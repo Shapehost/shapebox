@@ -115,3 +115,70 @@ func TestIndependentClientPreviewMatrix(t *testing.T) {
 		}
 	}
 }
+
+// Preserve only the database and the cursor across API and client
+// process exits. The original loopback handler must not answer a replay.
+func TestIndependentOperationRestart(t *testing.T) {
+	f := newEventFixture(t)
+	f.server.Close()
+	var cursor string
+	run := func(phase string) {
+		t.Helper()
+		withIndependentServer(t, f, func(address string) {
+			input, err := json.Marshal(map[string]string{
+				"address": address, "cookie": f.handler.cookie + "=" + f.token,
+				"project": f.project, "operation": f.operation, "restart_phase": phase, "cursor": cursor,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(f.ctx, 8*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "python3", "-IB", "testdata/independent_client.py")
+			cmd.Stdin = bytes.NewReader(input)
+			cmd.Env = []string{"LC_ALL=C"}
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("independent %s client: %v", phase, err)
+			}
+			if phase == "initial" {
+				var saved struct {
+					Cursor string `json:"cursor"`
+				}
+				if json.Unmarshal(out, &saved) != nil || saved.Cursor != eventCursor(f.project, f.operation, 0) {
+					t.Fatal("missing initial cursor")
+				}
+				cursor = saved.Cursor
+			} else if string(out) != "ok\n" {
+				t.Fatalf("missing %s confirmation", phase)
+			}
+		})
+	}
+	run("initial")
+	if t.Failed() {
+		return
+	}
+	// Both processes have exited. The replacement must replay changes
+	// committed while the consumer and the API were disconnected.
+	store := operations.Store{DB: f.db}
+	for i, state := range []string{"running", "succeeded"} {
+		if _, _, err := store.Transition(f.ctx, operations.TransitionRequest{ProjectID: f.project, OperationID: f.operation, Key: state, ExpectedRevision: int64(i), Status: state}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("resume")
+	// A restart cannot repair missing durable history. Keep the operation
+	// itself intact so the client can reconcile against its snapshot.
+	r, err := f.db.ExecContext(f.ctx, `DELETE FROM outbox_events WHERE operation_id=$1 AND event_type='operation.transitioned' AND operation_revision=1`, f.operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.RowsAffected(); err != nil || n != 1 {
+		t.Fatal("expected a single history gap", n, err)
+	}
+	run("gap")
+	if err := f.service.Logout(f.ctx, f.token); err != nil {
+		t.Fatal(err)
+	}
+	run("revoked")
+}
