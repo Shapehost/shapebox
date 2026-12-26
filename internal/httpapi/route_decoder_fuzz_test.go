@@ -10,7 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/guestexec"
 	"github.com/shapehost/shapebox/internal/guestexecjob"
@@ -18,6 +20,7 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 	"github.com/shapehost/shapebox/internal/transitiontest"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // cpDecoder is one of the bounded strict route decoders of node and
@@ -372,5 +375,41 @@ func FuzzCPRouteDecoders(f *testing.F) {
 	f.Fuzz(func(t *testing.T, which, dst uint8, body []byte, mode uint8) {
 		d := decoders[int(which)%len(decoders)]
 		checkCPDecoder(t, d, d.dst[int(dst)%len(d.dst)], body, int(mode)%cpModes)
+	})
+}
+
+// FuzzUpgradeHeartbeatRoute checks the actual dispatcher with no reviewer
+// installed. Only a canonical body for this operation may reach that gate.
+func FuzzUpgradeHeartbeatRoute(f *testing.F) {
+	for _, body := range []string{authzHeartbeatRegistration, authzHeartbeatPoll, authzEmpty, authzHeartbeatPoll + "\n", strings.Replace(authzHeartbeatRegistration, hex32a, strings.Repeat("b", 32), 1)} {
+		f.Add([]byte(body), false)
+		f.Add([]byte(body), true)
+	}
+	f.Fuzz(func(t *testing.T, body []byte, endless bool) {
+		reg, registrationOK := upgradegrant.ParseCoordinationRegistration(body)
+		_, pollOK := upgradegrant.ParseCoordinationPoll(body)
+		for action, valid := range map[string]bool{"register": registrationOK && reg.Node() == hex32a, "confirm": pollOK} {
+			for _, admin := range []bool{false, true} {
+				principal := auth.Principal{User: auth.User{ID: hex32a, PlatformAdmin: admin}, SessionID: hex32a, ExpiresAt: time.Now().Add(time.Hour)}
+				reader := &cpCounter{r: bytes.NewReader(body)}
+				if endless {
+					reader.r = io.MultiReader(reader.r, cpEndless{})
+				}
+				r := httptest.NewRequest(http.MethodPost, "/v1/nodes/"+hex32a+"/upgrade-heartbeat/"+action, reader)
+				w := httptest.NewRecorder()
+				if !new(Handler).upgradeHeartbeatRequest(w, r, principal) {
+					t.Fatal("coordination handler skipped", action)
+				}
+				want := http.StatusBadRequest
+				if !admin {
+					want = http.StatusForbidden
+				} else if valid && !endless {
+					want = http.StatusNotFound
+				}
+				if w.Code != want || reader.n > (16<<10)+1 || !admin && reader.n != 0 {
+					t.Fatalf("%s admin=%v: got %d after reading %d bytes, want %d", action, admin, w.Code, reader.n, want)
+				}
+			}
+		}
 	})
 }

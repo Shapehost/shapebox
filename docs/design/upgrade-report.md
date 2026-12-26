@@ -764,8 +764,8 @@ The reader locks the node before checking time, certificate, revocation,
 sequence and current capabilities. Only a committed removal returns the
 acceptance time. The registration expires after at most 180 seconds and
 cannot extend the installer's remaining time. An expired value takes no
-additional history and can be replaced. The private registration and
-reader still need an authenticated installer transport. No agent route
+additional history and can be replaced. The [operator transport](#operator-http-transport) requires a separately
+verified installation snapshot. No agent route
 can create a registration. This observation neither establishes readiness
 nor acknowledges a terminal receipt.
 
@@ -789,7 +789,7 @@ The [offline apply design](node-service-upgrade.md#42-two-step-where-destructive
 uses a [separate operator coordinator](#operator-coordination-on-26-december)
 with existing administrator authentication. A node certificate authenticates the
 heartbeat sender only. The grant cannot independently attest to a plan
-created after issuance. No new credential or network route is enabled.
+created after issuance. Registration remains disabled without independent evidence.
 
 ### Repeating the completed report
 
@@ -1412,7 +1412,7 @@ commitment using independent restart observations and consumes it once.
 An unmatched commitment stays reserved until superseded by a later
 heartbeat or expiry. None of these transitions grants readiness.
 The installed service supplies restart evidence on its first ordinary
-heartbeat. The administrator transport and installed trial remain open.
+heartbeat. Production activation and the installed trial remain open.
 
 ### First ordinary heartbeat of the installed service
 
@@ -1439,8 +1439,38 @@ The [issuer review](../../internal/machines/upgrade_rollback_registration.go)
 requires the canonical rollback intent after swap intent or helper start,
 the prior resolved journal and the pinned issuer history. The store
 rechecks administrator authority before taking the node lock on every
-rollback poll. Operator callbacks still need a production transport
-with authenticated session and step-up enforcement. Use short requests
-for registration and consumption within the original startup deadline.
+poll in either direction. Registration and consumption use separate
+requests within the original startup deadline.
 The observer must continuously protect the restored process, files,
 marker absence and full running generation through release.
+
+### Operator HTTP transport
+
+The [operator client](../../internal/userclient/upgrade_transport.go)
+uses the existing administrator session, origin and CSRF token. Send the
+[canonical JSON](../../internal/upgradegrant/coordination.go) in a POST
+to `/v1/nodes/{node}/upgrade-heartbeat/register`. Supply one forward
+or rollback proposal. The [server](../../internal/httpapi/upgrade_heartbeat.go)
+compares the proposal with a [separate review](../../internal/machines/upgrade_heartbeat_reviewer.go).
+A proposal cannot establish the review. The default server has no
+reviewer and returns 404 for a valid administrator request.
+
+Registration returns an opaque identifier scoped to the node, user,
+session and control-plane process. POST it to
+`/v1/nodes/{node}/upgrade-heartbeat/confirm` with the independently
+observed invocation for rollback only. A successful response containing
+only the identifier means the original registration is pending. Wait a
+second before another poll. Each poll runs one database transaction.
+The database checks the administrator, session and configured maximum
+authentication age before the node lock and again after lock waits.
+A response carrying confirmation must match the registration and
+direction. A new invocation cannot take over a pending poll.
+
+Keep at most 64 registrations per process and one per node. The
+database slot remains authoritative across processes. Direct operator
+polls to the registering process. A lost process, uncertain response or
+expired handle requires recovery. Never retry registration automatically.
+These endpoints confer no permission to dispatch a service, reapply a
+grant, declare readiness or settle a terminal outcome. Production still
+requires a trusted source for the live installation review and a
+continuous hold on the node through release.

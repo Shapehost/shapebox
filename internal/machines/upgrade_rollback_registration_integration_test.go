@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/enrollment"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
@@ -54,10 +55,14 @@ func TestRollbackRegistration(t *testing.T) {
 	review.IntentRecord = record(req.Binding, 6)
 	req.RollbackIntentSHA256 = upgradeHistoryHash([]byte(review.IntentRecord))
 	review.Registration = req
+	operator := heartbeatTestOperator(t, f)
+	register := func(r rollbackRegistrationReview, request upgradegrant.RollbackHeartbeatRegistration) (func(context.Context, string) (upgradegrant.CoordinationResult, error), error) {
+		return reviewedUpgradeHeartbeat(f.db, operator, nil, &r).Register(f.ctx, operator, 0, upgradegrant.CoordinationRegistration{Rollback: &request})
+	}
 	refuse := func(t *testing.T, r rollbackRegistrationReview, request upgradegrant.RollbackHeartbeatRegistration) {
 		t.Helper()
 		before := f.settlementSnapshot(t)
-		if wait, err := prepareRollbackRegistration(f.ctx, f.db, actor, r, request); err == nil || wait != nil {
+		if wait, err := register(r, request); err == nil || wait != nil {
 			t.Fatal("unreviewed registration")
 		}
 		if f.settlementSnapshot(t) != before {
@@ -161,9 +166,12 @@ func TestRollbackRegistration(t *testing.T) {
 		req.RollbackIntentSHA256 = upgradeHistoryHash([]byte(review.IntentRecord))
 		review.Registration = req
 		review.Registration.Intent = req.Intent.In(time.FixedZone("operator", 7200))
-		wait, err := prepareRollbackRegistration(f.ctx, f.db, actor, review, req)
+		wait, err := register(review, req)
 		if err != nil || wait == nil {
 			t.Fatal("registration", count, err)
+		}
+		if got, err := wait(enrollment.WithHeartbeatPoll(f.ctx), id); !errors.Is(err, enrollment.ErrHeartbeatPending) || got != (upgradegrant.CoordinationResult{}) {
+			t.Fatal("single pending rollback poll", err)
 		}
 		f.postHeartbeat(t, []byte(`{"host_generation_sha256":"`+req.Generation+`","service_invocation_id":"`+id+`"}`))
 		ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
@@ -171,16 +179,17 @@ func TestRollbackRegistration(t *testing.T) {
 			if _, err := f.db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=false WHERE id=$1", actor); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := wait(ctx, id); !errors.Is(err, ErrUnauthorized) || got != (upgradegrant.RollbackHeartbeatConfirmation{}) {
+			if got, err := wait(ctx, id); !errors.Is(err, ErrUnauthorized) || got != (upgradegrant.CoordinationResult{}) {
 				t.Fatal("demotion after POST did not stop consumption", err)
 			}
 			if _, err := f.db.ExecContext(ctx, "UPDATE auth_users SET platform_admin=true WHERE id=$1", actor); err != nil {
 				t.Fatal(err)
 			}
 		}
-		got, err := wait(ctx, id)
+		result, err := wait(enrollment.WithHeartbeatPoll(ctx), id)
+		got := result.Rollback
 		cancel()
-		if err != nil || !got.Matches(req, id) || !got.AcceptedAt.Equal(f.review.HeartbeatAt) {
+		if err != nil || got == nil || result.Forward != nil || !got.Matches(req, id) || !got.AcceptedAt.Equal(f.review.HeartbeatAt) {
 			t.Fatal("unconfirmed rollback", err)
 		}
 	}

@@ -12068,3 +12068,31 @@ vet passed. Local host-stack reporting and generation deadline tests
 require Linux openat2 and could not run on macOS. The Linux interruption
 job requires eleven installed restart cases. Hosted execution, production
 transport, installed rollback and running resource continuity remain open.
+
+## Operator transport and hosted evidence on 26 December
+
+At base `dc45de749`, [operator HTTP coordination](../../design/upgrade-report.md#operator-http-transport)
+passed loopback tests with PostgreSQL 16.16 login and session checks.
+The issuer and node were simulated in the HTTP test. Both directions
+registered once, returned pending once and then confirmed. A different
+session of the same administrator, an overlapping registration, the
+wrong invocation shape and a repeated consume failed. The first
+isolation fixture used a future intent and correctly failed confirmation.
+The corrected fixture uses an intent one minute before registration.
+All 16 concurrent poll contenders together acquired one handle.
+
+Both registration suites and both enrollment confirmation suites passed
+separately under race detection against PostgreSQL 16.16. The databases
+were stopped and removed. Wire, client, coordinator, route inventory,
+step-up classification and ten decoder seeds passed under race detection.
+The inventory found 149 browser and 172 node routes. The full hosted
+authorization matrix and installed upgrade remain open. No live reviewer
+was configured.
+
+The [Linux service job](https://github.com/Shapehost/shapebox/actions/runs/51911322276/job/160497044549)
+on test merge `e35a9d3` passed the stopped-stack parser and both
+privileged node-account probes. The [separate-cluster restore job](https://github.com/Shapehost/shapebox/actions/runs/51908806064/job/160489049386)
+on test merge `35a6e66` passed source loss before release for control,
+missing store and integrity mismatch, both terminal abort cases and
+both fifth-failure cases. No restore target database remained. These
+fixtures do not establish installed recovery.

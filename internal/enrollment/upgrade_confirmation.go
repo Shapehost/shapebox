@@ -75,16 +75,28 @@ func confirmPost(slot []byte, previous int64, status string, fingerprint []byte,
 	return heartbeatSlot(committedPost, deadline, previous, a)
 }
 
+type heartbeatPollKey struct{}
+
+// ErrHeartbeatPending indicates an intact slot at its original sequence
+// after one locked observation. No other error permits another poll.
+var ErrHeartbeatPending = errors.New("heartbeat observation pending")
+
+// WithHeartbeatPoll limits a waiter to one database transaction. A short
+// operator request must never hold the HTTP connection for the startup window.
+func WithHeartbeatPoll(ctx context.Context) context.Context {
+	return context.WithValue(ctx, heartbeatPollKey{}, true)
+}
+
 // PrepareUpgradeHeartbeat is an internal transaction boundary for the
 // trusted issuer reviewer. The reviewer must bind this exact attempt to
 // independent installer evidence and issuer history under the supplied
 // locks. Never select the reviewer or its evidence from an agent request.
-func (s *Store) PrepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.HeartbeatAttempt, review func(context.Context, *sql.Tx) error) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error) {
-	if ctx == nil || !a.Valid() || review == nil {
+func (s *Store) PrepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.HeartbeatAttempt, authorize, review func(context.Context, *sql.Tx) error) (func(context.Context) (upgradegrant.HeartbeatConfirmation, error), error) {
+	if ctx == nil || !a.Valid() || authorize == nil || review == nil {
 		return nil, ErrInvalid
 	}
 	target := heartbeatTarget{a.Node, a.Certificate, a.Expires, a.Sequence, a.Generation}
-	wait, err := s.armHeartbeat(ctx, target, nil, review, func(deadline, baseline int64) []byte { return heartbeatSlot(waitingPost, deadline, baseline, a) })
+	wait, err := s.armHeartbeat(ctx, target, authorize, review, func(deadline, baseline int64) []byte { return heartbeatSlot(waitingPost, deadline, baseline, a) })
 	if err != nil {
 		return nil, err
 	}
@@ -108,8 +120,9 @@ type heartbeatTarget struct {
 }
 type heartbeatWait func(context.Context, func([]byte) []byte, func([]byte) bool) (time.Time, error)
 
-// Both protocols claim the same bounded slot. When administrator authority
-// is required, lock it before the node, then review the journal under both.
+// Both protocols claim the same bounded slot. Authorize locks the user
+// and session before the node and rechecks them in the same transaction
+// after blocking work. Review binds the journal under those locks.
 func (s *Store) armHeartbeat(ctx context.Context, a heartbeatTarget, authorize, review func(context.Context, *sql.Tx) error, arm func(int64, int64) []byte) (heartbeatWait, error) {
 	limit := time.Now().Add(180 * time.Second)
 	ctx, cancel := context.WithDeadline(ctx, limit)
@@ -122,10 +135,8 @@ func (s *Store) armHeartbeat(ctx context.Context, a heartbeatTarget, authorize, 
 	if err := migrations.LockUpgradeSchema(ctx, tx); err != nil {
 		return nil, err
 	}
-	if authorize != nil {
-		if err := authorize(ctx, tx); err != nil {
-			return nil, err
-		}
+	if err := authorize(ctx, tx); err != nil {
+		return nil, err
 	}
 	var baseline int64
 	var prior []byte
@@ -163,6 +174,9 @@ func (s *Store) armHeartbeat(ctx context.Context, a heartbeatTarget, authorize, 
 	if _, err = tx.ExecContext(ctx, "UPDATE nodes SET upgrade_heartbeat=$2 WHERE id=$1", a.Node, armed); err != nil {
 		return nil, err
 	}
+	if err := authorize(ctx, tx); err != nil {
+		return nil, err
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -193,6 +207,9 @@ func (s *Store) armHeartbeat(ctx context.Context, a heartbeatTarget, authorize, 
 			if !at.IsZero() {
 				return at, nil
 			}
+			if step.Value(heartbeatPollKey{}) == true {
+				return zero, ErrHeartbeatPending
+			}
 			select {
 			case <-step.Done():
 				return zero, step.Err()
@@ -214,13 +231,11 @@ func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a heartbeatTarget, 
 	defer tx.Rollback()
 	// Do not consume a registration on behalf of a former administrator.
 	// Preserve the same lock order on each poll, including the final one.
-	if authorize != nil {
-		if err := migrations.LockUpgradeSchema(ctx, tx); err != nil {
-			return zero, err
-		}
-		if err := authorize(ctx, tx); err != nil {
-			return zero, err
-		}
+	if err := migrations.LockUpgradeSchema(ctx, tx); err != nil {
+		return zero, err
+	}
+	if err := authorize(ctx, tx); err != nil {
+		return zero, err
 	}
 	var slot []byte
 	var sequence int64
@@ -240,7 +255,7 @@ func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a heartbeatTarget, 
 		return zero, ErrConflict
 	}
 	if sequence == baseline && bytes.Equal(slot, armed) {
-		return zero, nil
+		return zero, authorize(ctx, tx)
 	}
 	if sequence != a.Sequence || !bytes.Equal(slot, accepted) {
 		return zero, ErrConflict
@@ -261,6 +276,9 @@ func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a heartbeatTarget, 
 		return zero, ErrConflict
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE nodes SET upgrade_heartbeat=NULL WHERE id=$1", a.Node); err != nil {
+		return zero, err
+	}
+	if err := authorize(ctx, tx); err != nil {
 		return zero, err
 	}
 	if err = tx.Commit(); err != nil {

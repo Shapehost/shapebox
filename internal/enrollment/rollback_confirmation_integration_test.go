@@ -73,7 +73,7 @@ func TestRollbackHeartbeatConfirmation(t *testing.T) {
 		var authTx *sql.Tx
 		reviewed := false
 		wait, err := s.PrepareRollbackHeartbeat(ctx, r, func(ctx context.Context, tx *sql.Tx) error {
-			checkLock(t, ctx, false)
+			checkLock(t, ctx, authTx == tx)
 			authTx = tx
 			return nil
 		}, func(ctx context.Context, tx *sql.Tx) error {
@@ -94,7 +94,7 @@ func TestRollbackHeartbeatConfirmation(t *testing.T) {
 		Generation: r.Generation, Pending: upgradegrant.Pending{Authorization: r.Binding.AuthorizationSHA256, Plan: r.Binding.PlanSHA256},
 	}
 	wait := prepare(t)
-	if w, err := s.PrepareUpgradeHeartbeat(ctx, forward, allow); !errors.Is(err, ErrConflict) || w != nil {
+	if w, err := s.PrepareUpgradeHeartbeat(ctx, forward, allow, allow); !errors.Is(err, ErrConflict) || w != nil {
 		t.Fatal("forward registration replaced rollback", err)
 	}
 	if w, err := s.PrepareRollbackHeartbeat(ctx, r, allow, allow); !errors.Is(err, ErrConflict) || w != nil {
@@ -111,7 +111,7 @@ func TestRollbackHeartbeatConfirmation(t *testing.T) {
 
 	r.Sequence += 3
 	forward.Sequence = r.Sequence
-	fw, err := s.PrepareUpgradeHeartbeat(ctx, forward, allow)
+	fw, err := s.PrepareUpgradeHeartbeat(ctx, forward, allow, allow)
 	if err != nil {
 		t.Fatal(err)
 	}

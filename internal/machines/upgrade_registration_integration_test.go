@@ -6,12 +6,24 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/auth"
 	"github.com/shapehost/shapebox/internal/enrollment"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
+
+func heartbeatTestOperator(t *testing.T, f *upgradeSettlementCase) auth.Principal {
+	t.Helper()
+	p := terminalTestPrincipal(t, f.db, f.ctx, strings.Repeat("a", 32))
+	if err := f.db.QueryRowContext(f.ctx, `SELECT u.email,u.platform_admin,s.expires_at FROM auth_users u JOIN auth_sessions s ON u.id=s.user_id WHERE s.id=$1`, p.SessionID).Scan(&p.User.Email, &p.User.PlatformAdmin, &p.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
 
 func TestUpgradeRegistration(t *testing.T) {
 	f := upgradeSettlementWithValidity(t, 20*time.Minute)
@@ -35,10 +47,14 @@ func TestUpgradeRegistration(t *testing.T) {
 		TargetManifest: p.ManifestSHA256, TargetHelper: p.Artifacts.Helper,
 	}
 	review := upgradeRegistrationReview{Head: f.pin, Registration: request, ReviewUntil: f.review.ReviewUntil}
+	operator := heartbeatTestOperator(t, f)
+	register := func(r upgradeRegistrationReview, req upgradegrant.HeartbeatRegistration) (func(context.Context, string) (upgradegrant.CoordinationResult, error), error) {
+		return reviewedUpgradeHeartbeat(f.db, operator, &r, nil).Register(f.ctx, operator, time.Minute, upgradegrant.CoordinationRegistration{Forward: &req})
+	}
 	refuse := func(t *testing.T, r upgradeRegistrationReview, req upgradegrant.HeartbeatRegistration) {
 		t.Helper()
 		before := f.settlementSnapshot(t)
-		if wait, err := prepareUpgradeRegistration(f.ctx, f.db, r, req); err == nil || wait != nil {
+		if wait, err := register(r, req); err == nil || wait != nil {
 			t.Fatal("released unverified registration")
 		}
 		if f.settlementSnapshot(t) != before {
@@ -92,9 +108,44 @@ func TestUpgradeRegistration(t *testing.T) {
 	refuse(t, review, request)
 	// A fresh review still identifies the original grant by digest.
 	review.Head, f.review.Head = f.pin, f.pin
-	wait, err := prepareUpgradeRegistration(f.ctx, f.db, review, request)
+	snapshot := reviewedUpgradeHeartbeat(f.db, operator, &review, nil)
+	proposal := upgradegrant.CoordinationRegistration{Forward: &request}
+	for _, name := range []string{"wrong_session", "not_admin", "wrong_expiry", "negative_age", "expired_step_up", "revoked_session"} {
+		t.Run(name, func(t *testing.T) {
+			principal := operator
+			age := time.Minute
+			switch name {
+			case "wrong_session":
+				principal = heartbeatTestOperator(t, f)
+			case "not_admin":
+				principal.User.PlatformAdmin = false
+			case "wrong_expiry":
+				principal.ExpiresAt = principal.ExpiresAt.Add(time.Second)
+			case "negative_age":
+				age = -time.Second
+			case "expired_step_up":
+				age = time.Nanosecond
+			case "revoked_session":
+				principal = heartbeatTestOperator(t, f)
+				if _, err := f.db.ExecContext(f.ctx, "UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1", principal.SessionID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reviewer := snapshot
+			if name == "revoked_session" {
+				reviewer = reviewedUpgradeHeartbeat(f.db, principal, &review, nil)
+			}
+			if wait, err := reviewer.Register(f.ctx, principal, age, proposal); wait != nil || !errors.Is(err, ErrUnauthorized) {
+				t.Fatal("unverified operator registration", err)
+			}
+		})
+	}
+	wait, err := register(review, request)
 	if err != nil || wait == nil {
 		t.Fatal("registration", err)
+	}
+	if got, err := wait(enrollment.WithHeartbeatPoll(f.ctx), ""); !errors.Is(err, enrollment.ErrHeartbeatPending) || got != (upgradegrant.CoordinationResult{}) {
+		t.Fatal("single pending poll", err)
 	}
 	pair, err := json.Marshal(request.Pending)
 	if err != nil {
@@ -107,8 +158,18 @@ func TestUpgradeRegistration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
 	defer cancel()
-	got, err := wait(ctx)
-	if err != nil || !got.Matches(request.HeartbeatAttempt) || n.LastHeartbeat == nil || !got.AcceptedAt.Equal(*n.LastHeartbeat) {
+	if _, err := f.db.ExecContext(ctx, "UPDATE auth_sessions SET created_at=clock_timestamp()-interval '2 minutes' WHERE id=$1", operator.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := wait(enrollment.WithHeartbeatPoll(ctx), ""); !errors.Is(err, ErrUnauthorized) || got != (upgradegrant.CoordinationResult{}) {
+		t.Fatal("stale step-up consumed confirmation", err)
+	}
+	if _, err := f.db.ExecContext(ctx, "UPDATE auth_sessions SET created_at=clock_timestamp() WHERE id=$1", operator.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	result, err := wait(enrollment.WithHeartbeatPoll(ctx), "")
+	got := result.Forward
+	if err != nil || got == nil || result.Rollback != nil || !got.Matches(request.HeartbeatAttempt) || n.LastHeartbeat == nil || !got.AcceptedAt.Equal(*n.LastHeartbeat) {
 		t.Fatal("missing committed confirmation", err)
 	}
 	var voided bool
