@@ -12751,3 +12751,28 @@ must verify this diagnosis.
 The [unit job](https://github.com/Shapehost/shapebox/actions/runs/51947638738/job/160612099279)
 on that same revision reproduced both failures and passed the delayed
 cleanup case in 0.10 seconds.
+
+### Linux follow-up on 26 December
+
+At 2f2fd1621 the [unit job](https://github.com/Shapehost/shapebox/actions/runs/51949090488/job/160616743565)
+passed the isolated helper test, both executable drift cases, delayed
+cleanup and the compiled launcher. The [integration job](https://github.com/Shapehost/shapebox/actions/runs/51949090488/job/160616743726)
+also passed. At 0e29ea8f1 the [Linux release rehearsal](../../reports/android-qualification-2026-12-26.md#linux-release-and-plan-replay)
+verified extraction and replayed the disposable Android builder plan.
+Neither run exercised a retained installation.
+
+### S04 approval sessions on 26 December
+
+Six integration tests passed with the Go race detector on disposable
+PostgreSQL 16.16. The [session checks](../../design/teardown-inventory-issuer.md#approval-sessions-on-26-december)
+covered missing approvals, a single requester, swapped signatures,
+revocation, expiry and a successful attributed export. Both ordinary
+assignment and paired journal handoffs accepted independent sessions
+with the second administrator signing first. The collector rejected
+duplicate submissions and mismatched requests and held no database
+connection while signing.
+
+The existing simultaneous disclosure, lost commit reply and handoff
+refusal tests also passed. The fixture used two seeded sessions and
+local signing keys. Live authenticated transport, independent custody
+and the installed review under the original lock remain open.

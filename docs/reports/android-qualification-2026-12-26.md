@@ -165,3 +165,23 @@ No APK ran. Use only this probe from the old bundle.
    viewer measurements remain required.
 
 This scope grants no lease, registration, promotion or distribution approval.
+
+### Linux release and plan replay
+
+The [hosted rehearsal](https://github.com/Shapehost/shapebox/actions/runs/51949300601/job/160617377004)
+used revision `0e29ea8f1a3fc9d21a8ca3eff697ce2a52a24fd5`. It compared
+the two B.1 outputs, rechecked the build record and verified 17 extracted
+files. The wrong version was refused, the Linux release companion stayed
+unexecuted and the extractor removed scratch. The disposable planner
+reproduced the prepare receipt on verify.
+
+| Output | SHA-256 |
+| --- | --- |
+| Archive | `aa3c3dc086d8daa746a0f7a022d79d61ddde489fbad5e0ba51095a2c883b5973` |
+| Manifest | `a011292a64d97c246e01f9f225e6b6af96e2b2c2fb41d500525252b90d94be27` |
+| B.1 record | `0057b1c3f8ecc882d5760061aa41d0236873dc83090f16473a1591a82d2fd495` |
+| Disposable plan | `c7c688b6c5fe7e35e53ac5f85c46980cf36aad07d8ce692bbd4bd35d2be777ae` |
+
+These hashes identify one ephemeral run. No artifacts were retained for
+a disk build. A fresh run will generate a new disposable publisher and
+guest identity. No guest boot, registration or managed cycle took place.

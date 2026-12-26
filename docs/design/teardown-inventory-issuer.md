@@ -704,8 +704,10 @@ attached request against the pinned requester. It must identify that
 administrator and carry session authentication with a 32-character
 lowercase hexadecimal session ID. The second approver cannot substitute
 their session for the requester's. Private offline reviews may omit the
-request context. These checks enforce attribution consistency. A live
-endpoint would still need to authenticate the session.
+request context. A request carrying session attribution must use the
+[session approval round](../../internal/machines/teardown_sessions.go).
+There is no public export endpoint. Its future handler must authenticate
+each request independently and enforce the existing browser protections.
 
 1. Select one installation and cordoned node. Supply the two registered
    administrator identities and their Ed25519 verification keys through
@@ -746,6 +748,31 @@ also blocks disclosure. A session with asynchronous commits returns no inventory
 and leaves the audit head unchanged. After the setting is restored,
 concurrent attempts yield one release and one event.
 The test grants no deletion authority.
+
+#### Approval sessions on 26 December
+
+The issuer supplies the two registered keys and the exact statement.
+The collector receives a copy and submits the two detached signatures
+separately. Each submission needs an authenticated platform administrator
+whose identity and session match that request. Each slot accepts one
+signature. Neither slot can borrow the other session. The issuer seals
+one snapshot under the original requesting session. It holds no database
+connection while waiting. The offline signing callback cannot substitute
+for the collector on a request.
+
+For a session export the final transaction also pins the installation's
+`auth_sessions` table. It holds both matching rows for share through the
+audit append. Each session must still belong to its administrator, remain
+unrevoked and have the same expiry. The earlier of the two expiries and
+the inventory deadline limits the audit commit and return of the bytes.
+An audit request alone cannot authorize release. The assignment reader
+needs no new permissions.
+
+The [integration fixture](../../internal/machines/teardown_sessions_integration_test.go)
+seeds two session rows to keep the reviewed audit head stable and uses
+the authentication service to resolve each token. It supplies test keys
+and checks the resulting event. This leaves real administrator login,
+independent signing custody and installed teardown review open.
 
 #### Refreshing ordinary assignments after an export
 

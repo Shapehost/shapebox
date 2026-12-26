@@ -287,6 +287,8 @@ action or installed evidence.
    [paired comparisons](../../design/teardown-freshness.md#paired-comparison-witnesses-on-26-december)
    separate service enrollment observations from issuer challenges. Independent
    retention and direct review on an installed host remain open.
+   The [session checks](execution.md#s04-approval-sessions-on-26-december)
+   recheck both administrators in the disclosure transaction.
 2. **S08** must establish exclusive service ownership and installed
    interruption and rollback evidence. The [forward observations](../../design/upgrade-interruption-review.md#forward-observations-on-17-december-2026)
    and [backup checks](../../design/upgrade-interruption-review.md#reading-backup-and-live-files-on-17-december-2026)
@@ -328,7 +330,8 @@ action or installed evidence.
    100-cycle campaign. The [composition review](../../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
    reproduced the historical agents and found changed binaries in the
    current source. The [Linux build rehearsal](execution.md#linux-release-rehearsal-on-26-december)
-   covers release and plan verification. Build fresh disks. The Amsterdam receipt cannot be reused.
+   [passed on a hosted runner](../../reports/android-qualification-2026-12-26.md#linux-release-and-plan-replay).
+   Build fresh disks. The Amsterdam receipt cannot be reused.
 
 The release owner still needs to establish offline signing custody and
 independent verification. The [G0 decisions](../../reports/g0-decision-inputs-2026-12-16.md)
