@@ -63,6 +63,10 @@ WantedBy=multi-user.target
 			return
 		}
 		if started {
+			if t.Failed() {
+				status, _ := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=ExecMainCode,ExecMainStatus,Result,ActiveState,SubState")
+				logActivationFields(t, status)
+			}
 			stop, done := context.WithTimeout(ctx, 10*time.Second)
 			_, err := command(stop, ctl, "stop", name)
 			done()
@@ -163,7 +167,7 @@ func logActivationFields(t *testing.T, raw []byte) {
 		}
 		switch key {
 		case "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
-			"Result", "NRestarts", "Job", "Id", "Unit", "ControlPID", "MainPID", "ControlGroup", "InvocationID", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
+			"ExecMainCode", "ExecMainStatus", "Result", "NRestarts", "Job", "Id", "Unit", "ControlPID", "MainPID", "ControlGroup", "InvocationID", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
 			t.Logf("%s=%q", key, value)
 		}
 	}

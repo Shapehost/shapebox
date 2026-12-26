@@ -33,6 +33,12 @@ jobs:
           image=mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
           docker run --rm -v "$PWD:/src:ro" -w /src -v "$tmp:/out" -e CGO_ENABLED=0 "$image" \
             go test -buildvcs=false -mod=readonly -c -o /out/activation ./internal/serviceinstall
+          # Installed helpers have a provisioned numeric group. Refuse an
+          # occupied ID or name on this fresh runner.
+          group=notifyprobe61002
+          if getent group 61002 || getent group "$group"; then exit 1; fi
+          sudo groupadd --gid 61002 "$group"
+          trap 'rm -rf -- "$tmp"; test "$(getent group 61002 | cut -d: -f1)" = "$group" && sudo groupdel "$group"' EXIT
           sudo env SHAPEBOX_TEST_ACTIVATING=github-hosted-ubuntu-24.04 GITHUB_ACTIONS="$GITHUB_ACTIONS" ImageOS="$ImageOS" \
             "$tmp/activation" -test.v -test.timeout=90s -test.run '^TestUpgradeActivatingHelperLive$' | tee "$tmp/result"
           grep -q '^--- PASS: TestUpgradeActivatingHelperLive (' "$tmp/result"

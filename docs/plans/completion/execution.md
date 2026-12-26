@@ -12857,3 +12857,18 @@ At 70045b356 the [unit job](https://github.com/Shapehost/shapebox/actions/runs/5
 passed with the fixed request buffer. The [formatting check](https://github.com/Shapehost/shapebox/actions/runs/51953373896/job/160630037074)
 at f196488f3 flagged one line in the operator hard-link test. The changed
 Go files passed a local formatting check at ce4ee64c8.
+
+### Linux admission and Android inputs on 26 December
+
+At 5fd0c8141 the [activation fixture](https://github.com/Shapehost/shapebox/actions/runs/51955356086/job/160636327854)
+lost both the temporary process and service cgroup before the first
+membership check. The next fixture provisions the helper group on a
+disposable runner and reports the main process exit status on failure.
+The [host runtime guard](https://github.com/Shapehost/shapebox/actions/runs/51955356070/job/160636415940)
+also flagged the relocated host-wide lock acquisition. The inventory
+now identifies the acquiring function. Both reboot fence tests passed
+locally. No workspace lock exemption was added.
+
+The [Android inventory](../../reports/android-qualification-2026-12-26.md#input-inventory-before-a-new-allocation)
+matched all six inputs independent of the guest agent. A retained release
+and fresh disk build remain outstanding.

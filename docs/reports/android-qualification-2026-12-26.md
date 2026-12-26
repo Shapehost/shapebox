@@ -185,3 +185,19 @@ reproduced the prepare receipt on verify.
 These hashes identify one ephemeral run. No artifacts were retained for
 a disk build. A fresh run will generate a new disposable publisher and
 guest identity. No guest boot, registration or managed cycle took place.
+
+### Input inventory before a new allocation
+
+At 5fd0c8141 the [offline checker](../../scripts/lab/android_build_inputs.py)
+matched six of the seven required inputs. The upstream builder, kernel,
+[ReDroid archive](m6-redroid-archive-2026-12-14.md), text IME, BusyBox
+and launcher probe matched together. The check used the raw BusyBox
+binary streamed from the verified Ubuntu `6ubuntu3.1` package and the
+12,689-byte probe from the verified acceptance bundle. The Debian
+package itself has a different hash from the binary.
+
+The inventory returned 1 with `missing_release_record` for the guest
+agent. The previous Linux rehearsal retained no release. Recheck a
+fresh B.1 build against its separate record digest and supply that
+release directory to the same inventory before building new disks.
+This review ran no guest and incurred no allocation.

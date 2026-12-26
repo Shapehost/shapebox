@@ -25,7 +25,7 @@ var nonOwnerLockSites = map[string]string{
 	"internal/hostruntime/persistent_linux.go:persistentLock":                                      "primitive; callers are checked: fleet-directory locks or persistentProfileLock",
 	"internal/hostruntime/persistent_linux.go:persistentLockAt":                                    "primitive below a pinned workspace (SEC-90 slice 5f); only persistentProfileLockAt calls it",
 	"internal/hostruntime/lookup.go:lookup":                                                        "read-only smoke receipt lookup; writes nothing under the lock",
-	"internal/hostruntime/fleet_linux.go:fleetIdentityLock":                                        "host-global fleet identity lock under /run, not a workspace",
+	"internal/hostruntime/fleet_start_gate_linux.go:takeFleetStartLock":                            "host-global fleet identity lock under /run, not a workspace",
 	"internal/hostruntime/network_linux.go:smokeNetwork.preflight":                                 "host-global helper network lock under /run",
 	"internal/hostruntime/network_pool_linux.go:poolLock":                                          "host-global helper network lock under /run",
 	"internal/hostruntime/checkpoint_recovery_probe_linux.go:checkpointProbePoolLock":              "existing network ownership lock file, not a workspace",
