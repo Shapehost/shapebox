@@ -13320,3 +13320,18 @@ execution. The two positive cases compare the independently derived
 registration with the writer's after swap intent and helper start. The
 remaining cases include an identical-byte identity replacement and a
 changed cgroup inode. No installed heartbeat or release was exercised.
+
+## S04 independent enrollment reads on 26 December
+
+The [extended cold comparison](../../design/teardown-freshness.md#paired-comparison-witnesses-on-26-december)
+now provisions separate plan witnesses before disclosure. Each must
+answer 144 challenges through the initial comparison and another twelve
+during the final successful response after the fault probes. The runner
+requires separate evidence for both scenarios. Local assignment replay
+tests, shell syntax and Linux AMD64 integration test compilation passed.
+The joint Linux run and actual challenge totals remain pending. The
+extended issuer and direct enrollment observer still use simulated keys.
+
+The [machines job](https://github.com/Shapehost/shapebox/actions/runs/51971766704/job/160688092966)
+on `18e31160f` passed. That revision finished with 21 successful checks
+and one infrastructure skip.

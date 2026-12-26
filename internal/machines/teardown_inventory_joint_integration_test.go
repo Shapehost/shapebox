@@ -395,16 +395,16 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 			}
 			if detachedCold {
 				source, directNonces = fresh()
-				for i := range planSources {
-					planSources[i], planNonces[i] = fresh()
-				}
 			} else {
 				enrollment, baseline, _ := testAssignmentAuthority(t, db, pool, ctx, scope)
 				if baseline != tip {
 					t.Fatal("enrollment witness disagrees with issuer tip")
 				}
 				source = observer(enrollment)
-				planSources = [2]teardownReviewSource{source, source}
+			}
+			// Keep plan witnesses independent through both cold scenarios.
+			for i := range planSources {
+				planSources[i], planNonces[i] = fresh()
 			}
 			serviceSource, serviceNonces = fresh()
 		}
@@ -734,7 +734,7 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 				selected.Challenge = challenge.Nonce
 				before := len(nonces)
 				sig = exchangePairedChallenge(t, ctx, selected, authority, refreshSigner, "answer")
-				if detachedCold {
+				if cold {
 					for pos, seen := range planNonces {
 						if len(seen) != (i-5)*6*2 {
 							t.Fatal("missing enrollment observations", i, pos, len(seen))
@@ -756,6 +756,12 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 				t.Fatal("paired refresh failed", i, err)
 			}
 			send(jointtest.PairedRefreshResponse{Observation: observation, Signature: sig})
+		}
+		if cold {
+			if len(planNonces[0]) != 144 || len(planNonces[1]) != 144 || len(serviceNonces) != 72 {
+				t.Fatal("wrong cold enrollment counts", len(planNonces[0]), len(planNonces[1]), len(serviceNonces))
+			}
+			t.Logf("independent cold plan enrollment first=144 second=144 service=72 for %s", t.Name())
 		}
 		if detachedWitness {
 			// Five for release, two for recovery, seven plain replies
@@ -933,7 +939,16 @@ func jointInventoryRun(t *testing.T, child string, detachedCold bool, starts ...
 			changed.Qualified = &stale
 			challengeResponder(t, changed, authority, refreshSigner, "changed client")
 			for _, scenario := range []string{"pre-sign reference", "pre-sign selector", "late selector", "late anchor", "late envelope", "late scope", "answer"} {
+				before := [2]int{len(planNonces[0]), len(planNonces[1])}
 				challengeResponder(t, qualifiedInput, authority, refreshSigner, scenario)
+				if scenario == "answer" {
+					for pos, seen := range planNonces {
+						if len(seen) != before[pos]+12 {
+							t.Fatal("missing final enrollment comparisons", pos, before[pos], len(seen))
+						}
+					}
+					t.Logf("extended cold enrollment after fault probes first=%d second=%d", len(planNonces[0]), len(planNonces[1]))
+				}
 			}
 		}
 		noSign := func(context.Context, []byte) ([]byte, error) {

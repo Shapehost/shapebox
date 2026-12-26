@@ -1591,6 +1591,13 @@ the additional administrator demotion probes.
 | Second read for the same challenges | 72 | 144 |
 | Reopened service custody through pre-apply | 36 | 72 |
 
+Both cold runs also require separate enrollment witnesses for the
+first and second plan reads. The extended case retains the same two
+keys and replay directories throughout its fault probes. Its final
+successful response must consume twelve more challenges per key.
+Each key remains subject to the 256-challenge limit. The extended
+issuer and direct enrollment observer still use simulated witnesses.
+
 Both cold runs give the reopened service custodian
 its own [enrollment observer](../../internal/machines/teardown_joint_source_integration_test.go)
 before approval. Its separate key and replay ledger must account for two

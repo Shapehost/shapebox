@@ -291,7 +291,8 @@ action or installed evidence.
    [ordinary and mixed comparisons](../../design/teardown-freshness.md#detached-signing-for-ordinary-and-mixed-inventory-comparisons)
    use the same process boundary on Unix. The
    [paired comparisons](../../design/teardown-freshness.md#paired-comparison-witnesses-on-26-december)
-   separate service enrollment observations from issuer challenges. Independent
+   use separate enrollment witnesses for each plan read position and
+   the service in both cold scenarios. Independent
    retention and direct review on an installed host remain open.
    The [session checks](execution.md#s04-approval-sessions-on-26-december)
    recheck both administrators in the disclosure transaction. The

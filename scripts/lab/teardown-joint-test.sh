@@ -357,11 +357,13 @@ for restart in false true; do
 done
 grep -q 'detached enrollment observer verified both phases and withheld evidence without approval$' "$tmp/result"
 for scenario in detached extended; do
+  [[ $(grep -c "independent cold plan enrollment first=144 second=144 service=72 for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
   [[ $(grep -c "cold pair released with detached approvals for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
   [[ $(grep -c "service pre-apply refused after demotion and verified after restoration for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
   grep -Eq "^[[:space:]]+--- PASS: TestTeardownJointPairedInventory/$scenario [(]" "$tmp/result"
 done
 grep -q 'paired Linux review used 221 witness processes for TestTeardownJointPairedFixture$' "$tmp/result"
+grep -Eq 'extended cold enrollment after fault probes first=[0-9]+ second=[0-9]+$' "$tmp/result"
 grep -q 'cold enrollment challenges direct=78 first=144 second=144 service=72$' "$tmp/result"
 grep -q 'detached cold comparison completed with 72 service enrollment challenges through pre-apply$' "$tmp/result"
 for history in Warm FourOwner; do
