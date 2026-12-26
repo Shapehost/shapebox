@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -240,6 +242,82 @@ func TestRestoredObservationListener(t *testing.T) {
 			if !o.serving || o.serveObservations(retry, listener, ready, owns) == nil || retry.Err() != nil ||
 				checks != before || probes != tc.probes || readyCalls != wantReadyCalls {
 				t.Fatal("reused listener or waited for another connection")
+			}
+		})
+	}
+}
+
+func TestObservationListenerPreflight(t *testing.T) {
+	for _, fault := range []string{
+		"valid", "nil_socket", "closed", "wrong_key", "missing_peer", "no_node", "node_server", "node_client",
+		"canceled", "close_during_ready", "cancel_during_ready", "refused", "mutate_roots", "mutate_identity",
+	} {
+		t.Run(fault, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			socket, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			journalOK(t, err)
+			defer socket.Close()
+			client, server := custodyTLSFixture(t)
+			l := UpgradeListener{
+				Listener: socket, Identity: server.Certificates[0], Roots: server.ClientCAs,
+				Peer: sha256.Sum256(client.Certificates[0].Certificate[0]),
+			}
+			local := sha256.Sum256(l.Identity.Certificate[0])
+			roots := l.Roots.Clone()
+			enrolled := sha256.Sum256([]byte("node"))
+			switch fault {
+			case "nil_socket":
+				l.Listener = nil
+			case "closed":
+				journalOK(t, socket.Close())
+			case "wrong_key":
+				l.Identity.PrivateKey = client.Certificates[0].PrivateKey
+			case "missing_peer":
+				l.Peer = [32]byte{}
+			case "no_node":
+				enrolled = [32]byte{}
+			case "node_client":
+				enrolled = l.Peer
+			case "node_server":
+				enrolled = local
+			case "canceled":
+				cancel()
+			}
+			pinned, pinErr := pinObservationListener(ctx, l, enrolled)
+			calls := 0
+			err = l.withObservationReady(ctx, enrolled, func(context.Context) error {
+				calls++
+				switch fault {
+				case "close_during_ready":
+					journalOK(t, socket.Close())
+				case "cancel_during_ready":
+					cancel()
+				case "refused":
+					return ErrRecoveryRequired
+				case "mutate_identity":
+					l.Identity.Certificate[0][0] ^= 1
+				case "mutate_roots":
+					cert, err := x509.ParseCertificate(client.Certificates[0].Certificate[0])
+					journalOK(t, err)
+					l.Roots.AddCert(cert)
+				}
+				return nil
+			})
+			switch fault {
+			case "valid", "mutate_identity", "mutate_roots":
+				if err != nil || pinErr != nil || calls != 1 || pinned.Listener != socket || pinned.Peer != l.Peer ||
+					!pinned.Roots.Equal(roots) || sha256.Sum256(pinned.Identity.Certificate[0]) != local {
+					t.Fatal("lost listener snapshot", err, pinErr, calls)
+				}
+			case "close_during_ready", "cancel_during_ready", "refused":
+				if pinErr != nil || calls != 1 || err != ErrRecoveryRequired {
+					t.Fatal("readiness survived failure", err, pinErr, calls)
+				}
+			default:
+				if pinErr != ErrRecoveryRequired || !reflect.DeepEqual(pinned, UpgradeListener{}) || calls != 0 || err != ErrRecoveryRequired {
+					t.Fatal("invalid listener reached readiness", err, pinErr, calls)
+				}
 			}
 		})
 	}

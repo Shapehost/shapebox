@@ -13562,3 +13562,18 @@ copy interruptions. The [node job](https://github.com/Shapehost/shapebox/actions
 passed all seven applied stop restart cases. This resolves the hosted
 execution question for those fixtures. The [ownership boundary](../../reports/launch-cancellation-2026-12-16.md#ownership-boundary-on-26-december)
 has separate checks. LNX-24 and LNX-25 remain open for installed evidence.
+
+## S08 listener readiness on 27 December
+
+The independent observation supervisor checks its borrowed TCP socket,
+server identity and client trust before sampling the source fleet.
+It copies the public certificate chain and trust pool, checks the socket
+again before publishing the source digest and after the callback, then
+checks the restored registration before dispatch. A failure during
+readiness invalidates the attempt. The caller retains the socket and
+signer. These checks do not prove that the remote operator can connect.
+
+The [Linux fixtures](../../../internal/serviceinstall/upgrade_restore_observation_listener_linux_test.go)
+cover invalid sockets and keys, reuse of the enrolled identity, callback
+failure, cancellation and changes to the caller's trust material.
+Installed supervision, interruption and recovery still require proof.

@@ -139,6 +139,8 @@ require_pass TestRestoredIdentity/{node,plan,authorization,ca,server,pending,ack
 require_pass TestCaptureRestoredFleetSource{,/success,/wrong_generation,/drift,/first_owner,/second_owner,/stale_clock,/canceled}
 require_pass TestRestoredFleetSource{,/reused_pid,/installation,/plan,/generation,/boot,/capacity,/executable,/digest,/unpinned,/invocation,/invalid_invocation}
 require_pass TestRestoredFleetSource/{zero_capture,capture_at_start,capture_after_start,equal_ticks,older_restart}
+require_pass TestObservationListenerPreflight TestObservationListenerPreflight/{valid,nil_socket,closed,wrong_key,missing_peer,no_node,node_server,node_client}
+require_pass TestObservationListenerPreflight/{canceled,close_during_ready,cancel_during_ready,refused,mutate_roots,mutate_identity}
 require_pass TestRestoredObservationListener/{missing_owner,lost_before_ready,lost_during_ready,lost_before_first,lost_before_second,lost_before_third,lost_during_first,lost_during_second,lost_during_third}
 require_pass TestRestoredObservationListener TestRestoredObservationListener/{success,ready_refused,wrong_ready_registration,second_process_drift,third_generation_drift,marker_during_first_read,wrong_registration,canceled}
 require_pass TestUpgradeStageObserver/{wait_release,wait_failure,wait_canceled,wait_reentrant,wait_scope}

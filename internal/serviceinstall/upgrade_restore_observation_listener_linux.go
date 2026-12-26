@@ -9,6 +9,33 @@ import (
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
+// Check the borrowed socket and copy public trust material before permitting
+// shutdown. The supervisor retains the signer and the listener. Neither end
+// of the operator connection may use the enrolled node's certificate.
+func pinObservationListener(ctx context.Context, l UpgradeListener, enrolled [32]byte) (UpgradeListener, error) {
+	if upgradeReviewExpired(ctx) || enrolled == ([32]byte{}) || l.Peer == enrolled {
+		return UpgradeListener{}, ErrRecoveryRequired
+	}
+	cfg, err := l.config(upgradegrant.ObservationALPN)
+	if err != nil || sha256.Sum256(cfg.Certificates[0].Certificate[0]) == enrolled || upgradeReviewExpired(ctx) {
+		return UpgradeListener{}, ErrRecoveryRequired
+	}
+	l.Identity, l.Roots = cfg.Certificates[0], cfg.ClientCAs
+	return l, nil
+}
+
+func (l UpgradeListener) withObservationReady(ctx context.Context, enrolled [32]byte, ready func(context.Context) error) error {
+	if ready == nil {
+		return ErrRecoveryRequired
+	}
+	pinned, err := pinObservationListener(ctx, l, enrolled)
+	if err != nil || ready(ctx) != nil {
+		return ErrRecoveryRequired
+	}
+	_, err = pinObservationListener(ctx, pinned, enrolled)
+	return err
+}
+
 // Run in the independent supervisor before permitting source shutdown.
 // sourceReady permits shutdown after the original fleet sample. The later
 // ready signal belongs to the restored helper. Cancel the bounded lifetime
@@ -21,6 +48,10 @@ func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, g
 		return ErrRecoveryRequired
 	}
 	pinned, err := input.pin(reviewed)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	listener, err = pinObservationListener(ctx, listener, pinned.enrolled)
 	if err != nil {
 		return ErrRecoveryRequired
 	}
@@ -63,10 +94,13 @@ func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, g
 				defer mu.Unlock()
 				return !upgradeReviewExpired(ctx) && !upgradeReviewExpired(c) && pinned.roots.intact() && lease.Intact() && pinned.protected(c) == nil
 			}
-			if pinned.stages.bindSource(current, source, live) != nil {
-				return ErrRecoveryRequired
+			announce := func(c context.Context) error {
+				if pinned.stages.bindSource(c, source, live) != nil {
+					return ErrRecoveryRequired
+				}
+				return sourceReady(c)
 			}
-			if sourceReady(current) != nil || !live(current) {
+			if listener.withObservationReady(current, pinned.enrolled, announce) != nil || !live(current) {
 				pinned.stages.fail()
 				return ErrRecoveryRequired
 			}
@@ -126,11 +160,10 @@ func (o *modernObservation) serveObservations(ctx context.Context, l UpgradeList
 	defer cancel()
 	step, stop := context.WithDeadline(step, o.registration.Expires)
 	defer stop()
-	cfg, err := l.config(upgradegrant.ObservationALPN)
-	if err != nil || l.Peer == o.registration.Certificate || sha256.Sum256(cfg.Certificates[0].Certificate[0]) == o.registration.Certificate {
+	l, err = pinObservationListener(step, l, o.registration.Certificate)
+	if err != nil {
 		return ErrRecoveryRequired
 	}
-	l.Identity, l.Roots = cfg.Certificates[0], cfg.ClientCAs
 	// Only now can the supervisor allow the installer to dispatch the node.
 	if l.ServeObservationReady(step, o.registration, func(current context.Context) error {
 		if !o.state.intact(o.evidence.proof) || !owns(current, o.helper.process) || ready(current) != nil || !owns(current, o.helper.process) || !o.state.intact(o.evidence.proof) {
