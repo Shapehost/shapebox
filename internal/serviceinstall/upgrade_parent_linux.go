@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // Only the error determines admission. The separate exit flag reports
@@ -16,10 +18,23 @@ import (
 // return. No installed command is exposed until provisioning is available.
 func (l *installedLifetime) runChild(binary *os.File, args []string, input []byte,
 	serve func(context.Context, installedStagePeer) error, expected string) (cleanExit bool, result error) {
+
+	if expected == "" {
+		return false, ErrRecoveryRequired
+	}
+	raw, err := l.exchangeChild(binary, args, input, serve)
+	if raw != expected {
+		return false, ErrRecoveryRequired
+	}
+	return true, err
+}
+
+// Raw output on refusal is for rehearsal diagnostics only.
+func (l *installedLifetime) exchangeChild(binary *os.File, args []string, input []byte, serve func(context.Context, installedStagePeer) error) (raw string, result error) {
 	l.mu.Lock()
 	if l.started || !l.live() {
 		l.mu.Unlock()
-		return false, ErrRecoveryRequired
+		return "", ErrRecoveryRequired
 	}
 	l.started, l.running = true, true
 	l.mu.Unlock()
@@ -28,16 +43,16 @@ func (l *installedLifetime) runChild(binary *os.File, args []string, input []byt
 		l.running = false
 		l.mu.Unlock()
 	}()
-	if serve == nil || expected == "" || len(args) == 0 || len(input) > 128<<10 || l.intact(l.forward) != nil {
-		return false, ErrRecoveryRequired
+	if serve == nil || len(args) == 0 || len(input) > 128<<10 || l.intact(l.forward) != nil {
+		return "", ErrRecoveryRequired
 	}
 	stamp, err := upgradeLauncherStamp(binary)
 	if err != nil {
-		return false, ErrRecoveryRequired
+		return "", ErrRecoveryRequired
 	}
 	parent, child, err := newUpgradeSupervisor(l.ctx, l.scope.reviewed, l.scope.boot)
 	if err != nil {
-		return false, ErrRecoveryRequired
+		return "", ErrRecoveryRequired
 	}
 	defer func() {
 		if parent.Close() != nil || !l.live() {
@@ -47,7 +62,7 @@ func (l *installedLifetime) runChild(binary *os.File, args []string, input []byt
 	defer child.Close()
 	socket, stage, err := newStageSocketPair()
 	if err != nil {
-		return false, ErrRecoveryRequired
+		return "", ErrRecoveryRequired
 	}
 	defer stage.Close()
 	defer socket.Close()
@@ -73,7 +88,7 @@ func (l *installedLifetime) runChild(binary *os.File, args []string, input []byt
 	var out, diagnostics boundedOutput
 	cmd.Stdout, cmd.Stderr = &out, &diagnostics
 	if !intact() || upgradeReviewExpired(l.forward) || cmd.Start() != nil {
-		return false, ErrRecoveryRequired
+		return "", ErrRecoveryRequired
 	}
 	defer func() {
 		if cmd.ProcessState == nil {
@@ -92,9 +107,42 @@ func (l *installedLifetime) runChild(binary *os.File, args []string, input []byt
 	beforeWait := intact()
 	waitErr := cmd.Wait()
 	afterWait := intact()
-	cleanExit = waitErr == nil && diagnostics.buf.Len() == 0 && out.buf.String() == expected
-	if !cleanExit || !admitted || !beforeWait || !afterWait || l.intact(l.forward) != nil {
-		return cleanExit, ErrRecoveryRequired
+
+	if waitErr != nil || diagnostics.buf.Len() != 0 {
+		return "", ErrRecoveryRequired
 	}
-	return cleanExit, nil
+	raw = out.buf.String()
+	if !admitted || !beforeWait || !afterWait || l.intact(l.forward) != nil {
+		return raw, ErrRecoveryRequired
+	}
+	return raw, nil
+}
+
+// The independent owner retains the grant, listener and image through
+// return. No command handler is registered until both sides are provisioned.
+func launchInstalledUpgrade(owner context.Context, binary *os.File, grant *upgradeLaunchGrant, reviewed, plan, observation string, forward time.Time, input installedObservationInput, protect func(context.Context, bool) error, listener UpgradeListener, ready func(context.Context) error) (terminal upgradegrant.Terminal, result error) {
+	scope, err := installedLaunchScope(reviewed, plan, observation, forward)
+	if err != nil || ready == nil || protect == nil || input.protected == nil || input.stages != nil {
+		return terminal, ErrRecoveryRequired
+	}
+	l, err := newInstalledLifetime(owner, scope, grant)
+	if err != nil {
+		return terminal, ErrRecoveryRequired
+	}
+	defer func() {
+		if l.Close() != nil || upgradeReviewExpired(owner) || !time.Now().Before(scope.forward) {
+			terminal, result = upgradegrant.Terminal{}, ErrRecoveryRequired
+		}
+	}()
+	raw, err := l.exchangeChild(binary, []string{"installed-upgrade-child"}, scope.ticket(), func(ctx context.Context, peer installedStagePeer) error {
+		return serveInstalledObservations(ctx, peer, reviewed, plan, observation, input, protect, listener, ready)
+	})
+	if err != nil {
+		return terminal, ErrRecoveryRequired
+	}
+	terminal, err = scope.response(plan, raw)
+	if err != nil || l.intact(l.forward) != nil {
+		return upgradegrant.Terminal{}, ErrRecoveryRequired
+	}
+	return terminal, nil
 }

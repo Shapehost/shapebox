@@ -128,12 +128,22 @@ func (g *coldRestartGuest) pty(q guestpty.Request) *guestpty.Result {
 // the generation-1 start command kept, so the test can drive stop and start.
 func coldRestartFixture(t *testing.T) (*eventFixture, *machines.Store, *x509.Certificate, auth.Principal, string, machines.Command, machines.RuntimeObservation, *terminalrelay.Broker) {
 	t.Helper()
+	return coldRestartSource(t, false)
+}
+
+func coldRestartSource(t *testing.T, snapshot bool) (*eventFixture, *machines.Store, *x509.Certificate, auth.Principal, string, machines.Command, machines.RuntimeObservation, *terminalrelay.Broker) {
+	t.Helper()
 	f := newEventFixture(t)
 	p, e := f.service.Authenticate(f.ctx, f.token)
 	if e != nil {
 		t.Fatal(e)
 	}
 	manifest := map[string]string{"architecture": "amd64", "helper": strings.Repeat("1", 64), "firecracker": strings.Repeat("2", 64), "jailer": strings.Repeat("3", 64), "kernel": strings.Repeat("4", 64), "rootfs": strings.Repeat("5", 64), "data_disk": strings.Repeat("6", 64)}
+	diskMiB := int64(1536)
+	if snapshot {
+		manifest["initrd"] = strings.Repeat("9", 64)
+		diskMiB = 4096 // Hold the stopped source, snapshot and fork together.
+	}
 	raw, _ := json.Marshal(manifest)
 	policy := strings.Repeat("c", 32)
 	if _, e = f.db.ExecContext(f.ctx, `INSERT INTO node_artifact_policies(id,issuer_user_id,request_key,pool,manifest,manifest_sha256) VALUES($1,$2,$1,'lab',$3,repeat('e',64))`, policy, p.User.ID, string(raw)); e != nil {
@@ -151,7 +161,7 @@ func coldRestartFixture(t *testing.T) (*eventFixture, *machines.Store, *x509.Cer
 	}
 	s := machines.NewStoreWithSigner(f.db, signer)
 	f.handler.machines = s
-	if e = s.ConfigureCapacity(f.ctx, p.User.ID, "node-a", machines.Capacity{VCPUs: 4, MemoryMiB: 1536, DiskMiB: 1536}); e != nil {
+	if e = s.ConfigureCapacity(f.ctx, p.User.ID, "node-a", machines.Capacity{VCPUs: 4, MemoryMiB: 1536, DiskMiB: diskMiB}); e != nil {
 		t.Fatal(e)
 	}
 	if e = s.ConfigureQuota(f.ctx, p.User.ID, f.project, machines.Quota{Pool: "lab", Machines: 4, VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}); e != nil {

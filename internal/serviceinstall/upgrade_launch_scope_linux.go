@@ -6,6 +6,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/fsidentity"
 	"github.com/shapehost/shapebox/internal/installer"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // Compare the entire value against the independent owner's scope. Matching
@@ -52,4 +53,26 @@ func installedLaunchScope(reviewed, plan, observation string, forward time.Time)
 		return zero, ErrRecoveryRequired
 	}
 	return s, nil
+}
+
+// A public comparison value. No ticket field grants authority or selects a path.
+func (s upgradeLaunchScope) ticket() []byte {
+	return []byte("shapebox/installed-upgrade/v1\n" + s.reviewed + "\n" + s.boot + "\n" + s.observation + "\n" + s.forward.UTC().Format(time.RFC3339Nano) + "\n")
+}
+
+func (s upgradeLaunchScope) confirms(plan string, terminal upgradegrant.Terminal) bool {
+	var p upgradeJournalPlan
+	return terminal.Valid() && terminal.Plan == s.reviewed && canonicalUpgradeRecord(plan, &p) && p.Version == 1 &&
+		hash([]byte(plan)) == s.reviewed && terminal.Authorization == p.Binding.AuthorizationSHA256
+}
+
+func (s upgradeLaunchScope) response(plan, raw string) (upgradegrant.Terminal, error) {
+	terminal, ok := upgradegrant.ParseTerminal([]byte(raw))
+	if ok && s.confirms(plan, terminal) {
+		encoded, err := json.Marshal(terminal)
+		if err == nil && string(encoded) == raw {
+			return terminal, nil
+		}
+	}
+	return upgradegrant.Terminal{}, ErrRecoveryRequired
 }
