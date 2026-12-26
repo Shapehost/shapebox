@@ -13,6 +13,7 @@ The installed comparison remains open.
 | --- | --- | --- |
 | Interruption and restart | A mismatched deletion reply leaves the original body and key on disk. A reopened client sends identical bytes and accepts a replay. The open dashboard page keeps the same key across bad replies, HTTP 408 and 429. | Correlate a single operation, machine and assignment across API, dashboard and CLI after each approved interruption. |
 | Stop or delete admission | Both clients require the requested machine, correct envelope and a usable operation distinct from create. A malformed retained reply is withheld without another POST. | Compare the three surfaces' operation IDs and confirm the selected operation survives a page change. |
+| Checkpoint admission | The CLI and dashboard check discovery identity and select the operation for the requested action on replay. | Compare the original operation and source with the API after a later command and a page change. |
 | Access change | Loss of management permission blocks cached output. Mixed project rows and mismatched operation snapshots fail. | Switch projects and revoke access during an active watch. Check each visible page and subsequent replay for foreign rows. |
 | Active to history | A stopped machine with deletion requested stays active. An SSE notification triggers a fresh operation read. After success the fixture returns an empty active list and an observed deleted history row. | Delete concurrently with pagination. Refresh both views and compare observed state and lifecycle ID with the API. |
 | Stale observation and holds | Both single-page and combined output preserve false runtime freshness and checkpoint and cold source hold flags. | Compare runtime freshness and hold labels with actual reservations, disk charges and node evidence. |
@@ -200,3 +201,24 @@ envelope while nested state retains case-sensitive keys and rejects
 exact duplicate names after decoding. Three focused race runs, both
 CLI and userclient race suites and both userclient vet modes passed.
 This does not change ordinary browser JSON parsing.
+
+### Checkpoint admission on 25 December
+
+The [client tests](../../internal/userclient/checkpoint_admission_test.go)
+cover suspend, resume, deletion, resume abort, suspend abort, collection
+and discovery cancellation. The CLI withholds mismatched cached replies.
+A malformed live reply leaves the durable key and body available for a
+retry after reopening. Resume, resume abort and collection also compare
+the manifest source with discovery. A fresh suspend must begin in discovery.
+Replay can return a later state.
+
+The [dashboard tests](../../internal/httpapi/assets_test.mjs) cover an
+abort replay with a later cleanup command, retry with identical bytes and
+the separate damage fence ticket. Damage-fenced deletion has no ordinary
+cleanup operation to follow.
+
+The [PostgreSQL lifecycle fixture](../../internal/httpapi/soak_lifecycle_integration_test.go)
+verified the admitted suspend operation against the database, cancelled
+discovery by checkpoint ID and checked the retired checkpoint and restored
+running state. The HTTP handler and store ran locally with simulated node
+observations. The installed three-surface comparison remains open.
