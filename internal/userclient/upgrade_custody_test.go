@@ -308,7 +308,7 @@ func TestUpgradeOperatorEndpointExchange(t *testing.T) {
 			}
 			defer dir.Close()
 			r := ex.reviewed.Rollback
-			reader := serviceinstall.OperatorPinClient{Node: r.Node, Plan: r.Binding.PlanSHA256, Open: cfg.Custodian.openCustody}
+			reader := serviceinstall.OperatorPinClient{Node: r.Node, Plan: r.Binding.PlanSHA256, Open: cfg.Custodian.OpenCustody}
 			archive := reader.Archive(dir)
 			archive.Publish = nil
 			endpointRead, operatorRead := listenExchange(t, ctx, "confirmation.test", upgradegrant.ConfirmationALPN)
@@ -343,6 +343,9 @@ func TestUpgradeConfirmationReader(t *testing.T) {
 	ex := newOperatorExchange(t, ctx, "rollback")
 	e, _ := listenExchange(t, ctx, "confirmation.test", upgradegrant.ConfirmationALPN)
 	local := sha256.Sum256(e.Identity.Certificate[0])
+	if err := e.Prepare(nil); err == nil {
+		t.Fatal("accepted nil endpoint pin set")
+	}
 	for _, name := range []string{"missing", "empty", "duplicate", "peer", "local", "enrolled_peer", "enrolled_local", "expired", "future", "invalid", "unbounded", "canceled"} {
 		t.Run(name, func(t *testing.T) {
 			r := *ex.reviewed.Rollback

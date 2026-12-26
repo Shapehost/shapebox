@@ -10,16 +10,18 @@ import (
 // The supervisor supplies independent restored-source pins and a reader for
 // the operator's committed confirmation. The installer never selects the
 // archive path or supplies proposed heartbeat values to either callback.
-func newInstalledOperator(ctx context.Context, listener UpgradeListener, await func(context.Context) (modernRestartObserver, error), confirmation func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error), archive rollbackWitnessArchive) (*installedOperator, error) {
-	if upgradeReviewExpired(ctx) || await == nil || confirmation == nil || !archive.ready(ctx) {
+func newInstalledOperator(ctx context.Context, channels witnessChannels, await func(context.Context) (modernRestartObserver, error)) (*installedOperator, error) {
+	archive, bind, err := channels.prepare(ctx)
+	if err != nil || await == nil {
 		return nil, ErrRecoveryRequired
 	}
+	listener := channels.listener
 	cfg, err := listener.config(upgradegrant.OperatorALPN)
 	if err != nil || upgradeReviewExpired(ctx) {
 		return nil, ErrRecoveryRequired
 	}
 	listener.Identity, listener.Roots = cfg.Certificates[0], cfg.ClientCAs
-	op := &installedOperator{listener: listener, witness: archive, load: archive.load}
+	op := &installedOperator{enrolled: channels.enrolled, listener: listener, witness: archive, load: archive.load}
 	op.observer = func(step context.Context) (modernRestartObserver, error) {
 		var zero modernRestartObserver
 		if upgradeReviewExpired(step) || !archive.ready(step) {
@@ -30,6 +32,10 @@ func newInstalledOperator(ctx context.Context, listener UpgradeListener, await f
 		if err != nil || upgradeReviewExpired(step) || o.operator != nil || o.retain != nil ||
 			!r.Valid() || r.Node != archive.node || r.Binding.PlanSHA256 != archive.plan ||
 			!op.separate(r.Certificate) || !archive.ready(step) {
+			return zero, ErrRecoveryRequired
+		}
+		confirmation, err := bind(r)
+		if err != nil || upgradeReviewExpired(step) {
 			return zero, ErrRecoveryRequired
 		}
 		// Check the stopped source before arming. Dispatch takes its own
@@ -63,7 +69,7 @@ func newInstalledOperator(ctx context.Context, listener UpgradeListener, await f
 
 // Check the locked, authenticated node and plan before allowing shutdown.
 // The independent registration does not exist until rollback is selected.
-func (o *installedOperator) rollbackReady(ctx context.Context, node, plan string) bool {
-	return o != nil && o.observer != nil && o.load != nil && o.witness.node == node &&
+func (o *installedOperator) rollbackReady(ctx context.Context, node, plan string, enrolled [32]byte) bool {
+	return o != nil && enrolled != ([32]byte{}) && o.enrolled == enrolled && o.observer != nil && o.load != nil && o.witness.node == node &&
 		o.witness.plan == plan && o.available() && o.witness.ready(ctx)
 }

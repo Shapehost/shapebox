@@ -154,7 +154,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 				return ErrRecoveryRequired
 			}
 			source := s.modernSource(pins.manifestSHA256)
-			if len(rows) == 0 || !a.operator.rollbackReady(ctx, verified.NodeID, reviewed) {
+			if len(rows) == 0 || !a.operator.rollbackReady(ctx, verified.NodeID, reviewed, h.certificate) {
 				return ErrRecoveryRequired
 			}
 			h.rollback = installedModernRollback{source, upgradeIssuerHead{len(rows), hash([]byte(rows[len(rows)-1]))}, a.operator.rollback}

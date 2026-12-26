@@ -13,6 +13,7 @@ import (
 // the peer pin and independent local observation sources outside the plan.
 // This type carries no control-plane session or operator credentials.
 type installedOperator struct {
+	enrolled [32]byte
 	listener UpgradeListener
 	witness  rollbackWitnessArchive
 	observer func(context.Context) (modernRestartObserver, error)

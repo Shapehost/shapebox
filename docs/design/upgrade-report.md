@@ -1846,7 +1846,15 @@ identity with read access. The listener can wait while the operator
 publishes. The file and directory must remain stable throughout the
 subsequent read, including the two checks of the remote digest.
 
-Prepare the [reader](../../internal/userclient/upgrade_endpoint.go)
+Before shutdown the [installed witness](../../internal/serviceinstall/upgrade_witness_channels.go)
+takes copies of the confirmation and witness custody identities and
+trust roots. It checks all four connection pairs against each other
+and the enrollment pin. The supervisor provides only public pins for
+operator custody. Locked preflight compares enrollment with the actual
+node identity, alongside the node and plan. After rollback selection,
+bind the reader to the independent registration for the restored cgroup.
+
+Prepare the [reader](../../internal/serviceinstall/upgrade_endpoint.go)
 with the witness's own reviewed registration. Reserve both leaf pins
 for the installer connection, both for operator custody and the pins
 of any other roles. Keep the enrolled certificate separate. Each

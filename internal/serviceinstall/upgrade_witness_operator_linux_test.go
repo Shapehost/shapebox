@@ -54,17 +54,11 @@ func TestInstalledWitnessOperator(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer dir.Close()
-			archive := rollbackWitnessArchive{
-				dir: dir, node: r.Node, plan: r.Binding.PlanSHA256,
-				publish: func(context.Context, string) error {
-					t.Fatal("published before review")
-					return nil
-				},
-				current: func(context.Context) (string, error) {
-					t.Fatal("loaded before review")
-					return "", nil
-				},
+			endpoint := func() UpgradeEndpoint {
+				c, s := custodyTLSFixture(t)
+				return UpgradeEndpoint{Address: socket.Addr().String(), ServerName: c.ServerName, Roots: c.RootCAs, Identity: c.Certificates[0], Peer: sha256.Sum256(s.Certificates[0].Certificate[0])}
 			}
+			channels := witnessChannels{dir: dir, node: r.Node, plan: r.Binding.PlanSHA256, confirmation: endpoint(), custody: endpoint(), enrolled: r.Certificate, operatorCustody: [2][32]byte{{2}, {3}}}
 			confirmation := func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error) {
 				t.Fatal("requested confirmation before review")
 				return upgradegrant.RollbackHeartbeatConfirmation{}, nil
@@ -98,23 +92,24 @@ func TestInstalledWitnessOperator(t *testing.T) {
 			case "no_await":
 				await = nil
 			case "no_confirmation":
-				confirmation = nil
+				channels.confirmation = UpgradeEndpoint{}
 			case "no_archive":
-				archive.dir = nil
+				channels.dir = nil
 			case "bad_node":
-				archive.node = ""
+				channels.node = ""
 			case "bad_plan":
-				archive.plan = ""
+				channels.plan = ""
 			case "no_publish":
-				archive.publish = nil
+				channels.custody.Identity.PrivateKey = nil
 			case "no_current":
-				archive.current = nil
+				channels.custody.Peer = [32]byte{}
 			case "canceled":
 				cancel()
 			default:
 				reject = false
 			}
-			op, err := newInstalledOperator(ctx, listener, await, confirmation, archive)
+			channels.listener = listener
+			op, err := newInstalledOperator(ctx, channels, await)
 			if calls != 0 {
 				t.Fatal("constructor awaited a restart")
 			}
@@ -127,7 +122,7 @@ func TestInstalledWitnessOperator(t *testing.T) {
 			if err != nil || !op.available() || op.observer == nil || op.load == nil {
 				t.Fatalf("incomplete operator, error=%v", err)
 			}
-			if !op.rollbackReady(ctx, r.Node, r.Binding.PlanSHA256) || op.rollbackReady(ctx, strings.Repeat("b", 32), r.Binding.PlanSHA256) || op.rollbackReady(ctx, r.Node, hash(nil)) {
+			if !op.rollbackReady(ctx, r.Node, r.Binding.PlanSHA256, r.Certificate) || op.rollbackReady(ctx, strings.Repeat("b", 32), r.Binding.PlanSHA256, r.Certificate) || op.rollbackReady(ctx, r.Node, hash(nil), r.Certificate) || op.rollbackReady(ctx, r.Node, r.Binding.PlanSHA256, [32]byte{9}) {
 				t.Fatal("wrong locked attempt accepted or reviewed attempt refused")
 			}
 			wantCalls := 1
@@ -149,14 +144,14 @@ func TestInstalledWitnessOperator(t *testing.T) {
 				cancel()
 				wantCalls = 0
 			case "late_archive":
-				if err := os.WriteFile(filepath.Join(path, archive.plan+".health"), nil, 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(path, channels.plan+".health"), nil, 0600); err != nil {
 					t.Fatal(err)
 				}
 				wantCalls = 0
 			case "prewired_confirmation":
 				candidate.operator = confirmation
 			case "prewired_retention":
-				candidate.retain = archive.retain
+				candidate.retain = op.witness.retain
 			case "bad_registration":
 				candidate.registration.Sequence = 0
 			case "wrong_node":
@@ -168,7 +163,7 @@ func TestInstalledWitnessOperator(t *testing.T) {
 			case "enrolled_server":
 				candidate.registration.Certificate = local
 			}
-			if wantCalls == 0 && op.rollbackReady(ctx, r.Node, r.Binding.PlanSHA256) {
+			if wantCalls == 0 && op.rollbackReady(ctx, r.Node, r.Binding.PlanSHA256, r.Certificate) {
 				t.Fatal("stale archive or cancellation accepted before shutdown")
 			}
 			got, err := op.observer(ctx)

@@ -13092,3 +13092,15 @@ Linux AMD64 vet and test compilation passed for all three packages.
 A trusted supervisor still needs to provision independent identities,
 bind the reader to the installed observer and demonstrate the entire
 rollback under exclusive service control.
+
+**S08 · Installed witness channels.** The
+[constructor](../../../internal/serviceinstall/upgrade_witness_operator_linux.go)
+now prepares the two pinned clients before shutdown and binds the
+confirmation read after independent selection of the restored registration.
+The local fixture passed 25 refusal cases and completed a confirmation
+read, witness publication and read-only recovery over loopback TLS after
+the caller changed both original identities and trust pools. Operator
+endpoint and review regressions, Linux AMD64 vet and test compilation
+passed. The Linux constructor tests still require hosted execution. The
+private constructor has no production launcher yet. This leaves service
+exclusion, real provisioning and the installed rollback drill open.
