@@ -47,7 +47,13 @@ func heartbeatSlot(phase byte, deadline, baseline int64, a upgradegrant.Heartbea
 // Called only after lockIdentity. An unrelated first accepted post discards
 // the slot without changing the ordinary heartbeat's validation policy.
 func confirmPost(slot []byte, previous int64, status string, fingerprint []byte, leaf *x509.Certificate, n Node, raw json.RawMessage, generation *string, field json.RawMessage) []byte {
-	if len(slot) != slotSize || slot[0] != waitingPost || status != "active" || generation == nil {
+	if len(slot) != slotSize || status != "active" || generation == nil {
+		return nil
+	}
+	if slot[0] == waitingRollback {
+		return confirmRollbackPost(slot, previous, fingerprint, leaf, n, raw, *generation)
+	}
+	if slot[0] != waitingPost {
 		return nil
 	}
 	deadline := int64(binary.BigEndian.Uint64(slot[1:]))
@@ -77,6 +83,34 @@ func (s *Store) PrepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 	if ctx == nil || !a.Valid() || review == nil {
 		return nil, ErrInvalid
 	}
+	target := heartbeatTarget{a.Node, a.Certificate, a.Expires, a.Sequence, a.Generation}
+	wait, err := s.armHeartbeat(ctx, target, nil, review, func(deadline, baseline int64) []byte { return heartbeatSlot(waitingPost, deadline, baseline, a) })
+	if err != nil {
+		return nil, err
+	}
+	return func(step context.Context) (upgradegrant.HeartbeatConfirmation, error) {
+		at, err := wait(step, func(armed []byte) []byte {
+			return heartbeatSlot(committedPost, int64(binary.BigEndian.Uint64(armed[1:])), int64(binary.BigEndian.Uint64(armed[9:])), a)
+		}, func(raw []byte) bool { return a.Pending.MatchesCapabilities(raw, a.Generation) })
+		if err != nil {
+			return upgradegrant.HeartbeatConfirmation{}, err
+		}
+		return upgradegrant.HeartbeatConfirmation{Attempt: a, AcceptedAt: at}, nil
+	}, nil
+}
+
+type heartbeatTarget struct {
+	Node        string
+	Certificate [32]byte
+	Expires     time.Time
+	Sequence    int64
+	Generation  string
+}
+type heartbeatWait func(context.Context, func([]byte) []byte, func([]byte) bool) (time.Time, error)
+
+// Both protocols claim the same bounded slot. When administrator authority
+// is required, lock it before the node, then review the journal under both.
+func (s *Store) armHeartbeat(ctx context.Context, a heartbeatTarget, authorize, review func(context.Context, *sql.Tx) error, arm func(int64, int64) []byte) (heartbeatWait, error) {
 	limit := time.Now().Add(180 * time.Second)
 	ctx, cancel := context.WithDeadline(ctx, limit)
 	defer cancel()
@@ -87,6 +121,11 @@ func (s *Store) PrepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 	defer tx.Rollback()
 	if err := migrations.LockUpgradeSchema(ctx, tx); err != nil {
 		return nil, err
+	}
+	if authorize != nil {
+		if err := authorize(ctx, tx); err != nil {
+			return nil, err
+		}
 	}
 	var baseline int64
 	var prior []byte
@@ -117,8 +156,10 @@ func (s *Store) PrepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 		return nil, ErrConflict
 	}
 	deadline := now.Add(180 * time.Second).UnixMicro()
-	armed := heartbeatSlot(waitingPost, deadline, baseline, a)
-	accepted := heartbeatSlot(committedPost, deadline, baseline, a)
+	armed := arm(deadline, baseline)
+	if len(armed) != slotSize {
+		return nil, ErrInvalid
+	}
 	if _, err = tx.ExecContext(ctx, "UPDATE nodes SET upgrade_heartbeat=$2 WHERE id=$1", a.Node, armed); err != nil {
 		return nil, err
 	}
@@ -130,15 +171,19 @@ func (s *Store) PrepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return func(step context.Context) (upgradegrant.HeartbeatConfirmation, error) {
-		var zero upgradegrant.HeartbeatConfirmation
+	return func(step context.Context, commit func([]byte) []byte, matches func([]byte) bool) (time.Time, error) {
+		var zero time.Time
+		accepted := commit(armed)
+		if len(accepted) != slotSize {
+			return zero, ErrInvalid
+		}
 		if step == nil {
 			return zero, ErrInvalid
 		}
 		step, cancel := context.WithDeadline(step, limit)
 		defer cancel()
 		for {
-			at, err := s.consumeUpgradeHeartbeat(step, a, armed, accepted, baseline, now, time.UnixMicro(deadline))
+			at, err := s.consumeUpgradeHeartbeat(step, a, armed, accepted, baseline, now, time.UnixMicro(deadline), matches)
 			if err != nil {
 				return zero, err
 			}
@@ -146,7 +191,7 @@ func (s *Store) PrepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 				return zero, step.Err()
 			}
 			if !at.IsZero() {
-				return upgradegrant.HeartbeatConfirmation{Attempt: a, AcceptedAt: at}, nil
+				return at, nil
 			}
 			select {
 			case <-step.Done():
@@ -160,7 +205,7 @@ func (s *Store) PrepareUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 // A zero time with no error means the original registration is still pending.
 // Take the row lock before sampling the clock so a blocked reader cannot
 // consume a confirmation using a timestamp from before the lock wait.
-func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a upgradegrant.HeartbeatAttempt, armed, accepted []byte, baseline int64, from, until time.Time) (time.Time, error) {
+func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a heartbeatTarget, armed, accepted []byte, baseline int64, from, until time.Time, matches func([]byte) bool) (time.Time, error) {
 	var zero time.Time
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -202,7 +247,7 @@ func (s *Store) consumeUpgradeHeartbeat(ctx context.Context, a upgradegrant.Hear
 	if err != nil {
 		return zero, err
 	}
-	if !a.Pending.MatchesCapabilities(raw, a.Generation) {
+	if !matches(raw) {
 		return zero, ErrConflict
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE nodes SET upgrade_heartbeat=NULL WHERE id=$1", a.Node); err != nil {

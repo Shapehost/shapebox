@@ -1390,3 +1390,25 @@ acknowledgement cannot serve this purpose. Missing proof, a second restart
 or disagreement leaves recovery pending. The legacy exception remains
 limited to its independently pinned source. This protocol still needs
 end-to-end implementation and installed evidence.
+
+### Restored restart confirmation in PostgreSQL
+
+The [rollback registration](../../internal/upgradegrant/rollback_heartbeat.go)
+separates the signed source digest from the expected restored generation.
+The [store](../../internal/enrollment/rollback_confirmation.go) requires
+an administrator authorization callback before locking the node and an
+issuer review callback under that lock. Both must succeed in the same
+transaction. The coordinator must supply trusted implementations and
+independently verify the rollback journal, grant and latest issuer state.
+
+Forward and restored registrations contend for the same 49-byte slot.
+Phases 3 and 4 reserve and commit rollback evidence. The first digest
+binds the registration, deadline and baseline. The second binds those
+bytes to the actual node, certificate, expiry, sequence, generation and
+systemd invocation. Both the original capabilities and inventory must
+agree on the generation and `service_invocation_id`. Even a null
+`service_upgrade` disqualifies that POST. The verifier compares the
+commitment using independent restart observations and consumes it once.
+An unmatched commitment stays reserved until superseded by a later
+heartbeat or expiry. None of these transitions grants readiness.
+The installed agent and administrator transport still need integration.

@@ -12021,3 +12021,31 @@ probe to resource continuity and checking restored startup remain open.
 The [Linux timing job](https://github.com/Shapehost/shapebox/actions/runs/51908175212/job/160487052627)
 at test merge `7ab19e534` ran all 39 boot timing tests without failure
 or skip. This covers the Linux staging fixture only.
+
+## Rollback heartbeat and stack comparison on 26 December
+
+At base `2b7d57649` the [installer comparison](../../../internal/serviceinstall/upgrade_report_generation.go)
+now derives the expected full digest from the signed plan and fresh
+delegation for forward and restored helpers. The private health check
+requires continuity before and after the stopped stack probe and across
+the journal append. Production entry points remain held. Linux health
+cases require hosted execution. Both comparison tests passed locally
+under race detection and Linux AMD64 vet passed for serviceinstall.
+
+The [rollback confirmation](../../design/upgrade-report.md#restored-restart-confirmation-in-postgresql)
+and capability parser passed race tests. On PostgreSQL 16.16, separate
+store instances registered and committed an ordinary heartbeat. Both
+forward and restored confirmation suites passed under race detection.
+Seven restored cases rejected the wrong generation, missing invocation,
+null marker, pending marker, intervening sequence, second post and wrong
+restart. An initial test tried to replace an unmatched commitment. The
+test now verifies the conflict and sends the next ordinary heartbeat
+before reusing the slot. The database was stopped and removed. This
+exercise used test authorization callbacks and no installed services.
+
+A six-zone hourly Scaleway catalog check found no stock for the prepared
+Amsterdam EPYC 8124P configuration. Paris SSD inventory differs from
+that configuration and lacks the independent NVMe device required by
+[L18](../../runbooks/lw18-two-host-lab.md). The available Amsterdam
+EPYC 8434P had low stock at €1.562 per hour. This observation establishes
+neither two-host availability nor runtime qualification. No order was placed.
