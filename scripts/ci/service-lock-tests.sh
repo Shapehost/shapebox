@@ -293,6 +293,9 @@ require_pass TestUpgradeFreezerBinding/{forward_unchanged,wait_grant_expired} \
   TestUpgradeFreezerBinding/{freeze,thaw}_{request_changed,grant_expired,intent_replaced,journal_replaced,DATA_unlocked}
 
 require_pass TestUpgradeForwardObservations TestUpgradeStoppedResourceContinuity
+require_pass TestRestoredResourceContinuity TestRestoredResourceContinuity/{swap_intent,helper_started,swapped,helper_verified,pending,reopen,broken_link} \
+  TestRestoredResourceContinuity/{missing_intent,forward_reader,old_group,device,other_group,candidate,old_process} \
+  TestRestoredResourceContinuity/{copied_source,changed_stamp,other_invocation,other_process,late_process,late_limit,late_journal}
 require_pass TestUpgradeForwardObservations/policy_{only,drift,invalid,limit}
 require_pass TestUpgradeForwardObservations/unmanaged_group
 require_pass TestUpgradeForwardObservations/forwarding_{present,absent,missing,unexpected,wrong_path,busy,frozen,appeared,replaced,thread}

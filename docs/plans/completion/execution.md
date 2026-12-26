@@ -12143,3 +12143,16 @@ overflow before parsing either message. The complete HTTP and audit
 unit packages passed under race detection, including the body guard
 and endless-stream seeds. Both HTTP integration tests passed again on
 PostgreSQL 16.16 with the simulated reviewer.
+
+## Restored resource continuity on 26 December
+
+The private Stage 1 callback now compares the source process, cgroup
+and rollback journal around the node-account probe. The Linux AMD64
+installer test binary cross-compiled and the service test script passed
+Bash syntax validation. The script requires all 21 cases in
+[TestRestoredResourceContinuity](../../../internal/serviceinstall/upgrade_restored_continuity_linux_test.go)
+including both permitted predecessors, an altered executable stamp,
+a different invocation, changed limits and loss of the rollback intent.
+Execution on Linux remains pending. These simulated observations do
+not establish an installed rollback. The live writer still needs the
+locked callback, running generation check and independent confirmation.

@@ -1482,3 +1482,19 @@ does not end observation. Each poll retains its own cancellation and
 inherits the original deadline. Observation loss interrupts database
 waits and prevents the caller from receiving confirmation. If the
 commit outcome is uncertain, keep the node on hold for recovery.
+
+### Resource continuity for the restored helper
+
+The [stopped resource check](../../internal/serviceinstall/upgrade_continuity_linux.go)
+accepts a rollback intent linked to either `swap_intent` or
+`helper_started` for the active writer. Both agent markers must be
+absent. In the second case the earlier helper start belongs to the
+failed target. The observer checks the restored source executable,
+a later process start and a fresh helper cgroup inode on the original
+device. Both samples around each node-account probe must match the
+Stage 1 invocation, process and resource limits. A change to the
+journal invalidates the observation.
+
+The writer still needs to supply the locked journal and recheck live
+files and marker absence. Keep the node on hold until the full running
+generation matches and the control plane confirms the restored restart.
