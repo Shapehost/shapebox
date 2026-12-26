@@ -93,6 +93,27 @@ def check_counter(cycle, prior, boot):
             'Broken managed counter continuity')
 
 
+def check_ledger_growth(receipt, previous, growth):
+    # internal/labnetwork/client.go appends one compact JSON object plus LF
+    # per sequence. All fields are fixed width within a run except the
+    # sequence and the optional fractional seconds of the UTC timestamp.
+    fields = ('version', 'run_id', 'sequence', 'payload_bytes', 'payload_sha256',
+              'response_sha256', 'committed_at', 'mac')
+    require(set(receipt) == set(fields), 'Unexpected ledger receipt fields')
+    current = receipt['sequence']
+    row_bytes = len(canonical(receipt)) + 1
+    fixed = row_bytes - len(str(current)) - len(receipt['committed_at'])
+    skipped = current - previous - 1
+    # Each skipped number contributes one digit per power of ten it
+    # reaches. Count whole ranges, even for a gap of nearly 200,000 rows.
+    digits = sum(max(0, current - max(previous + 1, 10**i))
+                 for i in range(len(str(MAX_NETWORK_REQUESTS))))
+    minimum = row_bytes + skipped * (fixed + 20) + digits
+    # RFC3339Nano adds either nothing or a dot and one to nine digits.
+    extra = growth - minimum
+    require(0 <= extra <= 10 * skipped and extra != 1, 'Invalid ledger byte growth')
+
+
 def check_cycles(product, proof):
     managed, network = product['managed_checkpoint'], product['checkpoint_network']
     run = proof['run_id']
@@ -154,7 +175,7 @@ def check_cycles(product, proof):
             seq, size = client['sequence'], receipt['payload_bytes']
             require(type(receipt['version']) is int and receipt['version'] == 1
                     and re.fullmatch('[0-9a-f]{64}', receipt['mac'])
-                    and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z', receipt['committed_at'])
+                    and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{0,8}[1-9])?Z', receipt['committed_at'], re.ASCII)
                     and positive(seq) and sequence < seq <= MAX_NETWORK_REQUESTS
                     and positive(client['ledger_bytes']) and length < client['ledger_bytes'] <= MAX_NETWORK_LEDGER_BYTES
                     and re.fullmatch('[0-9a-f]{64}', client['ledger_sha256'])
@@ -166,6 +187,7 @@ def check_cycles(product, proof):
                 require(positive(count) and count == seq * size
                         and receipt[key] == digest(payload(run, seq, direction, size)),
                         'Invalid deterministic receipt')
+            check_ledger_growth(receipt, sequence, client['ledger_bytes'] - length)
             sequence, length, payload_size = seq, client['ledger_bytes'], size
     # Each stream already pins its process across all cycles. The fixture
     # starts three concurrent guest services, in this order, before suspend.

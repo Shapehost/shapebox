@@ -315,9 +315,10 @@ Each successful observation must match the [scheduled backup sequence](../../int
 in order, with each required stage appearing once. The sequence starts
 with `configuration`, `backup`, `verify_files` and `verify_restore`.
 Encrypted backups add `seal` before `record`. A configured custody
-identity adds `key_identity` after `record`. A configured offsite hook requires sealing
-and adds `offsite` even if it failed or timed out. Its duration counts
-toward the estimate without establishing a successful copy.
+identity adds `key_identity` after `record`. A configured offsite hook requires
+sealing. The scheduler records `offsite` followed by `recheck_seal` even
+if the hook fails or times out. Both durations count toward the estimate.
+The recheck verifies the local seal and cannot establish that the copy succeeded.
 `retention` must come last. An incomplete sequence at any observation
 withholds the schedule estimate and objective judgment. The observer
 reads current settings separately from the last backup status. After
@@ -368,8 +369,8 @@ it is sent or run.
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
 | `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `ce0cdf63ea927407ec07019ac6e1fffd1dd2d6f184d1f9cec903b92028039d55` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
-| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `5f669a463a7f0280798b6c2fbcf2ba2bf36854ae0a6d885ece41859f812f4018` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `fa5fdfeee409f3cba4c7f86d295e559bc9811ae5fef256c6289761d18a8281e5` |
+| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `82bfe134611336524af616c8603ae8017890c49692ce2eb8b9c939b2c7dc064b` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `5d516779755dd3261075940426e4e2f57e24650c230bd1227c5dee074dfef28c` |
 
 ## Disposable local comparison
 

@@ -39,13 +39,16 @@ func validSnapshotRead(data []byte, resource, project, id string) bool {
 			Publications []struct {
 				Publication reference `json:"publication"`
 			} `json:"publications"`
-			Restores []struct {
+			NextRestoreBefore *string `json:"next_restore_before"`
+			Restores          []struct {
 				Machine     string `json:"machine_id"`
 				Operation   string `json:"operation_id"`
 				Publication string `json:"publication_id"`
 			} `json:"restores"`
 		}
-		if json.Unmarshal(data, &view) != nil || view.Project != project || view.Snapshots == nil || view.Publications == nil || view.Restores == nil {
+		// Omission ends the history. An explicit null is not a cursor.
+		view.NextRestoreBefore = new(string)
+		if json.Unmarshal(data, &view) != nil || view.NextRestoreBefore == nil || view.Project != project || view.Snapshots == nil || view.Publications == nil || view.Restores == nil || len(view.Restores) > 1024 {
 			return false
 		}
 		for _, row := range view.Snapshots {
@@ -58,8 +61,12 @@ func validSnapshotRead(data []byte, resource, project, id string) bool {
 				return false
 			}
 		}
+		// The page is chronological, so the first operation bounds older rows.
+		if next := *view.NextRestoreBefore; next != "" && (!ValidRestoreBefore(next) || len(view.Restores) == 0 || view.Restores[0].Operation != next) {
+			return false
+		}
 		for _, row := range view.Restores {
-			if !identifier.MatchString(row.Machine) || !identifier.MatchString(row.Operation) || !identifier.MatchString(row.Publication) {
+			if row.Operation == id || !identifier.MatchString(row.Machine) || !identifier.MatchString(row.Operation) || !identifier.MatchString(row.Publication) {
 				return false
 			}
 		}
