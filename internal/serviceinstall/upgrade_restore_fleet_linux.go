@@ -3,10 +3,9 @@ package serviceinstall
 import (
 	"context"
 	"encoding/json"
-
-	"github.com/shapehost/shapebox/internal/fsidentity"
 	"strings"
 
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 

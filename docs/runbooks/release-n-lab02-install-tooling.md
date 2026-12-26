@@ -713,12 +713,12 @@ Use private 0600 inputs, fresh absolute output directories and a trusted
 parent with no concurrent writers. In Bash, using the default OpenSSL path,
 prepare the policy, capacity and quota together. Initialize the array once.
 
-~~~bash
+```bash
 umask 077
 review=(--fixture "$FIXTURE" --approval-sha256 "$APPROVAL_SHA256"
         --replay-sha256 "$REVIEW_SHA256" --tools "$TOOLS"
         --plan-verifier "$PLAN_VERIFIER" --candidate-metadata "$META")
-~~~
+```
 
 For a Linux AMD64
 release, append `review+=(--linux-go "$LINUX_GO")` after defining the
