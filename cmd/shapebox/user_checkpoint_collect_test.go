@@ -43,7 +43,7 @@ func TestRunUserCheckpointCollectDispatch(t *testing.T) {
 			return
 		}
 		mutations.Add(1)
-		w.Write([]byte(`{"checkpoint":{"id":"accepted"}}`))
+		w.Write([]byte(`{"checkpoint":{"id":"checkpoint1","project_id":"project1","machine_id":"machine1","discovery":{"checkpoint_id":"checkpoint1","source":{"machine_id":"machine1","project_id":"project1","start_operation_id":"start","suspend_operation_id":"suspend"}},"collect_command":{"machine_id":"machine1","operation_id":"collect1","target":{"manifest":{"source":{"machine_id":"machine1","project_id":"project1","start_operation_id":"start","suspend_operation_id":"suspend"},"checkpoint_id":"checkpoint1"}}}},"replayed":false}`))
 	}))
 	defer server.Close()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -67,7 +67,7 @@ func TestRunUserCheckpointCollectDispatch(t *testing.T) {
 	if err = run(args, &out); err != nil {
 		t.Fatal(err)
 	}
-	if mutations.Load() != 1 || !bytes.Contains(out.Bytes(), []byte(`"accepted"`)) {
+	if mutations.Load() != 1 || !bytes.Contains(out.Bytes(), []byte(`"collect1"`)) {
 		t.Fatal("dispatch did not return accepted response")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -64,6 +65,18 @@ type InventorySummary struct {
 	Rows      int64 `json:"rows"`
 	Sequences int   `json:"sequences"`
 }
+
+func (inv Inventory) summary() (InventorySummary, bool) {
+	s := InventorySummary{Tables: len(inv.Tables), Sequences: len(inv.Sequences)}
+	for _, t := range inv.Tables {
+		if t.Rows < 0 || t.Rows > math.MaxInt64-s.Rows {
+			return InventorySummary{}, false
+		}
+		s.Rows += t.Rows
+	}
+	return s, true
+}
+
 type Stage struct {
 	Name   string `json:"name"`
 	Millis int64  `json:"duration_ms"`
@@ -265,10 +278,11 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 	if err != nil {
 		return m, refuse("inventory", err.Error())
 	}
-	for _, t := range inv.Tables {
-		m.Inventory.Rows += t.Rows
+	summary, ok := inv.summary()
+	if !ok {
+		return m, refuse("inventory", "invalid inventory row count")
 	}
-	m.Inventory.Tables, m.Inventory.Sequences = len(inv.Tables), len(inv.Sequences)
+	m.Inventory = summary
 
 	clock.begin("dump")
 	dump := filepath.Join(o.Output, dumpFile)

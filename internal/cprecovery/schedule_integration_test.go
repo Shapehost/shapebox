@@ -160,6 +160,11 @@ func TestScheduledBackupCycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := v.Manifest
+		// Keep the tampered inventory internally consistent so only a real restore detects it.
+		var ok bool
+		if m.Inventory, ok = inv.summary(); !ok {
+			t.Fatal("invalid fixture inventory")
+		}
 		sum, n, err := hashProtected(filepath.Join(tampered, inventoryFile))
 		if err != nil {
 			t.Fatal(err)
@@ -383,14 +388,33 @@ func TestDropScratchRequiresNameAndOID(t *testing.T) {
 		}
 		return ok
 	}
-	if dropScratch(ctx, admin, name, oid+1) || !exists(name) {
+	if dropScratch(ctx, admin, name, oid+1) == nil || !exists(name) {
 		t.Fatal("scratch database dropped under a different OID")
 	}
-	if dropScratch(ctx, admin, "template1", oid) || !exists("template1") {
+	if dropScratch(ctx, admin, "template1", oid) == nil || !exists("template1") {
 		t.Fatal("another database dropped with the scratch OID")
 	}
-	if dropScratch(ctx, admin, currentName, oid) || !exists(currentName) {
+	if dropScratch(ctx, admin, currentName, oid) == nil || !exists(currentName) {
 		t.Fatal("maintenance database dropped with the scratch OID")
+	}
+	// A live session must prevent cleanup. Capture the server condition
+	// without exposing its localized message or terminating the client.
+	cfg, err := pgx.ParseConfig(os.Getenv("SHAPEBOX_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal("invalid fixture connection")
+	}
+	cfg.Database = name
+	busy := stdlib.OpenDB(*cfg)
+	defer busy.Close()
+	if busy.PingContext(ctx) != nil {
+		t.Fatal("scratch session unavailable")
+	}
+	refusal := dropScratch(ctx, admin, name, oid)
+	if refusal == nil || !strings.Contains(refusal.Error(), "Drop SQLSTATE 55006") || !strings.Contains(refusal.Error(), name) || !exists(name) || busy.PingContext(ctx) != nil {
+		t.Fatal("unverified busy database", refusal)
+	}
+	if err := busy.Close(); err != nil {
+		t.Fatal("scratch session close failed")
 	}
 	// The original name can disappear while the database and restored
 	// contents still exist. Never certify cleanup or follow a rename.
@@ -399,13 +423,13 @@ func TestDropScratchRequiresNameAndOID(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+renamed) })
-	if dropScratch(ctx, admin, name, oid) || !exists(renamed) {
+	if dropScratch(ctx, admin, name, oid) == nil || !exists(renamed) {
 		t.Fatal("renamed scratch database was dropped or reported gone")
 	}
 	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatal(err)
 	}
-	if dropScratch(ctx, admin, name, oid) || !exists(name) || !exists(renamed) {
+	if dropScratch(ctx, admin, name, oid) == nil || !exists(name) || !exists(renamed) {
 		t.Fatal("cleanup accepted a reused scratch name")
 	}
 	if _, err := admin.ExecContext(ctx, "DROP DATABASE "+name); err != nil {
@@ -414,10 +438,10 @@ func TestDropScratchRequiresNameAndOID(t *testing.T) {
 	if _, err := admin.ExecContext(ctx, "ALTER DATABASE "+renamed+" RENAME TO "+name); err != nil {
 		t.Fatal(err)
 	}
-	if !dropScratch(ctx, admin, name, oid) || exists(name) {
+	if dropScratch(ctx, admin, name, oid) != nil || exists(name) {
 		t.Fatal("scratch database not dropped by its own name and OID")
 	}
-	if !dropScratch(ctx, admin, name, oid) {
+	if dropScratch(ctx, admin, name, oid) != nil {
 		t.Fatal("absence of both name and OID should be idempotent")
 	}
 }
