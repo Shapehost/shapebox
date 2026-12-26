@@ -26,6 +26,7 @@ func profileFixture(t *testing.T, retry bool) request {
 func initrdFixture(t *testing.T, retry bool, initrdSHA string) request {
 	t.Helper()
 	g := transitiontest.QualificationLane()
+	g.ResourceEnvelope = nil
 	g.Kernel = "6.8.0-155-generic #155-Ubuntu SMP"
 	shape := hostruntime.AndroidRuntimeShape()
 	g.RuntimeProfile = &shape
@@ -109,6 +110,86 @@ func TestQualificationProfile(t *testing.T) {
 	}
 }
 
+func rehashQualification(t *testing.T, c *capture) {
+	t.Helper()
+	c.Receipt = transitiontest.QualificationReceipt(*c.Receipt.HostGeneration, c.Challenge)
+	c.Generation = c.Receipt.GenerationSHA256
+	c.ChallengeGeneration = c.Generation
+	c.ReceiptSHA = marshaledDigest(t, c.Receipt)
+}
+
+func resourceFixture(t *testing.T) request {
+	t.Helper()
+	return withResources(t, fixture(t))
+}
+
+func withResources(t *testing.T, in request) request {
+	t.Helper()
+	e := transitiontest.QualificationLane().ResourceEnvelope
+	// The managed campaign reserves two machines and two checkpoint stores
+	// in addition to the qualification lane.
+	shape := hostruntime.AndroidRuntimeShape()
+	checkpoint := 3 * (shape.MemoryMiB + shape.DiskMiB + 64)
+	e.HostTotalBytes = 32 << 30
+	e.Policy.Host.RuntimeBudgetBytes = 20 << 30
+	e.QualificationReserve = &hostruntime.QualificationReserve{
+		VCPUs: shape.VCPUs, MemoryMiB: shape.MemoryMiB + shape.OverheadMiB,
+		DiskMiB: shape.DiskMiB + shape.SnapshotMiB,
+	}
+	e.Fleet.VCPUs = 2 * shape.VCPUs
+	e.Fleet.MemoryMiB = 2 * e.QualificationReserve.MemoryMiB
+	e.Fleet.DiskMiB = 2 * (e.QualificationReserve.DiskMiB + checkpoint)
+	in.Expected.Resources = &expectedResources{
+		Policy: e.Policy, Fleet: e.Fleet, HostTotalBytes: e.HostTotalBytes,
+		QualificationReserve: *e.QualificationReserve,
+	}
+	in.Capture.Receipt.HostGeneration.ResourceEnvelope = e
+	rehashQualification(t, &in.Capture)
+	return in
+}
+
+func TestQualificationResources(t *testing.T) {
+	for name, makeInput := range map[string]func(*testing.T) request{"enabled": resourceFixture, "disabled": fixture} {
+		t.Run(name, func(t *testing.T) {
+			in := makeInput(t)
+			var out bytes.Buffer
+			if !verify(bytes.NewReader(payload(t, in)), &out) || out.String() != in.Capture.ReceiptSHA+"\n" {
+				t.Fatal("matching resource configuration refused")
+			}
+		})
+	}
+	// Recompute the generation, challenge binding and receipt digest after
+	// each change. These captures remain coherent on their own.
+	for name, change := range map[string]func(*hostruntime.ResourceEnvelope){
+		"policy":              func(e *hostruntime.ResourceEnvelope) { e.Policy.Host.SystemReserveBytes += 1 << 20 },
+		"host_total":          func(e *hostruntime.ResourceEnvelope) { e.HostTotalBytes -= 1 << 20 },
+		"fleet":               func(e *hostruntime.ResourceEnvelope) { e.Fleet.UIDBase++ },
+		"capacity":            func(e *hostruntime.ResourceEnvelope) { e.Fleet.MemoryMiB++ },
+		"reserve":             func(e *hostruntime.ResourceEnvelope) { e.QualificationReserve.DiskMiB++ },
+		"missing_reserve":     func(e *hostruntime.ResourceEnvelope) { e.QualificationReserve = nil },
+		"missing_envelope":    nil,
+		"unexpected_envelope": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := resourceFixture(t)
+			g := in.Capture.Receipt.HostGeneration
+			switch name {
+			case "missing_envelope":
+				g.ResourceEnvelope = nil
+			case "unexpected_envelope":
+				in.Expected.Resources = nil
+			default:
+				change(g.ResourceEnvelope)
+			}
+			rehashQualification(t, &in.Capture)
+			var out bytes.Buffer
+			if !in.Capture.Receipt.ValidQualificationEvidence() || verify(bytes.NewReader(payload(t, in)), &out) || out.Len() != 0 {
+				t.Fatal("wrong resource binding decision")
+			}
+		})
+	}
+}
+
 func TestRehashedHostKernel(t *testing.T) {
 	for _, kernel := range []string{
 		"6.8.0-156-generic #156-Ubuntu SMP",
@@ -118,12 +199,8 @@ func TestRehashedHostKernel(t *testing.T) {
 	} {
 		in := fixture(t)
 		c := &in.Capture
-		g := *c.Receipt.HostGeneration
-		g.Kernel = kernel
-		c.Receipt = transitiontest.QualificationReceipt(g, c.Challenge)
-		c.Generation = c.Receipt.GenerationSHA256
-		c.ChallengeGeneration = c.Generation
-		c.ReceiptSHA = marshaledDigest(t, c.Receipt)
+		c.Receipt.HostGeneration.Kernel = kernel
+		rehashQualification(t, c)
 		var out bytes.Buffer
 		if !c.Receipt.ValidQualificationEvidence() || verify(bytes.NewReader(payload(t, in)), &out) || out.Len() != 0 {
 			t.Errorf("wrong host kernel decision for %q", kernel)

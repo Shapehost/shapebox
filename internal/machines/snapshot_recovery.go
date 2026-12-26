@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 )
 
@@ -55,13 +56,14 @@ type ImportRecoveryItem struct {
 	Actions map[string]RecoveryAction       `json:"actions"`
 }
 type SnapshotRecoveryView struct {
-	ProjectID        string                    `json:"project_id"`
-	ObservedAt       time.Time                 `json:"observed_at"`
-	EligibilityScope string                    `json:"eligibility_scope"`
-	RetentionPolicy  string                    `json:"retention_policy"`
-	Snapshots        []SnapshotRecoveryItem    `json:"snapshots"`
-	Publications     []PublicationRecoveryItem `json:"publications"`
-	Restores         []ImportRecoveryItem      `json:"restores"`
+	ProjectID         string                    `json:"project_id"`
+	ObservedAt        time.Time                 `json:"observed_at"`
+	EligibilityScope  string                    `json:"eligibility_scope"`
+	RetentionPolicy   string                    `json:"retention_policy"`
+	Snapshots         []SnapshotRecoveryItem    `json:"snapshots"`
+	Publications      []PublicationRecoveryItem `json:"publications"`
+	Restores          []ImportRecoveryItem      `json:"restores"`
+	NextRestoreBefore string                    `json:"next_restore_before,omitempty"`
 }
 
 type recoveryScan struct {
@@ -114,6 +116,19 @@ func snapshotRecoveryActions(v SnapshotRecoveryItem, backend PublicationBackend)
 // SnapshotRecovery reads all state in one repeatable-read transaction. Charges
 // come from release columns, never inferred from publication display states.
 func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, backend PublicationBackend) (SnapshotRecoveryView, error) {
+	return s.snapshotRecovery(ctx, actor, project, backend, "", false)
+}
+
+// SnapshotRecoveryPage returns the newest restore window strictly before the
+// given operation, or the latest window when before is empty. Each request
+// reads a fresh catalog and all reference counts, independent of the window.
+func (s *Store) SnapshotRecoveryPage(ctx context.Context, actor, project string, backend PublicationBackend, before string) (SnapshotRecoveryView, error) {
+	return s.snapshotRecovery(ctx, actor, project, backend, before, true)
+}
+
+const restorePageSize = 1024
+
+func (s *Store) snapshotRecovery(ctx context.Context, actor, project string, backend PublicationBackend, before string, paged bool) (SnapshotRecoveryView, error) {
 	out := SnapshotRecoveryView{ProjectID: project, EligibilityScope: "state_only_admission_rechecked", RetentionPolicy: "manual_no_automatic_expiry", Snapshots: []SnapshotRecoveryItem{}, Publications: []PublicationRecoveryItem{}, Restores: []ImportRecoveryItem{}}
 	if !text(actor, 128) || !text(project, 128) {
 		return SnapshotRecoveryView{}, ErrInvalid
@@ -125,6 +140,19 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 	defer tx.Rollback()
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return SnapshotRecoveryView{}, e
+	}
+	var beforeTime *time.Time
+	if before != "" {
+		if !commandID.MatchString(before) {
+			return SnapshotRecoveryView{}, ErrInvalid
+		}
+		e = tx.QueryRowContext(ctx, `SELECT created_at FROM publication_restore_references WHERE project_id=$1 AND operation_id=$2`, project, before).Scan(&beforeTime)
+		if e == sql.ErrNoRows {
+			return SnapshotRecoveryView{}, ErrInvalid
+		}
+		if e != nil {
+			return SnapshotRecoveryView{}, e
+		}
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT transaction_timestamp()`).Scan(&out.ObservedAt); e != nil {
 		return SnapshotRecoveryView{}, e
@@ -309,7 +337,9 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 	if len(out.Publications) > 1024 {
 		return SnapshotRecoveryView{}, ErrConflict
 	}
-	rows, e = tx.QueryContext(ctx, `SELECT r.machine_id,r.operation_id,r.publication_id,CASE WHEN a.released_at IS NOT NULL AND f.abort_operation_id=a.abort_operation_id THEN 'failed' WHEN a.released_at IS NOT NULL THEN 'aborted' WHEN a.superseded_at IS NOT NULL THEN 'abort_superseded' WHEN f.terminal_at IS NOT NULL THEN 'failed_releasing' WHEN a.drained_at IS NOT NULL THEN 'abort_drained' WHEN a.operation_id IS NOT NULL THEN 'abort_requested' WHEN r.released_at IS NOT NULL THEN 'reference_released' ELSE m.observed_state END,CASE WHEN r.released_at IS NULL THEN r.staging_mib ELSE 0 END,r.released_at IS NULL,(r.released_at IS NULL AND a.operation_id IS NULL AND m.current_operation_id=r.operation_id AND m.generation=1 AND m.desired_state='running' AND m.observed_state='pending' AND m.runtime_started_at IS NULL AND o.status='pending' AND o.revision=0 AND EXISTS(SELECT 1 FROM machine_reservations q WHERE q.machine_id=r.machine_id AND q.released_at IS NULL AND q.compute_released_at IS NULL)),r.released_at,f.last_class,COALESCE(f.terminal_failures,0),COALESCE(f.terminal_class,''),f.terminal_at IS NOT NULL FROM publication_restore_references r JOIN machines m ON m.id=r.machine_id AND m.project_id=r.project_id JOIN operations o ON o.id=r.operation_id LEFT JOIN publication_restore_aborts a ON a.operation_id=r.operation_id LEFT JOIN publication_restore_failures f ON f.operation_id=r.operation_id WHERE r.project_id=$1 ORDER BY r.created_at,r.operation_id LIMIT 1025`, project)
+	rows, e = tx.QueryContext(ctx, `SELECT r.machine_id,r.operation_id,r.publication_id,CASE WHEN a.released_at IS NOT NULL AND f.abort_operation_id=a.abort_operation_id THEN 'failed' WHEN a.released_at IS NOT NULL THEN 'aborted' WHEN a.superseded_at IS NOT NULL THEN 'abort_superseded' WHEN f.terminal_at IS NOT NULL THEN 'failed_releasing' WHEN a.drained_at IS NOT NULL THEN 'abort_drained' WHEN a.operation_id IS NOT NULL THEN 'abort_requested' WHEN r.released_at IS NOT NULL THEN 'reference_released' ELSE m.observed_state END,CASE WHEN r.released_at IS NULL THEN r.staging_mib ELSE 0 END,r.released_at IS NULL,(r.released_at IS NULL AND a.operation_id IS NULL AND m.current_operation_id=r.operation_id AND m.generation=1 AND m.desired_state='running' AND m.observed_state='pending' AND m.runtime_started_at IS NULL AND o.status='pending' AND o.revision=0 AND EXISTS(SELECT 1 FROM machine_reservations q WHERE q.machine_id=r.machine_id AND q.released_at IS NULL AND q.compute_released_at IS NULL)),r.released_at,f.last_class,COALESCE(f.terminal_failures,0),COALESCE(f.terminal_class,''),f.terminal_at IS NOT NULL FROM publication_restore_references r JOIN machines m ON m.id=r.machine_id AND m.project_id=r.project_id JOIN operations o ON o.id=r.operation_id LEFT JOIN publication_restore_aborts a ON a.operation_id=r.operation_id LEFT JOIN publication_restore_failures f ON f.operation_id=r.operation_id WHERE r.project_id=$1
+ AND ($2::timestamptz IS NULL OR (r.created_at,r.operation_id) < ($2,$3))
+ ORDER BY r.created_at DESC,r.operation_id DESC LIMIT $4`, project, beforeTime, before, restorePageSize+1)
 	if e != nil {
 		return SnapshotRecoveryView{}, e
 	}
@@ -334,9 +364,15 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 	if e != nil {
 		return SnapshotRecoveryView{}, e
 	}
-	if len(out.Restores) > 1024 {
-		return SnapshotRecoveryView{}, ErrConflict
+	if len(out.Restores) > restorePageSize {
+		if !paged {
+			return SnapshotRecoveryView{}, ErrConflict
+		}
+		out.Restores = out.Restores[:restorePageSize]
+		out.NextRestoreBefore = out.Restores[restorePageSize-1].OperationID
 	}
+	// Keep the original display order within each bounded window.
+	slices.Reverse(out.Restores)
 	if e = tx.Commit(); e != nil {
 		return SnapshotRecoveryView{}, e
 	}

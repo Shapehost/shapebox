@@ -303,3 +303,115 @@ verification included refusal and target setup. Takeover passed separately.
 The store and both PostgreSQL servers stopped. Cleanup found no target
 database, temporary source database or test roles. The [worker cases](m4-recovery-2026-12-16.md#worker-recovery-from-disposable-s3-on-25-december)
 ran on the same host. Independent recovery remains open.
+
+## Two CA replacements after fenced recovery on 26 December
+
+The [startup fixture](../../internal/cprecovery/scheduled_ca_switch_integration_test.go)
+exercised [restored installation trust](../runbooks/node-ca-replacement.md#7-restored-installations)
+on each of three restores from two copied points. Each restore kept its
+receipt and execution key through four successful loopback TLS startups.
+The fixture deliberately kept a receipt-issued test node active to check
+the verify-only slot. It had no capacity or workloads.
+
+| Listener | Active CA | Verify-only CA | Verified heartbeat sequences |
+| --- | --- | --- | --- |
+| Initial restore | Receipt | None | Receipt node 1 |
+| First switch | A | Receipt | Receipt node 2, A node 1 |
+| Second switch | B | Receipt | Receipt node 3, B node 1 |
+| Restart after retiring A | B | Receipt | Receipt node 4, B node 2 |
+
+The control plane rejected the fenced source ticket at all three
+enrollments. It issued each fresh certificate under the active CA.
+The test checked the certificate signature, fingerprint, issuer digest
+and heartbeat sequence against PostgreSQL. The shared address limit
+survived listener restart. On an explicit HTTP 429 with `try_later` and
+`Retry-After: 2`, the test waited two seconds and retried the same
+enrollment request once.
+
+The fixture administrator revoked A's node before switching to B.
+The next listener rejected its certificate during the TLS handshake
+with unknown authority. Its database sequence stayed at one.
+The enrollment store refused retirement of the loaded receipt CA. It
+accepted retirement of A twice and recorded only A as retired among
+the three target authorities. Startup refused each of these configurations.
+
+- The source CA loaded alongside the receipt CA.
+- A in the verify-only slot instead of the receipt CA at the second switch.
+- Retired A as active or verify-only after retirement.
+
+The original recovery interval ends before these replacement probes.
+The local PostgreSQL 16 race run confirmed cleanup of temporary databases
+and roles and stopped both servers. The fixture used disposable keys on
+one machine and called the store directly for administrative actions.
+Installed node evacuation, replacement, qualification, workload recovery
+and independent operator custody remain open.
+
+## Source signer disposition on 26 December
+
+The fourth scheduled restore used the same later recovery point as
+the third, with the source execution key marked compromised. Four
+unrelated retired keys remained usable as configuration. Substituting
+the source key in that list caused two independent refusals. Restore
+preflight left the target untouched, and the control plane refused
+startup after a successful restore with the valid list. Across all
+four restores the fixture checked 16 successful listener startups and
+33 startup refusals, including the CA replacement checks above.
+
+Two further PostgreSQL 16 tests checked what the signer decision means
+for records created before backup.
+
+- `TestControlPlaneDisasterRecovery` checked one synthetic command grant
+  at issuance, one nanosecond before expiry and at expiry. Before expiry
+  only takeover verified it with the active key. Fenced recovery needed
+  the retained source key. Compromise excluded it. Every mode rejected
+  the expired grant. The test executed no command.
+- `TestUpgradeReconcileFencedBackups` restored points before and after a
+  synthetic upgrade report under both decisions. With the retained key,
+  reconciliation counted one consumed but unreported issuance or one
+  reported issuance respectively. With compromise it returned a conflict
+  and zero counts even with matching issuer and journal evidence.
+  Binary row comparisons confirmed the issuer head, issuance and outcome
+  matched the selected snapshot before and after reconciliation.
+
+All three targeted race runs passed and cleaned up the temporary roles,
+databases and servers. These disposable fixtures do not establish
+authenticated report delivery, independent key custody or installed
+recovery. Operators still decide source key disposition.
+
+## Replacement admission on 26 December
+
+The [admission fixture](../../internal/machines/recovery_admission_integration_test.go)
+starts with a verified publication and a revoked source node. The
+PostgreSQL 16 race test refused placement without replacement capacity.
+After adding a qualified fixture node it admitted one new machine and
+returned that same machine on replay. The delivered command matched
+the publication, manifest version and digest, snapshot, disk pair and
+backend. Begin failed before acknowledgement. Begin, Write and Seal
+grants verified after acknowledgement.
+
+At `386bc40b2` the [hosted disk test](https://github.com/Shapehost/shapebox/actions/runs/51876338060/job/160385053456)
+passed all six subtests, including fenced admission and takeover.
+The fixture pinned the initrd, checked the execution key against the
+recovery receipt and rehashed both 128 MiB disks. The replacement
+certificate and qualification were fixtures in that run.
+
+### Replacement worker on 26 December
+
+The [Linux test](../../internal/machines/recovery_worker_integration_test.go)
+uses the restored node CA to redeem a fresh ticket. The replacement
+sends a heartbeat, receives and acknowledges the command over mutual TLS
+and must refuse start before import. A helper fixture checks signed grants,
+writes both scratch disks and verifies their contents before returning
+prepared status. Reopening the worker must preserve the prepared journal
+without another transfer. A test callback checks the new start grant
+and stops before launch.
+
+The portable admission test passed under the PostgreSQL 16 race detector
+with ticket redemption, heartbeat and signed start authorization. The
+[hosted job](https://github.com/Shapehost/shapebox/actions/runs/51878273701/job/160391334061)
+at `1e86c6ef4` recorded 238 passes. The named
+`restore_admission/worker` case passed in 2.51 seconds, followed by
+takeover. The job confirmed removal of the restore database, temporary
+source database and test roles. Qualification and the disk helper
+remain fixtures. OPS-19 and L12 still require independent custody and
+installed recovery evidence.
