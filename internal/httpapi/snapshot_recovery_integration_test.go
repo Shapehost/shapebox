@@ -63,10 +63,17 @@ func TestSnapshotRecoveryHTTPProjectIsolation(t *testing.T) {
 	server.StartTLS()
 	defer server.Close()
 	for _, test := range []struct {
-		project, session string
-		status           int
-	}{{project, "", 401}, {project, viewer.SessionToken, 403}, {"foreign-project", admin.SessionToken, 403}, {project, admin.SessionToken, 200}} {
-		r, e := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/v1/projects/"+test.project+"/snapshot-recovery", nil)
+		project, session, query string
+		status                  int
+	}{
+		{project, "", "", 401}, {project, viewer.SessionToken, "", 403}, {"foreign-project", admin.SessionToken, "", 403}, {project, admin.SessionToken, "", 200},
+		{project, "", "?restore_page=1", 401},
+		{project, viewer.SessionToken, "?restore_page=1", 403},
+		{"foreign-project", admin.SessionToken, "?restore_page=1&restore_before=" + strings.Repeat("a", 32), 403},
+		{project, admin.SessionToken, "?restore_page=1&restore_before=" + strings.Repeat("a", 32), 400},
+		{project, admin.SessionToken, "?restore_page=1", 200},
+	} {
+		r, e := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/v1/projects/"+test.project+"/snapshot-recovery"+test.query, nil)
 		if e != nil {
 			t.Fatal(e)
 		}
