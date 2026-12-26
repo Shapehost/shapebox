@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -394,8 +395,10 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 	defer cancel()
 
 	st := ScheduleStatus{Format: statusFormat, StartedAt: s.now(), Offsite: OffsiteStatus{Configured: c.Offsite != nil, Result: "not_configured"}}
+	// Ambiguous prior evidence must not suppress the off-site stale alert.
+	// Older v1 records may omit fields added since their publication.
 	var prev ScheduleStatus
-	if raw, err := readProtected(filepath.Join(c.BackupRoot, statusFile), 1<<20); err == nil && json.Unmarshal(raw, &prev) == nil && prev.Format == statusFormat {
+	if raw, err := readProtected(filepath.Join(c.BackupRoot, statusFile), 1<<20); err == nil && strictJSON(raw, &prev) == nil && prev.Format == statusFormat {
 		// A carried success may predate the previous run, but cannot come
 		// after it or this run's start. Future times suppress stale alerts.
 		if last := prev.Offsite.LastSuccessAt; last != nil && last.After(time.Unix(0, 0)) && !last.After(prev.FinishedAt) && !last.After(st.StartedAt) {
@@ -516,11 +519,14 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		st.KeyIdentity = &ki
 	}
 	if c.Offsite != nil {
+		st.Offsite.Result = "skipped"
 		if ok {
 			clock.begin("offsite")
-			st.Offsite = s.offsite(ctx, entry, st.Backup, st.Offsite.LastSuccessAt)
-		} else {
-			st.Offsite.Result = "skipped"
+			if err := s.copyAndRecheck(ctx, current, record.Files[sealedFile], &st.Offsite, clock); err != nil {
+				current.Verified = false
+				fail("record", err)
+				ok = false
+			}
 		}
 	}
 	clock.begin("retention")
@@ -552,6 +558,86 @@ func (s ScheduleRun) Run(ctx context.Context) (ScheduleStatus, error) {
 		return st, refuse("schedule", strings.Join(errs, "; "))
 	}
 	return st, nil
+}
+
+// Keep the pending marker outside the directory passed to the hook.
+// An interrupted handoff must remain visible after the root lock is lost.
+func copyPendingPath(entry string) string {
+	return filepath.Join(filepath.Dir(entry), "."+filepath.Base(entry)+".copy-pending")
+}
+
+func copyPending(entry string) bool {
+	_, err := os.Lstat(copyPendingPath(entry))
+	return !os.IsNotExist(err)
+}
+
+func (s ScheduleRun) copyAndRecheck(ctx context.Context, e backupEntry, want FileDigest, status *OffsiteStatus, clock *stageClock) error {
+	root := s.Config.BackupRoot
+	if !e.Verified || !e.Record.Encrypted || e.Record.Files[sealedFile] != want || guardBackupRoot(root) != nil {
+		return errors.New("local entry unavailable before off-site copy")
+	}
+	marker := copyPendingPath(e.Path)
+	content := []byte(want.SHA256 + "\n")
+	if err := createPrivateFile(marker, content); err != nil {
+		return errors.New("pending copy marker could not be published")
+	}
+	pin, info, err := openProtected(marker)
+	if err != nil {
+		return errors.New("pending copy marker unavailable")
+	}
+	defer pin.Close()
+	*status = s.offsite(ctx, e.Path, e.Name, status.LastSuccessAt)
+	clock.begin("recheck_seal")
+	if err := guardBackupRoot(root); err != nil {
+		return errors.New("backup root changed during off-site copy")
+	}
+	if err := e.recheckSeal(ctx, want); err != nil {
+		return err
+	}
+	// A failed copy can leave a good local backup. Only the local
+	// integrity check authorizes clearing this run's own marker.
+	raw, err := readProtected(marker, int64(len(content)))
+	current, statErr := os.Lstat(marker)
+	if err != nil || statErr != nil || !bytes.Equal(raw, content) || !sameEntryObject(info, current) {
+		return errors.New("pending copy marker changed")
+	}
+	if syscall.Unlink(marker) != nil || syncDir(root) != nil {
+		return errors.New("pending copy marker removal unconfirmed")
+	}
+	return nil
+}
+
+// A same-size edit with preserved timestamps is invisible to the normal
+// retention scan. Only reread the current seal, never the whole archive.
+func (e backupEntry) recheckSeal(ctx context.Context, want FileDigest) error {
+	after := inspectEntryFiles(e.Path)
+	if !e.Verified || !e.Record.Encrypted || e.Record.Files[sealedFile] != want ||
+		!after.Verified || len(e.files) != len(after.files) || !sameEntryObject(e.dir, after.dir) || !reflect.DeepEqual(e.Record, after.Record) {
+		return errors.New("local entry changed during off-site copy")
+	}
+	// A changed mtime alone must not prevent detection of a bad digest.
+	// Never mark an entry whose files were replaced by the hook.
+	for i, f := range e.files {
+		if f.name != after.files[i].name || !os.SameFile(f.info, after.files[i].info) {
+			return errors.New("local file replaced during off-site copy")
+		}
+	}
+	sum, n, err := hashProtectedContext(ctx, filepath.Join(e.Path, sealedFile))
+	if err != nil || !after.unchanged(inspectEntryFiles(e.Path)) {
+		return errors.New("local seal could not be verified after off-site copy")
+	}
+	if sum == want.SHA256 && n == want.Bytes {
+		if !e.unchanged(after) {
+			return errors.New("local file metadata changed during off-site copy")
+		}
+		return nil
+	}
+	// Preserve both files for investigation. The extra file makes the
+	// entry foreign to future retention scans, including older readers.
+	if err := createPrivateFile(filepath.Join(e.Path, "seal-mismatch"), []byte("local seal digest mismatch\n")); err != nil {
+		return errors.New("local seal changed and its mismatch marker could not be confirmed")
+	}
+	return errors.New("local seal changed during off-site copy")
 }
 
 // sanitizeReason keeps only the fixed refusal text this package produces.
@@ -638,6 +724,15 @@ func scanEntries(root string) ([]backupEntry, error) {
 }
 
 func inspectEntry(path string) backupEntry {
+	e := inspectEntryFiles(path)
+	if copyPending(path) {
+		e.Foreign, e.Verified = true, false
+	}
+	return e
+}
+
+// Only the running hook's local recheck may look past its pending marker.
+func inspectEntryFiles(path string) backupEntry {
 	e := backupEntry{Name: filepath.Base(path), Path: path}
 	e.dir, _ = os.Lstat(path)
 	files, err := entryListing(path)
@@ -763,6 +858,28 @@ func (r BackupRecord) validForRetention(name string) bool {
 	return true
 }
 
+// The v1 writer always emits these fields, even when zero or false.
+// validForRetention rejects zero values for the other required fields.
+// Check presence after strict decoding so null and missing fields cannot
+// silently supply matching row counts or declare a plaintext backup.
+func explicitRetentionEvidence(raw []byte) bool {
+	var fields struct {
+		Inventory struct {
+			Rows      *int64 `json:"rows"`
+			Sequences *int   `json:"sequences"`
+		} `json:"inventory"`
+		RestoreCheck struct {
+			Rows   *int64 `json:"rows"`
+			Millis *int64 `json:"duration_ms"`
+		} `json:"restore_check"`
+		Encrypted *bool `json:"encrypted"`
+	}
+	return jsonv2.Unmarshal(raw, &fields) == nil &&
+		fields.Inventory.Rows != nil && fields.Inventory.Sequences != nil &&
+		fields.RestoreCheck.Rows != nil && fields.RestoreCheck.Millis != nil &&
+		fields.Encrypted != nil
+}
+
 // readRecord reports whether the entry's record makes it verified. A record
 // that is present but cannot be read as a protected file or decoded as
 // this job's verification record makes the entry foreign rather than
@@ -778,7 +895,7 @@ func readRecord(dir, name string, files []entryFile) (r BackupRecord, verified, 
 		_, present := sizes[recordFile]
 		return r, false, present
 	}
-	if strictJSON(raw, &r) != nil || !r.validForRetention(name) {
+	if strictJSON(raw, &r) != nil || !r.validForRetention(name) || !explicitRetentionEvidence(raw) {
 		return r, false, true
 	}
 	// Every file the record lists must still be there at its sealed size, and
@@ -964,10 +1081,18 @@ func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionS
 	if st.FutureDated > 0 {
 		s.log("retention_future_snapshot", map[string]any{"count": st.FutureDated, "max_skew_seconds": int(maxSnapshotSkew.Seconds())})
 	}
+	changedProtected := func() string {
+		for _, pin := range protected {
+			if !pin.unchanged(inspectEntry(pin.Path)) {
+				return pin.Name
+			}
+		}
+		return ""
+	}
 	// Removing a record can succeed before removing its payload fails.
 	// Stop the stale plan and inventory what remains for status only.
-	stop := func(i int, reason string) RetentionStatus {
-		s.log("retention_refused", map[string]any{"name": actions[i].entry.Name, "reason": reason})
+	stop := func(name, reason string, deferred int) RetentionStatus {
+		s.log("retention_refused", map[string]any{"name": name, "reason": reason})
 		fresh := RetentionStatus{MaxBytes: p.MaxTotalBytes}
 		if latest, err := scanEntries(s.Config.BackupRoot); err == nil {
 			for _, pin := range protected {
@@ -978,7 +1103,7 @@ func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionS
 			}
 			_, fresh = planPrune(latest, p, false, current.Name, now)
 		}
-		fresh.Refused, fresh.Deferred, fresh.Deleted = st.Refused+1, len(actions)-i-1, st.Deleted
+		fresh.Refused, fresh.Deferred, fresh.Deleted = st.Refused+1, deferred, st.Deleted
 		if fresh.Deferred > 0 {
 			s.log("retention_deferred", map[string]any{"count": fresh.Deferred, "reason": reason})
 		}
@@ -988,23 +1113,13 @@ func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionS
 	for i, a := range actions {
 		if i >= p.MaxDeletionsPerRun {
 			st.Deferred = len(actions) - i
-			s.log("retention_deferred", map[string]any{"count": st.Deferred, "max_deletions_per_run": p.MaxDeletionsPerRun})
 			break
 		}
-		if a.entry.Verified {
-			stable := len(protected) > 0
-			for _, e := range protected {
-				if !e.unchanged(inspectEntry(e.Path)) {
-					stable = false
-					break
-				}
-			}
-			if !stable {
-				return stop(i, "protected backup missing or changed")
-			}
+		if a.entry.Verified && (len(protected) == 0 || changedProtected() != "") {
+			return stop(a.entry.Name, "protected backup missing or changed", len(actions)-i-1)
 		}
 		if err := deleteEntry(a.entry); err != nil {
-			return stop(i, err.Error())
+			return stop(a.entry.Name, err.Error(), len(actions)-i-1)
 		}
 		st.StoredBytes -= a.entry.Bytes
 		st.Deleted = append(st.Deleted, DeletedEntry{a.entry.Name, a.reason, a.entry.Bytes})
@@ -1015,6 +1130,14 @@ func (s ScheduleRun) prune(includeVerified bool, current backupEntry) RetentionS
 			st.Incomplete--
 		}
 		s.log("backup_deleted", map[string]any{"name": a.entry.Name, "reason": a.reason, "bytes": a.entry.Bytes})
+	}
+	// A protected copy may change during the last deletion, or after the
+	// scan when there are no verified entries to delete.
+	if name := changedProtected(); name != "" {
+		return stop(name, "protected backup missing or changed", st.Deferred)
+	}
+	if st.Deferred > 0 {
+		s.log("retention_deferred", map[string]any{"count": st.Deferred, "max_deletions_per_run": p.MaxDeletionsPerRun})
 	}
 	st.OverBound = st.StoredBytes > p.MaxTotalBytes
 	return st
@@ -1088,7 +1211,7 @@ func deleteEntry(e backupEntry) error {
 // Removing a child changes directory size and modification time. Check
 // identity and protection again, and require every remaining file unchanged.
 func (e backupEntry) remainingFilesMatch(want []entryFile) bool {
-	if guardBackupRoot(filepath.Dir(e.Path)) != nil {
+	if guardBackupRoot(filepath.Dir(e.Path)) != nil || copyPending(e.Path) {
 		return false
 	}
 	got, err := entryListing(e.Path)

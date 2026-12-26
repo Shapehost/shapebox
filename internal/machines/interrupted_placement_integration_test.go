@@ -3,10 +3,13 @@
 package machines
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shapehost/shapebox/internal/audit"
@@ -16,10 +19,20 @@ import (
 // LNX-17, control plane only. Node B loses its heartbeat and A becomes
 // available. An interrupted transaction can retry on A. A committed request
 // remains B's even after a lost response. Only verified cleanup and deletion
-// permit a fresh admission under the project's one-machine quota.
+// permit a fresh admission under the project's machine or disk quota.
 func TestInterruptedCreateAcrossNodes(t *testing.T) {
-	for _, window := range []string{"before commit", "before ack", "after ack"} {
-		t.Run(window, func(t *testing.T) {
+	for _, tc := range []struct {
+		window   string
+		diskOnly bool
+	}{
+		{"before commit", false}, {"before ack", false}, {"after ack", false},
+		{"before ack", true}, {"after ack", true},
+	} {
+		window, label := tc.window, tc.window
+		if tc.diskOnly {
+			label += " disk quota"
+		}
+		t.Run(label, func(t *testing.T) {
 			f := schedulingFixture(t)
 			auditSigner(t, f.s)
 			f.capacity(t, "node-a", 1)
@@ -39,7 +52,11 @@ func TestInterruptedCreateAcrossNodes(t *testing.T) {
 			}
 			exec(`UPDATE nodes SET reported_generation=repeat('b',64) WHERE id='node-b'`)
 			ready("node-b")
-			if err := f.s.ConfigureQuota(f.ctx, "admin", "project", Quota{Pool: "lab", Machines: 1, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}); err != nil {
+			quota := Quota{Pool: "lab", Machines: 1, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}
+			if tc.diskOnly {
+				quota.Machines, quota.DiskMiB = 2, slotMiB
+			}
+			if err := f.s.ConfigureQuota(f.ctx, "admin", "project", quota); err != nil {
 				t.Fatal(err)
 			}
 			create := func(key string) (Machine, bool, error) {
@@ -180,7 +197,24 @@ func TestInterruptedCreateAcrossNodes(t *testing.T) {
 			unchanged(t, f.ctx, f.db, audits, "rolled-back deletion")
 			assertPlacementClaim(t, f, first, false, true)
 			assertCapacityInvariant(t, f.db, f.ctx)
-			done, again, err := f.s.CompleteDelete(f.ctx, b, receipt)
+			// A separate transaction must still see B's disk charge even
+			// after the successful retry has written the release on B.
+			done, again, err := gateInterruptedDelete(t, f, first.ID, func(ctx context.Context) (DeletionCompletion, bool, error) {
+				return f.s.CompleteDelete(ctx, b, receipt)
+			}, func(ctx context.Context) {
+				claim, replayed, err := f.s.Create(ctx, "operator", "project", "replacement", f.template.ID)
+				if !errors.Is(err, ErrQuotaExceeded) || replayed || !reflect.DeepEqual(claim, Machine{}) {
+					t.Fatal("replacement saw uncommitted release", claim, replayed, err)
+				}
+				if !reflect.DeepEqual(createRows(t, f), before) || !reflect.DeepEqual(events(deleteOp, -1), pending) ||
+					len(events(deleteOp, pending.Revision).Events) != 0 {
+					t.Fatal("uncommitted deletion changed durable rows or cursor")
+				}
+				if assertPlacementClaim(t, f, first, false, true) != originalEvent {
+					t.Fatal("uncommitted deletion changed the original request")
+				}
+				unchanged(t, ctx, f.db, audits, "pending deletion")
+			})
 			if err != nil || again || !done.ResourcesReleased {
 				t.Fatal(done, again, err)
 			}
@@ -259,5 +293,83 @@ func TestInterruptedCreateAcrossNodes(t *testing.T) {
 			}
 			assertCapacityInvariant(t, f.db, f.ctx)
 		})
+	}
+}
+
+// Pause the writer after its reservation update. Require the same backend
+// to be waiting on our lock before and after the independent observations.
+func gateInterruptedDelete(t *testing.T, f schedulingEnv, machine string,
+	complete func(context.Context) (DeletionCompletion, bool, error),
+	inspect func(context.Context)) (DeletionCompletion, bool, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	if _, err := f.db.ExecContext(ctx, `CREATE FUNCTION hold_delete_release() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.machine_id,0));
+  RETURN NEW;
+ END$$;
+ CREATE TRIGGER hold_delete_release AFTER UPDATE ON machine_reservations
+ FOR EACH ROW WHEN (OLD.released_at IS NULL AND NEW.released_at IS NOT NULL)
+ EXECUTE FUNCTION hold_delete_release()`); err != nil {
+		t.Fatal(err)
+	}
+	gate, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		gate.Rollback()
+		workers.Wait()
+	}()
+	var owner int
+	if err := gate.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM pg_advisory_xact_lock(hashtextextended($1,0))`, machine).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		result DeletionCompletion
+		replay bool
+		err    error
+	}
+	done := make(chan outcome, 1)
+	workers.Go(func() {
+		result, replay, err := complete(ctx)
+		done <- outcome{result, replay, err}
+	})
+	blocked := func() int {
+		t.Helper()
+		var pid int
+		if err := f.db.QueryRowContext(ctx, `SELECT COALESCE(min(pid),0) FROM pg_stat_activity
+ WHERE application_name=current_setting('application_name') AND wait_event_type='Lock'
+ AND wait_event='advisory' AND $1=ANY(pg_blocking_pids(pid))`, owner).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		return pid
+	}
+	writer := blocked()
+	for writer == 0 {
+		select {
+		case early := <-done:
+			t.Fatal("delete returned before reservation wait", early.err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+			writer = blocked()
+		}
+	}
+	inspect(ctx)
+	if blocked() != writer {
+		t.Fatal("delete left the reservation wait before inspection finished")
+	}
+	if err := gate.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case settled := <-done:
+		return settled.result, settled.replay, settled.err
+	case <-ctx.Done():
+		return DeletionCompletion{}, false, ctx.Err()
 	}
 }

@@ -44,7 +44,7 @@ func TestBuildCICompatibilityDeclaration(t *testing.T) {
 		Version:                2,
 		Release:                o.Version,
 		SourceCommit:           strings.Repeat("a", 40),
-		CPMinSchemaVersion:     109,
+		CPMinSchemaVersion:     111,
 		NodeRollbackFloor:      o.Version,
 		SecurityEpoch:          &epoch,
 		HelperStartWritesState: true,

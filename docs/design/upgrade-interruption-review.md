@@ -1007,3 +1007,99 @@ the state and configuration paths with its original descriptors. This
 prevents a paused command from writing through a directory that teardown
 already moved. Independent writers and namespace changes still require
 external control. The inventory authorization requirement is unchanged.
+
+## Process death during a journal append
+
+The [supervisor](../../internal/serviceinstall/upgrade_journal_exit_linux_test.go)
+prepares a single attempt and releases the installer lock. A separate
+[writer](../../internal/serviceinstall/upgrade_exit_writer_linux_test.go)
+takes that lock and calls the production append function. It pauses before
+creation, after the write, after file sync or after directory sync. The
+supervisor checks that a second installer cannot take the lock, kills the
+writer with SIGKILL and reacquires the lock after exit.
+
+The Linux runner requires 92 journal append cases. Each row below runs at all four
+boundaries. Each restart checks the visible bytes, pending marker,
+interruption diagnosis, ordinary replay refusal and unchanged journal
+after review.
+
+| Record | Append positions | Cases |
+| --- | ---: | ---: |
+| Plan, thirteen forward records and compact receipt | 15 | 60 |
+| Rollback intent after swap intent, swap, helper start or helper verification | 4 | 16 |
+| Full success and failure receipts after swap intent or helper start | 4 | 16 |
+
+The two full receipt paths use the legacy source fixture. Before the
+append, the reader must verify the rollback intent chain. Once the receipt
+is visible, the reader must reject an intent-only interpretation. A failure
+cannot settle the attempt. A valid success receipt still lacks the new
+witnessed head required for ordinary replay.
+
+Six additional cases exercise the [reopen writer](../../internal/serviceinstall/upgrade_reopen_linux.go)
+through [pending marker publication](../../internal/serviceinstall/upgrade_pending_publish_linux.go).
+Each starts after helper verification. The writer appends and syncs the
+reopen intent before staging the marker. The supervisor kills it at one
+of the following points and checks the named files again after review.
+
+| Last operation before process death | Expected marker location |
+| --- | --- |
+| Write, file sync or staging directory sync | Staging only |
+| Rename, agent directory sync or final staging directory sync | Agent state only |
+
+All six require the exact reopen intent and marker bytes. Even when the
+agent has no marker yet, recovery must retain the reopened attempt for
+operator review. Ordinary replay and automatic rollback remain unavailable.
+
+The [terminal writer](../../internal/serviceinstall/upgrade_terminal_exit_linux_test.go)
+has twelve process death cases. The supervisor confirms the exclusive
+DATA lock before killing the writer and reacquires the same directory.
+It checks the completed receipt and the following files before and after
+journal review.
+
+| Last operation | Agent state | Staging |
+| --- | --- | --- |
+| Receipt sync | Pending marker and acknowledgement | Empty |
+| Terminal write, file sync or staging sync | Pending marker and acknowledgement | Terminal marker |
+| Exchange or either directory sync | Terminal marker and acknowledgement | Pending marker |
+| Retirement or either directory sync | Terminal marker | Pending marker and acknowledgement |
+| Cleanup or final staging sync | Terminal marker | Empty |
+
+Only the last row permits review with the matching terminal report.
+Ordinary replay must refuse all twelve cases.
+
+A separate [observation writer](../../internal/serviceinstall/upgrade_rollback_cold_test.go)
+exits without publishing its digest after writing, syncing the file or
+syncing the directory. The reader rejects missing and incorrect digests,
+then reopens and syncs the record against the digest of an independent
+publication. A repeated write must leave the original record intact.
+
+The kernel remains running and can retain unsynced writes. These fixtures
+cannot prove persistence after power loss, recovery of live services or
+safe execution of the complete upgrade command.
+
+## Interruption while publishing the original service files
+
+The [backup supervisor](../../internal/serviceinstall/upgrade_backup_exit_linux_test.go)
+starts a separate writer in a disposable root-owned Linux fixture.
+It checks that the writer exclusively holds DATA, the unit directory
+and the configuration directory before sending SIGKILL. After observing
+the signal exit it reacquires all three locks and checks the live files
+and the backup directory.
+
+| Managed forwarding | Backup order | File boundaries | Directory sync |
+| --- | --- | ---: | ---: |
+| On | Network, helper, node, preflight | 8 | 1 |
+| Off | Helper, node, preflight | 6 | 1 |
+
+Each file has two cases. The first stops after writing and setting the
+mode, before file sync. The second stops immediately after file sync.
+The final case stops after syncing the backup directory. The supervisor
+expects exactly the files written through the selected boundary, with
+the original contents and modes and the identities reported by the writer.
+The live originals must remain unchanged. Even a complete set left by
+the final case must refuse another publication in that directory before
+any new sync. The supervisor repeats the inspection after refusal.
+
+The [Linux runner](../../scripts/ci/service-lock-tests.sh) requires each
+named pass. This covers process death with a running kernel. A power loss
+or a live service handoff requires separate evidence.
