@@ -373,7 +373,13 @@ covering the last guest acknowledgement. For every cycle it compares the
 resume command and operation, machine generation and assignment, and the
 previous resumed runtime with the next source exit. It checks checkpoint
 and resume uniqueness, network client identity, advancing ledger lengths
-and sequences, byte counters and deterministic payload digests. A correct
+and sequences, byte counters and deterministic payload digests. The
+checkpoint client explicitly requests `--payload-bytes 32768` to match
+the witness. Review that invocation and the current fixture pins before
+a new window. Require valid nonzero UTC timestamps for process start and
+receipt commit in the Go client's RFC3339Nano format. A growing ledger
+must have a new prefix digest at every observation. An unchanged sequence
+can repeat while polling only if the observation is identical. A correct
 count alone cannot establish that the middle of a long run is consistent.
 
 Keep the [managed RAM counter observations](../reports/s29-network-cycle-evidence-2026-12-14.md#managed-ram-counter-continuity)

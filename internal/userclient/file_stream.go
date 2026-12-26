@@ -251,7 +251,9 @@ func (c *Client) CreateFileTransfer(ctx context.Context, request, project, machi
 		Transfer FileTransfer `json:"transfer"`
 		Replayed *bool        `json:"replayed"`
 	}
-	if json.Unmarshal(data, &result) != nil {
+	// A repeated field can change both the pinned transfer and whether a
+	// failed pin write permits cleanup. Check nested fields before decoding.
+	if !uniqueKeys(data) || json.Unmarshal(data, &result) != nil {
 		return out, errors.New("invalid transfer response")
 	}
 	out = result.Transfer
@@ -325,10 +327,13 @@ func (c *Client) FileTransferAction(ctx context.Context, project, machine, id, a
 	if e != nil {
 		return out, e
 	}
-	if json.Unmarshal(data, &out) != nil {
-		return out, errors.New("invalid transfer response")
+	if !uniqueKeys(data) || json.Unmarshal(data, &out) != nil {
+		return FileTransfer{}, errors.New("invalid transfer response")
 	}
-	return out, validateTransfer(out, project, machine, id)
+	if e := validateTransfer(out, project, machine, id); e != nil {
+		return FileTransfer{}, e
+	}
+	return out, nil
 }
 func (c *Client) StreamFileTransfer(ctx context.Context, project, machine string, t FileTransfer, source io.Reader, destination io.Writer) (guestfilestream.Status, error) {
 	var status guestfilestream.Status

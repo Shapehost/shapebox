@@ -81,9 +81,10 @@ def backup_stages(sealed=False, identity=False, offsite=False):
     if identity:
         names.append('key_identity')
     if offsite:
-        names.append('offsite')
+        names.extend(('offsite', 'recheck_seal'))
     names.append('retention')
-    durations = {'backup': 4000, 'verify_restore': 3000, 'seal': 500, 'key_identity': 100, 'offsite': 1500}
+    durations = {'backup': 4000, 'verify_restore': 3000, 'seal': 500, 'key_identity': 100,
+                 'offsite': 1500, 'recheck_seal': 250}
     return [{'name': name, 'duration_ms': durations.get(name, 0)} for name in names]
 
 
@@ -1448,7 +1449,7 @@ class Record(unittest.TestCase):
         for sealed, identity, result, duration in (
                 (False, False, 'not_configured', 7), (False, True, 'not_configured', 7.1),
                 (True, False, 'not_configured', 7.5), (True, True, 'not_configured', 7.6),
-                (True, False, 'succeeded', 9), (True, True, 'failed', 9.1), (True, True, 'timed_out', 9.1)):
+                (True, False, 'succeeded', 9.25), (True, True, 'failed', 9.35), (True, True, 'timed_out', 9.35)):
             with self.subTest(sealed=sealed, identity=identity, result=result):
                 configured = result != 'not_configured'
                 schedule = {'encrypted': sealed, 'custody_identity_configured': identity, 'offsite_configured': configured}
@@ -1475,6 +1476,43 @@ class Record(unittest.TestCase):
         self.assertIsNone(record.backup_duration_s(
             {'encrypted': False, 'offsite': {'result': 'failed'}, 'stages': backup_stages(offsite=True)},
             {'encrypted': False, 'offsite_configured': True, 'custody_identity_configured': False}))
+
+    def test_offsite_seal_recheck_in_every_observation(self):
+        d = self.evidence()
+        objectives = {'rpo_s': 88209, 'rto_s': 60, 'decided_by': 'fixture'}
+        for path in d.glob('observe-*.json'):
+            doc = doc_of(path.read_text())
+            doc['schedule'].update(encrypted=True, offsite_configured=True)
+            doc['status'].update(encrypted=True, offsite={'result': 'succeeded'},
+                                 stages=backup_stages(sealed=True, offsite=True))
+            path.write_text(json.dumps(doc) + '\n')
+        # The 250 ms local recheck alone takes this sample over the objective.
+        result = self.evaluate(d, objectives=objectives)
+        self.assertEqual(result['failures'], [])
+        self.assertEqual(result['measured']['schedule_worst_case_rpo_s'], 88209.25)
+        self.assertIs(result['objectives']['rpo_met'], False)
+
+        for observation, outcome in (('before', 'succeeded'), ('after-r1', 'failed'), ('final', 'timed_out')):
+            path = d / ('observe-%s.json' % observation)
+            doc = doc_of(path.read_text())
+            status = doc['status']
+            status['offsite']['result'] = outcome
+            stages = status['stages']
+            self.assertEqual([s['name'] for s in stages[-3:]], ['offsite', 'recheck_seal', 'retention'])
+            hook, recheck, retention = stages[-3:]
+            for case, tail in (('missing', [hook, retention]),
+                               ('duplicate', [hook, recheck, recheck, retention]),
+                               ('before hook', [recheck, hook, retention])):
+                with self.subTest(observation=observation, case=case):
+                    status['stages'] = stages[:-3] + tail
+                    path.write_text(json.dumps(doc) + '\n')
+                    result = self.evaluate(d, objectives=objectives)
+                    self.assertEqual(result['drill'], 'fail')
+                    self.assertIsNone(result['measured']['schedule_worst_case_rpo_s'])
+                    self.assertEqual(result['objectives'], {'status': 'not judged: invalid backup schedule evidence'})
+            status['stages'] = stages
+            path.write_text(json.dumps(doc) + '\n')
+            self.assertEqual(self.evaluate(d, objectives=objectives)['failures'], [])
 
     def test_incomplete_schedule_stages_prevent_objective_judgment(self):
         for observation in ('before', 'after-r1', 'final'):
