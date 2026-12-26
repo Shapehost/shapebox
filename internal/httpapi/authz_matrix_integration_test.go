@@ -542,7 +542,11 @@ func authzReuseKey(q authzRequest) (authzRequest, bool) {
 type authzValues struct{ project, machine, id, op string }
 
 func (f *authzFixture) render(route authzRoute, v authzValues) (string, string) {
-	replacer := strings.NewReplacer("{project}", v.project, "{machine}", v.machine, "{id}", v.id, "{op}", v.op, "{user}", f.viewer.id, "{node}", "node-a", "{policy}", f.policy, "{template}", f.template, "{fingerprint}", f.fingerprint, "{checkpoint}", f.resources["checkpoint"])
+	node := "node-a"
+	if strings.HasPrefix(route.Path, authzHeartbeatPath) {
+		node = hex32a
+	}
+	replacer := strings.NewReplacer("{project}", v.project, "{machine}", v.machine, "{id}", v.id, "{op}", v.op, "{user}", f.viewer.id, "{node}", node, "{policy}", f.policy, "{template}", f.template, "{fingerprint}", f.fingerprint, "{checkpoint}", f.resources["checkpoint"])
 	return replacer.Replace(route.Path), replacer.Replace(route.Body)
 }
 
@@ -998,7 +1002,21 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			if route.Class == authzAdmin || route.AdminMember {
 				session = f.admin.token
 			}
-			got := f.do(t, f.request(route, f.real(route, ghostID), session))
+			q := f.request(route, f.real(route, ghostID), session)
+			if strings.HasPrefix(route.Path, authzHeartbeatPath) {
+				// Without independent issuer evidence a valid request must
+				// return 404. Require the handler-specific 400 as well so
+				// removing the route cannot pass the matrix (SEC-17).
+				if disabled := f.do(t, q); disabled.status != 404 || disabled.code() != "not_found" {
+					t.Errorf("%s without a reviewer: %s", route.name(), disabled)
+				}
+				counts["disabled"]++
+				q.body = authzEmpty
+			}
+			got := f.do(t, q)
+			if strings.HasPrefix(route.Path, authzHeartbeatPath) && (got.status != 400 || got.code() != "invalid_request") {
+				t.Errorf("%s malformed probe: %s", route.name(), got)
+			}
 			counts["authorized"]++
 			switch got.code() {
 			case "method_not_allowed", "invalid_origin", "invalid_csrf", "json_required", "query_not_supported":

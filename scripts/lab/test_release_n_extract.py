@@ -34,7 +34,7 @@ class Extraction(unittest.TestCase):
             return self.host(*args, **kwargs)
         self.calls.append(args)
         cfg = self.cfg
-        self.assertEqual(args[0], cfg.release / 'tools' / 'shapebox-darwin')
+        self.assertEqual(args[0], cfg.verifier)
 
         def value(key):
             return args[args.index('--' + key) + 1]
@@ -101,11 +101,11 @@ class Extraction(unittest.TestCase):
             receipt = receipt.replace('"mode":', '"mode":0,"mode":', 1)
         return subprocess.CompletedProcess(args, 0, receipt, '')
 
-    def invoke(self, ok=False):
+    def invoke(self, ok=False, extra=()):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = tool.main(['--rev', self.cfg.rev, '--day', self.cfg.day, '--tools', str(self.cfg.tools),
-                              '--record-sha256', self.pin], runner=Mock(side_effect=self.fake, dry_run=False))
+                              '--record-sha256', self.pin, *extra], runner=Mock(side_effect=self.fake, dry_run=False))
         self.assertEqual(list(self.cfg.tools.glob('release-extract-*')), [])
         if ok:
             self.assertEqual((code, err.getvalue()), (0, ''))
@@ -118,6 +118,7 @@ class Extraction(unittest.TestCase):
         before = record.read_bytes()
         result = self.invoke(ok=True)
         self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.calls[0][0].name, 'shapebox-darwin')
         self.assertEqual(result['verified_files'], len(tool.build.RELEASE_FILES))
         self.assertEqual(result['record_sha256'], self.pin)
         self.assertEqual(result['archive_sha256'], self.record['hashes']['archive'])
@@ -125,6 +126,31 @@ class Extraction(unittest.TestCase):
         self.assertFalse(result['linux_companion_executed'])
         self.assertEqual(before, record.read_bytes())
         self.assertEqual(result, self.invoke(ok=True))
+
+    def test_linux_extraction_requires_explicit_pinned_verifier(self):
+        tools = self.cfg.tools / 'linux'
+        tools.mkdir()
+        self.cfg = tool.build.Config(self.cfg.checkout, self.cfg.rev, self.cfg.day, tools,
+                                     tool.build.KEY_MODE, linux_go=fixtures.LINUX_GO)
+        self.host = fixtures.FakeHost(self.cfg)
+        record = tool.build.build(self.cfg, self.host)
+        self.host.argvs.clear()
+        self.pin = fixtures.sha(tool.build.record_text(record).encode())
+        self.invoke()  # No automatic selection from the record.
+        self.invoke(extra=['--linux-go', 'relative/go'])
+        self.assertEqual((self.host.argvs, self.calls), ([], []))
+        flags = ['--linux-go', fixtures.LINUX_GO]
+        result = self.invoke(ok=True, extra=flags)
+        self.assertFalse(result['linux_companion_executed'])
+        self.assertEqual(result['record_sha256'], self.pin)
+        self.assertEqual([call[0].name for call in self.calls], ['shapebox-linux-amd64'] * 2)
+        bootstrap, = self.host.ran('--openssl')
+        self.assertEqual(bootstrap[bootstrap.index('--openssl') + 1], '/usr/bin/openssl')
+        self.host.argvs.clear()
+        self.calls.clear()
+        self.cfg.verifier.write_bytes(b'changed')
+        self.invoke(extra=flags)
+        self.assertEqual((self.host.argvs, self.calls), ([], []))
 
     def test_untrusted_record_and_cli_stop_before_extraction(self):
         original = self.pin
