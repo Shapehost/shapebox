@@ -11119,3 +11119,19 @@ swapped signatures each withheld the inventory with zero export events.
 The runner requires all four refusal cases by name. Temporary databases
 and roles were removed and both servers stopped. Joint Linux execution
 remains pending. This does not authorize removal of any retained record.
+
+### Linux approval accounts on 26 December
+
+S04 routes detached approvals through [separate Linux accounts](../../design/teardown-freshness.md#linux-approval-accounts-on-26-december)
+in the joint job. Native and Linux amd64 integration vet, Linux test
+compilation and shell syntax passed. A local stand-in checked all three
+launcher modes, input, reply routing and separation of diagnostics.
+A PostgreSQL 16 race run with same-account children passed both assignment
+and paired restart groups and all four refusal cases. Database and role
+cleanup passed and both servers stopped. The hosted container still has
+to prove the account checks and the end-to-end SQL handoff.
+
+At `bf2465885` the [Linux nodeclient log](https://github.com/Shapehost/shapebox/actions/runs/51867868621/job/160357702358)
+records explicit portable and worker passes for the decoder evidence
+contract. That revision used a copied journal and simulated memory.
+Direct journal readback in #1388 requires its own result.

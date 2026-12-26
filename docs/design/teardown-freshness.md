@@ -1619,3 +1619,28 @@ extended cold fault case retains its simulated approval pair. The
 coordinator still controls the expected digest and both processes run
 under the same account. Independent administrator authentication,
 retention and an installed review remain open.
+
+### Linux approval accounts on 26 December
+
+The [joint runner](../../scripts/lab/teardown-joint-test.sh) starts one
+additional disposable Linux container before creating the SQL fixture.
+Only the machines test executable is copied into its private tmpfs.
+The container has a read-only root, no host mounts, no network, no
+capabilities and no privilege gain on exec. The parent stays outside
+the container and keeps the database connections and review inputs.
+
+For every detached approval pair the runner starts two new processes.
+The first slot uses UID and GID 61004, the second 61005. Each checks
+its real and effective IDs, supplementary groups, environment, kernel
+capability sets and no-new-privileges flag before generating a key.
+The runner exercises each swapped account and an extra environment
+variable before database creation. Each must produce its specific
+refusal and no key bytes.
+
+The parent checks the four-byte big-endian UID before reading the
+public key and requires the signature in that slot. Each child
+re-encodes the statement and checks the exact fields before comparing
+the digest. Only the local process fixture runs without separate
+accounts. The simulated approval path for the extended cold faults
+is unchanged. The UID check depends on the trusted fixture launcher.
+It provides no independent evidence of human authorization or custody.

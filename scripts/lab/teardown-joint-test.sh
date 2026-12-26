@@ -96,6 +96,23 @@ printf '#!/bin/bash\nendpoint=%q\nimage=%q\n' "$endpoint" "$image" > "$tmp/child
 cat >> "$tmp/child" <<'CHILD'
 set -euo pipefail
 cd "$(dirname "$0")"
+engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
+case "${1-}" in
+  approval-0|approval-1|approval-1-refuse)
+    slot=0 uid=61004 refuse=0
+    if [[ $1 != approval-0 ]]; then slot=1 uid=61005; fi
+    if [[ $1 == approval-1-refuse ]]; then refuse=1; fi
+    cid=$(cat cid-approvals)
+    [[ $cid =~ ^[0-9a-f]{64}$ ]]
+    # Only the UID, public key and signature go back on fd 3. Keep test
+    # diagnostics off the wire and pass no host or container settings.
+    exec docker --config "$PWD/docker" --host "$endpoint" exec -i \
+      --user "$uid:$uid" -w /approvals "$cid" sh -ec '
+      exec env -i SHAPEBOX_TEST_APPROVER_SLOT="$1" SHAPEBOX_TEST_APPROVAL_REFUSE="$2" \
+        SHAPEBOX_TEST_ISOLATED_APPROVAL=1 ./machines.test -test.run=^TestDetachedApprovalChild$ \
+        -test.timeout=60s 3>&1 1>&2
+    ' sh "$slot" "$refuse" >&3;;
+esac
 binary=./hostruntime.test
 config_mount=/etc
 case "${1-}" in
@@ -113,7 +130,6 @@ case "${1-}" in
   cold-directory) binary=./nodeteardown.test; fixture=TestTeardownColdDirectoryChild;;
   *) exit 2;;
 esac
-engine() { docker --config "$PWD/docker" --host "$endpoint" "$@"; }
 case "${1-}" in
   assignment-roles|ordinary-review|composed-review|paired-review) unset SHAPEBOX_TEST_REFRESH_KEY;;
   *) [[ $SHAPEBOX_TEST_REFRESH_KEY =~ ^[0-9a-f]{64}$ ]];;
@@ -176,6 +192,33 @@ done
 for name in TestTeardownPairedComposed{,/stable,/installed_profile_drift_during_repeat,/stable_after_restoration}; do
   [[ $(grep -Fc -- "--- PASS: $name (" "$tmp/review") == 2 ]]
 done
+# Provision once before the disposable database. Each approval runs a
+# fresh process. The outer trap also handles a killed test coordinator.
+approvals=$(engine run -d --cidfile "$tmp/cid-approvals" --rm --pull=never \
+  --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --memory 512m --cpus 1 --tmpfs /approvals:exec,mode=0755,size=256m "$image" sleep 900)
+engine exec -i "$approvals" sh -ec 'cat > /approvals/machines.test && chmod 0555 /approvals/machines.test' < "$tmp/machines.test"
+# Require a specific refusal before a key is advertised. A broken launcher
+# or an unrelated child error cannot satisfy the check.
+for fault in swapped-first swapped-second extra-environment; do
+  uid=61004 slot=1 expected='wrong approval account'
+  case "$fault" in
+    swapped-second) uid=61005 slot=0;;
+    extra-environment) slot=0 expected='unexpected approval environment';;
+  esac
+  if engine exec --user "$uid:$uid" -w /approvals "$approvals" sh -ec '
+    slot=$1 fault=$2
+    set -- "SHAPEBOX_TEST_APPROVER_SLOT=$slot" SHAPEBOX_TEST_ISOLATED_APPROVAL=1
+    if [ "$fault" = extra-environment ]; then set -- "$@" UNEXPECTED_FIXTURE_FIELD=1; fi
+    exec env -i "$@" ./machines.test -test.run=^TestDetachedApprovalChild$ -test.timeout=10s 3>&1 1>&2
+  ' sh "$slot" "$fault" >"$tmp/key" 2>"$tmp/refusal"; then
+    echo "Unexpected approval for $fault" >&2
+    exit 1
+  fi
+  [[ ! -s $tmp/key ]]
+  grep -Fq "$expected" "$tmp/refusal"
+  echo "Approval refused before key generation: $fault"
+done
 initdb -U postgres --no-locale -E UTF8 --auth-local=trust --auth-host=reject -D "$tmp/db" > "$tmp/init.log"
 pg_ctl -D "$tmp/db" -l "$tmp/pg.log" -o "-h '' -p 5432 -k '$tmp'" -w start
 createdb -h "$tmp" -p 5432 -U postgres shapebox_test
@@ -184,6 +227,8 @@ export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # TestRestartSelectorPublisher runs only as a child with private inputs.
 go test -tags integration -race -count=1 -v -run '^Test(AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint((Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
+engine rm -f "$approvals" >/dev/null
+grep -Fq 'detached approval pair verified under Linux UIDs 61004 and 61005' "$tmp/result"
 for name in AssignmentCustodyBootstrap AssignmentCustodyProcess AssignmentCustodyReopen AssignmentCustodySocket AssignmentCustodyAuthority AssignmentDestination AssignmentIssuerAnchor AssignmentIssuerRecord AssignmentIssuerRecordBounds TeardownAssignmentIssuerRestart TeardownPairedIssuerRestart RestartSelectorPublication QualifiedSelectorFile QualifiedIssuerSelector QualifiedIssuerSelectorMatches TeardownInventoryRevalidation TeardownInventoryHandoffIssuerSnapshot TeardownExportTwoAdministrators; do
   grep -Eq "^--- PASS: Test$name [(]" "$tmp/result"
 done
