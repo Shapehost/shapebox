@@ -13659,3 +13659,8 @@ checks two directory readers in a private root. It tests agreement, trust
 mismatch, a pending marker and a replaced configuration directory. It
 calls the observers directly. These checks and the [project replay test](../../design/independent-client-review.md#project-creation-after-response-loss)
 await hosted results. Installed transport and release gates remain open.
+
+The project replay check now requires both loss after headers and a
+deliberate disconnect before headers. The latter requires one deliberate
+abort after a successful handler response so an unrelated panic cannot
+satisfy the test. The API exits between attempts, leaving PostgreSQL up.

@@ -202,11 +202,14 @@ delegated access remain open.
 ## Project creation after response loss
 
 The [independent client](../../internal/httpapi/testdata/independent_client.py)
-discards the first successful creation body after receiving HTTP headers.
+runs two cases. One discards the first successful creation body after
+receiving HTTP headers. In the other, the API test server buffers the
+handler response and closes the connection before sending any headers.
+The client must observe a disconnect. After shutdown the server must
+confirm exactly one deliberate interruption of a successful response.
 Both processes exit. The fixture checks the committed receipt in PostgreSQL
 before two concurrent retries use the original key on a replacement API.
 Both must return the same receipt. A changed project name must return
 HTTP 409. The database must still contain one new project, one owner
 membership, one successful creation operation and one audit event bound
-to the original session. This tests loss of the response body after
-acknowledgment. A disconnect before headers remains untested.
+to the original session.

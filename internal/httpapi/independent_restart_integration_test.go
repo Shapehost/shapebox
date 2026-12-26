@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -136,6 +137,13 @@ func TestIndependentHTTPChild(t *testing.T) {
 	}
 	server.Config.Handler = handler
 	if input.DropCreate {
+		var drops atomic.Int32
+		// Registered before server.Close so all handlers have returned.
+		defer func() {
+			if drops.Load() != 1 {
+				t.Error("expected exactly one deliberate disconnect")
+			}
+		}()
 		// Hold the entire response until the real handler has returned.
 		// Abort only the successful create before net/http writes headers.
 		server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -150,6 +158,7 @@ func TestIndependentHTTPChild(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
+			drops.Add(1)
 			panic(http.ErrAbortHandler)
 		})
 	}
