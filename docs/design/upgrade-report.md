@@ -1819,6 +1819,13 @@ peer pin and negotiated protocol before reading a request. Cancellation
 interrupts a blocked accept or handshake. A failed installer handshake
 consumes the one attempt. On the custodian host, provide the reviewed
 node, plan and publication permission independently on every call.
+A read-only listener may start before publication. If the scoped
+pin is absent when the listener starts, the directory may change while
+it waits for the connection. It must still be the original private
+directory. Writers and readers of existing pins reject directory
+changes during the wait. The store checks durability and identity
+during the read in either case.
+
 A fresh read needs a fresh authenticated connection. No default listener
 or permission to apply an upgrade follows from these checks.
 

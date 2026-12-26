@@ -13144,3 +13144,22 @@ pin refusal checks. Linux AMD64 vet and test compilation passed for the
 client and installer packages. The observer used synthetic service
 measurements. This leaves real systemd restart, independent provisioning,
 exclusive service ownership and installed interruption evidence open.
+
+## S08 custody listener timing on 26 December
+
+Both read-only endpoints rejected a first publication during the TLS
+handshake because the new file changed the directory timestamp. The
+[listener](../../../internal/serviceinstall/upgrade_listener.go) now allows
+that transition only for a previously absent pin on the original private
+directory. Eight local cases passed three times. Writers refused directory
+changes. Readers refused unsafe permissions and replacement of existing
+records with identical bytes. Linux AMD64 vet and test compilation passed.
+The [earlier Linux constructor job](https://github.com/Shapehost/shapebox/actions/runs/51967881924/job/160675772172)
+passed 27 installed operator fixture cases and 25 witness channel refusals.
+
+**S32.** The [unchanged restore rerun](https://github.com/Shapehost/shapebox/actions/runs/51967311182/job/160676425737)
+passed on `d9e42361b`. The original error remains unattributed.
+The [new regression job](https://github.com/Shapehost/shapebox/actions/runs/51968614326/job/160678091614)
+passed on `af840206a`, including the privileged disconnect, scheduled
+managed role, both 132-table comparisons and scratch name and OID checks.
+Both jobs stopped their two temporary clusters.

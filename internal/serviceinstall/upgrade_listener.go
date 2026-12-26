@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/upgradegrant"
+	"golang.org/x/sys/unix"
 )
 
 // UpgradeListener borrows an exclusively supervised TCP listener bound to
@@ -113,17 +114,16 @@ func (l UpgradeListener) AcceptInstaller(ctx context.Context) (*upgradegrant.Ope
 // ServePin handles one custodian operation. The supervisor grants the
 // publication role independently of the request and owns the directory.
 func (l UpgradeListener) ServePin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool) error {
-	return l.servePin(ctx, dir, node, plan, allowPublish, ServeOperatorPin)
+	return l.servePin(ctx, dir, node, plan, allowPublish, confirmationPin)
 }
 
 // ServeWitnessPin handles one health digest request. The supervisor selects
 // the witness role and its private directory before accepting a connection.
 func (l UpgradeListener) ServeWitnessPin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool) error {
-	return l.servePin(ctx, dir, node, plan, allowPublish, ServeWitnessPin)
+	return l.servePin(ctx, dir, node, plan, allowPublish, witnessPin)
 }
 
-func (l UpgradeListener) servePin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool,
-	serve func(context.Context, *upgradegrant.CustodyStream, *os.File, string, string, bool) error) error {
+func (l UpgradeListener) servePin(ctx context.Context, dir *os.File, node, plan string, allowPublish bool, role pinRole) error {
 	if dir == nil || !upgradeID.MatchString(node) || !validHash(plan) || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
@@ -131,6 +131,12 @@ func (l UpgradeListener) servePin(ctx context.Context, dir *os.File, node, plan 
 	if err != nil {
 		return ErrRecoveryRequired
 	}
+	// A read-only listener may be armed before the separate publisher
+	// creates this pin. Only a genuinely absent entry permits a directory
+	// timestamp change while waiting. A writer always needs a stable parent.
+	var st unix.Stat_t
+	name := operatorPinStore{plan: plan, role: role}.filename()
+	pending := !allowPublish && unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT
 	conn, err := l.accept(ctx, upgradegrant.CustodyALPN)
 	if err != nil {
 		return ErrRecoveryRequired
@@ -140,11 +146,11 @@ func (l UpgradeListener) servePin(ctx context.Context, dir *os.File, node, plan 
 		return ErrRecoveryRequired
 	}
 	after, err := retirementOpened(dir, true)
-	if err != nil || after != before {
+	if err != nil || after.dev != before.dev || after.ino != before.ino || !pending && after != before {
 		stream.Close()
 		return ErrRecoveryRequired
 	}
-	return serve(ctx, stream, dir, node, plan, allowPublish)
+	return serveScopedPin(ctx, stream, dir, node, plan, allowPublish, role)
 }
 
 // ServeObservation accepts one request on a dedicated observer socket.
