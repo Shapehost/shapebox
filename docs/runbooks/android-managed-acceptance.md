@@ -64,7 +64,13 @@ Known limits of the evidence. Record these in the report; do not paper over them
   separate Binder service call.
 - Public ADB reachability is tested only from the driver's vantage point and only
   for the configured targets.
-- scrcpy is not exercised. The viewer is the signed native RFB policy.
+- This drill exercises the signed native RFB viewer. It supplies no scrcpy
+  evidence. Allow at least two seconds between screen captures on one
+  connection. Record observed delays separately from application frame rate.
+  Use an acceptance driver and control plane from the same revision.
+  The driver compares all nine template statements before creation.
+  Mixing the earlier eight-statement version with this version in either
+  direction fails `M6-05.limitations`. Keep the original result intact.
 - `M6-05.privilege_inside_microvm` is a node-side observation at one moment of the
   negative step. It shows where the privileged container runs; it is not a VMM
   escape test, and a host container runtime used for an unrelated purpose fails it
@@ -478,7 +484,16 @@ and privilege verdict. The guest container name remains unchanged.
 Compare the button SHA-256 values in `M6-02.input.probe_visible` and
 `M0-10.cold.probe_visible`. Both should show the original untapped image.
 The two `.tap` assertions must show a different, matching pair of digests.
+On each launch, require `swipe left button <digest>` in the
+`.swipe_left` observation. Compare it with the tapped digest before
+checking the right swipe's `.button_retained`. Older direction-only
+observations cannot establish retention during the left swipe.
 Each `M0-10.app_state` assertion must retain that second digest.
+
+A passing report must have no skipped steps. If the dwell is interrupted,
+preserve the `M0-10.dwell` failure with its cycle number and cause. Verify
+teardown separately and investigate the interrupted cycle before retrying.
+
 The driver compares settled button pixels and samples the swipe colour.
 It does not read the number from the text or establish process continuity
 from pixels alone. A rendering change can also cause a mismatch.
@@ -546,6 +561,14 @@ the tolerance. The separate `clock_skew_ms` equals guest milliseconds minus
 the host midpoint rounded down. Its magnitude can exceed the tolerance
 when the interval is wide.
 
+Check the first node binding before the initial input probe. Across
+successive cycles the same node reads the host clock after another
+suspend and dwell. Require the next `host_before_unix_ms` to exceed the
+previous `host_after_unix_ms`. Overlap, equality or regression leaves
+the sequence unverified even if the operation IDs and individual skews
+agree. Investigate host clock adjustments before repeating the run.
+Verify dwell separately using the controller's elapsed times.
+
 The driver repeats these checks before issuing a pass. Older version 1
 reports without the sample remain readable, but the skew alone cannot
 reconstruct the host interval. See the [clock tests](../reports/m0-10-checkpoint-identity-2026-12-14.md#resume-clock-evidence).
@@ -594,6 +617,11 @@ A recorded source stop must precede checkpoint retirement and report
 receipt assertion and no stop attempt. Both paths require a retired
 checkpoint and an empty leak scan that echoes the full operation list,
 including transient runtimes.
+
+Review the M6-04 app assertions separately. The clock reviewer checks
+the cycle sequence and its viewer baseline. It cannot certify the app
+set. For each ABI refusal, check the typed refusal and the subsequent
+`.not_installed` package-list result for the same app.
 
 The reviewer cannot replay the observer scan. A two-cycle pilot
 reports `m0_10_count_met=false`. Even a consistent 100-cycle report yields

@@ -157,8 +157,7 @@ func TestPublicationCollectionRunsWhenJournalIsFull(t *testing.T) {
 			mu.Lock()
 			completed = append(completed, in)
 			mu.Unlock()
-			now := time.Now().UTC()
-			json.NewEncoder(w).Encode(map[string]any{"tombstone": machines.PublicationTombstone{PublicationID: collection.PublicationID, OperationID: collection.TombstoneOperationID, CollectedAt: &now}, "replayed": false})
+			json.NewEncoder(w).Encode(map[string]any{"tombstone": completedCollectionTombstone(collection, in), "replayed": false})
 		default:
 			t.Error("unexpected path", r.URL.Path)
 			http.Error(w, "missing", 404)
@@ -220,9 +219,14 @@ func TestPublicationCollectionRunsWhenFullJournalRefusesCancellation(t *testing.
 		case "/v1/nodes/publications/cancellation-next":
 			json.NewEncoder(w).Encode(map[string]any{"cancellation": cancellation})
 		case "/v1/nodes/publications/collection-complete":
+			var in machines.PublicationCollectionResult
+			if json.NewDecoder(r.Body).Decode(&in) != nil || !in.ValidFor(collection) {
+				t.Error("invalid completion after refusal")
+				http.Error(w, "bad", 400)
+				return
+			}
 			completed.Add(1)
-			now := time.Now().UTC()
-			json.NewEncoder(w).Encode(map[string]any{"tombstone": machines.PublicationTombstone{PublicationID: collection.PublicationID, OperationID: collection.TombstoneOperationID, CollectedAt: &now}, "replayed": false})
+			json.NewEncoder(w).Encode(map[string]any{"tombstone": completedCollectionTombstone(collection, in), "replayed": false})
 		default:
 			t.Error("unexpected path", r.URL.Path)
 			http.Error(w, "missing", 404)
