@@ -12135,3 +12135,11 @@ passed all nine stack cases for each of the target and restored helper.
 The fixtures tested missing or incorrect stack evidence, observation
 changes, restart, inode replacement and timeout alongside success.
 They leave live resource continuity and running release open.
+
+The [HTTP unit job](https://github.com/Shapehost/shapebox/actions/runs/51913889156/job/160505202515)
+on the test merge of `b515cc5` also flagged a whole-stream read inside
+the 16 KiB wrapper. The handler now uses fixed storage and checks for
+overflow before parsing either message. The complete HTTP and audit
+unit packages passed under race detection, including the body guard
+and endless-stream seeds. Both HTTP integration tests passed again on
+PostgreSQL 16.16 with the simulated reviewer.

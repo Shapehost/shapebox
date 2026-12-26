@@ -97,6 +97,8 @@ func (b *heartbeatRegistry) finish(id string, s *heartbeatHandle, pending bool) 
 	}
 }
 
+const heartbeatBodyLimit = 16 << 10
+
 func (h *Handler) upgradeHeartbeatRequest(w http.ResponseWriter, r *http.Request, p auth.Principal) bool {
 	path, ok := strings.CutPrefix(r.URL.Path, "/v1/nodes/")
 	if !ok {
@@ -119,10 +121,23 @@ func (h *Handler) upgradeHeartbeatRequest(w http.ResponseWriter, r *http.Request
 		return true
 	}
 	defer r.Body.Close()
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
-	if err != nil {
-		failure(w, 400, "invalid_request")
-		return true
+	// Keep the exact wire bytes for canonical validation. Leave one byte
+	// for MaxBytesReader to detect overflow even at the exact limit.
+	body := http.MaxBytesReader(w, r.Body, heartbeatBodyLimit)
+	var buf [heartbeatBodyLimit + 1]byte
+	raw := buf[:0]
+	var err error
+	for {
+		var n int
+		n, err = body.Read(buf[len(raw):])
+		raw = buf[:len(raw)+n]
+		if err == io.EOF {
+			break
+		}
+		if err != nil || n == 0 {
+			failure(w, 400, "invalid_request")
+			return true
+		}
 	}
 	b := h.upgradeHeartbeats
 	var result upgradegrant.CoordinationResult
