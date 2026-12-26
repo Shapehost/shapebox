@@ -71,8 +71,8 @@ project inventory was empty across six zones and IAM.
 Keep the [previous installation evidence](android-qualification-2026-12-26.md)
 separate. These disks have no installed registration or workload results.
 Recheck capacity and runtime pins before L15. Measure installed RFB frame
-rate and interaction latency under the beta limits, including the two-second
-update interval and separate typing path. Audio, clipboard and multi-touch
+rate and interaction latency under the beta limits, including the minimum two-second
+interval between captures and separate typing path. Audio, clipboard and multi-touch
 remain unsupported. No retained lab records changed.
 
 ## Ubuntu package inventory
@@ -88,3 +88,42 @@ python3 -IB scripts/release/android_guest_inventory.py --build-date 2026-12-26 "
 
 The unsigned SPDX document describes the build-time package table.
 It does not establish final installation status or ReDroid contents.
+
+The reader at `34e2f5d9d` passed eight synthetic cases on Linux and
+produced 136 package records from the actual transfer. The package
+table hash was `c97ae07e861c6532c3e31508b3ca887ebd48a5829245c1fe470d7276ae750fbf`.
+The SPDX digest below includes the trailing newline.
+
+## Offline runtime preparation
+
+A fresh disposable Linux host repeated the release and disk checks
+before [checking all seven inputs](../../scripts/lab/android_build_inputs.py).
+The builder, kernel, ReDroid archive, IME, BusyBox, launcher probe and
+guest agent matched together. Only the pinned launcher APK came from
+the [earlier bundle](android-acceptance-bundle-feb90b5.md).
+
+The host streamed the two verified disk members into a distinct six-file
+runtime archive with Firecracker, jailer, kernel and initrd. The [v4 reviewer](../../scripts/lab/release_n_lab02_install_v4.py)
+checked candidate metadata, all six sizes and digests, and the initrd
+derived from the release bootstrap. Use this archive for offline artifact
+review. Registration requires separately checked loose files.
+
+The four tools below came from `24de56d5d` with Go 1.27.3 on Linux amd64,
+cgo disabled, read-only module mode and trimmed paths. The two verifiers
+use the release plan and Android qualification review commands. The
+timing executable contains the hostruntime tests.
+
+| Retained file | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `guest.spdx.json` | 79,312 | `9e42b1bb8782afdf82250b9d27854b82b955858a2f062f30e1ea032f14b82517` |
+| `runtime.tar.gz` | 1,163,776,514 | `7e1ef390833fc3c316e49239ec1cda762d2a109ce8ec74821cf9fcbcd8b80d7a` |
+| `tools/android-acceptance` | 14,074,278 | `1bd51e2414d54cfe91a4cfa9b111911081461f4873a69a55f892bdd3fc7f23c1` |
+| `tools/plan-verifier` | 12,221,770 | `03d4dba59472fc99e42d05ce5ecbb288eb78d4a22447e4eedbb9d593f497c885` |
+| `tools/receipt-verifier` | 7,960,555 | `cc64c8eaf0e648fedb858a32ce3cd30aabc7fec86dc96e7f91604b96a790f968` |
+| `tools/timing.test` | 50,502,691 | `63d00f30df572af03e20a0c7dddd1644ffabc10405af023c82dfb97af2a62842` |
+
+Read-only verification matched all six staged files before host deletion.
+The final inventory found no temporary servers or project SSH keys.
+Building the tools did not exercise the installed timing tests, issue a
+reservation or register a template. A fresh qualification and review of
+the effective initrd are still required.

@@ -13443,3 +13443,18 @@ their original source capture. The Linux suite requires refusal cases
 for changed files, repeated calls, stale timing and lost protection.
 Installed provisioning, uninterrupted exclusion, protected replacement
 files and the restored heartbeat drill remain open.
+
+## S04 and Android staging results on 26 December
+
+The [rerun](https://github.com/Shapehost/shapebox/actions/runs/52004822411/job/160799727379)
+of the original extended case passed in 89.02 seconds. The
+[revised Linux run](https://github.com/Shapehost/shapebox/actions/runs/52007105005/job/160800531524)
+on `d868dc412` passed the extended case in 106.03 seconds. Both
+independent disclosures repeated the counts recorded for `499c01318`
+and [confirmed on the intervening revision](https://github.com/Shapehost/shapebox/actions/runs/52005872526/job/160796601287).
+The test now requires each witness count separately and retains the
+256-challenge ceiling. Independent custody remains open.
+
+The [offline preparation](../../reports/android-builder-2026-12-26.md#offline-runtime-preparation)
+matched all seven inputs and verified the runtime archive. The separate
+workload, browser and registration gates remain held.

@@ -1365,8 +1365,16 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 			t.Log("heartbeat change withheld the signed response until a fresh sequence review")
 		}
 		if probeOnly {
-			if len(nonces) < 1 || len(nonces) > 256 || len(serviceNonces) != 0 {
-				t.Fatal("unexpected cold probe witness counts", len(nonces), len(serviceNonces))
+			// Each fault sequence has its own disclosure. Count every key
+			// separately so a missing observer cannot hide in the aggregate.
+			type witnesses struct{ issuer, direct, first, second, qualified int }
+			want := witnesses{239, 162, 96, 94, 0}
+			if mode == jointQualifiedIssuer {
+				want = witnesses{105, 38, 14, 12, 64}
+			}
+			got := witnesses{len(nonces), len(directNonces), len(planNonces[0]), len(planNonces[1]), len(qualifiedNonces)}
+			if got != want || got.issuer > 256 || len(serviceNonces) != 0 {
+				t.Fatal("unexpected cold probe witness counts", got, want, len(serviceNonces))
 			}
 			t.Logf("cold probe witnesses issuer=%d direct=%d first=%d second=%d qualified=%d for %s", len(nonces), len(directNonces), len(planNonces[0]), len(planNonces[1]), len(qualifiedNonces), t.Name())
 			return
