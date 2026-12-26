@@ -31,6 +31,7 @@ import (
 // A new administrator path without an entry fails the guard; so does an
 // entry whose action literal, recorder or read-only shape is gone.
 var adminSites = map[string]string{
+	"internal/machines/teardown_sessions.go submit":                            "read: verifies one signature in memory, releaseTeardownExport locks both sessions and audits the disclosure",
 	"internal/machines/upgrade_heartbeat_login.go ReviewUpgradeHeartbeatLogin": "read: pairs a reviewed login with the current administrator and locked session before registration",
 	"internal/machines/upgrade_heartbeat_source.go ReviewUpgradeHeartbeat":     "read: validates a snapshot in memory. Registration and confirmation each audit the original session under lock",
 	"internal/machines/upgrade_heartbeat_reviewer.go heartbeatOperator":        "node.upgrade.heartbeat.register|node.upgrade.heartbeat.confirm",
@@ -394,6 +395,7 @@ func TestAdministratorGuardCatchesUnauditedPaths(t *testing.T) {
 // (design §8, Q1). The other files read the flag without authorizing an
 // action.
 var adminFlagFiles = map[string]string{
+	"internal/machines/teardown_sessions.go":          "checks administrator status on each detached approval before disclosure",
 	"internal/machines/upgrade_heartbeat_login.go":    "checks current administrator status for login pairing. heartbeatOperator reauthorizes both writes",
 	"internal/machines/upgrade_heartbeat_source.go":   "checks the observer session before constructing a review. heartbeatOperator reauthorizes both writes",
 	"internal/machines/upgrade_heartbeat_reviewer.go": "locks the administrator and original session for both audited observation writes",
