@@ -291,6 +291,17 @@ python3 -IB scripts/lab/android_build_inputs.py --release-dir "$R" \
   --text-ime "$TEXT_IME" --busybox "$BUSYBOX" --probe "$PROBE_APK"
 ```
 
+If only the [reviewed acceptance bundle](../reports/android-acceptance-bundle-feb90b5.md)
+is available, use Python 3.12 to verify all five members and recover the
+original launcher probe. Omit `--out` for a read-only check. For staging,
+use a new absolute file in a 0700 directory under a trusted parent without
+concurrent writers or symlinks. The tool writes only the APK with mode
+0600. It refuses to overwrite a file. Check its digest before use.
+
+```sh
+python3 -IB scripts/lab/android_probe_bundle.py --bundle "$ACCEPTANCE_BUNDLE" --out "$PROBE_APK"
+```
+
 To include the three proposed M6-04 apps, point `SAMPLE_DIR` at the sample
 build's `build-a` directory and add `--sample-dir "$SAMPLE_DIR"`. The checker
 compares `kotlin-durable.apk`, `jni-durable.apk` and `arm-only.apk` against
@@ -647,16 +658,22 @@ separately. No output establishes runtime qualification.
 
 ### Pins of the release-N Android files (M6-S5)
 
-These rows are filled by the Android pin PR, from that PR's merge. While
-`ANDROID_AWAITING` in `scripts/lab/test_release_n_install_pins.py` is true, every
-row is `<pinned at merge>` and the Android pins are unfilled. In that state `specs`,
-`template`, `specs-v4` and `template-v4` refuse. `plan-v4`, `plan`, `candidate-verify` and `check-templates` are
-read-only and still run.
+The [B.3a build](../reports/android-builder-2026-12-16.md#replacement-disk-verification)
+provided candidate `candidate-1USfkXJO` and its four file digests.
+The [installed smoke receipt](../reports/android-qualification-2026-12-26.md)
+confirmed the rendered initrd. The offline commands require the exact
+format 4 build record for `099cfea86`, even when another build shares
+the guest agent. Historical `specs` and `template` still refuse while
+G-N1 pins remain unfilled. Keep registration on hold.
+The current verifier refuses the historical build record. See the
+[composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
+before replacing any pins. Any new installation
+needs its own current qualification and an independent plan review.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/release_n_android.py` (M6-S5) | `<pinned at merge>` |
-| `scripts/lab/test_release_n_android.py` (M6-S5) | `<pinned at merge>` |
+| `scripts/lab/release_n_android.py` (M6-S5) | `fc61b4ef0ddd6f171cfb7a96b1629934d29d203ee89a294bb751ae749b1fec03` |
+| `scripts/lab/test_release_n_android.py` (M6-S5) | `b433555cfe19579e87eb80068e8673baf7f6a81f33cbc12cf770c490d116f9d0` |
 
 ## Tests
 

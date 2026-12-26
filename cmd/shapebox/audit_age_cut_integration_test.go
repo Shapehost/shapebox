@@ -96,7 +96,6 @@ func checkAgeCutReplay(t *testing.T, db *sql.DB, database, history string, insta
 				post.ProposedCut == nil || post.ProposedCut.PreviousBoundary != c.cut || post.ProposedCut.Boundary != c.cut || post.ProposedCut.Events != seq-c.cut || post.ProposedCut.DeletionAuthorized || post.ProposedCut.HoldStatus != "unknown" {
 				t.Fatal("retained suffix failed independent replay", err)
 			}
-			online.RetainedRowsPin = nil
 		} else if online.RetainedRowsPin != nil {
 			t.Fatal("unexpected retained digest")
 		}
@@ -116,9 +115,10 @@ func checkAgeCutReplay(t *testing.T, db *sql.DB, database, history string, insta
 			offline = append(offline, "--rows-bytes", fmt.Sprint(pin.Bytes))
 		}
 		if exact {
-			offline = append(offline, strict)
+			offline = append(offline, strict, "--retained-rows-pin")
 		} else {
 			reject(offline)
+			reject(append(offline, "--retained-rows-pin"))
 		}
 		out.Reset()
 		var replay struct {
