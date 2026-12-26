@@ -13458,3 +13458,12 @@ The test now requires each witness count separately and retains the
 The [offline preparation](../../reports/android-builder-2026-12-26.md#offline-runtime-preparation)
 matched all seven inputs and verified the runtime archive. The separate
 workload, browser and registration gates remain held.
+
+The [service lock job](https://github.com/Shapehost/shapebox/actions/runs/52009019483/job/160806869258)
+at `367270ede` recorded 16 dispatch boundary, 25 restored helper,
+47 stage observer, 19 restored capture, four single-use capture and
+11 stage clock passes. This includes rejecting an invocation that
+started before dispatch even when its state changed later. After
+verified health, a publication timeout leaves the rollback pending
+without a false source failure. The tests cover the local protocol.
+They do not establish installed exclusion or heartbeat acceptance.
