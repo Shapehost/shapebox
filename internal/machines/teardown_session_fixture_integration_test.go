@@ -3,13 +3,11 @@
 package machines
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -74,38 +72,18 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
 		})
 		source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 		reader := NewStore(pool)
-		started := time.Now().Unix()
-		sign := func(step context.Context, raw []byte) ([]byte, error) {
-			// The assignment issuer uses time.Now internally. Synchronize only
-			// the issuance second, then reconstruct every field (including
-			// expiry) from fresh snapshots before the issuer builds its offer.
-			var window struct{ IssuedAt int64 }
-			if expected != "" || calls != 0 || json.Unmarshal(raw, &window) != nil || window.IssuedAt < started || window.IssuedAt > time.Now().Unix() {
-				t.Fatal("unexpected issuance window or repeated review")
-			}
-			clock := func() time.Time { return time.Unix(window.IssuedAt, 0) }
-			resign := func(_ context.Context, body []byte) ([]byte, error) { return ed25519.Sign(key, body), nil }
-			var candidate teardownAssignmentReview
-			if history == "authorized" {
-				inv, err := s.reviewTeardownJournal(step, source, resign, clock)
-				if err != nil {
-					t.Fatal("independent paired review", err)
+		request = withTeardownApprovalReview(request, teardownApprovalReview{
+			store: s, reader: reader, authority: authority, pins: pins, source: source, paired: history == "authorized",
+			commit: func(step context.Context, digest string) error {
+				if step.Err() != nil || expected != "" || calls != 0 || f.Owner.Stats().InUse != 0 || pool.Stats().InUse != 0 {
+					t.Fatal("unexpected approval commitment or open snapshot")
 				}
-				candidate.inventory = *inv
-			} else {
-				review, err := s.reviewTeardownWithAssignments(step, reader, authority, source, resign, clock)
-				if err != nil {
-					t.Fatal("independent assignment review", err)
-				}
-				candidate = *review
-			}
-			reviewed, err := pins.statement(candidate)
-			if err != nil || !bytes.Equal(raw, candidate.inventory.Body) {
-				t.Fatal("independent inventory mismatch", err)
-			}
-			digest := sha256.Sum256(reviewed)
-			expected = hex.EncodeToString(digest[:])
-			commit(expected)
+				expected = digest
+				commit(digest)
+				return nil
+			},
+		})
+		sign := func(_ context.Context, raw []byte) ([]byte, error) {
 			return ed25519.Sign(key, raw), nil
 		}
 		var released teardownSignedReview

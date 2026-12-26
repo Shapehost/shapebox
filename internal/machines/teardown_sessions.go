@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -114,12 +115,13 @@ func hasTeardownApprover(ctx context.Context, p teardownExportPins, offline tear
 	_, online := audit.RequestFrom(ctx)
 	collector, _ := ctx.Value(teardownCollectorKey{}).(TeardownSessionCollector)
 	if online {
-		return collector != nil && offline == nil && teardownRequesterMatches(ctx, p.Scope.Actor)
+		r, ok := ctx.Value(teardownApprovalReviewKey{}).(teardownApprovalReview)
+		return ok && r.pins == p && r.commit != nil && collector != nil && offline == nil && teardownRequesterMatches(ctx, p.Scope.Actor)
 	}
 	return collector == nil && offline != nil
 }
 
-func collectTeardownApprovals(ctx context.Context, p teardownExportPins, statement []byte, offline teardownExportApprover) (context.Context, [2][]byte, error) {
+func collectTeardownApprovals(ctx context.Context, p teardownExportPins, statement []byte, inv teardownSignedReview, offline teardownExportApprover) (context.Context, [2][]byte, error) {
 	var zero [2][]byte
 	if !hasTeardownApprover(ctx, p, offline) {
 		return ctx, zero, ErrUnauthorized
@@ -129,8 +131,19 @@ func collectTeardownApprovals(ctx context.Context, p teardownExportPins, stateme
 		return ctx, pair, err
 	}
 	collector := ctx.Value(teardownCollectorKey{}).(TeardownSessionCollector)
+	review := ctx.Value(teardownApprovalReviewKey{}).(teardownApprovalReview)
 	round, err := newTeardownApprovalRound(p, statement)
-	if err != nil || collector(ctx, bytes.Clone(statement), round.submit) != nil {
+	var window approvalWindow
+	if err != nil || len(inv.Body) > 4<<20 || json.Unmarshal(inv.Body, &window) != nil || !window.live(ctx) {
+		return ctx, zero, ErrUnauthorized
+	}
+	step, cancel := context.WithDeadline(ctx, time.Unix(window.ExpiresAt, 0))
+	defer cancel()
+	expected, err := review.verify(step, inv)
+	actual := sha256.Sum256(round.statement)
+	if err != nil || expected != hex.EncodeToString(actual[:]) || !window.live(step) ||
+		review.commit(step, expected) != nil || !window.live(step) ||
+		collector(step, bytes.Clone(round.statement), round.submit) != nil || !window.live(step) {
 		return ctx, zero, ErrUnauthorized
 	}
 	bound, err := round.context(ctx)

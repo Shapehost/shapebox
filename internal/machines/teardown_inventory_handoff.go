@@ -85,7 +85,7 @@ func (s *Store) reviewAndReleaseTeardownAssignments(ctx context.Context, reader 
 	if assignmentReviewExpired(ctx) {
 		return nil, ErrConflict
 	}
-	releaseCtx, signatures, err := collectTeardownApprovals(ctx, p, statement, approve)
+	releaseCtx, signatures, err := collectTeardownApprovals(ctx, p, statement, candidate.inventory, approve)
 	if err != nil || assignmentReviewExpired(ctx) {
 		return nil, ErrConflict
 	}

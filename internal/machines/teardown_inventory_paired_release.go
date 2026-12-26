@@ -122,7 +122,7 @@ func (s *Store) releasePairedWithHandoff(ctx context.Context, reader *Store, aut
 	if err = s.checkTeardownApprovers(ctx, p); err != nil || !live() {
 		return nil, nil, ErrConflict
 	}
-	releaseCtx, sigs, err := collectTeardownApprovals(ctx, p, statement, approve)
+	releaseCtx, sigs, err := collectTeardownApprovals(ctx, p, statement, inv, approve)
 	if err != nil || !live() {
 		return nil, nil, ErrConflict
 	}

@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"testing"
 	"time"
@@ -205,9 +206,14 @@ func TestTeardownSessionHandoff(t *testing.T) {
 				admins := authenticatedTeardownAdmins(t, ctx, s, p)
 				source := func(context.Context) (teardownReviewScope, error) { return scope, nil }
 				sign := func(_ context.Context, b []byte) ([]byte, error) { return ed25519.Sign(key, b), nil }
+				var expected string
 				calls := 0
 				collect := TeardownSessionCollector(func(request context.Context, statement []byte, submit func(context.Context, auth.Principal, []byte) error) error {
 					calls++
+					sum := sha256.Sum256(statement)
+					if expected != hex.EncodeToString(sum[:]) {
+						t.Fatal("collector received an unreviewed statement")
+					}
 					if pool.Stats().InUse != 0 || f.Owner.Stats().InUse != 0 {
 						t.Fatal("database connection held during review")
 					}
@@ -235,6 +241,79 @@ func TestTeardownSessionHandoff(t *testing.T) {
 					t.Fatal("request accepted offline fallback")
 				}
 				reader := NewStore(pool)
+				review := teardownApprovalReview{
+					store: s, reader: reader, authority: authority, pins: p, source: source, paired: history == "authorized",
+					commit: func(step context.Context, digest string) error {
+						if step.Err() != nil || expected != "" || calls != 0 || digest == "" {
+							t.Fatal("unexpected approval commitment")
+						}
+						expected = digest
+						return nil
+					},
+				}
+				issue := func(at time.Time) teardownAssignmentReview {
+					t.Helper()
+					clock := func() time.Time { return at }
+					if review.paired {
+						inv, err := s.reviewTeardownJournal(request, source, sign, clock)
+						if err != nil {
+							t.Fatal(err)
+						}
+						return teardownAssignmentReview{inventory: *inv}
+					}
+					candidate, err := s.reviewTeardownWithAssignments(request, reader, authority, source, sign, clock)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return *candidate
+				}
+				candidate := issue(time.Now())
+				statement, err := p.statement(candidate)
+				if err != nil {
+					t.Fatal(err)
+				}
+				refuse := func(reason string, r teardownApprovalReview, inv teardownSignedReview) {
+					t.Helper()
+					if digest, err := r.verify(request, inv); !errors.Is(err, ErrConflict) || digest != "" {
+						t.Fatal("accepted invalid review", reason, err)
+					}
+				}
+				stale := review
+				stale.pins.Tip.Hash[0] ^= 1
+				refuse("stale audit tip", stale, candidate.inventory)
+				bad := candidate.inventory
+				bad.Signature = bytes.Clone(bad.Signature)
+				bad.Signature[0] ^= 1
+				refuse("signature", review, bad)
+				refuse("expired", review, issue(time.Now().Add(-time.Hour)).inventory)
+				refuse("future", review, issue(time.Now().Add(time.Hour)).inventory)
+				block := func(reason string, step context.Context, offer []byte) {
+					t.Helper()
+					_, pair, err := collectTeardownApprovals(step, p, offer, candidate.inventory, nil)
+					if err == nil || pair[0] != nil || pair[1] != nil || calls != 0 || expected != "" {
+						t.Fatal("approval escaped refusal", reason)
+					}
+				}
+				block("missing review", request, statement)
+				block("stale tip", withTeardownApprovalReview(request, stale), statement)
+				other := candidate
+				other.inventory = bad
+				changed, err := p.statement(other)
+				if err != nil {
+					t.Fatal(err)
+				}
+				block("changed statement", withTeardownApprovalReview(request, review), changed)
+				failed := review
+				attempts := 0
+				failed.commit = func(context.Context, string) error {
+					attempts++
+					return ErrConflict
+				}
+				block("failed commitment", withTeardownApprovalReview(request, failed), statement)
+				if attempts != 1 {
+					t.Fatal("expected one commitment attempt")
+				}
+				request = withTeardownApprovalReview(request, review)
 				if history == "authorized" {
 					signed, err := s.reviewTeardownJournal(request, source, sign, time.Now)
 					if err != nil {

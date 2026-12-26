@@ -7,7 +7,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/pem"
 	"net/http/httptest"
 	"os"
@@ -44,8 +46,9 @@ func TestTeardownHTTPSApprovals(t *testing.T) {
 					pin = reviewed
 				}
 				review := func(step context.Context, statement []byte) error {
-					if pin == "" {
-						t.Fatal("missing precommitted digest")
+					sum := sha256.Sum256(statement)
+					if pin != hex.EncodeToString(sum[:]) {
+						t.Fatal("HTTPS offer differed from the precommitted digest")
 					}
 					for _, i := range []int{1, 0} {
 						key := [32]byte(keys[i].Public().(ed25519.PublicKey))
