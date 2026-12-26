@@ -11316,3 +11316,20 @@ does not establish power loss durability or installed upgrade acceptance.
 The [corrected unit job](https://github.com/Shapehost/shapebox/actions/runs/51879440325/job/160395197367)
 at `46a945f6e` passed the legacy and v2 Unix writer cases after the
 reply recorder preserved the live request deadline.
+
+### Import history on 26 December
+
+**S22 and S24.** The [PostgreSQL regression](../../../internal/machines/snapshot_recovery_page_integration_test.go)
+reproduced a conflict on the original recovery route after 1,024 released
+imports and one active restore. The [paged read](../../snapshot-recovery-view.md)
+retained the active abort action, staging charge and catalog reference
+counts. Equal timestamps crossed the page boundary without gaps or
+duplicates. Missing and foreign anchors failed. The complete response
+contract remains available without a query.
+
+Focused race tests passed on PostgreSQL 16.16 for the store and HTTP
+project checks. Client and CLI race tests covered the older server
+response, exact cursor binding and display. Both dashboard JavaScript
+suites passed all 110 tests, including refresh and project switching.
+The temporary database stopped with zero test schemas left. Browser
+execution against a live server and installed recovery remain separate.
