@@ -17,9 +17,9 @@ import (
 // Supplied by an independent owner of the installed paths and service
 // exclusion. A projection or a witness reply cannot establish that ownership.
 type installedUpgradeAttempt struct {
-	support    envelopeSupport
-	operator   *installedOperator
-	stageClock *stageObserver
+	support     envelopeSupport
+	operator    *installedOperator
+	stageSocket *os.File
 	// Consumed by run. A live launcher cannot substitute for exclusive.
 	launcherImage, supervision            *os.File
 	opt, units, config, freezeDir, source *os.File
@@ -30,6 +30,9 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 	var zero upgradegrant.Terminal
 	// Refuse malformed proposals without leaving an inherited endpoint open.
 	defer func() {
+		if a.stageSocket != nil {
+			a.stageSocket.Close()
+		}
 		if a.launcherImage != nil {
 			a.launcherImage.Close()
 		}
@@ -37,6 +40,9 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			a.supervision.Close()
 		}
 	}()
+	if a.stageSocket != nil && !separateStageFiles(a.launcherImage, a.supervision, a.stageSocket) {
+		return zero, ErrRecoveryRequired
+	}
 	var plan upgradeJournalPlan
 	var e upgradePlanEvidence
 	if a.launcherImage == nil || a.supervision == nil || upgradeReviewExpired(ctx) || a.exclusive == nil || !a.operator.available() || a.source == nil || a.freezeDir == nil || rootPath(path, true) != nil || len(next.Observation) > 128<<10 || !canonicalUpgradeRecord(next.Plan, &plan) || hash([]byte(next.Plan)) != reviewed || decode([]byte(next.Observation), &e) != nil || e.Host.DataDir != path || e.Installed.Config.ResourceEnvelope || e.Generation.ResourceEnvelope != nil || e.Installed.Config.ResourcePolicy == nil || ValidatePlan(e.Installed) != nil {
@@ -58,6 +64,19 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 			terminal, resultErr = zero, ErrRecoveryRequired
 		}
 	}()
+	var client *stageClient
+	if a.stageSocket != nil {
+		client, err = newStageClient(ctx, a.stageSocket, supervisor, reviewed, e.Generation.BootID)
+		a.stageSocket = nil
+		if err != nil {
+			return zero, ErrRecoveryRequired
+		}
+		defer func() {
+			if client.close() != nil {
+				terminal, resultErr = zero, ErrRecoveryRequired
+			}
+		}()
+	}
 	s = s.clonePins()
 	rows = slices.Clone(rows)
 	data, err := lockData(path)
@@ -151,14 +170,14 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		return upgradeGenesisObservation{NodeID: pins.node, RuntimeTrustSHA256: hash(trust), CertificateExpires: expires, Host: host, Helper: generation}, nil
 	}
 	err = w.withLockedProposal(ctx, data, a.opt, s, prior, rows, next, reviewed, &approval, observe, func(before *upgradeJournalSnapshot, verified upgradePlanEvidence, pins upgradeHistoryPins, settled upgradeReplayHistory) error {
-		if !a.support.allows(pins, verified, plan) {
+		if pins.sourceWithoutCompat && client != nil || !a.support.allows(pins, verified, plan) {
 			return ErrRecoveryRequired
 		}
 		p := verified.Installed
 		// The locked proposal review has authenticated every row through the
 		// challenged issuer head. Never substitute the journal receipt digest.
 		if !pins.sourceWithoutCompat {
-			if !a.stageClock.pending(reviewed) || a.stageClock.clock == nil || a.stageClock.roots == nil || !a.stageClock.roots.intact() || !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) {
+			if client == nil || !rollbackSelectorClear(upgradegrant.ReadRollbackSelector) || client.begin(ctx) != nil {
 				return ErrRecoveryRequired
 			}
 			source := s.modernSource(pins.manifestSHA256)
@@ -203,7 +222,7 @@ func (a installedUpgradeAttempt) run(ctx context.Context, path string, w upgrade
 		h.stageDir, h.backupRoot = stage, backups
 		h.input = upgradeCompletionInput{support: a.support, initial: s.Initial, pins: pins, settled: settled, reviewed: reviewed}
 		if !pins.sourceWithoutCompat {
-			h.input.stageClock = a.stageClock
+			h.input.stageClock = client
 		}
 		return runInstalledForwardFreezeThen(ctx, data, a.freezeDir, a.units, a.config, next.Plan, after, verified, live.process, nil, intact, &h)
 	})

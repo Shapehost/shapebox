@@ -122,3 +122,148 @@ func TestUpgradeLauncher(t *testing.T) {
 		})
 	}
 }
+
+// Exercise credentials on packets sent after exec. The launcher creates
+// both sockets, but only the direct child may request a stage observation.
+func TestUpgradeStageExec(t *testing.T) {
+	if os.Geteuid() != 0 || os.Getuid() != 0 {
+		t.Skip("requires root supervisor credentials")
+	}
+	const childMode = "SHAPEBOX_TEST_UPGRADE_STAGE_EXEC"
+	const stamp = "2026-12-27T00:01:02.123456789Z"
+	const boundary = 1234567
+	reviewed := strings.Repeat("ab", 32)
+	boot, err := smallText("/proc/sys/kernel/random/boot_id")
+	journalOK(t, err)
+	if name := os.Getenv(childMode); name != "" {
+		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+		defer cancel()
+		binary, channel, stage := os.NewFile(3, "image"), os.NewFile(4, "supervisor"), os.NewFile(5, "stage")
+		supervisor, err := acceptUpgradeLauncher(ctx, binary, channel, reviewed, boot)
+		journalOK(t, err)
+		defer supervisor.Close()
+		c, err := newStageClient(ctx, stage, supervisor, reviewed, boot)
+		journalOK(t, err)
+		defer func() {
+			if err := c.close(); name == "success" && err != nil {
+				t.Fatal("stage close", err)
+			}
+			journalOK(t, ctx.Err())
+		}()
+		err = c.begin(ctx)
+		if name == "wrong_plan" || name == "wrong_image" {
+			if err != ErrRecoveryRequired {
+				t.Fatal("accepted mismatched peer or plan", err)
+			}
+			return
+		}
+		journalOK(t, err)
+		at, err := c.sample(ctx, "plan")
+		if name == "wrong_reply" {
+			if err != ErrRecoveryRequired || !at.IsZero() {
+				t.Fatal("accepted invalid stage time", err)
+			}
+			return
+		}
+		journalOK(t, err)
+		if at.Location() != time.UTC || at.Format(time.RFC3339Nano) != stamp {
+			t.Fatal("changed stage time")
+		}
+		from, err := c.boundary(ctx)
+		if name == "refused_boundary" {
+			if err != ErrRecoveryRequired || from != 0 {
+				t.Fatal("returned refused dispatch boundary", err)
+			}
+			return
+		}
+		journalOK(t, err)
+		if from != boundary {
+			t.Fatal("changed dispatch boundary")
+		}
+		journalOK(t, c.release(ctx, from))
+		return
+	}
+
+	for _, name := range []string{"success", "wrong_plan", "wrong_image", "refused_boundary", "wrong_reply"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			binary, err := os.Open("/proc/self/exe")
+			journalOK(t, err)
+			defer binary.Close()
+			image, err := upgradeLauncherStamp(binary)
+			journalOK(t, err)
+			parent, channel, err := newUpgradeSupervisor(ctx, reviewed, boot)
+			journalOK(t, err)
+			defer parent.Close()
+			defer channel.Close()
+			socket, stage, err := newStageSocketPair()
+			journalOK(t, err)
+			defer socket.Close()
+			defer stage.Close()
+			cmd := exec.CommandContext(ctx, "/proc/self/fd/3", "-test.run=^TestUpgradeStageExec$")
+			cmd.Env = []string{childMode + "=" + name, "GORACE=atexit_sleep_ms=0"}
+			cmd.ExtraFiles = []*os.File{binary, channel, stage}
+			cmd.Dir = "/"
+			cmd.WaitDelay = time.Second
+			var log bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &log, &log
+			journalOK(t, cmd.Start())
+			defer func() {
+				if cmd.ProcessState == nil {
+					cmd.Process.Kill()
+					cmd.Wait()
+				}
+				if t.Failed() {
+					t.Log(log.String())
+				}
+			}()
+			journalOK(t, channel.Close())
+			journalOK(t, stage.Close())
+			plan, want := reviewed, 4
+			switch name {
+			case "wrong_plan":
+				plan, want = strings.Repeat("cd", 32), 0
+			case "wrong_image":
+				image.Ino++
+				want = 0
+			case "refused_boundary":
+				want = 3
+			case "wrong_reply":
+				want = 2
+			}
+			calls := 0
+			ops := []string{"begin", "plan", "boundary", "release"}
+			handle := func(step context.Context, op string, value uint64) (string, error) {
+				if step.Err() != nil || calls >= want || op != ops[calls] {
+					t.Fatal("unexpected stage request", calls, op)
+				}
+				calls++
+				if op == "release" && value != boundary || op != "release" && value != 0 {
+					t.Fatal("wrong request value", op, value)
+				}
+				switch op {
+				case "plan":
+					if name == "wrong_reply" {
+						return "not-a-time", nil
+					}
+					return stamp, nil
+				case "boundary":
+					if name == "refused_boundary" {
+						return "", ErrRecoveryRequired
+					}
+					return "1234567", nil
+				default:
+					return "ok", nil
+				}
+			}
+			err = serveStagePackets(ctx, socket, cmd.Process.Pid, image, plan, boot, handle)
+			journalOK(t, socket.Close())
+			journalOK(t, cmd.Wait())
+			journalOK(t, ctx.Err())
+			if calls != want || (err == nil) != (name == "success") {
+				t.Fatal("unexpected stage exchange result", calls, err)
+			}
+		})
+	}
+}

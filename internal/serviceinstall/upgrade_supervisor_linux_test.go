@@ -38,13 +38,20 @@ func TestUpgradeSupervisor(t *testing.T) {
 		image, err := os.Open("/proc/self/exe")
 		journalOK(t, err)
 		defer image.Close()
-		a := installedUpgradeAttempt{supervision: child, launcherImage: image}
+		socket, stage, err := newStageSocketPair()
+		journalOK(t, err)
+		defer socket.Close()
+		defer stage.Close()
+		a := installedUpgradeAttempt{supervision: child, launcherImage: image, stageSocket: stage}
 		result, err := a.run(ctx, "", upgradeIssuerWitness{}, upgradeCurrentSource{}, upgradeIssuerHead{}, nil, upgradeProposal{}, reviewed, upgradeProjectionApproval{})
 		if !errors.Is(err, ErrRecoveryRequired) || result.Valid() {
 			t.Fatal("malformed proposal reached installer")
 		}
 		if _, err := child.Stat(); !errors.Is(err, os.ErrClosed) {
 			t.Fatal("malformed proposal retained channel", err)
+		}
+		if _, err := stage.Stat(); !errors.Is(err, os.ErrClosed) {
+			t.Fatal("malformed proposal retained stage socket", err)
 		}
 		if _, err := image.Stat(); !errors.Is(err, os.ErrClosed) {
 			t.Fatal("malformed proposal retained launcher image", err)
@@ -262,5 +269,164 @@ func testUpgradeSupervisorChild(t *testing.T, mode, reviewed, boot string) {
 	}
 	if supervisor.check(fresh) == nil || supervisor.Close() == nil {
 		t.Fatal("supervisor loss was not permanent")
+	}
+}
+
+func TestStagePacketIO(t *testing.T) {
+	if os.Getuid() != 0 || os.Getgid() != 0 {
+		t.Skip("requires root supervisor credentials")
+	}
+	for _, name := range []string{
+		"pair", "roundtrip", "maximum", "reply_close", "empty_send", "oversize_send",
+		"empty_receive", "oversize_receive", "wrong_pid", "invalid_pid", "rights", "many_rights",
+		"passcred", "stream", "closed", "nil_socket", "peer_closed", "unbounded", "nil_context",
+		"expired", "canceled", "cancel_wait", "deadline", "backpressure",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			a, b, err := newStageSocketPair()
+			journalOK(t, err)
+			defer a.Close()
+			defer b.Close()
+			pid := os.Getpid()
+			packet := []byte{1}
+			reject := func(step context.Context, socket *os.File) {
+				t.Helper()
+				if stageSend(step, socket, packet) != ErrRecoveryRequired {
+					t.Fatal("sent on invalid channel")
+				}
+				if got, err := stageReceive(step, socket, pid); err != ErrRecoveryRequired || got != nil {
+					t.Fatal("received on invalid channel", got, err)
+				}
+			}
+			switch name {
+			case "pair":
+				for _, socket := range []*os.File{a, b} {
+					fd, ok := stageSocketFD(ctx, socket)
+					flags, err := unix.FcntlInt(socket.Fd(), unix.F_GETFD, 0)
+					if !ok || fd < 0 || err != nil || flags&unix.FD_CLOEXEC == 0 {
+						t.Fatal("unsafe stage socket")
+					}
+				}
+				return
+			case "roundtrip", "maximum", "reply_close":
+				if name == "maximum" {
+					packet = bytes.Repeat(packet, 512)
+				}
+				journalOK(t, stageSend(ctx, a, packet))
+				got, err := stageReceive(ctx, b, pid)
+				if err != nil || !bytes.Equal(got, packet) {
+					t.Fatal("lost request", err)
+				}
+				journalOK(t, stageSend(ctx, b, []byte("reply")))
+				if name == "reply_close" {
+					journalOK(t, b.Close())
+				}
+				reply, err := stageReceive(ctx, a, pid)
+				if err != nil || string(reply) != "reply" {
+					t.Fatal("lost reply", err)
+				}
+				return
+			case "empty_send", "oversize_send", "empty_receive", "oversize_receive":
+				size := 0
+				if strings.HasPrefix(name, "oversize") {
+					size = 513
+				}
+				body := make([]byte, size)
+				if strings.HasSuffix(name, "send") {
+					if stageSend(ctx, a, body) != ErrRecoveryRequired {
+						t.Fatal("sent invalid length")
+					}
+					return
+				}
+				journalOK(t, unix.Send(int(a.Fd()), body, unix.MSG_DONTWAIT))
+			case "wrong_pid", "invalid_pid":
+				journalOK(t, stageSend(ctx, a, packet))
+				pid++
+				if name == "invalid_pid" {
+					pid = 0
+				}
+			case "rights", "many_rights":
+				pipe := make([]int, 2)
+				journalOK(t, unix.Pipe2(pipe, unix.O_CLOEXEC|unix.O_NONBLOCK))
+				defer unix.Close(pipe[0])
+				rights := []int{pipe[1]}
+				if name == "many_rights" {
+					rights = append(rights, pipe[1], pipe[1], pipe[1])
+				}
+				err := unix.Sendmsg(int(a.Fd()), packet, unix.UnixRights(rights...), nil, unix.MSG_DONTWAIT)
+				journalOK(t, unix.Close(pipe[1]))
+				journalOK(t, err)
+				defer func() {
+					if n, err := unix.Read(pipe[0], make([]byte, 1)); n != 0 || err != nil {
+						t.Fatal("received descriptor leaked", n, err)
+					}
+				}()
+			case "passcred":
+				journalOK(t, unix.SetsockoptInt(int(b.Fd()), unix.SOL_SOCKET, unix.SO_PASSCRED, 0))
+				reject(ctx, b)
+				return
+			case "stream":
+				pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+				journalOK(t, err)
+				defer unix.Close(pair[0])
+				stream := os.NewFile(uintptr(pair[1]), "stream")
+				defer stream.Close()
+				journalOK(t, unix.SetsockoptInt(pair[1], unix.SOL_SOCKET, unix.SO_PASSCRED, 1))
+				reject(ctx, stream)
+				return
+			case "closed":
+				journalOK(t, b.Close())
+				reject(ctx, b)
+				return
+			case "nil_socket":
+				reject(ctx, nil)
+				return
+			case "peer_closed":
+				journalOK(t, a.Close())
+				reject(ctx, b)
+				return
+			case "unbounded":
+				reject(context.Background(), b)
+				return
+			case "nil_context":
+				reject(nil, b)
+				return
+			case "expired":
+				expired, stop := context.WithTimeout(ctx, -time.Second)
+				defer stop()
+				reject(expired, b)
+				return
+			case "canceled":
+				cancel()
+				reject(ctx, b)
+				return
+			case "cancel_wait":
+				timer := time.AfterFunc(20*time.Millisecond, cancel)
+				defer timer.Stop()
+			case "deadline":
+				step, stop := context.WithTimeout(ctx, 20*time.Millisecond)
+				defer stop()
+				ctx = step
+			case "backpressure":
+				journalOK(t, unix.SetsockoptInt(int(a.Fd()), unix.SOL_SOCKET, unix.SO_SNDBUF, 4096))
+				for i := 0; i < 1024; i++ {
+					if stageSend(ctx, a, packet) == ErrRecoveryRequired {
+						journalOK(t, ctx.Err())
+						return
+					}
+				}
+				t.Fatal("unbounded send queue")
+			}
+			got, err := stageReceive(ctx, b, pid)
+			if err != ErrRecoveryRequired || got != nil {
+				t.Fatal("invalid packet released", got, err)
+			}
+			until, _ := ctx.Deadline()
+			if name == "cancel_wait" && ctx.Err() != context.Canceled || name == "deadline" && time.Now().Before(until) {
+				t.Fatal("returned before cancellation or deadline")
+			}
+		})
 	}
 }

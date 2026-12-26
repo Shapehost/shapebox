@@ -266,3 +266,105 @@ func (s *upgradeSupervisor) Close() error {
 	}
 	return nil
 }
+
+// Stage packets travel on a separate socket from the supervisor liveness
+// channel. Set credential delivery before either peer can queue a packet.
+func newStageSocketPair() (*os.File, *os.File, error) {
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, ErrRecoveryRequired
+	}
+	for _, fd := range pair {
+		if unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_PASSCRED, 1) != nil {
+			unix.Close(pair[0])
+			unix.Close(pair[1])
+			return nil, nil, ErrRecoveryRequired
+		}
+	}
+	return os.NewFile(uintptr(pair[0]), "stage supervisor"), os.NewFile(uintptr(pair[1]), "stage installer"), nil
+}
+
+// The caller exclusively owns the descriptor for the whole operation.
+func stageSocketFD(ctx context.Context, socket *os.File) (int, bool) {
+	if socket == nil || upgradeReviewExpired(ctx) {
+		return -1, false
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return -1, false
+	}
+	fd := int(socket.Fd())
+	for option, want := range map[int]int{unix.SO_DOMAIN: unix.AF_UNIX, unix.SO_TYPE: unix.SOCK_SEQPACKET, unix.SO_PASSCRED: 1} {
+		if got, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, option); err != nil || got != want {
+			return -1, false
+		}
+	}
+	return fd, !upgradeReviewExpired(ctx)
+}
+
+const stagePacketLimit = 512
+
+func stageSend(ctx context.Context, socket *os.File, packet []byte) error {
+	defer runtime.KeepAlive(socket)
+	fd, ok := stageSocketFD(ctx, socket)
+	if !ok || len(packet) == 0 || len(packet) > stagePacketLimit {
+		return ErrRecoveryRequired
+	}
+	n, err := unix.SendmsgN(fd, packet, nil, nil, unix.MSG_NOSIGNAL|unix.MSG_DONTWAIT)
+	if err != nil || n != len(packet) || upgradeReviewExpired(ctx) {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+// SO_PEERCRED would name the socket creator even when the child sent
+// this packet. Check the kernel credentials of this send against the PID
+// retained by the caller. A final reply can arrive together with POLLHUP.
+func stageReceive(ctx context.Context, socket *os.File, pid int) ([]byte, error) {
+	defer runtime.KeepAlive(socket)
+	fd, ok := stageSocketFD(ctx, socket)
+	if !ok || pid <= 1 {
+		return nil, ErrRecoveryRequired
+	}
+	until, _ := ctx.Deadline()
+	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+	for {
+		left := time.Until(until)
+		if left <= 0 || upgradeReviewExpired(ctx) {
+			return nil, ErrRecoveryRequired
+		}
+		wait := int(min(10, (left-1)/time.Millisecond+1))
+		n, err := unix.Poll(fds, wait)
+		if err == unix.EINTR || err == nil && n == 0 {
+			continue
+		}
+		if err != nil || fds[0].Revents&unix.POLLIN == 0 || fds[0].Revents&(unix.POLLERR|unix.POLLNVAL) != 0 || upgradeReviewExpired(ctx) {
+			return nil, ErrRecoveryRequired
+		}
+		break
+	}
+
+	packet := make([]byte, stagePacketLimit)
+	// Linux discards excess rights when the control buffer fills. Close
+	// any delivered rights before inspecting lengths or cancellation.
+	oob := make([]byte, unix.CmsgSpace(unix.SizeofUcred))
+	n, count, flags, _, err := unix.Recvmsg(fd, packet, oob, unix.MSG_DONTWAIT|unix.MSG_CMSG_CLOEXEC)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	messages, err := unix.ParseSocketControlMessage(oob[:count])
+	for i := range messages {
+		if rights, e := unix.ParseUnixRights(&messages[i]); e == nil {
+			for _, right := range rights {
+				unix.Close(right)
+			}
+		}
+	}
+	if err != nil || n == 0 || flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 || len(messages) != 1 || len(messages[0].Data) != unix.SizeofUcred {
+		return nil, ErrRecoveryRequired
+	}
+	cred, err := unix.ParseUnixCredentials(&messages[0])
+	if err != nil || int(cred.Pid) != pid || cred.Uid != 0 || cred.Gid != 0 || upgradeReviewExpired(ctx) {
+		return nil, ErrRecoveryRequired
+	}
+	return packet[:n], nil
+}

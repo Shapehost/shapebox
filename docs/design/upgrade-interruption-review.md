@@ -1501,7 +1501,17 @@ restored files. It repeats the identity checks after deriving the
 registration. The supervisor retains the original directory descriptors
 and excludes namespace changes throughout.
 
-This delivery mechanism runs within one process. Separate installed
-processes still require authenticated supervisor transport bound to
-the attempt, independently provisioned trust and an interruption drill.
-Keep the installed restrictions in place.
+The [installer channel](../../internal/serviceinstall/upgrade_stage_channel_linux.go)
+uses a second Linux sequence packet socket. The inherited image and
+one-packet supervision channel remain separate. The launcher retains
+the child until it finishes serving requests. Each exchange checks
+the sending process, executable identities, reviewed plan, boot,
+attempt nonce, sequence and expiry. The writer names a stage. Only
+the supervisor supplies wall time or the dispatch boundary. A verified
+forward append retires unused readers. A lost acknowledgement after
+release requires recovery because a reader may already have the result.
+
+The exec test exercises the transport with a fixture handler. Installed
+launch, independent operator and listener access to the observed files,
+continuous service exclusion, trust provisioning and the interruption
+drill remain open. Keep the installed restrictions in place.

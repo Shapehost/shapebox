@@ -450,6 +450,11 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return zero, ErrRecoveryRequired
 	}
 
+	if in.stageClock != nil {
+		if _, err := in.stageClock.exchange(ctx, "forward", 0); err != nil {
+			return zero, ErrRecoveryRequired
+		}
+	}
 	in.prior = append(in.prior, time.Now().UTC())
 	if in.prior[len(in.prior)-1].Before(in.prior[len(in.prior)-2]) {
 		return zero, ErrRecoveryRequired

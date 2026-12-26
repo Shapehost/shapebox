@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,6 +30,7 @@ type observedRollbackStages struct {
 
 type stageObserver struct {
 	mu              sync.Mutex
+	serving         atomic.Bool
 	failed          atomic.Bool
 	admissionClosed atomic.Bool
 	done            chan struct{}
@@ -399,4 +402,91 @@ func (o *stageObserver) result() (observedRollbackStages, error) {
 		return observedRollbackStages{}, ErrRecoveryRequired
 	}
 	return r, nil
+}
+
+func (o *stageObserver) beginStages(ctx context.Context) bool {
+	if !o.mu.TryLock() {
+		return false
+	}
+	defer o.mu.Unlock()
+	return o.pending(o.reviewed) && !o.complete && !o.released && o.journal == nil && len(o.times) == 0 &&
+		o.now != nil && o.clock != nil && o.protected != nil && o.roots != nil && !upgradeReviewExpired(ctx) &&
+		o.roots.intact() && o.guard(ctx, false) == nil && o.state.intact(upgradeHistoricalProof{upgradePlanEvidence: o.evidence}) &&
+		o.roots.intact() && o.pending(o.reviewed) && !upgradeReviewExpired(ctx)
+}
+
+// Forward completion is a durable helper_verified append after helper_started.
+// It retires the rollback waiters without publishing a rollback timeline.
+func (o *stageObserver) forwardStages(ctx context.Context) bool {
+	if !o.mu.TryLock() {
+		return false
+	}
+	defer o.mu.Unlock()
+	if o.complete || o.released || len(o.times) != 8 || o.journal == nil || !o.admissionClosed.Load() ||
+		o.failed.Load() || upgradeReviewExpired(ctx) || !o.roots.intact() || o.guard(ctx, true) != nil {
+		return false
+	}
+	current, err := scanUpgradeRecords(o.state.data)
+	if err != nil || len(current.attempts) == 0 {
+		return false
+	}
+	dir := current.attempts[len(current.attempts)-1]
+	if dir[5:] != o.reviewed || !o.acceptsAppend(current, dir, "helper_verified") {
+		return false
+	}
+	o.journal = current
+	// Helper verification retains the same post-swap file constraints.
+	return o.stoppedIntact(ctx) && o.observeFiles(ctx, "helper_started", current) && o.stoppedIntact(ctx)
+}
+
+// One packet stream owns the observer. The caller retains the socket.
+// Release publishes before replying, so a lost acknowledgement must never
+// invalidate observations already delivered to independent consumers.
+func (o *stageObserver) serveStages(ctx context.Context, socket *os.File, pid int, image upgradeJournalStamp) error {
+	if o == nil || !o.pending(o.reviewed) || !o.serving.CompareAndSwap(false, true) {
+		return ErrRecoveryRequired
+	}
+	var begun, terminal bool
+	handle := func(step context.Context, op string, from uint64) (string, error) {
+		if terminal || begun == (op == "begin") || (op != "release" && from != 0) {
+			return "", ErrRecoveryRequired
+		}
+		switch op {
+		case "begin":
+			if !o.beginStages(step) {
+				return "", ErrRecoveryRequired
+			}
+			begun = true
+		case "boundary":
+			start, err := o.boundary(step)
+			if err != nil {
+				return "", ErrRecoveryRequired
+			}
+			return strconv.FormatUint(start, 10), nil
+		case "release":
+			if o.release(step, from) != nil {
+				return "", ErrRecoveryRequired
+			}
+			terminal = true
+		case "forward":
+			if !o.forwardStages(step) {
+				return "", ErrRecoveryRequired
+			}
+			o.fail()
+			terminal = true
+		default:
+			at, err := o.sample(step, op)
+			if err != nil {
+				return "", ErrRecoveryRequired
+			}
+			return at.UTC().Format(time.RFC3339Nano), nil
+		}
+		return "ok", nil
+	}
+	err := serveStagePackets(ctx, socket, pid, image, o.reviewed, o.evidence.Generation.BootID, handle)
+	if !terminal {
+		o.fail()
+		return ErrRecoveryRequired
+	}
+	return err
 }
