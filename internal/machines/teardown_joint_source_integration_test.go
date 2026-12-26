@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"testing"
 
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/teardownproof"
@@ -14,13 +13,8 @@ import (
 
 // The locked Linux reviewer supplies the installation at each startup.
 // This fixture independently refreshes the SQL side of that comparison.
-// Its simulated witness must not count towards the issuer's challenges.
-func jointEnrolledSource(t *testing.T, ctx context.Context, n enrolledTeardownNode, pool *sql.DB, scope *teardownReviewScope, plan teardownproof.Installation, tip teardownAssignmentAnchor, approved **approvedTeardownExport) teardownReviewSource {
-	t.Helper()
-	authority, baseline, _ := testAssignmentAuthority(t, n.store.db, pool, ctx, *scope)
-	if baseline != tip {
-		t.Fatal("enrollment witness disagrees with issuer tip")
-	}
+// Enrollment observations use a separate witness from issuer challenges.
+func jointEnrolledSource(authority teardownAssignmentAuthority, n enrolledTeardownNode, pool *sql.DB, scope *teardownReviewScope, plan teardownproof.Installation, tip teardownAssignmentAnchor, approved **approvedTeardownExport) teardownReviewSource {
 	authority.Retained = tip
 	revision := func(context.Context) (teardownReviewScope, error) { return *scope, nil }
 	observe := func(ctx context.Context, expected teardownReviewScope) (teardownproof.Installation, *teardownInventoryEvidence, error) {

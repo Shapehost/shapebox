@@ -130,3 +130,26 @@ fixture databases or roles on either cluster. Both servers stopped and
 temporary files were removed. The intervals exclude host provisioning,
 timer activation, object storage, service startup and guest recovery.
 Installed recovery and operator RPO and RTO acceptance remain open.
+
+## Seal recheck in the drill record on 26 December
+
+At `a8c25555a`, the scheduler measured a local seal recheck between
+the offsite hook and retention. The LW12 evaluator rejected the resulting
+stage sequence but accepted both observations with that stage removed.
+
+A disposable PostgreSQL 16.16 run of `TestScheduledCopyAfterLocalRetention`
+passed under the race detector. A temporary Go test overlay passed the
+stage names, durations, encryption flag and hook result to the Python
+reader. The corrected reader matched both sums and refused both shortened
+records.
+
+| Local hook result | Recheck | Total measured stages |
+| --- | ---: | ---: |
+| Completed | 5 ms | 1,144 ms |
+| Interrupted copy | 5 ms | 929 ms |
+
+The test passed again without the overlay, verifying 132 tables and
+119 rows from the retained copy after local pruning. The fixture used two
+local directories. It establishes neither independent storage nor an
+installed recovery point. The runbook pins cover the updated evaluator
+and its tests. The release binaries and host payloads are unchanged.
