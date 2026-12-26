@@ -11007,3 +11007,21 @@ binary compiled. Local execution skipped the Linux worker journal and
 root-only Unix tests. CI requires their named passes. The portable
 fixture supplies projected replies and simulated telemetry. No installed
 memory measurement or recovery gate is claimed.
+
+### Scheduled copy integrity on 26 December
+
+A [PostgreSQL regression](../../../internal/cprecovery/schedule_hook_integrity_integration_test.go)
+reproduced local success after a hook changed a seal in place and restored
+the timestamp. The [scheduler](../../runbooks/control-plane-backup-schedule.md)
+now checks the local payload again. The test confirmed a failed local
+status, exclusion of the damaged entry on rescan and successful reopening
+of the prior recovery point. The separate interrupted-copy case verified
+132 tables and 118 rows from an intact copy after local pruning.
+
+The [two-point startup run](recovery-objectives.md#recovery-from-scheduled-copies-on-26-december)
+passed all three restores and twelve startup refusals. The fixture
+confirmed cleanup of target databases, temporary source databases and
+test roles and stopped both servers. Eighteen focused unit tests passed
+under the race detector. Native and Linux amd64 vet passed. The large
+sparse-file retention cases require the hosted Linux job. D-06 and L12
+remain open.

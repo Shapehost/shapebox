@@ -68,12 +68,12 @@ run_cases() {
     }
   done
 }
-run_cases ./internal/cprecovery 'ClientMajorPreflight|ManagedRoleRestore|ManagedRolePublicSchemaVariants|ScheduledCopyAfterLocalRetention' \
+run_cases ./internal/cprecovery 'ClientMajorPreflight|ManagedRoleRestore|ManagedRolePublicSchemaVariants|ScheduledCopyAfterLocalRetention|ScheduledHookPayloadChange' \
   ClientMajorPreflight ManagedRoleRestore \
   ManagedRoleRestore/restore_equals_the_superuser_restore/{public,named} \
   ManagedRoleRestore/missing_privileges_are_refused_before_any_write \
   ManagedRoleRestore/restore_check_as_a_CREATEDB_non-superuser \
-  ManagedRolePublicSchemaVariants{,/grant_then_retry} ScheduledCopyAfterLocalRetention
+  ManagedRolePublicSchemaVariants{,/grant_then_retry} ScheduledCopyAfterLocalRetention ScheduledHookPayloadChange
 # Each capture uses a new private PostgreSQL server and the real psql client.
 for attempt in 1 2 3; do
   echo "Android qualification capture replay $attempt"

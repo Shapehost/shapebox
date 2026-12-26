@@ -1421,3 +1421,53 @@ func TestSealRejectsAnotherValidSealOfSameBackup(t *testing.T) {
 		t.Fatal("accepted a different seal", err)
 	}
 }
+
+func TestRecheckSealAfterHook(t *testing.T) {
+	for _, mode := range []string{"modified", "replaced", "canceled", "absent"} {
+		t.Run(mode, func(t *testing.T) {
+			root := privateDir(t)
+			now := time.Now().UTC()
+			entry := fakeEntry(t, root, now, now, true, 32)
+			dir := filepath.Join(root, entry.Name)
+			before := inspectEntry(dir)
+			if !before.Verified {
+				t.Fatal("missing initial verification")
+			}
+			seal := filepath.Join(dir, sealedFile)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			switch mode {
+			case "modified":
+				if err := os.WriteFile(seal, bytes.Repeat([]byte{1}, 32), 0600); err != nil {
+					t.Fatal(err)
+				}
+				later := now.Add(time.Hour)
+				if err := os.Chtimes(seal, later, later); err != nil {
+					t.Fatal(err)
+				}
+			case "replaced":
+				if err := os.Rename(seal, filepath.Join(root, "original")); err != nil {
+					t.Fatal(err)
+				}
+				writeSecret(t, seal, make([]byte, 32))
+			case "canceled":
+				cancel()
+			case "absent":
+				if err := os.Remove(seal); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := before.recheckSeal(ctx, before.Record.Files[sealedFile]); err == nil {
+				t.Fatal("trusted changed or unconfirmed seal")
+			}
+			_, err := os.Lstat(filepath.Join(dir, "seal-mismatch"))
+			if mode == "modified" {
+				if err != nil || !inspectEntry(dir).Foreign {
+					t.Fatal("confirmed damage must remain excluded", err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatal("marked an unconfirmed mismatch", err)
+			}
+		})
+	}
+}
