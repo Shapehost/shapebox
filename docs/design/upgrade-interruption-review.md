@@ -1050,6 +1050,23 @@ All six require the exact reopen intent and marker bytes. Even when the
 agent has no marker yet, recovery must retain the reopened attempt for
 operator review. Ordinary replay and automatic rollback remain unavailable.
 
+The [terminal writer](../../internal/serviceinstall/upgrade_terminal_exit_linux_test.go)
+has twelve process death cases. The supervisor confirms the exclusive
+DATA lock before killing the writer and reacquires the same directory.
+It checks the completed receipt and the following files before and after
+journal review.
+
+| Last operation | Agent state | Staging |
+| --- | --- | --- |
+| Receipt sync | Pending marker and acknowledgement | Empty |
+| Terminal write, file sync or staging sync | Pending marker and acknowledgement | Terminal marker |
+| Exchange or either directory sync | Terminal marker and acknowledgement | Pending marker |
+| Retirement or either directory sync | Terminal marker | Pending marker and acknowledgement |
+| Cleanup or final staging sync | Terminal marker | Empty |
+
+Only the last row permits review with the matching terminal report.
+Ordinary replay must refuse all twelve cases.
+
 A separate [observation writer](../../internal/serviceinstall/upgrade_rollback_cold_test.go)
 exits without publishing its digest after writing, syncing the file or
 syncing the directory. The reader rejects missing and incorrect digests,

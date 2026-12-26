@@ -11297,3 +11297,22 @@ Native and Linux amd64 integration vet, Linux test compilation and
 joint runner syntax passed. The isolated Linux job must still verify
 the two approval accounts in the extended cold comparison and joint
 lost reply. This work grants no authority to remove retained records.
+
+### Multipart continuation and terminal interruption on 26 December
+
+**S24.** Two regressions failed before the [collector change](../../../internal/snapshotstore/maintenance.go).
+An empty prefixed listing spanning multiple windows skipped fallback.
+A backward key marker in fallback allowed an abort before rejection.
+The snapshot store race suite and node client multipart race tests
+passed after the fix. Both listing modes also passed with decreasing
+opaque upload IDs on a single key. These HTTP fixtures leave provider
+qualification open.
+
+**S08.** Linux amd64 vet, test compilation and runner syntax passed for
+the [terminal interruption cases](../../design/upgrade-interruption-review.md).
+The Linux job must still report all twelve boundaries. Process death
+does not establish power loss durability or installed upgrade acceptance.
+
+The [corrected unit job](https://github.com/Shapehost/shapebox/actions/runs/51879440325/job/160395197367)
+at `46a945f6e` passed the legacy and v2 Unix writer cases after the
+reply recorder preserved the live request deadline.
