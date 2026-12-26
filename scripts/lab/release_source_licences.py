@@ -6,7 +6,8 @@ import stat
 import zipfile
 import zlib
 
-from release_source_go import _BROWSER, _RULE, _STDLIB
+from release_source_go import _RULE, _STDLIB
+from release_source_notices import BROWSER_PACKAGES
 
 _MAX_ZIP = 500 << 20
 _MAX_TEXT = 1 << 20
@@ -92,7 +93,7 @@ def check_texts(notices, embedded, cache, go):
             match = re.fullmatch(r'  (\S+) \S+ \(.+\)', row)
             if not match:
                 raise ValueError('invalid notice attribution')
-            if match[1] not in _BROWSER:
+            if match[1] not in BROWSER_PACKAGES:
                 go_rows.add(row)
         if go_rows:
             raw = groups.pop(frozenset(go_rows), None)

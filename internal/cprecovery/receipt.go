@@ -88,11 +88,24 @@ type FencingResult struct {
 // The strict typed decode already rejected unknown and duplicate names.
 // Check presence separately because a missing or null count decodes to zero.
 // Early v1 receipts predate the bootstrap expiration statement.
-func validFencingCounts(raw []byte, format string) bool {
+func validReceiptCounts(raw []byte, format string) bool {
 	var fields struct {
+		Artifacts struct {
+			References *int   `json:"references"`
+			Verified   *int   `json:"verified"`
+			LogicalMiB *int64 `json:"logical_mib"`
+			Millis     *int64 `json:"duration_ms"`
+		} `json:"artifacts"`
 		Fencing map[string]*int64 `json:"fencing"`
 	}
 	if jsonv2.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	a := fields.Artifacts
+	if a.References == nil || a.Verified == nil || a.LogicalMiB == nil || a.Millis == nil {
+		return false
+	}
+	if *a.LogicalMiB < 0 || *a.Millis < 0 || (*a.References == 0 && *a.LogicalMiB != 0) {
 		return false
 	}
 	expected := 8
@@ -145,7 +158,7 @@ func loadReceipt(path, pin string) (Receipt, error) {
 	if err != nil || (pin != "" && sha256Hex(raw) != pin) {
 		return r, errStartup
 	}
-	if decodeRestoreEvidence(raw, &r) != nil {
+	if strictJSON(raw, &r) != nil {
 		return Receipt{}, errStartup
 	}
 	if (r.Format != receiptFormat && r.Format != receiptFormatV2) || !r.Completed || r.FailedStage != "" || (r.Mode != ModeFenced && r.Mode != ModeTakeover) || !schemaPattern.MatchString(r.Schema) || !hex64.MatchString(r.Migrations.PlanSHA256) || r.Migrations.Version < 1 {
@@ -154,7 +167,7 @@ func loadReceipt(path, pin string) (Receipt, error) {
 	if !hex64.MatchString(r.BackupManifestSHA256) || r.SourceOrigin == "" || r.TargetOrigin == "" || !validRecoveryPoint(r.SourceSnapshotAt, r.RestoredAt) {
 		return Receipt{}, errStartup
 	}
-	if r.Fencing == nil || !validFencingCounts(raw, r.Format) {
+	if r.Fencing == nil || !validReceiptCounts(raw, r.Format) {
 		return Receipt{}, errStartup
 	}
 	if r.Mode == ModeTakeover {
@@ -226,7 +239,7 @@ func (r Receipt) CheckConfig(cfg config.Config) error {
 	if cfg.ExternalOrigin != r.TargetOrigin {
 		return errStartup
 	}
-	if r.Mode == ModeFenced && cfg.ExternalOrigin == r.SourceOrigin {
+	if r.Mode == ModeFenced && !distinctRecoveryOrigins(r.SourceOrigin, cfg.ExternalOrigin) {
 		return errStartup
 	}
 	if (r.Keys.NodeCACertSHA256 != "") != (cfg.NodeCACertFile != "") || (r.Keys.ExecutionSigningPublicKey != "") != (cfg.ExecutionSigningKeyFile != "") {

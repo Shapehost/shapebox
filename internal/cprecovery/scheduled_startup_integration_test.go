@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -19,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -128,9 +128,15 @@ func prepareScheduledStartup(t *testing.T, fresh restoreTarget) (config.Config, 
 	return cfg, roots, now
 }
 
-func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config) {
+type startupTiming struct {
+	started, ready, enrollmentStart, enrolled, checked time.Time
+	refusalChecks                                      time.Duration
+}
+
+func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config, disposition string) startupTiming {
 	t.Helper()
 	cfg, roots, now := prepareScheduledStartup(t, fresh)
+	refusalStart := time.Now()
 	// Each point has a positive startup below. A previous receipt is valid
 	// for this origin and schema but belongs to a different recovery point.
 	t.Run("missing_receipt_"+strconv.Itoa(attempt), func(t *testing.T) {
@@ -143,37 +149,34 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		warning += "\n"
 	}
 	t.Run("retired_conflict_"+strconv.Itoa(attempt), func(t *testing.T) {
-		// Four configured keys are valid on their own. Retaining the source
-		// execution key would need a fifth slot on this fenced target.
 		full := cfg
-		full.ExecutionRetiredPublicKeys = make([]string, maxRetiredExecutionKeys)
-		for i := range full.ExecutionRetiredPublicKeys {
-			pub, priv, err := ed25519.GenerateKey(rand.Reader)
-			if err != nil {
-				t.Fatal(err)
+		r, err := LoadConfiguredReceipt(cfg)
+		if err != nil || r.SourceKeys == nil || r.SourceExecutionKey != disposition || r.SourceKeys.ExecutionSigningPublicKey == "" || r.CheckDatabase(t.Context(), db) != nil {
+			t.Fatal("expected a matching fenced receipt")
+		}
+		source := r.SourceKeys.ExecutionSigningPublicKey
+		if disposition == SourceExecutionKeyCompromised {
+			keys := cfg.ExecutionRetiredPublicKeys
+			if allowed, err := r.ExecutionRetiredKeys(keys); err != nil || len(keys) != maxRetiredExecutionKeys || !slices.Equal(allowed, keys) || slices.Contains(allowed, source) {
+				t.Fatal("unexpected compromised signer trust set")
 			}
-			clear(priv)
-			full.ExecutionRetiredPublicKeys[i] = base64.RawURLEncoding.EncodeToString(pub)
+			full.ExecutionRetiredPublicKeys = append([]string{source}, keys[1:]...)
+		} else {
+			keys := otherPublicKeys(t, maxRetiredExecutionKeys)
+			if allowed, err := r.ExecutionRetiredKeys(keys[:len(keys)-1]); err != nil || len(allowed) != len(keys) || allowed[len(keys)-1] != source {
+				t.Fatal("expected the last available slot to retain the source key")
+			}
+			full.ExecutionRetiredPublicKeys = keys
 		}
 		if err := full.Validate(); err != nil {
 			t.Fatal("expected a valid full retired key configuration", err)
-		}
-		r, err := LoadConfiguredReceipt(full)
-		if err != nil || r.SourceKeys == nil || r.SourceExecutionKey != SourceExecutionKeyRetained ||
-			r.SourceKeys.ExecutionSigningPublicKey == "" || r.CheckDatabase(t.Context(), db) != nil {
-			t.Fatal("expected a matching fenced receipt with retained source history")
 		}
 		material, got, err := loadInstallationKeys(full)
 		if err != nil || got != r.Keys || r.CheckKeys([]byte(material.NodeCACertPEM), got.ExecutionSigningPublicKey) != nil {
 			t.Fatal("retired key fixture changed the active authorities")
 		}
-		keys := full.ExecutionRetiredPublicKeys
-		if allowed, err := r.ExecutionRetiredKeys(keys[:len(keys)-1]); err != nil ||
-			len(allowed) != len(keys) || allowed[len(keys)-1] != r.SourceKeys.ExecutionSigningPublicKey {
-			t.Fatal("expected the last available slot to retain the source key")
-		}
-		if retired, err := r.ExecutionRetiredKeys(keys); err != errStartup || retired != nil {
-			t.Fatal("expected a retired execution key capacity conflict")
+		if retired, err := r.ExecutionRetiredKeys(full.ExecutionRetiredPublicKeys); err != errStartup || retired != nil {
+			t.Fatal("expected a retired execution key conflict")
 		}
 		const conflict = "control plane failed: restored installation retired execution keys conflict with the restore receipt\n"
 		refuseScheduledStartup(t, binary, full, warning+conflict)
@@ -224,12 +227,22 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		}
 	}
 
-	probeScheduledStartup(t, binary, fresh.configPath, cfg, roots, now, floor, func(ctx context.Context, client *http.Client, transport *http.Transport) {
-		scheduledEnrollment(t, ctx, db, prior, cfg, client, transport)
+	refusalChecks := time.Since(refusalStart)
+	var original scheduledSourceNode
+	var enrollmentStart, enrolled time.Time
+	started, ready := probeScheduledStartup(t, binary, fresh.configPath, cfg, roots, now, floor, func(ctx context.Context, client *http.Client, transport *http.Transport) {
+		enrollmentStart = time.Now()
+		original = scheduledEnrollment(t, ctx, db, prior, cfg, client, transport)
+		enrolled = time.Now()
 	})
+	checked := time.Now()
+	t.Run("ca_switch_"+strconv.Itoa(attempt), func(t *testing.T) {
+		scheduledCASwitch(t, binary, fresh, db, prior, original, floor, warning)
+	})
+	return startupTiming{started: started, ready: ready, enrollmentStart: enrollmentStart, enrolled: enrolled, checked: checked, refusalChecks: refusalChecks}
 }
 
-func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config, roots *x509.CertPool, now time.Time, floor int, probe func(context.Context, *http.Client, *http.Transport)) {
+func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config, roots *x509.CertPool, now time.Time, floor int, probe func(context.Context, *http.Client, *http.Transport)) (started, ready time.Time) {
 	t.Helper()
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -246,6 +259,7 @@ func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config,
 	cmd := exec.CommandContext(ctx, binary, "--config", path)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	started = time.Now()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -301,6 +315,9 @@ func probeScheduledStartup(t *testing.T, binary, path string, cfg config.Config,
 			resp.Body.Close()
 			if err != nil || resp.StatusCode != http.StatusOK || string(body) != "{\"status\":\"ready\"}\n" {
 				t.Fatal("unexpected restored control plane readiness response", resp.StatusCode, err)
+			}
+			if ready.IsZero() {
+				ready = time.Now()
 			}
 			if !restoredFloorMetrics(t, ctx, cfg.Metrics.Listen, floor, now) {
 				continue

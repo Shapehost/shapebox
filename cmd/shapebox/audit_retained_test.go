@@ -242,7 +242,7 @@ func TestRetainedRowFraming(t *testing.T) {
 	for _, suffix := range []string{"", "\n", " ", "\r\n", "\n\n"} {
 		n := 0
 		refused := false
-		for _, err := range retainedRows(strings.NewReader(string(raw) + suffix)) {
+		for _, err := range retainedRows(strings.NewReader(string(raw)+suffix), 0, nil) {
 			if err != nil {
 				refused = true
 				break
@@ -287,12 +287,17 @@ func TestAuditReviewRetainedExactAgeCut(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var prev [32]byte
-			var lines, history bytes.Buffer
+			var lines, history, kept bytes.Buffer
 			for i, at := range tc.times {
 				row := audit.Row{Seq: int64(i + 1), OccurredAt: at, Schema: audit.Schema, PrevHash: prev[:], Details: []byte("{}")}
 				row.RowHash = audit.Hash(row, row.PrevHash)
 				if i >= tc.previous {
 					if err := json.NewEncoder(&lines).Encode(row); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if i >= tc.cut {
+					if err := json.NewEncoder(&kept).Encode(row); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -312,14 +317,14 @@ func TestAuditReviewRetainedExactAgeCut(t *testing.T) {
 			if err := run(args, &out); err != nil || bytes.Contains(out.Bytes(), []byte("exact_age_cut")) {
 				t.Fatal("default report changed", err)
 			}
-			for _, extra := range [][]string{{"--require-exact-age-cut=false"}, {"--require-exact-age-cut", "--require-exact-age-cut"}} {
+			for _, extra := range [][]string{{"--retained-rows-pin"}, {"--require-exact-age-cut", "--retained-rows-pin=false"}, {"--require-exact-age-cut", "--retained-rows-pin", "--retained-rows-pin"}, {"--require-exact-age-cut=false"}, {"--require-exact-age-cut", "--require-exact-age-cut"}} {
 				out.Reset()
 				if err := run(append(args, extra...), &out); err == nil || out.Len() != 0 {
 					t.Fatal("invalid option accepted")
 				}
 			}
 			out.Reset()
-			err := run(append(args, "--require-exact-age-cut"), &out)
+			err := run(append(args, "--require-exact-age-cut", "--retained-rows-pin"), &out)
 			if !tc.exact {
 				if err != errAuditAgeCut || commandFailure(err, io.Discard) != 1 || out.Len() != 0 {
 					t.Fatal("age conflict accepted", err)
@@ -330,6 +335,23 @@ func TestAuditReviewRetainedExactAgeCut(t *testing.T) {
 			if err != nil || json.Unmarshal(out.Bytes(), &report) != nil || !report.ExactAgeCut || report.ProposedCut == nil ||
 				report.ProposedCut.Expired != int64(tc.cut-tc.previous) || report.ProposedCut.HoldStatus != "unknown" || report.ProposedCut.DeletionAuthorized {
 				t.Fatal("incorrect strict report", err)
+			}
+			want := audit.RowsPin{Bytes: int64(kept.Len()), SHA256: fmt.Sprintf("%x", sha256.Sum256(kept.Bytes())), HeadHash: fmt.Sprintf("%x", prev)}
+			if report.RetainedRowsPin == nil || *report.RetainedRowsPin != want {
+				t.Fatal("wrong retained rows pin")
+			}
+			if lines.Len() > 0 {
+				args[5] = write("rows", bytes.TrimSuffix(lines.Bytes(), []byte("\n")))
+				out.Reset()
+				report = checkpointReport{}
+				if err := run(append(args, "--require-exact-age-cut", "--retained-rows-pin"), &out); err != nil || json.Unmarshal(out.Bytes(), &report) != nil || report.RetainedRowsPin == nil || *report.RetainedRowsPin != want {
+					t.Fatal("lost canonical final LF", err)
+				}
+				out.Reset()
+				write("rows", lines.Bytes())
+				if err := run(append(args, "--require-exact-age-cut", "--retained-rows-pin"), &out); err != errRetainedInput || out.Len() != 0 {
+					t.Fatal("published despite input digest mismatch", err)
+				}
 			}
 		})
 	}
