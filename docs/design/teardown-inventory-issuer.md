@@ -881,7 +881,12 @@ during composition. The request has no fields for these proofs.
   The installed path still needs independent confirmation of the local records.
 - Match [disk_snapshots and snapshot_operations](../../internal/machines/snapshot_delivery.go)
   to source owner, start command, project, manifest, disk size and completed
-  capture and deletion results. Require released snapshot reservations and
+  capture and deletion results. For capture and deletion, require the
+  [request timestamp](../../internal/machines/teardown_inventory_snapshot.go)
+  to fall between operation admission and completion. The snapshot row
+  must be created between capture admission and the capture request.
+  Equal timestamps are valid at database precision. A contradiction
+  blocks the whole inventory. Require released snapshot reservations and
   no live restore or transfer references. Bind each [fork](../../internal/machines/reboot_restore.go)
   to its restore command, machine and `snapshot_restore_references` row.
 

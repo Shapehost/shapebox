@@ -158,7 +158,10 @@ func teardownSnapshotOperations(ctx context.Context, tx *sql.Tx, e *teardownSnap
  SELECT s.action,s.operation_id,s.command,s.command_sha256,s.result,s.result_sha256,s.completion,s.completed_at,o.created_at
  FROM snapshot_operations s
  JOIN operations o ON o.id=s.operation_id AND o.project_id=$3 AND o.status='succeeded' AND o.action='snapshot.'||s.action
- AND o.observed_state=s.result AND o.created_at<=s.completed_at
+ AND o.observed_state=s.result AND o.created_at<=s.requested_at AND s.requested_at<=s.completed_at
+ AND (s.action<>'create' OR EXISTS (
+   SELECT FROM disk_snapshots d WHERE d.id=s.snapshot_id AND d.create_operation_id=s.operation_id
+   AND d.created_at BETWEEN o.created_at AND s.requested_at))
  AND o.request_sha256=CASE WHEN s.action='create' THEN $5::bytea ELSE $6::bytea END
  AND o.desired_state=jsonb_build_object('target',CASE WHEN s.action='create' THEN $4::text ELSE $1::text END)
  JOIN outbox_events ev ON ev.operation_id=s.operation_id AND ev.event_type='operation.requested' AND ev.operation_revision=0 AND ev.payload=s.command

@@ -162,7 +162,7 @@ func (s *Store) AbortStaleMultipartUploads(ctx context.Context, minAge time.Dura
 type MultipartCursor struct {
 	bucket, prefix, endpoint, region string
 	key, id                          string
-	fallback                         bool
+	fallback, sawUpload              bool
 }
 
 // SweepMultipart uses the same limits and ownership checks as
@@ -190,13 +190,14 @@ func (s *Store) SweepMultipart(ctx context.Context, minAge time.Duration, cursor
 		now = s.now
 	}
 	cutoff := now().Add(-minAge)
-	if resume.key != "" && resume.bucket == s.bucket && resume.prefix == s.prefix && resume.endpoint == s.endpoint && resume.region == s.region {
-		out.Unprefixed = resume.fallback
-		_, e := s.sweepMultipart(ctx, api, cutoff, &out, resume, cursor)
-		return out, e
+	if resume.key == "" || resume.bucket != s.bucket || resume.prefix != s.prefix || resume.endpoint != s.endpoint || resume.region != s.region {
+		resume = MultipartCursor{}
 	}
-	returned, e := s.sweepMultipart(ctx, api, cutoff, &out, MultipartCursor{}, cursor)
-	if e != nil || out.Truncated || returned != 0 {
+	out.Unprefixed = resume.fallback
+	returned, e := s.sweepMultipart(ctx, api, cutoff, &out, resume, cursor)
+	// Only the entire prefixed listing can establish emptiness. The last
+	// window alone may be empty after uploads appeared on earlier pages.
+	if e != nil || out.Truncated || resume.fallback || resume.sawUpload || returned != 0 {
 		return out, e
 	}
 	out.Unprefixed = true
@@ -248,7 +249,7 @@ pages:
 			// across intervals when an unchanged leading range blocks progress.
 			key, id := aws.ToString(in.KeyMarker), aws.ToString(in.UploadIdMarker)
 			if cursor != nil && strings.HasPrefix(key, s.prefix) && len(key) <= 1024 && len(id) <= maxMultipartUploadID {
-				continuation = MultipartCursor{bucket: s.bucket, prefix: s.prefix, endpoint: s.endpoint, region: s.region, key: key, id: id, fallback: unprefixed}
+				continuation = MultipartCursor{bucket: s.bucket, prefix: s.prefix, endpoint: s.endpoint, region: s.region, key: key, id: id, fallback: unprefixed, sawUpload: resume.sawUpload || returned != 0}
 			}
 			out.Truncated = true
 			break pages
@@ -268,10 +269,13 @@ pages:
 			aws.ToString(list.Delimiter) != "" || (!unprefixed && len(list.Uploads) > maxMultipartPerPage) {
 			return returned, ErrUnavailable
 		}
-		// Reject an inconsistent cursor before accepting this page.
+		// A key before the requested marker is not evidence that the
+		// listing passed the installation range. Upload IDs are opaque
+		// and may advance within the same key without sorting by ID.
 		next, nextUpload := list.NextKeyMarker, list.NextUploadIdMarker
 		if *list.IsTruncated && (aws.ToString(next) == "" || len(*next) > 1024 ||
 			aws.ToString(nextUpload) == "" || len(*nextUpload) > maxMultipartUploadID ||
+			*next < aws.ToString(in.KeyMarker) ||
 			(*next == aws.ToString(in.KeyMarker) && aws.ToString(nextUpload) == aws.ToString(in.UploadIdMarker))) {
 			return returned, ErrUnavailable
 		}
