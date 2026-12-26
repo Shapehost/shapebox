@@ -321,6 +321,67 @@ func TestManagedRoleRestore(t *testing.T) {
 		}
 	})
 
+	t.Run("scratch cleanup waits for privileged disconnect", func(t *testing.T) {
+		// Model a transient backend the database owner cannot signal. Keep
+		// it connected until PostgreSQL sees the owner's unforced DROP.
+		fixture := s
+		fixture.t = t
+		role, password := fixture.role(managedVerifyRole)
+		name := fixture.database(role)
+		owner := fixture.open(fixture.url("postgres", role, password, ""))
+		privileged := fixture.open(fixture.url(name, "", "", ""))
+		step, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		var oid uint32
+		var super bool
+		if err := privileged.QueryRowContext(step, `SELECT d.oid, r.rolsuper
+ FROM pg_database d JOIN pg_roles r ON r.rolname=current_user
+ WHERE d.datname=current_database() AND pg_get_userbyid(d.datdba)=$1`, role).Scan(&oid, &super); err != nil || !super {
+			t.Fatal("expected privileged connection to managed database", err)
+		}
+
+		done := make(chan bool, 1)
+		go func() {
+			defer close(done)
+			done <- dropScratch(step, owner, name, oid)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		drop := "DROP DATABASE " + pgx.Identifier{name}.Sanitize()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-step.Done():
+				t.Fatal("timed out waiting for managed DROP")
+			case <-done:
+				t.Fatal("scratch cleanup returned before privileged disconnect")
+			case <-tick.C:
+			}
+			var active bool
+			if err := fixture.admin.QueryRowContext(step, `SELECT EXISTS (
+ SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND state='active' AND query=$2)`, role, drop).Scan(&active); err != nil {
+				t.Fatal("observe managed DROP", err)
+			}
+			if active {
+				break
+			}
+		}
+		if err := privileged.Close(); err != nil {
+			t.Fatal("disconnect privileged backend", err)
+		}
+		if !<-done {
+			t.Fatal("managed owner did not verify cleanup")
+		}
+		var gone bool
+		if err := fixture.admin.QueryRowContext(step, `SELECT NOT EXISTS (
+ SELECT 1 FROM pg_database WHERE datname=$1 OR oid=$2)`, name, oid).Scan(&gone); err != nil || !gone {
+			t.Fatal("scratch name or OID still present", err)
+		}
+	})
+
 	t.Run("restore check as a CREATEDB non-superuser", func(t *testing.T) {
 		urlFile := func(role, pw string) string {
 			f := filepath.Join(privateDir(t), "verify.url")

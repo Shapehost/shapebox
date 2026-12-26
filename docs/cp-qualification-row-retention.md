@@ -61,7 +61,7 @@ must ship in the same release (§3).
   then `if count >= 1024 || pending { return ErrUnavailable }`. The count
   covers all rows of the node: every epoch, accepted, unaccepted-expired and
   retired.
-- `internal/httpapi/nodes.go:543-544`: `ErrUnavailable` → **HTTP 409
+- `internal/httpapi/nodes.go:548-549`: `ErrUnavailable` → **HTTP 409
   `unavailable`**. This is the same body as a stale heartbeat
   (`enrollment/qualification.go:51`), an expired or retired replayed key
   (`:83`) or a pending challenge, so an operator cannot tell them apart.
