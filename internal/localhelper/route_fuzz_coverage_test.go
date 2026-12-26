@@ -19,6 +19,7 @@ var helperRoutesNotFuzzed = map[string]string{
 	generationMetricsPath:              "GET without a body",
 	ProcessMetricsPath:                 "GET without a body (OPS-10)",
 	"/v1/linux-smoke/generation":       "GET without a body",
+	stoppedStackPath:                   "GET without a body",
 	"/v1/probe":                        "GET without a body",
 }
 

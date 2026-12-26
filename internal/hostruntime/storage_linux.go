@@ -104,13 +104,7 @@ func reflinkPinnedTimed(ctx context.Context, a Artifact, dest string, uid, gid u
 		return e
 	}
 	launch.artifact(artifactSetup, item)
-	if e = out.Chown(int(uid), int(gid)); e != nil {
-		return e
-	}
-	if e = out.Chmod(0600); e != nil {
-		return e
-	}
-	if e = ctx.Err(); e != nil {
+	if e = setArtifactOwnerAndMode(ctx, out, uid, gid, 0600); e != nil {
 		return e
 	}
 	launch.artifact(artifactSync, item)

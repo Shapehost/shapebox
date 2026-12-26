@@ -35,11 +35,39 @@ func TestPublicationRestoreReportCommitConfirmation(t *testing.T) {
 			}
 		}
 		confirmed, err := s.ReportPublicationRestoreFailure(ctx, cert, report)
-		if err != nil || confirmed.TerminalFailures != n || confirmed.Terminal != (n == PublicationRestoreTerminalAttempts) {
+		want := PublicationRestoreFailureState{LastClass: report.Class, TerminalFailures: n}
+		if n == PublicationRestoreTerminalAttempts {
+			want.Terminal, want.TerminalClass = true, report.Class
+		}
+		if err != nil || confirmed != want {
 			t.Fatal("confirmed replay", confirmed, err)
 		}
+		if !want.Terminal {
+			continue
+		}
+		checkFrozen := func() {
+			t.Helper()
+			changed := report
+			changed.Class = "helper"
+			if _, err := s.ReportPublicationRestoreFailure(ctx, cert, changed); !errors.Is(err, ErrConflict) {
+				t.Fatal("changed replay", err)
+			}
+			if got := reportRestoreFailure(t, s, cert, c, n+1, changed.Class); got != want {
+				t.Fatal("later report", got)
+			}
+			if got, err := s.ReportPublicationRestoreFailure(ctx, cert, report); err != nil || got != want {
+				t.Fatal("terminal replay", got, err)
+			}
+			var last string
+			var reports int
+			if err := db.QueryRowContext(ctx, `SELECT last_attempt_id,reports FROM publication_restore_failures WHERE operation_id=$1`, c.OperationID).Scan(&last, &reports); err != nil || last != report.AttemptID || reports != n || restoreAbortCount(t, db, c.OperationID) != 1 {
+				t.Fatal("terminal record changed", last, reports, err)
+			}
+		}
+		checkFrozen()
+		releaseRestoreAbort(t, s, cert, c)
+		checkFrozen()
 	}
-	releaseRestoreAbort(t, s, cert, c)
 	if restoreHoldsHeld(t, db, m.ID) {
 		t.Fatal("holds remain after abort receipt")
 	}
