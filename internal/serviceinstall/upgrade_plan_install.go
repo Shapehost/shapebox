@@ -113,17 +113,23 @@ func (s upgradeCurrentSource) initialPins(ctx context.Context, snapshot upgradeS
 	}
 	m, c, err := release.VerifyWithCompat(ctx, archive.Manifest, archive.Signature, archive.Archive, archive.Key,
 		release.Expectation{Version: i.Version, OS: "linux", Arch: "amd64"})
-	if err != nil || c == nil || c.Record.PreflightDigestVersion != 2 {
+	if err != nil || (c != nil && c.Record.PreflightDigestVersion != 2) {
 		return zero, ErrRecoveryRequired
 	}
 	manifest, err := release.Canonical(m)
 	if err != nil || hash(manifest) != i.ManifestSHA256 {
 		return zero, ErrRecoveryRequired
 	}
+	// Without a signed rollback floor the source can read its own
+	// installation. Do not infer support for any earlier version.
+	floor := m.Version
+	if c != nil {
+		floor = c.Record.NodeRollbackFloor
+	}
 	size := installedUpgradeAgentSize(p)
 	for _, entry := range m.Files {
 		if entry.Path == "bin/node-agent" && entry.Mode == 0755 && size > 0 && entry.Size == size && entry.SHA256 == p.Agent.SHA256 {
-			return upgradeHistoryPins{release: m.Version, manifestSHA256: i.ManifestSHA256, dataFloor: c.Record.NodeRollbackFloor, securityFloor: c.Epoch(), plan: p.Digest,
+			return upgradeHistoryPins{release: m.Version, manifestSHA256: i.ManifestSHA256, dataFloor: floor, sourceWithoutCompat: c == nil, securityFloor: c.Epoch(), plan: p.Digest,
 				retainedAgents: []string{p.Agent.SHA256}, installedPreflightSHA256: installedPreflightSHA256, nonPublishers: nonPublishers}, nil
 		}
 	}
