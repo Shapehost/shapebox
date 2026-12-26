@@ -199,12 +199,25 @@ func attachRefusal(response *http.Response) *APIError {
 	if response == nil || response.StatusCode < 400 || response.StatusCode >= 500 || response.Body == nil {
 		return nil
 	}
-	data, e := io.ReadAll(io.LimitReader(response.Body, 1024))
-	var result struct {
-		Error string `json:"error"`
-	}
-	if e != nil || json.Unmarshal(data, &result) != nil || !codePattern.MatchString(result.Error) {
+	const limit = 1024
+	data, e := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	var fields map[string]json.RawMessage
+	var code string
+	if e != nil || len(data) > limit || !uniqueKeys(data) || json.Unmarshal(data, &fields) != nil ||
+		json.Unmarshal(fields["error"], &code) != nil || !codePattern.MatchString(code) {
 		return nil
 	}
-	return &APIError{Status: response.StatusCode, Code: result.Error}
+	refused := &APIError{Status: response.StatusCode, Code: code}
+	// Only the desktop stream pool emits this exact two-field response.
+	// Keep other typed refusals usable without attributing a pool bound.
+	if refused.Status == http.StatusTooManyRequests && code == "desktop_capacity" && len(fields) == 2 {
+		var scope string
+		if json.Unmarshal(fields["scope"], &scope) == nil {
+			switch scope {
+			case "global", "project", "user":
+				refused.DesktopCapacityScope = scope
+			}
+		}
+	}
+	return refused
 }

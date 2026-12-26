@@ -43,3 +43,19 @@ These synthetic timings establish measurement boundaries only. The
 [installed procedure](../runbooks/android-managed-acceptance.md#reading-the-m6-04-measurements)
 still needs a qualified node, the selected Android apps, real CPU and
 viewer samples and verified app persistence through fork and resume.
+
+## Attachment and upload evidence on 26 December
+
+At `acfcfc284`, a simulated rate limit passed the user capacity check,
+a four-viewer configuration reached the driver without a spare session,
+and a passing app run omitted all four successful upload assertions.
+The [driver](../../internal/androidacceptance/m604.go) now requires the
+user pool refusal at attachment. The loopback client test distinguishes
+ticket failures from attachment failures. The driver also rejects receipt
+times outside the frame read and a changed upload transfer ID.
+
+The Android driver, command, user client and stream pool suites passed.
+Focused race tests covered the driver, client and HTTP API. Vet passed
+with and without integration tags for the driver, command and client.
+These tests use simulated devices. Follow the [installed procedure](../runbooks/android-managed-acceptance.md)
+for actual viewer and package evidence.

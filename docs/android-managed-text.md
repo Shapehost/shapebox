@@ -149,3 +149,25 @@ installation/binding, SELinux socket behavior, focused-app delivery, browser
 acceptance or durable device replay. Those gates remain open. This evidence
 update changes no executable code or immutable helper APK and performs no runtime
 mutation.
+
+## Literal text in Chromium on 26 December
+
+The [recovery test](../scripts/lab/android_recovery_browser_test.mjs)
+loaded the shipped UI in Chromium 151.0.7922.34 with intercepted API calls.
+A 4,097-byte draft stayed in the textarea without submission. A 4,096-byte
+value starting with U+FEFF and containing literal percent sequences, Chinese
+characters, an emoji and a newline arrived unchanged in one POST with the
+current runtime binding and display epoch. The first status reply named
+another container epoch. The UI kept the same operation pending and the
+second status read completed it. None of the three status messages echoed
+the probe marker.
+
+With `SHAPEBOX_PLAYWRIGHT_MODULE` set to the Playwright entry point,
+`node --test scripts/lab/android_recovery_browser_test.mjs internal/httpapi/android_ui_test.mjs`
+passed 28 tests without skips. Without that setting the Chromium case skips.
+The HTTP API and Android operation Go suites also passed.
+
+The [version 2 browser receipt](../scripts/lab/android_api_fixture.py)
+requires a focused Android package, matching submitted and observed hashes
+of the prescribed text and one occurrence after replay. The browser test
+does not exercise the server, IME or focused app. That receipt remains open.
