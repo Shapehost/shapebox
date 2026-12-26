@@ -75,7 +75,8 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 			preflightFailure := name == "wrong_readiness_registration" || name == "readiness_refused"
 			readiness := make(chan error, 1)
 			readyCalls := 0
-			custody := make(chan error, 3)
+			var readConfirmation func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error)
+			custody := make(chan error, 5)
 			observations := make(chan error, 3)
 			wantSamples := 0
 			beforeConsumption := name == "changed_invocation" || name == "wrong_registration" || name == "observer_lost"
@@ -128,6 +129,18 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				})
 				remote = private()
 				cfg.Custodian, listener, roots.custodian = newUpgradeLink(t, ctx, "custodian.test")
+				var readOnly serviceinstall.UpgradeListener
+				if name == "observer_rollback" {
+					cfg.ConfirmationCustody, readOnly, roots.confirmationCustody = newUpgradeLink(t, ctx, "confirmation-custody.test")
+					witness, server, ca := newUpgradeLink(t, ctx, "confirmation.test")
+					cfg.Confirmation, roots.confirmation = &server, ca
+					var err error
+					readConfirmation, err = witness.ConfirmationReader(r, endpoint.Peer, installer.Peer, cfg.Observer.Peer, observer.Peer,
+						cfg.Custodian.Peer, listener.Peer, cfg.ConfirmationCustody.Peer, readOnly.Peer)
+					if err != nil {
+						t.Fatal("independent confirmation reader", err)
+					}
+				}
 				if !beforeConsumption && !preflightFailure {
 					workers.Go(func() {
 						for i := 0; i < 3; i++ {
@@ -135,6 +148,17 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 							custody <- err
 							if err != nil {
 								return
+							}
+						}
+						// Only the read-only peer can serve the two checks of the
+						// published pin for the independent confirmation.
+						if readConfirmation != nil {
+							for range 2 {
+								err := readOnly.ServePin(ctx, remote, r.Node, r.Binding.PlanSHA256, false)
+								custody <- err
+								if err != nil {
+									return
+								}
 							}
 						}
 					})
@@ -195,6 +219,13 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 			if success {
 				var pin string
 				directory, pin = writeUpgradeReview(t, profile.Origin, reviewed, cfg, roots)
+				if cfg.Confirmation != nil {
+					// Release the reserved loopback port. The reviewed operator
+					// must bind this exact address in its own process.
+					if err := cfg.Confirmation.Listener.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if exe := os.Getenv("SHAPEBOX_UPGRADE_CLI"); exe != "" {
 					client.Close()
 					workers.Go(func() { done <- runUpgradeCLI(ctx, exe, profile, directory, pin) })
@@ -233,6 +264,17 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				pair.disconnect(t)
 			}
 			got, confirmErr := attempt.Confirm(ctx, f.Invocation)
+			if readConfirmation != nil {
+				if confirmErr != nil || got.Rollback == nil {
+					t.Fatal("missing installer confirmation", confirmErr)
+				}
+				// The coordinator stays live until the independent witness
+				// reopens the archived result across a new authenticated link.
+				fresh, err := readConfirmation(ctx)
+				if err != nil || !fresh.Matches(*f.Request.Rollback, f.Invocation) || !fresh.AcceptedAt.Equal(accepted) || fresh != *got.Rollback {
+					t.Fatal("independent confirmation differs from first heartbeat", err)
+				}
+			}
 			operatorErr := receive(done)
 			if ctx.Err() != nil {
 				t.Fatal("startup expired")
@@ -243,7 +285,11 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 				}
 			}
 			if name == "rollback" || name == "observer_rollback" || name == "late_invocation" {
-				for i := 0; i < 3; i++ {
+				exchanges := 3
+				if name == "observer_rollback" {
+					exchanges += 2
+				}
+				for i := 0; i < exchanges; i++ {
 					if err := receive(custody); err != nil {
 						t.Fatal("custody", err)
 					}

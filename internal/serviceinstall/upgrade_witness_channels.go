@@ -10,13 +10,16 @@ import (
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
-// Only public pins for the operator's custodian belong on the witness.
+// The witness receives only public pins for the operator's publication,
+// read-only confirmation custody and remote invocation observation channels.
 // The supervisor owns the listener and private observation directory.
 type witnessChannels struct {
 	listener              UpgradeListener
 	confirmation, custody UpgradeEndpoint
 	enrolled              [32]byte
 	operatorCustody       [2][32]byte
+	confirmationCustody   [2][32]byte
+	invocationObserver    [2][32]byte
 	node, plan            string
 	dir                   *os.File
 }
@@ -32,7 +35,12 @@ func (w witnessChannels) prepare(ctx context.Context) (rollbackWitnessArchive, c
 	if err != nil || upgradeReviewExpired(ctx) || w.enrolled == ([32]byte{}) {
 		return zero, nil, ErrRecoveryRequired
 	}
-	reserved := [][32]byte{sha256.Sum256(cfg.Certificates[0].Certificate[0]), w.listener.Peer, w.operatorCustody[0], w.operatorCustody[1]}
+	reserved := [][32]byte{
+		sha256.Sum256(cfg.Certificates[0].Certificate[0]), w.listener.Peer,
+		w.operatorCustody[0], w.operatorCustody[1],
+		w.confirmationCustody[0], w.confirmationCustody[1],
+		w.invocationObserver[0], w.invocationObserver[1],
+	}
 	pins := map[[32]byte]bool{w.enrolled: true}
 	for _, pin := range reserved {
 		if pin == ([32]byte{}) || pins[pin] {

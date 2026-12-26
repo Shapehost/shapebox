@@ -13126,3 +13126,21 @@ identifiers. The scheduled verification, refusal before writes, rename
 and reuse checks passed. Both schema comparisons matched 132 tables and
 both temporary clusters stopped. This covers scratch restore verification
 only. Installed recovery remains held.
+
+## S08 operator witness readback on 26 December
+
+The [operator command](../../operator/upgrade.md) now supports a version 2
+rollback review with a dedicated confirmation listener and read-only
+custody identity. The [flow test](../../../internal/machines/upgrade_operator_flow_integration_test.go)
+passed all 11 cases against disposable PostgreSQL 16.16. Three cases
+used the compiled control plane and a mutual TLS node heartbeat. In
+`observer_rollback` the compiled CLI served a new witness connection,
+reopened the pin twice through the read-only peer and returned the
+exact invocation and first acceptance time. The version 1 rollback
+also passed. All three control planes and the database stopped cleanly.
+
+The local suite passed 18 review cases, six exchanges and 52 additional
+pin refusal checks. Linux AMD64 vet and test compilation passed for the
+client and installer packages. The observer used synthetic service
+measurements. This leaves real systemd restart, independent provisioning,
+exclusive service ownership and installed interruption evidence open.

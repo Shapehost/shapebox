@@ -20,6 +20,10 @@ type UpgradeEndpoint = serviceinstall.UpgradeEndpoint
 // Provide either a pinned Observer endpoint or a trusted local Observe
 // function for rollback. There is no fallback between the two.
 type UpgradeOperatorConfig struct {
+	// Supply both for an integrated rollback witness. The caller owns
+	// the prebound listener until return. Use a distinct read-only peer.
+	Confirmation                   *serviceinstall.UpgradeListener
+	ConfirmationCustody            UpgradeEndpoint
 	Installer, Custodian, Observer UpgradeEndpoint
 	Archive                        *os.File
 	Observe                        func(context.Context) (string, error)
@@ -53,6 +57,21 @@ func (c *Client) RunUpgradeOperator(ctx context.Context, reviewed upgradegrant.C
 	pins := map[[32]byte]bool{enrolled: true}
 	if cfg.Installer.Prepare(pins) != nil || reviewed.Rollback != nil && cfg.Custodian.Prepare(pins) != nil || remote && cfg.Observer.Prepare(pins) != nil {
 		return errCoordinator
+	}
+	var confirmation serviceinstall.UpgradeListener
+	hasReader := !reflect.ValueOf(cfg.ConfirmationCustody).IsZero()
+	if (cfg.Confirmation != nil) != hasReader {
+		return errCoordinator
+	}
+	if cfg.Confirmation != nil {
+		if reviewed.Rollback == nil || cfg.ConfirmationCustody.Prepare(pins) != nil {
+			return errCoordinator
+		}
+		var err error
+		confirmation, err = cfg.Confirmation.PrepareConfirmation(pins)
+		if err != nil || confirmation.Listener.Addr().String() == cfg.Installer.Address {
+			return errCoordinator
+		}
 	}
 	window, review, done, err := c.operatorReview(ctx, intent, expires)
 	if err != nil {
@@ -104,5 +123,19 @@ func (c *Client) RunUpgradeOperator(ctx context.Context, reviewed upgradegrant.C
 		stream.Close()
 		return errCoordinator
 	}
-	return c.ServeUpgradeOperator(start, stream, reviewed, cfg.Observe, retain)
+	if err := c.ServeUpgradeOperator(start, stream, reviewed, cfg.Observe, retain); err != nil {
+		return errCoordinator
+	}
+	if cfg.Confirmation == nil {
+		return nil
+	}
+	// The installer stream is closed. Reopen the committed evidence through
+	// a separate read-only identity without using the writer's reply.
+	r := *reviewed.Rollback
+	reader := serviceinstall.OperatorPinClient{Node: r.Node, Plan: r.Binding.PlanSHA256, Open: cfg.ConfirmationCustody.OpenCustody}
+	archive := serviceinstall.OperatorConfirmationArchive{Directory: cfg.Archive, Node: r.Node, Plan: r.Binding.PlanSHA256, Current: reader.Current}
+	if !window.admin(start) || confirmation.ServeConfirmation(start, r, archive) != nil || start.Err() != nil {
+		return errCoordinator
+	}
+	return nil
 }

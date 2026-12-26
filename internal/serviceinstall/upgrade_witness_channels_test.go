@@ -59,7 +59,49 @@ func TestWitnessChannels(t *testing.T) {
 	}
 	base := witnessChannels{
 		listener: listener, confirmation: confirmation, custody: custody, enrolled: r.Certificate,
-		operatorCustody: [2][32]byte{{2}, {3}}, node: r.Node, plan: r.Binding.PlanSHA256, dir: private(),
+		operatorCustody: [2][32]byte{{2}, {3}}, confirmationCustody: [2][32]byte{{4}, {5}},
+		invocationObserver: [2][32]byte{{6}, {7}}, node: r.Node, plan: r.Binding.PlanSHA256, dir: private(),
+	}
+	for _, role := range []string{"confirmation_custody", "invocation_observer"} {
+		t.Run(role, func(t *testing.T) {
+			for _, test := range []struct {
+				name string
+				pin  [32]byte
+			}{
+				{"missing", [32]byte{}},
+				{"enrolled", r.Certificate},
+				{"listener", sha256.Sum256(listener.Identity.Certificate[0])},
+				{"listener_peer", listener.Peer},
+				{"operator_client", base.operatorCustody[0]},
+				{"operator_server", base.operatorCustody[1]},
+				{"confirmation_client", sha256.Sum256(confirmation.Identity.Certificate[0])},
+				{"confirmation_server", confirmation.Peer},
+				{"custody_client", sha256.Sum256(custody.Identity.Certificate[0])},
+				{"custody_server", custody.Peer},
+				{"read_client", base.confirmationCustody[0]},
+				{"read_server", base.confirmationCustody[1]},
+				{"observer_client", base.invocationObserver[0]},
+				{"observer_server", base.invocationObserver[1]},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					for i := range 2 {
+						w := base
+						pair := &w.confirmationCustody
+						if role == "invocation_observer" {
+							pair = &w.invocationObserver
+						}
+						if pair[i] == test.pin {
+							continue
+						}
+						pair[i] = test.pin
+						a, bind, err := w.prepare(t.Context())
+						if err != ErrRecoveryRequired || bind != nil || !reflect.ValueOf(a).IsZero() {
+							t.Fatalf("released channels with missing or reused pin %d", i)
+						}
+					}
+				})
+			}
+		})
 	}
 	for _, name := range []string{
 		"no_enrollment", "enrolled_listener", "enrolled_peer", "enrolled_confirmation", "enrolled_custody",

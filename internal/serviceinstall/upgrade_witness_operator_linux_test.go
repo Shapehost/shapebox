@@ -19,6 +19,7 @@ func TestInstalledWitnessOperator(t *testing.T) {
 	for _, name := range []string{
 		"freeze", "no_listener", "closed_listener", "no_peer", "same_identity", "client_identity", "no_roots",
 		"no_await", "no_confirmation", "no_archive", "bad_node", "bad_plan", "no_publish", "no_current", "canceled",
+		"missing_confirmation_custody", "missing_invocation_observer", "shared_observer_custody",
 		"late_cancel", "late_archive", "await_failure", "cancel_during_await", "prewired_confirmation", "prewired_retention",
 		"bad_registration", "wrong_node", "wrong_plan", "enrolled_peer", "enrolled_server", "missing_stopped_evidence",
 	} {
@@ -58,7 +59,12 @@ func TestInstalledWitnessOperator(t *testing.T) {
 				c, s := custodyTLSFixture(t)
 				return UpgradeEndpoint{Address: socket.Addr().String(), ServerName: c.ServerName, Roots: c.RootCAs, Identity: c.Certificates[0], Peer: sha256.Sum256(s.Certificates[0].Certificate[0])}
 			}
-			channels := witnessChannels{dir: dir, node: r.Node, plan: r.Binding.PlanSHA256, confirmation: endpoint(), custody: endpoint(), enrolled: r.Certificate, operatorCustody: [2][32]byte{{2}, {3}}}
+			channels := witnessChannels{
+				dir: dir, node: r.Node, plan: r.Binding.PlanSHA256,
+				confirmation: endpoint(), custody: endpoint(), enrolled: r.Certificate,
+				operatorCustody: [2][32]byte{{2}, {3}}, confirmationCustody: [2][32]byte{{4}, {5}},
+				invocationObserver: [2][32]byte{{6}, {7}},
+			}
 			confirmation := func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error) {
 				t.Fatal("requested confirmation before review")
 				return upgradegrant.RollbackHeartbeatConfirmation{}, nil
@@ -93,6 +99,12 @@ func TestInstalledWitnessOperator(t *testing.T) {
 				await = nil
 			case "no_confirmation":
 				channels.confirmation = UpgradeEndpoint{}
+			case "missing_confirmation_custody":
+				channels.confirmationCustody = [2][32]byte{}
+			case "missing_invocation_observer":
+				channels.invocationObserver = [2][32]byte{}
+			case "shared_observer_custody":
+				channels.invocationObserver[0] = channels.confirmationCustody[1]
 			case "no_archive":
 				channels.dir = nil
 			case "bad_node":

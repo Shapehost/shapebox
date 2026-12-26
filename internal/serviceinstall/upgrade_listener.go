@@ -225,3 +225,19 @@ func (l UpgradeListener) ServeConfirmation(ctx context.Context, r upgradegrant.R
 	}
 	return nil
 }
+
+// PrepareConfirmation snapshots a prebound operator listener before the
+// installer is contacted. Reserve both leaf pins across the whole attempt.
+func (l UpgradeListener) PrepareConfirmation(pins map[[32]byte]bool) (UpgradeListener, error) {
+	cfg, err := l.config(upgradegrant.ConfirmationALPN)
+	if err != nil || pins == nil {
+		return UpgradeListener{}, ErrRecoveryRequired
+	}
+	local := sha256.Sum256(cfg.Certificates[0].Certificate[0])
+	if pins[l.Peer] || pins[local] {
+		return UpgradeListener{}, ErrRecoveryRequired
+	}
+	l.Identity, l.Roots = cfg.Certificates[0], cfg.ClientCAs
+	pins[local], pins[l.Peer] = true, true
+	return l, nil
+}

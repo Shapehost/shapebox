@@ -1840,6 +1840,12 @@ administrator session and confirmation archive on the operator host.
 
 ### Reading a committed rollback confirmation
 
+The [version 2 operator command](../operator/upgrade.md) binds the reviewed
+address before contacting the installer. It serves one confirmation after
+closing a successful installer exchange. A missing read or failed custody
+check fails the command within the original startup window. Version 1
+retains its previous behavior.
+
 On the operator host, give `ServeConfirmation` a read-only archive
 with no publication callback. Use a dedicated listener and a custodian
 identity with read access. The listener can wait while the operator
@@ -1848,9 +1854,9 @@ subsequent read, including the two checks of the remote digest.
 
 Before shutdown the [installed witness](../../internal/serviceinstall/upgrade_witness_channels.go)
 takes copies of the confirmation and witness custody identities and
-trust roots. It checks all four connection pairs against each other
+trust roots. It checks all six connection pairs against each other
 and the enrollment pin. The supervisor provides only public pins for
-operator custody. Locked preflight compares enrollment with the actual
+operator publication, read-only custody and invocation observation. Locked preflight compares enrollment with the actual
 node identity, alongside the node and plan. After rollback selection,
 bind the reader to the independent registration for the restored cgroup.
 

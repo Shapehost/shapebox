@@ -27,8 +27,11 @@ case "${1:-}" in
               TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
     ;;
   userclient)
-    pattern='^Test(UpgradeConfirmationReader|UpgradeReview|UpgradeOperatorEndpointExchange|UpgradeEndpointRefusal|UpgradeOperatorExchange|UpgradeOperatorCustody|ServeUpgradeOperator)$'
-    required=(TestUpgradeConfirmationReader TestUpgradeConfirmationReader/{missing,empty,duplicate,peer,local,enrolled_peer,enrolled_local,expired,future,invalid,unbounded,canceled}
+    pattern='^Test(UpgradeConfirmationExchange|UpgradeConfirmationReview|UpgradeConfirmationReader|UpgradeReview|UpgradeOperatorEndpointExchange|UpgradeEndpointRefusal|UpgradeOperatorExchange|UpgradeOperatorCustody|ServeUpgradeOperator)$'
+    required=(TestUpgradeConfirmationExchange TestUpgradeConfirmationExchange/{success,missing_pin,wrong_registration,reused_custody,reused_peer,canceled}
+              TestUpgradeConfirmationReview TestUpgradeConfirmationReview/{valid,wrong_digest,listener_mode,custody_mode,listener_key,custody_key,missing_listener,missing_custody,missing_pair}
+              TestUpgradeConfirmationReview/{v1_fields,wrong_direction,server_name,hostname,wildcard,multicast,zero_port,noncanonical_port,occupied}
+              TestUpgradeConfirmationReader TestUpgradeConfirmationReader/{missing,empty,duplicate,peer,local,enrolled_peer,enrolled_local,expired,future,invalid,unbounded,canceled}
               TestUpgradeOperatorEndpointExchange TestUpgradeOperatorEndpointExchange/{forward,wrong_peer,wrong_client,rollback,refused,wrong_custody_client,lost_ack}
               TestUpgradeReview TestUpgradeReview/{valid,pin,origin,direction,version,missing_registration,extra,duplicate,trailing,bad_ca,extra_ca,bad_cert,bad_peer}
               TestUpgradeReview/{ca_as_leaf,wrong_key,key_mode,key_link,key_symlink,extra_key,unsafe_dir,dir_link,review_link,review_mode,large_review}
