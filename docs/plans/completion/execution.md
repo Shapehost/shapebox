@@ -13582,7 +13582,10 @@ Installed supervision, interruption and recovery still require proof.
 
 Online inventory export now reads database time after locking both
 admin sessions. The audit window begins at the latest of statement
-issuance and the two session creation times. The
+issuance and the two session creation times. For all bounded events the
+recorder checks both the timestamp stored in the row and database time
+at the final chain update. This covers clock changes during a lock wait.
+The
 [session cases](../../../internal/machines/teardown_sessions_integration_test.go)
 require future timestamps on either session to leave the reviewed tip
 unchanged and return no inventory. The fresh pair must still commit

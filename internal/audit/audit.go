@@ -120,8 +120,14 @@ func (e Event) WithExpectedHead(schema string, seq int64, hash [32]byte) Event {
 
 type commitWindow struct{ start, end time.Time }
 
-// WithCommitWindow requires the database time at the final chain update to
-// be in [start, end). This is a transaction guard, never part of the row.
+func (w commitWindow) permits(occurred, checked time.Time) bool {
+	return !occurred.Before(w.start) && occurred.Before(w.end) &&
+		!checked.Before(w.start) && checked.Before(w.end)
+}
+
+// WithCommitWindow requires both the recorded event time and the database
+// time at the final chain update to be in [start, end). The window itself
+// is a transaction guard and is never part of the row.
 func (e Event) WithCommitWindow(start, end time.Time) Event {
 	e.window = &commitWindow{start, end}
 	return e
