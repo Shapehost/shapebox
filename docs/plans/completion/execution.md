@@ -12414,3 +12414,13 @@ custodian and a lost acknowledgement withheld success. The user client
 CI script reported 89 passes including parent tests. The Linux client
 test binary compiled. Installed endpoint provisioning, independent
 observation and a real service restart remain open.
+
+### Android two-cycle composition on 26 December
+
+The [comparison](../../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
+reproduced the historical guest agent and bootstrap. Both changed at
+`e4d81d215`. The current build checker also refused the historical
+bootstrap verifier digest. No old record was modified. The signed
+launcher probe passed a streaming bundle check and a private staging
+check. Fourteen bundle tests, ten input inventory tests and targeted
+template and observer tests passed. L15 remains open.

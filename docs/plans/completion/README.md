@@ -292,7 +292,9 @@ action or installed evidence.
    host before claiming successful rollback.
 3. **M0-10** needs an independent managed run with fresh qualification,
    registration and the reviewed probe APK. Verify two cycles before the
-   100-cycle campaign. The Amsterdam receipt cannot be reused.
+   100-cycle campaign. The [composition review](../../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
+   reproduced the historical agents and found changed binaries in the
+   current source. Build fresh disks. The Amsterdam receipt cannot be reused.
 
 The release owner still needs to establish offline signing custody and
 independent verification. The [G0 decisions](../../reports/g0-decision-inputs-2026-12-16.md)

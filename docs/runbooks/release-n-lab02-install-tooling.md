@@ -291,6 +291,17 @@ python3 -IB scripts/lab/android_build_inputs.py --release-dir "$R" \
   --text-ime "$TEXT_IME" --busybox "$BUSYBOX" --probe "$PROBE_APK"
 ```
 
+If only the [reviewed acceptance bundle](../reports/android-acceptance-bundle-feb90b5.md)
+is available, use Python 3.12 to verify all five members and recover the
+original launcher probe. Omit `--out` for a read-only check. For staging,
+use a new absolute file in a 0700 directory under a trusted parent without
+concurrent writers or symlinks. The tool writes only the APK with mode
+0600. It refuses to overwrite a file. Check its digest before use.
+
+```sh
+python3 -IB scripts/lab/android_probe_bundle.py --bundle "$ACCEPTANCE_BUNDLE" --out "$PROBE_APK"
+```
+
 To include the three proposed M6-04 apps, point `SAMPLE_DIR` at the sample
 build's `build-a` directory and add `--sample-dir "$SAMPLE_DIR"`. The checker
 compares `kotlin-durable.apk`, `jni-durable.apk` and `arm-only.apk` against
@@ -653,7 +664,10 @@ The [installed smoke receipt](../reports/android-qualification-2026-12-26.md)
 confirmed the rendered initrd. The offline commands require the exact
 format 4 build record for `099cfea86`, even when another build shares
 the guest agent. Historical `specs` and `template` still refuse while
-G-N1 pins remain unfilled. Keep registration on hold. Any new installation
+G-N1 pins remain unfilled. Keep registration on hold.
+The current verifier refuses the historical build record. See the
+[composition review](../reports/android-qualification-2026-12-26.md#composition-review-for-the-next-two-cycles)
+before replacing any pins. Any new installation
 needs its own current qualification and an independent plan review.
 
 | File | SHA-256 |

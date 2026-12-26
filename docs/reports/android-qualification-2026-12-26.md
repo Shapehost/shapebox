@@ -109,3 +109,59 @@ The receipt applies only to this installation and boot. It cannot grant
 readiness or authorize a later registration. The two-cycle configuration
 was reviewed only. No Android template, APK, workload, viewer or lifecycle
 cycle was exercised. L15 and M0-10 remain open.
+
+## Composition review for the next two cycles
+
+**Keep the installed run on hold.** The 16 December build can reproduce
+its own evidence. It cannot supply the product for the updated
+[managed acceptance procedure](../runbooks/android-managed-acceptance.md#preconditions-all-required-stop-if-any-is-missing).
+The two control planes advertise eight and nine limitation statements
+respectively. The later one adds the RFB capture delay and interaction
+limits. The driver requires the exact statements from its own revision.
+The observer also changed. Stage it from the same revision as the driver.
+
+The retained B.1 record passed `release_n_build.py check` at `099cfea86`.
+At `e4d81d215` the same check returned `release differs from build record`.
+A field comparison after rerunning the output checks found one difference
+in `release_verify.bootstrap_sha256`. The current bootstrap verifier checks
+the publisher PEM more strictly. Keep the original record unchanged.
+
+| Input | 16 December source | 26 December comparison |
+| --- | --- | --- |
+| Revision | `099cfea86a52a515d07a9c2e60eaacddbbc9894c` | `e4d81d2150f9ca63f8de366a379dde5205e1c0bc` |
+| Bootstrap verifier | `5244d91cc4ec9e217e85646d88bb3c8ac92c6a14b63507225e68b6e7febd2534` | `b9becd891b92f013af7ccdf62166df51e76794a23bf0da54f8f889422901f734` |
+| Guest agent | `5214cae0ba696b202422da2e9e34975384a8b8d9f57d165defe4036bf96beb7c` | `1da9864b85f05b22dda09e26155f3e51969aeb0d41eb07595646ae3ad4f48930` |
+| Guest bootstrap | `c7acfcda6bed8f2972e239fb65a5c07f29d8537b599ebf3a2218b40aacd72b45` | `01795e40158830e86b70658097fe19c50408b8418a7455e3630349334f175be5` |
+
+Both clean checkouts used Go 1.27.3 targeting Linux AMD64 with cgo off,
+read-only modules and trimmed paths. The guest agent used the release
+flags `-buildvcs=false -ldflags=-buildid=`. The guest bootstrap retained
+the clean revision as in the B.1 build. The historical binaries reproduced
+the retained hashes. The newer comparison covers only these two programs.
+It is insufficient to select or sign a replacement release.
+
+The [probe bundle](android-acceptance-bundle-feb90b5.md) matched the
+63,061,738-byte receipt and all five member digests. The 12,689-byte
+launcher APK staged with mode 0600 and independently matched
+`9f7b65df0bb61c78a4a0a6891d5670e1a6d56c2565e6a870bd3d8e3170a17f2b`.
+No APK ran. Use only this probe from the old bundle.
+
+### Two-cycle trial scope
+
+1. Select one reviewed revision and verify the full B.1 release twice.
+   Build new B.3a disks with its guest agent. Derive and qualify the new
+   initrd. Record fresh pins for that build, qualification and plan.
+2. Before allocation record the dedicated node, control plane, separate
+   driver host, time window, cost and cleanup deadline. Check capacity
+   again on the running host. Use a fresh project with separate operator
+   and foreign identities. Preserve the existing lab holds.
+3. Review the loose disks and registration files. Verify a fresh node
+   qualification, the registered policy, template, quota and capacity.
+   Check the cold boot and the signed probe through the typed API.
+4. Run two managed cycles only after the cold check passes. Retain the
+   observer identities, fork and resume results, browser interaction
+   evidence and cleanup checks. Stop on any mismatch. Review the result
+   before planning 100 cycles. The separate M6-04 app run and beta
+   viewer measurements remain required.
+
+This scope grants no lease, registration, promotion or distribution approval.
