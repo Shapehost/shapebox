@@ -11927,3 +11927,15 @@ isolation. Integration vet and shell syntax checks passed. The
 [Linux runner](../../../scripts/lab/teardown-joint-test.sh) now requires
 the five new cases. Installed custody and the final check under the
 original DATA lock remain open for INS-46 and L14.
+
+## Boot shutdown timing and cleanup evidence
+
+**S39 and S34.** The [measurement runbook](../../runbooks/m0-baseline-measurement-tools.md)
+now separates timed shutdown, serial drain and verified resource removal.
+The [fake host tests](../../../scripts/lab/test_boot_timing.py) distinguish
+a timed-out wait with successful cleanup from a completed measurement
+with a busy cgroup. Neither contributes a valid sample. A namespace
+creation timeout leaves no serial log and fails run cleanup verification.
+Locally 38 tests passed. The separate mount test skipped because it
+requires `/dev/shm`. No guest was booted. M0-11 and INS-18 still need
+dedicated-host measurements.
