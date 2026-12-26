@@ -75,7 +75,29 @@ func TestUpgradeHelperProcess(t *testing.T) {
 				t.Fatalf("fixture group: %d %v", prev, err)
 			}
 		}()
-		return observeUpgradeHelper(ctx, fd, pid, d)
+		sample, err := observeUpgradeHelper(ctx, fd, pid, d)
+		if err == nil {
+			owner := func(_ context.Context, got int) bool { return got == pid }
+			if !sample.holdsFleet(ctx, owner) || sample.holdsFleet(ctx, func(context.Context, int) bool { return false }) {
+				t.Fatal("wrong fleet owner decision")
+			}
+			changed := sample
+			changed.start++
+			if changed.holdsFleet(ctx, owner) {
+				t.Fatal("accepted changed process start")
+			}
+			changed = sample
+			changed.executable.Ino++
+			if changed.holdsFleet(ctx, owner) {
+				t.Fatal("accepted changed executable")
+			}
+			review, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if sample.holdsFleet(review, func(context.Context, int) bool { cancel(); return true }) {
+				t.Fatal("accepted cancellation during holder scan")
+			}
+		}
+		return sample, err
 	}
 	got, err := observe(ctx, pid, digest)
 	var installed unix.Stat_t

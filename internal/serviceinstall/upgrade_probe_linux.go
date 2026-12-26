@@ -25,7 +25,7 @@ func stoppedHelperProbe(ctx context.Context, pid int) (localhelper.ProbeResponse
 }
 
 func runUpgradeNodeProbe(ctx context.Context, pid int, binary *os.File) (localhelper.ProbeResponse, error) {
-	raw, err := readUpgradeObservation(ctx, pid, binary, false)
+	raw, err := readUpgradeObservation(ctx, pid, binary, UpgradeProbeSnapshot)
 	var response localhelper.ProbeResponse
 	if err != nil || !canonicalUpgradeRecord(raw, &response) {
 		return localhelper.ProbeResponse{}, ErrRecoveryRequired
@@ -46,7 +46,7 @@ func runningHelperGeneration(ctx context.Context, pid int) (hostruntime.Generati
 }
 
 func runUpgradeGenerationProbe(ctx context.Context, pid int, binary *os.File) (hostruntime.GenerationObservation, error) {
-	raw, err := readUpgradeObservation(ctx, pid, binary, true)
+	raw, err := readUpgradeObservation(ctx, pid, binary, UpgradeProbeGeneration)
 	if err != nil {
 		return hostruntime.GenerationObservation{}, ErrRecoveryRequired
 	}
@@ -61,8 +61,35 @@ func parseUpgradeGeneration(ctx context.Context, raw string) (hostruntime.Genera
 	return g, nil
 }
 
-func readUpgradeObservation(ctx context.Context, pid int, binary *os.File, generation bool) (string, error) {
-	if upgradeReviewExpired(ctx) || os.Geteuid() != 0 || pid <= 1 || pid > 1<<31-1 || binary == nil {
+// stoppedHelperStack samples only the stack. The installer must independently
+// check resource continuity and verify the full running generation before release.
+func stoppedHelperStack(ctx context.Context, pid int) (hostruntime.StoppedStackObservation, error) {
+	binary, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return hostruntime.StoppedStackObservation{}, ErrRecoveryRequired
+	}
+	defer binary.Close()
+	return runUpgradeStoppedStackProbe(ctx, pid, binary)
+}
+
+func runUpgradeStoppedStackProbe(ctx context.Context, pid int, binary *os.File) (hostruntime.StoppedStackObservation, error) {
+	raw, err := readUpgradeObservation(ctx, pid, binary, UpgradeProbeStoppedStack)
+	if err != nil {
+		return hostruntime.StoppedStackObservation{}, ErrRecoveryRequired
+	}
+	return parseUpgradeStoppedStack(ctx, raw)
+}
+
+func parseUpgradeStoppedStack(ctx context.Context, raw string) (hostruntime.StoppedStackObservation, error) {
+	var stack hostruntime.StoppedStackObservation
+	if !canonicalUpgradeRecord(raw, &stack) || !stack.Valid() || upgradeReviewExpired(ctx) {
+		return hostruntime.StoppedStackObservation{}, ErrRecoveryRequired
+	}
+	return stack, nil
+}
+
+func readUpgradeObservation(ctx context.Context, pid int, binary *os.File, command UpgradeProbeCommand) (string, error) {
+	if !command.Valid() || upgradeReviewExpired(ctx) || os.Geteuid() != 0 || pid <= 1 || pid > 1<<31-1 || binary == nil {
 		return "", ErrRecoveryRequired
 	}
 	var before, after unix.Stat_t
@@ -72,11 +99,7 @@ func readUpgradeObservation(ctx context.Context, pid int, binary *os.File, gener
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	command := "__stopped-helper-probe"
-	if generation {
-		command = "__upgrade-helper-generation"
-	}
-	cmd := exec.CommandContext(ctx, "/proc/self/fd/3", command, strconv.Itoa(pid))
+	cmd := exec.CommandContext(ctx, "/proc/self/fd/3", string(command), strconv.Itoa(pid))
 	cmd.ExtraFiles = []*os.File{binary}
 	cmd.Dir = "/"
 	cmd.Env = []string{}

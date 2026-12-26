@@ -111,7 +111,10 @@ func (w *publicationRestoreTestWriter) WriteAt(p []byte, off int64) (int, error)
 	return copy(w.raw[off:], p), nil
 }
 func TestPublicationRestorePinnedImportRecoveryAndStartGate(t *testing.T) {
-	for _, phase := range []string{"success", "seal_reply", "begin_reply", "wrong_manifest", "backend_mismatch", "bad_grant", "success_v2", "seal_reply_v2", "begin_reply_v2", "wrong_manifest_v2", "backend_mismatch_v2", "bad_grant_v2"} {
+	for _, phase := range []string{
+		"success", "seal_reply", "seal_foreign", "begin_reply", "wrong_manifest", "backend_mismatch", "bad_grant",
+		"success_v2", "seal_reply_v2", "seal_foreign_v2", "begin_reply_v2", "wrong_manifest_v2", "backend_mismatch_v2", "bad_grant_v2",
+	} {
 		t.Run(phase, func(t *testing.T) {
 			command, backend := publicationRestoreFixture(t, strings.HasSuffix(phase, "_v2"))
 			runPinnedImport(t, phase, command, backend)
@@ -131,7 +134,9 @@ func runPinnedImport(t *testing.T, phase string, command machines.Command, backe
 	}
 	raw, _ := executiongrant.GenerateKey()
 	signer, _ := executiongrant.NewSigner(raw)
-	var grants, begins, seals, writes, opens atomic.Int32
+	var grants, begins, seals, writes, opens, lookups atomic.Int32
+	lostSeal := errors.New("lost seal reply")
+	loseSeal := phase == "seal_reply" || phase == "seal_foreign"
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if publicationRestoreReportAsOldControlPlane(w, r) {
 			return
@@ -187,6 +192,7 @@ func runPinnedImport(t *testing.T, phase string, command machines.Command, backe
 		}
 		if e := c.SetPublicationRestoreRuntime(PublicationRestoreRuntime{
 			Lookup: func(context.Context, string, machines.Command) (hostruntime.PublicationImportStatus, bool, error) {
+				lookups.Add(1)
 				if helper == nil {
 					return hostruntime.PublicationImportStatus{}, false, nil
 				}
@@ -213,8 +219,8 @@ func runPinnedImport(t *testing.T, phase string, command machines.Command, backe
 				}
 				status := hostruntime.PublicationImportStatus{Version: 1, Spec: spec, CommandSHA256: command.SHA256(), State: "prepared"}
 				helper = &status
-				if seals.Add(1) == 1 && phase == "seal_reply" {
-					return status, errors.New("lost seal reply")
+				if seals.Add(1) == 1 && loseSeal {
+					return status, lostSeal
 				}
 				return status, nil
 			},
@@ -246,10 +252,45 @@ func runPinnedImport(t *testing.T, phase string, command machines.Command, backe
 		c.Close()
 		return
 	}
-	if phase == "seal_reply" && (seals.Load() != 1 || writes.Load() == 0) {
+	if loseSeal && (!errors.Is(err, lostSeal) || begins.Load() != 1 || seals.Load() != 1 || writes.Load() == 0) {
 		t.Fatal("expected a sealed pair before acknowledgement loss")
 	}
 	firstWrites, firstOpens, firstGrants := writes.Load(), opens.Load(), grants.Load()
+	if phase == "seal_foreign" {
+		checkBlocked := func(c *Client, failure error) {
+			t.Helper()
+			want := PublicationRestoreFailure{OperationID: command.OperationID, Class: PublicationRestoreHelper, Attempt: 1, RetryAfter: publicationRestoreBackoffBase}
+			if got := publicationRestoreFailuresOf(failure); len(got) != 1 || got[0] != want {
+				t.Fatalf("unexpected helper failure: %v, %+v", failure, got)
+			}
+			state, found, err := c.readPublicationRestore(command)
+			if err != nil || !found || state.Prepared != nil || state.Abort != nil {
+				t.Fatal("expected only the durable import intent", err)
+			}
+			if _, err := c.RuntimeCommand(t.Context(), command.OperationID, "start"); err == nil || err.Error() != "publication restore import not prepared" {
+				t.Fatal("expected start refusal before authorization", err)
+			}
+		}
+		checkBlocked(c, err)
+		c.Close()
+
+		// The helper has sealed the correct pair. Only the first lookup
+		// after restart reports a different publication manifest.
+		prepared := helper
+		foreign := *prepared
+		foreign.Spec.Source.PublicationManifestSHA256 = strings.Repeat("0", 64)
+		if foreign.State != "prepared" || !foreign.ValidFor(foreign.Spec) || foreign.ValidFor(spec) {
+			t.Fatal("expected a well-formed status for a different manifest")
+		}
+		helper = &foreign
+		c = open()
+		configure(c, false)
+		checkBlocked(c, c.ReconcilePublicationRestores(t.Context()))
+		if lookups.Load() != 2 {
+			t.Fatal("expected one lookup on each open")
+		}
+		helper = prepared
+	}
 	c.Close()
 	c = open()
 	defer c.Close()
@@ -264,7 +305,26 @@ func runPinnedImport(t *testing.T, phase string, command machines.Command, backe
 	if phase != "begin_reply" && (writes.Load() != firstWrites || opens.Load() != firstOpens || grants.Load() != firstGrants) {
 		t.Fatal("prepared recovery reopened backend or rewrote pair")
 	}
-	state, _, _ := c.readPublicationRestore(command)
+	if phase == "seal_foreign" {
+		c.Close()
+		c = open()
+		defer c.Close()
+		c.mu.Lock()
+		c.cfg.PublicationReconciliation = true
+		c.mu.Unlock()
+		// No helper or backend on the final restart. Only the repaired
+		// journal can supply the prepared receipt.
+		if err := c.ReconcilePublicationRestores(t.Context()); err != nil {
+			t.Fatal("journal replay", err)
+		}
+		if lookups.Load() != 3 || begins.Load() != 1 || seals.Load() != 1 || grants.Load() != firstGrants {
+			t.Fatal("expected lookup recovery without reimport")
+		}
+	}
+	state, found, err := c.readPublicationRestore(command)
+	if err != nil || !found || state.Prepared == nil || !state.Prepared.ValidFor(spec) || state.Abort != nil {
+		t.Fatal("expected the matching prepared receipt", err)
+	}
 	state.Prepared = nil
 	if c.savePublicationRestore(command, state) == nil {
 		t.Fatal("prepared receipt regressed")
