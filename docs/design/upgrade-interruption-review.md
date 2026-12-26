@@ -1220,3 +1220,25 @@ A live parent can be stalled. The channel cannot establish that the
 launcher inhibits other systemd jobs, direct starts, namespace changes
 or freezer writes. Provisioning that control, running the independent
 launcher and proving installed recovery remain open.
+
+## Launcher rehearsal on 26 December
+
+The [Linux launcher](../../internal/serviceinstall/upgrade_launcher_linux.go)
+opens its own executable through procfs. Both processes compare the
+inherited descriptor with their running executable. The launcher checks
+the original device, inode, change time, size, mode, owner and link
+count again after the child exits. Only the executable and the child
+endpoint are added to the standard streams. The child has an empty
+environment, no supplementary groups and a fixed working directory.
+
+The [child](../../internal/serviceinstall/upgrade_launcher_child_linux.go)
+requires the direct parent to be running the same image before and
+after its bounded reply. The parent compares the reply with the
+reviewed digest, boot, deadline and PID from the launch. It refuses
+an unsuccessful exit or any diagnostic output and waits for every
+started child. The forward exchange has at most 30 seconds.
+
+This [operator check](../operator/upgrade.md#check-the-local-supervisor-channel)
+cannot enter the installed writer. That path still requires a trusted
+launcher with independent control of the service manager, namespaces
+and freezer, separately reviewed inputs and installed interruption tests.

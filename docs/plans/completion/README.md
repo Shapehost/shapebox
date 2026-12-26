@@ -198,7 +198,9 @@ claims that lock during file replacement and restoration.
 [Running holder checks](execution.md#s08-running-fleet-holder-on-26-december)
 bind the lock to the source, candidate and restored helper processes.
 The [installer](execution.md#s08-installer-supervisor-lifetime-on-26-december)
-checks its launcher's lifetime through cleanup. Installed service
+checks its launcher's lifetime through cleanup. A
+[local rehearsal](execution.md#s08-supervisor-launcher-on-26-december)
+exercises the compiled launcher without changing a service. Installed service
 exclusion and rehearsal remain open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)

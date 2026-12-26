@@ -318,6 +318,12 @@ volume ownership, cancel initialization and check cleanup and retry.
 
 The unit job runs the full `internal/serviceinstall` and
 `internal/nodeteardown` packages once in a [separate step](../scripts/ci/service-lock-tests.sh).
+The [launcher test](../internal/serviceinstall/upgrade_launcher_linux_test.go)
+uses the compiled CLI in the existing disposable Linux probe step.
+It requires one live self-exec exchange and ten refusal cases. The
+revoked descriptor fixture also uses a different parent executable.
+The separate supervisor EOF and cancellation tests isolate channel loss.
+
 The [supervisor cases](../internal/serviceinstall/upgrade_supervisor_linux_test.go)
 use a direct child and an inherited descriptor. The step requires passes
 for the live peer, failed handoffs, deadline checks, cancellation and

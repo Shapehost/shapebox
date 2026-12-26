@@ -85,7 +85,7 @@ as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/kno
 ### 1.1 What `service-apply` does and why it refuses existing paths
 
 `shapebox node service-plan --config C --output P` builds a plan, and `shapebox node service-apply
---plan P` applies it (`cmd/shapebox/main.go:58`, `cmd/shapebox/services.go:38-70`). `BuildPlan`
+--plan P` applies it (`cmd/shapebox/main.go:64`, `cmd/shapebox/services.go:38-70`). `BuildPlan`
 pins every input by SHA-256, observes the host and runs the upgrade preflight
 (`internal/serviceinstall/plan.go:153-246`). The digest covers the whole plan
 (`internal/serviceinstall/plan.go:247`). The single executable is installed content-addressed at

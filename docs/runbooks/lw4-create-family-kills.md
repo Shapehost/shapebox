@@ -255,7 +255,7 @@ which is LNX-02). None runs here.
    ```
 
    (`cmd/shapebox/runtime_recovery.go:21-33`; the dispatch is at
-   `cmd/shapebox/main.go:43-45`; the request shape is
+   `cmd/shapebox/main.go:49-51`; the request shape is
    `internal/hostruntime/persistent_recovery.go:25-27`.) Expected receipt:
    `scope` `persistent_linux_recovery`, `cause` `create_interrupted`
    (K5–K9, `internal/hostruntime/persistent_recovery.go:52`) or

@@ -12683,3 +12683,15 @@ the outbox guard and the dispatch cases then passed together locally.
 Linux AMD64 vet passed for serviceinstall. CI also requires both
 supervisor deadline cases for a late freezer return, with remaining
 time and with the cleanup interval exhausted.
+
+### S08 supervisor launcher on 26 December
+
+At bb8d2fb2e the [Linux source guards](https://github.com/Shapehost/shapebox/actions/runs/51944590716/job/160602698909)
+passed after both reboot lock entries were updated. The fleet exclusion
+step passed in the same job.
+
+For the [launcher rehearsal](../../design/upgrade-interruption-review.md#launcher-rehearsal-on-26-december)
+Linux AMD64 vet passed for the CLI and service installer. The local
+argument refusal, fleet dispatch, outbox and host path checks passed.
+The compiled self-exec and refusal cases still need Linux CI. No
+installed host, service manager or rollback was exercised by these checks.

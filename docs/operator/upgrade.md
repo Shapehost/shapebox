@@ -101,6 +101,26 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   Without the opt-in, receipts omit `network.allow_retry`. A failed IPv6
   probe can still add a field older readers reject (see rollback limits).
 
+### Check the local supervisor channel
+
+On Linux, root can rehearse the launcher before scheduling an upgrade.
+Use the 64 lowercase hexadecimal characters of the reviewed plan's
+SHA-256 digest. The installed CLI must have one link, belong to root
+with group root and have mode 0555 or 0755.
+
+```sh
+shapebox node upgrade-supervisor-check --plan-sha256 "$PLAN_SHA256"
+```
+
+A successful check prints `supervisor_channel_verified`. This means a
+child running the same CLI received the digest and boot identity from
+its live parent and replied before the deadline. The check never reads
+the plan itself, accesses the installation, contacts the control plane
+or changes a service. It cannot certify the digest, release signature,
+independent service control or readiness to apply an upgrade. If the
+check fails, check the CLI ownership and mode, Linux procfs access,
+pidfd support and permission to clear supplementary groups.
+
 ## Suspended RAM checkpoints restrict host changes
 
 Source: [checkpoint ownership](../checkpoint-ownership.md), `internal/machines/checkpoint_resume.go`.
