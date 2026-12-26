@@ -13078,3 +13078,17 @@ the other's operations and copied record for the same plan. Focused
 operator regressions, Linux AMD64 vet and test compilation passed.
 These loopback fixtures use synthetic observations. Independent host
 provisioning and a live read of the operator confirmation remain open.
+
+**S08 · Independent confirmation read.** The
+[Linux run](https://github.com/Shapehost/shapebox/actions/runs/51965259221/job/160667428090)
+passed all 12 new legacy restart timing cases on `edca26f4a`.
+The [live reader](../../design/upgrade-report.md#reading-a-committed-rollback-confirmation)
+passed 28 protocol, 18 listener and 12 endpoint cases locally. The seven
+operator endpoint cases now exercise cold rollback recovery over a
+separate connection. A simulated control plane and real loopback TLS
+confirmed refusal without a durable pin. A lost acknowledgement left
+the original exchange failed even when the subsequent read succeeded.
+Linux AMD64 vet and test compilation passed for all three packages.
+A trusted supervisor still needs to provision independent identities,
+bind the reader to the installed observer and demonstrate the entire
+rollback under exclusive service control.

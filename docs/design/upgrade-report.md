@@ -1838,6 +1838,33 @@ operations. Each endpoint rejects requests and records for the other
 role. Only the digest and its scope go to the custodian. Keep the
 administrator session and confirmation archive on the operator host.
 
+### Reading a committed rollback confirmation
+
+On the operator host, give `ServeConfirmation` a read-only archive
+with no publication callback. Use a dedicated listener and a custodian
+identity with read access. The listener can wait while the operator
+publishes. The file and directory must remain stable throughout the
+subsequent read, including the two checks of the remote digest.
+
+Prepare the [reader](../../internal/userclient/upgrade_endpoint.go)
+with the witness's own reviewed registration. Reserve both leaf pins
+for the installer connection, both for operator custody and the pins
+of any other roles. Keep the enrolled certificate separate. Each
+[exchange](../../internal/upgradegrant/confirmation_stream.go)
+uses a fresh pinned mutual TLS session with
+`shapebox-upgrade-confirmation/1`. The request contains a digest of
+the registration and a random challenge. It proposes no invocation
+or acceptance time. The operator checks the digest before reading
+the archive and returns the request echo, invocation and UTC acceptance
+instant. Neither the login session nor the archive travels to the node.
+
+The witness must compare that invocation with the running service
+and independently verify generation continuity and marker absence.
+A successful read after a lost publication acknowledgement can support
+recovery review. It cannot change the failed dispatch outcome or
+authorize a second attempt. Historical review uses the archive directly
+after the live registration expires.
+
 ### Pairing an upgrade with an administrator login
 
 Before serving, a trusted supervisor can enable

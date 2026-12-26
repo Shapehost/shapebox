@@ -191,3 +191,42 @@ func (c *Client) RunUpgradeOperator(ctx context.Context, reviewed upgradegrant.C
 	}
 	return c.ServeUpgradeOperator(start, stream, reviewed, cfg.Observe, retain)
 }
+
+// ConfirmationReader prepares a witness connection without a user session.
+// The supervisor supplies the independent registration and reserves the pins
+// of the installer and custody channels. Each sample opens a fresh session.
+func (e UpgradeEndpoint) ConfirmationReader(r upgradegrant.RollbackHeartbeatRegistration, reserved ...[32]byte) (func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error), error) {
+	if len(reserved) < 4 {
+		return nil, errCoordinator
+	}
+	pins := map[[32]byte]bool{r.Certificate: true}
+	for _, pin := range reserved {
+		if pin == ([32]byte{}) || pins[pin] {
+			return nil, errCoordinator
+		}
+		pins[pin] = true
+	}
+	if !r.Valid() || time.Now().Before(r.RollbackIntent) || !time.Now().Before(r.Expires) || e.prepare(pins) != nil {
+		return nil, errCoordinator
+	}
+	return func(ctx context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error) {
+		var zero upgradegrant.RollbackHeartbeatConfirmation
+		if ctx == nil || ctx.Err() != nil {
+			return zero, errCoordinator
+		}
+		if _, ok := ctx.Deadline(); !ok || time.Now().Before(r.RollbackIntent) || !time.Now().Before(r.Expires) {
+			return zero, errCoordinator
+		}
+		step, cancel := context.WithDeadline(ctx, r.Expires)
+		defer cancel()
+		conn, err := e.dial(step, upgradegrant.ConfirmationALPN)
+		if err != nil {
+			return zero, errCoordinator
+		}
+		c, err := upgradegrant.ReadConfirmation(step, conn, e.Peer, r)
+		if err != nil || step.Err() != nil {
+			return zero, errCoordinator
+		}
+		return c, nil
+	}, nil
+}

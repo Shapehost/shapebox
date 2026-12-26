@@ -176,3 +176,52 @@ func (l UpgradeListener) ServeObservationReady(ctx context.Context, r upgradegra
 	}
 	return nil
 }
+
+// ServeConfirmation answers one witness request from the operator host.
+// The supervisor supplies a read-only archive and the reviewed registration.
+// The archive may receive its confirmation while the listener waits.
+func (l UpgradeListener) ServeConfirmation(ctx context.Context, r upgradegrant.RollbackHeartbeatRegistration, archive OperatorConfirmationArchive) error {
+	if upgradeReviewExpired(ctx) || !r.Valid() || time.Now().Before(r.RollbackIntent) || !time.Now().Before(r.Expires) ||
+		archive.Publish != nil || archive.Current == nil || archive.Directory == nil || archive.Node != r.Node || archive.Plan != r.Binding.PlanSHA256 ||
+		r.Certificate == l.Peer || len(l.Identity.Certificate) == 0 || r.Certificate == sha256.Sum256(l.Identity.Certificate[0]) {
+		return ErrRecoveryRequired
+	}
+	dir := archive.Directory
+	initial, err := retirementOpened(dir, true)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	step, cancel := context.WithDeadline(ctx, r.Expires)
+	defer cancel()
+	conn, err := l.accept(step, upgradegrant.ConfirmationALPN)
+	if err != nil {
+		return ErrRecoveryRequired
+	}
+	load := func(window context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error) {
+		var zero upgradegrant.RollbackHeartbeatConfirmation
+		before, err := retirementOpened(dir, true)
+		if err != nil || before.dev != initial.dev || before.ino != initial.ino {
+			return zero, ErrRecoveryRequired
+		}
+		// Include both independent custody reads in the file stability check.
+		name := archive.Plan + ".confirmation"
+		file, err := privateEntryNamed(dir, name, false, operatorConfirmationLimit)
+		if err != nil || file.dev != before.dev {
+			return zero, ErrRecoveryRequired
+		}
+		c, err := archive.Load(window)
+		if err != nil {
+			return zero, ErrRecoveryRequired
+		}
+		again, err := privateEntryNamed(dir, name, false, operatorConfirmationLimit)
+		after, statErr := retirementOpened(dir, true)
+		if err != nil || statErr != nil || again != file || after != before || upgradeReviewExpired(window) {
+			return zero, ErrRecoveryRequired
+		}
+		return c, nil
+	}
+	if upgradegrant.ServeConfirmation(step, conn, l.Peer, r, load) != nil {
+		return ErrRecoveryRequired
+	}
+	return nil
+}

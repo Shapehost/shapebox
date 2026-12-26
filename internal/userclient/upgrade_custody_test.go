@@ -311,7 +311,17 @@ func TestUpgradeOperatorEndpointExchange(t *testing.T) {
 			reader := serviceinstall.OperatorPinClient{Node: r.Node, Plan: r.Binding.PlanSHA256, Open: cfg.Custodian.openCustody}
 			archive := reader.Archive(dir)
 			archive.Publish = nil
-			saved, err := archive.Load(ctx)
+			endpointRead, operatorRead := listenExchange(t, ctx, "confirmation.test", upgradegrant.ConfirmationALPN)
+			read, err := endpointRead.ConfirmationReader(*r, endpoint.Peer, installer.Peer, cfg.Custodian.Peer, sha256.Sum256(cfg.Custodian.Identity.Certificate[0]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			served := make(chan error, 1)
+			go func() { served <- operatorRead.ServeConfirmation(ctx, *r, archive) }()
+			saved, err := read(ctx)
+			if (<-served == nil) == unpublished {
+				t.Fatal("unexpected confirmation server result")
+			}
 			if unpublished {
 				check(1, false)
 				if err == nil || saved != (upgradegrant.RollbackHeartbeatConfirmation{}) {
@@ -322,6 +332,59 @@ func TestUpgradeOperatorEndpointExchange(t *testing.T) {
 			check(2, true)
 			if err != nil || !saved.Matches(*r, ex.poll.Invocation) || name == "rollback" && saved != *got.result.Rollback {
 				t.Fatal("cold recovery disagreed with rollback", err)
+			}
+		})
+	}
+}
+
+func TestUpgradeConfirmationReader(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ex := newOperatorExchange(t, ctx, "rollback")
+	e, _ := listenExchange(t, ctx, "confirmation.test", upgradegrant.ConfirmationALPN)
+	local := sha256.Sum256(e.Identity.Certificate[0])
+	for _, name := range []string{"missing", "empty", "duplicate", "peer", "local", "enrolled_peer", "enrolled_local", "expired", "future", "invalid", "unbounded", "canceled"} {
+		t.Run(name, func(t *testing.T) {
+			r := *ex.reviewed.Rollback
+			pins := [][32]byte{{2}, {3}, {4}, {5}}
+			switch name {
+			case "missing":
+				pins = pins[:3]
+			case "empty":
+				pins[0] = [32]byte{}
+			case "duplicate":
+				pins[1] = pins[0]
+			case "peer":
+				pins[0] = e.Peer
+			case "local":
+				pins[0] = local
+			case "enrolled_peer":
+				r.Certificate = e.Peer
+			case "enrolled_local":
+				r.Certificate = local
+			case "expired":
+				r.Expires = time.Now().Add(-time.Second).Truncate(time.Second)
+			case "future":
+				r.RollbackIntent = time.Now().Add(time.Minute)
+			case "invalid":
+				r.Generation = r.SourceGeneration
+			}
+			read, err := e.ConfirmationReader(r, pins...)
+			if name == "unbounded" || name == "canceled" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				step := context.Background()
+				if name == "canceled" {
+					c, stop := context.WithCancel(ctx)
+					stop()
+					step = c
+				}
+				if got, err := read(step); err == nil || got != (upgradegrant.RollbackHeartbeatConfirmation{}) {
+					t.Fatal("accepted unusable context")
+				}
+			} else if err == nil || read != nil {
+				t.Fatal("accepted invalid confirmation scope")
 			}
 		})
 	}
