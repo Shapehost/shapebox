@@ -740,11 +740,11 @@ receipt from a fenced restore, OPS-05 K1) (`internal/cprecovery/receipt.go:51-65
   before the switch. No margin is left.
 - **After a fenced restore, never load the source installation's CA**, active
   or verify-only, nor any CA with its key, when the receipt records
-  `node_ca_spki_sha256`. Startup refuses it (`internal/cprecovery/receipt.go:294-300`,
+  `node_ca_spki_sha256`. Startup refuses it (`internal/cprecovery/receipt.go:307-313`,
   `internal/cprecovery/receipt_ca_set.go:39-41`). A CA made by `node-ca-init`
   has a fresh key.
 - **The execution key does not change.** It must stay the receipt's
-  (`internal/cprecovery/receipt.go:291`).
+  (`internal/cprecovery/receipt.go:304`).
 - **A restored `REV_S3` control plane cannot replace its CA at all.** It
   requires the loaded CA to equal the receipt's ([§9](#9-rev_s3-control-planes-and-nodes)).
   Upgrade the control plane first.
