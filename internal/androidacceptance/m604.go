@@ -37,6 +37,8 @@ const (
 	// MaxConcurrentViewers is the control plane's live desktop sessions per
 	// sign-in and per machine (internal/machines CreateDesktop).
 	MaxConcurrentViewers = 4
+	// Leave room for the extra session to reach the attachment pool.
+	maxProbedViewers = MaxConcurrentViewers - 1
 )
 
 var appName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
@@ -94,8 +96,8 @@ func (m *M604) Validate() error {
 		return errors.New("m6_04: app set needs at least one durable app")
 	case m.GraphicsSwipes < 1 || m.GraphicsSwipes > MaxGraphicsSwipes:
 		return fmt.Errorf("m6_04: graphics_swipes must be 1..%d", MaxGraphicsSwipes)
-	case m.ConcurrentViewers < 1 || m.ConcurrentViewers > MaxConcurrentViewers:
-		return fmt.Errorf("m6_04: concurrent_viewers must be 1..%d (the installed per-user desktop stream limit)", MaxConcurrentViewers)
+	case m.ConcurrentViewers < 1 || m.ConcurrentViewers > maxProbedViewers:
+		return fmt.Errorf("m6_04: concurrent_viewers must be 1..%d (the installed per-user desktop stream limit with room for one more session)", maxProbedViewers)
 	}
 	return nil
 }
@@ -105,9 +107,9 @@ func uploadName(label string) string { return "agents-cloud-acceptance-" + label
 // installApp uploads one pinned APK and installs it, requiring the installed
 // base APK hash and package to equal the pin.
 func (d *Driver) installApp(ctx context.Context, machine, label, file, pkg string, apk []byte, sum, prefix, scenario string) bool {
-	up, e := d.API.UploadAPK(ctx, d.name("apk-"+label), machine, file, apk, sum)
-	if e != nil {
-		return d.fail(prefix+"_upload", scenario, e)
+	up, ok := d.uploadAPK(ctx, "apk-"+label, machine, file, apk, sum, prefix+"_upload", scenario)
+	if !ok {
+		return false
 	}
 	b := d.binding
 	res, _, e := d.android(ctx, machine, AndroidRequest{Action: "install", Binding: &b, TransferID: up.TransferID, Upload: &up.Upload})
@@ -121,13 +123,13 @@ func (d *Driver) installApp(ctx context.Context, machine, label, file, pkg strin
 
 // waitDurable reads frames until the durable screen satisfies want on two
 // consecutive identical observations.
-func (d *Driver) waitDurable(ctx context.Context, v Viewer, want func(DurableScreen) bool) (DurableScreen, *Frame, error) {
+func (d *Driver) waitDurable(ctx context.Context, v Viewer, want DurableScreen) (DurableScreen, *Frame, error) {
 	var s DurableScreen
 	var f *Frame
 	previous := ""
 	_, e := d.wait(ctx, d.Config.UITimeout, func() (bool, string, error) {
 		var e error
-		if f, e = v.Frame(ctx); e != nil {
+		if f, e = d.readFrame(ctx, v); e != nil {
 			return false, "", e
 		}
 		located, le := LocateDurable(f)
@@ -138,7 +140,16 @@ func (d *Driver) waitDurable(ctx context.Context, v Viewer, want func(DurableScr
 		settled := located.String() == previous
 		previous = located.String()
 		s = located
-		return settled && want(located), located.String(), nil
+		if !settled || located.Package != want.Package {
+			return false, previous, nil
+		}
+		// Never allow an activity restart to hide a confirmed write error.
+		if located.State == DurableBad {
+			return false, previous, fmt.Errorf("durable fixture reported failure: %s", previous)
+		}
+		// A fresh install must be empty on the first settled observation.
+		// After a tap, allow the previous generation while the write finishes.
+		return want.State == DurableNone || located.Same(want), previous, nil
 	})
 	return s, f, e
 }
@@ -180,7 +191,7 @@ func (d *Driver) stepAppSet(ctx context.Context) error {
 
 func (d *Driver) writeDurable(ctx context.Context, v Viewer, a App, prefix string) bool {
 	fresh := DurableExpect(a.Package, 0)
-	s, f, e := d.waitDurable(ctx, v, func(s DurableScreen) bool { return s.Package == a.Package })
+	s, f, e := d.waitDurable(ctx, v, fresh)
 	if !d.check(prefix+".fresh_record", "M6-04 durable data", "fresh install shows "+fresh.String(), e == nil && s.Same(fresh), errText(e, s.String())) {
 		return false
 	}
@@ -204,7 +215,7 @@ func (d *Driver) advanceDurable(ctx context.Context, v Viewer, current DurableSc
 		return d.fail(prefix+".durable_write", "M6-04 durable data", e)
 	}
 	want := DurableExpect(current.Package, current.Generation+1)
-	s, f, e := d.waitDurable(ctx, v, func(s DurableScreen) bool { return s.Same(want) })
+	s, f, e := d.waitDurable(ctx, v, want)
 	if !d.check(prefix+".durable_write", "M6-04 durable data", "one tap writes and reads back "+want.String(), e == nil, errText(e, s.String())) {
 		return false
 	}
@@ -218,9 +229,8 @@ func (d *Driver) advanceDurable(ctx context.Context, v Viewer, current DurableSc
 // native code. Neither outcome changes device state the later steps use, so a
 // failure is recorded without stopping the run.
 func (d *Driver) refuseApp(ctx context.Context, a App, prefix string) {
-	up, e := d.API.UploadAPK(ctx, d.name("apk-"+a.Name), d.source.ID, uploadName(a.Name), a.APK, a.APKSHA256)
-	if e != nil {
-		d.fail(prefix+".apk_upload", "M6-04 ABI refusal", e)
+	up, ok := d.uploadAPK(ctx, "apk-"+a.Name, d.source.ID, uploadName(a.Name), a.APK, a.APKSHA256, prefix+".apk_upload", "M6-04 ABI refusal")
+	if !ok {
 		return
 	}
 	b := d.binding
@@ -269,7 +279,7 @@ func (d *Driver) verifyDurable(ctx context.Context, machine, phase string) bool 
 			continue
 		}
 		want := DurableExpect(a.Package, generation)
-		s, f, e := d.waitDurable(ctx, v, func(s DurableScreen) bool { return s.Same(want) })
+		s, f, e := d.waitDurable(ctx, v, want)
 		if d.check(prefix+".durable_retained", scenario, "app reads back "+want.String(), e == nil, errText(e, s.String())) {
 			if _, e = d.screenshot("app-"+a.Name+"-"+phase, f); e != nil {
 				ok = d.fail(prefix+".screenshot", scenario, e)
@@ -296,7 +306,7 @@ func (d *Driver) graphicsSwipe(ctx context.Context, v Viewer, next, button strin
 	var got ProbeScreen
 	matched := 0
 	for {
-		f, e := v.Frame(ctx)
+		f, e := d.readFrame(ctx, v)
 		if e != nil {
 			return got, first, e
 		}
@@ -381,7 +391,7 @@ func (d *Driver) stepGraphicsProfile(ctx context.Context) error {
 
 // stepConcurrentViewers holds the configured number of control viewers on
 // the source at once, proves each sees the same probe state and input from
-// one, then requires one more viewer to be refused with a typed 429.
+// one, then requires the user share to refuse another attachment.
 func (d *Driver) stepConcurrentViewers(ctx context.Context) error {
 	n := d.Config.M604.ConcurrentViewers
 	var open []Viewer
@@ -433,11 +443,12 @@ func (d *Driver) stepConcurrentViewers(ctx context.Context) error {
 	case e == nil:
 		extra.Close()
 	case errors.As(e, &refused):
-		observed = fmt.Sprintf("%d %s", refused.Status, refused.Code)
+		observed = fmt.Sprintf("%d %s scope=%s", refused.Status, refused.Code, refused.DesktopCapacityScope)
 	default:
 		observed = e.Error()
 	}
-	d.check("M6-04.concurrent_limit_refused", "M6-04 concurrent viewers", fmt.Sprintf("viewer %d is refused with a typed 429 (per-user limit %d)", n+1, n), e != nil && refused != nil && refused.Status == 429, observed)
+	userLimit := refused != nil && refused.Status == 429 && refused.Code == "desktop_capacity" && refused.DesktopCapacityScope == "user"
+	d.check("M6-04.concurrent_limit_refused", "M6-04 concurrent viewers", fmt.Sprintf("viewer %d attachment returns 429 desktop_capacity scope=user", n+1), userLimit, observed)
 	return nil
 }
 

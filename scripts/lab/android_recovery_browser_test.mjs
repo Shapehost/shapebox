@@ -19,7 +19,7 @@ const binding = epoch => ({
   profile_sha256:'b'.repeat(64), container_id:'c'.repeat(64), container_epoch:epoch.repeat(64)
 });
 
-test('Android reconnect clears stale controls and explicit APK retry installs the original file once',
+test('Android preserves literal text, rejects stale results and retries the original APK once',
   {skip:!modulePath, timeout:60000}, async t => {
   const {chromium} = await loadBrowser(modulePath);
   const browser = await chromium.launch();
@@ -27,7 +27,7 @@ test('Android reconnect clears stale controls and explicit APK retry installs th
   const page = await browser.newPage({serviceWorkers:'block'});
   page.setDefaultTimeout(5000);
   const errors = [], admissions = [], operations = [], events = [];
-  let record, descriptions = 0, installChecks = 0;
+  let record, descriptions = 0, installChecks = 0, textChecks = 0;
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
@@ -54,6 +54,7 @@ test('Android reconnect clears stale controls and explicit APK retry installs th
           result.display = {orientation:'portrait', width:720, height:1280, epoch:'e'.repeat(32), ready:true};
         }
         result.binding = binding(descriptions === 1 ? 'a' : 'b');
+        if (action === 'text' && ++textChecks === 1) result.binding = binding('b');
         if (action === 'list') result.packages = ['org.example.old'];
         if (action === 'install') {
           if (++installChecks === 1) return json({status:'pending'});
@@ -128,6 +129,32 @@ test('Android reconnect clears stale controls and explicit APK retry installs th
   await button('Refresh packages').click();
   await status('list completed');
   assert.equal(await page.getByRole('combobox').inputValue(),'org.example.old');
+  const send = button('Send text to focused Android field');
+  const assertPrivateStatus = async () => assert.doesNotMatch(await page.getByRole('status').innerText(),/Literal/);
+  const prefix = '\uFEFFLiteral %s 100% 中文 😀\n';
+  const literal = prefix + 'a'.repeat(4096 - Buffer.byteLength(prefix));
+  await text.fill(literal + 'x');
+  await send.click();
+  await status('UTF-8 bytes without NUL');
+  await assertPrivateStatus();
+  assert.equal(await text.inputValue(),literal + 'x');
+  assert.deepEqual(events,['describe','list']);
+
+  await text.fill(literal);
+  await send.click();
+  await status('Text runtime binding mismatch');
+  await assertPrivateStatus();
+  assert.equal(await text.inputValue(),'');
+  assert.equal(await send.isDisabled(),true);
+  assert.equal(operations.at(-1).text,literal);
+  assert.equal(operations.at(-1).display_epoch,'e'.repeat(32));
+  assert.deepEqual(operations.at(-1).binding,binding('a'));
+  await check.click();
+  await status('application delivery is not confirmed by this receipt');
+  assert.equal(textChecks,2);
+  await assertPrivateStatus();
+  assert.equal(await check.isDisabled(),true);
+
   await file.setInputFiles(apk);
   await text.fill('draft');
   await button('Connect').click();
@@ -166,7 +193,7 @@ test('Android reconnect clears stale controls and explicit APK retry installs th
   assert.equal(await retry.isDisabled(),true);
   await check.click();
   await status('Installed APK SHA-256: ' + sha(apk.buffer));
-  assert.deepEqual(events,['describe','list','describe','admit','admit','commit','install']);
+  assert.deepEqual(events,['describe','list','text','describe','admit','admit','commit','install']);
   assert.equal(installChecks,2);
   assert.equal(operations.at(-1).transfer_id,transfer);
   assert.deepEqual(operations.at(-1).binding,binding('b'));
