@@ -272,7 +272,7 @@ func measure(dir, target string) (appendix, error) {
 	if err != nil || !observed(info, samples, events, target) {
 		return empty, invalid
 	}
-	if _, err = soak.ReadStreams(dir, info.Records); err != nil {
+	if streams, err := soak.ReadStreams(dir, info.Records); err != nil || info.CheckStreamActions(events, streams).Status != "pass" {
 		return empty, invalid
 	}
 	actual := soak.Evaluate(info, samples, events)

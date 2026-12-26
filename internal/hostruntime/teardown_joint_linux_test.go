@@ -99,17 +99,25 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 	}
 	// Pass only the fixture's independent observations to the node. Its stdin
 	// remains connected directly to SQL for the signed export and challenges.
+	var probeOnly bool
 	run := func(childName, phase, public, challenge, receipt string) {
 		t.Helper()
 		before := deletedOwnerTree(t, q.FleetProfile.Workspace)
 		raw, err := json.Marshal(struct {
 			Request                    RecoveryInventoryRequest
 			Public, Challenge, Receipt string
-		}{q, public, challenge, receipt})
+			ProbeOnly                  bool
+		}{q, public, challenge, receipt, probeOnly})
 		deletedPairCheck(t, err)
 		binary, err := os.Executable()
 		deletedPairCheck(t, err)
-		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		limit := time.Minute
+		// Allow the 90-second cold comparator to finish and report its result
+		// before the two-minute SQL fixture expires.
+		if enrolled && phase == "second" {
+			limit = 105 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), limit)
 		defer cancel()
 		child := exec.CommandContext(ctx, filepath.Join(filepath.Dir(binary), "nodeteardown.test"), "-test.v", "-test.run=^"+childName+"$")
 		child.Env = append(os.Environ(), "SHAPEBOX_TEST_JOINT_LOCAL="+string(raw))
@@ -203,7 +211,11 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 	// snapshot artifacts remain under the same qualified workspace.
 	for _, history := range histories {
 		uid := q.FleetLimits.UIDBase + uint32(len(q.Owners))
-		owners := jointHistoryFixture(t, q, history, uid, add, send, receive)
+		owners, probes := jointHistoryFixture(t, q, history, uid, add, send, receive)
+		if probes && !enrolled {
+			t.Fatal("issuer probes require a single cold pair")
+		}
+		probeOnly = probes
 		q.Owners = append(q.Owners, owners...)
 	}
 	slices.SortFunc(q.Owners, func(a, b RecoveryOwnerClaim) int { return strings.Compare(a.OwnerOperationID, b.OwnerOperationID) })
@@ -215,7 +227,7 @@ func jointInventoryFixture(t *testing.T, childName string, histories ...jointHis
 	run(childName, "second", public, challenge, receipt)
 }
 
-func jointHistoryFixture(t *testing.T, q RecoveryInventoryRequest, history jointHistory, uid uint32, add func(string, string, uint32, string, time.Time) PersistentOwnership, send, receive func(any)) []RecoveryOwnerClaim {
+func jointHistoryFixture(t *testing.T, q RecoveryInventoryRequest, history jointHistory, uid uint32, add func(string, string, uint32, string, time.Time) PersistentOwnership, send, receive func(any)) ([]RecoveryOwnerClaim, bool) {
 	t.Helper()
 	paired, warm := history.paired, history.warm
 	var start struct {
@@ -224,6 +236,7 @@ func jointHistoryFixture(t *testing.T, q RecoveryInventoryRequest, history joint
 		Restart       bool
 		Fork          bool
 		Warm          bool
+		ProbeOnly     bool
 	}
 	receive(&start)
 	// Only the single ordinary fixture exercises a restart. The mixed
@@ -332,7 +345,7 @@ func jointHistoryFixture(t *testing.T, q RecoveryInventoryRequest, history joint
 		send(result)
 	}
 
-	return q.Owners
+	return q.Owners, start.ProbeOnly
 }
 
 // Validate the SQL command against the local stop journal before publishing

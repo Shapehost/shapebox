@@ -1,0 +1,179 @@
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"sync"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/audit"
+	"github.com/shapehost/shapebox/internal/auth"
+)
+
+// Only authenticated request handlers may supply principals. Never retain
+// cookies or a requester's credentials for use in the other approval.
+type teardownApprovalRound struct {
+	mu        sync.Mutex
+	pins      teardownExportPins
+	statement []byte
+	approvals teardownSessionApprovals
+	sealed    bool
+}
+
+type teardownSessionApprovals struct {
+	digest     [32]byte
+	sessions   [2]string
+	expires    [2]time.Time
+	maxAge     [2]time.Duration
+	signatures [2][ed25519.SignatureSize]byte
+}
+type teardownSessionsKey struct{}
+
+func newTeardownApprovalRound(p teardownExportPins, statement []byte) (*teardownApprovalRound, error) {
+	if !p.valid() || len(statement) > 64<<10 || !bytes.HasPrefix(statement, []byte(teardownExportDomain)) {
+		return nil, ErrUnauthorized
+	}
+	return &teardownApprovalRound{pins: p, statement: bytes.Clone(statement)}, nil
+}
+
+func (r *teardownApprovalRound) submit(ctx context.Context, principal auth.Principal, sig []byte) error {
+	if r == nil || ctx == nil || assignmentReviewExpired(ctx) || !principal.User.PlatformAdmin || len(sig) != ed25519.SignatureSize {
+		return ErrUnauthorized
+	}
+	request, ok := audit.RequestFrom(ctx)
+	if !ok || !teardownRequesterMatches(ctx, principal.User.ID) || request.AuthSessionID != principal.SessionID {
+		return ErrUnauthorized
+	}
+	i := 0
+	if principal.User.ID == r.pins.SecondAdmin {
+		i = 1
+	} else if principal.User.ID != r.pins.Scope.Actor {
+		return ErrUnauthorized
+	}
+	signature := [ed25519.SignatureSize]byte(sig)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a := &r.approvals
+	if r.sealed || a.sessions[i] != "" || a.sessions[1-i] == principal.SessionID ||
+		!ed25519.Verify(r.pins.Keys[i][:], r.statement, signature[:]) || !time.Now().Before(principal.ExpiresAt) || assignmentReviewExpired(ctx) {
+		return ErrUnauthorized
+	}
+	age, _ := ctx.Value(teardownAgeKey{}).(time.Duration)
+	if age < 0 {
+		return ErrUnauthorized
+	}
+	a.maxAge[i] = age
+	a.sessions[i], a.expires[i], a.signatures[i] = principal.SessionID, principal.ExpiresAt, signature
+	return nil
+}
+
+// Seal a value snapshot under the original requester's attribution. Only
+// the conditional audit append consumes the pair across process restarts.
+func (r *teardownApprovalRound) context(ctx context.Context) (context.Context, error) {
+	if r == nil || ctx == nil {
+		return nil, ErrUnauthorized
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	req, ok := audit.RequestFrom(ctx)
+	a := r.approvals
+	if !ok || r.sealed || !teardownRequesterMatches(ctx, r.pins.Scope.Actor) || req.AuthSessionID != a.sessions[0] ||
+		!time.Now().Before(a.expires[0]) || !time.Now().Before(a.expires[1]) || assignmentReviewExpired(ctx) {
+		return nil, ErrUnauthorized
+	}
+	r.sealed = true
+	a.digest = sha256.Sum256(r.statement)
+	return context.WithValue(ctx, teardownSessionsKey{}, a), nil
+}
+
+// An authenticated export has no fallback to the offline signing callback.
+// The caller supplies separate authenticated requests, without holding a
+// database connection while the administrators review the statement.
+type TeardownSessionCollector func(context.Context, []byte, func(context.Context, auth.Principal, []byte) error) error
+type teardownCollectorKey struct{}
+
+// WithTeardownSessionCollector binds the trusted issuer's collection channel
+// to the original requester. HTTP requests cannot install their own collector.
+func WithTeardownSessionCollector(ctx context.Context, collect TeardownSessionCollector) context.Context {
+	return context.WithValue(ctx, teardownCollectorKey{}, collect)
+}
+
+type teardownAgeKey struct{}
+
+// WithTeardownApprovalAge carries the server's authentication age policy
+// through the short submission request to the final audit transaction.
+func WithTeardownApprovalAge(ctx context.Context, age time.Duration) context.Context {
+	return context.WithValue(ctx, teardownAgeKey{}, age)
+}
+
+func hasTeardownApprover(ctx context.Context, p teardownExportPins, offline teardownExportApprover) bool {
+	_, online := audit.RequestFrom(ctx)
+	collector, _ := ctx.Value(teardownCollectorKey{}).(TeardownSessionCollector)
+	if online {
+		return collector != nil && offline == nil && teardownRequesterMatches(ctx, p.Scope.Actor)
+	}
+	return collector == nil && offline != nil
+}
+
+func collectTeardownApprovals(ctx context.Context, p teardownExportPins, statement []byte, offline teardownExportApprover) (context.Context, [2][]byte, error) {
+	var zero [2][]byte
+	if !hasTeardownApprover(ctx, p, offline) {
+		return ctx, zero, ErrUnauthorized
+	}
+	if offline != nil {
+		pair, err := offline(ctx, statement)
+		return ctx, pair, err
+	}
+	collector := ctx.Value(teardownCollectorKey{}).(TeardownSessionCollector)
+	round, err := newTeardownApprovalRound(p, statement)
+	if err != nil || collector(ctx, bytes.Clone(statement), round.submit) != nil {
+		return ctx, zero, ErrUnauthorized
+	}
+	bound, err := round.context(ctx)
+	if err != nil {
+		return ctx, zero, err
+	}
+	a := bound.Value(teardownSessionsKey{}).(teardownSessionApprovals)
+	return bound, [2][]byte{a.signatures[0][:], a.signatures[1][:]}, nil
+}
+
+func (e *approvedTeardownExport) lockSessions(ctx context.Context, tx *sql.Tx, signatures [2][]byte) (time.Time, error) {
+	end := time.Unix(e.expires, 0)
+	req, online := audit.RequestFrom(ctx)
+	a, bound := ctx.Value(teardownSessionsKey{}).(teardownSessionApprovals)
+	if !online && !bound {
+		return end, nil
+	}
+	if !online || !bound || !teardownRequesterMatches(ctx, e.pins.Scope.Actor) || req.AuthSessionID != a.sessions[0] ||
+		a.sessions[0] == a.sessions[1] || hex.EncodeToString(a.digest[:]) != e.approval {
+		return time.Time{}, ErrUnauthorized
+	}
+	if err := lockTeardownTables(ctx, tx, e.pins.Scope.Schema, []string{"auth_sessions"}); err != nil {
+		return time.Time{}, err
+	}
+	for i, user := range []string{e.pins.Scope.Actor, e.pins.SecondAdmin} {
+		var created, expires time.Time
+		if !bytes.Equal(signatures[i], a.signatures[i][:]) || !commandID.MatchString(a.sessions[i]) {
+			return time.Time{}, ErrUnauthorized
+		}
+		err := tx.QueryRowContext(ctx, `SELECT created_at,expires_at FROM auth_sessions WHERE id=$1 AND user_id=$2
+ AND revoked_at IS NULL AND expires_at>pg_catalog.clock_timestamp() FOR SHARE`, a.sessions[i], user).Scan(&created, &expires)
+		if err != nil || !expires.Equal(a.expires[i]) {
+			return time.Time{}, ErrUnauthorized
+		}
+		if age := a.maxAge[i]; age > 0 && created.Add(age).Before(end) {
+			end = created.Add(age)
+		}
+		if expires.Before(end) {
+			end = expires
+		}
+	}
+	if !time.Now().Before(end) {
+		return time.Time{}, ErrUnauthorized
+	}
+	return end, nil
+}
