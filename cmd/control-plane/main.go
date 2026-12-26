@@ -71,9 +71,29 @@ func run() error {
 	previewEnabled := flag.Bool("preview", false, "enable private previews on a separate registered domain using the preview configuration block")
 	desktopEnabled := flag.Bool("desktop-relay", false, "enable bounded authenticated desktop relay")
 	terminalEnabled := flag.Bool("terminal-relay", false, "enable bounded authenticated terminal relay")
+	observerRequested := false
+	flag.Func("upgrade-observer-fd", "receive one independent upgrade observation on inherited socket 3", func(value string) error {
+		if observerRequested || value != "3" {
+			return errors.New("expected a single descriptor 3")
+		}
+		observerRequested = true
+		return nil
+	})
 	flag.Parse()
 	if *path == "" || flag.NArg() != 0 {
 		return errors.New("use --config with a configuration file")
+	}
+	var observer *net.UnixConn
+	if observerRequested {
+		if *historicalRecovery {
+			return errors.New("upgrade observation unavailable in historical recovery")
+		}
+		var err error
+		observer, err = inheritedUpgradeObserver(os.NewFile(3, "upgrade observer"))
+		if err != nil {
+			return err
+		}
+		defer observer.Close()
 	}
 	customerRequested := customerFile != "" || customerDigest != ""
 	if invalidCustomerFlag || customerRequested && (*previewEnabled || customerFile == "" || customerDigest == "") {
@@ -378,6 +398,16 @@ func run() error {
 	defer server.Close()
 	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if observer != nil {
+		if cfg.DevLoopback || nodeStore == nil || nodeRoots == nil || executionSigner == nil || dashboardCert == nil {
+			return errors.New("upgrade observation requires node authority and dashboard TLS")
+		}
+		stopObserver, err := httpapi.StartUpgradeObserver(stopCtx, rawDashboard, observer)
+		if err != nil {
+			return errors.New("upgrade observation unavailable")
+		}
+		defer stopObserver()
+	}
 	stopMaintenance := startControlPlaneMaintenance(stopCtx, *historicalRecovery, func(ctx context.Context) {
 		maintainExecPrivacy(ctx, machineStore, observability.observeLoop)
 	})
