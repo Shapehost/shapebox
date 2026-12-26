@@ -28,7 +28,7 @@ type operatorFrames interface {
 // ArmOperator consumes one authenticated stream, including on failure.
 // Keep the original startup context alive until completion or abandonment.
 func ArmOperator(ctx context.Context, stream *OperatorStream, request CoordinationRegistration) (*OperatorAttempt, error) {
-	if !stream.Claim(request) {
+	if !stream.ReserveRegistration(request) {
 		stream.Close()
 		return nil, errOperatorStream
 	}

@@ -139,17 +139,17 @@ func TestOperatorStream(t *testing.T) {
 				switch name {
 				case "enrolled_peer":
 					f.Certificate = serverPin
-					if l.Claim(CoordinationRegistration{Forward: &f}) {
+					if l.ReserveRegistration(CoordinationRegistration{Forward: &f}) {
 						t.Fatal("enrolled server accepted")
 					}
 				case "enrolled_local":
 					rollback.Certificate = clientPin
-					if l.Claim(CoordinationRegistration{Rollback: &rollback}) {
+					if l.ReserveRegistration(CoordinationRegistration{Rollback: &rollback}) {
 						t.Fatal("enrolled client accepted")
 					}
 				default:
 					copy := *l
-					if !l.Claim(CoordinationRegistration{Forward: &f}) || copy.Claim(CoordinationRegistration{Rollback: &rollback}) {
+					if !l.ReserveRegistration(CoordinationRegistration{Forward: &f}) || copy.ReserveRegistration(CoordinationRegistration{Rollback: &rollback}) {
 						t.Fatal("wrong claim lifetime")
 					}
 				}

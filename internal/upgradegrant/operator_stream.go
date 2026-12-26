@@ -187,9 +187,9 @@ func (s *OperatorStream) Write(ctx context.Context, raw []byte) error {
 	})
 }
 
-// Claim reserves this stream for exactly one registration. Neither endpoint
+// ReserveRegistration reserves this stream for exactly one registration. Neither endpoint
 // may reuse the enrolled node certificate as a coordination identity.
-func (s *OperatorStream) Claim(r CoordinationRegistration) bool {
+func (s *OperatorStream) ReserveRegistration(r CoordinationRegistration) bool {
 	if s == nil || s.session == nil || s.session.closed.Load() || s.session.window.Err() != nil || !r.Valid() || !s.session.claimed.CompareAndSwap(false, true) {
 		return false
 	}

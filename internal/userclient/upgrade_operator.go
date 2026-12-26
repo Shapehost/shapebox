@@ -15,7 +15,7 @@ import (
 // from independent operator evidence. retain must durably commit the exact
 // confirmation and its independent pin before returning success.
 func (c *Client) ServeUpgradeOperator(ctx context.Context, stream *upgradegrant.OperatorStream, reviewed upgradegrant.CoordinationRegistration, observe func(context.Context) (string, error), retain func(context.Context, upgradegrant.RollbackHeartbeatConfirmation) error) error {
-	if !stream.Claim(reviewed) {
+	if !stream.ReserveRegistration(reviewed) {
 		stream.Close()
 		return errCoordinator
 	}
