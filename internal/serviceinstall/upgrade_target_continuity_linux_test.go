@@ -194,6 +194,9 @@ func TestTargetResourceContinuity(t *testing.T) {
 				observe: func(context.Context, string, Plan) (stoppedUpgradeUnits, error) { return sample, nil },
 				cgroup:  func() (uint64, uint64, error) { return dev, ino, nil },
 			}
+			h.stack.incompatibleLimits = func(context.Context, int, upgradeJournalPlan, upgradeHistoricalProof, uint64, uint64) (bool, error) {
+				return false, nil
+			}
 			h.stack.probe = func(context.Context, int) (hostruntime.StoppedStackObservation, error) {
 				stacks++
 				if name == "replaced_supervisor" || name == "replaced_persistent" {

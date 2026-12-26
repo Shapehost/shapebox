@@ -78,6 +78,7 @@ func (in upgradeCompletionInput) writerStack(root *os.File, proof upgradeHistori
 		return nil
 	}}
 	if !restored {
+		stack.incompatibleLimits = probeCandidateLimits
 		// This callback only rechecks continuity. It cannot classify a probe
 		// failure or give the writer permission to stop a helper.
 		stack.failedResources = func(ctx context.Context, expected *upgradeJournalSnapshot, first stoppedUpgradeUnits, dev, ino uint64) error {

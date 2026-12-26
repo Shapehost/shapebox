@@ -22,8 +22,9 @@ case "${1:-}" in
     )
     ;;
   localhelper)
-    pattern='^Test(PublicationImportUnixWriterMatchesFramedServer|HelperRuntimeTrustLoadedOnlyAtStart|HelperRuntimeTrustNotReloadedFromDisk)$'
-    required=(TestHelperRuntimeTrustLoadedOnlyAtStart TestHelperRuntimeTrustNotReloadedFromDisk
+    pattern='^Test(CandidateLimitsRoute|CandidateLimitsProcess|PublicationImportUnixWriterMatchesFramedServer|HelperRuntimeTrustLoadedOnlyAtStart|HelperRuntimeTrustNotReloadedFromDisk)$'
+    required=(TestCandidateLimitsRoute TestCandidateLimitsProcess{,/valid,/duplicate,/stale,/trailing,/stack}
+              TestHelperRuntimeTrustLoadedOnlyAtStart TestHelperRuntimeTrustNotReloadedFromDisk
               TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
     ;;
   userclient)
@@ -180,8 +181,8 @@ case "${1:-}" in
   *) exit 2 ;;
 esac
 if [[ $1 == hostruntime ]]; then
-  pattern+="|^TestCheckpointContextReader(Cancellation|AfterBlockedRead)$"
-  required+=(TestCheckpointContextReaderCancellation
+  pattern+="|^TestCandidateLimits$|^TestCheckpointContextReader(Cancellation|AfterBlockedRead)$"
+  required+=(TestCandidateLimits TestCheckpointContextReaderCancellation
              TestCheckpointContextReaderAfterBlockedRead{,/data,/data_and_EOF,/EOF,/read_error,/data_and_read_error,/live_data_and_EOF})
 fi
 log=$(mktemp)

@@ -1341,7 +1341,13 @@ Malformed values, unsupported periods, changed identities and transport
 failures yield no verdict. The original stopped stack protocol remains
 available for source and restored helpers.
 
-The writer does not act on this comparison. Before using it for recovery,
-verify candidate support, bracket the exchange with service and resource
-continuity checks and test interruption under exclusive service control.
-Full running generation and independent heartbeat checks remain required.
+The [private writer](../../internal/serviceinstall/upgrade_helper_health_linux.go)
+checks the target stack and guest limits inside one bounded service
+and resource observation window. A missing candidate route stops
+verification with no recovery verdict. Only an incompatible result with
+intact authority and continuity can identify a failed candidate for the
+separate recovery checks. A restored source uses the existing stack
+protocol. The installed entry point still refuses envelopes. Verify
+release support and test interruption under exclusive service control
+before enabling it. Full running generation and independent heartbeat
+checks remain required.

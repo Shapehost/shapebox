@@ -13204,3 +13204,19 @@ No installed service changed.
 
 The [Linux custody job](https://github.com/Shapehost/shapebox/actions/runs/51970374706/job/160683664720)
 passed all eight first-publication timing cases at `dae77682c`.
+
+## S08 candidate verification window on 26 December
+
+The private [helper review](../../../internal/serviceinstall/upgrade_helper_health_linux.go)
+checks target limits before recording verification and requires the same
+resource and process identities afterwards. The restored helper retains
+the original stopped stack protocol. Linux AMD64 vet and test compilation
+passed. Eight Linux runtime cases remain pending. Only the complete
+incompatible reply should reach failed-candidate capture. Missing
+support, transport failure, expiry, cancellation, resource drift, restart
+and authority loss must produce neither capture nor verification.
+
+The local route, comparison and stack tests passed again. The Linux
+jobs now require explicit passes for the helper route, five process
+cases, runtime profile calculation and staged candidate CLI. Installed
+envelope apply remains disabled.

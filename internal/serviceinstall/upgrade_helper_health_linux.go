@@ -9,13 +9,14 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
-// Both callbacks are mandatory for envelope installations. The continuity
+// Target helpers also need a challenge-bound limits comparison. The continuity
 // observer must authenticate the current journal phase and bind both
 // resource samples to the supplied process and cgroup at that phase.
 type stoppedStackReview struct {
-	failedResources func(context.Context, *upgradeJournalSnapshot, stoppedUpgradeUnits, uint64, uint64) error
-	probe           func(context.Context, int) (hostruntime.StoppedStackObservation, error)
-	continuity      func(context.Context, stoppedUpgradeUnits, uint64, uint64) error
+	incompatibleLimits func(context.Context, int, upgradeJournalPlan, upgradeHistoricalProof, uint64, uint64) (bool, error)
+	failedResources    func(context.Context, *upgradeJournalSnapshot, stoppedUpgradeUnits, uint64, uint64) error
+	probe              func(context.Context, int) (hostruntime.StoppedStackObservation, error)
+	continuity         func(context.Context, stoppedUpgradeUnits, uint64, uint64) error
 }
 
 type helperHealthReview struct {
@@ -128,7 +129,32 @@ func (h helperHealthReview) verifyStart(ctx context.Context, proof upgradeHistor
 			return zero, "", ErrRecoveryRequired
 		}
 		expected, err := compareUpgradeStoppedStack(plan, proof, restored, dev, ino, stack)
-		if err != nil || expected == "" || stable(ctx) != nil || (!restored && record(ctx, stable) != nil) || stable(ctx) != nil {
+		if err != nil || expected == "" || !owned() {
+			return zero, "", ErrRecoveryRequired
+		}
+		// Both reads must independently match the same expected stack. A
+		// missing route or uncertain reply cannot identify a failed candidate.
+		if !restored {
+			if h.stack.incompatibleLimits == nil {
+				return zero, "", ErrRecoveryRequired
+			}
+			incompatible, e := h.stack.incompatibleLimits(ctx, first.process.pid, plan, proof, dev, ino)
+			if e != nil || stable(ctx) != nil {
+				return zero, "", ErrRecoveryRequired
+			}
+			if incompatible {
+				if h.failedProbe != nil {
+					h.failedProbe(first, ino)
+				}
+				return zero, "", ErrRecoveryRequired
+			}
+			if record(ctx, stable) != nil {
+				return zero, "", ErrRecoveryRequired
+			}
+		} else if stable(ctx) != nil {
+			return zero, "", ErrRecoveryRequired
+		}
+		if stable(ctx) != nil {
 			return zero, "", ErrRecoveryRequired
 		}
 		return first, expected, nil
