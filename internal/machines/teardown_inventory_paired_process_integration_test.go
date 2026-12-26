@@ -444,7 +444,7 @@ func exchangeForPurpose(t *testing.T, parent context.Context, input restartInput
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	ctx, cancel := context.WithTimeout(parent, pairedExchangeLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestTeardownPairedIssuerRestart$")
 	cmd.Env = []string{"SHAPEBOX_TEST_PAIRED_RESPONDER=1", "GORACE=atexit_sleep_ms=0"}
@@ -727,7 +727,7 @@ func runPairedResponder(t *testing.T) {
 	if receive.Decode(&in) != nil {
 		t.Fatal("missing fixture input")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), pairedExchangeLimit)
 	defer cancel()
 	send := json.NewEncoder(os.Stdout)
 	var selection restartSelector

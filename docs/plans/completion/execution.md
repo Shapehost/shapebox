@@ -12965,3 +12965,17 @@ file preparation and DR identity comparison. Five local suites passed
 DR identity against the relocated build. This gives no installed DR or
 Android acceptance. The separate loose disk review and pin changes
 remain outstanding.
+
+### Detached inventory exchange on 26 December
+
+At 69dd173f9 the [first inventory job](https://github.com/Shapehost/shapebox/actions/runs/51958535323/job/160646273807)
+verified the detached approvals but lost the custody reply during the
+paired challenge. The child exited with status 1. The log cannot
+distinguish a timeout from a rejected observation.
+
+The child previously imposed a one-second timer on both enrollment reads
+and signing. It now shares the parent exchange deadline, capped at 20
+seconds. The fixture still checks export expiry and both observations.
+The deadline boundary test passed locally and the Linux AMD64 integration
+test executable compiled. The new fixture needs a full hosted run.
+Production custody and release checks are unchanged.

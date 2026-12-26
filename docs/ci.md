@@ -826,6 +826,14 @@ must encode the entire zero-valued request. A resumed completion must
 identify the pinned certificate, operation and command digest. The SQL
 parent compares the operation and digest against its expected values.
 
+For detached paired inventory the test supervisor and custodian share
+the same absolute exchange deadline. The supervisor caps the exchange
+at 20 seconds and enforces cancellation independently. Each challenge
+must fit inside the remaining time, including both enrollment reads.
+The custodian rejects an expired deadline or one beyond the cap.
+A failed exchange reports its stage and the number of completed scope
+reads without printing the observation, keys or signature.
+
 The [fixture runner](../scripts/lab/teardown-joint-test.sh) needs a
 non-root user for `initdb` and a local Docker socket. This job runs on
 GitHub-hosted Ubuntu 24.04 directly. It verifies the Go 1.27.3 archive,
