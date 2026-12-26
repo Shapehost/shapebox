@@ -8,10 +8,10 @@ Implementation: slices A0–A3 (§4), which need no decision, are implemented in
 2, `internal/securityepoch`, the build epoch check and `--min-security-epoch` (A1); the node
 `security-floor.json` and the `security_epoch` heartbeat report (A2); migration 0083, the
 start raise, the gauges and the diagnostics field (A3). No start refuses yet: that is A4,
-which needs Q2. The `path:line` citations below still refer to the base commit named here.
+which needs Q2.
 
-Base: `codex/network-retention-integration` at `1b00d1c1` (after #734). Every `path:line`
-citation is against that commit, and re-checked unchanged at `2a6af8e7` (after #744). On 2026-12-06 its `path:line` citations were re-mapped to `cfa584ab` (`scripts/ci/doc_citations.py`: lines that only moved through git history, the rest by hand); a citation written `path:N` at `<commit>` keeps that commit.
+Base: `codex/network-retention-integration` at `1b00d1c1` (after #734).
+Unpinned citations refer to current lines. Citations marked with a commit refer to that revision.
 
 Finding: [REL-05](../security/findings-register.md#rel-05) (medium), "Release verification
 has no freshness or anti-rollback check". Sources: `docs/operator/known-gaps.md:18`,
