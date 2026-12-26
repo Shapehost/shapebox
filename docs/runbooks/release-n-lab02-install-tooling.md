@@ -717,6 +717,18 @@ array and before invoking either command. Use the same trusted Go path
 as for B.1. Both commands require a separate loose disk review. A
 different build record still requires independently reviewed Android pins.
 
+If qualification used the compressed runtime, keep its full service review
+digest and the compressed file digest independently. Repeat the service
+review with both loose disks on the authorized Linux host. Use the new
+loose review digest for `$REVIEW_SHA256`. Append the following arguments to
+`review` before either command so both checks reproduce the previous
+archive review from the loose plan. Any other difference stops the replay.
+
+```bash
+review+=(--prior-archive-sha256 "$RUNTIME_SHA256"
+         --prior-archive-review-sha256 "$ARCHIVE_REVIEW_SHA256")
+```
+
 ```bash
 review=(--fixture "$FIXTURE" --approval-sha256 "$APPROVAL_SHA256"
         --replay-sha256 "$REVIEW_SHA256" --tools "$TOOLS"

@@ -13467,3 +13467,17 @@ started before dispatch even when its state changed later. After
 verified health, a publication timeout leaves the rollback pending
 without a false source failure. The tests cover the local protocol.
 They do not establish installed exclusion or heartbeat acceptance.
+
+## S04, S08 and L15 follow-up on 26 December
+
+The [Linux inventory job](https://github.com/Shapehost/shapebox/actions/runs/52010156853/job/160810406706)
+passed at `40bb28985`. The selector custody counts were 239/162/96/94/0
+and the qualified issuer counts were 105/38/14/12/64. This is fixture
+evidence. Independent installed custody remains open.
+
+The next S08 cases check stopped units after the supervisor responds
+and include the final journal scan in the release deadline. For L15,
+[registration replay](../../runbooks/release-n-lab02-install-tooling.md)
+can compare the loose service review with a prior compressed review.
+The retained build still needs fresh installed qualification, effective
+initrd review and independently approved registration pins.
