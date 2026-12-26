@@ -134,6 +134,8 @@ require_pass TestModernRestartDispatch/{authorize,confirm,confirmation,posted_id
 require_pass TestModernRollbackEligibility TestModernRollbackEligibility/{ready,max_rows,no_restart,missing_head,too_many_rows,used_all,bad_digest}
 require_pass TestModernRollbackEligibility/{missing_source,wrong_agent,wrong_manifest,target_source,legacy,no_compat,writes_state,floor,plan_version,generation}
 require_pass TestModernRollbackEligibility/{no_intent,early,expired,signature,no_reader,selector,unreadable,late_selector,late_error,legacy_empty,legacy_source,legacy_issuer,legacy_restart}
+require_pass TestPrepareRetention TestPrepareRetention/{missing_open,wrong_node,wrong_plan,invalid,expired,future,existing,dangling,unsafe,canceled,missing_dir}
+require_pass TestPrepareRetention/{parent_canceled,step_canceled,late_file,late_mode,late_entry,closed,sequence,repeat}
 require_pass TestOperatorPinStore TestOperatorPinStore/{cold,duplicate,missing,invalid_digest,invalid_node,invalid_plan,unsafe_directory,canceled}
 require_pass TestOperatorPinStore/{file_sync,directory_sync,late_cancel,publish_exchange,contended_publish,contended_read,wrong_node,wrong_plan,wrong_digest}
 require_pass TestOperatorPinStore/{unsafe_file,hard_link,symlink,read_exchange,read_sync,read_cancel,version,duplicate_field,truncated,trailing,oversize}

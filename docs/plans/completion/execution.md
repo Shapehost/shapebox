@@ -12386,3 +12386,15 @@ read. Duplicate publication, changed scope, read-only publication and
 incorrect acknowledgements failed. The Linux service and grant test
 binaries compiled. Hosted execution and independent installed custody
 remain open. Neither envelope hold changed.
+
+### S08 administrator exchange and custody on 26 December
+
+The [retention callback](../../design/upgrade-report.md#prepare-operator-retention-before-registration)
+passed 19 refusal cases and three [exchange cases](../../../internal/userclient/upgrade_custody_test.go)
+with the race detector. The client used the test administrator session
+with separate installer and custodian TLS connections. A read-only
+custodian prevented release. Dropping the acknowledgement after the
+custodian synced its pin also prevented release. A new reader recovered
+the exact confirmation after that lost reply. The user client CI script
+passed locally and both Linux test binaries compiled. The control plane
+was a fixture. No installed restart or production custody was exercised.

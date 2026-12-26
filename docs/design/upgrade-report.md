@@ -1741,3 +1741,19 @@ and rollback independently of the installation and operator. The file
 checks cannot detect restoration of an entire older directory. The
 loopback tests establish protocol behavior. Live deployment still needs
 separate hosts, provisioned identities and supervised endpoints.
+
+### Prepare operator retention before registration
+
+Before opening the installer stream, call [PrepareRetention](../../internal/serviceinstall/upgrade_operator_prepare.go)
+with the reviewed rollback registration, the startup context and the
+private archive directory. Keep both the context and directory open.
+Pass the returned callback to `ServeUpgradeOperator`. Preparation checks
+the node, plan, time window and local directory. It does not reserve a
+remote pin or prove that the custodian is available.
+
+The callback checks the same registration and directory again. Even a
+refused invocation consumes it. If publication loses its acknowledgement,
+withhold installer success. Keep the original confirmation for independent
+review. A fresh reader can use `Archive(dir).Load` with a read-only
+custodian connection. A later successful read cannot authorize resuming
+that installer exchange.

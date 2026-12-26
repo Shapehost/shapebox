@@ -26,8 +26,9 @@ case "${1:-}" in
     required=(TestPublicationImportUnixWriterMatchesFramedServer{,/legacy,/v2})
     ;;
   userclient)
-    pattern='^Test(UpgradeOperatorExchange|ServeUpgradeOperator)$'
-    required=(TestUpgradeOperatorExchange TestUpgradeOperatorExchange/{forward,rollback,retention_failure,review_mismatch}
+    pattern='^Test(UpgradeOperatorExchange|UpgradeOperatorCustody|ServeUpgradeOperator)$'
+    required=(TestUpgradeOperatorCustody TestUpgradeOperatorCustody/{retained,refused,lost_ack}
+              TestUpgradeOperatorExchange TestUpgradeOperatorExchange/{forward,rollback,retention_failure,review_mismatch}
               TestServeUpgradeOperator TestServeUpgradeOperator/{forward,rollback,read,invalid,wrong_direction,changed_review,wrong_plan,missing_observer,missing_store,register,arm}
               TestServeUpgradeOperator/{poll_lost,wrong_id,missing_invocation,extra_invocation,wrong_invocation,confirm,retain,changed_process,demoted,canceled,reply})
     ;;
