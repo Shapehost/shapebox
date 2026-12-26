@@ -193,7 +193,10 @@ At `794e45df6` the [PostgreSQL HTTP job](https://github.com/Shapehost/shapebox/a
 passed all four terminal and preview combinations and ran the initial
 process restart case successfully in 2.89 seconds. That earlier case
 started with a completed operation and revoked a session directly.
-Disconnected progress and two-session logout need separate results.
+At `ac656634c` the [HTTP integration job](https://github.com/Shapehost/shapebox/actions/runs/52021632668/job/160847152721)
+passed all four combinations and the extended restart test in 3.21 seconds
+for the restart case. This includes disconnected progress, two-session
+logout and the gap check.
 
 This covers a process boundary on loopback. The database stays available
 throughout. Database failover, restore epochs, installed upgrades and
@@ -213,3 +216,15 @@ Both must return the same receipt. A changed project name must return
 HTTP 409. The database must still contain one new project, one owner
 membership, one successful creation operation and one audit event bound
 to the original session.
+
+## Inventory continuation across a commit
+
+The viewer discovers the project through the API. The first Python
+process saves the actual history cursor while an uncommitted transaction
+holds inserts on both sides of that cursor. After commit, continuation
+must include the later ID and omit the earlier one. A new walk must
+include both. The client also compares active and unpaged inventory.
+Removing the viewer membership must leave its session live, return an
+empty project list and refuse the saved cursor with HTTP 403. The owner
+must still be able to continue. Only clients restart during this check.
+Hosted execution and comparisons with older releases remain pending.

@@ -21,10 +21,9 @@ run of a commit pushed while an earlier run was still going.
 
 ## Where it runs
 
-Every regular job runs on a GitHub-hosted `ubuntu-24.04` runner. The repository
-is public (since 2026-12-10), so these runners cost no Actions minutes, and
-the fourteen jobs of a run start in parallel; a run takes about 25 minutes,
-set by its two longest jobs.
+Regular jobs currently run on GitHub-hosted `ubuntu-24.04` runners.
+The repository has been public since 10 December 2026. Job start times
+depend on runner availability and queue depth.
 
 The repository variable `AGENTS_CLOUD_CI_PILOT_ENABLED` is `false`, so no
 regular job is routed to the self-hosted [lab-first pilot](ci-lab-hetzner.md).
@@ -180,6 +179,7 @@ build cache. The hosted times are wall times of the whole job on
 | --- | --- | --- | --- |
 | `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go vet -tags artifactscale` of packages with a tracked `artifactscale` Go build constraint (currently `internal/cprecovery`, empty selection fails), `go test ./internal/docscheck`, [Linux AMD64 archive test](../scripts/ci/release-roundtrip.sh) | 17 s | 2 min 52 s |
 | `unit` | `go test` of every package except `internal/hostruntime`, `internal/checkpoint` and `internal/nodeclient`, with one skip (below) | 178 s | 10 min 44 s |
+| `stage-transport` | [Isolated launcher and child](../scripts/ci/stage-transport.sh) with a read-only root, disposable installed directories, private process namespace and networking disabled. Both a matching and a mismatched source must withhold rollback evidence on interruption. | Hosted only | Pending |
 | `checkpoint` | `go test ./internal/checkpoint`; its own job because it is the slowest package after hostruntime (`TestCheckpointIOErrorInjectionAtEveryDurableBoundary` alone took 557 s) | 767 s | 24 min 27 s |
 | `nodeclient` | `go test ./internal/nodeclient`, `-timeout 110m`; its own job because the package takes about 29 minutes on the 4-CPU lab-host runner ([TST-137](security/findings-register.md#tst-137)) | 1,714 s (4 CPUs) | 4 min 50 s (test 174 s) |
 | `postgres` (machines) | `go test -tags integration ./internal/machines` | 770 s | 24 min 21 s |

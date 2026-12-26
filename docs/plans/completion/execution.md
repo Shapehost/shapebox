@@ -13664,3 +13664,26 @@ The project replay check now requires both loss after headers and a
 deliberate disconnect before headers. The latter requires one deliberate
 abort after a successful handler response so an unrelated panic cannot
 satisfy the test. The API exits between attempts, leaving PostgreSQL up.
+
+## Independent stage admission and ownership on 27 December
+
+At `a9f5fedac` the [unit log](https://github.com/Shapehost/shapebox/actions/runs/52020402566/job/160843189753)
+shows all 14 observation listener preflight cases passed, including
+closure, cancellation and trust changes during readiness. At `ac656634c`
+the [HTTP log](https://github.com/Shapehost/shapebox/actions/runs/52021632668/job/160847152721)
+shows the four preview combinations and the two-session restart case
+passed. The [inventory continuation](../../design/independent-client-review.md#inventory-continuation-across-a-commit)
+case came later.
+
+At `c61161332` the [stage transport test](../../../internal/serviceinstall/upgrade_stage_transport_linux_test.go)
+uses two processes with separately opened directories and synthetic
+source observations. The installer must accept a matching begin and
+refuse a different process start. Closing either exchange before the
+plan must wake readers without delivering rollback evidence.
+
+The installer checks independent service ownership again after closing
+its fleet and DATA handles. An ownership failure must permanently
+refuse further work, even if cancellation arrives at the same time.
+Cancellation alone permits a bounded cleanup recheck. These checks await
+CI. The external service exclusion mechanism, installed interruption
+rehearsal and rollback proof remain outstanding.
