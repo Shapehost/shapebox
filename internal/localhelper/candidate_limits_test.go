@@ -48,3 +48,32 @@ func TestCandidateLimitsRoute(t *testing.T) {
 		t.Fatal(calls)
 	}
 }
+
+// The request carries a single raw query, not a JSON body. Exercise the
+// request target directly so escaping and duplicate fields stay visible.
+func FuzzCandidateLimitsQuery(f *testing.F) {
+	valid := limitsFixture().Challenge
+	for _, q := range []string{valid, "", strings.Repeat("0", 64), strings.ToUpper(valid), valid + "&challenge=" + valid, "%63" + valid[1:], valid + "\n"} {
+		f.Add(q)
+	}
+	f.Fuzz(func(t *testing.T, q string) {
+		req := httptest.NewRequest("GET", candidateLimitsPath, nil)
+		req.RequestURI = limitsPrefix + q
+		req.URL.RawQuery = "challenge=" + q
+		want := len(q) == 64 && strings.Trim(q, "0") != "" && strings.Trim(q, "0123456789abcdef") == ""
+		calls := 0
+		w := httptest.NewRecorder()
+		serveCandidateLimits(w, req, func(_ context.Context, challenge string) (hostruntime.CandidateLimits, error) {
+			calls++
+			if !want || challenge != q {
+				t.Fatal("unreviewed challenge")
+			}
+			c := limitsFixture()
+			c.Challenge = q
+			return c, nil
+		})
+		if want && (calls != 1 || w.Code != 200) || !want && (calls != 0 || w.Code != 400) {
+			t.Fatal(calls, w.Code)
+		}
+	})
+}
