@@ -20,6 +20,7 @@ import (
 	"github.com/shapehost/shapebox/internal/snapshotpublication"
 	"github.com/shapehost/shapebox/internal/telemetry"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -71,6 +72,28 @@ func exitStatus(args []string, err error, stderr io.Writer) int {
 	fmt.Fprintln(stderr, "node agent failed:", err)
 	return 1
 }
+
+// The managed network oneshot finishes before the helper starts. Report
+// only the path type at this instant. Neither a directory nor a failed
+// lookup establishes whether any namespaces exist.
+func reportNetworkPreparation(preparationErr error, path string, logger *slog.Logger) error {
+	if preparationErr != nil {
+		return preparationErr
+	}
+	info, err := os.Lstat(path)
+	state := "unexpected_type"
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		state = "absent"
+	case err != nil:
+		state = "unavailable"
+	case info.IsDir():
+		state = "directory"
+	}
+	logger.Info("network preparation complete", "netns_path_state", state)
+	return nil
+}
+
 func run(args []string) error {
 	component := "node-agent"
 	if len(args) > 0 && (args[0] == "helper" || args[0] == "helper-recovery") {
@@ -121,7 +144,8 @@ func run(args []string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		return serviceinstall.PrepareIPv4Forwarding(ctx, args[2])
+		err := serviceinstall.PrepareIPv4Forwarding(ctx, args[2])
+		return reportNetworkPreparation(err, "/run/netns", slog.Default())
 	}
 
 	if len(args) > 0 && (args[0] == "helper" || args[0] == "helper-recovery" || args[0] == "doctor" || args[0] == "smoke" || args[0] == "smoke-inspect" || args[0] == "smoke-fence") {
@@ -147,7 +171,7 @@ func run(args []string) error {
 	if err != nil {
 		return errors.New("invalid node configuration")
 	}
-	client, err := nodeclient.Open(cfg)
+	client, controlled, err := openNodeCommand(args[0], *path, *ensure, cfg)
 	if err != nil {
 		return err
 	}
@@ -422,12 +446,6 @@ func run(args []string) error {
 		defer nodeclient.SetRelayObserver(nil)
 		nodeclient.SetRelayTrafficObserver(observability.relayTraffic())
 		defer nodeclient.SetRelayTrafficObserver(nodeclient.RelayTrafficObserver{})
-		if cfg.HelperSocket != "" {
-			socket := cfg.HelperSocket
-			go observability.pollHelper(ctx, helperPollInterval, func(ctx context.Context) (localhelper.ProcessMetrics, error) {
-				return localhelper.ProcessMetricsOf(ctx, socket)
-			})
-		}
 	}
 	if args[0] == "runtime-delete" {
 		receipt, e := client.DeleteRuntime(ctx, *operation)
@@ -474,13 +492,29 @@ func run(args []string) error {
 	if args[0] == "rotate" {
 		return client.Rotate(ctx)
 	}
+	var read bucketProtectionReader
 	if args[0] == "run" && (cfg.PublicationBucketCheck || cfg.RequireBucketVersioning) {
 		// SEC-04: report (and optionally require) bucket versioning and object
 		// lock before any publication worker can write or delete.
-		read := bucketProtectionFromFile(cfg.PublicationBackendFile, publicationIdentity)
+		read = bucketProtectionFromFile(cfg.PublicationBackendFile, publicationIdentity)
 		if _, e := checkBucketProtection(ctx, read, cfg.RequireBucketVersioning, observability); e != nil {
 			return e
 		}
+	}
+	var first serviceHeartbeat
+	if controlled {
+		first, err = controlledHeartbeat(ctx, os.Stderr, client.StartServiceUpgrade)
+		if err != nil {
+			return err
+		}
+	}
+	if observability != nil && cfg.HelperSocket != "" {
+		socket := cfg.HelperSocket
+		go observability.pollHelper(ctx, helperPollInterval, func(ctx context.Context) (localhelper.ProcessMetrics, error) {
+			return localhelper.ProcessMetricsOf(ctx, socket)
+		})
+	}
+	if read != nil {
 		checkCtx, cancelCheck := context.WithCancel(ctx)
 		checkDone := make(chan struct{})
 		go func() {
@@ -616,26 +650,32 @@ func run(args []string) error {
 		defer func() { cancelWorker(); <-workerDone }()
 	}
 	backoff := time.Second
-	needsEnrollment := *ensure
+	needsEnrollment := *ensure && !controlled
 	for {
-		if needsEnrollment {
-			err = client.EnsureEnrolled(ctx)
-			if err == nil {
-				needsEnrollment = false
-			}
-		}
-		if args[0] == "run" && err == nil {
-			var due bool
-			due, err = client.RotationDue()
-			if err == nil && due {
-				err = client.Rotate(ctx)
-			}
-		}
 		var heartbeatStart time.Time
-		if err == nil {
-			heartbeatStart = time.Now()
-			err = client.Heartbeat(ctx)
+		if controlled {
+			heartbeatStart, err = first.started, first.result
+			controlled = false
 			observability.heartbeat(ctx, heartbeatStart, err)
+		} else {
+			if needsEnrollment {
+				err = client.EnsureEnrolled(ctx)
+				if err == nil {
+					needsEnrollment = false
+				}
+			}
+			if args[0] == "run" && err == nil {
+				var due bool
+				due, err = client.RotationDue()
+				if err == nil && due {
+					err = client.Rotate(ctx)
+				}
+			}
+			if err == nil {
+				heartbeatStart = time.Now()
+				err = client.Heartbeat(ctx)
+				observability.heartbeat(ctx, heartbeatStart, err)
+			}
 		}
 		awaitingRecovery := nodeclient.QualificationRecoveryRequired(err)
 		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {

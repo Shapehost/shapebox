@@ -117,6 +117,23 @@ go test -p 1 -race -count=3 -tags integration -timeout=5m ./internal/machines \
   -run '^Test(Observation.*|RuntimeObservation.*|MachineListProjectsCurrentLifecycleOperation|StoppedFirstCreationOutcomeAndTerminalOperation|ConcurrentRuntimeReportsCannotReviveStopped|OlderRunningObservationDoesNotRefreshLiveness)$'
 ```
 
+## Replacement during deletion on 26 December
+
+For both interruption windows around command acknowledgment, an
+`AFTER UPDATE` trigger paused deletion after the disk reservation changed
+but before commit. PostgreSQL reported the same backend blocked by the
+fixture transaction before and after the independent admission check.
+With only A eligible, the replacement returned a quota error and no
+machine. The durable row counts, original assignment, deletion cursor,
+audit count and disk charge remained unchanged. After commit the
+replacement ran on A and the original completion replayed once.
+
+The one-machine limit and a separate 768 MiB disk limit each produced
+the refusal. The disk case allowed two machines with sufficient CPU and
+memory. PostgreSQL 16.16 passed `before_commit`, `before_ack`, `after_ack`,
+`before_ack_disk_quota` and `after_ack_disk_quota` three times under the
+race detector in 10.214 seconds. The disposable cluster was removed.
+
 ## Remaining installed evidence
 
 [LNX-17](../security/findings-register.md#lnx-17) remains open. This test
