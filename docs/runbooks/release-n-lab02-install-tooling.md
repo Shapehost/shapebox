@@ -770,8 +770,8 @@ needs its own current qualification and an independent plan review.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/release_n_android.py` (M6-S5) | `9e7f98d78657d8078668712eba67d071cf7deee2a7d23b167a8d60d89e4542e3` |
-| `scripts/lab/test_release_n_android.py` (M6-S5) | `5adbfad85d977dfde05e96f53e766ceaa895057078c8ec17c37ebb65d53670f5` |
+| `scripts/lab/release_n_android.py` (M6-S5) | `ba10f34b54d8b4530b2e62ef9f0a8601eae1e0a4d54c46405696e7384bd56e1a` |
+| `scripts/lab/test_release_n_android.py` (M6-S5) | `79025c9ab7beb6193d520bb3e422b0f26eef66db14eeda93ece7a30519630194` |
 
 ## Tests
 
