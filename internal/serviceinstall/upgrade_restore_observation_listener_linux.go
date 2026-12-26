@@ -3,6 +3,7 @@ package serviceinstall
 import (
 	"context"
 	"crypto/sha256"
+	"sync"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/upgradegrant"
@@ -27,25 +28,39 @@ func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, g
 	if err != nil {
 		return ErrRecoveryRequired
 	}
+	// The packet server and listening goroutine share this pin after
+	// readiness. Even Intact updates the handoff's permanent failure bit.
+	var mu sync.Mutex
+	intact := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return lease.Intact()
+	}
 	defer func() {
+		mu.Lock()
+		defer mu.Unlock()
 		if lease.Close() != nil || upgradeReviewExpired(ctx) {
 			result = ErrRecoveryRequired
 		}
 	}()
 	owns := func(step context.Context, process upgradeHelperProcess) bool {
+		mu.Lock()
+		defer mu.Unlock()
 		return !upgradeReviewExpired(ctx) && process.holdsFleet(step, lease.HeldBy) && !upgradeReviewExpired(ctx)
 	}
 	live := runningReportReview{observeRunningUpgrade, runningHelperGeneration}
 	source, err := captureRestoredFleetSource(ctx, installed, reviewed, generation, live, owns, nodeHealthUsec)
-	if err != nil || !lease.Intact() || upgradeReviewExpired(ctx) {
+	if err != nil || !intact() || upgradeReviewExpired(ctx) {
 		return ErrRecoveryRequired
 	}
 	signal := func(step context.Context) error {
-		if !pinned.roots.intact() || !pinned.stages.roots.intact() || !lease.Intact() {
+		if !pinned.roots.intact() || !pinned.stages.roots.intact() || !intact() {
 			return ErrRecoveryRequired
 		}
 		return pinned.stages.sourceReady(step, source, func(current context.Context) error {
 			live := func(c context.Context) bool {
+				mu.Lock()
+				defer mu.Unlock()
 				return !upgradeReviewExpired(ctx) && !upgradeReviewExpired(c) && pinned.roots.intact() && lease.Intact() && pinned.protected(c) == nil
 			}
 			if pinned.stages.bindSource(current, source, live) != nil {
@@ -58,8 +73,8 @@ func serveInstalledObservations(ctx context.Context, installed Plan, reviewed, g
 			return nil
 		})
 	}
-	o, err := observeAfterCapture(ctx, source, signal, lease.Intact, pinned.observe)
-	if err != nil || o.operator != nil || o.retain != nil || upgradeReviewExpired(ctx) || !lease.Intact() {
+	o, err := observeAfterCapture(ctx, source, signal, intact, pinned.observe)
+	if err != nil || o.operator != nil || o.retain != nil || upgradeReviewExpired(ctx) || !intact() {
 		return ErrRecoveryRequired
 	}
 	o.reader = nodeHealthReader{readNodeHealthJournal, nodeHealthUsec}
