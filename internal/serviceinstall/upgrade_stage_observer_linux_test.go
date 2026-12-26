@@ -14,8 +14,23 @@ import (
 	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
+// Signal when a reader reaches its wait without relying on a sleep.
+type stageWaitContext struct {
+	context.Context
+	entered chan struct{}
+}
+
+func (c stageWaitContext) Done() <-chan struct{} {
+	select {
+	case c.entered <- struct{}{}:
+	default:
+	}
+	return c.Context.Done()
+}
+
 func TestUpgradeStageObserver(t *testing.T) {
 	for _, name := range []string{
+		"wait_release", "wait_failure", "wait_canceled", "wait_reentrant", "wait_scope",
 		"boundary_early", "boundary_zero", "boundary_error", "boundary_guard", "boundary_identity",
 		"boundary_journal", "boundary_marker", "boundary_canceled", "boundary_reentrant", "boundary_replay",
 		"release_early", "release_wrong", "release_error", "release_guard", "release_identity",
@@ -239,6 +254,15 @@ func TestUpgradeStageObserver(t *testing.T) {
 				if err := guard(step, stopped); err != nil || checks == 2 && name == phase+"_guard" {
 					return ErrRecoveryRequired
 				}
+				if name == "wait_reentrant" {
+					bounded, stop := context.WithTimeout(step, time.Second)
+					defer stop()
+					got, err := o.wait(bounded, reviewed)
+					if err != ErrRecoveryRequired || bounded.Err() != nil || !reflect.ValueOf(got).IsZero() {
+						t.Fatal("guard blocked on its own observation")
+					}
+					held()
+				}
 				if checks == 4 {
 					switch name {
 					case phase + "_late_guard":
@@ -325,6 +349,68 @@ func TestUpgradeStageObserver(t *testing.T) {
 			if name == "release_wrong" {
 				from++
 			}
+			if name == "wait_release" || name == "wait_failure" || name == "wait_canceled" {
+				step, stop := context.WithTimeout(ctx, 10*time.Second)
+				defer stop()
+				type delivery struct {
+					value observedRollbackStages
+					err   error
+				}
+				const readers = 4
+				results := make(chan delivery, readers)
+				for range readers {
+					c := stageWaitContext{step, make(chan struct{}, 1)}
+					go func() {
+						got, err := o.wait(c, reviewed)
+						results <- delivery{got, err}
+					}()
+					select {
+					case <-c.entered:
+					case <-results:
+						t.Fatal("returned before release")
+					case <-step.Done():
+						t.Fatal("waiter did not start")
+					}
+				}
+				switch name {
+				case "wait_release":
+					journalOK(t, o.release(ctx, from))
+				case "wait_failure":
+					if o.release(ctx, from+1) != ErrRecoveryRequired {
+						t.Fatal("accepted wrong dispatch")
+					}
+				case "wait_canceled":
+					stop()
+				}
+				limit := time.After(5 * time.Second)
+				for range readers {
+					select {
+					case got := <-results:
+						if name != "wait_release" {
+							if got.err != ErrRecoveryRequired || !reflect.ValueOf(got.value).IsZero() {
+								t.Fatal("delivered refused timeline")
+							}
+							continue
+						}
+						if got.err != nil || got.value.helperFrom != from || !slices.Equal(got.value.times, times) ||
+							!reflect.DeepEqual(got.value.journal, o.journal) {
+							t.Fatal("inconsistent delivery", got.err)
+						}
+						got.value.times[0] = time.Time{}
+						clear(got.value.journal.records[filepath.Base(dir)])
+					case <-limit:
+						t.Fatal("blocked waiting for terminal state")
+					}
+				}
+				if name == "wait_failure" {
+					latched()
+				} else if name == "wait_canceled" {
+					held()
+				} else if _, err := o.wait(step, reviewed); err != nil {
+					t.Fatal("late consumer lost released evidence", err)
+				}
+				return
+			}
 			err = o.release(ctx, from)
 			if name == "release_replay" {
 				journalOK(t, err)
@@ -339,6 +425,22 @@ func TestUpgradeStageObserver(t *testing.T) {
 			}
 			if err != nil || checks != 4 || ticks != 2 {
 				t.Fatal("unprotected release", err, checks, ticks)
+			}
+			if name == "wait_scope" {
+				step, stop := context.WithTimeout(ctx, time.Second)
+				defer stop()
+				reject := func(current context.Context, plan string) {
+					t.Helper()
+					got, err := o.wait(current, plan)
+					if err != ErrRecoveryRequired || !reflect.ValueOf(got).IsZero() {
+						t.Fatal("released outside reviewed scope")
+					}
+				}
+				reject(step, hash(nil))
+				reject(context.Background(), reviewed)
+				reject(nil, reviewed)
+				stop()
+				reject(step, reviewed)
 			}
 			got, err := o.result()
 			journalOK(t, err)

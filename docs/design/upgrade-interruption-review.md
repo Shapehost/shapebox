@@ -1481,3 +1481,27 @@ Modern preflight requires the clock. Installed operation still needs
 supervisor provisioning, continuous exclusion, protected replacement
 files and installed dispatch and interruption tests.
 Stage capture alone grants no restart or release authority.
+
+### Delivery to independent readers
+
+The installed supervisor observes backups and original files with the
+published plan, checks both executables when staging completes and
+keeps their identities through rollback. Live files can change during
+the swap. After restoration and reload the dispatch boundary requires
+the originals again and records the new file identities. The final
+release checks those identities again.
+
+The [reader](../../internal/serviceinstall/upgrade_restore_input_linux.go)
+waits for the reviewed plan under a deadline. Terminal failure wakes
+waiters without exposing a partial journal. On forward success the
+supervisor must cancel the attempt context. Each reader receives a
+private copy of the timeline and journal and uses its own directory
+descriptors to reopen backups, hash both executables and compare
+restored files. It repeats the identity checks after deriving the
+registration. The supervisor retains the original directory descriptors
+and excludes namespace changes throughout.
+
+This delivery mechanism runs within one process. Separate installed
+processes still require authenticated supervisor transport bound to
+the attempt, independently provisioned trust and an interruption drill.
+Keep the installed restrictions in place.

@@ -18,6 +18,7 @@ import (
 type upgradeStageClock func(context.Context, string) (time.Time, error)
 
 type observedRollbackStages struct {
+	files      observedFilePins
 	helperFrom uint64
 	historical string
 	times      []time.Time
@@ -28,6 +29,9 @@ type observedRollbackStages struct {
 type stageObserver struct {
 	mu        sync.Mutex
 	failed    atomic.Bool
+	done      chan struct{}
+	notify    sync.Once
+	roots     *observationRoots
 	state     restoredObserverState
 	reviewed  string
 	evidence  upgradePlanEvidence
@@ -44,7 +48,7 @@ type stageObserver struct {
 // Begin from an independently reviewed immutable proposal. The supervisor
 // guards DATA throughout and the stopped agent from admission closure.
 func newStageObserver(state restoredObserverState, reviewed, observation string, protected func(context.Context, bool) error) (*stageObserver, error) {
-	o := &stageObserver{state: state, reviewed: reviewed, protected: protected, now: time.Now, clock: nodeHealthUsec}
+	o := &stageObserver{done: make(chan struct{}), state: state, reviewed: reviewed, protected: protected, now: time.Now, clock: nodeHealthUsec}
 	if !validHash(reviewed) || protected == nil || len(observation) > 128<<10 || decode([]byte(observation), &o.evidence) != nil {
 		return nil, ErrRecoveryRequired
 	}
@@ -53,6 +57,62 @@ func newStageObserver(state restoredObserverState, reviewed, observation string,
 		return nil, ErrRecoveryRequired
 	}
 	return o, nil
+}
+
+type stageGuardKey struct{}
+
+func (o *stageObserver) guard(ctx context.Context, stopped bool) error {
+	return o.protected(context.WithValue(ctx, stageGuardKey{}, o), stopped)
+}
+
+func (o *stageObserver) signal() {
+	if o.done != nil {
+		o.notify.Do(func() { close(o.done) })
+	}
+}
+
+func (o *stageObserver) fail() {
+	o.failed.Store(true)
+	o.signal()
+}
+
+// Bind the supervisor's own directory descriptors before any writer action.
+// The caller retains them and excludes namespace changes for the attempt.
+func newInstalledStageObserver(state restoredObserverState, reviewed, observation string, protected func(context.Context, bool) error, roots observationRoots) (*stageObserver, error) {
+	o, err := newStageObserver(state, reviewed, observation, protected)
+	if err != nil || !roots.intact() {
+		return nil, ErrRecoveryRequired
+	}
+	o.roots = &roots
+	return o, nil
+}
+
+func (o *stageObserver) observeFiles(ctx context.Context, stage string, current *upgradeJournalSnapshot) bool {
+	// Standalone journal observations cannot be used for installed review.
+	if o.roots == nil {
+		return true
+	}
+	return !upgradeReviewExpired(ctx) && o.roots.intact() && o.scanFiles(ctx, stage, current) && o.roots.intact() && !upgradeReviewExpired(ctx)
+}
+
+func (o *stageObserver) scanFiles(ctx context.Context, stage string, current *upgradeJournalSnapshot) bool {
+	installed := o.evidence.Installed
+	files, err := o.roots.openForms(o.state.data, o.reviewed, installed.Forwarding != nil)
+	if err != nil {
+		return false
+	}
+	forms, err := files.scan(ctx)
+	if files.backups.Close() != nil || err != nil {
+		return false
+	}
+	var release interruptedReleaseStamps
+	if stage != "plan" && stage != "intent" {
+		release, err = o.roots.scanRelease(ctx, installed.Agent.SHA256, o.reviewed, current, stage == "staged")
+		if err != nil {
+			return false
+		}
+	}
+	return o.files.accept(stage, forms, release) && !upgradeReviewExpired(ctx)
 }
 
 // Only the new record and the existing attempt directory's metadata
@@ -91,7 +151,7 @@ func (o *stageObserver) sample(ctx context.Context, stage string) (time.Time, er
 	if o == nil {
 		return time.Time{}, ErrRecoveryRequired
 	}
-	refuse := func() (time.Time, error) { o.failed.Store(true); return time.Time{}, ErrRecoveryRequired }
+	refuse := func() (time.Time, error) { o.fail(); return time.Time{}, ErrRecoveryRequired }
 	if !o.mu.TryLock() {
 		return refuse()
 	}
@@ -115,7 +175,7 @@ func (o *stageObserver) sample(ctx context.Context, stage string) (time.Time, er
 	stopped := n >= 2
 	proof := upgradeHistoricalProof{upgradePlanEvidence: o.evidence}
 	intact := func() bool {
-		if upgradeReviewExpired(ctx) || o.protected(ctx, stopped) != nil || !o.state.intact(proof) || upgradeReviewExpired(ctx) {
+		if upgradeReviewExpired(ctx) || o.guard(ctx, stopped) != nil || !o.state.intact(proof) || upgradeReviewExpired(ctx) {
 			return false
 		}
 		if stopped {
@@ -170,7 +230,7 @@ func (o *stageObserver) sample(ctx context.Context, stage string) (time.Time, er
 		}
 		o.previous = hash([]byte(current.records[dir][stage+".json"]))
 	}
-	if !intact() {
+	if !o.observeFiles(ctx, stage, current) || !intact() {
 		return refuse()
 	}
 	confirm, err := scanUpgradeRecords(o.state.data)
@@ -196,7 +256,7 @@ func (o *stageObserver) sample(ctx context.Context, stage string) (time.Time, er
 // and helper verification. Both calls run under the observer lock.
 func (o *stageObserver) stoppedIntact(ctx context.Context) bool {
 	owned := func() bool {
-		if o.failed.Load() || upgradeReviewExpired(ctx) || o.protected(ctx, true) != nil ||
+		if o.failed.Load() || upgradeReviewExpired(ctx) || o.guard(ctx, true) != nil ||
 			!o.state.intact(upgradeHistoricalProof{upgradePlanEvidence: o.evidence}) {
 			return false
 		}
@@ -217,18 +277,18 @@ func (o *stageObserver) boundary(ctx context.Context) (uint64, error) {
 		return 0, ErrRecoveryRequired
 	}
 	if !o.mu.TryLock() {
-		o.failed.Store(true)
+		o.fail()
 		return 0, ErrRecoveryRequired
 	}
 	defer o.mu.Unlock()
 	if o.complete && o.helperFrom == 0 && !o.released && o.clock != nil && o.protected != nil && o.stoppedIntact(ctx) {
 		from, err := o.clock()
-		if err == nil && from != 0 && o.stoppedIntact(ctx) {
+		if err == nil && from != 0 && o.observeFiles(ctx, "boundary", o.journal) && o.stoppedIntact(ctx) {
 			o.helperFrom = from
 			return from, nil
 		}
 	}
-	o.failed.Store(true)
+	o.fail()
 	return 0, ErrRecoveryRequired
 }
 
@@ -239,33 +299,61 @@ func (o *stageObserver) release(ctx context.Context, from uint64) error {
 		return ErrRecoveryRequired
 	}
 	if !o.mu.TryLock() {
-		o.failed.Store(true)
+		o.fail()
 		return ErrRecoveryRequired
 	}
 	defer o.mu.Unlock()
 	if o.complete && from != 0 && o.helperFrom == from && !o.released && o.clock != nil && o.protected != nil && o.stoppedIntact(ctx) {
 		now, err := o.clock()
-		if err == nil && now >= from && now-from < helperBudgetUsec && o.stoppedIntact(ctx) {
+		if err == nil && now >= from && now-from < helperBudgetUsec && o.observeFiles(ctx, "release", o.journal) && o.stoppedIntact(ctx) {
 			// Include the final journal scan and ownership checks in the budget.
 			end, err := o.clock()
 			if err == nil && end >= now && end-from < helperBudgetUsec && !upgradeReviewExpired(ctx) && !o.failed.Load() {
 				o.released = true
+				o.signal()
 				return nil
 			}
 		}
 	}
-	o.failed.Store(true)
+	o.fail()
 	return ErrRecoveryRequired
 }
 
-// Each independent consumer gets an isolated timeline. The sealed journal
-// remains private to this package and is only compared with fresh scans.
+// wait is for independent consumers of this reviewed plan. The supervisor
+// cancels the caller's context when the forward path wins. A guard cannot
+// wait for its own callback to finish.
+func (o *stageObserver) wait(ctx context.Context, reviewed string) (observedRollbackStages, error) {
+	var zero observedRollbackStages
+	if o == nil || o.done == nil || reviewed != o.reviewed || !validHash(reviewed) || upgradeReviewExpired(ctx) || ctx.Value(stageGuardKey{}) == o {
+		return zero, ErrRecoveryRequired
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return zero, ErrRecoveryRequired
+	}
+	select {
+	case <-ctx.Done():
+		return zero, ErrRecoveryRequired
+	case <-o.done:
+	}
+	r, err := o.result()
+	if err != nil || upgradeReviewExpired(ctx) || o.failed.Load() {
+		return zero, ErrRecoveryRequired
+	}
+	return r, nil
+}
+
+// Closing done publishes either failure or an immutable timeline. Readers
+// never contend with each other or the writer for the observer lock.
 func (o *stageObserver) result() (observedRollbackStages, error) {
-	if o == nil || !o.mu.TryLock() {
+	if o == nil {
 		return observedRollbackStages{}, ErrRecoveryRequired
 	}
-	defer o.mu.Unlock()
-	if !o.complete || !o.released || o.failed.Load() {
+	select {
+	case <-o.done:
+	default:
+		return observedRollbackStages{}, ErrRecoveryRequired
+	}
+	if o.failed.Load() || !o.complete || !o.released {
 		return observedRollbackStages{}, ErrRecoveryRequired
 	}
 	r := o.observedRollbackStages
@@ -279,5 +367,8 @@ func (o *stageObserver) result() (observedRollbackStages, error) {
 		j.records[dir] = maps.Clone(records)
 	}
 	r.journal = &j
+	if o.failed.Load() {
+		return observedRollbackStages{}, ErrRecoveryRequired
+	}
 	return r, nil
 }
