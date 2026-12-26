@@ -1858,6 +1858,14 @@ though the control plane recorded confirmation. A refusal to store the
 digest leaves the custodian directory empty. Each case checks audit
 attribution and rejects reuse of the attempt.
 
+In the three compiled control-plane cases the fixture issues a fresh
+node certificate and seeds its inventory before signing the upgrade.
+The child receives a private observer socket at descriptor 3. The test
+posts the same heartbeat sequence first without a certificate, then
+with the enrolled identity, then again with that identity. Only the
+middle request may advance the stored sequence and acceptance time.
+Losing the supervisor after acceptance still prevents consumption.
+
 The journal, service invocation, installed process observations and
 enrollment client identity are fixtures. The test uses loopback sockets
 and separate directories on one host. Installed service supervision,

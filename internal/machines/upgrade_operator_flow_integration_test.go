@@ -28,7 +28,12 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 			if name == "forward" || name == "observer_forward" {
 				direction = "forward"
 			}
-			f := machines.NewUpgradeHTTPFixture(t, direction)
+			fixture := machines.NewUpgradeHTTPFixture
+			process := strings.HasPrefix(name, "observer_") && os.Getenv("SHAPEBOX_UPGRADE_CONTROL_PLANE") != ""
+			if process {
+				fixture = machines.NewUpgradeProcessFixture
+			}
+			f := fixture(t, direction)
 			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 			var workers sync.WaitGroup
 			defer func() { cancel(); workers.Wait() }()
@@ -218,7 +223,12 @@ func TestUpgradeOperatorFlow(t *testing.T) {
 					t.Fatal("fresh review replaced a registered attempt")
 				}
 			}
-			accepted := f.Heartbeat()
+			var accepted time.Time
+			if process {
+				accepted = upgradeProcessHeartbeat(t, ctx, f, profile)
+			} else {
+				accepted = f.Heartbeat()
+			}
 			if name == "observer_lost" {
 				pair.disconnect(t)
 			}

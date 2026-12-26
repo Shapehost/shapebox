@@ -12583,3 +12583,30 @@ The socket pair and handler ran in a test process with fixture
 measurements. The control-plane executable still needs a supervised
 startup rehearsal with independently measured evidence. Exclusive
 service ownership and installed interruption recovery remain open.
+
+### S08 compiled control plane on 26 December
+
+At d5429f0fd the [hosted HTTP job](https://github.com/Shapehost/shapebox/actions/runs/51937724769/job/160581015995)
+passed 13 review offer cases. At 1fa1ca799 the Linux steps for
+[inherited descriptors](https://github.com/Shapehost/shapebox/actions/runs/51938778228/job/160584302928),
+[review routing](https://github.com/Shapehost/shapebox/actions/runs/51938778228/job/160584303107)
+and [operator flows](https://github.com/Shapehost/shapebox/actions/runs/51938778228/job/160584302898)
+passed. Those steps predate the control-plane process fixture.
+
+All eleven local PostgreSQL 16.16 operator cases passed with the
+test process under the race detector. Three started a separate compiled
+control plane with a private observer socket. Forward and rollback
+successes used the compiled CLI. Neither binary used race instrumentation.
+All three control planes shut down cleanly after SIGTERM.
+
+An initial run called enrollment directly. The second run used the
+[node HTTPS route](../../design/upgrade-report.md#authenticated-operator-integration)
+in all three processes. Each returned 401 without a node certificate,
+200 with the enrolled certificate and 409 for a duplicate. The stored
+sequence and timestamp matched the accepted reply after the duplicate.
+Loss of supervision still prevented rollback confirmation and retention.
+Integration vet passed for the machine package.
+
+The tests seed the node certificate inventory and use disposable
+PostgreSQL schemas. They do not prove installed enrollment, process
+ownership, independent host measurement or recovery after power loss.

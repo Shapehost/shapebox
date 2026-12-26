@@ -528,18 +528,22 @@ unexpected data and cancellation before and after the offer receipt.
 
 The PostgreSQL `machines` job requires both packet directions and
 eleven explicit passes from
-[the upgrade operator flow](../internal/machines/upgrade_operator_flow_integration_test.go)
-under the race detector before running the full package. The forward
-and rollback success cases launch the compiled operator CLI with the
-existing test profile and a pinned review directory. Login, registration
-and polling use the same HTTPS handler. The fixture pairs the reviewed
-administrator with the login event before registration. The CLI runs
-outside the race detector with no database settings inherited. The
-inherited stream cases repeat both successes and drop the supervisor
-after a rollback heartbeat. The two readiness refusals check the
-installer and custodian sockets, the
-heartbeat slot and audit events. The fixture uses simulated restart
-observations and loopback TLS connections.
+[the upgrade operator flow](../internal/machines/upgrade_operator_flow_integration_test.go).
+The test process runs under the race detector. The compiled CLI and
+control plane run without it. Login, registration and polling use one
+HTTPS handler. Each success runs the CLI with the existing test profile
+and a pinned review directory. The two readiness refusals check the
+installer and custodian sockets, the heartbeat slot and audit events.
+
+The three observer cases start a
+[control-plane child](../internal/machines/upgrade_operator_process_integration_test.go)
+with the inherited socket. Before migration, the fixture verifies that
+the child URL resolves the same disposable schema, database user and
+upgrade table as the parent. The child reads its database URL from a
+private file. Neither child inherits database environment variables.
+CI requires three verified mutual TLS heartbeats and three clean exits.
+The full package run also covers the in-process handler without either
+executable override. Restart measurements remain simulated.
 
 The PostgreSQL `other` job also runs `TestPendingRegistrationIssuerHandoff`
 with the race detector and the pinned image's Python interpreter. It

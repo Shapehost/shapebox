@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"crypto/tls"
 	"database/sql"
 	"testing"
 	"time"
@@ -18,6 +19,11 @@ type UpgradeHTTPFixture struct {
 	Request    upgradegrant.CoordinationRegistration
 	Invocation string
 	Heartbeat  func() time.Time
+
+	NodeCA, NodeCAKey []byte
+	NodeTLS           tls.Certificate
+	HeartbeatBody     []byte
+	Sequence          int64
 }
 
 func NewUpgradeHTTPFixture(t *testing.T, direction string) UpgradeHTTPFixture {

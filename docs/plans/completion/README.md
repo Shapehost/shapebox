@@ -189,6 +189,8 @@ also completed both successful exchanges in separate processes.
 one HTTPS handler throughout. The
 [private observation stream](execution.md#s08-supervisor-connection-on-26-december)
 also refused confirmation on disconnect after a rollback heartbeat.
+The [compiled control plane](execution.md#s08-compiled-control-plane-on-26-december)
+accepted a node heartbeat through mutual TLS in all three socket cases.
 Installed supervision remains open.
 
 The [integrated checks](execution.md#integrated-recovery-checks-on-24-december)

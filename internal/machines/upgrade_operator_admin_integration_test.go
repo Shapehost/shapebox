@@ -78,42 +78,47 @@ func newUpgradeAdmin(t *testing.T, ctx context.Context, f machines.UpgradeHTTPFi
 	if _, err := svc.RecoverLocalAdministrator(ctx, email, password); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewUnstartedServer(nil)
-	t.Cleanup(server.Close)
-	cfg := config.Config{
-		Listen: server.Listener.Addr().String(), ExternalOrigin: "https://" + server.Listener.Addr().String(),
-		DatabaseURLFile: "/unused", TLSCertFile: "/cert", TLSKeyFile: "/key",
-		AuthenticationPolicy: &config.AuthenticationPolicyConfig{MaxAuthAgeSeconds: 600},
-	}
-	store := machines.NewStore(f.DB)
-	handler, err := httpapi.NewWithMachines(svc, cfg, nil, store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var offer func(machines.UpgradeHeartbeatReviewer) error
-	if pair != nil {
-		stop, err := httpapi.StartUpgradeObserver(ctx, handler, pair.server)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(stop)
-	} else {
-		offer, err = httpapi.EnableUpgradeHeartbeatReviews(handler)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	server.Config.Handler = handler
-	server.StartTLS()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ca := filepath.Join(dir, "server.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
-		t.Fatal(err)
+	store := machines.NewStore(f.DB)
+	var profile userclient.Config
+	var offer func(machines.UpgradeHeartbeatReviewer) error
+	if exe := os.Getenv("SHAPEBOX_UPGRADE_CONTROL_PLANE"); pair != nil && exe != "" {
+		profile = upgradeProcess(t, f, pair, exe, dir)
+	} else {
+		server := httptest.NewUnstartedServer(nil)
+		t.Cleanup(server.Close)
+		cfg := config.Config{
+			Listen: server.Listener.Addr().String(), ExternalOrigin: "https://" + server.Listener.Addr().String(),
+			DatabaseURLFile: "/unused", TLSCertFile: "/cert", TLSKeyFile: "/key",
+			AuthenticationPolicy: &config.AuthenticationPolicyConfig{MaxAuthAgeSeconds: 600},
+		}
+		handler, err := httpapi.NewWithMachines(svc, cfg, nil, store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pair != nil {
+			stop, err := httpapi.StartUpgradeObserver(ctx, handler, pair.server)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(stop)
+		} else {
+			offer, err = httpapi.EnableUpgradeHeartbeatReviews(handler)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		server.Config.Handler = handler
+		server.StartTLS()
+		ca := filepath.Join(dir, "server.pem")
+		if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+			t.Fatal(err)
+		}
+		profile = userclient.Config{Origin: server.URL, CAFile: ca, StateDirectory: filepath.Join(dir, "operator")}
 	}
-	profile := userclient.Config{Origin: server.URL, CAFile: ca, StateDirectory: filepath.Join(dir, "operator")}
 	client, err := userclient.Open(profile)
 	if err != nil {
 		t.Fatal(err)

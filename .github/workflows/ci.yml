@@ -358,8 +358,12 @@ jobs:
           result="$work/results"
           export SHAPEBOX_UPGRADE_CLI="$work/shapebox"
           go build -o "$SHAPEBOX_UPGRADE_CLI" ./cmd/shapebox
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradeHeartbeatPacket|UpgradeHeartbeatLogin|UpgradeOperatorFlow)$' ./internal/machines 2>&1 | tee "$result"
-          for name in TestUpgradeHeartbeatPacket{,/forward,/rollback} TestUpgradeHeartbeatLogin{,/wrong_actor,/non_login_event,/demoted,/revoked} TestUpgradeOperatorFlow{,/observer_forward,/observer_rollback,/observer_lost,/forward,/rollback,/custody_refused,/changed_invocation,/late_invocation,/wrong_registration,/wrong_readiness_registration,/readiness_refused}; do
+          export SHAPEBOX_UPGRADE_CONTROL_PLANE="$work/control-plane"
+          go build -o "$SHAPEBOX_UPGRADE_CONTROL_PLANE" ./cmd/control-plane
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradeProcessDBGuard|UpgradeHeartbeatPacket|UpgradeHeartbeatLogin|UpgradeOperatorFlow)$' ./internal/machines 2>&1 | tee "$result"
+          test "$(grep -c 'compiled control plane stopped cleanly' "$result")" -eq 3
+          test "$(grep -c 'verified mutual TLS node heartbeat' "$result")" -eq 3
+          for name in TestUpgradeProcessDBGuard TestUpgradeHeartbeatPacket{,/forward,/rollback} TestUpgradeHeartbeatLogin{,/wrong_actor,/non_login_event,/demoted,/revoked} TestUpgradeOperatorFlow{,/observer_forward,/observer_rollback,/observer_lost,/forward,/rollback,/custody_refused,/changed_invocation,/late_invocation,/wrong_registration,/wrong_readiness_registration,/readiness_refused}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       # Not set, so these skip (docs/ci.md): SHAPEBOX_TEST_POSTGRES_BIN and
