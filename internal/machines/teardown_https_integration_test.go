@@ -3,6 +3,7 @@
 package machines_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -44,9 +45,23 @@ func TestTeardownHTTPSApprovals(t *testing.T) {
 						t.Fatal("accepted other administrator signature")
 					}
 					for _, i := range []int{1, 0} {
-						signature := ed25519.Sign(keys[i], statement)
-						if err := clients[i].SubmitTeardownApproval(step, pin, signature); err != nil {
+						key := [32]byte(keys[i].Public().(ed25519.PublicKey))
+						var signature []byte
+						sign := func(ctx context.Context, reviewed []byte) ([]byte, error) {
+							if ctx.Err() != nil || signature != nil || !bytes.Equal(reviewed, statement) {
+								t.Fatal("unexpected signing request")
+							}
+							signature = ed25519.Sign(keys[i], reviewed)
+							return signature, nil
+						}
+						if err := clients[i].ApproveTeardownExport(step, statement, pin, [32]byte(keys[1-i].Public().(ed25519.PublicKey)), sign); err == nil || signature != nil {
+							t.Fatal("other administrator key reached signer")
+						}
+						if err := clients[i].ApproveTeardownExport(step, statement, pin, key, sign); err != nil {
 							t.Fatalf("administrator %d: %v", i, err)
+						}
+						if len(signature) != ed25519.SignatureSize {
+							t.Fatal("approval skipped signing")
 						}
 						if clients[i].SubmitTeardownApproval(step, pin, signature) == nil {
 							t.Fatal("accepted duplicate")

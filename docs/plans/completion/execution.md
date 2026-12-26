@@ -12795,3 +12795,21 @@ Two authorization matrix phases ran 262 cases over a catalog of 150 browser
 and 172 node routes. Non-administrators were refused. An administrator
 without an active offer received HTTP 409. The test keys and disposable
 database establish no authority over retained markers.
+
+### S04 signing a reviewed statement on 26 December
+
+At 0fc01a112 the [PostgreSQL retry](https://github.com/Shapehost/shapebox/actions/runs/51951435470/job/160624023566)
+passed with the administrator inventory entries.
+
+The [operator signing tests](../../design/teardown-inventory-issuer.md#signing-a-reviewed-export-on-26-december)
+passed under the race detector. The 25 signer cases covered both slots,
+ordinary and paired statements, changed input, incorrect keys and bad
+signatures. Eight client cases checked the sequence of session reads,
+signing and submission. A replaced cookie or loss of administrator rights
+prevented submission. A lost reply produced one POST.
+
+On disposable PostgreSQL 16.16, both HTTPS handoffs passed with the
+operator client. The wrong key never reached the signer. The detached
+process refusal test and both administrator guards also passed.
+The HTTPS fixture computes the review digest inside the issuer callback.
+It cannot establish independent operator review or installed key custody.

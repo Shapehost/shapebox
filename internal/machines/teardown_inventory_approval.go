@@ -52,6 +52,12 @@ func (p teardownExportPins) valid() bool {
 	return true
 }
 
+type teardownApprovalStatement struct {
+	Pins                             teardownExportPins
+	AssignmentsSHA256                string
+	InventorySHA256, SignatureSHA256 [32]byte
+}
+
 func (p teardownExportPins) statement(review teardownAssignmentReview) ([]byte, error) {
 	if !p.valid() {
 		return nil, ErrUnauthorized
@@ -61,11 +67,10 @@ func (p teardownExportPins) statement(review teardownAssignmentReview) ([]byte, 
 	if h := review.head; h != (verifiedAssignmentHead{}) && (h.Anchor != p.Tip || !commandHash.MatchString(h.AssignmentsSHA256)) {
 		return nil, ErrConflict
 	}
-	b, err := json.Marshal(struct {
-		Pins                             teardownExportPins
-		AssignmentsSHA256                string
-		InventorySHA256, SignatureSHA256 [32]byte
-	}{p, review.head.AssignmentsSHA256, sha256.Sum256(review.inventory.Body), sha256.Sum256(review.inventory.Signature)})
+	b, err := json.Marshal(teardownApprovalStatement{
+		Pins: p, AssignmentsSHA256: review.head.AssignmentsSHA256,
+		InventorySHA256: sha256.Sum256(review.inventory.Body), SignatureSHA256: sha256.Sum256(review.inventory.Signature),
+	})
 	if err != nil {
 		return nil, err
 	}

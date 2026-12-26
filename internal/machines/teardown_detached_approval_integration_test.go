@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"os"
@@ -116,7 +117,14 @@ func TestDetachedApprovalChild(t *testing.T) {
 	if sha256.Sum256(statement) != expected || os.Getenv("SHAPEBOX_TEST_APPROVAL_REFUSE") == "1" {
 		return // clean refusal, no signature
 	}
-	if _, err := out.Write(ed25519.Sign(key, statement)); err != nil {
+	actor := [2]string{request.Pins.Scope.Actor, request.Pins.SecondAdmin}[slot]
+	sig, err := SignTeardownApproval(t.Context(), statement, hex.EncodeToString(expected[:]), actor, [32]byte(pub), func(_ context.Context, message []byte) ([]byte, error) {
+		return ed25519.Sign(key, message), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.Write(sig); err != nil {
 		t.Fatal(err)
 	}
 }

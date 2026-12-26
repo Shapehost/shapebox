@@ -3,7 +3,10 @@ package userclient
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
 type rejectApprovalTransport struct{ t *testing.T }
@@ -154,6 +159,130 @@ func TestSubmitTeardownApproval(t *testing.T) {
 			}
 			if ctx.Err() != nil || sessions.Load() != 1 || posts.Load() != wantPosts || (c.session.Cookie == "") != (name == "unauthorized") {
 				t.Fatal("unexpected request count or session state", sessions.Load(), posts.Load())
+			}
+		})
+	}
+}
+
+// Construct the v2 wire statement independently of the issuer.
+func approvalStatement(t *testing.T, key [32]byte) []byte {
+	t.Helper()
+	var wire struct {
+		Pins struct {
+			Scope struct {
+				Installation struct {
+					PlanFile, Intent, Complete, DataIdentity, Enrollment [32]byte
+				}
+				Schema, Actor, NodeID, GenerationSHA256, InstallPlanSHA256, Challenge, QualificationChallengeID string
+				Snapshot                                                                                        uint64
+				Key                                                                                             [32]byte
+			}
+			SecondAdmin string
+			Keys        [2][32]byte
+			Tip         teardownproof.AssignmentAnchor
+		}
+		AssignmentsSHA256                string
+		InventorySHA256, SignatureSHA256 [32]byte
+	}
+	s := &wire.Pins.Scope
+	i := &s.Installation
+	i.PlanFile, i.Intent, i.Complete, i.DataIdentity, i.Enrollment = [32]byte{1}, [32]byte{2}, [32]byte{3}, [32]byte{4}, [32]byte{5}
+	s.Schema, s.Actor, s.NodeID, s.Snapshot, s.Key = "public", "admin", "node", 1, [32]byte{6}
+	s.GenerationSHA256, s.InstallPlanSHA256 = strings.Repeat("a", 64), strings.Repeat("b", 64)
+	s.Challenge, s.QualificationChallengeID = strings.Repeat("c", 64), strings.Repeat("d", 32)
+	wire.Pins.SecondAdmin, wire.Pins.Keys = "second", [2][32]byte{{7}, key}
+	wire.Pins.Tip = teardownproof.AssignmentAnchor{NodeID: s.NodeID, InstallPlanSHA256: s.InstallPlanSHA256, GenerationSHA256: s.GenerationSHA256, Seq: 2, Hash: [32]byte{8}}
+	wire.InventorySHA256, wire.SignatureSHA256 = [32]byte{9}, [32]byte{10}
+	b, err := json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append([]byte("shapebox/teardown-export-approval/v2\x00"), b...)
+}
+
+func TestApproveTeardownExport(t *testing.T) {
+	pub, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(private)
+	statement := approvalStatement(t, [32]byte(pub))
+	sum := sha256.Sum256(statement)
+	digest := hex.EncodeToString(sum[:])
+	want := `{"statement_sha256":"` + digest + `","signature":"` + base64.StdEncoding.EncodeToString(ed25519.Sign(private, statement)) + `"}`
+	for _, tc := range []struct {
+		name                 string
+		checks, signs, posts int32
+	}{
+		{"accepted", 2, 1, 1},
+		{"lost_reply", 2, 1, 1},
+		{"not_admin", 1, 0, 0},
+		{"wrong_review", 1, 0, 0},
+		{"other_actor", 1, 0, 0},
+		{"changed_cookie", 1, 1, 0},
+		{"canceled", 1, 1, 0},
+		{"revoked", 2, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var checks, signs, posts atomic.Int32
+			user := "second"
+			if tc.name == "other_actor" {
+				user = "admin"
+			}
+			expires := time.Now().Add(time.Minute)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "GET" && r.RequestURI == "/v1/session" {
+					n := checks.Add(1)
+					if signs.Load() != n-1 {
+						t.Error("session checks must bracket signing")
+					}
+					admin := tc.name != "not_admin" && !(tc.name == "revoked" && n == 2)
+					json.NewEncoder(w).Encode(map[string]any{"user": map[string]any{"id": user, "platform_admin": admin}, "csrf": "csrf", "expires_at": expires})
+					return
+				}
+				if posts.Add(1) != 1 || checks.Load() != 2 || r.Method != "POST" || r.RequestURI != "/v1/admin/teardown-approval" {
+					t.Error("unexpected submission")
+				}
+				if body, err := io.ReadAll(r.Body); err != nil || string(body) != want {
+					t.Error("unexpected approval body")
+				}
+				if tc.name == "lost_reply" {
+					panic(http.ErrAbortHandler)
+				}
+				io.WriteString(w, `{"accepted":true,"statement_sha256":"`+digest+`"}`+"\n")
+			}))
+			defer server.Close()
+			c, err := Open(Config{Origin: server.URL, StateDirectory: privateDir(t)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			c.http.Transport = server.Client().Transport
+			c.session = session{Version: 1, Origin: server.URL, UserID: user, Cookie: "cookie", CSRF: "csrf", ExpiresAt: expires.Add(time.Hour)}
+			review := digest
+			if tc.name == "wrong_review" {
+				review = strings.Repeat("0", 64)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			err = c.ApproveTeardownExport(ctx, statement, review, [32]byte(pub), func(step context.Context, b []byte) ([]byte, error) {
+				signs.Add(1)
+				if deadline, ok := step.Deadline(); !ok || deadline.After(expires) || checks.Load() != 1 || !bytes.Equal(b, statement) {
+					t.Fatal("signing outside the checked session or review")
+				}
+				switch tc.name {
+				case "changed_cookie":
+					c.session.Cookie = "replacement"
+				case "canceled":
+					cancel()
+				}
+				return ed25519.Sign(private, b), nil
+			})
+			if tc.name == "accepted" && err != nil || tc.name != "accepted" && err != errTeardownApproval {
+				t.Fatal("unexpected approval result")
+			}
+			if checks.Load() != tc.checks || signs.Load() != tc.signs || posts.Load() != tc.posts {
+				t.Fatal("unexpected session checks, signatures or submissions", checks.Load(), signs.Load(), posts.Load())
 			}
 		})
 	}

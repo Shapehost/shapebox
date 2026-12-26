@@ -787,6 +787,24 @@ enables the collector before serving and logs in both administrators.
 Normal startup leaves it disabled. Independent signing custody, trusted
 statement distribution and installed review remain open.
 
+#### Signing a reviewed export on 26 December
+
+Give each administrator the complete statement separately from the
+independently reviewed SHA-256 digest. The operator must obtain the public
+key locally and keep the signing key with its custodian. Computing the
+digest from the received bytes alone cannot establish approval.
+
+The [operator client](../../internal/userclient/teardown_approval.go)
+checks the authenticated administrator before signing and again before
+submission. The [signing helper](../../internal/machines/teardown_sign_approval.go)
+accepts at most 16 KiB, checks the digest and canonical v2 statement,
+and matches the account and public key to the same approval slot. The
+callback receives a copy of the complete statement. The helper verifies
+the returned signature against the original bytes. A changed session,
+cancellation or lost administrator rights prevents submission. An accepted
+signature still requires the other administrator and the final issuer
+transaction.
+
 #### Refreshing ordinary assignments after an export
 
 The export event advances the audit chain even when assignments stay
