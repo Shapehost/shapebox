@@ -439,3 +439,64 @@ the reservation release in the failed capture path caused the cancellation
 case to fail. The fixture overlaps client waits only. It simulates the
 guest write and does not measure storage contention or concurrent disk
 copies. Installed overlap and the uninterrupted 72-hour run remain open.
+
+### Session and endpoint replay on 25 December
+
+The [guest session cases](../../internal/soak/guest_session_evidence_test.go)
+give the second tenant a valid session. The first must supply its own
+successful guest command from a configured session worker. An ordinary
+exec, failed command or late result cannot meet the check. Browser replay
+also checks the selected kind, worker and machine. A reported integrity
+error with a zero count fails, as does a set of counts whose sum would
+wrap an integer.
+
+The [endpoint cases](../../internal/soak/active_endpoint_test.go) exercise
+both directory orders for simultaneous active counts. A missing sparse
+series and an explicit zero agree. A conflicting count fails even when
+the other tenant would have supplied a clean final sample.
+
+Race tests passed locally for the soak package and CLI on macOS ARM64.
+Vet passed for macOS ARM64 and Linux AMD64. These synthetic replays
+establish [report behaviour](../runbooks/soak.md#session-evidence-and-simultaneous-leak-readings).
+They provide no installed guest, sustained load or elapsed soak evidence.
+
+### Browser action correspondence on 25 December
+
+[Replay tests](../../internal/soak/stream_actions_test.go) cover missing
+and surplus records, failure attribution and independent worker ordering.
+The latency reader applies the same check. Capacity proposal tests also
+reject inflated session counts when a kind lacks traffic, and inconsistent
+integrity verdicts. A matching summary alone cannot establish that the same
+worker performed both actions. This fixture evidence leaves the installed
+72-hour run and independent host observations open.
+
+### Shared browser coverage and restore checks on 25 December
+
+[Browser tests](../../internal/soak/browser_coverage_test.go) exercise
+staggered tenants, shared boundaries, unused kinds and missing action
+records. A gap exactly at the chosen limit passes. Shortening that limit
+by one nanosecond fails. Replay rejects repeated and unknown kinds.
+
+[Restore tests](../../internal/soak/snapshot_restore_evidence_test.go)
+exercise the runner and a pair of tenants where only one restored a
+snapshot. A mismatched worker, reused machine or operation, or misplaced
+canary cannot earn credit. The event sequence does not independently
+identify the snapshot bytes. Compare the source and restored data in the
+installed rehearsal. Capacity tests bound the sum of checkpoint and
+restore verifications by the recorded canary count.
+
+### File transfers and step latency on 26 December
+
+The [replay cases](../../internal/soak/stream_evidence_test.go) require
+one upload and at least one verified download before a file session
+earns coverage. Stream count, transfer limit and payload bytes must
+agree with completed steps. An interrupted download can leave partial
+traffic in a failed session.
+
+Each completed step contributes one latency observation. Replay checks
+the bucket count, total observations and the bucket containing the
+maximum. Pooling refuses step-count overflow. Removing the sum or
+maximum, or replacing a zero bucket with null, initially passed the
+reader. All three are now rejected and explicit zero durations pass.
+The soak and capacity latency packages passed under the race detector
+and vet. The required uninterrupted 72 hours remain outstanding.

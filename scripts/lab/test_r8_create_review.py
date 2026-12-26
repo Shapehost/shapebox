@@ -92,6 +92,37 @@ class Review(unittest.TestCase):
         raw = line(dict(ROW, artifact=DETAILED))
         self.invoke(raw.replace(b'"active_ms":', b'"active_ms": 23, "active_ms":'), 1)
 
+    def test_failure_cannot_include_later_work(self):
+        # The first copy precedes both disks. Even valid totals and item
+        # names cannot place a data verification before that copy.
+        self.review(1, artifact=dict(DETAILED, step='copy', active_item='firecracker', active_ms=4))
+        self.review(1, artifact=dict(ARTIFACT, step='root_verify'))
+        zero = dict.fromkeys((step + '_ms' for step in STEPS), 0)
+        first = dict(DETAILED, **zero, elapsed_ms=0, step='copy', active_item='firecracker',
+                     active_ms=0, longest_step='setup', longest_item='workspace', longest_ms=0)
+        self.review(0, artifact=first)
+        self.review(1, artifact=dict(first, longest_step='copy', longest_item='jailer'))
+        self.review(1, artifact=dict(first, longest_step='setup', longest_item='root'))
+        self.review(1, artifact=dict(first, elapsed_ms=1, clone_ms=1))
+        self.review(1, artifact=dict(first, elapsed_ms=1, copy_ms=1))
+        self.review(0, artifact=dict(first, elapsed_ms=1))
+        self.review(1, artifact=dict(first, elapsed_ms=2))
+
+    def test_disk_prefix_and_optional_initrd(self):
+        zero = dict.fromkeys((step + '_ms' for step in STEPS), 0)
+        event = dict(DETAILED, **zero, elapsed_ms=0, step='clone', active_item='root',
+                     active_ms=0, longest_step='copy', longest_item='kernel', longest_ms=0)
+        self.review(0, artifact=event)
+        self.review(1, artifact=dict(event, longest_item='initrd'))
+        self.review(1, artifact=dict(event, elapsed_ms=1, sync_ms=1))
+        self.review(1, artifact=dict(event, elapsed_ms=1, clone_ms=1))
+        self.review(0, artifact=dict(event, active_item='data', elapsed_ms=1, clone_ms=1))
+        self.review(1, artifact=dict(event, active_item='data', elapsed_ms=1, data_verify_ms=1))
+        self.review(0, artifact=dict(event, step='copy', active_item='initrd', elapsed_ms=3, copy_ms=3))
+        self.review(0, artifact=dict(event, step='sync', active_item='directories', longest_item='initrd'))
+        self.review(0, artifact=dict(event, step='setup', active_item='workspace',
+                                     longest_step='sync', longest_item='directories'))
+
     def test_step_item_pairs(self):
         items = dict(setup=('workspace', 'root', 'data'),
                      copy=('firecracker', 'jailer', 'kernel', 'initrd'), clone=('root', 'data'),
@@ -103,8 +134,10 @@ class Review(unittest.TestCase):
                          'initrd', 'directories', 'private-detail', None, [], {}):
                 with self.subTest(step=step, item=item):
                     expected = 0 if item in valid else 1
-                    self.review(expected, artifact=dict(base, step=step, active_item=item))
-                    self.review(expected, artifact=dict(base, longest_step=step, longest_item=item))
+                    self.review(expected, artifact=dict(base, step=step, active_item=item,
+                                                        longest_step='setup', longest_item='workspace'))
+                    self.review(expected, artifact=dict(base, longest_step=step, longest_item=item,
+                                                        step='setup', active_item='workspace'))
         for value in (None, [], 'other'):
             self.review(1, artifact=dict(base, longest_step=value))
 
@@ -132,9 +165,11 @@ class Review(unittest.TestCase):
         event = dict(DETAILED, **zero, elapsed_ms=3, active_ms=0,
                      longest_step='copy', longest_item='firecracker', longest_ms=0)
         event['copy_ms'] = 3
+        self.review(1, artifact=event)  # Only three copies before data verification.
+        event.update(step='sync', active_item='directories')
         self.review(0, artifact=event)
         self.review(1, artifact=dict(event, elapsed_ms=4, copy_ms=4))
-        event.update(copy_ms=0, data_verify_ms=MAX_MS, elapsed_ms=MAX_MS, active_ms=MAX_MS,
+        event.update(step="data_verify", active_item="data", copy_ms=0, data_verify_ms=MAX_MS, elapsed_ms=MAX_MS, active_ms=MAX_MS,
                      longest_step='data_verify', longest_item='data', longest_ms=MAX_MS)
         self.review(0, artifact=event)
 

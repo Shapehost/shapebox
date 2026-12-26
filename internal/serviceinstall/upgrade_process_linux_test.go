@@ -17,6 +17,19 @@ func TestUpgradeHelperProcess(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires root-owned release and helper group")
 	}
+	// Switching the filesystem GID can reset dumpability for the entire
+	// process. Restoring the thread's GID does not restore procfs access
+	// for children of later tests. Keep that transition in its own process.
+	const fixture = "SHAPEBOX_TEST_HELPER_FSGID"
+	if os.Getenv(fixture) != "1" {
+		cmd := exec.CommandContext(t.Context(), "/proc/self/exe", "-test.v", "-test.run=^TestUpgradeHelperProcess$", "-test.timeout=60s")
+		cmd.Env = []string{fixture + "=1", "TMPDIR=" + t.TempDir()}
+		output, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(output), "--- PASS: TestUpgradeHelperProcess (") {
+			t.Fatalf("isolated helper process fixture: %v\n%s", err, output)
+		}
+		return
+	}
 	binary, err := os.ReadFile("/bin/sleep")
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +88,29 @@ func TestUpgradeHelperProcess(t *testing.T) {
 				t.Fatalf("fixture group: %d %v", prev, err)
 			}
 		}()
-		return observeUpgradeHelper(ctx, fd, pid, d)
+		sample, err := observeUpgradeHelper(ctx, fd, pid, d)
+		if err == nil {
+			owner := func(_ context.Context, got int) bool { return got == pid }
+			if !sample.holdsFleet(ctx, owner) || sample.holdsFleet(ctx, func(context.Context, int) bool { return false }) {
+				t.Fatal("wrong fleet owner decision")
+			}
+			changed := sample
+			changed.start++
+			if changed.holdsFleet(ctx, owner) {
+				t.Fatal("accepted changed process start")
+			}
+			changed = sample
+			changed.executable.Ino++
+			if changed.holdsFleet(ctx, owner) {
+				t.Fatal("accepted changed executable")
+			}
+			review, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if sample.holdsFleet(review, func(context.Context, int) bool { cancel(); return true }) {
+				t.Fatal("accepted cancellation during holder scan")
+			}
+		}
+		return sample, err
 	}
 	got, err := observe(ctx, pid, digest)
 	var installed unix.Stat_t

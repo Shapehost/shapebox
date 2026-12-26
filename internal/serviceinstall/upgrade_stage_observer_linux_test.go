@@ -1,0 +1,364 @@
+package serviceinstall
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/upgradegrant"
+)
+
+func TestUpgradeStageObserver(t *testing.T) {
+	for _, name := range []string{
+		"boundary_early", "boundary_zero", "boundary_error", "boundary_guard", "boundary_identity",
+		"boundary_journal", "boundary_marker", "boundary_canceled", "boundary_reentrant", "boundary_replay",
+		"release_early", "release_wrong", "release_error", "release_guard", "release_identity",
+		"release_journal", "release_marker", "release_canceled", "release_reentrant", "release_replay",
+		"release_regression", "release_expired", "release_last_tick",
+		"boundary_late_guard", "boundary_late_identity", "release_late_guard", "release_late_identity",
+		"release_final_error", "release_final_expired", "release_final_regression", "release_final_canceled", "release_final_reentrant",
+		"swap", "helper", "retry_swap", "retry_helper", "wrong_review", "omitted_consumption",
+		"skipped", "duplicate", "early_rollback", "adjacent", "unlinked", "extra",
+		"plan_replaced", "stage_replaced", "install_replaced", "receipt_replaced", "late_replacement",
+		"identity_replaced", "marker", "guard", "canceled", "backwards", "reentrant", "after_rollback",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			fixture, seq, n := "initial", 1, 8
+			switch name {
+			case "retry_swap", "retry_helper", "receipt_replaced":
+				fixture, seq = "after rollback", 2
+			case "omitted_consumption":
+				fixture, seq = "omitted consumption", 2
+			case "adjacent":
+				n = 7
+			}
+			if name == "swap" || name == "retry_swap" {
+				n = 6
+			}
+			c := newLockedCatalogFixture(t, fixture)
+			_, tail := interruptedUpgradeFixture(t, c.f, n)
+			addRollbackIntent(t, tail, upgradeRollbackPredecessor(n))
+			data, err := os.Open(c.j.data.Name())
+			journalOK(t, err)
+			defer data.Close()
+			files := upgradeJournalSnapshot{stamps: make(map[string]upgradeJournalStamp)}
+			agent, err := files.open(data, "service-agent", true)
+			journalOK(t, err)
+			defer agent.Close()
+			state := restoredObserverState{data, agent}
+			identity := filepath.Join(agent.Name(), upgradeIdentityName)
+			writeIdentity := func(path string) {
+				t.Helper()
+				journalOK(t, exclusive(path, []byte("identity"), 0600))
+				journalOK(t, os.Chown(path, int(UID), int(GID)))
+			}
+			writeIdentity(identity)
+			dir := filepath.Join(data.Name(), "service-upgrade", fmt.Sprintf("%04d-%s", seq, tail.Reviewed))
+			journalOK(t, os.MkdirAll(dir, 0700))
+			replace := func(path string) {
+				t.Helper()
+				raw, err := os.ReadFile(path)
+				journalOK(t, err)
+				journalOK(t, exclusive(path+".new", raw, 0600))
+				journalOK(t, os.Rename(path+".new", path))
+			}
+
+			reviewed := tail.Reviewed
+			if name == "wrong_review" {
+				reviewed = hash(nil)
+			}
+			var o *stageObserver
+			var index, checks int
+			guard := func(step context.Context, stopped bool) error {
+				checks++
+				// Index zero is the plan reservation. The node stays live
+				// through intent and staging.
+				if stopped != (index >= 3) {
+					t.Fatal("wrong service guard", index, stopped)
+				}
+				if index == 4 && checks == 2 {
+					switch name {
+					case "guard":
+						return ErrRecoveryRequired
+					case "late_replacement":
+						replace(filepath.Join(dir, "helper_quiescent.json"))
+					case "reentrant":
+						if at, err := o.sample(step, "helper_quiescent"); err != ErrRecoveryRequired || !at.IsZero() {
+							t.Fatal("overlapping observation")
+						}
+					}
+				}
+				return nil
+			}
+			o, err = newStageObserver(state, reviewed, string(upgradeJSON(t, c.f.e)), guard)
+			journalOK(t, err)
+			now := tail.Proof.IntentTime
+			o.now = func() time.Time { return now }
+			refuse := func(stage string) {
+				t.Helper()
+				if at, err := o.sample(ctx, stage); err != ErrRecoveryRequired || !at.IsZero() {
+					t.Fatal("accepted uncertain boundary", stage, at, err)
+				}
+				if _, err := o.sample(t.Context(), stage); err != ErrRecoveryRequired {
+					t.Fatal("reused failed observer")
+				}
+				if result, err := o.result(); err != ErrRecoveryRequired || !reflect.ValueOf(result).IsZero() {
+					t.Fatal("released failed timeline")
+				}
+			}
+			stages := append([]string{"plan"}, upgradegrant.CompletedStages()[:n]...)
+			stages = append(stages, "rollback_intent")
+			var times []time.Time
+			for i, stage := range stages {
+				index, checks = i, 0
+				if _, err := o.result(); err == nil {
+					t.Fatal("released incomplete timeline")
+				}
+				now = tail.Proof.IntentTime.Add(time.Duration(i) * time.Second)
+				file := stage + ".json"
+				body := tail.Records[file]
+				if stage == "rollback_intent" && name == "unlinked" {
+					var rec upgradeJournalStage
+					if !canonicalUpgradeRecord(body, &rec) {
+						t.Fatal("invalid fixture")
+					}
+					rec.PreviousSHA256 = tail.Reviewed
+					body = string(upgradeJSON(t, rec))
+				}
+				journalOK(t, exclusive(filepath.Join(dir, file), []byte(body), 0600))
+				if stage == "plan" && (name == "wrong_review" || name == "omitted_consumption") ||
+					stage == "rollback_intent" && (name == "adjacent" || name == "unlinked") {
+					refuse(stage)
+					return
+				}
+				if i == 4 {
+					reject := true
+					switch name {
+					case "skipped":
+						refuse("helper_stopped")
+						return
+					case "duplicate":
+						refuse("admission_closed")
+						return
+					case "early_rollback":
+						refuse("rollback_intent")
+						return
+					case "extra":
+						journalOK(t, exclusive(filepath.Join(dir, "helper_stopped.json"), []byte(tail.Records["helper_stopped.json"]), 0600))
+					case "plan_replaced":
+						replace(filepath.Join(dir, "plan.json"))
+					case "stage_replaced":
+						replace(filepath.Join(dir, "staged.json"))
+					case "install_replaced":
+						replace(filepath.Join(data.Name(), "service-install", "complete.json"))
+					case "receipt_replaced":
+						replace(filepath.Join(data.Name(), "service-upgrade", o.journal.attempts[0], "receipt.json"))
+					case "identity_replaced":
+						writeIdentity(identity + ".new")
+						journalOK(t, os.Rename(identity+".new", identity))
+					case "marker":
+						journalOK(t, exclusive(c.j.pending, []byte("{}"), 0600))
+					case "canceled":
+						cancel()
+					case "backwards":
+						now = tail.Proof.IntentTime
+					case "guard", "late_replacement", "reentrant":
+						// Inject during the final ownership check.
+					default:
+						reject = false
+					}
+					if reject {
+						refuse(stage)
+						return
+					}
+				}
+				if name == "boundary_early" && stage == "rollback_intent" {
+					if from, err := o.boundary(ctx); err != ErrRecoveryRequired || from != 0 {
+						t.Fatal("accepted dispatch before rollback intent")
+					}
+					refuse(stage)
+					return
+				}
+				at, err := o.sample(ctx, stage)
+				journalOK(t, err)
+				want := now
+				if stage == "intent" {
+					want = tail.Proof.IntentTime
+				}
+				if at != want || checks < 2 {
+					t.Fatal("incorrect boundary", stage, at, checks)
+				}
+				if stage != "plan" {
+					times = append(times, at)
+				}
+			}
+			if name == "after_rollback" {
+				refuse("rollback_intent")
+				return
+			}
+			held := func() {
+				t.Helper()
+				if result, err := o.result(); err != ErrRecoveryRequired || !reflect.ValueOf(result).IsZero() {
+					t.Fatal("released unverified timeline")
+				}
+			}
+			const start uint64 = 10_000_000
+			latched := func() {
+				t.Helper()
+				if !o.failed.Load() {
+					t.Fatal("refusal did not invalidate the attempt")
+				}
+				held()
+				if from, err := o.boundary(t.Context()); err != ErrRecoveryRequired || from != 0 {
+					t.Fatal("retried refused boundary")
+				}
+				if err := o.release(t.Context(), start); err != ErrRecoveryRequired {
+					t.Fatal("retried refused release")
+				}
+			}
+			held()
+			if name == "release_early" {
+				if o.release(ctx, start) != ErrRecoveryRequired {
+					t.Fatal("released before dispatch")
+				}
+				latched()
+				return
+			}
+			phase := "boundary"
+			ticks := 0
+			checks = 0
+			o.protected = func(step context.Context, stopped bool) error {
+				if err := guard(step, stopped); err != nil || checks == 2 && name == phase+"_guard" {
+					return ErrRecoveryRequired
+				}
+				if checks == 4 {
+					switch name {
+					case phase + "_late_guard":
+						return ErrRecoveryRequired
+					case phase + "_late_identity":
+						writeIdentity(identity + ".new")
+						journalOK(t, os.Rename(identity+".new", identity))
+					}
+				}
+				return nil
+			}
+			o.clock = func() (uint64, error) {
+				ticks++
+				if checks != 2*ticks {
+					t.Fatal("clock read outside protected scans", phase, ticks, checks)
+				}
+				if phase == "release" && ticks == 2 {
+					switch name {
+					case "release_final_error":
+						return start + 2, ErrRecoveryRequired
+					case "release_final_expired":
+						return start + helperBudgetUsec, nil
+					case "release_final_regression":
+						return start, nil
+					case "release_final_canceled":
+						cancel()
+					case "release_final_reentrant":
+						if o.release(ctx, start) != ErrRecoveryRequired {
+							t.Fatal("accepted nested release")
+						}
+					case "release_last_tick":
+						return start + helperBudgetUsec - 1, nil
+					}
+					return start + 2, nil
+				}
+				switch name {
+				case phase + "_error":
+					return start, ErrRecoveryRequired
+				case phase + "_identity":
+					writeIdentity(identity + ".new")
+					journalOK(t, os.Rename(identity+".new", identity))
+				case phase + "_journal":
+					replace(filepath.Join(dir, "rollback_intent.json"))
+				case phase + "_marker":
+					journalOK(t, exclusive(c.j.pending, []byte("{}"), 0600))
+				case phase + "_canceled":
+					cancel()
+				case phase + "_reentrant":
+					if from, err := o.boundary(ctx); err != ErrRecoveryRequired || from != 0 {
+						t.Fatal("accepted nested dispatch")
+					}
+				}
+				if phase == "release" {
+					switch name {
+					case "release_regression":
+						return start - 1, nil
+					case "release_expired":
+						return start + helperBudgetUsec, nil
+					}
+					return start + 1, nil
+				}
+				if name == "boundary_zero" {
+					return 0, nil
+				}
+				return start, nil
+			}
+			from, err := o.boundary(ctx)
+			if name == "boundary_replay" {
+				journalOK(t, err)
+				from, err = o.boundary(ctx)
+			}
+			if strings.HasPrefix(name, "boundary_") {
+				if err != ErrRecoveryRequired || from != 0 {
+					t.Fatal("accepted uncertain dispatch", from, err)
+				}
+				latched()
+				return
+			}
+			if err != nil || from != start || checks != 4 || ticks != 1 {
+				t.Fatal("unprotected dispatch", from, err, checks)
+			}
+			held()
+			phase, checks, ticks = "release", 0, 0
+			if name == "release_wrong" {
+				from++
+			}
+			err = o.release(ctx, from)
+			if name == "release_replay" {
+				journalOK(t, err)
+				err = o.release(ctx, from)
+			}
+			if strings.HasPrefix(name, "release_") && name != "release_last_tick" {
+				if err != ErrRecoveryRequired {
+					t.Fatal("accepted uncertain release")
+				}
+				latched()
+				return
+			}
+			if err != nil || checks != 4 || ticks != 2 {
+				t.Fatal("unprotected release", err, checks, ticks)
+			}
+			got, err := o.result()
+			journalOK(t, err)
+			pin, err := state.identityPin()
+			journalOK(t, err)
+			current, err := scanUpgradeRecords(data)
+			journalOK(t, err)
+			if got.helperFrom != start || got.identity != pin || got.historical != string(upgradeJSON(t, tail.Proof)) || !slices.Equal(got.times, times) || !reflect.DeepEqual(got.journal, current) {
+				t.Fatal("timeline does not describe the observed attempt")
+			}
+			got.times[0] = time.Time{}
+			clear(got.journal.records[filepath.Base(dir)])
+			clear(got.journal.stamps)
+			clear(got.journal.install)
+			got.journal.attempts[0] = ""
+			again, err := o.result()
+			journalOK(t, err)
+			if !reflect.DeepEqual(again.journal, current) || !slices.Equal(again.times, times) {
+				t.Fatal("consumer changed the supervisor timeline")
+			}
+		})
+	}
+}
