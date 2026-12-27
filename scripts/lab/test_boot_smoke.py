@@ -20,6 +20,23 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+class DiskProbeTests(unittest.TestCase):
+    def test_exact_payload_and_clean_diagnostics(self):
+        marker = b'agents-cloud-block-ok\n'
+        banner = b'debugfs 1.47.0 (5-Feb-2023)\n'
+        with patch.object(smoke.subprocess, 'run') as command:
+            command.return_value = Namespace(returncode=0, stdout=marker, stderr=banner)
+            smoke.verify_disk_probe(Path('data.ext4'))
+            self.assertEqual(command.call_args.args[0], ['debugfs', '-R', 'cat /probe', 'data.ext4'])
+            for rc, data, diagnostic in (
+                    (1, marker, banner), (0, marker.rstrip(), banner), (0, marker * 2, banner),
+                    (0, b'', banner + marker), (0, marker, banner + b'read failed\n')):
+                with self.subTest(rc=rc, data=data, diagnostic=diagnostic):
+                    command.return_value = Namespace(returncode=rc, stdout=data, stderr=diagnostic)
+                    with self.assertRaisesRegex(RuntimeError, 'Data disk probe'):
+                        smoke.verify_disk_probe(Path('data.ext4'))
+
+
 class BootReceiptTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
