@@ -62,6 +62,7 @@ type checkpointProjection struct {
 	// fenced resume operation. Any fence closes the owner to every legacy
 	// mutation (readCheckpointProjectionBound) and to resume claims.
 	damageFenced map[string]CheckpointDamageFenceResult
+	damageClaim  *damageRecoveryClaim
 
 	// suspendAborts and suspendAborted are the CKP-105 S3 abort records of
 	// a suspend that failed after its intent, keyed by the suspend
@@ -396,6 +397,12 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 			g.coldCompleted[r.Command.Abort.Command.Resume.Identity.OperationID] = r
 		// CKP-10 S2. A REV_S3 or S1 projection knows no such name and
 		// refuses the journal (fail closed on downgrade).
+		case strings.HasSuffix(name, damageClaimSuffix):
+			var claim damageRecoveryClaim
+			if g.damageClaim != nil || decode(raw, &claim) != nil || !claim.valid() || name != claim.Command.Candidate.Fence.Command.Resume().Identity.OperationID+damageClaimSuffix {
+				return g, ErrRecoveryRequired
+			}
+			g.damageClaim = &claim
 		case strings.HasSuffix(name, checkpointDamageFenceSuffix):
 			var r CheckpointDamageFenceResult
 			if decode(raw, &r) != nil || !r.ValidFor(r.Command) || name != r.Command.Resume().Identity.OperationID+checkpointDamageFenceSuffix || r.Command.Resume().ProfileSHA256 != profile {
@@ -633,6 +640,16 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 				return g, ErrRecoveryRequired
 			}
 		}
+	}
+	if claim := g.damageClaim; claim != nil {
+		candidate := claim.Command.Candidate
+		resume := candidate.Fence.Command.Resume()
+		fence, ok := g.damageFenced[resume.Identity.OperationID]
+		if !ok || len(g.damageFenced) != 1 || fence.SHA256() != candidate.FenceSHA256 {
+			return g, ErrRecoveryRequired
+		}
+		g.active = true
+		g.diskMiB += resume.Manifest.Resources.DiskBudgetMiB()
 	}
 	g.present = len(names) != g.settledNames
 	sourceSeen := map[string]bool{}

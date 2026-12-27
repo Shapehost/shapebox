@@ -105,7 +105,7 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 			return SuspendResult{}, err
 		}
 		stored, ok := g.damageFenced[resume.Identity.OperationID]
-		if !ok || len(g.damageFenced) != 1 || stored.SHA256() != c.FenceSHA256 {
+		if !ok || g.damageClaim != nil || len(g.damageFenced) != 1 || stored.SHA256() != c.FenceSHA256 {
 			return SuspendResult{}, ErrRecoveryRequired
 		}
 		latest, err := currentSuspendedCapture(g)

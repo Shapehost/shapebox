@@ -12,6 +12,8 @@ import (
 //
 // The S3 candidate read holds the same owner lock and checks the exact
 // durable fence before reading both disks. It never writes a claim.
+// The separate claim writer reads the same pinned journal under the
+// owner lock and can only append a hold for the completed fence.
 // CKP-10 S2 review: the damage fence and its lookup are listed. The fence
 // truly needs the tolerance: a manifest, missing-entry, foreign-name or
 // substituted-directory checkpoint (D2, D3, D4) cannot pass the strict
@@ -26,7 +28,7 @@ func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	steps := map[string][]site{
 		"checkpointDamageProbeManager":     {{"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}},
 		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}, {"verifyDamageCandidate", "PersistentFleet"}},
-		"readCheckpointDamageProjectionIn": {{"readCheckpointDamageProjection", ""}, {"fenceCheckpointDamageReceipt", "PersistentManager"}},
+		"readCheckpointDamageProjectionIn": {{"readCheckpointDamageProjection", ""}, {"claimDamageSuccessor", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentManager"}},
 		"checkpointDamageTolerance":        {{"readCheckpointDamageProjectionIn", ""}},
 		"damageTolerated":                  {{"readCheckpointAccountingProjectionIn", ""}},
 		"checkpointDamageProjectionAdmits": {{"readCheckpointDamageProjectionIn", ""}},

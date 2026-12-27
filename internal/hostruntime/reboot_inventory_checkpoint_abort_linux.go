@@ -287,7 +287,7 @@ func (s *recoveryInventorySnapshot) refuseColdRecoveryHistory() error {
 		if len(parts) != 4 || parts[0] != "fleet" || parts[2] != "persistent-checkpoints" {
 			continue
 		}
-		if inventoryPhaseID(parts[3], inventoryDamageFencePhase) {
+		if inventoryPhaseID(parts[3], inventoryDamageFencePhase) || inventoryPhaseID(parts[3], damageClaimSuffix) {
 			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDamageFence, Path: name}
 		}
 		for _, suffix := range inventoryColdRecoveryPhases {

@@ -450,6 +450,9 @@ func checkpointResumeFenceAt(dir *os.File, id string) error {
 	if _, err := lstatJournalAt(dir, id+".abort-intent.json"); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}
+	if _, err := lstatJournalAt(dir, id+damageClaimSuffix); !os.IsNotExist(err) {
+		return ErrRecoveryRequired
+	}
 	// CKP-10 S2: a damage fence fences this exact operation permanently.
 	if _, err := lstatJournalAt(dir, id+checkpointDamageFenceSuffix); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
