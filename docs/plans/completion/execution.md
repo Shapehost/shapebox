@@ -15084,3 +15084,20 @@ at `cec5e830d` is queued after the pinned qualification fixture reported
 expectation is macOS-specific. The
 [restore rerun](https://github.com/Shapehost/shapebox/actions/runs/52067409506/job/161010633591)
 at `f7feab4ed` is also queued. Neither result is counted as a pass.
+
+### 27 December 2026 · Shared soak observations and revocation policy
+
+OPS-01 at `685b581dc` rejects a scrape starting one nanosecond before the
+latest request in a preceding batch. At `68e8e8b54` a truncated final
+batch fails even if another tenant has the missing target. At `bda748069`
+the [optional pressure check](../../runbooks/soak.md#storage-pressure-command-frequency)
+measures command completion gaps within shared workload time and checks
+for conflicting snapshot claims. The regressions use synthetic clocks.
+An uninterrupted 72-hour run, storage measurements and independent
+review of actual load remain open.
+
+S08 at `def951c5e` verifies effective success, restart prevention and
+forced restart sets. The [systemd v255 formatter](https://github.com/systemd/systemd/blob/v255/src/systemctl/systemctl-show.c#L1210-L1250)
+prints numeric statuses and includes empty sets with `--all`. Hosted
+execution of the temporary unit checks and the soak regressions remains
+pending. No installed takeover or revocation is claimed.

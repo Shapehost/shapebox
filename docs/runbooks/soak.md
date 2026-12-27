@@ -530,7 +530,11 @@ Review each run in recorded order. The sampler waits for all targets in
 one batch before starting the next. Across targets, phases cannot move
 backward and a later phase cannot start before the last request start of
 an earlier phase, even when that request failed. Equal timestamps are
-valid. Within a phase, different targets can finish in either order.
+valid. Within a batch, different targets can finish in either order.
+Each target appears once per complete batch. A request cannot predate
+the latest request start in an earlier batch, including a failed scrape.
+Sampler cancellation can leave a partial last batch. The separate final
+scrape after sampler shutdown must cover every target.
 Apply this check separately to each run before combining tenants.
 
 Compare `gap_start`, `gap_end` and `longest_gap_ns` with the configured
@@ -1054,6 +1058,33 @@ each runner's full steady phase.
 The check cannot prove continuous workload activity between scrapes,
 host uptime, actual disk pressure or snapshot concurrency. Review those
 independently, together with the other soak checks and operator history.
+
+### Storage pressure command frequency
+
+For each pressure workload agree on an acceptable gap between successful
+guest commands. Use the same limit for all pressure runners in a combined
+report. There is no default. For example, with the reviewed durations
+already set in the environment, run
+
+```sh
+soak-harness report --run "$RUN" --pressure-max-gap "$PRESSURE_GAP"
+soak-harness combine --run "$RUN_A" --run "$RUN_B" --pressure-max-gap "$PRESSURE_GAP" --coverage-72h-max-gap "$MAX_GAP"
+```
+
+The optional `pressure_coverage` check requires at least one successful
+completion per enabled runner in the shared interval, including the start
+and excluding the end. It checks both boundary gaps and all interior gaps
+on each runner's monotonic clock. Simultaneous completions count once.
+A missing pressure workload, missing client timing or contradictory
+worker and machine claims fail the requested check. A successful command
+from a peer cannot fill the gap.
+
+Inspect `observation_window.pressure` for the longest gap, its endpoints,
+the largest difference between elapsed wall and monotonic time across
+successful pressure commands and whether the built-in size check applied.
+A custom command can succeed without writing any bytes. Verify actual
+space use separately. Use the [overlap option](#require-overlap-when-reviewing-a-recorded-run)
+to check client waits during pressure.
 
 ## Snapshot budgets
 

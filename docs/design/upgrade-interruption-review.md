@@ -1596,8 +1596,12 @@ UID and GID 61002 and no delegation. Missing or conflicting fields
 invalidate the observation. Both units must report `Restart=on-failure`,
 `RestartUSec=10s` and `KillMode=control-group`. A zero restart count
 only describes the period already observed. The restart delay and stop
-scope govern subsequent behavior. These checks do not establish the
-effective revocation exit settings. Delegation enabled alone cannot identify
+scope govern subsequent behavior. The node must also report exit code 77 alone in
+`SuccessExitStatus` and `RestartPreventExitStatus`. The helper reports
+both sets empty. Neither unit may force a restart for any exit status.
+Missing fields prevent confirmation. These settings prevent an automatic
+restart on a verified node revocation under the reviewed policy. An
+installed revocation and restart drill remains necessary. Delegation enabled alone cannot identify
 the controllers or prove exclusive service ownership.
 
 The hosted probe loads a temporary inactive node unit to check systemd
