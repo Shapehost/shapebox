@@ -514,9 +514,9 @@ establish the managed-role check.
   (source only); its off-site step is an operator hook with no destination.
 - A restore as the [managed role](#managed-postgresql-role) on an actual
   managed PostgreSQL service (tested on PostgreSQL 16.16 only).
-- Artifact verification cost at scale (full re-read of every referenced
-  logical byte); a sampled or parallel mode would be a separate, explicit
-  decision.
+- Measure full artifact verification at installed scale with the recovery
+  backend and the intended `--artifact-concurrency`. The default verifies
+  four publications in parallel. Sampling is unsupported.
 
 ## Managed PostgreSQL role
 

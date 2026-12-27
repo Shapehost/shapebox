@@ -20,6 +20,13 @@ production restore is credited.
   `verify-backup` and `restore` compare the backup's migration list with
   their own. A tool built for schema 103 refuses a schema 102 backup and
   vice versa. Restore with the matching release into a fresh installation.
+- **Backup identity.** Retain the SHA-256 of the completed `manifest.json`
+  with its backup name under independent custody. With the current tool,
+  pass that digest once as `--backup-manifest-sha256` to each applicable
+  command (`decrypt-backup`, `verify-backup`, `verify-key-bundle`,
+  `verify-restore` and `restore`). The flag is optional. Omitting it leaves
+  the recovery point unbound to your [independent record](../runbooks/disaster-recovery.md#backup-procedure).
+  Keep the manifest digest separate from the startup receipt digest below.
 - **[Customer preview reservations](upgrade.md#customer-preview-reservations-0104).**
   Schema 104 preserves customer registrations, origins and prior binding
   generations. Protect the backup as customer metadata. A restored claim
@@ -58,6 +65,13 @@ production restore is credited.
   for the life of the installation. Never remove it. To detect a stale
   substitute, [pin the exact receipt](../runbooks/disaster-recovery.md#pin-the-restore-receipt)
   with `recovery_receipt_sha256` after restore and before first startup.
+- **Release security floor.** The backup restores the database floor at
+  snapshot time. Later increases may be missing. A control plane below the
+  restored floor logs `below_security_floor` and continues if other startup
+  checks pass. Check the [release policy](../supported-versions.md#release-verification-and-installation)
+  separately and supply the independently reviewed `--min-security-epoch`
+  when verifying or extracting the release. A recovery receipt cannot
+  establish release freshness.
 - **What is not recovered.** RAM state of running machines, locally suspended
   checkpoints, and local disk snapshots. Only verified remote publications that
   the backup references are restorable.
