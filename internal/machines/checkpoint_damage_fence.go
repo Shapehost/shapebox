@@ -88,12 +88,13 @@ type CheckpointDamageFenceOperation struct {
 
 const checkpointDamageFenceColumns = "checkpoint_id,machine_id,node_id,project_id,resume_operation_id,challenge_id,class,operation_id,command_sha256,command,receipt,reason,disk_data_preserved,operator_disposal,COALESCE(deletion_operation_id,'')"
 
-func scanCheckpointDamageFence(row scanner) (CheckpointDamageFenceOperation, error) {
+func scanCheckpointDamageFence(row scanner, extra ...any) (CheckpointDamageFenceOperation, error) {
 	var f CheckpointDamageFenceOperation
 	var project, resumeID, challenge, class string
 	var command []byte
 	var receipt []byte
-	if e := row.Scan(&f.CheckpointID, &f.MachineID, &f.NodeID, &project, &resumeID, &challenge, &class, &f.OperationID, &f.CommandSHA256, &command, &receipt, &f.Notice.Reason, &f.Notice.DiskDataPreserved, &f.OperatorDisposal, &f.Deletion); e != nil {
+	dest := []any{&f.CheckpointID, &f.MachineID, &f.NodeID, &project, &resumeID, &challenge, &class, &f.OperationID, &f.CommandSHA256, &command, &receipt, &f.Notice.Reason, &f.Notice.DiskDataPreserved, &f.OperatorDisposal, &f.Deletion}
+	if e := row.Scan(append(dest, extra...)...); e != nil {
 		return f, e
 	}
 	if json.Unmarshal(command, &f.Command) != nil || f.CommandSHA256 == "" || f.Command.SHA256() != f.CommandSHA256 {

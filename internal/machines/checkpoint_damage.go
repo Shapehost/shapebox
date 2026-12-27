@@ -337,7 +337,7 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	if e = rows.Err(); e != nil {
 		return CheckpointDamageReport{}, e
 	}
-	fences, e := tx.QueryContext(ctx, `SELECT checkpoint_id,operation_id,challenge_id,class,reason,disk_data_preserved,operator_disposal,requested_at,completed_at,COALESCE(deletion_operation_id,'') FROM checkpoint_damage_fences WHERE machine_id=$1 ORDER BY requested_at,checkpoint_id LIMIT $2`, machine, limit)
+	fences, e := tx.QueryContext(ctx, `SELECT `+checkpointDamageFenceColumns+`,requested_at,completed_at FROM checkpoint_damage_fences WHERE machine_id=$1 ORDER BY requested_at,checkpoint_id LIMIT $2`, machine, limit)
 	if e != nil {
 		return CheckpointDamageReport{}, e
 	}
@@ -345,10 +345,19 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	for fences.Next() {
 		var f CheckpointDamageFenceSummary
 		var completed sql.NullTime
-		if e = fences.Scan(&f.CheckpointID, &f.OperationID, &f.ChallengeID, &f.Class, &f.Reason, &f.DiskDataPreserved, &f.OperatorDisposal, &f.RequestedAt, &completed, &f.DeletionOperationID); e != nil {
+		stored, err := scanCheckpointDamageFence(fences, &f.RequestedAt, &completed)
+		if err != nil {
 			fences.Close()
-			return CheckpointDamageReport{}, e
+			return CheckpointDamageReport{}, err
 		}
+		if completed.Valid != (stored.Result != nil) {
+			fences.Close()
+			return CheckpointDamageReport{}, ErrConflict
+		}
+		f.CheckpointID, f.OperationID = stored.CheckpointID, stored.OperationID
+		f.ChallengeID, f.Class = stored.Command.Observation.Probe.ChallengeID, stored.Command.Observation.Diagnosis.Class
+		f.Reason, f.DiskDataPreserved = stored.Notice.Reason, stored.Notice.DiskDataPreserved
+		f.OperatorDisposal, f.DeletionOperationID = stored.OperatorDisposal, stored.Deletion
 		f.RequestedAt = f.RequestedAt.UTC()
 		f.State, f.QuotaAttribution = "fencing", "project"
 		if completed.Valid {
