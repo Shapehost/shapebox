@@ -138,3 +138,30 @@ Do not combine separate interval samples into a viewer rate. Collect the
 windows with a later matching driver and control plane, recording the
 candidate identity alongside the measurements. The build alone supplies
 no installed cycles or graphics acceptance.
+
+## Candidate identity and collection limits on 27 December
+
+Readback of the candidate receipt matched the full SHA-256 above and
+identified `candidate-hFGtv916`. Both receiver and staging release
+summaries contain that name and have SHA-256
+`1d67d4933fd70a1a869c76785184856adcdb62908052ed15963b0131a5465d80`.
+This identifies the retained pair without rebuilding either disk.
+The [registration pins](../runbooks/release-n-lab02-install-tooling.md#pins-of-the-release-n-android-files-m6-s5)
+still describe a different build. Keep them unchanged until a fresh
+qualification confirms the effective initrd and the plan is reviewed.
+
+Before an installed pilot, review the driver, control plane and observer
+together against the [current procedure](../runbooks/android-managed-acceptance.md).
+The retained driver accepts any dial error for a configured ADB target.
+It cannot distinguish a refusal from an unreachable route. Require
+both address families on both ports, verified routes and ownership,
+and an explicit refusal for each endpoint.
+
+Do not collect host process evidence using the observer from `24de56d5d`.
+It can skip unreadable processes and include command lines in results.
+The [observer](../../scripts/lab/android_acceptance_observer.py) at
+`947a585cb` reports matching PIDs and rejects incomplete live-process
+reads. Its SHA-256 is
+`09a5d221e17da965dea88c941bc28894cd90a0c67e9ad8639a16f6cb5574a9fd`.
+Compatibility and installed checks remain outstanding. A prior build
+or a redacted report cannot establish M6-05.

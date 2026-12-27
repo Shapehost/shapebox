@@ -13977,3 +13977,17 @@ after the lower limit readback and supplies the replacement on the next
 status read after restore. Both runbooks pin the same reviewed test bytes.
 The host payload and refusal on restore failure are unchanged. Hosted
 replay remains pending.
+
+## Plan custody and supervised exchange on 27 December
+
+At `4d84a52fe` the HTTPS fixture challenges ordinary plan and pre-apply
+signatures separately after authenticated export. Paired review checks
+the signed plan and refuses a qualified request without an independent
+client. The plan and workspace digests are synthetic. The supervised
+pipe fixture exchanges a synthetic proposal and receipt and requires
+rejection of one extra response byte. Both additions await CI.
+
+The [G2 review](../../reports/g2-integration-delta-2026-12-27.md)
+accounts for 75 changed rows through `947a585cb`. The [candidate readback](../../reports/android-builder-2026-12-26.md#candidate-identity-and-collection-limits-on-27-december)
+identifies the retained disks and separates the older driver's limits
+from the current collection requirements. Registration remains held.
