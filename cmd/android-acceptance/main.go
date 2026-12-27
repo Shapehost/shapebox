@@ -267,7 +267,43 @@ func revision() string {
 	return "unknown"
 }
 
-func run(args []string, stdin *os.File, stdout io.Writer) error {
+type acceptanceSession struct {
+	role   string
+	client *userclient.Client
+}
+
+// Each acquired session gets one independent cleanup budget, even if the
+// run was canceled or login failed after receiving a valid session.
+func endSessions(ctx context.Context, sessions []acceptanceSession, report *androidacceptance.Report) error {
+	var result error
+	for _, s := range sessions {
+		logout, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		err := s.client.Logout(logout)
+		cancel()
+		s.client.Close()
+		observed := "logout acknowledged and local session cleared"
+		id := "logout_" + s.role
+		if err != nil {
+			observed = "session cleanup unconfirmed"
+			failure := id + ": " + observed
+			result = errors.Join(result, errors.New(failure))
+			if report != nil {
+				report.Passed = false
+				report.Failures = append(report.Failures, failure)
+			}
+		}
+		if report != nil {
+			report.FinishedAt = time.Now()
+			report.Assertions = append(report.Assertions, androidacceptance.Assertion{
+				ID: id, Scenario: "session cleanup", Expected: "server logout and local invalidation", Passed: err == nil, Observed: observed,
+				AtSecond: report.FinishedAt.Sub(report.StartedAt).Seconds(),
+			})
+		}
+	}
+	return result
+}
+
+func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 	if len(args) > 0 && args[0] == "review-clock" {
 		return reviewClock(args[1:], stdin, stdout)
 	}
@@ -334,6 +370,12 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var sessions []acceptanceSession
+	defer func() {
+		if len(sessions) > 0 {
+			result = errors.Join(result, endSessions(ctx, sessions, nil))
+		}
+	}()
 	open := func(sub, email, password string) (*userclient.Client, error) {
 		c, e := userclient.Open(userclient.Config{Origin: cfg.Origin, StateDirectory: filepath.Join(*stateDir, sub), CAFile: cfg.CAFile})
 		if e != nil {
@@ -341,8 +383,13 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 		}
 		login, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if e = c.Login(login, email, password); e != nil {
+		e = c.Login(login, email, password)
+		if e == nil || !c.LoginExpiresAt().IsZero() {
+			sessions = append(sessions, acceptanceSession{sub, c})
+		} else {
 			c.Close()
+		}
+		if e != nil {
 			return nil, fmt.Errorf("%s login: %w", sub, e)
 		}
 		return c, nil
@@ -351,12 +398,10 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	if e != nil {
 		return e
 	}
-	defer operator.Close()
 	foreign, e := open("foreign", cfg.ForeignEmail, foreignPassword)
 	if e != nil {
 		return e
 	}
-	defer foreign.Close()
 	var id [16]byte
 	rand.Read(id[:])
 	runID := "android-accept-" + hex.EncodeToString(id[:6])
@@ -386,20 +431,21 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 		},
 	}
 	report := d.Run(ctx)
-	encoded, _ := json.MarshalIndent(report, "", "  ")
+	acquired := sessions
+	sessions = nil
+	cleanup := endSessions(ctx, acquired, report)
+	if cleanup != nil {
+		defer func() { result = errors.Join(result, cleanup) }()
+	}
+	encoded, e := json.MarshalIndent(report, "", "  ")
+	if e != nil {
+		return e
+	}
 	if e = os.WriteFile(filepath.Join(*outDir, "report.json"), append(encoded, '\n'), 0600); e != nil {
 		return e
 	}
 	if e = os.WriteFile(filepath.Join(*outDir, "report.md"), []byte(report.Markdown()), 0600); e != nil {
 		return e
-	}
-	// Invalidate both sessions server-side; the state directory then holds no live credential.
-	for _, c := range []*userclient.Client{operator, foreign} {
-		logout, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		if e := c.Logout(logout); e != nil {
-			fmt.Fprintln(os.Stderr, "android-acceptance: logout failed; remove the state directory after review:", e)
-		}
-		cancel()
 	}
 	fmt.Fprintf(stdout, "run %s passed=%t assertions=%d failures=%d cycles=%d report=%s\n", report.RunID, report.Passed, len(report.Assertions), len(report.Failures), len(report.Cycles), filepath.Join(*outDir, "report.json"))
 	if !report.Passed {
