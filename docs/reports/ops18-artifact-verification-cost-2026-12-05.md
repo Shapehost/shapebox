@@ -200,7 +200,7 @@ check; no WAN provider was measured.
   documents that today.
 - **Scheduled restore-check window: not applicable.** Artifact verification is not in
   the scheduled run (above). The DR runbook's "verify integrity and full artifact
-  readability at any time" (`docs/runbooks/disaster-recovery.md:102-104`) is manual and
+  readability at any time" (`docs/runbooks/disaster-recovery.md:128-131`) is manual and
   has no deadline. The time a full verification takes is the same as in the table.
 - **Limiting resource:** one verifier core on fast stores, and serial per-GET latency
   on remote ones. It is never memory. Memory is bounded by about 80 MiB, plus at most
