@@ -399,6 +399,16 @@ jobs:
           for name in TestTeardown{SessionHandoff,HTTPSApprovals}{,/ordinary_assignment,/authorized} TestTeardownApprovalSessions{,/future_requester,/future_second,/stale_authentication,/fresh_pair}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
+      - name: Require exact restart reservations and fresh cleanup authority
+        if: matrix.suite == 'machines'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(RestartRequiresExactStoppedReservation|CleanupGrantOverlapExpiry)$' ./internal/machines 2>&1 | tee "$result"
+          for name in TestRestartRequiresExactStoppedReservation{,/cpu,/memory,/disk,/released_disk} TestCleanupGrantOverlapExpiry{,/stop_machine,/stop_operation,/delete_machine,/delete_operation}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Require large pool placement and serialized start grants
         if: matrix.suite == 'machines'
         run: |

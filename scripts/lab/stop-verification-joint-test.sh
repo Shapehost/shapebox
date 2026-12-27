@@ -81,6 +81,7 @@ launch_tests=(
   LaunchWorkspaceCancellation RuntimeCgroupLimitCancellation
   FleetCanceledCreateReservations FleetCanceledRestartRoute FleetCanceledSnapshotRestoreRoute
   AuthorizedStopCancellationDuringGuestDrain PersistentLaunchContexts PersistentLaunchBudgetNotRenewed
+  PersistentLaunchFinalInspection FailedLiveLaunchCleanupRetry
   RestartDisconnectDuringHandoff RestartDeadlineDuringHandoff RestartHandoffPreservesBothRetainedImages
   RestartPartialPairRebuildAndCommittedRetirementRecovery SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords
 )
@@ -93,6 +94,7 @@ for name in "${launch_tests[@]}" \
   FleetCanceledCreateReservations/{before_admission,during_admission,retry_existing_route} \
   FleetCanceledSnapshotRestoreRoute/{none,routed} AuthorizedStopCancellationDuringGuestDrain/{file,job,exec} \
   PersistentLaunchBudgetNotRenewed/{grant,service,local} RestartDisconnectDuringHandoff/{retry,changed_command,other_successor} \
+  PersistentLaunchFinalInspection/{grant_deadline,service_shutdown,caller_disconnect} \
   RestartDeadlineDuringHandoff/{grant_root,grant_data,service_root,service_data} \
   RestartPartialPairRebuildAndCommittedRetirementRecovery/{partial-pair,partial-retirement} \
   SnapshotRestoreTornRouteRemovedOnlyBeforeLaterRecords/{canceled,torn,owner-workspace-exists,reference-exists} \
