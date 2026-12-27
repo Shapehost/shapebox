@@ -168,6 +168,12 @@ def require(condition, message):
         raise Refused(message)
 
 
+def check_verifier_mode(mode):
+    # The independent digest covers bytes only, not execution permissions.
+    unsafe = stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX | stat.S_IWGRP | stat.S_IWOTH
+    require(mode & stat.S_IXUSR and not mode & unsafe, 'unsafe host verifier permissions')
+
+
 def sha_file(path):
     h = hashlib.sha256()
     with open(path, 'rb') as stream:
@@ -552,7 +558,9 @@ def verify_outputs(cfg, run, verifier_sha, listing, *, previous=None):
     if run.dry_run:
         release_verify(cfg, run, shapebox)
         return None
-    require(shapebox.is_file() and not shapebox.is_symlink(), cfg.platform + ' shapebox missing: %s' % shapebox)
+    info = shapebox.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'invalid host verifier: %s' % shapebox)
+    check_verifier_mode(info.st_mode)
     require(verifier_sha == sha_file(shapebox), cfg.platform + ' shapebox differs from build digest')
     check_build_results(cfg)
     builds = compare_builds(r, flat=True)
