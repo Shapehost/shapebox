@@ -1501,8 +1501,7 @@ Only a matching stopped observation with cleanup and shutdown evidence
 for that stop may replace it. A saved proof goes directly to reporting.
 An intent alone needs a new grant for the same stop.
 
-Production scheduling remains disabled pending interruption recovery
-and installed proof.
+Startup delivery and installed qualification remain pending.
 
 ### Authorized shutdown of the managed successor
 
@@ -1543,7 +1542,7 @@ fall back to ordinary stop or inspect.
 Both endpoints require the startup digest and a matching terminal
 observation with shutdown evidence for this stop. A lost reply leaves
 the node intent pending. Registration alone does not dispatch work.
-Restart reconciliation, scheduling and installed proof remain open.
+Helper restart reconciliation and installed proof remain open.
 
 ### Retrying saved stop evidence
 
@@ -1557,5 +1556,26 @@ work. Preserve the existing time reserved for recovery probes.
 
 Only an already saved proof can reach reporting through this sweep.
 An intent alone stays pending. The sweep cannot request a guest stop,
-adopt a helper journal or remove a record. Initial shutdown scheduling
-and recovery after an interrupted helper write remain separate work.
+adopt a helper journal or remove a record. A separate worker handles initial shutdown. An interrupted helper write
+stays on hold.
+
+### Dispatching a pending recovery stop
+
+With lifecycle reconciliation enabled, the node queues an operation
+and startup digest only after checking desired state and finding no
+saved proof. Require canonical bytes for version 2 records. A second
+status field could otherwise hide a saved terminal observation. Leave
+ambiguous records untouched and refuse dispatch.
+
+The queue holds up to 1024 owners and deduplicates by operation.
+Every two seconds the [worker](../../internal/nodeclient/checkpoint_damage_stop.go)
+tries the lifecycle lock and takes at most one entry. Remove that hint
+before the attempt so another owner can progress. Reopen the accepted
+startup and match its digest. Fetch fresh desired state and, if the
+proof is still absent, a new stop grant. Bound the attempt to 140
+seconds. After restart the lifecycle sweep rebuilds hints from durable
+evidence. Only the original helper can confirm its managed session.
+
+The startup receipt still needs production delivery before a fresh
+installation can populate the accepted inventory. Keep helper restart
+and installed recovery on hold.

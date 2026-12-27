@@ -122,6 +122,25 @@ func TestDamageStopReplay(t *testing.T) {
 		if err := c.saveStop(s); err != nil {
 			t.Fatal(err)
 		}
+		path := filepath.Join(c.cfg.StateDirectory, "runtime-stops", v.OperationID+".json")
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		damaged := append(bytes.Clone(raw[:len(raw)-1]), []byte(`,"status":null}`)...)
+		if err = os.WriteFile(path, damaged, 0600); err != nil {
+			t.Fatal(err)
+		}
+		c.damageStopQueue = nil
+		if flush(c) == nil || len(c.damageStopQueue) != 0 || observations.Load() != 0 {
+			t.Fatal("ambiguous proof queued")
+		}
+		if got, e := os.ReadFile(path); e != nil || !bytes.Equal(got, damaged) {
+			t.Fatal("changed damaged proof", e)
+		}
+		if err = os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
 		mismatch.Store(true)
 		if flush(c) == nil || observations.Load() != 0 {
 			t.Fatal("wrong assignment")

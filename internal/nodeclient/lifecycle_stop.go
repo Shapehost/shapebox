@@ -1,6 +1,7 @@
 package nodeclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -133,6 +134,13 @@ func readBoundStopAt(dir *os.File, op string, valid func(stopState) bool) (stopS
 	}
 	if decodeCommandFile(raw, &s) != nil || !valid(s) {
 		return stopState{}, false, errors.New("invalid stop journal binding")
+	}
+	// A duplicate status:null must never downgrade a proof to an intent.
+	if s.Version == 2 {
+		canonical, err := json.Marshal(s)
+		if err != nil || !bytes.Equal(raw, canonical) {
+			return stopState{}, false, errors.New("noncanonical recovery stop")
+		}
 	}
 	if e := syncJournal(dir); e != nil {
 		return stopState{}, false, e

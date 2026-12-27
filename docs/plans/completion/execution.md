@@ -16441,3 +16441,17 @@ Hosted Linux must run `TestDamageStopReplay` through the lifecycle
 entry point with an empty inbox. Require refusal of intent alone,
 unchanged evidence after lost replies, durable completion after
 reopen and no helper calls. This does not qualify installed recovery.
+
+### 27 December 2026 · Pending recovery shutdown dispatch
+
+The [node agent](../../../cmd/node-agent/main.go) now starts and joins
+a separate stop worker during lifecycle reconciliation. Local dispatch
+and binding tests passed ten runs under race. Linux amd64 node tests
+compiled and vet passed for the node client and agent.
+
+Local journal execution stopped at the Linux openat2 requirement.
+Hosted Linux must run the journal, delivery, dispatch and replay tests.
+Check refusal of duplicate status fields without changing the file,
+a separate shutdown deadline, fresh grants after reopening and no
+dispatch for a saved proof. Startup receipt delivery, helper restart
+and installed qualification remain open.

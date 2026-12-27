@@ -160,7 +160,8 @@ type Client struct {
 	runtimeExec             RuntimeExec
 	lifecycleCursor         string
 	lifecyclePriorityCursor string
-	damageStopCursor        string // lifecycleMu
+	damageStopCursor        string           // lifecycleMu
+	damageStopQueue         []damageStopHint // lifecycleMu
 	runtimeAuthorizedStop   RuntimeAuthorizedStop
 	runtimeDamageStop       damageStopHelper
 	runtimeLookup           RuntimeLookup

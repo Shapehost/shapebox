@@ -110,6 +110,10 @@ func TestDamageStopDelivery(t *testing.T) {
 				}
 			}
 			helper := func(ctx context.Context, socket string, actual hostruntime.CheckpointDamageRecoveryResult, g executiongrant.Grant, op string) (hostruntime.PersistentStatus, error) {
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > 140*time.Second || time.Until(deadline) < 90*time.Second {
+					t.Fatal("wrong helper budget")
+				}
 				calls++
 				if socket != "fixture" || actual.SHA256() != r.SHA256() || op != stop || executiongrant.VerifyStopFor(signer.PublicKey(), g, v.CommandSHA256, source.NodeID, id.NodeGenerationSHA256, v.OperationID, op, time.Now()) != nil {
 					t.Fatal("incorrect helper binding")
@@ -144,7 +148,17 @@ func TestDamageStopDelivery(t *testing.T) {
 					}
 				}
 				c.SetRuntimeDamageStop(helper)
-				err = c.deliverDamageStop(t.Context(), v.OperationID)
+				c.lifecycleMu.Lock()
+				err = c.retryDamageStopsLocked(t.Context())
+				c.lifecycleMu.Unlock()
+				if i < 9 {
+					if !errors.Is(err, errDamageStopPending) || len(c.damageStopQueue) != 1 {
+						t.Fatal("missing dispatch", i, err)
+					}
+					err = c.dispatchDamageStop(t.Context())
+				} else if len(c.damageStopQueue) != 0 {
+					t.Fatal("queued saved proof")
+				}
 			}()
 			s, exists, e := c.readDamageStop(r, stop)
 			if e != nil || errors.Is(err, fault) != (want.failSync != 0) || (err == nil) != (want.completions != 0) ||
@@ -212,4 +226,32 @@ func TestDamageStopBinding(t *testing.T) {
 
 func damageStopShutdown(v hostruntime.PersistentStatus, stop string) *hostruntime.ShutdownEvidence {
 	return &hostruntime.ShutdownEvidence{Version: 1, StopOperationID: stop, StartOperationID: v.OperationID, StartCommandSHA256: v.CommandSHA256, GuestBootID: v.GuestBootID, ProcessExited: true, Forced: true, Outcome: "forced_termination"}
+}
+
+func TestDamageStopDispatch(t *testing.T) {
+	c := &Client{}
+	if err := c.dispatchDamageStop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a, b := damageStopHint{"first", "a"}, damageStopHint{"second", "b"}
+	c.lifecycleMu.Lock()
+	c.queueDamageStopLocked(a)
+	c.queueDamageStopLocked(a)
+	c.queueDamageStopLocked(b)
+	if c.dispatchDamageStop(t.Context()) != nil || len(c.damageStopQueue) != 2 {
+		t.Fatal("busy worker changed queue")
+	}
+	c.lifecycleMu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if !errors.Is(c.dispatchDamageStop(ctx), context.Canceled) || len(c.damageStopQueue) != 2 {
+		t.Fatal("canceled dispatch")
+	}
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	failures := 0
+	c.RunDamageStopWorker(ctx, func() { failures++; cancel() })
+	if failures != 1 || len(c.damageStopQueue) != 1 || c.damageStopQueue[0] != b {
+		t.Fatal("failed owner blocked queue")
+	}
 }

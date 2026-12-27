@@ -94,7 +94,7 @@ case "${1:-}" in
     pattern+='|^TestPublication(WorkerStorageFullRedactionAndRetry|StorageFullHeartbeatBudget)$'
     pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate|RestoreLostSealReportAndLookup|RestoreDelayedTerminal|RestoreTerminalAfterRelease|RestoreTerminalAcknowledgement)$'
     pattern+='|^TestRuntimeReport(StopBinding(Compatible)?|AppliedStopAfterRestart)$'
-    pattern+='|^TestDamage(StartupJournal|StopJournal|StopReplay|StopDelivery|StopBinding)$'
+    pattern+='|^TestDamage(StartupJournal|StopJournal|StopReplay|StopDelivery|StopDispatch|StopBinding)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
@@ -136,6 +136,7 @@ case "${1:-}" in
       TestDamageStopJournal
       TestDamageStopReplay
       TestDamageStopDelivery
+      TestDamageStopDispatch
       TestDamageStopBinding
       TestRuntimeReportStopBinding
       TestRuntimeReportStopBinding/{stop,drain,lookup}/{foreign_stop,different_timestamp,missing_shutdown}

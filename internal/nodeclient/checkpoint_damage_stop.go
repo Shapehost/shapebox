@@ -25,7 +25,7 @@ func (c *Client) flushDamageStopLocked(ctx context.Context, r hostruntime.Checkp
 		return err
 	}
 	if !ok || s.Status == nil {
-		return errors.New("missing recovery stop proof")
+		return errDamageStopPending
 	}
 	if s.Completion != nil {
 		return nil
@@ -82,6 +82,9 @@ func (c *Client) retryDamageStopsLocked(ctx context.Context) error {
 		attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err = c.reconcileDamageStopLocked(attempt, records[id], nil)
 		cancel()
+		if errors.Is(err, errDamageStopPending) {
+			c.queueDamageStopLocked(damageStopHint{id, records[id].SHA256()})
+		}
 		if err != nil {
 			failures = append(failures, err)
 		}
@@ -93,13 +96,37 @@ func (c *Client) retryDamageStopsLocked(ctx context.Context) error {
 // trust and match the original managed child before committing a stop.
 type damageStopHelper func(context.Context, string, hostruntime.CheckpointDamageRecoveryResult, executiongrant.Grant, string) (hostruntime.PersistentStatus, error)
 
+var errDamageStopPending = errors.New("missing recovery stop proof")
+
+// Hints are volatile. The next lifecycle pass can rebuild them from
+// fresh desired state. Keep one slot per owner and bound stale entries.
+type damageStopHint struct{ operation, startup string }
+
+func (c *Client) queueDamageStopLocked(h damageStopHint) {
+	for _, q := range c.damageStopQueue {
+		if q.operation == h.operation {
+			return
+		}
+	}
+	if len(c.damageStopQueue) < 1024 {
+		c.damageStopQueue = append(c.damageStopQueue, h)
+	}
+}
+
 // A full shutdown has a separate budget from the short replay sweep.
-// Select the accepted result locally. An inbox command cannot supply it.
-func (c *Client) deliverDamageStop(ctx context.Context, operation string) error {
-	c.lifecycleMu.Lock()
-	helper := c.runtimeDamageStop
+// Pop before attempting so a failing owner cannot block later entries.
+func (c *Client) dispatchDamageStop(ctx context.Context) error {
+	if !c.lifecycleMu.TryLock() {
+		return nil
+	}
 	defer c.lifecycleMu.Unlock()
-	if helper == nil || c.cfg.HelperSocket == "" || !qualificationHex32.MatchString(operation) {
+	if err := ctx.Err(); err != nil || len(c.damageStopQueue) == 0 {
+		return err
+	}
+	h := c.damageStopQueue[0]
+	c.damageStopQueue = c.damageStopQueue[1:]
+	helper := c.runtimeDamageStop
+	if helper == nil || c.cfg.HelperSocket == "" || !qualificationHex32.MatchString(h.operation) {
 		return errors.New("invalid recovery stop configuration")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 140*time.Second)
@@ -108,11 +135,28 @@ func (c *Client) deliverDamageStop(ctx context.Context, operation string) error 
 	if err != nil {
 		return err
 	}
-	r, ok := records[operation]
-	if !ok {
-		return errors.New("missing accepted recovery")
+	r, ok := records[h.operation]
+	if !ok || h.startup != r.SHA256() {
+		return errors.New("changed accepted recovery")
 	}
 	return c.reconcileDamageStopLocked(ctx, r, helper)
+}
+
+// RunDamageStopWorker never treats a hint as authority. Recheck the
+// local startup, desired assignment and signed grant on every attempt.
+func (c *Client) RunDamageStopWorker(ctx context.Context, onError func()) {
+	for ctx.Err() == nil {
+		if err := c.dispatchDamageStop(ctx); err != nil && ctx.Err() == nil && onError != nil {
+			onError()
+		}
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
 }
 
 func (c *Client) reconcileDamageStopLocked(ctx context.Context, r hostruntime.CheckpointDamageRecoveryResult, helper damageStopHelper) error {

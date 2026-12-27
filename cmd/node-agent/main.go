@@ -567,6 +567,17 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
+			client.RunDamageStopWorker(workerCtx, observability.onWorkerError("checkpoint", func() {
+				fmt.Fprintln(os.Stderr, "Recovery shutdown incomplete. Retaining evidence for reconciliation.")
+			}))
+		}()
+		defer func() { cancelWorker(); <-workerDone }()
+	}
+	if args[0] == "run" && cfg.LifecycleReconciliation {
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
 			client.RunCheckpointWorker(workerCtx, observability.onWorkerError("checkpoint", func() {
 				fmt.Fprintln(os.Stderr, "Checkpoint reconciliation incomplete; retaining exact durable operation for retry")
 			}))
