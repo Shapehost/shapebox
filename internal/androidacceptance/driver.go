@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/androidops"
@@ -425,6 +427,41 @@ func errText(e error, ok string) string {
 	return ok
 }
 
+// ValidADBTargets checks the runbook coverage before creating a machine.
+// The operator must still verify ownership and routes from the vantage point.
+func ValidADBTargets(targets []string) bool {
+	pairs := make(map[netip.Addr]uint8)
+	var v4, v6 bool
+	for _, target := range targets {
+		ap, err := netip.ParseAddrPort(target)
+		ip := ap.Addr()
+		if err != nil || ip.Zone() != "" || ip.Is4In6() || !ip.IsGlobalUnicast() {
+			return false
+		}
+		var bit uint8
+		switch ap.Port() {
+		case 5037:
+			bit = 1
+		case 5555:
+			bit = 2
+		default:
+			return false
+		}
+		if pairs[ip]&bit != 0 {
+			return false
+		}
+		pairs[ip] |= bit
+		v4 = v4 || ip.Is4()
+		v6 = v6 || ip.Is6()
+	}
+	for _, bits := range pairs {
+		if bits != 3 {
+			return false
+		}
+	}
+	return v4 && v6
+}
+
 // Run executes the complete sequence and always returns a finished report.
 func (d *Driver) Run(ctx context.Context) *Report {
 	d.Config.defaults()
@@ -453,6 +490,12 @@ func (d *Driver) Run(ctx context.Context) *Report {
 	sum := sha256.Sum256(d.Config.APK)
 	if d.Config.Cycles < 1 || len(d.Config.APK) == 0 || hex.EncodeToString(sum[:]) != d.Config.APKSHA256 {
 		d.check("config", "configuration", "at least one cycle and the pinned probe APK bytes", false, fmt.Sprintf("cycles=%d apk_sha256=%s", d.Config.Cycles, hex.EncodeToString(sum[:])))
+		d.r.finish(d.Now())
+		return d.r
+	}
+	d.Config.ExternalADBTargets = slices.Clone(d.Config.ExternalADBTargets)
+	if d.Ports == nil || !ValidADBTargets(d.Config.ExternalADBTargets) {
+		d.check("config", "configuration", "both ADB ports on IPv4 and IPv6", false, "invalid external ADB coverage")
 		d.r.finish(d.Now())
 		return d.r
 	}
@@ -822,12 +865,18 @@ func (d *Driver) stepNegatives(ctx context.Context) error {
 	}
 	d.exposure(ctx, d.source, "M6-05.adb_loopback_only")
 	d.privilege(ctx, d.source, "M6-05.privilege_inside_microvm")
-	if len(d.Config.ExternalADBTargets) == 0 {
-		d.check("M6-05.no_public_adb", "public ADB reachability", "at least one external vantage target configured", false, "none configured")
-	}
 	for _, target := range d.Config.ExternalADBTargets {
 		e := d.Ports.Dial(ctx, target)
-		d.check("M6-05.no_public_adb", "public ADB reachability", "TCP connect to "+target+" fails", e != nil, errText(e, "connected"))
+		// Local network failures, deadline expiry and cancellation do not
+		// demonstrate that a reachable node refused the connection.
+		refused := ctx.Err() == nil && errors.Is(e, syscall.ECONNREFUSED)
+		observed := "inconclusive"
+		if refused {
+			observed = "connection refused"
+		} else if e == nil {
+			observed = "connected"
+		}
+		d.check("M6-05.no_public_adb", "public ADB reachability", "TCP refusal from "+target, refused, observed)
 	}
 	// Negative checks never change device state; continue regardless.
 	return nil

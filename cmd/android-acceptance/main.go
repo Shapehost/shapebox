@@ -178,8 +178,8 @@ func loadConfig(path string) (Config, []byte, error) {
 		return c, nil, fmt.Errorf("config: cycles must be 1..%d (2 for M6 two-cycle, 100 for M0-10)", maxCycles)
 	case c.OperatorEmail == "" || c.ForeignEmail == "" || c.OperatorEmail == c.ForeignEmail:
 		return c, nil, errors.New("config: distinct operator_email and foreign_email required")
-	case len(c.ExternalADBTargets) == 0:
-		return c, nil, errors.New("config: at least one external_adb_targets host:port required")
+	case !androidacceptance.ValidADBTargets(c.ExternalADBTargets):
+		return c, nil, errors.New("config: external_adb_targets must pair ports 5037 and 5555 on IPv4 and IPv6 literals")
 	}
 	apk, e := privateRead(c.APK, 64<<20)
 	if e != nil {

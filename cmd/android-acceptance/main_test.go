@@ -21,7 +21,7 @@ func fixture(t *testing.T, mutate func(map[string]any)) string {
 	os.WriteFile(filepath.Join(dir, "observer"), observer, 0700)
 	cfg := map[string]any{"origin": "https://cp.lab.test", "project": "p1", "template_id": "t1", "apk": filepath.Join(dir, "probe.apk"), "apk_sha256": sum(apk),
 		"cycles": 2, "observer": filepath.Join(dir, "observer"), "observer_sha256": sum(observer), "operator_email": "op@example.test", "foreign_email": "foreign@example.test",
-		"external_adb_targets": []string{"192.0.2.10:1"}}
+		"external_adb_targets": []string{"192.0.2.10:5555", "192.0.2.10:5037", "[2001:db8::10]:5555", "[2001:db8::10]:5037"}}
 	if mutate != nil {
 		mutate(cfg)
 	}

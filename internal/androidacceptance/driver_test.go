@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1172,7 +1173,13 @@ func (p fakePorts) Dial(ctx context.Context, _ string) error {
 	if p.w.on("public_adb") {
 		return nil
 	}
-	return errors.New("connection refused")
+	if p.w.on("adb_timeout") {
+		return context.DeadlineExceeded
+	}
+	if p.w.on("adb_route") {
+		return syscall.ENETUNREACH
+	}
+	return fmt.Errorf("dial: %w", syscall.ECONNREFUSED)
 }
 
 var probeAPK = []byte("probe apk bytes")
@@ -1180,7 +1187,7 @@ var probeAPK = []byte("probe apk bytes")
 func driver(w *world, cycles int) *Driver {
 	sum := sha256.Sum256(probeAPK)
 	d := &Driver{API: fakeAPI{w}, Foreign: fakeForeign{w}, Observer: fakeObserver{w}, Ports: fakePorts{w}, RunID: "android-accept-test0001",
-		Config: Config{Project: fixtureProject, TemplateID: "tmpl", APK: probeAPK, APKSHA256: hex.EncodeToString(sum[:]), Cycles: cycles, ExternalADBTargets: []string{"192.0.2.1:1"}},
+		Config: Config{Project: fixtureProject, TemplateID: "tmpl", APK: probeAPK, APKSHA256: hex.EncodeToString(sum[:]), Cycles: cycles, ExternalADBTargets: []string{"192.0.2.10:5555", "192.0.2.10:5037", "[2001:db8::10]:5555", "[2001:db8::10]:5037"}},
 		Now:    func() time.Time { return w.now },
 		Sleep: func(ctx context.Context, d time.Duration) error {
 			if e := ctx.Err(); e != nil {
@@ -1314,6 +1321,8 @@ var failureCases = []struct {
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_other_container": -1}},
 	{"M6-05.privilege_inside_microvm", map[string]int{"privilege_observer": -1}},
 	{"M6-05.no_public_adb", map[string]int{"public_adb": -1}},
+	{"M6-05.no_public_adb", map[string]int{"adb_timeout": -1}},
+	{"M6-05.no_public_adb", map[string]int{"adb_route": -1}},
 	{"M6-03.source_identity", map[string]int{"identity": 1}},
 	{"M6-03.source_identity", map[string]int{"identity_other_runtime": 1}},
 	{"M6-03.fork_identity", map[string]int{"identity_other_runtime": 2}},
@@ -1948,5 +1957,22 @@ func TestForkProbeUninstall(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExternalADBCoverage(t *testing.T) {
+	good := []string{"192.0.2.10:5555", "192.0.2.10:5037", "[2001:db8::10]:5555", "[2001:db8::10]:5037"}
+	if !ValidADBTargets(good) {
+		t.Fatal("valid paired targets refused")
+	}
+	for _, bad := range [][]string{nil, good[:2], good[2:], good[:3], append(slices.Clone(good), good[0]), append(slices.Clone(good), "192.0.2.11:5555")} {
+		if ValidADBTargets(bad) {
+			t.Fatal("incomplete or duplicate targets")
+		}
+	}
+	for _, bad := range []string{"localhost:5555", "127.0.0.1:5555", "[::1]:5555", "192.0.2.10:1", "[::ffff:192.0.2.10]:5555", "0.0.0.0:5555", "[fe80::1%lo]:5555", "192.0.2.10"} {
+		if ValidADBTargets(append([]string{bad}, good[1:]...)) {
+			t.Fatal("invalid address accepted", bad)
+		}
 	}
 }
