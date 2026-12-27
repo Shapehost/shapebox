@@ -14221,3 +14221,17 @@ whole sweep. The Chromium fixture checks login rotation, project access
 changes and navigation. Its six upgrade rows are synthetic. Both the
 Linux and browser suites await hosted results. No lab, teardown or
 membership change is authorized by these tests.
+
+## Hosted administrator and DATA checks on 27 December
+
+At `26d4887f8` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52039057414/job/160903280309)
+passed the audit package with the administrator guard pointing at
+`releaseTeardownExportWindow`. The [isolated inventory job](https://github.com/Shapehost/shapebox/actions/runs/52039057348/job/160903350896)
+verified refusal after demotion and success after restoration in both
+the detached and extended scenarios.
+
+At `9d5e684b4` the [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/52042084476/job/160912924288)
+reported the original DATA descriptor held through final host observations
+in all three service comparisons. The HTTPS approval case completed
+241 issuer and 122 service challenges, including the demotion refusal
+and restoration. These results precede the service UID TLS relay.
