@@ -137,7 +137,7 @@ func (d *Driver) waitDurable(ctx context.Context, v Viewer, want DurableScreen) 
 	var s DurableScreen
 	var f *Frame
 	previous := ""
-	_, e := d.wait(ctx, d.Config.UITimeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, d.Config.UITimeout, func(ctx context.Context) (bool, string, error) {
 		var e error
 		if f, e = d.readFrame(ctx, v); e != nil {
 			return false, "", e

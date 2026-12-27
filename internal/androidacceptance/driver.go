@@ -111,25 +111,41 @@ func (d *Driver) trackMachine(m machines.Machine) {
 
 // wait polls probe until it reports done, its deadline passes or it errors.
 // Read errors fail closed: they are returned, never silently re-polled.
-func (d *Driver) wait(ctx context.Context, timeout time.Duration, probe func() (bool, string, error)) (string, error) {
+func (d *Driver) wait(ctx context.Context, timeout time.Duration, probe func(context.Context) (bool, string, error)) (string, error) {
 	end := d.Now().Add(timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	last := "not observed"
+	check := func() (time.Duration, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		remaining := end.Sub(d.Now())
+		if remaining <= 0 {
+			return 0, fmt.Errorf("deadline %s exceeded; last observed %s: %w", timeout, last, context.DeadlineExceeded)
+		}
+		return remaining, nil
+	}
 	for {
-		done, observed, e := probe()
+		if _, err := check(); err != nil {
+			return last, err
+		}
+		done, observed, err := probe(ctx)
 		if observed != "" {
 			last = observed
 		}
-		if e != nil {
-			return last, e
+		if err != nil {
+			return last, err
+		}
+		remaining, err := check()
+		if err != nil {
+			return last, err
 		}
 		if done {
 			return last, nil
 		}
-		if !d.Now().Before(end) {
-			return last, fmt.Errorf("deadline %s exceeded; last observed %s", timeout, last)
-		}
-		if e := d.Sleep(ctx, d.Config.PollInterval); e != nil {
-			return last, e
+		if err := d.Sleep(ctx, min(remaining, d.Config.PollInterval)); err != nil {
+			return last, err
 		}
 	}
 }
@@ -138,7 +154,7 @@ var terminalMachine = []string{"deleted", "recovery_required", "resume_refused",
 
 func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time.Duration, cleanup bool) (machines.Machine, error) {
 	var m machines.Machine
-	_, e := d.wait(ctx, timeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, timeout, func(ctx context.Context) (bool, string, error) {
 		var e error
 		if m, e = d.API.Machine(ctx, id); e != nil {
 			return false, "", e
@@ -160,7 +176,7 @@ var badCheckpoint = []string{"aborting", "aborted", "resume_retiring", "resume_r
 
 func (d *Driver) waitCheckpoint(ctx context.Context, id, state string, resume *machines.Command) (machines.CheckpointOperation, error) {
 	var c machines.CheckpointOperation
-	_, e := d.wait(ctx, d.Config.CheckpointTimeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, d.Config.CheckpointTimeout, func(ctx context.Context) (bool, string, error) {
 		var e error
 		if c, e = d.API.Checkpoint(ctx, id); e != nil {
 			return false, "", e
@@ -252,7 +268,7 @@ func (d *Driver) awaitReady(ctx context.Context, phase string, admission machine
 	var m machines.Machine
 	var r Readiness
 	at := func() float64 { return d.Now().Sub(since).Seconds() }
-	_, e := d.wait(ctx, d.Config.ReadinessTimeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, d.Config.ReadinessTimeout, func(ctx context.Context) (bool, string, error) {
 		var e error
 		if m, e = d.API.Machine(ctx, admission.ID); e != nil {
 			return false, "", e
@@ -367,7 +383,7 @@ func (d *Driver) waitScreen(ctx context.Context, v Viewer, want func(ProbeScreen
 	var s ProbeScreen
 	var f *Frame
 	var previous string
-	_, e := d.wait(ctx, d.Config.UITimeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, d.Config.UITimeout, func(ctx context.Context) (bool, string, error) {
 		var e error
 		if f, e = d.readFrame(ctx, v); e != nil {
 			return false, "", e
@@ -1056,7 +1072,7 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 		return
 	}
 	d.r.Identity["snapshot_id"] = snap.ID
-	_, e = d.wait(ctx, d.Config.LifecycleTimeout, func() (bool, string, error) {
+	_, e = d.wait(ctx, d.Config.LifecycleTimeout, func(ctx context.Context) (bool, string, error) {
 		s, e := d.API.Snapshot(ctx, snap.ID)
 		if e != nil {
 			return false, "", e
@@ -1220,7 +1236,7 @@ func (d *Driver) deleteSnapshot(ctx context.Context, id, label, check string) {
 		d.fail(check, "snapshot cleanup", e)
 		return
 	}
-	_, e := d.wait(ctx, d.Config.LifecycleTimeout, func() (bool, string, error) {
+	_, e := d.wait(ctx, d.Config.LifecycleTimeout, func(ctx context.Context) (bool, string, error) {
 		s, e := d.API.Snapshot(ctx, id)
 		if e != nil {
 			return false, "", e

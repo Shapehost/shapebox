@@ -2114,3 +2114,47 @@ func TestExternalADBCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestPollDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		elapsed, interval time.Duration
+		readyAt           int
+		cancel            bool
+		want              error
+		calls             int
+	}{
+		{"on_time", 0, time.Second / 2, 2, false, nil, 2},
+		{"late_read", 2 * time.Second, time.Second, 1, false, context.DeadlineExceeded, 1},
+		{"at_deadline", time.Second, time.Second, 1, false, context.DeadlineExceeded, 1},
+		{"long_interval", 0, 2 * time.Second, 2, false, context.DeadlineExceeded, 1},
+		{"canceled", 0, time.Second, 1, true, context.Canceled, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			d := driver(w, 2)
+			d.Config.PollInterval = tc.interval
+			start := w.now
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			last, err := d.wait(ctx, time.Second, func(poll context.Context) (bool, string, error) {
+				if _, ok := poll.Deadline(); !ok {
+					t.Fatal("unbounded read")
+				}
+				calls++
+				w.now = w.now.Add(tc.elapsed)
+				if tc.cancel {
+					cancel()
+				}
+				return calls >= tc.readyAt, "observed", nil
+			})
+			if !errors.Is(err, tc.want) || last != "observed" || calls != tc.calls {
+				t.Fatalf("last=%q err=%v calls=%d", last, err, calls)
+			}
+			if tc.interval > time.Second && w.now.Sub(start) != time.Second {
+				t.Fatal("sleep exceeded remaining time")
+			}
+		})
+	}
+}
