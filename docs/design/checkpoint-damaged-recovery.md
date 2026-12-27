@@ -1200,3 +1200,12 @@ its separate operator-only hold with no automated disposal.
 
 Production dispatch stays disabled pending helper launch, interruption
 recovery, node reconciliation and dedicated cleanup.
+
+The [node stop reader](../../internal/nodeclient/lifecycle_stop.go)
+checks the local node identity, a separately supplied stop ID and the
+accepted startup result before returning saved progress. It opens only
+the requested entry beneath the pinned journal directory. A receipt
+requires a matching stopped status, released compute and retained disk
+reservations. A directory sync failure returns no proof. Reading never
+invokes a helper or sends a report. Live reconciliation still needs a
+durable report path independent of the ordinary command inbox.

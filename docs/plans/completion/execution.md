@@ -16069,3 +16069,16 @@ are pending for `apply_startup/stop` under both recovery admission and
 manifest fallback. Each must preserve 3264 MiB of disk at project,
 node and fleet scope, release compute only on completion and replay
 without reopening the machine. No installed run or gate change.
+
+### 27 December 2026 · Reopening recovered stop evidence
+
+PostgreSQL job `161081839170` on `c542e1eba` confirmed both aborted
+restore history cases and the separate damaged journal hold.
+
+At `8df2cc3b1` independent static review passed after binding the
+[stop reader](../../../internal/nodeclient/lifecycle_stop.go) to local
+identity and withholding receipts on directory sync failure.
+`TestDamageStopJournal` covers intent, stopped status, completion,
+restart, foreign identity and a failed sync. Hosted execution remains
+pending. The reader has no live caller. Neither installation nor
+automated disposal is authorized by this fixture.
