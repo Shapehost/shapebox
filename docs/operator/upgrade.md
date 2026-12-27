@@ -1424,3 +1424,29 @@ terminal report lacks matching evidence, keep the machine on hold and
 preserve its records. Do not rewrite the report or release reservations
 manually. A previously completed stop can still replay its receipt.
 The startup sweep has no production schedule.
+
+### Holds during checkpoint deletion
+
+This control plane requires schema 117 even when inspection delivery
+is disabled. Ordinary checkpoint delivery, cleanup authorization, first
+completion and the administrator report all read the inspection table.
+Stop older writers, verify a restorable backup and apply migration 0117
+before starting the new control plane. Rehearse the foreign key locks
+and trigger installation within the 30 second migration limit. The
+migration creates an empty table and leaves existing deletes unchanged.
+
+A schema 116 binary refuses the upgraded ledger. Before rollback,
+check for retained inspections with all writers stopped.
+
+```sql
+SELECT count(*) AS retained_inspections FROM checkpoint_cleanup_inspections;
+```
+
+If the query fails or returns a nonzero count, keep the installation
+on hold. Preserve the upgraded database, node journals, reservations
+and disks. Restoring a backup taken before an inspection would hide
+the hold and could allow cleanup to resume. An expired inspection
+still counts. A damaged ownership journal requires operator review.
+Never delete records to permit rollback. A zero count clears only
+this check. Follow the normal rollback procedure with the matching
+backup, binary and configuration.

@@ -16846,3 +16846,9 @@ The PostgreSQL fixture adds checks for project access, uncertain reads,
 expiry, conflicting machine IDs and separation from resume evidence.
 Execution of these additions and documentation checks remains pending.
 The earlier race results cover the write path at `28a906cc5` only.
+
+The [upgrade guide](../../operator/upgrade.md#holds-during-checkpoint-deletion)
+now covers schema 117 and the risk of losing a hold on rollback.
+The PostgreSQL machines job requires explicit passes for all five
+inspection cases. The new CI requirement and rollback procedure still
+await verification.

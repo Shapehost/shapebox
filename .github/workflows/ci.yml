@@ -518,7 +518,10 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestCheckpointDamage(FenceRequiresSourceExitedRevisionOne|ManifestFallback|CandidateIncident|RecoveryAdmission|RecoveryPage|RecoveryHeldWriter|RetentionReasons|StartupSweep)$' ./internal/machines 2>&1 | tee "$result"
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(ManagedCheckpointCleanupInspection|CheckpointDamage(FenceRequiresSourceExitedRevisionOne|ManifestFallback|CandidateIncident|RecoveryAdmission|RecoveryPage|RecoveryHeldWriter|RetentionReasons|StartupSweep))$' ./internal/machines 2>&1 | tee "$result"
+          for name in TestManagedCheckpointCleanupInspection{,/journal,/d1,/uncertain,/expired,/misbound}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
           for name in TestCheckpointDamageRetentionReasons TestCheckpointDamageStartupSweep TestCheckpointDamageRecoveryPage TestCheckpointDamageRecoveryHeldWriter TestCheckpointDamageRecoveryAdmission{,/apply_startup,/apply_startup/assignment_drift,/apply_startup/stop} TestCheckpointDamageCandidateIncident TestCheckpointDamageManifestFallback{,/apply_startup,/apply_startup/assignment_drift,/apply_startup/stop} TestCheckpointDamageFenceRequiresSourceExitedRevisionOne{,/claimed,/advanced,/missing}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
