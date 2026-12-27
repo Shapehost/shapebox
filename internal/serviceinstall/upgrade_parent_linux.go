@@ -107,6 +107,7 @@ func (l *installedLifetime) exchangeChild(binary *os.File, args []string, input 
 	socket.Close()
 	beforeWait := intact()
 	waitErr := cmd.Wait()
+	l.waitedAt = time.Now().UTC()
 	afterWait := intact()
 
 	if waitErr != nil || diagnostics.buf.Len() != 0 {
@@ -243,7 +244,7 @@ func readForwardReceipt(l *installedLifetime, data *os.File, plan string, termin
 	err = l.guard(l.forward, func(context.Context) error {
 		var err error
 		before, err = scan()
-		if err != nil || !witnessed.matches(data.Name(), before, evidence) || !before.matchesForwardReceipt(plan, report, evidence) {
+		if err != nil || !witnessed.matches(data.Name(), before, evidence) || !before.matchesForwardReceipt(plan, report, evidence, l.waitedAt) {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -260,7 +261,7 @@ func readForwardReceipt(l *installedLifetime, data *os.File, plan string, termin
 	return nil
 }
 
-func (s *upgradeJournalSnapshot) matchesForwardReceipt(plan string, report upgradeReport, evidence upgradePlanEvidence) bool {
+func (s *upgradeJournalSnapshot) matchesForwardReceipt(plan string, report upgradeReport, evidence upgradePlanEvidence, observed time.Time) bool {
 	if s == nil || len(s.attempts) == 0 {
 		return false
 	}
@@ -270,6 +271,13 @@ func (s *upgradeJournalSnapshot) matchesForwardReceipt(plan string, report upgra
 	var receipt upgradeJournalReceipt
 	if len(dir) != 69 || dir[5:] != report.Plan || records["plan.json"] != plan || !report.matchesReceipt(records["receipt.json"]) ||
 		!canonicalUpgradeRecord(records["receipt.json"], &receipt) || !receipt.ValidCompletion() {
+		return false
+	}
+	// ValidCompletion checks the timestamps are ordered. Bound the whole
+	// sequence by the parent's first post-Wait observation, before an
+	// owner callback could delay the read until a future stage appears due.
+	times := receipt.Completion.StageTimes
+	if observed.IsZero() || times[len(times)-1].After(observed) {
 		return false
 	}
 	source := s.install["complete.json"]

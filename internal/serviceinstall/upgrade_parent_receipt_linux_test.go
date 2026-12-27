@@ -12,7 +12,7 @@ import (
 // A well-formed child reply alone cannot identify the durable receipt.
 func TestInstalledParentForwardReceipt(t *testing.T) {
 	for _, fault := range []string{
-		"exact", "extra_prior", "changed_time", "changed_install", "replaced_prefix", "unrelated_digest", "marker_agrees_with_wrong_digest", "missing_journal", "newer_attempt",
+		"exact", "missing_wait", "future_completion", "extra_prior", "changed_time", "changed_install", "replaced_prefix", "unrelated_digest", "marker_agrees_with_wrong_digest", "missing_journal", "newer_attempt",
 		"missing_receipt", "broken_stage_link", "missing_marker", "wrong_marker", "ack_reappeared",
 		"owner_lost", "deadline", "changed_pin", "receipt_replaced", "marker_replaced",
 	} {
@@ -50,7 +50,28 @@ func TestInstalledParentForwardReceipt(t *testing.T) {
 			if !scope.confirms(plan, other) || other == report {
 				t.Fatal("negative control must pass the launch scope comparison")
 			}
+			// The writer fixture emits thirteen stages one second apart.
+			// Accept equality with the parent's independent observation.
+			life.waitedAt = inv.History[pins.InstallReceiptSHA256].IntentTime.Add(12 * time.Second)
 			switch fault {
+			case "missing_wait":
+				life.waitedAt = time.Time{}
+			case "future_completion":
+				var next upgradeJournalReceipt
+				journalOK(t, decode(read(receipt), &next))
+				times := next.Completion.StageTimes
+				times[len(times)-1] = life.waitedAt.Add(time.Nanosecond)
+				raw := upgradeJSON(t, next)
+				report.Receipt = hash(raw)
+				journalOK(t, os.WriteFile(receipt, raw, 0600))
+				replaceMarker(upgradeJSON(t, report))
+				// The marker, reply, witness and stage links still agree.
+				r := upgradeReport(report)
+				snapshot, err := scanUpgradeJournal(stage.data, &r)
+				journalOK(t, err)
+				if !witness.matches(root, snapshot, evidence) || !snapshot.matchesForwardReceipt(plan, r, evidence, life.waitedAt.Add(time.Nanosecond)) {
+					t.Fatal("future receipt failed an unrelated comparison")
+				}
 			case "changed_time":
 				witness.times[7] = witness.times[7].Add(time.Nanosecond)
 			case "changed_install", "replaced_prefix":

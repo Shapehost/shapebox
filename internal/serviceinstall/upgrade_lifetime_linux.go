@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // The independent service owner must keep exclusion in force through
@@ -39,6 +40,7 @@ type installedLifetime struct {
 	done, monitorDone   chan struct{}
 	mu                  sync.Mutex
 	started, running    bool
+	waitedAt            time.Time // written and read only by the parent after Wait
 	lease               *upgradeOwnerLease
 }
 
