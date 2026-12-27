@@ -1218,3 +1218,26 @@ An intent alone cannot generate either request.
 The pending queue omits completed stops. Restart must therefore also
 recover the accepted startup and stop ID independently of that queue.
 Live delivery and reporting of spontaneous exits remain disabled.
+
+### Finding recovered owners after restart
+
+The [startup acknowledgement](../../internal/machines/checkpoint_damage_result.go)
+requires applied history and the digest of the full startup result.
+Two different processes can report the same command. Their results
+must remain distinguishable. The node checks that digest, the applied
+observation, node, machine and disk holds before saving a record.
+
+The [startup journal](../../internal/nodeclient/checkpoint_damage_startups.go)
+is separate from completed checkpoint work that can be pruned. It
+keeps the canonical result under its operation ID and result digest.
+A synced staging file is linked without replacement. Unpublished names
+are ignored for ownership and counted against the 1024 entry and 8 MiB
+limits. The writer reserves room for both names. A conflicting result,
+malformed entry or failed directory sync blocks use of the inventory.
+
+The private retry sweep rotates through up to 32 entries per pass,
+even with no ordinary assignments. It asks for desired state and
+requires the exact assignment and current operation before replaying
+a saved stop. It supplies no helper authority. The caller must bound
+the pass and separately handle missing proof. Production scheduling,
+initial startup delivery and admission capacity checks remain open.

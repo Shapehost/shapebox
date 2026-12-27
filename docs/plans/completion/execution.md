@@ -16097,3 +16097,19 @@ calls the new path yet.
 
 At 13:10 UTC the hourly EM-I220E-NVME offer was empty in both Paris,
 both Amsterdam and both Warsaw zones checked. No server was rented.
+
+### 27 December 2026 · Restart inventory for recovered runtimes
+
+At `c69041228` the five required checks passed. Job `161081852715`
+passed formatting, vet and docscheck. Jobs `161081852903` and
+`161081852878` were still running the PostgreSQL suites at inspection.
+
+Review of `5d691ca44` found that a command acknowledgement alone
+could admit a different process result. The [startup journal](../../design/checkpoint-damaged-recovery.md#finding-recovered-owners-after-restart)
+at `8ea513b46` passed static review with a full result digest.
+Revision `6cac0bb0e` tests command digest substitution before any write.
+Hosted execution is pending for `TestDamageStartupJournal`, the reopened
+`TestDamageStopReplay` and both PostgreSQL application fixtures.
+These cover file and directory sync interruptions, assignment mismatch,
+a different process, ambiguous commit and historical receipt replay.
+The sweep and receipt remain private. No installed owner or gate changed.
