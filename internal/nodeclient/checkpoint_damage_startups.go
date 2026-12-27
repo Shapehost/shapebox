@@ -32,15 +32,15 @@ func (c *Client) readDamageStartupsLocked() (map[string]hostruntime.CheckpointDa
 		return nil, err
 	}
 	defer dir.Close()
-	records, _, err := c.damageStartupsAt(dir)
+	records, _, _, err := c.damageStartupsAt(dir)
 	return records, err
 }
 
-func (c *Client) damageStartupsAt(dir *os.File) (map[string]hostruntime.CheckpointDamageRecoveryResult, int, error) {
+func (c *Client) damageStartupsAt(dir *os.File) (map[string]hostruntime.CheckpointDamageRecoveryResult, int, int, error) {
 	local := c.nodeIdentity.Load()
 	entries, err := dir.ReadDir(1025)
 	if local == nil || *local == "" || len(entries) > 1024 || err != nil && !errors.Is(err, io.EOF) {
-		return nil, 0, errors.New("invalid recovery inventory")
+		return nil, 0, 0, errors.New("invalid recovery inventory")
 	}
 	records := make(map[string]hostruntime.CheckpointDamageRecoveryResult)
 	total := 0
@@ -48,11 +48,11 @@ func (c *Client) damageStartupsAt(dir *os.File) (map[string]hostruntime.Checkpoi
 		name := entry.Name()
 		raw, err := readCommandFileAt(dir, name)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, 0, err
 		}
 		total += len(raw)
 		if total > damageStartupLimit {
-			return nil, 0, errors.New("recovery inventory exceeds bound")
+			return nil, 0, 0, errors.New("recovery inventory exceeds bound")
 		}
 		// A staged file is never proof of acceptance. Preserve it and count
 		// it towards retention even if the process died before linking it.
@@ -61,18 +61,18 @@ func (c *Client) damageStartupsAt(dir *os.File) (map[string]hostruntime.Checkpoi
 		}
 		var r hostruntime.CheckpointDamageRecoveryResult
 		if decodeCommandFile(raw, &r) != nil || !r.ValidFor(r.Command) || r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID != *local || name != r.Status.OperationID+".json" {
-			return nil, 0, errors.New("invalid accepted recovery")
+			return nil, 0, 0, errors.New("invalid accepted recovery")
 		}
 		canonical, err := json.Marshal(r)
 		if err != nil || !bytes.Equal(raw, canonical) {
-			return nil, 0, errors.New("noncanonical accepted recovery")
+			return nil, 0, 0, errors.New("noncanonical accepted recovery")
 		}
 		records[r.Status.OperationID] = r
 	}
 	if err = syncJournal(dir); err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
-	return records, total, nil
+	return records, total, len(entries), nil
 }
 
 // Save only after the control plane confirms the dedicated startup
@@ -96,7 +96,7 @@ func (c *Client) saveDamageStartupLocked(r hostruntime.CheckpointDamageRecoveryR
 		return err
 	}
 	defer dir.Close()
-	records, total, err := c.damageStartupsAt(dir)
+	records, total, count, err := c.damageStartupsAt(dir)
 	if err != nil {
 		return err
 	}
@@ -107,7 +107,7 @@ func (c *Client) saveDamageStartupLocked(r hostruntime.CheckpointDamageRecoveryR
 		}
 		return nil
 	}
-	if total+2*len(raw) > damageStartupLimit {
+	if count+2 > 1024 || total+2*len(raw) > damageStartupLimit {
 		return errors.New("recovery startup retention required")
 	}
 	pending, f, err := createPendingAt(dir)
@@ -115,7 +115,10 @@ func (c *Client) saveDamageStartupLocked(r hostruntime.CheckpointDamageRecoveryR
 		return err
 	}
 	defer unlinkJournalAt(dir, pending)
-	if _, err = f.Write(raw); err == nil {
+	if err = f.Chmod(0600); err == nil {
+		_, err = f.Write(raw)
+	}
+	if err == nil {
 		err = syncJournal(f)
 	}
 	if closeErr := f.Close(); err == nil {
