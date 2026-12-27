@@ -16246,3 +16246,20 @@ At inspection `a33d44431` and `c2592e2c0` each had 23 successful
 checks and one skip. Required checks passed on `2fcaf73af` with
 one other job pending. Replacement heads `6153c79aa`, `fb6f59f75`
 and `15b5c15c8` still had pending checks.
+
+### 27 December 2026 · Source startup confirmation
+
+At `47e9d768d` the [source witness](../../design/checkpoint-damaged-recovery.md#source-confirmation-of-a-held-startup)
+binds the reserved target and startup to the locked source. An orphaned
+record blocks another allocation. Review added checks for replacement
+of the witness itself and a required reboot inventory refusal by name.
+Linux amd64 hostruntime test compilation and vet, local source guards,
+repository formatting and docscheck passed.
+
+Hosted Linux still needs the seventeen simulated startup cases, including
+the five `launch_boot_source_` failures, both claim capacity fixtures,
+and `TestRebootInventoryRefusesUnadaptedFamiliesByName/owner/checkpoint-damage-witness.json`.
+No installed boot, live route, restart adoption or gate closure follows.
+The required checks on `ea8bb8cd2` passed. Seven jobs were pending
+at inspection. The earlier target binding at `287203b59` still had
+22 pending jobs and one skip.
