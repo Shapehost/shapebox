@@ -173,7 +173,14 @@ rm "$disk"
 echo 'Verified release agent in offline ext4 fixture and rejected wrong agent digest'
 
 # Exercise a real stamped driver without a target, password or client state.
-CGO_ENABLED=0 go build -mod=readonly -buildvcs=true -trimpath -o "$root/driver" ./cmd/android-acceptance
+# Keep the stamped acceptance driver outside the signed release. Rebuild
+# with separate Go build caches so the second pass cannot reuse the first.
+for target in driver driver-repeat; do
+  GOENV=off GOWORK=off GOFLAGS='' GOAMD64=v1 CGO_ENABLED=0 GOCACHE="$root/cache-$target" \
+    go build -mod=readonly -buildvcs=true -trimpath -o "$root/$target" ./cmd/android-acceptance
+done
+cmp "$root/driver" "$root/driver-repeat"
+echo 'Verified byte-identical Android drivers from two fresh build caches'
 python3 -IB - "$root" "$REV" <<'PYTHON'
 import hashlib
 import json

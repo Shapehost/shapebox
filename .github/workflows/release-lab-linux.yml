@@ -19,6 +19,11 @@ on:
       - scripts/lab/android_disposable_builder.py
       - scripts/lab/android_handoff.py
       - cmd/android-acceptance/**
+      - internal/androidacceptance/**
+      - cmd/guest-agent/**
+      - cmd/guest-bootstrap/**
+      - cmd/control-plane/**
+      - internal/releasebuild/**
       - scripts/lab/android_release_readback.py
       - scripts/lab/test_android_release_readback.py
       - scripts/lab/android_observer_inventory.py
