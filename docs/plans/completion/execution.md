@@ -15480,3 +15480,26 @@ The [Linux job](../../../scripts/ci/service-lock-tests.sh) requires both
 process exit cases, cancellation, a live pair and signal drift checks.
 Hosted PostgreSQL, unit and service manager results are pending.
 Installed ownership and restart exclusion remain unverified.
+
+### 27 December 2026 · Recovery environment and Android probe evidence
+
+The [restore drill](../../runbooks/disaster-recovery.md#source-isolation-in-the-disposable-drill)
+previously inherited the seed environment and retained the source path.
+At `b9eadce55` the restore shell refuses source and bucket variables.
+The fake recovery process checks that the original path is absent and
+the database password and URL are absent from its environment.
+The managed restore and Python fixtures await hosted execution.
+
+At `b3451d733` the [Android reviewer](../../../internal/androidacceptance/cycle_completion.go)
+requires six previously unchecked APK observations. The live and archived
+cases in `TestCheckpointObservationsMatchVerdict` cover omissions, duplicates,
+mismatched package and digest, launch order and activity identity at two
+and 100 cycles. Hosted execution remains pending. Neither length has been
+verified on a newly qualified installation.
+
+The [Python job](https://github.com/Shapehost/shapebox/actions/runs/52084376809/job/161048342049)
+on `53036fb67` passed the six [observer comparison files](../../runbooks/lw-format4-observer-pins.md#recheck-before-any-publication)
+with 33 tests, zero skips and no listed failures in those files. The full
+job reported 4,014 tests, 93 skips and 11 listed failures. The offline
+comparison grants no dispatch authority. [Machine integration](https://github.com/Shapehost/shapebox/actions/runs/52080083776/job/161034526077)
+on `151a7b6c8` passed in 1,890.143 seconds.

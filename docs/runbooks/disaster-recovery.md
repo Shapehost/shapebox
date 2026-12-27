@@ -807,3 +807,17 @@ Fenced mode refuses ambiguous numeric hosts, scoped IPv6 addresses and
 names that fail IDNA conversion. Keep the configured target exactly as
 recorded in the receipt. The comparison performs no DNS lookup. Independently
 confirm the routing and isolation of the target. Takeover remains separate.
+
+## Source isolation in the disposable drill
+
+The restore shell receives only the target login and drill role from the
+fixture environment file. Reject source database or test bucket variables
+even when empty. Only the psql subprocesses inherit the target password.
+The recovery tool uses private files for the database and publication backend.
+
+After removing the source database server, move the source installation
+directory aside on the same private temporary filesystem. Check that the
+original path is absent before recovery and again after the HTTPS check,
+state queries and service shutdown. Return the directory for the refusal
+test with the original keys. These two observations cover a shared runner.
+Independent custody and recovery on another host still require a separate drill.
