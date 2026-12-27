@@ -25,19 +25,32 @@ type damageRecoveryRequest struct {
 // A future admission must repeat policy and capacity checks in its transaction.
 func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, actor, project string, request damageRecoveryRequest) (hostruntime.CheckpointDamageCandidate, error) {
 	var zero hostruntime.CheckpointDamageCandidate
+	if err := authorizeDamageRequest(ctx, tx, actor, project, request); err != nil {
+		return zero, err
+	}
+	return lockedDamageCandidate(ctx, tx, project, request)
+}
+
+func authorizeDamageRequest(ctx context.Context, tx *sql.Tx, actor, project string, request damageRecoveryRequest) error {
 	machine, source := request.MachineID, request.Source
 	if !request.AcknowledgeProcessLoss || !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !commandID.MatchString(request.FenceOperationID) || (source != checkpoint.DamageSourceOwnerDisks && source != checkpoint.DamageSourceCheckpointDisks) {
-		return zero, ErrInvalid
+		return ErrInvalid
 	}
 	if err := idleLock(ctx, tx, machine); err != nil {
-		return zero, err
+		return err
 	}
 	if err := member(ctx, tx, actor, project, true); err != nil {
-		return zero, err
+		return err
 	}
 	if err := machineInProject(ctx, tx, project, machine); err != nil {
-		return zero, err
+		return err
 	}
+	return nil
+}
+
+func lockedDamageCandidate(ctx context.Context, tx *sql.Tx, project string, request damageRecoveryRequest) (hostruntime.CheckpointDamageCandidate, error) {
+	var zero hostruntime.CheckpointDamageCandidate
+	machine, source := request.MachineID, request.Source
 	var node string
 	var quota Quota
 	var capacity Capacity
