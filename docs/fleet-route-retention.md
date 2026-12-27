@@ -73,7 +73,7 @@ Readers were found by grepping `f.entries()`, `entries[`,
 
 W1, W2 and W7 create the route with `f.writeRouteAt` (`fleet_journal.go:196-198`) below the fleet directory descriptor the operation pinned (SEC-90 slice 5f); W3–W6 use `f.writeRoute` (`fleet_journal.go:184-191`), which pins its own. Both call `writeExclusiveAt` below the fleet directory descriptor (at `f611573e`,
 `writeExclusive`: `internal/hostruntime/journal.go:190` at `f611573e`). That call creates the final name before writing. W8 links a complete record with
-`f.writeImportRoute` (`publication_import.go:175`; `publicationAdmissionWriteAt` below the fleet directory opened beneath the pinned network workspace, SEC-90 slice 5e) and accepts an equal existing one. For every writer the route's absence from `f.entries()` is the only thing that prevents a second write.
+`f.writeImportRoute` (`publication_import.go:175`; `publicationAdmissionWriteAt` below the fleet directory opened beneath the pinned network workspace, SEC-90 slice 5e) and accepts an equal existing one. Before writing a new route, every writer checks the operation ID against live routes, retired routes and unresolved damage claims.
 
 | # | Writer | Absence check | Owner of the new route |
 | --- | --- | --- | --- |
