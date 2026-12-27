@@ -35,6 +35,14 @@ func bindCandidateJournal(t *testing.T, ctx context.Context, db *sql.DB, d *chec
 
 func checkDamageCandidate(t *testing.T, s *Store, ctx context.Context, db *sql.DB, current Command, receipt hostruntime.CheckpointDamageFenceResult, source string) {
 	t.Helper()
+	list, err := s.List(ctx, "operator", execProject)
+	if err != nil || len(list) != 1 || list[0].ID != current.MachineID {
+		t.Fatal("tenant machine", err)
+	}
+	view := list[0]
+	if view.CheckpointDamage == nil || view.CheckpointDamage.State != "fenced" || view.CheckpointDamage.FenceOperationID != receipt.Command.OperationID {
+		t.Fatal("tenant fence reference")
+	}
 	onCheckpointBoot(t, ctx, db, current.NodeID, current.CheckpointResume.Manifest.Compatibility)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -43,10 +51,6 @@ func checkDamageCandidate(t *testing.T, s *Store, ctx context.Context, db *sql.D
 	defer tx.Rollback()
 	propose := func(operation, pair string, ack bool) (hostruntime.CheckpointDamageCandidate, error) {
 		return checkpointDamageCandidate(ctx, tx, "operator", execProject, damageRecoveryRequest{MachineID: current.MachineID, FenceOperationID: operation, Source: pair, AcknowledgeProcessLoss: ack})
-	}
-	view := Machine{ID: current.MachineID, CurrentOperationID: current.OperationID, DesiredState: "suspended", ObservedState: "checkpoint_damaged"}
-	if err = s.checkpointDamageView(ctx, tx, &view); err != nil || view.CheckpointDamage == nil || view.CheckpointDamage.State != "fenced" || view.CheckpointDamage.FenceOperationID != receipt.Command.OperationID {
-		t.Fatal("tenant fence reference", err)
 	}
 	pin := view.CheckpointDamage.FenceOperationID
 	raw, err := json.Marshal(view.CheckpointDamage)
