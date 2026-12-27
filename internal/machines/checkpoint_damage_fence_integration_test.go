@@ -743,7 +743,7 @@ func TestCheckpointDamageManifestFallback(t *testing.T) {
 		t.Fatal("legacy policy", err)
 	}
 	_, receipt := completeDamageFence(t, s, ctx, cert, false)
-	checkDamageCandidate(t, ctx, db, current, receipt, checkpoint.DamageSourceCheckpointDisks)
+	checkDamageCandidate(t, s, ctx, db, current, receipt, checkpoint.DamageSourceCheckpointDisks)
 	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_damaged/damage_fenced/true/true/1" {
 		t.Fatal("legacy holds", got)
 	}

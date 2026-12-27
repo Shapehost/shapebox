@@ -33,7 +33,7 @@ func bindCandidateJournal(t *testing.T, ctx context.Context, db *sql.DB, d *chec
 	j.Bytes, j.SHA256, j.UID = int64(len(raw)), hex.EncodeToString(sum[:]), 0
 }
 
-func checkDamageCandidate(t *testing.T, ctx context.Context, db *sql.DB, current Command, receipt hostruntime.CheckpointDamageFenceResult, source string) {
+func checkDamageCandidate(t *testing.T, s *Store, ctx context.Context, db *sql.DB, current Command, receipt hostruntime.CheckpointDamageFenceResult, source string) {
 	t.Helper()
 	onCheckpointBoot(t, ctx, db, current.NodeID, current.CheckpointResume.Manifest.Compatibility)
 	tx, err := db.BeginTx(ctx, nil)
@@ -44,7 +44,15 @@ func checkDamageCandidate(t *testing.T, ctx context.Context, db *sql.DB, current
 	propose := func(operation, pair string, ack bool) (hostruntime.CheckpointDamageCandidate, error) {
 		return checkpointDamageCandidate(ctx, tx, "operator", execProject, damageRecoveryRequest{MachineID: current.MachineID, FenceOperationID: operation, Source: pair, AcknowledgeProcessLoss: ack})
 	}
-	pin := receipt.Command.OperationID
+	view := Machine{ID: current.MachineID, CurrentOperationID: current.OperationID, DesiredState: "suspended", ObservedState: "checkpoint_damaged"}
+	if err = s.checkpointDamageView(ctx, tx, &view); err != nil || view.CheckpointDamage == nil || view.CheckpointDamage.State != "fenced" || view.CheckpointDamage.FenceOperationID != receipt.Command.OperationID {
+		t.Fatal("tenant fence reference", err)
+	}
+	pin := view.CheckpointDamage.FenceOperationID
+	raw, err := json.Marshal(view.CheckpointDamage)
+	if err != nil || strings.Contains(string(raw), receipt.SHA256()) || strings.Contains(string(raw), receipt.Diagnosis.ManifestSHA256) {
+		t.Fatal("host receipt exposed in tenant view", err)
+	}
 	request := damageRecoveryRequest{MachineID: current.MachineID, FenceOperationID: pin, Source: source, AcknowledgeProcessLoss: true}
 	for _, actor := range []string{"viewer", "admin", "foreign"} {
 		if _, err = checkpointDamageCandidate(ctx, tx, actor, execProject, request); !errors.Is(err, ErrUnauthorized) {
@@ -141,7 +149,7 @@ func TestCheckpointDamageCandidateIncident(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, receipt := completeDamageFence(t, s, ctx, cert, false)
-	checkDamageCandidate(t, ctx, db, current, receipt, checkpoint.DamageSourceOwnerDisks)
+	checkDamageCandidate(t, s, ctx, db, current, receipt, checkpoint.DamageSourceOwnerDisks)
 	var state interface{ SQLState() string }
 	_, err = db.ExecContext(ctx, `UPDATE checkpoint_damage_fences SET incident_sequence=NULL WHERE machine_id=$1`, current.MachineID)
 	if !errors.As(err, &state) || state.SQLState() != "23514" {
