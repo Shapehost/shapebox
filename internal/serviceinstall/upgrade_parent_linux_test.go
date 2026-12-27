@@ -37,6 +37,15 @@ func TestInstalledParent(t *testing.T) {
 			t.Fatal("expected separate descriptors")
 		}
 		journalOK(t, stageSend(ctx, socket, []byte("descriptors")))
+		stamp, err := upgradeLauncherStamp(image)
+		journalOK(t, err)
+		journalOK(t, stageSend(ctx, socket, []byte("image")))
+		var parent unix.Stat_t
+		journalOK(t, unix.Stat(fmt.Sprintf("/proc/%d/exe", os.Getppid()), &parent))
+		if interruptedStamp(parent) != stamp {
+			t.Fatal("launcher image differs")
+		}
+		journalOK(t, stageSend(ctx, socket, []byte("parent")))
 		s, err := acceptUpgradeLauncher(ctx, image, channel, reviewed, boot)
 		journalOK(t, err)
 		journalOK(t, stageSend(ctx, socket, []byte("supervised")))
@@ -95,7 +104,7 @@ func TestInstalledParent(t *testing.T) {
 				}
 				// These fixed test-only markers isolate failures before the first
 				// protocol packet without exposing child output or identifiers.
-				for _, want := range []string{"descriptors", "supervised", "client"} {
+				for _, want := range []string{"descriptors", "image", "parent", "supervised", "client"} {
 					got, err := stageReceive(step, peer.socket, pid)
 					if err != nil || string(got) != want {
 						t.Errorf("child did not reach %s", want)

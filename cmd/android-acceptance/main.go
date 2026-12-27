@@ -179,7 +179,7 @@ func loadConfig(path string) (Config, []byte, error) {
 	case c.OperatorEmail == "" || c.ForeignEmail == "" || c.OperatorEmail == c.ForeignEmail:
 		return c, nil, errors.New("config: distinct operator_email and foreign_email required")
 	case !androidacceptance.ValidADBTargets(c.ExternalADBTargets):
-		return c, nil, errors.New("config: external_adb_targets must pair ports 5037 and 5555 on IPv4 and IPv6 literals")
+		return c, nil, errors.New("config: external_adb_targets must pair the server and device ports on IPv4 and IPv6 literals")
 	}
 	apk, e := privateRead(c.APK, 64<<20)
 	if e != nil {

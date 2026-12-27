@@ -13905,3 +13905,19 @@ same-request retry. No workload, fault or access was authorized by this review.
 All previously pending ledger entries now identify evidence or a remaining
 requirement. This records the scope of review only. Baseline statuses,
 the eight gate holds and the 20 outstanding installed assignments stand.
+
+The [machines job](https://github.com/Shapehost/shapebox/actions/runs/52027024117/job/160864279778)
+at `5288d4d55` passed the ordinary and authorized cases of both
+`TestTeardownSessionHandoff` and `TestTeardownHTTPSApprovals`.
+These results precede the later delivery acknowledgement changes.
+
+The [unit container](https://github.com/Shapehost/shapebox/actions/runs/52032764944/job/160882949414)
+at `4380aec40` reported successful soak and Android acceptance packages.
+The Android source guard rejected duplicate port literals and the
+documentation suite found stale references. The [other integration job](https://github.com/Shapehost/shapebox/actions/runs/52032764944/job/160882949540)
+also failed on those references. It reported no failing PostgreSQL case.
+The [earlier diagnostic](https://github.com/Shapehost/shapebox/actions/runs/52029925936/job/160873687483)
+at `2cf734afb` reached the inherited descriptor check and stopped before
+the supervision acknowledgement in all four cases. At `890bf087b`
+the driver shares the Android runtime constants and the parent fixture
+starts in its own unit process. Verification is pending.
