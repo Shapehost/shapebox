@@ -246,6 +246,54 @@ def prepare_initrd(fixture, filename, *, expected_sha256=None):
     return {'path': str(path), 'sha256': sha, 'bytes': info.st_size}
 
 
+def host_digest(value):
+    # Use the original Go journal field order. The helper writes UTC
+    # timestamps and encoding/json escapes HTML and line separators.
+    text = json.dumps(value, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
+    for char in '<>&\u2028\u2029':
+        text = text.replace(char, '\\u%04x' % ord(char))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def check_capture(first, stopped, admission, ready, replay, node, project, journal, seals):
+    def exact(a, b):
+        return json.dumps(a, sort_keys=True, allow_nan=False) == json.dumps(b, sort_keys=True, allow_nan=False)
+
+    def matches(row, expected):
+        return isinstance(row, dict) and all(k in row and exact(row[k], v) for k, v in expected.items())
+
+    original = admission['snapshot']
+    sid, operation = original['id'], original['create_operation_id']
+    proof = stopped['shutdown']
+    check(admission.get('replayed') is False and original.get('state') == 'capturing'
+          and ready.get('state') == 'ready' and replay.get('replayed') is True
+          and exact(replay.get('snapshot'), ready), 'Capture replay changed snapshot')
+    check(first['node_id'] == node and first['project_id'] == project
+          and first['current_operation_id'] == proof['start_operation_id']
+          and all(type(first[k]) is int and first[k] > 0 for k in ('generation', 'assignment_epoch')),
+          'Capture source differs from stopped machine')
+    command = ready['command']
+    identity = dict(id=sid, create_operation_id=operation, node_id=node, project_id=project,
+                    source_machine_id=first['id'], template_id=first['template_id'], command=command)
+    check(matches(original, identity) and matches(ready, identity)
+          and matches(command, dict(version=1, action='create', operation_id=operation, snapshot_id=sid,
+                                    project_id=project, source_machine_id=first['id'], source_node_id=node,
+                                    source_generation=first['generation'], source_assignment_id=first['assignment_id'],
+                                    source_assignment_epoch=first['assignment_epoch'],
+                                    source_node_generation_sha256=first['node_generation_sha256'],
+                                    disk_owner_operation_id=first['operation_id'], stop_operation_id=proof['stop_operation_id'],
+                                    source_start_operation_id=proof['start_operation_id'],
+                                    source_start_command_sha256=proof['start_command_sha256'],
+                                    shutdown_evidence_sha256=host_digest(proof))), 'Snapshot authority changed')
+    manifest = ready['manifest']
+    check(matches(manifest, dict(version=1, command=command)) and matches(journal, dict(command=command, manifest=manifest))
+          and host_digest(journal['manifest']) == ready['manifest_sha256'] == seals['manifest_sha256'],
+          'Snapshot journal or manifest pin changed')
+    for role in ('root', 'data'):
+        check(matches(journal[role], manifest[role]) and matches(seals[role], manifest[role]),
+              'Source or captured disk seal differs')
+
+
 def validate_manifest(ready, source, initrd_sha):
     manifest = ready['manifest']
     check(manifest['consistency'] == 'offline' and manifest['durability'] == 'local_ready', 'Wrong snapshot consistency')
@@ -320,7 +368,7 @@ cat /etc/hostname
     graceful = GracefulShutdownFixture(execute=execute, request=request, wait=wait, state=state,
         roots=roots, state_directory=state_directory, node_id=node_id, endpoint=endpoint,
         progress=progress.setdefault('clean_stop', {}))
-    graceful.stop(first, boot, True)
+    stopped = graceful.stop(first, boot, True)
     verify_peer('snapshot_source_clean_stop')
     check(request('/v1/node-capacities/'+node_id, {'vcpus':2,'memory_mib':3072,'disk_mib':21504,'maintenance':False})[0] == 204, 'Expanded snapshot capacity rejected')
     check(request('/v1/project-quotas/'+project, {'pool':'lab','machines':3,'vcpus':2,'memory_mib':3072,'disk_mib':21504})[0] == 204, 'Expanded snapshot quota rejected')
@@ -328,15 +376,21 @@ cat /etc/hostname
     key = secrets.token_hex(16)
     code, body = request(endpoint+'/'+source+'/snapshots', {'key':key})
     check(code == 202, 'Snapshot admission rejected')
-    sid = body['snapshot']['id']; progress['snapshot_id'] = sid
+    sid = body['snapshot']['id']
+    check(isinstance(sid, str) and re.fullmatch('[0-9a-f]{32}', sid), 'Invalid snapshot identifier')
+    progress['snapshot_id'] = sid
     catalog = '/v1/projects/'+project+'/snapshots/'+sid
     def snapshot(expected):
         status, value = request(catalog)
         return value if status == 200 and value.get('state') == expected else None
     ready = wait(lambda:snapshot('ready'), 'Snapshot did not become ready', seconds=240)
     code, replay = request(endpoint+'/'+source+'/snapshots', {'key':key})
-    check(code == 202 and replay.get('replayed') and replay['snapshot']['id'] == sid, 'Capture replay changed identity')
+    check(code == 202, 'Capture replay rejected')
     manifest = validate_manifest(ready, source, initrd_sha)
+    from publication_import_abort_fixture import record
+    snapshots = Path(roots).parent/'paired-snapshots'
+    check_capture(first, stopped, body, ready, replay, node_id, project,
+                  record(snapshots/(sid+'.ready.json')), record(snapshots/sid/'seals.json'))
     progress.update(manifest=manifest, manifest_sha256=ready['manifest_sha256'], capture_replay=True, stage='source_divergence')
     expected_import_chunk=None
     if abort_import is not None:
@@ -372,6 +426,7 @@ cat /etc/hostname
         command('systemctl','start','shapebox-node.service')
     restored = wait(lambda:state('running',rid), 'Restored machine did not run', seconds=240)
     check_initial_restore(restored, rid, operation)
+    check(restored['node_id'] == node_id == body['machine']['node_id'], 'Unexpected local restore node')
     directory = Path(state_directory)
     initial, initial_sha = fork_record(directory/'command-inbox'/(operation+'.command.json'), directory.stat().st_uid)
     binding = restore_binding(initial, publication=False, project=project, manifest_sha256=ready['manifest_sha256'],

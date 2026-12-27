@@ -139,6 +139,7 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
         return progress
     restored = wait(lambda: state('running', rid), 'Managed publication restore did not run', seconds=1800)
     check_initial_restore(restored, rid, operation)
+    check(restored['node_id'] == ready['node_id'] == admitted['node_id'], 'Unexpected local publication restore node')
     directory = Path(state_directory)
     uid = directory.stat().st_uid
     initial_command, command_sha = fork_record(directory/'command-inbox'/(operation+'.command.json'), uid)
