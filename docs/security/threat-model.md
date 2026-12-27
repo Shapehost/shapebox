@@ -83,6 +83,11 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 
 ### B1 Browser → HTTP API
 
+A [terminal metadata read](../architecture/terminal-sessions.md#browser-metadata-reads)
+without an Origin must pass the secure host, browser fetch metadata,
+authenticated cookie and session CSRF checks. This exception is limited
+to the read. Mutations and socket attachment still require exact Origin.
+
 | STRIDE | Threat | Status | Mitigation / evidence |
 |---|---|---|---|
 | S | Forged or stolen session token | M | 256-bit tokens, only hashes stored, 12 h absolute expiry, revocation, disabled users fail (`internal/auth/README.md`). Matrix: no cookie and a forged token on all 111 non-public routes → 401 (the three browser attach sockets answer 403 `*_denied` for a forged token) |

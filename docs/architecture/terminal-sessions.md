@@ -70,3 +70,16 @@ later claim that the same shell is running. An ended original-open result
 reports the tail offset. The browser warns about any bytes beyond its
 confirmed display cursor. The [local comparison cases](../reports/s18-closed-output-gap-2026-12-14.md)
 cover both uninterrupted and interrupted drains.
+
+## Browser metadata reads
+
+Chromium omits Origin on a same-origin GET. For an authenticated GET
+of one terminal record over HTTPS, the [gateway](../../internal/httpapi/terminal_metadata_origin.go)
+accepts an absent Origin only with the configured host, no Upgrade
+header, a single session cookie and its matching `X-CSRF-Token`.
+Require exactly one of each browser header with `Sec-Fetch-Site` set
+to `same-origin`, `Sec-Fetch-Mode` to `cors` and `Sec-Fetch-Dest` to
+`empty`. An empty or conflicting Origin fails. Clients that supply the
+configured Origin retain the original read contract. The store still
+checks membership and session ownership. Creation, tickets and socket
+attachment require the configured Origin.

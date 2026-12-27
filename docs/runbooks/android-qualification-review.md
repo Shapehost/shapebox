@@ -174,7 +174,12 @@ match the lane profile digest and runtime UID 61001. Go encodes an omitted
 Both forbid retry evidence. A true value permits a validated retry.
 
 Require exit zero and compare the reported initrd, receipt, capture and
-review hashes with independent evidence. The result always has
+review hashes with independent evidence. Recompute `target_sha256` over
+the ASCII lines `android-target-v1`, the verified 32-character node ID
+and its 64-character generation digest. Use lowercase hexadecimal and
+terminate each line with LF, including the last. Compare with the
+independently verified capture. Regenerate and pin older comparisons
+from verified inputs before use. The result always has
 `applicable=false`. A successful comparison establishes internal consistency
 at capture only. It cannot authenticate the database, guarantee continued
 freshness, prove the running guest's app behavior or replace review of

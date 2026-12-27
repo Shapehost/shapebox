@@ -14314,3 +14314,30 @@ uses the real handler for six upgrade denials. Review separated the browser
 timeout from the database setup deadline. Hosted execution remains pending.
 The comparator still uses synthetic upgrade rows. A complete installed
 capture, active removal and restoration remain outstanding.
+
+## Browser isolation and Android placement on 27 December
+
+At `7856095bf` the [machines job](https://github.com/Shapehost/shapebox/actions/runs/52040087629/job/160906527683)
+passed session expiry while waiting for the audit lock and during history
+refresh. The revision finished with 22 successful checks and one skipped
+infrastructure check. At `6b11747d7` the [isolated inventory job](https://github.com/Shapehost/shapebox/actions/runs/52040850314/job/160908968454)
+reported the original DATA descriptor held through final observations
+three times. The locked HTTPS test passed with 241 issuer and 122 service
+challenges. This predates supervised HTTP publication.
+
+The [native browser fixture](../../../internal/httpapi/gateway_browser_integration_test.go)
+at `a2301be74` replaces the six-request CI selection with all 14 route
+pairs. Terminal metadata previously hit the Origin refusal before the
+membership check. The new positive control requires the authenticated
+operator read to succeed and the missing-token read to fail. The
+foreign profile must reach the exact authorization denial. The synthetic
+comparator test remains separate. Hosted results and installed evidence
+are pending.
+
+At `98b0ab54d` the [driver](../../../internal/androidacceptance/driver.go)
+checks placement against the reviewed node generation. Review found
+that a transient mismatch could be missed and an empty scan could
+clear another node. At `1dca5e41f` a change during fork deletion also
+blocks restart. The hosted job requires six drift cases at `a985f83c9`.
+No candidate was repinned. Fresh qualification, registration, independent
+guest observation and the two-cycle trial remain open.

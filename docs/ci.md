@@ -302,12 +302,13 @@ Both tests must report a pass. Installed failover remains unverified.
 
 The [gateway fixture](../internal/httpapi/gateway_browser_integration_test.go)
 uses a separate TLS handler and a non-administrator with another project.
-It checks known and absent IDs in PostgreSQL before and after the six
-[Chromium requests](../scripts/ci/a1-gateway-browser.mjs). Each terminal,
-desktop and file upgrade must fail before opening. The handler records the
-exact 403 JSON denial because the browser hides the HTTP reply. These
-checks cover three route pairs. Full A1 and live membership revocation
-remain separate acceptance steps.
+It checks known and absent IDs in PostgreSQL before and after the
+[Chromium run](../scripts/ci/a1-gateway-browser.mjs). A separate operator
+profile reads seven known records. The foreign profile must receive
+28 exact denials across 14 route pairs. Each terminal, desktop and file
+upgrade must fail before opening. A one-use fixture reader returns the
+actual 403 JSON denial hidden by the WebSocket API. Installed A1 evidence
+and live membership revocation remain separate acceptance steps.
 
 The Node file runner sets `umask 022` and unsets every `NODE*` variable except its own
 `NODE` (`NODE_OPTIONS` would load code into every node process the tests

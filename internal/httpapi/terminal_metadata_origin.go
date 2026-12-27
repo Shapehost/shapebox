@@ -1,8 +1,9 @@
 package httpapi
 
 import (
-	"github.com/shapehost/shapebox/internal/auth"
 	"net/http"
+
+	"github.com/shapehost/shapebox/internal/auth"
 )
 
 // Ordinary same-origin browser fetches omit Origin on GET. Only the

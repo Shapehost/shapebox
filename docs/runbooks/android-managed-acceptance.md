@@ -353,7 +353,15 @@ independent build records. A report without both release digests and
 the four reviewed artifact hashes has no release credit. Also require
 `qualification_review_sha256`, `qualification_capture_sha256`,
 `qualification_receipt_sha256` and `reviewed_initrd_sha256` in the
-report identity to match the independent evidence. The legacy
+report identity to match the independent evidence.
+Compare `qualification_target_sha256` with the independently verified
+[qualification target](android-qualification-review.md). The driver checks
+the returned project, template, node and generation during admission and
+polling. This detects a mismatch after placement. It cannot constrain
+scheduling or demonstrate continued qualification. On drift the driver
+stops acceptance and retains its ownership checks for cleanup. A leak
+scan of the reviewed node cannot clear work seen on another target.
+Reconcile all affected hosts before granting cleanup credit. The legacy
 invocation without any release flags remains available for development.
 Repeat the review, qualification comparison and readback for 100 cycles after the
 successful two-cycle trial and separate window approval.
