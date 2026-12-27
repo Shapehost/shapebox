@@ -15706,3 +15706,22 @@ matching artifacts, network and runtime profile. Independent static
 review checked the transaction and the isolated changes at `e4643415c`.
 Hosted execution remains pending for exact disk fit, one MiB short,
 insufficient memory and stale heartbeats on both recovery paths.
+
+### 27 December 2026 · Restart, cleanup and network results
+
+The [PostgreSQL machines job](https://github.com/Shapehost/shapebox/actions/runs/52084377017/job/161048434386)
+tested `58344e911` merged with `5840dc061` as `7b37f7f`. The log
+shows all four stopped-reservation cases (CPU, memory, disk and
+released disk) and all four cleanup expiry cases (machine and operation
+locks for stop and delete) passing. The full job succeeded.
+
+The [next machines job](https://github.com/Shapehost/shapebox/actions/runs/52084376809/job/161048341963)
+tested `53036fb67` as `dd93253` against the same base. It repeated
+those eight cases and passed restricted network qualification, command
+binding and the checkpoint rebind retry test. The [Linux job](https://github.com/Shapehost/shapebox/actions/runs/52084376809/job/161048342129)
+passed all eight network receipt limit cases, smoke mismatch replay
+and pool drop accounting on that merge. These are fixture results.
+They do not demonstrate installed enforcement or verify the later
+recovery changes. The 11 listed Python failures on this revision
+comprise two historical release assumptions and nine macOS-only cases
+under the [runner policy](../../../scripts/ci/python-tests.sh).
