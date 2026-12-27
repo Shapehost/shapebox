@@ -679,7 +679,7 @@ it is sent or run.
 | --- | --- |
 | `scripts/lab/lw9_lab02/lw9-store.sh` (observe and verify read-only, tamper and repair mutating) | `44a82fe7e3698f54dc62f42149990c2c68810a50f6280079de2ecb49eaacc2f9` |
 | `scripts/lab/lw9_lab02/lw9-upload-kill.sh` (mutating) | `0e9eb1ff14704dd297ed460ede2307a57192c3af6b364482a6dcdceb85b78912` |
-| `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `5c2ded6f6f93dd8e1c6f53cd784849e6b98982e8e1e1b886be503fe9c948ba5b` |
-| `scripts/lab/test_lw9_lab02.py` (tests) | `6a59c9d93bcd5208283f1471d553ac1502e1d50ad0fee4999b64823b2bf72f85` |
+| `scripts/lab/lw9_lab02/lw9_restore_race.py` (control-plane calls) | `af4bbc9d367b24a6f73316accbb76b790b638437f6ed735d9febc4abfad39d7a` |
+| `scripts/lab/test_lw9_lab02.py` (tests) | `b6b54896cdd7ddeef1fe8882314f915f09d1be0f13289ff84b641a32c0053c10` |
 | `scripts/lab/lw9_lab02/lw9-store-partition.sh` (F-6, mutating) | `5e389c9dc08cc804fefacca25899031b960cc983cf933b5761a7fa83819ae43d` |
 | `scripts/lab/test_lw9_lab02_store_partition.py` (tests) | `b9e5a3762d896beaac209e3ac5e5e19e9ba7e17fcc775f596d68e758333709d9` |

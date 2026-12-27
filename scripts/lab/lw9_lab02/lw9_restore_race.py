@@ -210,6 +210,9 @@ class Driver:
                 raise Done(4, 'fail:machines_shape')
             ids.add(key)
             if key == mid:
+                if (row.get('operation_id') != self.doc['r1_operation']
+                        or row.get('current_operation_id') != self.doc['r1_operation']):
+                    raise Done(4, 'fail:r1_operation')
                 state = row['observed_state'] if row['observed_state'] in ('pending', 'running') else 'other'
         self.doc['calls'][-1].update(machine_count=len(ids), r1_state=state)
         return state, ids
@@ -285,11 +288,15 @@ class Driver:
 
     def collected(self):
         t = self.tombstone()
-        self.doc['tombstone_last'] = t
         first = self.doc['tombstone_first']
+        previous = self.doc.get('tombstone_last', first)
+        self.doc['tombstone_last'] = t
         if (not t or t.get('revoked_at') or epoch_ns(t['grace_until']) != epoch_ns(first['grace_until'])
                 or t['operation_id'] != first['operation_id']):
             raise Done(4, 'fail:tombstone_changed')
+        for key in ('collection_started_at', 'collected_at'):
+            if key in previous and (key not in t or epoch_ns(previous[key]) != epoch_ns(t[key])):
+                raise Done(4, 'fail:tombstone_changed')
         return bool(t.get('collected_at'))
 
     def due(self):

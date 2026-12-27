@@ -1076,6 +1076,11 @@ if action == 'publication-retention':
             t.setdefault('collection_started_at', '2026-12-01T09:59:00Z')
             t['collected_at'] = '2026-12-01T10:00:00Z'
             t.pop('deferred_reason', None)
+        for field, value in sc.get('retention_reads', {}).get(str(t['reads']), {}).items():
+            if value is None:
+                t.pop(field, None)
+            else:
+                t[field] = value
     out = {'tombstone': t}
 elif action == 'publication-restore':
     if cp.get('tombstone') and not sc.get('r2_admitted'):
@@ -1102,6 +1107,8 @@ elif action == 'machines':
     cp['machine_reads'] = cp.get('machine_reads', 0) + 1
     if sc.get('running_after') is not None and cp['machine_reads'] >= sc['running_after']:
         cp['machines'][0]['observed_state'] = 'running'
+    if sc.get('replace_on') == cp['machine_reads']:
+        cp['machines'][0][sc['replace_field']] = 'a' * 32
     assert flags['--view'] == 'all' and '--limit' not in flags and '--after' not in flags
     out = {'machines': cp['machines']}
     if sc.get('partial') == cp['machine_reads']:
@@ -1207,6 +1214,26 @@ class A8(unittest.TestCase):
         self.assertTrue(d['inventory_unchanged'])
         self.assertEqual(d['version'], 2)
         self.assertNotIn('PRIVATE_MARKER', json.dumps(d))
+
+    def test_running_requires_original_operation(self):
+        for field in ('operation_id', 'current_operation_id'):
+            self.cp(running_after=3, replace_on=3, replace_field=field)
+            self.assertEqual(self.drive()['verdict'], 'fail:r1_operation')
+
+    def test_collection_time_continuity(self):
+        self.start_file('complete')
+        started = '2026-12-01T10:00:00.000000001Z'
+        for first in (1, 2):
+            for changed, expected in (
+                    ({'collection_started_at': None}, 'fail:tombstone_changed'),
+                    ({'collection_started_at': '2026-12-01T10:00:00Z',
+                      'collected_at': '2026-12-01T10:00:00Z'}, 'fail:tombstone_changed'),
+                    ({'collection_started_at': '2026-12-01T11:00:00.000000001+01:00',
+                      'collected_at': '2026-12-01T10:00:01Z'}, 'pass')):
+                with self.subTest(first=first, changed=changed):
+                    self.cp(tombstone={'publication_id': PUB}, retention_reads={
+                        str(first): {'collection_started_at': started}, str(first + 1): changed})
+                    self.assertEqual(self.drive(PHASE='after-grace')['verdict'], expected)
 
     def test_inventory_must_be_complete_and_stable(self):
         for scenario in ({'partial': 1}, {'partial': 2}, {'duplicate': True}, {'wrong_project': True}):
