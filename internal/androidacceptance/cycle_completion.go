@@ -335,6 +335,11 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				if step == "input_after_resume" && a.AtSecond-readyAt > c.VerifySeconds+1e-9 {
 					return fmt.Errorf("verification shorter than readiness-to-input interval at cycle %d", c.Cycle)
 				}
+				// Dwell, resume and verification all finish before collection
+				// starts. The collect assertion precedes the end of its timer.
+				if step == "collect" && a.AtSecond-suspendedAt+1e-9 < c.DwellSeconds+c.ResumeSeconds+c.VerifySeconds {
+					return fmt.Errorf("collection before verification completed at cycle %d", c.Cycle)
+				}
 				if a.AtSecond-suspendedAt > c.TotalSeconds+1e-9 {
 					return fmt.Errorf("%s outside cycle %d", step, c.Cycle)
 				}
