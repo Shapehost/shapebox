@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -154,6 +155,11 @@ func TestUpgradeOwnerLease(t *testing.T) {
 					}
 				}
 				busy()
+				independent, err := pinUpgradeOwner(root)
+				journalOK(t, err)
+				if alt, err := acquireUpgradeOwnerLease(owner, root, independent, other, lost, check); err != ErrRecoveryRequired || alt != nil {
+					t.Fatal("kernel lock admitted a second supervisor")
+				}
 				journalOK(t, l.intact(l.forward))
 				journalOK(t, l.Close())
 				select {
@@ -182,8 +188,17 @@ func TestUpgradeOwnerLease(t *testing.T) {
 				journalOK(t, os.Rename(path, path+".old"))
 				journalOK(t, os.Mkdir(path, 0700))
 				journalOK(t, os.WriteFile(lock, nil, 0600))
+				fresh, err := os.Open(path)
+				journalOK(t, err)
+				defer fresh.Close()
+				stale := pin
+				stale.occupied = new(atomic.Bool)
+				if alternate, err := acquireUpgradeOwnerLease(owner, fresh, stale, other, lost, check); err != ErrRecoveryRequired || alternate != nil {
+					t.Fatal("replacement directory accepted")
+				}
 			case "lock_lost":
 				journalOK(t, unix.Flock(fd, unix.LOCK_UN))
+				busy()
 			case "downgraded":
 				journalOK(t, unix.Flock(fd, unix.LOCK_SH|unix.LOCK_NB))
 			case "inheritance":
@@ -218,6 +233,9 @@ func TestUpgradeOwnerLease(t *testing.T) {
 			}
 			if l.Close() != ErrRecoveryRequired || lease.Close() != ErrRecoveryRequired || lease.held != nil {
 				t.Fatal("revived or leaked a revoked lease")
+			}
+			if name == "lock_lost" {
+				busy()
 			}
 		})
 	}

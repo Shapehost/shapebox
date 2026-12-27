@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/fsidentity"
@@ -17,18 +18,19 @@ import (
 const upgradeOwnerLockName = "service-owner.lock"
 
 type upgradeOwnerLease struct {
-	self   *upgradeOwnerLease
-	grant  *upgradeLaunchGrant
-	owner  context.Context
-	lost   <-chan struct{}
-	root   *os.File
-	dir    upgradeJournalStamp
-	file   upgradeJournalStamp
-	until  time.Time
-	mu     sync.Mutex
-	held   *os.File
-	active *installedLifetime
-	failed bool
+	self     *upgradeOwnerLease
+	grant    *upgradeLaunchGrant
+	owner    context.Context
+	lost     <-chan struct{}
+	root     *os.File
+	dir      upgradeJournalStamp
+	file     upgradeJournalStamp
+	until    time.Time
+	mu       sync.Mutex
+	held     *os.File
+	active   *installedLifetime
+	failed   bool
+	occupied *atomic.Bool
 }
 
 func ownerDirectoryStamp(root *os.File) (upgradeJournalStamp, bool) {
@@ -61,6 +63,9 @@ func openOwnerFile(root *os.File, flags uint64) (int, error) {
 // from a proposal or after a lost lease. A renamed lock could otherwise
 // let a second launcher acquire a fresh inode while the first is busy.
 type upgradeOwnerPin struct {
+	// All copies held by one supervisor share this latch. Only a clean
+	// retirement may clear it. A lost flock leaves recovery to the owner.
+	occupied  *atomic.Bool
 	dir, file upgradeJournalStamp
 }
 
@@ -79,7 +84,7 @@ func pinUpgradeOwner(root *os.File) (upgradeOwnerPin, error) {
 	if !ok || !valid || after != dir {
 		return upgradeOwnerPin{}, ErrRecoveryRequired
 	}
-	return upgradeOwnerPin{dir, file}, nil
+	return upgradeOwnerPin{new(atomic.Bool), dir, file}, nil
 }
 
 // Borrow root until Close. Only the parent owns the fresh open file
@@ -110,11 +115,16 @@ func acquireUpgradeOwnerLease(owner context.Context, root *os.File, pin upgradeO
 		return nil, ErrRecoveryRequired
 	}
 	current, ok := ownerFileStamp(fd)
-	if !ok || current != file || unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
+	if !ok || current != file || pin.occupied == nil || !pin.occupied.CompareAndSwap(false, true) {
 		unix.Close(fd)
 		return nil, ErrRecoveryRequired
 	}
-	p := &upgradeOwnerLease{root: root, dir: dir, file: file, held: os.NewFile(uintptr(fd), upgradeOwnerLockName),
+	if unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
+		pin.occupied.Store(false)
+		unix.Close(fd)
+		return nil, ErrRecoveryRequired
+	}
+	p := &upgradeOwnerLease{occupied: pin.occupied, root: root, dir: dir, file: file, held: os.NewFile(uintptr(fd), upgradeOwnerLockName),
 		owner: owner, lost: lost, until: scope.until}
 	p.self = p
 	if !p.intact() || !time.Now().Before(scope.forward) {
@@ -229,5 +239,6 @@ func (p *upgradeOwnerLease) Close() error {
 	if file.Close() != nil || !ok {
 		return ErrRecoveryRequired
 	}
+	p.occupied.Store(false)
 	return nil
 }
