@@ -30,30 +30,44 @@ func newLinuxNetworkBackend() *linuxNetworkBackend {
 	return &linuxNetworkBackend{run: networkCommand, readDNS: readNetworkDNS, writeDNS: writeNetworkDNS, readIPv6: readNetworkIPv6}
 }
 
+// A promoted bytes.Buffer.ReadFrom would let os/exec's io.Copy bypass Write.
 type boundedNetworkOutput struct {
-	bytes.Buffer
+	buf      bytes.Buffer
 	overflow bool
 }
 
+func (b *boundedNetworkOutput) Bytes() []byte { return b.buf.Bytes() }
+
 func (b *boundedNetworkOutput) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > MaxFrame {
+	if len(p) > MaxFrame-b.buf.Len() {
 		b.overflow = true
 		return 0, errNetworkState
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
+
 func networkCommand(ctx context.Context, binary string, args ...string) ([]byte, error) {
 	c := exec.CommandContext(ctx, binary, args...)
+	return captureNetworkCommand(c, binary == "/usr/bin/ss")
+}
+
+func captureNetworkCommand(c *exec.Cmd, rejectDiagnostics bool) ([]byte, error) {
 	c.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
 	c.WaitDelay = time.Second
-	var b boundedNetworkOutput
+	var b, diagnostics boundedNetworkOutput
 	c.Stdout = &b
 	c.Stderr = io.Discard
-	if e := c.Run(); e != nil || b.overflow {
+	// A partial socket dump can have a successful exit status. Never
+	// return a prefix or publish the diagnostic as observation data.
+	if rejectDiagnostics {
+		c.Stderr = &diagnostics
+	}
+	if e := c.Run(); e != nil || b.overflow || diagnostics.overflow || len(diagnostics.Bytes()) != 0 {
 		return nil, errNetworkState
 	}
 	return b.Bytes(), nil
 }
+
 func (b *linuxNetworkBackend) ip(ctx context.Context, args ...string) ([]byte, error) {
 	return b.run(ctx, "/usr/sbin/ip", args...)
 }

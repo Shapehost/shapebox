@@ -10,8 +10,11 @@ import (
 	"github.com/shapehost/shapebox/internal/androidruntime"
 	"image"
 	"image/png"
+	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const androidTestMounts = "1 0 8:0 / / rw - ext4 /dev/vda rw\n2 1 8:16 / /data rw - ext4 /dev/vdb rw\n3 1 0:1 / /proc rw - proc proc rw\n"
@@ -29,12 +32,46 @@ func androidTestContainer(q AndroidObserveRequest, p AndroidProfile) androidCont
 	c.GraphDriver.Data = map[string]string{"UpperDir": "/data/runtime/docker/overlay2/a/diff", "WorkDir": "/data/runtime/docker/overlay2/a/work", "MergedDir": "/data/runtime/docker/overlay2/a/merged"}
 	return c
 }
+
+const androidTestListeners = "LISTEN 0 128 127.0.0.1:5555 0.0.0.0:*\nLISTEN 0 128 127.0.0.1:5037 0.0.0.0:*"
+
+// Use real stdout and stderr pipes without inspecting guest or host sockets.
+func TestAndroidListenerCapture(t *testing.T) {
+	for _, tc := range []struct {
+		name, diagnostic string
+		extra            int
+		allowDiagnostics bool
+		want             bool
+	}{
+		{name: "exact_limit", want: true},
+		{name: "over_limit", extra: 1},
+		{name: "warning", diagnostic: "interrupted dump"},
+		{name: "unrelated_command", diagnostic: "warning", allowDiagnostics: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			padding := MaxFrame - len(androidTestListeners) + tc.extra
+			script := `printf '%s%` + strconv.Itoa(padding) + `s' "$1" ''; printf '%s' "$2" >&2`
+			cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script, "fixture", androidTestListeners, tc.diagnostic)
+			got, err := captureNetworkCommand(cmd, !tc.allowDiagnostics)
+			if tc.want {
+				if err != nil || len(got) != MaxFrame || strings.TrimRight(string(got), " ") != androidTestListeners {
+					t.Fatal("lost complete listener scan", err)
+				}
+			} else if err != errNetworkState || got != nil {
+				t.Fatal("released incomplete listener scan")
+			}
+		})
+	}
+}
+
 func TestAndroidLinuxReadinessStages(t *testing.T) {
 	p, q := androidFixture()
 	c := androidTestContainer(q, p)
 	var shot bytes.Buffer
 	png.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 720, 1280)))
-	for _, fail := range []string{"", "container", "storage", "storage_identity", "storage_verifier_missing", "android", "binder", "adb", "adb_server", "display"} {
+	for _, fail := range []string{"", "container", "storage", "storage_identity", "storage_verifier_missing", "android", "binder", "adb", "adb_server", "adb_error", "display"} {
 		t.Run(fail, func(t *testing.T) {
 			b := &linuxAndroidBackend{storage: func([]byte) error { return nil }, read: func(path string) ([]byte, error) {
 				if strings.HasPrefix(path, "/proc/42/") {
@@ -52,8 +89,8 @@ func TestAndroidLinuxReadinessStages(t *testing.T) {
 				b.storage = nil
 			}
 			b.run = func(_ context.Context, binary string, args ...string) ([]byte, error) {
-				if fail == "adb_server" && binary == "/usr/bin/adb" {
-					t.Fatal("absent ADB server invoked")
+				if strings.HasPrefix(fail, "adb_") && binary == "/usr/bin/adb" {
+					t.Fatal("ADB invoked without a complete listener scan")
 				}
 				cmd := strings.Join(args, " ")
 				switch {
@@ -73,13 +110,16 @@ func TestAndroidLinuxReadinessStages(t *testing.T) {
 					}
 					return []byte("Service activity: found"), nil
 				case binary == "/usr/bin/ss":
+					if fail == "adb_error" {
+						return []byte(androidTestListeners), errNetworkState
+					}
 					if fail == "adb" {
 						return []byte("LISTEN 0 128 0.0.0.0:5555 0.0.0.0:*"), nil
 					}
 					if fail == "adb_server" {
 						return []byte("LISTEN 0 128 127.0.0.1:5555 0.0.0.0:*"), nil
 					}
-					return []byte("LISTEN 0 128 127.0.0.1:5555 0.0.0.0:*\nLISTEN 0 128 127.0.0.1:5037 0.0.0.0:*"), nil
+					return []byte(androidTestListeners), nil
 				case strings.Contains(cmd, "wm size"):
 					if fail == "display" {
 						return []byte("bad"), nil
@@ -97,7 +137,7 @@ func TestAndroidLinuxReadinessStages(t *testing.T) {
 			if strings.HasPrefix(want, "storage_") {
 				want = "storage"
 			}
-			if want == "adb_server" {
+			if strings.HasPrefix(want, "adb_") {
 				want = "adb"
 			}
 			if want == "" {
