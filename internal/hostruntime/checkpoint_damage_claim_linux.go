@@ -4,25 +4,45 @@ package hostruntime
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"golang.org/x/sys/unix"
 )
 
-// Internal claim-only trial. Hold the source lock through the write.
+// Hold the source lock through preparation. Release the fleet lock
+// after publishing the reservation and creating the private workspace.
 // The callback already holds the owner lock. Never wait here for a
 // fleet user that could be waiting for this owner. The trust provider
 // must read a local snapshot without acquiring either lock.
 func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd CheckpointDamageRecoveryCommand,
-	observe func(context.Context, Profile) (checkpoint.Compatibility, error), trust func() damageGrantTrust, request damageGrantRequest) error {
-	return f.withAuthorizedDamagePair(ctx, cmd, observe, trust, request, func(ctx context.Context, _ int, _ [2]coldDiskPin, authorized damageAuthority) error {
-		return f.withDamageFleetLock(func() error {
+	observe func(context.Context, Profile) (checkpoint.Compatibility, error), trust func() damageGrantTrust, request damageGrantRequest, hook func(string) error) error {
+	return f.withAuthorizedDamagePair(ctx, cmd, observe, trust, request, func(ctx context.Context, dir int, pins [2]coldDiskPin, authorized damageAuthority) error {
+		var fleet, workspace *os.File
+		var j *checkpointJournal
+		var prepare func() error
+		defer func() {
+			if workspace != nil {
+				workspace.Close()
+			}
+			if j != nil {
+				j.Close()
+			}
+			if fleet != nil {
+				fleet.Close()
+			}
+		}()
+		err := f.withDamageFleetLock(func() error {
+			var err error
 			if f.closed || ctx.Err() != nil {
 				return ErrRecoveryRequired
 			}
-			fleet, err := f.pinFleet()
+			fleet, err = f.pinFleet()
 			if err != nil {
 				return err
 			}
-			defer fleet.Close()
+
 			entries, err := f.entriesAt(fleet)
 			if err != nil {
 				return err
@@ -47,11 +67,11 @@ func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd Checkpoi
 			if checkFleetPin(ws) != nil {
 				return ErrRecoveryRequired
 			}
-			j, err := openCheckpointJournalIn(int(ws.Fd()), p.Workspace)
+			j, err = openCheckpointJournalIn(int(ws.Fd()), p.Workspace)
 			if err != nil {
 				return err
 			}
-			defer j.Close()
+
 			g, err := readCheckpointDamageProjectionIn(ctx, j, p, resume)
 			if err != nil {
 				return err
@@ -89,8 +109,75 @@ func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd Checkpoi
 			if err = ctx.Err(); err != nil {
 				return err
 			}
-			return j.write(id+damageClaimSuffix, claim)
+			// Do not consume the last directory slot or adopt an old workspace.
+			files, err := listJournalAt(fleet, 2048)
+			if err != nil || len(files) >= 2048 {
+				return ErrRecoveryRequired
+			}
+			if _, err = lstatJournalAt(fleet, target.Owner); !os.IsNotExist(err) {
+				return ErrRecoveryRequired
+			}
+			raw, err := json.Marshal(claim)
+			if err != nil {
+				return err
+			}
+			var stamp unix.Stat_t
+			name := id + damageClaimSuffix
+			if err = ctx.Err(); err != nil {
+				return err
+			}
+			if err = writeExclusivePinnedAt(j.dir, name, claim, &stamp); err != nil {
+				return err
+			}
+			expected := damagePin(stamp, raw)
+			if err = receiptHook(hook, "claim"); err != nil {
+				return err
+			}
+			check := func() error {
+				if err := authorized(&claim); err != nil {
+					return err
+				}
+				_, actual, err := readDamageRecord(j.dir, name)
+				if err != nil || actual != expected || sameJournalEntry(fleet, source.Owner, j.root) != nil || sameJournalEntry(j.root, checkpointJournalName, j.dir) != nil {
+					return ErrRecoveryRequired
+				}
+				live, err := openOwnershipPath(f.dir, unix.O_RDONLY|unix.O_DIRECTORY)
+				if err != nil {
+					return err
+				}
+				defer unix.Close(live)
+				if !sameColdDirectory(live, int(fleet.Fd())) || workspace != nil && sameJournalEntry(fleet, target.Owner, workspace) != nil {
+					return ErrRecoveryRequired
+				}
+				return ctx.Err()
+			}
+			if err = check(); err != nil {
+				return err
+			}
+			if err = mkdirJournalAt(fleet, target.Owner); err != nil {
+				return err
+			}
+			if err = syncJournalDir(fleet); err != nil {
+				return err
+			}
+			workspace, err = openPrivateJournalBeneath(fleet, target.Owner)
+			if err != nil {
+				return err
+			}
+			targetProfile := f.ownerProfile(target)
+			prepare = func() error {
+				if err := receiptHook(hook, "workspace"); err != nil {
+					return err
+				}
+				_, err := allocateDamageDisks(ctx, targetProfile, workspace, cmd, dir, pins, check)
+				return err
+			}
+			return nil
 		})
+		if err != nil {
+			return err
+		}
+		return prepare()
 	})
 }
 

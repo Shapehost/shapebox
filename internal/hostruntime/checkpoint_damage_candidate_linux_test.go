@@ -584,7 +584,7 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		t.Fatal("missing capture hold", before.diskMiB)
 	}
 	perform := func(c CheckpointDamageRecoveryCommand, request damageGrantRequest) error {
-		return f.fleet.claimDamageSuccessor(ctx, c, f.sameBoot, trust, request)
+		return f.fleet.claimDamageSuccessor(ctx, c, f.sameBoot, trust, request, nil)
 	}
 	t.Run("busy_fleet", func(t *testing.T) {
 		f.fleet.mu.Lock()
@@ -604,9 +604,9 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		t.Fatal(err)
 	}
 	checkDamageCapacity(t, f, peer, missing, func(call context.Context) error {
-		return f.fleet.claimDamageSuccessor(call, cmd, f.sameBoot, trust, grant)
+		return f.fleet.claimDamageSuccessor(call, cmd, f.sameBoot, trust, grant, nil)
 	}, read)
-	// Reopen with no target workspace and no in-memory claim state.
+	// Reopen without any in-memory claim state or live successor route.
 	after, err := read()
 	if err != nil || after.damageClaim == nil || !after.active || after.damageClaim.Command.SHA256() != cmd.SHA256() ||
 		after.diskMiB != before.diskMiB+shape.DiskBudgetMiB() || after.damaged != before.damaged {
@@ -676,8 +676,8 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		}
 	}
 	id := f.resume.Identity.OperationID
-	if _, err = os.Stat(filepath.Join(f.root, "fleet", cmd.Candidate.Identity.OperationID)); !os.IsNotExist(err) {
-		t.Fatal("allocated workspace")
+	if err = verifyPreparedDamageTarget(ctx, f.fleet.ownerProfile(after.damageClaim.Target), cmd, f.resume.Manifest.Compatibility); err != nil {
+		t.Fatal("prepared fleet target", err)
 	}
 	// Only mutate disposable fixture records after proving the intact hold.
 	claimPath := filepath.Join(f.journal(), id+damageClaimSuffix)
