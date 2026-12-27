@@ -106,6 +106,7 @@ class ReleaseReadbackCLI(unittest.TestCase):
                                (self.replay, tool.Refused(str(PRIVATE))),
                                (self.replay, tarfile.ReadError(str(PRIVATE))),
                                (self.replay, subprocess.TimeoutExpired(str(PRIVATE), 1)),
+                               (self.inspect, RuntimeError(str(DISK))),
                                (self.inspect, tool.disk.Refused(str(DISK)))):
             with self.subTest(error=type(failure).__name__):
                 stage.side_effect = failure

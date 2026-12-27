@@ -14093,3 +14093,19 @@ copy cannot bypass the 65,536-byte limit through a promoted reader.
 The startup pipe and both Docker inspection fixtures cover the limit
 and one extra byte. CI confirmation, actual inspection sizes and fresh
 guest qualification remain outstanding.
+
+## Forward receipt and Android release binding
+
+The [supervisor](../../design/upgrade-interruption-review.md#parent-supervision-on-27-december)
+at `2c1673d2e` retains its forward observations through receipt verification.
+Independent review found an extra prior directory could reuse the previous
+receipt. The fix compares the observed prefix and times. The 18 Linux
+cases reconstruct that prefix from a writer fixture. Actual child handoff,
+continuous exclusion and installed recovery remain open.
+
+The [managed procedure](../../runbooks/android-managed-acceptance.md#release-readback-before-credentials)
+binds the driver to a full service replay and offline guest readback.
+At `da9a6b7d5` the hosted check supplies synthetic Python receipts for a
+matching and a foreign revision to a Linux driver with empty standard
+input. CI is pending. No new disk, live acceptance or installation is
+claimed. The existing candidate and all gate decisions remain unchanged.

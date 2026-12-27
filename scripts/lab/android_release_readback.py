@@ -50,7 +50,7 @@ def main(argv=None, runner=None):
     try:
         args = parser.parse_args(argv)
         result = review(args, runner or v4.build.Runner())
-    except (Refused, OSError, subprocess.TimeoutExpired, ValueError, RecursionError, OverflowError, tarfile.TarError):
+    except (Refused, OSError, subprocess.TimeoutExpired, ValueError, RuntimeError, OverflowError, tarfile.TarError):
         print('Android release readback refused', file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True, separators=(',', ':')))

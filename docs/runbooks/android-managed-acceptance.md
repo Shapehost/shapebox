@@ -305,14 +305,48 @@ Known limits of the M6-04 evidence:
     new pins. Record the installed `stream_shares` and the
     `concurrent_viewers` value derived from it.
 
+## Release readback before credentials
+
+For installed credit use one clean, approved revision for the control
+plane, guest build, driver and observer. Keep the prior candidate
+read-only. A new review cannot change its revision. On the authorized
+Linux verification host use separate private scratch and the full
+[format 4 service review](release-n-lab02-install-tooling.md).
+Keep the root copy unmounted with no writers and complete visibility
+of loop devices. Supply independent revision, approval and replay pins.
+If the review uses an external archive, repeat its
+`--android-archive` and `--android-archive-sha256` options here.
+
+```sh
+umask 077
+python3 -IB scripts/lab/android_release_readback.py \
+  --rev "$REV" --fixture "$FIXTURE" --root "$ROOT_COPY" \
+  --approval-sha256 "$APPROVAL_SHA" --replay-sha256 "$REVIEW_SHA" \
+  --tools "$TOOLS" --plan-verifier "$VERIFIER" --linux-go "$LINUX_GO" \
+  > "$PRIVATE/release-readback.json" &&
+sha256sum "$PRIVATE/release-readback.json"
+```
+
+Stop on failure. Transfer the exact receipt privately to the vantage host.
+Retain its digest independently as READBACK_SHA and the original replay
+digest as REVIEW_SHA. The receipt carries `qualified=false`. Verify
+the running control plane, effective guest boot, observer, target,
+qualification and registration separately. Build metadata alone cannot
+authenticate an executable. Compare the driver and wrapper hashes against
+independent build records. A report without both release digests and
+the four reviewed artifact hashes has no release credit. The legacy
+invocation without any release flags remains available for development.
+Repeat the review and readback for the 100-cycle budget only after the
+successful two-cycle trial and separate window approval.
+
 ## Commands
 
-From the reviewed checkout, on the vantage host:
+From the clean reviewed checkout on the Linux amd64 vantage host:
 
 ```sh
 export GOTOOLCHAIN=local
 go test ./internal/androidacceptance ./cmd/android-acceptance ./internal/userclient
-go build -trimpath -o /ABS/PRIVATE/bin/android-acceptance ./cmd/android-acceptance
+CGO_ENABLED=0 go build -buildvcs=true -trimpath -o /ABS/PRIVATE/bin/android-acceptance ./cmd/android-acceptance
 sha256sum /ABS/PRIVATE/bin/android-acceptance scripts/lab/android_acceptance_observer.py
 ```
 
@@ -367,6 +401,8 @@ terminal is refused:
 ```sh
 cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
   /ABS/PRIVATE/bin/android-acceptance \
+    --release-readback /ABS/PRIVATE/release-readback.json \
+    --release-readback-sha256 "$READBACK_SHA" --review-sha256 "$REVIEW_SHA" \
     --config /ABS/PRIVATE/android-acceptance-2.json \
     --state-dir /ABS/PRIVATE/runs/android-2-state \
     --output /ABS/PRIVATE/runs/android-2-out
@@ -390,6 +426,8 @@ in place of the pilot command when combining them.
 ```sh
 cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
   /ABS/PRIVATE/bin/android-acceptance \
+    --release-readback /ABS/PRIVATE/release-readback.json \
+    --release-readback-sha256 "$READBACK_SHA" --review-sha256 "$REVIEW_SHA" \
     --config /ABS/PRIVATE/android-acceptance-m604.json \
     --state-dir /ABS/PRIVATE/runs/android-m604-state \
     --output /ABS/PRIVATE/runs/android-m604-out

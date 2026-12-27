@@ -1552,3 +1552,12 @@ The Linux tests use synthetic grants. Actual exclusion must come from
 an independent owner that can prevent competing starts and notify the
 launcher immediately if its authority is lost. No installed command
 or external enforcement mechanism is enabled by these changes.
+
+For forward completion the parent retains the journal observed through
+`helper_verified` and the eight times it issued through `helper_started`.
+After child exit it compares the installation, prior attempts, directory
+identity, immutable records and timestamp prefix against the published
+receipt. It checks the marker, acknowledgement absence and linked records,
+then repeats the scan after the owner callback. Any mismatch requires
+recovery. The parent leaves all evidence in place. Later stage times,
+service health and control-plane settlement still need independent proof.
