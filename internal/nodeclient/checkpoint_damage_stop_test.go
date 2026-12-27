@@ -3,13 +3,17 @@ package nodeclient
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 )
 
@@ -24,6 +28,7 @@ func TestDamageStopReplay(t *testing.T) {
 	report, _ := json.Marshal(machines.RuntimeObservation{ReportKey: stop, OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, ObservedAt: end, Status: v})
 	result, _ := json.Marshal(machines.StopResult{StopOperationID: stop, CommandSHA256: v.CommandSHA256, Status: v})
 	var observations, completions atomic.Int32
+	var mismatch atomic.Bool
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		raw, e := io.ReadAll(q.Body)
 		if e != nil {
@@ -31,6 +36,17 @@ func TestDamageStopReplay(t *testing.T) {
 			return
 		}
 		switch q.URL.Path {
+		case "/v1/nodes/commands/desired":
+			var in map[string]string
+			if json.Unmarshal(raw, &in) != nil || in["operation_id"] != v.OperationID || in["command_sha256"] != v.CommandSHA256 {
+				t.Error("wrong assignment")
+				return
+			}
+			d := machines.DesiredState{MachineID: source.MachineID, NodeID: source.NodeID, CurrentOperationID: v.OperationID, OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, DesiredState: "stopped", DesiredRevision: 3, AssignmentID: r.Command.Candidate.Identity.AssignmentID, StopOperationID: stop}
+			if mismatch.Load() {
+				d.AssignmentID = source.AssignmentID
+			}
+			json.NewEncoder(w).Encode(d)
 		case "/v1/nodes/commands/observe":
 			if !bytes.Equal(raw, report) {
 				t.Error("changed report")
@@ -65,11 +81,17 @@ func TestDamageStopReplay(t *testing.T) {
 	flush := func(c *Client) error {
 		c.lifecycleMu.Lock()
 		defer c.lifecycleMu.Unlock()
-		return c.flushDamageStopLocked(t.Context(), r, stop)
+		return c.retryDamageStopsLocked(t.Context())
 	}
 	func() {
 		c := open()
 		defer c.Close()
+		if err := flush(c); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.saveDamageStartupLocked(r, damageStartupAck(r)); err != nil {
+			t.Fatal(err)
+		}
 		if flush(c) == nil {
 			t.Fatal("missing proof")
 		}
@@ -84,6 +106,11 @@ func TestDamageStopReplay(t *testing.T) {
 		if err := c.saveStop(s); err != nil {
 			t.Fatal(err)
 		}
+		mismatch.Store(true)
+		if flush(c) == nil || observations.Load() != 0 {
+			t.Fatal("wrong assignment")
+		}
+		mismatch.Store(false)
 	}()
 	// Each failed attempt reopens from disk. No priority listing, inbox
 	// command or helper is available, even after the completion was lost.
@@ -101,5 +128,74 @@ func TestDamageStopReplay(t *testing.T) {
 				t.Fatal("saved stage", i, e)
 			}
 		}()
+	}
+}
+
+func damageStartupAck(r hostruntime.CheckpointDamageRecoveryResult) machines.ObservationReceipt {
+	source := r.Command.Candidate.Fence.Command.Resume().Manifest.Source
+	return machines.ObservationReceipt{ReportKey: r.Status.OperationID, OperationID: r.Status.OperationID, CommandSHA: r.Status.CommandSHA256, MachineID: source.MachineID, NodeID: source.NodeID, ReceivedAt: r.CompletedAt, Applied: true, ReservationsHeld: true, ReportedState: "running", ObservedState: "running"}
+}
+
+func TestDamageStartupJournal(t *testing.T) {
+	r := damageStopFixture(t)
+	a := damageStartupAck(r)
+	open, root := commandClientFixture(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("journal sent request") }))
+	c := open()
+	defer c.Close()
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
+	bad := a
+	bad.Applied = false
+	if c.saveDamageStartupLocked(r, bad) == nil {
+		t.Fatal("unapplied")
+	}
+	fault := errors.New("sync interrupted")
+	for _, file := range []bool{true, false} {
+		func() {
+			saved := journalSyncHook
+			defer func() { journalSyncHook = saved }()
+			wrote := false
+			journalSyncHook = func(f *os.File) error {
+				info, err := f.Stat()
+				if err != nil {
+					return err
+				}
+				if !info.IsDir() {
+					wrote = true
+				}
+				if wrote && info.IsDir() != file {
+					return fault
+				}
+				return nil
+			}
+			if e := c.saveDamageStartupLocked(r, a); !errors.Is(e, fault) {
+				t.Fatal("missed barrier", file, e)
+			}
+		}()
+		records, e := c.readDamageStartupsLocked()
+		if e != nil || len(records) != 0 && file || len(records) != 1 && !file {
+			t.Fatal("interrupted startup", file, e)
+		}
+	}
+	if e := c.saveDamageStartupLocked(r, a); e != nil {
+		t.Fatal("retry", e)
+	}
+	changed := r
+	changed.Runtime.PID++
+	if !changed.ValidFor(changed.Command) || c.saveDamageStartupLocked(changed, a) == nil {
+		t.Fatal("replacement")
+	}
+	dir := filepath.Join(root, damageStartupJournal)
+	name := filepath.Join(dir, r.Status.OperationID+".json")
+	data, e := os.ReadFile(name)
+	want, _ := json.Marshal(r)
+	if e != nil || !bytes.Equal(data, want) {
+		t.Fatal("lost original", e)
+	}
+	if e = os.Symlink(name, filepath.Join(dir, strings.Repeat("3", 32)+".json")); e != nil {
+		t.Fatal(e)
+	}
+	if records, e := c.readDamageStartupsLocked(); e == nil || records != nil {
+		t.Fatal("unsafe inventory")
 	}
 }
