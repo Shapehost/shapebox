@@ -15697,3 +15697,12 @@ scope inventories and refusal cases at `80fba5026`. Hosted checks are
 pending for cross-scope rejection, the machine envelope and the D4 and
 D6 PostgreSQL cases. No execution route, grant issuance, durable
 reservation or launch is enabled. Both labs remain off.
+
+The same proposal at `a6ce89631` checks project quota and node capacity
+for a fresh owner while retaining the existing disk charges. It refuses
+an active file transfer, snapshot capture or existing cold recovery.
+The original incident cordon still requires current qualification,
+matching artifacts, network and runtime profile. Independent static
+review checked the transaction and the isolated changes at `e4643415c`.
+Hosted execution remains pending for exact disk fit, one MiB short,
+insufficient memory and stale heartbeats on both recovery paths.
