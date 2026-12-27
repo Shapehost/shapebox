@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
@@ -86,5 +87,10 @@ func (d *Driver) cleanedCheckpoint(cp machines.CheckpointOperation, operation st
 		cp.SuspendReceipt.Manifest.SHA256() != d.checkpoint.ManifestSHA256 {
 		return false
 	}
-	return slices.Contains(c.Checkpoints, d.checkpoint)
+	// Machine cleanup includes prior suspensions even after collection.
+	// Compare independent pins in command order, including a predecessor
+	// left uncollected when a resume check stopped the run.
+	want := append(slices.Clone(d.earlierCheckpoints), d.checkpoint)
+	slices.SortFunc(want, func(a, b hostruntime.CheckpointPin) int { return strings.Compare(a.CheckpointID, b.CheckpointID) })
+	return slices.Equal(c.Checkpoints, want)
 }

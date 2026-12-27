@@ -83,6 +83,21 @@ func (a fakeAPI) cleanup(c *machines.CheckpointOperation) {
 	now := a.w.now.UTC()
 	s := c.SuspendReceipt.Manifest.Source
 	cmd := hostruntime.CheckpointCleanupCommand{Version: 1, OperationID: a.w.id(), MachineID: c.MachineID, NodeID: c.NodeID, StartOperationID: s.StartOperationID, StartCommandSHA256: s.StartCommandSHA256, DiskOwnerOperationID: s.DiskOwnerOperationID, NodeGenerationSHA256: s.NodeGenerationSHA256, ProfileSHA256: s.ProfileSHA256, Checkpoints: []hostruntime.CheckpointPin{{CheckpointID: c.ID, ManifestSHA256: c.SuspendReceipt.Manifest.SHA256()}}}
+	for _, prior := range a.w.cps {
+		if prior.MachineID == c.MachineID && prior.ID != c.ID && prior.SuspendReceipt != nil && prior.SuspendReceipt.Manifest.CheckpointID == prior.ID {
+			cmd.Checkpoints = append(cmd.Checkpoints, hostruntime.CheckpointPin{CheckpointID: prior.ID, ManifestSHA256: prior.SuspendReceipt.Manifest.SHA256()})
+		}
+	}
+	if a.w.on("cleanup_omit_previous") {
+		cmd.Checkpoints = cmd.Checkpoints[:1]
+	}
+	if a.w.on("cleanup_change_previous") && len(cmd.Checkpoints) > 1 {
+		cmd.Checkpoints[1].ManifestSHA256 = hexN(777, 64)
+	}
+	if a.w.on("cleanup_extra") {
+		cmd.Checkpoints = append(cmd.Checkpoints, hostruntime.CheckpointPin{CheckpointID: a.w.id(), ManifestSHA256: hexN(778, 64)})
+	}
+	slices.SortFunc(cmd.Checkpoints, func(a, b hostruntime.CheckpointPin) int { return strings.Compare(a.CheckpointID, b.CheckpointID) })
 	if c.ResumeReceipt != nil {
 		cmd.StartOperationID = c.ResumeReceipt.Runtime.OperationID
 		cmd.StartCommandSHA256 = c.ResumeReceipt.Runtime.CommandSHA256
@@ -533,5 +548,28 @@ func TestAlreadyDeletedSourceInventory(t *testing.T) {
 				t.Fatalf("retained=%t fault=%s: %v", retained, fault, d.r.Failures)
 			}
 		}
+	}
+}
+
+func TestCleanupRequiresEveryAndroidCheckpoint(t *testing.T) {
+	for _, fault := range []string{"cleanup_omit_previous", "cleanup_change_previous", "cleanup_extra", "interrupted"} {
+		t.Run(fault, func(t *testing.T) {
+			w := newWorld()
+			if fault == "interrupted" {
+				w.faults["clock_skew"] = 2
+				w.faults["cleanup_omit_previous"] = -1
+			} else {
+				w.faults[fault] = -1
+			}
+			d := driver(w, 2)
+			r := d.Run(t.Context())
+			cp := w.cps[d.checkpoint.CheckpointID]
+			if cp == nil || cp.CleanupCommand == nil || cp.CleanupReceipt == nil || !cp.CleanupReceipt.ValidFor(*cp.CleanupCommand) {
+				t.Fatal("need a self-consistent cleanup receipt")
+			}
+			if len(r.Cycles) != 2 || r.Cycles[1].Passed != (fault != "interrupted") || r.Passed || r.Teardown["passed"] != false || !failedIDs(r)["teardown.checkpoint_delete"] {
+				t.Fatal("incomplete or foreign cleanup credited", r.Failures)
+			}
+		})
 	}
 }

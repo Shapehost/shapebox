@@ -44,6 +44,7 @@ type Driver struct {
 	initialButtonSHA256    string
 	operations             []string
 	checkpoint             hostruntime.CheckpointPin
+	earlierCheckpoints     []hostruntime.CheckpointPin
 	resumedRuntime         checkpoint.RuntimeIdentity
 	cycle                  int
 	admitted               time.Time
@@ -1265,6 +1266,9 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	}
 	admitted := cp
 	c.CheckpointID = cp.ID
+	if previous.CheckpointID != "" {
+		d.earlierCheckpoints = append(d.earlierCheckpoints, previous)
+	}
 	d.checkpoint = hostruntime.CheckpointPin{CheckpointID: cp.ID}
 	var suspended machines.Machine
 	cp, e = d.waitCheckpoint(ctx, cp.ID, "suspended", nil)
