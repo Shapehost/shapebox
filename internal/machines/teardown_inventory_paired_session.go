@@ -83,7 +83,13 @@ func (s *pairedServiceSession) admit(purpose teardownproof.QualifiedPurpose, b s
 // The callback must use the live issuer or a supervised restart. A
 // matched nonce is spent before signing. Failure or an ambiguous reply
 // retires the whole session, including for a different signing domain.
-func (s *pairedServiceSession) respond(raw []byte, issue func(context.Context, teardownproof.PairedChallenge, [32]byte, serviceReviewBinding, []byte) ([]byte, error)) ([]byte, error) {
+type pairedSessionIssuer func(context.Context, teardownproof.PairedChallenge, [32]byte, serviceReviewBinding, []byte) ([]byte, error)
+
+func (s *pairedServiceSession) respond(raw []byte, issue pairedSessionIssuer) ([]byte, error) {
+	return s.exchange(raw, issue, nil)
+}
+
+func (s *pairedServiceSession) exchange(raw []byte, issue pairedSessionIssuer, publish func([]byte) error) ([]byte, error) {
 	if s == nil || !s.mu.TryLock() {
 		return nil, ErrConflict
 	}
@@ -127,18 +133,32 @@ func (s *pairedServiceSession) respond(raw []byte, issue func(context.Context, t
 		s.failed = true
 		return nil, ErrConflict
 	}
+	// Do not admit another challenge until the transport has finished.
+	if publish != nil {
+		s.failed = true
+		if publish(bytes.Clone(reply)) != nil || !pairedCustodyLive(ctx) {
+			return nil, ErrConflict
+		}
+		s.failed = false
+		if !s.live() {
+			s.failed = true
+			return nil, ErrConflict
+		}
+	}
 	s.completed++
 	return reply, nil
 }
 
+type pairedBoundIssuer func(context.Context, serviceReviewBinding, []byte) (teardownproof.PairedRevalidation, []byte, error)
+
 // Join request cancellation to the original supervisor context. Never
 // derive requester identity or the purpose from HTTP input.
-func (s *pairedServiceSession) deliver(request context.Context, raw []byte, want teardownproof.PairedChallenge, client teardownproof.QualifiedClient, key [32]byte, issue func(context.Context, serviceReviewBinding, []byte) (teardownproof.PairedRevalidation, []byte, error)) (teardownproof.PairedRevalidation, []byte, error) {
+func (s *pairedServiceSession) deliver(request context.Context, raw []byte, want teardownproof.PairedChallenge, client teardownproof.QualifiedClient, key [32]byte, issue pairedBoundIssuer, publish func([]byte) error) (teardownproof.PairedRevalidation, []byte, error) {
 	var zero teardownproof.PairedRevalidation
-	if s == nil || !pairedCustodyLive(request) || issue == nil || client != s.client || key != s.key {
+	if s == nil || !pairedCustodyLive(request) || issue == nil || publish == nil || client != s.client || key != s.key {
 		return zero, nil, ErrConflict
 	}
-	sig, err := s.respond(raw, func(parent context.Context, selected teardownproof.PairedChallenge, _ [32]byte, pins serviceReviewBinding, msg []byte) ([]byte, error) {
+	sig, err := s.exchange(raw, func(parent context.Context, selected teardownproof.PairedChallenge, _ [32]byte, pins serviceReviewBinding, msg []byte) ([]byte, error) {
 		if selected != want || !pairedCustodyLive(request) {
 			return nil, ErrConflict
 		}
@@ -152,8 +172,13 @@ func (s *pairedServiceSession) deliver(request context.Context, raw []byte, want
 			return nil, ErrConflict
 		}
 		return reply, nil
+	}, func(reply []byte) error {
+		if !pairedCustodyLive(request) || publish(reply) != nil || !pairedCustodyLive(request) {
+			return ErrConflict
+		}
+		return nil
 	})
-	if err != nil || !pairedCustodyLive(request) {
+	if err != nil {
 		return zero, nil, ErrConflict
 	}
 	return s.expected, sig, nil

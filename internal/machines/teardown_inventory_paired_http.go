@@ -35,19 +35,19 @@ type pairedChallengeHandler struct {
 }
 
 func (h *pairedChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.serve(w, r, func(ctx context.Context, raw []byte) (teardownproof.PairedRevalidation, []byte, error) {
-		return h.session.deliver(ctx, raw, h.local, h.local.Client, h.local.Plan.ResponseKey, func(step context.Context, b serviceReviewBinding, msg []byte) (teardownproof.PairedRevalidation, []byte, error) {
-			if b.selector != h.selection.selectorPin || b.approved == [32]byte{} {
-				return teardownproof.PairedRevalidation{}, nil, ErrConflict
-			}
-			held, err := h.selection.openQualifiedChallenge(step, h.local, msg)
-			if err != nil {
-				return teardownproof.PairedRevalidation{}, nil, ErrConflict
-			}
-			defer held.close()
-			return held.answerApproved(h.issuer, h.reader, h.authority, h.sign, b.approved)
-		})
-	})
+	h.serve(w, r, nil)
+}
+
+func (h *pairedChallengeHandler) issueApprovedStep(step context.Context, b serviceReviewBinding, msg []byte) (teardownproof.PairedRevalidation, []byte, error) {
+	if b.selector != h.selection.selectorPin || b.approved == [32]byte{} {
+		return teardownproof.PairedRevalidation{}, nil, ErrConflict
+	}
+	held, err := h.selection.openQualifiedChallenge(step, h.local, msg)
+	if err != nil {
+		return teardownproof.PairedRevalidation{}, nil, ErrConflict
+	}
+	defer held.close()
+	return held.answerApproved(h.issuer, h.reader, h.authority, h.sign, b.approved)
 }
 
 // History has its own supervisor and no selector, plan or fallback.
@@ -67,12 +67,7 @@ type pairedHistoryHandler struct {
 }
 
 func (h *pairedHistoryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.serve(w, r, func(ctx context.Context, raw []byte) (teardownproof.PairedRevalidation, []byte, error) {
-		local := teardownproof.PairedChallenge{Expected: h.state.expected}
-		return h.session.deliver(ctx, raw, local, h.review.client, h.responseKey, func(step context.Context, _ serviceReviewBinding, msg []byte) (teardownproof.PairedRevalidation, []byte, error) {
-			return h.issue(step, msg)
-		})
-	})
+	h.serve(w, r, nil)
 }
 
 func (h *pairedHistoryHandler) authorized() bool {
@@ -102,6 +97,9 @@ func (h *pairedHistoryHandler) issue(ctx context.Context, raw []byte) (teardownp
 }
 
 type pairedHTTPExchange struct {
+	session     *pairedServiceSession
+	client      teardownproof.QualifiedClient
+	bound       pairedBoundIssuer
 	opening     context.Context
 	local       teardownproof.PairedChallenge
 	certificate [32]byte
@@ -117,6 +115,10 @@ func (h *pairedHistoryHandler) serve(w http.ResponseWriter, r *http.Request, iss
 		return
 	}
 	step := pairedHTTPExchange{
+		session: h.session, client: h.review.client,
+		bound: func(ctx context.Context, _ serviceReviewBinding, msg []byte) (teardownproof.PairedRevalidation, []byte, error) {
+			return h.issue(ctx, msg)
+		},
 		opening: h.opening, local: teardownproof.PairedChallenge{Expected: h.state.expected},
 		certificate: h.review.client.Certificate, responseKey: h.responseKey, used: &h.used,
 	}
@@ -129,7 +131,7 @@ func (h *pairedChallengeHandler) serve(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 	step := pairedHTTPExchange{
-		opening: h.opening, local: h.local, certificate: h.local.Client.Certificate,
+		session: h.session, client: h.local.Client, bound: h.issueApprovedStep, opening: h.opening, local: h.local, certificate: h.local.Client.Certificate,
 		responseKey: h.local.Plan.ResponseKey, used: &h.used,
 	}
 	step.serve(w, r, issue)
@@ -202,7 +204,7 @@ func pairedChallengeRequest(r *http.Request) bool {
 // can reach the issuer, even if its reply is lost.
 func (h *pairedHTTPExchange) serve(w http.ResponseWriter, r *http.Request, issue pairedHTTPIssuer) {
 	refuse := func() { refusePairedChallenge(w) }
-	if !h.live(r) || !pairedChallengeRequest(r) || h.used == nil || h.used.Load() || issue == nil {
+	if !h.live(r) || !pairedChallengeRequest(r) || h.used == nil || h.used.Load() || (issue == nil && (h.bound == nil || h.session == nil)) {
 		refuse()
 		return
 	}
@@ -231,16 +233,43 @@ func (h *pairedHTTPExchange) serve(w http.ResponseWriter, r *http.Request, issue
 		refuse()
 		return
 	}
+	// Synthetic transport fixtures inject an issuer. ServeHTTP always
+	// uses the supervised path and retires it on an uncertain write.
+	if issue == nil {
+		started := false
+		_, _, err := h.session.deliver(ctx, raw, h.local, h.client, h.responseKey, h.bound, func(sig []byte) error {
+			if !h.live(r) || !pairedCustodyLive(ctx) {
+				return ErrConflict
+			}
+			started = true
+			if writePairedReply(w, sig) != nil || control.Flush() != nil || !h.live(r) {
+				return ErrConflict
+			}
+			return nil
+		})
+		if err != nil && !started {
+			refuse()
+		}
+		return
+	}
 	got, sig, err := issue(ctx, bytes.Clone(raw))
 	if err != nil || got != h.local.Expected || len(sig) != ed25519.SignatureSize ||
 		!ed25519.Verify(h.responseKey[:], raw, sig) || !pairedCustodyLive(ctx) || !h.live(r) {
 		refuse()
 		return
 	}
+	_ = writePairedReply(w, sig)
+}
+
+func writePairedReply(w http.ResponseWriter, sig []byte) error {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "close")
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.Itoa(ed25519.SignatureSize))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(sig)
+	n, err := w.Write(sig)
+	if err != nil || n != len(sig) {
+		return ErrConflict
+	}
+	return nil
 }
