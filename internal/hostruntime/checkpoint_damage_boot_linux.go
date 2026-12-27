@@ -105,7 +105,8 @@ func (f *PersistentFleet) bootPreparedDamage(ctx context.Context, cmd Checkpoint
 	handoff.use = func(action context.Context, l *damageLaunch) error {
 		// Ownership directory plus three records (launched replaces
 		// unspawned), completion, history directory and pair, binding and source witness.
-		const journalInodes = 4 + 1 + 3 + 2
+		// Include intent, guest request, fallback and terminal stop records.
+		const journalInodes = 4 + 1 + 3 + 2 + 4
 		if err := persistentAdmission(l.p, 0, persistentBootInodes(l.p, true)+journalInodes); err != nil {
 			return err
 		}

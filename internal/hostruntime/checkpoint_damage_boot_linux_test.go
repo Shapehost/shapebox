@@ -21,6 +21,7 @@ import (
 func (c *damageBootFixtureChild) launchRecord() LaunchedOwnership { return c.launched }
 
 type damageBootFixtureChild struct {
+	shutdown                                func(ShutdownEvidence, func(string, ShutdownEvidence) error) (ShutdownEvidence, error)
 	failFence                               bool
 	onInspect, onIdentity                   func()
 	launched                                LaunchedOwnership
@@ -215,7 +216,7 @@ func checkDamageBootClose(t *testing.T, fleet *PersistentFleet, root *os.File, c
 }
 
 func bootFixtureConfirmed(kind string) bool {
-	return kind == "launch_boot" || kind == "launch_boot_afterstamp" || kind == "launch_boot_missing_manifest"
+	return strings.HasPrefix(kind, "launch_boot_stop") || kind == "launch_boot" || kind == "launch_boot_afterstamp" || kind == "launch_boot_missing_manifest"
 }
 
 // Run after the launch callback and its borrowed descriptors are gone.
@@ -272,6 +273,10 @@ func checkHeldDamageReplay(t *testing.T, f damageFenceFixture, cmd CheckpointDam
 		t.Fatal("private route", e)
 	}
 	checkDamageManager(t, f.fleet, fresh, got, child)
+	if strings.HasPrefix(kind, "launch_boot_stop") {
+		checkDamageShutdown(t, f.fleet, fresh, got, child, kind)
+		return
+	}
 	accepted()
 	if kind == "launch_boot_missing_manifest" {
 		extra := filepath.Join(f.dir(), "unexpected")

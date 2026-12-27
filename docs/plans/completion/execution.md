@@ -16393,3 +16393,21 @@ reopens the client for eleven attempts covering bad grants, sync failures,
 lost replies, wrong evidence and durable replay. Require nine grant
 requests, five helper calls, two reports and one completion. These are
 expected counts pending Linux execution. No installed stop is claimed.
+
+### 27 December 2026 · Managed recovery shutdown
+
+The [private shutdown path](../../../internal/hostruntime/checkpoint_damage_shutdown_linux.go)
+now verifies signed stop authority, binds each durable phase to the
+startup and witness, and rejects live replay after intent. Local
+hostruntime guards, Linux amd64 compile and vet passed. The phase,
+attempt and accounting checks passed 20 runs under race.
+
+Hosted Linux still needs the seven `TestCheckpointDamageCandidate`
+cases beginning with `launch_boot_stop`. They exercise forced and
+guest-confirmed shutdown, cleanup failure after guest exit, failed
+intent and terminal sync, grant revocation and missing fallback.
+Require one guest attempt at most, exact terminal replay, refusal of
+same-byte replacement and no adoption by a fresh helper. These are
+simulated sessions. The installed helper and restart gates stay open.
+At inspection `2ea056729` had passed the required checks with three
+additional jobs pending.

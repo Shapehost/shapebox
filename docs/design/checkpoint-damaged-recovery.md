@@ -1503,3 +1503,30 @@ An intent alone needs a new grant for the same stop.
 
 Production wiring remains disabled pending the dedicated helper stop,
 terminal journal verification, interruption recovery and installed proof.
+
+### Authorized shutdown of the managed successor
+
+The [private shutdown path](../../internal/hostruntime/checkpoint_damage_shutdown_linux.go)
+checks a dedicated stop grant against live trust, the recovery digest,
+node generation and separate stop ID. Require the exact managed startup
+and a fresh live observation. Check authority again before intent and
+after its sync and the store wait. The source activity and both lifecycle
+locks stay held while the original session runs guest shutdown outside
+the fleet mutex.
+
+Reserve four additional records in the pinned allocation journal.
+Write intent before shutdown, request before guest delivery and fallback
+before escalation when applicable. Bind each phase to the startup and
+source witness. Use the same phase checks as reboot inventory. Require
+successful runtime cleanup, retained disk sync, the original guest and
+a stop time at or after startup completion before writing the terminal
+status. Reopen all records and check the exact file identities and count.
+
+From the first attempted intent write the manager refuses running
+observations and further guest shutdown attempts. A successful same-helper
+retry requires the original completion confirmation, matching stop ID,
+fresh authorization and intact evidence. A failed sync, even with a
+readable terminal file, stays on hold. Another helper cannot infer
+success from those files. Preserve the source and both disk allocations.
+Control-plane completion remains responsible for releasing compute.
+The helper transport and restart reconciliation remain open.
