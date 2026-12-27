@@ -353,6 +353,10 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	}
 
 	stage = launch.enter("runtime_spawn")
+	if e = ctx.Err(); e != nil {
+		cgFile.Close()
+		return nil, e
+	}
 	// CKP-12: keep a durable, bounded, escaped console tail of this runtime.
 	// Set before the spawn, so no copy goroutine observes the field change.
 	s.serial.tail = openConsoleTail(p.Workspace, id)
@@ -688,6 +692,9 @@ func syncPersistentDisk(path string, allowMissing bool, sizes ...int64) error {
 // commit runs after the launch guard, before command.Start. A commit
 // failure leaves the child unstarted (CKP-108: the spawn commit).
 func startGuardedPersistentCommand(ctx context.Context, command *exec.Cmd, beforeSpawn func(context.Context) error, commit ...func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if beforeSpawn != nil {
 		if err := beforeSpawn(ctx); err != nil {
 			return err
