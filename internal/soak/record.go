@@ -172,8 +172,9 @@ func (d recordDigest) summary() RecordSummary {
 // A duplicate or nonfinite accounting observation is invalid evidence even
 // when the scrape failure ratio remains within tolerance.
 const (
-	invalidCapacity = "invalid_capacity"
-	invalidHolds    = "invalid_holds"
+	invalidFilesystem = "invalid_filesystem"
+	invalidCapacity   = "invalid_capacity"
+	invalidHolds      = "invalid_holds"
 )
 
 // Keep the scraper's fixed error categories paired with the report checks.
@@ -247,6 +248,9 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 				}
 			}
 			switch v.Name {
+			case "shapebox_node_filesystem_free_inodes", "shapebox_node_filesystem_free_bytes", "shapebox_node_filesystem_readable", "shapebox_node_filesystem_size_bytes":
+				out.Error = invalidFilesystem
+				return out
 			case "shapebox_storage_holds", "shapebox_storage_holds_disk_mib":
 				out.Error = invalidHolds
 				return out

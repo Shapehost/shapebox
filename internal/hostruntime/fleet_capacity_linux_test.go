@@ -68,7 +68,7 @@ func TestFleetAdmissionAfterStopRechecksHostAndAncestors(t *testing.T) {
 	check(nil, 4)
 }
 
-func TestHostMemoryAvailable(t *testing.T) {
+func TestHostMemoryAdmissionGuard(t *testing.T) {
 	const enough = "MemAvailable:     1048576 kB\n"
 	for _, c := range []struct {
 		name, raw string

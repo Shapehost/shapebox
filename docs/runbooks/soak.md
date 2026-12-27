@@ -754,6 +754,7 @@ malformed scrapes and older recordings.
 | `helper_oom_kills`, `host_oom_kills` | node cgroup and `/proc/vmstat` OOM-kill counters | any OOM kill during the run |
 | `disk_free_<volume>` | `shapebox_node_filesystem_free_bytes{volume}` | final < baseline − tolerance (disk leak) |
 | `filesystem_evidence_<volume>` | Free bytes and `shapebox_node_filesystem_readable{volume}` | A successful scrape lacks a nonnegative free byte count or readable=1 for an observed volume. This failure counts for every tenant, including those finishing early. |
+| `filesystem_inode_evidence` | `shapebox_node_filesystem_free_inodes{volume}` | Once a target exports any inode count, a successful scrape lacks a valid count for any observed volume or its matching readable and free byte gauges. |
 | `action_failure_ratio` | client events (drain actions excluded) | failures / actions > tolerance, or no actions completed |
 | `scrape_failure_ratio` | samples per target | failed / total > tolerance |
 | `drain_complete`, `phases_recorded` | run.json and samples | anything left behind, or a phase without samples |
@@ -959,6 +960,22 @@ Its drain actions must complete by its first final scrape. A passing
 or that no resources were preserved for recovery.
 
 ## Accounting evidence
+
+Review `capacity.min_filesystem_free_inodes` by target and volume alongside
+the minimum free bytes. Each count must be a finite nonnegative integer.
+Zero is a measured value. Check the installed alert thresholds separately.
+The report withholds all inode minima for a target if any volume has
+incomplete evidence, including when combining tenants. Only the single
+`volume` label is accepted on these filesystem gauges. Failed scrapes
+count toward the scrape failure ratio. Duplicate or nonfinite filesystem
+readings also fail the evidence check regardless of that tolerance.
+
+For older filesystem recordings without any inode gauge on a target,
+`filesystem_inode_evidence` is skipped and inode headroom is unmeasured.
+A passing report alone cannot establish resistance to inode exhaustion
+or sustained disk I/O. For SEC-12, retain the installed load, recovery
+and [filesystem observations](../observability.md) on the actual tenant
+storage volumes.
 
 A target reporting any resource gauge, database snapshot timestamp or
 storage hold gauge must include both count and disk MiB for every hold

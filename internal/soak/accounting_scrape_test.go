@@ -17,11 +17,16 @@ func TestAccountingScrapeEvidence(t *testing.T) {
 	valid["shapebox_node_host_oom_kills_total"] = 0
 	valid["shapebox_node_helper_cgroup_oom_kills_total"] = 0
 	valid["shapebox_metrics_series_refused_total"] = 0
+	valid[fsFreeKey], valid[fsReadableKey], valid[fsInodesKey] = 100, 1, 7
 	var body strings.Builder
 	for k, v := range valid {
 		fmt.Fprintf(&body, "%s %g\n", k, v)
 	}
 	for _, tc := range []struct{ name, extra, category, failed string }{
+		{"duplicate inodes", fsInodesKey + " 3", invalidFilesystem, "filesystem_inode_evidence"},
+		{"nonfinite inodes", fsInodesKey + " NaN", invalidFilesystem, "filesystem_inode_evidence"},
+		{"duplicate health", fsReadableKey + " 0", invalidFilesystem, "filesystem_inode_evidence"},
+		{"nonfinite bytes", fsFreeKey + " +Inf", invalidFilesystem, "filesystem_inode_evidence"},
 		{"unrelated NaN", "unrelated NaN", "", ""},
 		{"hidden host kill", "shapebox_node_host_oom_kills_total 1", "invalid_host_oom_kills", "host_oom_kills"},
 		{"hidden helper kill", "shapebox_node_helper_cgroup_oom_kills_total 1", "invalid_helper_oom_kills", "helper_oom_kills"},

@@ -72,6 +72,7 @@ type Capacity struct {
 	PeakRunningMachines   float64            `json:"peak_running_machines"`
 	PeakHolds             map[string]float64 `json:"peak_holds"`
 	MinFilesystemFree     map[string]float64 `json:"min_filesystem_free_bytes"`
+	MinFilesystemInodes   map[string]float64 `json:"min_filesystem_free_inodes"`
 	PeakHelperPids        map[string]float64 `json:"peak_helper_pids"`
 	PeakHelperMemory      map[string]float64 `json:"peak_helper_memory_bytes"`
 	PeakActiveSessions    map[string]float64 `json:"peak_active_sessions"`
@@ -511,6 +512,80 @@ func checkCapacityEvidence(target string, t *targetSamples, add func(Check)) {
 	}
 }
 
+// Once a target exports inode counts, require coverage for every volume
+// across the entire recording. A partial series can hide the low point.
+func (c *Capacity) checkInodes(target string, t *targetSamples, add func(Check)) {
+	const prefix = "shapebox_node_filesystem_"
+	volumes := make(map[string]int)
+	minimum := make(map[string]float64)
+	var scrapes int
+	observed, valid := false, true
+	for _, s := range t.all {
+		if s.Error == invalidFilesystem {
+			add(Check{Name: "filesystem_inode_evidence", Target: target, Status: "fail", Detail: "duplicate or nonfinite filesystem reading"})
+			return
+		}
+		if !s.OK {
+			continue
+		}
+		scrapes++
+		for key, value := range s.Values {
+			if !strings.HasPrefix(key, prefix) {
+				continue
+			}
+			gauge := parseKey(key)
+			switch gauge.name {
+			case prefix + "free_inodes":
+				observed = true
+			case prefix + "free_bytes", prefix + "readable", prefix + "size_bytes":
+			default:
+				continue
+			}
+			volume := gauge.labels["volume"]
+			if _, ok := volumes[volume]; !ok {
+				volumes[volume] = 0
+			}
+			label := `{volume=` + strconv.Quote(volume) + `}`
+			if volume == "" || key != gauge.name+label {
+				valid = false
+				continue
+			}
+			if gauge.name != prefix+"free_inodes" {
+				continue
+			}
+			free, ok := s.Values[prefix+"free_bytes"+label]
+			if !ok || free < 0 || math.IsNaN(free) || math.IsInf(free, 0) || s.Values[prefix+"readable"+label] != 1 ||
+				value < 0 || math.IsInf(value, 0) || math.Trunc(value) != value {
+				valid = false
+				continue
+			}
+			volumes[volume]++
+			if low, ok := minimum[volume]; !ok || value < low {
+				minimum[volume] = value
+			}
+		}
+	}
+	if len(volumes) == 0 {
+		return
+	}
+	check := Check{Name: "filesystem_inode_evidence", Target: target, Status: "skipped"}
+	if !observed {
+		check.Detail = "free inodes unmeasured"
+	} else {
+		for _, count := range volumes {
+			valid = valid && count == scrapes
+		}
+		check.Status = statusOf(valid)
+		check.Limit = "one nonnegative whole free inode count per readable volume on every successful scrape"
+		if valid {
+			for volume, low := range minimum {
+				c.MinFilesystemInodes[target+"/"+volume] = low
+			}
+		}
+	}
+	add(check)
+}
+
 // A failed node statfs removes free_bytes but retains readable=0.
 // Require both gauges for every observed volume on all successful scrapes.
 // Failed scrapes are handled by scrape_failure_ratio.
@@ -784,6 +859,7 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 			}
 		}
 		checkCapacityEvidence(n, t, add)
+		rep.Capacity.checkInodes(n, t, add)
 		proc := processEvidence(n, t)
 		add(proc)
 		add(ratioCheck("scrape_failure_ratio", n, float64(failed)/float64(len(t.all)), tol.ScrapeFailure, true, ""))
@@ -1066,7 +1142,7 @@ func slope(xs, ys []float64) float64 {
 }
 
 func capacity(names []string, targets map[string]*targetSamples) Capacity {
-	c := Capacity{MaxReservedByResource: map[string]float64{}, PeakReserved: map[string]float64{}, AllocatableAtPeak: map[string]float64{}, PeakHolds: map[string]float64{}, MinFilesystemFree: map[string]float64{}, PeakHelperPids: map[string]float64{}, PeakHelperMemory: map[string]float64{}, PeakActiveSessions: map[string]float64{}, ArtifactBytes: map[string]float64{}}
+	c := Capacity{MaxReservedByResource: map[string]float64{}, PeakReserved: map[string]float64{}, AllocatableAtPeak: map[string]float64{}, PeakHolds: map[string]float64{}, MinFilesystemFree: map[string]float64{}, MinFilesystemInodes: map[string]float64{}, PeakHelperPids: map[string]float64{}, PeakHelperMemory: map[string]float64{}, PeakActiveSessions: map[string]float64{}, ArtifactBytes: map[string]float64{}}
 	for _, n := range names {
 		t := targets[n]
 		for _, s := range t.all {
@@ -1196,6 +1272,7 @@ func Markdown(r Report) string {
 	streamMarkdown(&b, r)
 	c := r.Capacity
 	fmt.Fprintf(&b, "\n## Capacity\n\n- Peak reserved machines: %.0f\n- Reserved at peak machine count: %v (allocatable at peak: %v)\n- Independent reservation maxima: %v\n- Peak running machines: %.0f\n- Peak holds: %v\n- Peak active sessions: %v\n- Minimum filesystem free bytes: %v\n- Peak helper cgroup pids: %v\n- Peak helper cgroup memory bytes: %v\n- Artifact bytes produced: %v\n", c.PeakReservedMachines, c.PeakReserved, c.AllocatableAtPeak, c.MaxReservedByResource, c.PeakRunningMachines, c.PeakHolds, c.PeakActiveSessions, c.MinFilesystemFree, c.PeakHelperPids, c.PeakHelperMemory, c.ArtifactBytes)
+	fmt.Fprintf(&b, "- Minimum filesystem free inodes: %v\n", c.MinFilesystemInodes)
 	b.WriteString("\n## Process trends (steady phase)\n\n| Target | Metric | Baseline | Max | Final | Slope/hour | Samples |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, t := range r.Trends {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %d |\n", t.Target, t.Metric, f3(t.Baseline), f3(t.Max), f3(t.Final), f3(t.SlopePerHour), t.SteadySamples)
