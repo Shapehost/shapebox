@@ -51,6 +51,11 @@ class ObserverInventory(unittest.TestCase):
 
     def test_committed_inventory_and_silent_replay(self):
         def read(cmd, **kwargs):
+            if cmd[2] == 'ls-tree':
+                self.assertEqual(cmd[3:6], ['-l', REV, '--'])
+                n = len(self.data[cmd[6].split('/')[-1]])
+                entry = f'100644 blob {REV} {n}\t{cmd[6]}\n'
+                return tool.subprocess.CompletedProcess(cmd, 0, entry.encode())
             if cmd[3] == '-t':
                 self.assertEqual(cmd[4], REV)
                 return tool.subprocess.CompletedProcess(cmd, 0, b'commit\n')
@@ -68,6 +73,14 @@ class ObserverInventory(unittest.TestCase):
         self.invoke(self.args[:-1] + ['0' * 64], 2)
         self.invoke(self.args[:-2], 2)
         self.invoke(self.args[:2] + self.args[-2:], 2)
+
+    def test_source_refuses_link_or_oversize_before_blob_read(self):
+        for mode, size in [('120000', 16), ('100644', tool.LIMIT + 1)]:
+            entry = f'{mode} blob {REV} {size}\tscripts/lab/{tool.FILES[0]}\n'
+            responses = [tool.subprocess.CompletedProcess([], 0, body) for body in (b'commit\n', entry.encode())]
+            with patch.object(tool.subprocess, 'run', side_effect=responses):
+                with self.assertRaises(ValueError):
+                    tool.source(REV)
 
     def test_observer_import_closure(self):
         # The observer imports inside runtime() and readiness(). For its

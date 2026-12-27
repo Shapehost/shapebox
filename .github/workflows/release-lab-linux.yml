@@ -21,6 +21,16 @@ on:
       - cmd/android-acceptance/**
       - scripts/lab/android_release_readback.py
       - scripts/lab/test_android_release_readback.py
+      - scripts/lab/android_observer_inventory.py
+      - scripts/lab/test_android_observer_inventory.py
+      - scripts/lab/android_acceptance_observer.py
+      - scripts/lab/android_persistent_acceptance.py
+      - scripts/lab/runtime_ownership_fixture.py
+      - scripts/lab/android_smoke.py
+      - scripts/lab/boot_smoke.py
+      - scripts/lab/checkpoint_smoke.py
+      - scripts/lab/lab_identity.py
+      - scripts/lab/network.py
       - scripts/lab/android_agent_readback.py
       - scripts/lab/test_android_agent_readback.py
 

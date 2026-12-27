@@ -34,16 +34,22 @@ def inventory(rev, read):
 
 def source(rev):
     """Use the committed bytes, independent of filters or untracked files."""
-    def read(name):
-        return subprocess.run(['git', '--no-replace-objects', 'cat-file', 'blob', rev + ':scripts/lab/' + name],
+    def git(*args):
+        return subprocess.run(['git', '--no-replace-objects', *args],
                               cwd=Path(__file__).resolve().parents[2], stdin=subprocess.DEVNULL,
                               capture_output=True, check=True, timeout=10).stdout
 
+    def read(name):
+        path = 'scripts/lab/' + name
+        entry = git('ls-tree', '-l', rev, '--', path).split()
+        require(len(entry) == 5 and entry[0] in (b'100644', b'100755') and entry[1] == b'blob'
+                and entry[4] == path.encode('ascii') and entry[3].isdigit() and 0 < int(entry[3]) <= LIMIT)
+        data = git('cat-file', 'blob', rev + ':' + path)
+        require(len(data) == int(entry[3]))
+        return data
+
     require(re.fullmatch('[0-9a-f]{40}', rev) and rev != '0' * 40)
-    kind = subprocess.run(['git', '--no-replace-objects', 'cat-file', '-t', rev],
-                          cwd=Path(__file__).resolve().parents[2], stdin=subprocess.DEVNULL,
-                          capture_output=True, check=True, timeout=10).stdout
-    require(kind == b'commit\n')
+    require(git('cat-file', '-t', rev) == b'commit\n')
     return inventory(rev, read)
 
 
