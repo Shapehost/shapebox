@@ -14023,7 +14023,10 @@ freshness for issuance and replay. The PostgreSQL fixture requires a
 single attributed refusal across two sessions, no residual grant state
 after refusal and byte-identical replay without a second success event.
 The stale and changed genesis cases precede the real policy conflict
-to detect premature suppression. CI confirmation is pending. No public
+to detect premature suppression. A refresh callback ages an otherwise
+live session beyond its limit. The stale caller must receive no bytes
+and a fresh caller must recover the original grant. CI confirmation
+is pending. No public
 issuer or installed authorization was enabled.
 
 At `0a0814ac9` the [Android collection requirements](../../reports/android-builder-2026-12-26.md#candidate-identity-and-collection-limits-on-27-december)

@@ -185,5 +185,41 @@ func TestSessionUpgradeIssuer(t *testing.T) {
 			t.Fatal("unexpected refresh or audit failure", refreshes)
 		}
 		unchanged(t, ctx, db, before+1, "successful grant and retries")
+
+		t.Run("session_ages_during_refresh", func(t *testing.T) {
+			operator := session(t)
+			stale := retry
+			stale.Head = prior
+			calls := 0
+			stale.Refresh = func(step context.Context, old upgradeAppendHead) (upgradeAppendHead, error) {
+				calls++
+				if old != prior {
+					t.Fatal("unexpected predecessor during session lapse")
+				}
+				// The first lookup has released its session lock. Cross the
+				// authentication age limit without revoking or expiring the session.
+				var expires time.Time
+				err := db.QueryRowContext(step, `UPDATE auth_sessions SET created_at=clock_timestamp()-interval '2 minutes'
+ WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()
+ RETURNING expires_at`, operator.SessionID, actor).Scan(&expires)
+				if err != nil || !expires.Equal(operator.ExpiresAt) {
+					t.Fatal("could not age the active session", err)
+				}
+				return next, nil
+			}
+			got, err := issuer.issue(request(operator), operator, key, req, stale)
+			if calls != 1 || got != nil || !errors.Is(err, ErrUnauthorized) {
+				t.Fatal("expected session refusal after one refresh", calls, err)
+			}
+			// A fresh session can still replay the exact grant without an archive.
+			fresh := session(t)
+			replay := stale
+			replay.Head, replay.Refresh = next, nil
+			got, err = issuer.issue(request(fresh), fresh, key, req, replay)
+			if err != nil || !bytes.Equal(got, raw) || issuer.refusals.Failures() != 0 {
+				t.Fatal("session lapse affected the original grant or refusal recorder", err)
+			}
+			unchanged(t, ctx, db, before+1, "session lapse and fresh replay")
+		})
 	})
 }
