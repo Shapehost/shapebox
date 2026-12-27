@@ -14434,3 +14434,29 @@ reboot fence. Hosted retests are pending.
   receipts. The close bound includes the administrator call.
 
 These changes await hosted execution. The installed holds remain in force.
+
+## Recovery point selection and cleanup on 27 December
+
+The [source guard](https://github.com/Shapehost/shapebox/actions/runs/52052873648/job/160947819898)
+passed at `d6d1889b7` before the new cancellation cases. The
+[unit job](https://github.com/Shapehost/shapebox/actions/runs/52052872623/job/160947818857)
+at `ba0633f4f` found stale security citations and four browser header
+values that the route inventory treated as paths. The authorization
+matrix now identifies those values and the B1 table keeps its line numbers.
+Retests are pending.
+
+- S13 at `3770fe2cf` checks cancellation before the launch guard and after
+  it returns. Require cleanup without starting a process in both cases.
+- S35 at `ea56c8e7c` checks tenant labels, action names and ordered drain
+  pairs. Pair validation alone cannot detect two absent events.
+- S32 at `5126da0df`, `ed5b01c62` and `89b02ae92` compares the retained
+  manifest digest before database creation in the disposable drill and
+  checks fresh authority before publishing results. The separate-cluster
+  job must report correct and incorrect custody selections on each of
+  four attempts. It does not execute the full shell drill.
+
+Only pinned verification returns the manifest digest. It identifies the
+backup and checks the public identities, without identifying a particular
+wrapping of the same keys. The fixture shares a trust domain. Historical
+LW12a records with empty key evidence cannot establish this comparison.
+No installed custody, L12 recovery time or 72-hour soak is claimed.

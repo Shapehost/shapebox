@@ -488,8 +488,8 @@ decision D-05/D-06. To copy entries somewhere, configure an executable:
    Continue with the fenced restore in the
    [disaster-recovery runbook](disaster-recovery.md#restore-procedure). It
    generates fresh keys and takes no key bundle or wrapping key; check the
-   bundle in custody with `verify-key-bundle` instead. Only a takeover needs
-   the bundle and wrapping key from custody.
+   bundle in custody with `verify-key-bundle --backup-manifest-sha256` using
+   that same digest. Only a takeover takes the bundle and wrapping key.
 
 ## Remaining gates
 
