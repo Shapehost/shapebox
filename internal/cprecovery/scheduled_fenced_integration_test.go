@@ -267,7 +267,15 @@ func testScheduledFencedRecoveryPoints(t *testing.T, binary string) {
 		}) {
 			return
 		}
-		if got, err := VerifyKeyBundle(opened, bundle, wrap); err != nil || got != sourceKeys {
+		// Both recovery points use the same authority keys. Custody evidence
+		// must still identify the selected copy.
+		badCustody := time.Now()
+		if got, digest, err := VerifyKeyBundlePinned(opened, bundle, wrap, points[1-i].ManifestSHA256); !errors.Is(err, ErrRefused) ||
+			!strings.Contains(err.Error(), "manifest changed") || !got.empty() || digest != "" {
+			t.Fatal("custody accepted another recovery point", i, err)
+		}
+		verifyRefusal += time.Since(badCustody)
+		if got, digest, err := VerifyKeyBundlePinned(opened, bundle, wrap, p.ManifestSHA256); err != nil || got != sourceKeys || digest != p.ManifestSHA256 {
 			t.Fatal("source custody verification", i, err)
 		}
 		provision := time.Now()

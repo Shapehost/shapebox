@@ -117,6 +117,42 @@ func TestOutputGuardsRefuseUnsafeLocations(t *testing.T) {
 	}
 }
 
+func TestKeyBundleManifestPin(t *testing.T) {
+	cfg := installation(t, privateDir(t), "https://original.example")
+	dir := privateDir(t)
+	wrap, bundle := filepath.Join(dir, "wrap.key"), filepath.Join(dir, "keys.bundle")
+	if err := GenerateWrappingKey(wrap); err != nil {
+		t.Fatal(err)
+	}
+	id, err := ExportKeys(cfg, wrap, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := sealedBackup(t, cfg.ExternalOrigin, id, nil)
+	path := filepath.Join(backup, manifestFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := sha256Hex(raw)
+	if got, digest, err := VerifyKeyBundlePinned(backup, bundle, wrap, pin); err != nil || got != id || digest != pin {
+		t.Fatal("expected pinned custody verification", err)
+	}
+	if got, digest, err := VerifyKeyBundlePinned(backup, bundle, filepath.Join(dir, "absent"), pin); !errors.Is(err, ErrRefused) || !got.empty() || digest != "" {
+		t.Fatal("partial result after failed custody check", err)
+	}
+	// The same decoded keys still match but these are no longer the pinned bytes.
+	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := VerifyKeyBundle(backup, bundle, wrap); err != nil || got != id {
+		t.Fatal("legacy verification", err)
+	}
+	if got, digest, err := VerifyKeyBundlePinned(backup, "unused", "unused", pin); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "manifest changed") || !got.empty() || digest != "" {
+		t.Fatal("changed manifest must fail before reading bundle", err)
+	}
+}
+
 func TestKeyBundleRoundTripAndRefusals(t *testing.T) {
 	src, keysDir := privateDir(t), privateDir(t)
 	cfg := installation(t, src, "https://original.example")

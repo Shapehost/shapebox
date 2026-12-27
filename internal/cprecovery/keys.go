@@ -405,16 +405,24 @@ func openKeyBundle(path, wrappingKeyPath string, want KeyIdentity) (keyMaterial,
 // and writes nothing. A fenced restore no longer opens the bundle, so this is
 // how a drill shows the bundle could still serve a takeover (OPS-05 K1).
 func VerifyKeyBundle(backup, bundle, wrappingKey string) (KeyIdentity, error) {
-	v, err := VerifyBackup(backup)
+	keys, _, err := VerifyKeyBundlePinned(backup, bundle, wrappingKey, "")
+	return keys, err
+}
+
+// VerifyKeyBundlePinned returns the bundle's public identity and the digest
+// of the exact manifest used for the comparison. As in VerifyBackupPinned,
+// an empty expected digest selects legacy unpinned verification.
+func VerifyKeyBundlePinned(backup, bundle, wrappingKey, wantManifest string) (KeyIdentity, string, error) {
+	v, err := VerifyBackupPinned(backup, wantManifest)
 	if err != nil {
-		return KeyIdentity{}, err
+		return KeyIdentity{}, "", err
 	}
 	if v.Manifest.Keys.empty() {
-		return KeyIdentity{}, refuse("keys", "backup records no authority keys")
+		return KeyIdentity{}, "", refuse("keys", "backup records no authority keys")
 	}
 	_, h, err := openKeyBundle(bundle, wrappingKey, v.Manifest.Keys)
 	if err != nil {
-		return KeyIdentity{}, refuse("keys", err.Error())
+		return KeyIdentity{}, "", refuse("keys", err.Error())
 	}
-	return h.Keys, nil
+	return h.Keys, v.ManifestSHA256, nil
 }

@@ -42,7 +42,7 @@ commands:
                 --postgres-bin DIR --mode takeover --attestation FILE
                 [--publication-backend FILE ...] [--artifact-concurrency 4] [--timeout 2h]
 
-verify-backup, decrypt-backup, verify-restore and both restore modes accept
+verify-backup, decrypt-backup, verify-restore, verify-key-bundle and both restore modes accept
 [--backup-manifest-sha256 HEX] to require the independently recorded SHA-256
 of the exact manifest.json bytes (64 lowercase hexadecimal characters).
 
@@ -137,9 +137,9 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 	var manifestPin string
 	if len(manifestPins) > 0 {
 		switch command {
-		case "verify-backup", "decrypt-backup", "verify-restore", "restore":
+		case "verify-backup", "decrypt-backup", "verify-restore", "verify-key-bundle", "restore":
 		default:
-			return nil, errors.New("--backup-manifest-sha256 is only for verify-backup, decrypt-backup, verify-restore and restore")
+			return nil, errors.New("--backup-manifest-sha256 is only for verify-backup, decrypt-backup, verify-restore, verify-key-bundle and restore")
 		}
 		if len(manifestPins) != 1 || len(manifestPins[0]) != 64 || strings.Trim(manifestPins[0], "0123456789abcdef") != "" {
 			return nil, errors.New("--backup-manifest-sha256 requires one digest of 64 lowercase hexadecimal characters")
@@ -225,11 +225,16 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 		if backup == "" || keys == "" || wrapping == "" {
 			return nil, errors.New("--backup, --keys and --wrapping-key required")
 		}
-		id, err := cprecovery.VerifyKeyBundle(backup, keys, wrapping)
+		id, digest, err := cprecovery.VerifyKeyBundlePinned(backup, keys, wrapping, manifestPin)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"key_bundle": "verified", "keys": id}, nil
+		summary := map[string]any{"key_bundle": "verified", "keys": id}
+		// Only pinned checks can serve as custody evidence for a specific recovery point.
+		if manifestPin != "" {
+			summary["backup_manifest_sha256"] = digest
+		}
+		return summary, nil
 	case "verify-restore":
 		r, err := cprecovery.VerifyRestore(ctx, cprecovery.RestoreCheckOptions{Backup: backup, BackupManifestSHA256: manifestPin, DatabaseURLFile: scratch, PostgresBin: postgres, Timeout: timeout})
 		return r, err
