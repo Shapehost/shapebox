@@ -295,7 +295,14 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 		}
 	}
 	var release releaseReadback
-	if *readbackPath != "" || *readbackPin != "" || *reviewPin != "" {
+	bound := false
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "release-readback", "release-readback-sha256", "review-sha256":
+			bound = true
+		}
+	})
+	if bound {
 		info, ok := debug.ReadBuildInfo()
 		if !ok || !cleanAbs(*readbackPath) || !hex64.MatchString(*readbackPin) || !hex64.MatchString(*reviewPin) {
 			return errReleaseReadback

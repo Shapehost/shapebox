@@ -211,3 +211,18 @@ func TestReviewClockRejectsInvalidInputsOffline(t *testing.T) {
 		}
 	}
 }
+
+func TestIncompleteReleaseReadbackBeforeLogin(t *testing.T) {
+	cfg := fixture(t, nil)
+	state, out := filepath.Join(filepath.Dir(cfg), "state"), filepath.Join(filepath.Dir(cfg), "out")
+	for _, arg := range []string{"--release-readback=", "--release-readback=" + cfg, "--release-readback-sha256=" + sum(nil), "--review-sha256=" + sum(nil)} {
+		if err := run([]string{"--config", cfg, "--state-dir", state, "--output", out, arg}, nil, nil); err != errReleaseReadback {
+			t.Fatal(arg, err)
+		}
+		for _, dir := range []string{state, out} {
+			if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+				t.Fatal(dir, err)
+			}
+		}
+	}
+}

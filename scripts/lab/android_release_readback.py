@@ -33,8 +33,13 @@ def review(args, runner):
                 control_plane_sha256=plan['control_plane']['binaries']['/opt/shapebox/bin/control-plane'])
 
 
+class PrivateParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Refused('invalid arguments')
+
+
 def main(argv=None, runner=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
     for name in ('fixture', 'plan-verifier', 'root'):
         parser.add_argument('--' + name, type=Path, required=True)
     for name in ('rev', 'tools', 'approval-sha256', 'replay-sha256'):
@@ -42,8 +47,8 @@ def main(argv=None, runner=None):
     parser.add_argument('--openssl')
     parser.add_argument('--linux-go', required=True)
     v4.archive_options(parser)
-    args = parser.parse_args(argv)
     try:
+        args = parser.parse_args(argv)
         result = review(args, runner or v4.build.Runner())
     except (Refused, OSError, subprocess.TimeoutExpired, ValueError, RecursionError, OverflowError, tarfile.TarError):
         print('Android release readback refused', file=sys.stderr)
