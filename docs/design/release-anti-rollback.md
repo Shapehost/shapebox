@@ -1,7 +1,8 @@
 # Release anti-rollback (design, REL-05)
 
-Status: **Proposed.** Decisions that belong to the human owner are in §6, and every
-section that depends on one is marked **HUMAN**.
+The owner [decided K7](../decisions-brief.md#keys-and-custody) on
+5 December. The questions in §6 describe the original proposals.
+Beta fleet policy remains report only. REL-05 stays partial.
 
 Implementation: slices A0–A3 (§4), which need no decision, are implemented in
 [#751](https://github.com/Shapehost/shapebox/pull/751), report only. `compat.json` version
@@ -135,7 +136,9 @@ The floor is the highest epoch that has run.
 - If its epoch is higher, the agent raises the file. It never lowers it. **When:** while
   `service-upgrade-pending.json` (INS-01 §3.7) exists without the outcome `completed`, the
   agent checks but does not raise. It raises on the first heartbeat cycle that finds no
-  pending record, or one with outcome `completed` (stage 14, after health stage 2). With no
+  pending record, or a valid terminal record (stage 14, after health stage 2).
+  An outcome alone cannot close the window. The node checks the file and all three
+  digests again before publication if the marker is present. With no
   pending record, for a fresh install or a binary swapped by hand, that is the first start.
 - The node agent and helper are one executable, but only the node agent reads the file. The
   helper still starts. A helper without a running node agent gets no grants.

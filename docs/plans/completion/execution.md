@@ -13783,3 +13783,34 @@ at `24866cbe6` checks the queued runtime profile, kernel and initrd and
 the disclosure of copied Android identifiers, keys and app data. It supplies synthetic
 disk observations. Hosted results for these new cases are pending.
 First boot and independent inspection of the restored disks remain open.
+
+## Independent restart and inventory results on 27 December
+
+At `96b64574c` the [PostgreSQL HTTP job](https://github.com/Shapehost/shapebox/actions/runs/52024747570/job/160857036881)
+passed operation restart in 3.72 seconds. Both project-create retries
+passed across a restart, with the response discarded or the client
+disconnected. Inventory continuation passed in 1.17 seconds. The
+Linux and Android fork admission cases came later.
+
+## Decision records and the security floor on 27 December
+
+**CKP-02.** In [pass A2](../../reports/r8-fresh-install-drill-2026-12-10.md#5a-pass-a2-second-vm-product-state-install-fails-the-same-way-teardown-passes)
+the never-enrolled VM used a withdrawn ticket. Product check and apply
+archived nine objects over 15 steps. Receipt verification checked 16
+items without problems. The result was `cp_unverified`. This was a
+minimal VM without a runtime. The deliberate lab02 drill and the
+enrolled L14 scenario remain open. No retained marker can be removed.
+
+At `f158dd9ad` the [decision reader](../../../internal/nodeteardown/decision.go)
+refuses duplicate names, case aliases and null fields. Direct callers
+must supply a valid decision and remain responsible for its file digest.
+CI must confirm 17 decision cases and the direct Linux interlock.
+
+**REL-05.** The node used to accept a lone completed outcome as grounds
+to raise the floor. At `f158dd9ad` the [floor reader](../../../internal/nodeclient/security_floor.go)
+requires the same terminal structure and marker file checks as reporting.
+It checks again after syncing the temporary floor. CI must demonstrate
+deferral on a late marker, ambiguous JSON, missing or malformed digests,
+writable files and extra links. The service owner must still exclude
+concurrent changes through rename. K7 keeps beta reporting in place.
+No freshness guarantee or startup enforcement was added.
