@@ -154,13 +154,9 @@ func exactMigrations(rows []migrations.Identity) error {
 }
 
 func openDatabase(dsn string) (*sql.DB, connection, error) {
-	c, err := parseConnection(dsn)
+	cfg, c, err := recoveryConfig(dsn)
 	if err != nil {
 		return nil, c, err
-	}
-	cfg, err := pgx.ParseConfig(strings.TrimSpace(dsn))
-	if err != nil {
-		return nil, c, errors.New("invalid database URL")
 	}
 	db := stdlib.OpenDB(*cfg)
 	db.SetMaxOpenConns(2)

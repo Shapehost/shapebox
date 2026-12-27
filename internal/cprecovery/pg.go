@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // connection is the parsed, non-printable identity of one PostgreSQL URL.
@@ -48,7 +50,7 @@ func parseConnection(raw string) (connection, error) {
 		}
 		c.host = h
 	}
-	if c.host == "" || strings.Contains(u.Host, ",") {
+	if c.host == "" || strings.Contains(c.host, ",") || (q.Has("host") && q.Get("host") == "") {
 		return c, errors.New("exactly one database host required")
 	}
 	if c.port == "" {
@@ -60,7 +62,9 @@ func parseConnection(raw string) (connection, error) {
 	c.user = u.User.Username()
 	c.password, _ = u.User.Password()
 	c.database = strings.TrimPrefix(u.Path, "/")
-	if c.user == "" || c.database == "" || strings.Contains(c.database, "/") {
+	// pg_restore expands --dbname as libpq connection parameters if
+	// the decoded name contains an equals sign.
+	if c.user == "" || c.database == "" || strings.ContainsAny(c.database, "/=") {
 		return c, errors.New("database URL requires user and database name")
 	}
 	c.sslmode, c.sslrootcert, c.searchPath = q.Get("sslmode"), q.Get("sslrootcert"), q.Get("search_path")
@@ -171,4 +175,36 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// recoveryConfig checks the actual driver settings before opening a pool.
+// pgx reads ambient PostgreSQL settings, while the tool environment is
+// built only from the URL. A preflight on another endpoint is unsafe.
+func recoveryConfig(dsn string) (*pgx.ConnConfig, connection, error) {
+	c, err := parseConnection(dsn)
+	if err != nil {
+		return nil, connection{}, err
+	}
+	cfg, err := pgx.ParseConfig(strings.TrimSpace(dsn))
+	if err != nil {
+		return nil, connection{}, errors.New("invalid database URL")
+	}
+	if !c.matchesConfig(cfg) {
+		return nil, connection{}, errors.New("database connection settings differ from recovery target")
+	}
+	return cfg, c, nil
+}
+
+func (c connection) matchesConfig(cfg *pgx.ConnConfig) bool {
+	port, err := strconv.ParseUint(c.port, 10, 16)
+	if err != nil || cfg.Host != c.host || cfg.Port != uint16(port) || cfg.User != c.user || cfg.Database != c.database {
+		return false
+	}
+	// A TLS fallback may change transport only.
+	for _, f := range cfg.Fallbacks {
+		if f == nil || f.Host != c.host || f.Port != uint16(port) {
+			return false
+		}
+	}
+	return true
 }
