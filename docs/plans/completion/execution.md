@@ -14015,3 +14015,17 @@ Linux service walk including the locked comparison, then checks issuer
 refusal after demotion and a new response after restoration. Its CI
 checks require 241 issuer and 122 service enrollment challenges.
 This is pending disposable fixture work. No installed data is involved.
+
+## Session issuance and Android observation on 27 December
+
+At `b4c03ccd1` the private U2 issuer checks session identity and
+freshness for issuance and replay. The PostgreSQL fixture requires a
+single attributed refusal across two sessions, no residual grant state
+after refusal and byte-identical replay without a second success event.
+The stale and changed genesis cases precede the real policy conflict
+to detect premature suppression. CI confirmation is pending. No public
+issuer or installed authorization was enabled.
+
+At `0a0814ac9` the [Android collection requirements](../../reports/android-builder-2026-12-26.md#candidate-identity-and-collection-limits-on-27-december)
+cover both host process scans and the listener inventory. Synthetic
+observer cases await CI. The retained build remains unqualified.
