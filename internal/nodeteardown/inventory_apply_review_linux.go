@@ -1,7 +1,15 @@
 package nodeteardown
 
 import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/json"
+	"runtime"
+	"slices"
+
 	"context"
+	"github.com/shapehost/shapebox/internal/serviceinstall"
+	"golang.org/x/sys/unix"
 	"os"
 	"time"
 )
@@ -71,8 +79,30 @@ func compareInventoryBeforeApply(ctx context.Context, env Environment, in ApplyI
 func compareSelectedInventoryBeforeApply(ctx context.Context, env Environment, in ApplyInput, ordinary *ordinaryApplyReview, paired *pairedApplyReview, mixed *mixedApplyReview) error {
 	if !checkpointLive(ctx) || os.Geteuid() != 0 || (ordinary == nil && paired == nil && mixed == nil) ||
 		ordinary != nil && (paired != nil || mixed != nil) || paired != nil && mixed != nil ||
-		env.heldData != nil || env.InventoryRequest != nil || env.InventoryRequestSHA256 != "" || in.Decision == nil {
+		env.heldData != nil || env.comparisonPin != nil || env.InventoryRequest != nil || env.InventoryRequestSHA256 != "" || in.Decision == nil {
 		return errInventoryPreview
+	}
+	// Snapshot the independently selected evidence before Lock or any
+	// observation can replace the record, key, callback or signed bytes.
+	if ordinary != nil {
+		frozen := *ordinary
+		if !freezeAssignmentInputs(&frozen.review) {
+			return errInventoryPreview
+		}
+		ordinary = &frozen
+	} else if mixed != nil {
+		frozen := *mixed
+		if !freezeAssignmentInputs(&frozen.review) {
+			return errInventoryPreview
+		}
+		mixed = &frozen
+	} else {
+		frozen := *paired
+		if len(frozen.record.decision) > MaxDecisionBytes || !freezeReviewInputs(&frozen.review, &frozen.signed) {
+			return errInventoryPreview
+		}
+		frozen.record.decision = bytes.Clone(frozen.record.decision)
+		paired = &frozen
 	}
 	window := selectedApplyWindow(ordinary, paired, mixed)
 	request, err := freezeInventoryApplyRequest(in)
@@ -81,6 +111,15 @@ func compareSelectedInventoryBeforeApply(ctx context.Context, env Environment, i
 	}
 	decision := *request.Decision
 	request.Decision = &decision
+	// Install plans contain pointers and slices, including the smoke profile.
+	raw, err := json.Marshal(request.InstallPlan)
+	if err != nil {
+		return errInventoryPreview
+	}
+	request.InstallPlan, err = serviceinstall.ParsePlan(raw)
+	if err != nil {
+		return errInventoryPreview
+	}
 	a, lock, err := openApplyPreflight(ctx, env, request, true)
 	if err != nil {
 		return errInventoryPreview
@@ -89,6 +128,16 @@ func compareSelectedInventoryBeforeApply(ctx context.Context, env Environment, i
 	defer lock.Close()
 	env.Lock = nil
 	env.heldData, _ = lock.(*os.File)
+	if env.heldData == nil {
+		return errInventoryPreview
+	}
+	fd, err := unix.FcntlInt(env.heldData.Fd(), unix.F_DUPFD_CLOEXEC, 3)
+	runtime.KeepAlive(env.heldData)
+	if err != nil {
+		return errInventoryPreview
+	}
+	env.comparisonPin = os.NewFile(uintptr(fd), "inventory DATA pin")
+	defer env.comparisonPin.Close()
 	p := planner{ctx: ctx, fs: a.fs, env: env, layout: a.layout}
 	fresh := func() bool {
 		if !p.installationLockMatches(a.plan.Host) {
@@ -117,4 +166,57 @@ func compareSelectedInventoryBeforeApply(ctx context.Context, env Environment, i
 		return errInventoryPreview
 	}
 	return nil
+}
+
+// These copies freeze local inputs only. Live authority and enrollment
+// still have to answer every challenge in the locked comparison.
+func freezeReviewInputs(r *inventoryReview, signed *inventoryExport) bool {
+	if len(signed.Body) > 4<<20 || len(signed.Signature) > ed25519.SignatureSize {
+		return false
+	}
+	signed.Body = bytes.Clone(signed.Body)
+	signed.Signature = bytes.Clone(signed.Signature)
+	if r.witness != nil {
+		w := *r.witness
+		if !inventoryKeyPresent(w.key) {
+			return false
+		}
+		w.key = bytes.Clone(w.key)
+		r.witness = &w
+	}
+	if r.revalidation != nil {
+		a := *r.revalidation
+		if a.bound != nil || !inventoryKeyPresent(a.key) {
+			return false
+		}
+		a.key = bytes.Clone(a.key)
+		r.revalidation = &a
+	}
+	if r.pairedRefresh != nil {
+		v := *r.pairedRefresh
+		if v.qualified != nil || !inventoryKeyPresent(v.key) {
+			return false
+		}
+		v.key = bytes.Clone(v.key)
+		r.pairedRefresh = &v
+	}
+	return true
+}
+
+func freezeAssignmentInputs(r *ordinaryAssignmentReview) bool {
+	if len(r.local.Decision) > MaxDecisionBytes || len(r.local.Owners) > 1024 || !freezeReviewInputs(&r.review, &r.signed) {
+		return false
+	}
+	r.local.Decision = bytes.Clone(r.local.Decision)
+	r.local.Owners = slices.Clone(r.local.Owners)
+	raw, err := json.Marshal(r.generation)
+	if err != nil {
+		return false
+	}
+	var copyOf ordinaryAssignmentReview
+	if json.Unmarshal(raw, &copyOf.generation) != nil {
+		return false
+	}
+	r.generation = copyOf.generation
+	return true
 }
