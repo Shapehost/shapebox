@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -22,16 +23,35 @@ func TestInstalledParent(t *testing.T) {
 	journalOK(t, err)
 	reviewed := hash([]byte("parent lifetime"))
 	if args := flag.Args(); len(args) == 2 && args[0] == "parent-child" {
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		// Exercise the same absolute forward boundary as the private launcher.
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 65))
+		journalOK(t, err)
+		forward, ok := stageInstant(string(raw))
+		if !ok || time.Until(forward) > 15*time.Second {
+			t.Fatal("invalid forward deadline")
+		}
+		ctx, cancel := context.WithDeadline(t.Context(), forward)
 		defer cancel()
 		image, channel, socket := os.NewFile(3, "image"), os.NewFile(4, "control"), os.NewFile(5, "stage")
 		if !separateStageFiles(image, channel, socket) {
 			t.Fatal("expected separate descriptors")
 		}
+		journalOK(t, stageSend(ctx, socket, []byte("descriptors")))
+		stamp, err := upgradeLauncherStamp(image)
+		journalOK(t, err)
+		journalOK(t, stageSend(ctx, socket, []byte("image")))
+		var parent unix.Stat_t
+		journalOK(t, unix.Stat(fmt.Sprintf("/proc/%d/exe", os.Getppid()), &parent))
+		if interruptedStamp(parent) != stamp {
+			t.Fatal("launcher image differs")
+		}
+		journalOK(t, stageSend(ctx, socket, []byte("parent")))
 		s, err := acceptUpgradeLauncher(ctx, image, channel, reviewed, boot)
 		journalOK(t, err)
+		journalOK(t, stageSend(ctx, socket, []byte("supervised")))
 		client, err := newStageClient(ctx, socket, s, reviewed, boot)
 		journalOK(t, err)
+		journalOK(t, stageSend(ctx, client.socket, []byte("client")))
 		_, err = client.exchange(ctx, "probe", 0)
 		journalOK(t, err)
 		if args[1] == "blocked" {
@@ -82,7 +102,19 @@ func TestInstalledParent(t *testing.T) {
 				if l.Close() == nil {
 					t.Fatal("retired with a live child")
 				}
-				journalOK(t, serveStageProbe(step, peer.socket, pid, stamp, reviewed, boot))
+				// These fixed test-only markers isolate failures before the first
+				// protocol packet without exposing child output or identifiers.
+				for _, want := range []string{"descriptors", "image", "parent", "supervised", "client"} {
+					got, err := stageReceive(step, peer.socket, pid)
+					if err != nil || string(got) != want {
+						t.Errorf("child did not reach %s", want)
+						return ErrRecoveryRequired
+					}
+				}
+				if err := serveStageProbe(step, peer.socket, pid, stamp, reviewed, boot); err != nil {
+					t.Error("child probe failed after stage client admission")
+					return err
+				}
 				served = true
 				if name == "blocked" {
 					ready, readErr := stageReceive(step, peer.socket, pid)
@@ -103,7 +135,7 @@ func TestInstalledParent(t *testing.T) {
 			if name == "wrong_reply" {
 				expected = "wrong"
 			}
-			clean, err := l.runChild(binary, []string{"-test.run=^TestInstalledParent$", "--", "parent-child", name}, nil, serve, expected)
+			clean, err := l.runChild(binary, []string{"-test.run=^TestInstalledParent$", "--", "parent-child", name}, []byte(forward.UTC().Format(time.RFC3339Nano)), serve, expected)
 			if !served || pid <= 1 || (err == nil) != (name == "success") || clean != (name == "success" || name == "after_wait") {
 				t.Fatal("unexpected child result", served, clean, err)
 			}
