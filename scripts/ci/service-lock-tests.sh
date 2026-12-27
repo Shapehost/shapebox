@@ -80,7 +80,7 @@ test "$(grep -c 'verified service lease contention across exec and release after
 require_pass TestUpgradeLaunchGrant{,/copies,/concurrent,/substitution,/refusal,/zero}
 require_pass TestInstalledLifetime{,/one_shot,/lost_before,/lost_blocked,/callback_loss,/short_owner,/owner_cancel,/forward_expiry,/scope_mismatch,/missing_notification}
 require_pass TestInstalledParentForwardReceipt{,/exact,/missing_wait,/future_completion,/extra_prior,/changed_time,/changed_install,/replaced_prefix,/unrelated_digest,/marker_agrees_with_wrong_digest,/missing_journal,/newer_attempt,/missing_receipt,/broken_stage_link,/missing_marker,/wrong_marker,/ack_reappeared,/owner_lost,/deadline,/changed_pin,/receipt_replaced,/marker_replaced}
-require_pass TestInstalledStageBegin{,/success,/mismatched_digest,/marker,/replaced_root}
+require_pass TestInstalledStageBegin{,/success,/mismatched_digest,/marker,/replaced_root,/source_lost,/peer_lost,/late_marker}
 require_pass TestUpgradeSupervisor{,/owner_loss,/owner_canceled,/owner_cancel_after_success,/owner_loss_at_cancel,/cleanup_limit,/late_cleanup,/image_drift,/thaw_image_drift,/rejected_attempt,/launcher_cancel,/live,/eof,/unexpected_data,/canceled,/wrong_plan,/wrong_boot,/expired,/non_parent,/unbounded,/extended_deadline,/short_margin,/thaw_eof,/thaw_data,/thaw_overrun}
 require_pass TestUpgradeThawLimit{,/partial,/spent}
 require_pass TestUpgradeFreezeWindow{,/cancel_during_inventory,/lost_ownership,/cancel_during_thaw}
