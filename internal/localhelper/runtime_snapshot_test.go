@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -53,6 +55,13 @@ func TestSnapshotLookupNeedsExactReceiptButNoFreshQualification(t *testing.T) {
 			t.Fatal("foreign lookup", w.Code)
 		}
 	}
+	backend.result.OperationID = strings.Repeat("e", 32)
+	raw, _ := json.Marshal(c)
+	r := httptest.NewRequest("POST", "/v1/linux-runtime/snapshot-lookup", bytes.NewReader(raw))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	assertInvalidSnapshotReceiptStopsQueue(t, w.Code)
 	if backend.calls != 0 {
 		t.Fatal("lookup invoked mutation")
 	}
@@ -132,6 +141,9 @@ func TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation(t *testing.T) {
 			if !valid && w.Code == 200 {
 				t.Fatal("invalid authority/result accepted")
 			}
+			if reason == "wrong-result" {
+				assertInvalidSnapshotReceiptStopsQueue(t, w.Code)
+			}
 			wantCalls := 0
 			if valid || reason == "wrong-result" {
 				wantCalls = 1
@@ -140,5 +152,16 @@ func TestSnapshotHelperChecksDedicatedAuthorityBeforeMutation(t *testing.T) {
 				t.Fatal("mutation before authority", backend.calls, wantCalls)
 			}
 		})
+	}
+}
+
+func assertInvalidSnapshotReceiptStopsQueue(t *testing.T, status int) {
+	t.Helper()
+	if status != http.StatusInternalServerError {
+		t.Fatalf("invalid snapshot receipt returned HTTP %d", status)
+	}
+	err := snapshotRequestFailure(&HelperRejection{Status: status})
+	if err == nil || errors.Is(err, hostruntime.ErrSnapshotUnavailable) {
+		t.Fatal("invalid snapshot receipt must stop reconciliation")
 	}
 }
