@@ -315,6 +315,26 @@ func TestBrowserGapOption(t *testing.T) {
 	}
 }
 
+func TestCheckpointGapOption(t *testing.T) {
+	now := time.Now().UTC()
+	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	recordRun(t, a, "a", now, 1)
+	recordRun(t, b, "b", now, 1)
+	for _, args := range [][]string{{"report", "--run", a}, {"combine", "--run", a, "--run", b}} {
+		var out bytes.Buffer
+		code, err := run(append(args, "--checkpoint-max-gap", "1m"), &out)
+		if err != nil || code != 1 || !strings.Contains(out.String(), "checkpoint_coverage") {
+			t.Fatal("no checkpoint workload", code, err)
+		}
+	}
+	for _, args := range [][]string{{"report", "--run", a, "--checkpoint-max-gap", "0"}, {"report", "--run", a, "--checkpoint-max-gap", "1s", "--checkpoint-max-gap", "1m"}, {"run", "--checkpoint-max-gap", "1s"}} {
+		var out bytes.Buffer
+		if code, err := run(args, &out); code != 2 || err == nil || out.Len() != 0 {
+			t.Fatal(args)
+		}
+	}
+}
+
 func TestPressureGapOption(t *testing.T) {
 	now := time.Now().UTC()
 	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
