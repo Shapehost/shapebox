@@ -114,7 +114,9 @@ func TestInstalledParent(t *testing.T) {
 			root, err := os.Open(dir)
 			journalOK(t, err)
 			defer root.Close()
-			lease, err := acquireUpgradeOwnerLease(owner, root, scope, lost, func(ctx context.Context) error {
+			pin, err := pinUpgradeOwner(root)
+			journalOK(t, err)
+			lease, err := acquireUpgradeOwnerLease(owner, root, pin, scope, lost, func(ctx context.Context) error {
 				if served {
 					checks++
 					if name == "after_wait" && checks == 2 {

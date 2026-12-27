@@ -73,7 +73,7 @@ require_pass TestInstalledChildAdmission{,/refused,/shared_peer,/unrelated_enrol
 require_pass TestInstalledChild{,/matching,/nil_child,/empty_ticket,/ticket_suffix,/other_ticket,/other_path,/other_node,/other_plan,/other_observation,/other_units,/other_installation,/other_cleanup,/short_deadline,/extended_deadline,/canceled,/missing_image,/missing_control,/missing_stage,/aliased_stage,/preloaded_image,/preloaded_control,/preloaded_stage,/legacy_operator,/retry}
 require_pass TestInstalledResponse{,/valid,/plan,/authorization,/receipt,/outcome,/suffix,/wrong_source,/oversized}
 require_pass TestInstalledLaunchScope TestInstalledObservationLifetime
-require_pass TestUpgradeOwnerLease{,/cross_plan,/early_close,/unused,/missing,/mode,/owner,/nonempty,/symlink,/hardlink,/fifo,/directory_mode,/directory_replaced,/file_replaced,/lock_lost,/downgraded,/callback_change,/owner_loss,/owner_cancel,/loss_before,/owner_refused,/copy,/inheritance,/monitor_blocked_check}
+require_pass TestUpgradeOwnerLease{,/missing_pin,/wrong_file_pin,/wrong_root_pin,/cross_plan,/early_close,/unused,/missing,/mode,/owner,/nonempty,/symlink,/hardlink,/fifo,/directory_mode,/directory_replaced,/file_replaced,/lock_lost,/downgraded,/callback_change,/owner_loss,/owner_cancel,/loss_before,/owner_refused,/copy,/inheritance,/monitor_blocked_check}
 test "$(grep -c 'verified service lease contention across exec and release after reap$' "$results")" -eq 4
 require_pass TestUpgradeLaunchGrant{,/copies,/concurrent,/substitution,/refusal,/zero}
 require_pass TestInstalledLifetime{,/one_shot,/lost_before,/lost_blocked,/callback_loss,/short_owner,/owner_cancel,/forward_expiry,/scope_mismatch,/missing_notification}

@@ -14,7 +14,7 @@ func TestUpgradeOwnerLease(t *testing.T) {
 	boot, err := smallText("/proc/sys/kernel/random/boot_id")
 	journalOK(t, err)
 	for _, name := range []string{
-		"cross_plan", "early_close", "unused", "missing", "mode", "owner", "nonempty", "symlink", "hardlink", "fifo",
+		"missing_pin", "wrong_file_pin", "wrong_root_pin", "cross_plan", "early_close", "unused", "missing", "mode", "owner", "nonempty", "symlink", "hardlink", "fifo",
 		"directory_mode", "directory_replaced", "file_replaced", "lock_lost", "downgraded", "callback_change",
 		"owner_loss", "owner_cancel", "loss_before", "owner_refused", "copy", "inheritance", "monitor_blocked_check",
 	} {
@@ -35,6 +35,23 @@ func TestUpgradeOwnerLease(t *testing.T) {
 				journalOK(t, os.Symlink(lock+".other", lock))
 			default:
 				journalOK(t, os.WriteFile(lock, nil, 0600))
+			}
+			pin, pinErr := pinUpgradeOwner(root)
+			switch name {
+			case "missing", "fifo", "symlink":
+				if pinErr != ErrRecoveryRequired {
+					t.Fatal("pinned unavailable lock")
+				}
+			default:
+				journalOK(t, pinErr)
+			}
+			switch name {
+			case "missing_pin":
+				pin = upgradeOwnerPin{}
+			case "wrong_file_pin":
+				pin.file.Ino++
+			case "wrong_root_pin":
+				pin.dir.Ino++
 			}
 			forward := time.Now().Add(20 * time.Second)
 			scope := upgradeLaunchScope{forward: forward, until: forward.Add(upgradeCleanupGrace), reviewed: hash(nil), boot: boot}
@@ -78,9 +95,9 @@ func TestUpgradeOwnerLease(t *testing.T) {
 				}
 				return ctx.Err()
 			}
-			lease, err := acquireUpgradeOwnerLease(owner, root, scope, lost, check)
+			lease, err := acquireUpgradeOwnerLease(owner, root, pin, scope, lost, check)
 			switch name {
-			case "missing", "mode", "owner", "nonempty", "symlink", "hardlink", "fifo", "directory_mode", "loss_before":
+			case "missing_pin", "wrong_file_pin", "wrong_root_pin", "missing", "mode", "owner", "nonempty", "symlink", "hardlink", "fifo", "directory_mode", "loss_before":
 				if err != ErrRecoveryRequired || lease != nil {
 					t.Fatal("accepted unavailable or unsafe lease", err)
 				}
@@ -115,7 +132,7 @@ func TestUpgradeOwnerLease(t *testing.T) {
 			other := scope
 			other.reviewed = hash([]byte("other plan"))
 			competitor := func() (*upgradeOwnerLease, error) {
-				return acquireUpgradeOwnerLease(owner, root, other, lost, check)
+				return acquireUpgradeOwnerLease(owner, root, pin, other, lost, check)
 			}
 			busy := func() {
 				t.Helper()
@@ -158,6 +175,9 @@ func TestUpgradeOwnerLease(t *testing.T) {
 			case "file_replaced":
 				journalOK(t, os.Rename(lock, lock+".old"))
 				journalOK(t, os.WriteFile(lock, nil, 0600))
+				// Before the monitor cancels the original child, the replacement
+				// is unlocked. The independently retained identity must reject it.
+				busy()
 			case "directory_replaced":
 				journalOK(t, os.Rename(path, path+".old"))
 				journalOK(t, os.Mkdir(path, 0700))

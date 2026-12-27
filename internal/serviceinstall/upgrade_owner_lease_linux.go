@@ -57,11 +57,36 @@ func openOwnerFile(root *os.File, flags uint64) (int, error) {
 	})
 }
 
+// The supervisor retains this identity across launches. Never refresh it
+// from a proposal or after a lost lease. A renamed lock could otherwise
+// let a second launcher acquire a fresh inode while the first is busy.
+type upgradeOwnerPin struct {
+	dir, file upgradeJournalStamp
+}
+
+func pinUpgradeOwner(root *os.File) (upgradeOwnerPin, error) {
+	dir, ok := ownerDirectoryStamp(root)
+	if !ok {
+		return upgradeOwnerPin{}, ErrRecoveryRequired
+	}
+	fd, err := openOwnerFile(root, unix.O_PATH)
+	if err != nil {
+		return upgradeOwnerPin{}, ErrRecoveryRequired
+	}
+	defer unix.Close(fd)
+	file, ok := ownerFileStamp(fd)
+	after, valid := ownerDirectoryStamp(root)
+	if !ok || !valid || after != dir {
+		return upgradeOwnerPin{}, ErrRecoveryRequired
+	}
+	return upgradeOwnerPin{dir, file}, nil
+}
+
 // Borrow root until Close. Only the parent owns the fresh open file
 // description. Never pass it to the child, create a missing lock, or
 // reacquire a lost lock. The independent owner's notification and check
 // remain mandatory through cleanup.
-func acquireUpgradeOwnerLease(owner context.Context, root *os.File, scope upgradeLaunchScope, lost <-chan struct{}, check func(context.Context) error) (*upgradeOwnerLease, error) {
+func acquireUpgradeOwnerLease(owner context.Context, root *os.File, pin upgradeOwnerPin, scope upgradeLaunchScope, lost <-chan struct{}, check func(context.Context) error) (*upgradeOwnerLease, error) {
 	end, ok := supervisorDeadline(owner, scope.reviewed, scope.boot)
 	if !ok || end.Before(scope.until) || !scope.until.Equal(scope.forward.Add(upgradeCleanupGrace)) ||
 		!time.Now().Before(scope.forward) || lost == nil || check == nil {
@@ -77,7 +102,7 @@ func acquireUpgradeOwnerLease(owner context.Context, root *os.File, scope upgrad
 	}
 	defer unix.Close(named)
 	file, ok := ownerFileStamp(named)
-	if !ok {
+	if !ok || dir != pin.dir || file != pin.file {
 		return nil, ErrRecoveryRequired
 	}
 	fd, err := openOwnerFile(root, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY)
