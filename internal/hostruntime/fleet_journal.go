@@ -157,6 +157,11 @@ func (f *PersistentFleet) entriesAt(dir *os.File) (map[string]fleetEntry, error)
 			return nil, e
 		}
 	}
+	// An interrupted recovery can have a private workspace before it
+	// has a live route. Check the source reservation under this same
+	// fleet descriptor and reject collisions with any live identity.
+	// Leave held workspaces out of result so ordinary lookups cannot
+	// construct managers for them or treat them as pending starts.
 	if err := f.checkFleetOwnersAt(dir, files, result); err != nil {
 		return nil, err
 	}

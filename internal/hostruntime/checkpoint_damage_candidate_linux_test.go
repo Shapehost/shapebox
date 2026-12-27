@@ -19,7 +19,7 @@ import (
 )
 
 func TestCheckpointDamageCandidate(t *testing.T) {
-	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest"} {
+	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest", "after_claim", "after_workspace", "replace_claim", "fake_route"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			f := newDamageFenceFixture(t, false)
@@ -98,6 +98,11 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			}
 			grant := func(call context.Context, id, hash string) (executiongrant.Grant, error) {
 				return issue(executiongrant.CheckpointDamageRecoveryScope, time.Now().UTC())(call, id, hash)
+			}
+			switch kind {
+			case "after_claim", "after_workspace", "replace_claim", "fake_route":
+				checkDamageInterruption(t, f, recovery, trust, grant, kind)
+				return
 			}
 			if kind == "claim" || kind == "claim_missing_manifest" {
 				checkDamageClaim(t, f, recovery, trust, grant, kind == "claim_missing_manifest")
@@ -676,9 +681,11 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		}
 	}
 	id := f.resume.Identity.OperationID
-	if err = verifyPreparedDamageTarget(ctx, f.fleet.ownerProfile(after.damageClaim.Target), cmd, f.resume.Manifest.Compatibility); err != nil {
-		t.Fatal("prepared fleet target", err)
-	}
+	t.Run("prepared_fleet", func(t *testing.T) {
+		if err := verifyPreparedDamageTarget(t.Context(), f.fleet.ownerProfile(after.damageClaim.Target), cmd, f.resume.Manifest.Compatibility); err != nil {
+			t.Fatal("prepared fleet target", err)
+		}
+	})
 	// Only mutate disposable fixture records after proving the intact hold.
 	claimPath := filepath.Join(f.journal(), id+damageClaimSuffix)
 	saved, err := os.ReadFile(claimPath)
@@ -816,5 +823,90 @@ func checkDamageCapacity(t *testing.T, f damageFenceFixture, peer string, missin
 	calls = 0
 	if err := attempt(t.Context()); err != nil || calls != 1 {
 		t.Fatal("exact capacity", err, calls)
+	}
+}
+
+func checkDamageInterruption(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, grant damageGrantRequest, kind string) {
+	ctx := t.Context()
+	fleet := f.fleet
+	fleet.qualification = &qualificationLane{done: make(chan struct{}), reserve: QualificationReserve{VCPUs: 1, MemoryMiB: 768, DiskMiB: 768}, capacity: func(string, int64, int64) error { return nil }}
+	id := cmd.Candidate.Identity.OperationID
+	target := filepath.Join(fleet.dir, id)
+	claimPath := filepath.Join(f.journal(), f.resume.Identity.OperationID+damageClaimSuffix)
+	interrupted := errors.New("fixture interruption")
+	requests := 0
+	sign := func(call context.Context, id, hash string) (executiongrant.Grant, error) {
+		requests++
+		return grant(call, id, hash)
+	}
+	reached := false
+	err := fleet.claimDamageSuccessor(ctx, cmd, f.sameBoot, trust, sign, func(stage string) error {
+		if kind == "after_claim" && stage == "claim" {
+			reached = true
+			return interrupted
+		}
+		if stage != "workspace" {
+			return nil
+		}
+		reached = true
+		if kind == "replace_claim" {
+			raw, e := os.ReadFile(claimPath)
+			if e != nil {
+				return e
+			}
+			if e = os.WriteFile(claimPath+".new", raw, 0600); e != nil {
+				return e
+			}
+			return os.Rename(claimPath+".new", claimPath)
+		}
+		return interrupted
+	})
+	want := interrupted
+	if kind == "replace_claim" {
+		want = ErrRecoveryRequired
+	}
+	if !reached || !errors.Is(err, want) || requests != 1 {
+		t.Fatal("interruption", err, reached, requests)
+	}
+	if kind == "after_claim" {
+		if _, e := os.Lstat(target); !os.IsNotExist(e) {
+			t.Fatal("workspace before handoff", e)
+		}
+	} else if files, e := os.ReadDir(target); e != nil || len(files) != 0 {
+		t.Fatal("adopted or cloned partial workspace", e)
+	}
+	raw, err := os.ReadFile(claimPath)
+	var claim damageRecoveryClaim
+	if err != nil || decode(raw, &claim) != nil || !claim.valid() {
+		t.Fatal("lost claim", err)
+	}
+	fresh := &PersistentFleet{p: fleet.p, limits: fleet.limits, dir: fleet.dir, ctx: ctx, managers: map[string]*PersistentManager{}}
+	routes, err := fresh.entries()
+	if err != nil {
+		t.Fatal("read held fleet", err)
+	}
+	if _, ok := routes[id]; ok {
+		t.Fatal("published held target")
+	}
+	if e := fresh.claimDamageSuccessor(ctx, cmd, f.sameBoot, trust, sign, nil); e == nil || requests != 1 {
+		t.Fatal("retried held claim", e, requests)
+	}
+	if _, e := fresh.StartProfile(ctx, id, claim.Target.CommandSHA256, claim.Target.NetworkMode, claim.Target.RuntimeProfile); !errors.Is(e, ErrProfileConflict) {
+		t.Fatal("ordinary adoption", e)
+	}
+	if kind == "fake_route" {
+		if err = writeExclusive(fleet.dir, id+".json", claim.Target); err != nil {
+			t.Fatal(err)
+		}
+		if _, e := fresh.entries(); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("accepted colliding route", e)
+		}
+	} else if kind == "after_workspace" {
+		if err = os.Mkdir(filepath.Join(target, "persistent"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, e := fresh.entries(); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("accepted unexpected family", e)
+		}
 	}
 }
