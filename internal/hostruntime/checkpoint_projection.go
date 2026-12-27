@@ -648,8 +648,6 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 		if !ok || len(g.damageFenced) != 1 || fence.SHA256() != candidate.FenceSHA256 {
 			return g, ErrRecoveryRequired
 		}
-		g.active = true
-		g.diskMiB += resume.Manifest.Resources.DiskBudgetMiB()
 	}
 	g.present = len(names) != g.settledNames
 	sourceSeen := map[string]bool{}
@@ -1109,6 +1107,11 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 		return g, ErrRecoveryRequired
 	}
 	g.diskMiB -= released + typedReleased
+	// An unresolved damage target cannot offset an earlier over-release.
+	if claim := g.damageClaim; claim != nil {
+		g.active = true
+		g.diskMiB += claim.Command.Candidate.Fence.Command.Resume().Manifest.Resources.DiskBudgetMiB()
+	}
 	for _, owner := range g.transitionOwners {
 		disposed, done := g.transitionDisposed[owner.Resume.OperationID]
 		terminalCopyGone := done && owner.UnlaunchedRetirement != nil && disposed.Command.Retirement.StoreRetirement() == *owner.UnlaunchedRetirement

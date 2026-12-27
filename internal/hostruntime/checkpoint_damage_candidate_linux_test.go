@@ -559,9 +559,7 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		t.Fatal("missing capture hold", before.diskMiB)
 	}
 	perform := func(c CheckpointDamageRecoveryCommand, request damageGrantRequest) error {
-		return f.fleet.withAuthorizedDamagePair(ctx, c, f.sameBoot, trust, request, func(call context.Context, _ int, _ [2]coldDiskPin, authorized func() error) error {
-			return f.fleet.claimDamageSuccessor(call, entries, c, authorized)
-		})
+		return f.fleet.claimDamageSuccessor(ctx, c, f.sameBoot, trust, request)
 	}
 	if err = perform(cmd, grant); err != nil {
 		t.Fatal("claim", err)

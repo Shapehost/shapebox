@@ -1,7 +1,6 @@
 package hostruntime
 
 import (
-	"context"
 	"encoding/json"
 )
 
@@ -30,57 +29,4 @@ func (c damageRecoveryClaim) valid() bool {
 	}
 	raw, err := json.Marshal(c)
 	return err == nil && len(raw) <= 65536
-}
-
-// Called only inside the authorized source callback with the owner locked.
-// The caller supplies the validated fleet snapshot. No fleet lock may be
-// acquired here. A lost write response leaves the same permanent hold.
-func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, entries map[string]fleetEntry, cmd CheckpointDamageRecoveryCommand, authorized func() error) error {
-	if authorized == nil {
-		return ErrInvalid
-	}
-	target, err := f.planDamageSuccessor(entries, cmd)
-	if err != nil {
-		return err
-	}
-	claim := damageRecoveryClaim{Version: 1, Command: cmd, Target: target, TargetSHA256: snapshotHash(target)}
-	if !claim.valid() {
-		return ErrRecoveryRequired
-	}
-	resume := cmd.Candidate.Fence.Command.Resume()
-	id := resume.Identity.OperationID
-	p := f.ownerProfile(entries[resume.Manifest.Source.StartOperationID])
-	j, err := openCheckpointJournal(p.Workspace)
-	if err != nil {
-		return err
-	}
-	defer j.Close()
-	g, err := readCheckpointDamageProjectionIn(ctx, j, p, resume)
-	if err != nil {
-		return err
-	}
-	if g.damageClaim != nil || len(g.damageFenced) != 1 || g.damageFenced[id].SHA256() != cmd.Candidate.FenceSHA256 {
-		return ErrRecoveryRequired
-	}
-	latest, err := currentSuspendedCapture(g)
-	if err != nil || latest == nil || latest.Manifest.SHA256() != resume.ManifestSHA256 {
-		return ErrRecoveryRequired
-	}
-	if _, err = checkpointDamageFenceAdmissible(p, resume, g); err != nil {
-		return err
-	}
-	names, err := j.names(8192)
-	if err != nil || len(names) >= 8192 {
-		return ErrRecoveryRequired
-	}
-	if err = authorized(); err != nil {
-		return err
-	}
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	if err = j.sync(); err != nil {
-		return err
-	}
-	return j.write(id+damageClaimSuffix, claim)
 }
