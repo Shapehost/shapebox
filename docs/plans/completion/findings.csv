@@ -100,7 +100,7 @@ REL-07,medium,open,S09,,G7,../../security/findings-register.md#rel-07,fixed with
 REL-08,low,open,S07,L01,G7,../../security/findings-register.md#rel-08,fixed within stated scope. One qualified Linux distribution and kernel combination initially. Select and qualify the exact pair before release.,../../decisions-brief.md#upgrade-and-release
 REL-09,low,open,S07,L16,G7,../../security/findings-register.md#rel-09,Reviewed inventory marker check passed synthetically. Original workaround remains unqualified.,../../runbooks/lw18-preinstall-inventory.md#review-the-historical-boot-workaround
 REL-10,low,fixed,G7,,G7,../../security/findings-register.md#rel-10,verify on impact,
-REL-11,low,open,S09,,G7,../../security/findings-register.md#rel-11,Binary SBOM checks and offline image inventories verified. Signing and installed checks remain.,../../reports/desktop-rebuild-2026-12-15.md#offline-software-inventories
+REL-11,low,open,S09,,G7,../../security/findings-register.md#rel-11,Binary SBOM checks and offline image inventories verified. At 6b3a2faba two CI builds matched including 63 vendor payloads. Stricter noVNC provenance at 0cbcf22ec awaits CI. Signing and installed checks remain.,../../reports/desktop-rebuild-2026-12-15.md#offline-software-inventories
 REL-12,low,open,S09,,G7,../../security/findings-register.md#rel-12,Four runtime files and 136 Android package records checked. Production signing and installed checks pending.,../../reports/rel12-android-2026-12-14.md
 REL-13,low,accepted-risk,S43,,G7,../../security/findings-register.md#rel-13,check scope,
 REL-14,high,fixed,G7,,G7,../../security/findings-register.md#rel-14,verify on impact,

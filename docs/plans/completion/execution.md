@@ -14953,3 +14953,31 @@ passed all eight joint stop approval cases including `completed`, both
 and cgroup limit cases. L04 still needs installed interruption evidence.
 The [format, vet and documentation job](https://github.com/Shapehost/shapebox/actions/runs/52060980813/job/160973733793)
 passed at `023e6d94b`.
+
+## Release provenance and recovery guidance on 27 December
+
+The [first](https://github.com/Shapehost/shapebox/actions/runs/52060982366/job/160973705602)
+and [second](https://github.com/Shapehost/shapebox/actions/runs/52060982366/job/160973705987)
+Linux AMD64 jobs built the CI merge `726253673abfc189ffe304f11b365ba72135e204`
+for head `6b3a2faba`. Each checked 18 files, all three receipts, five
+binaries, 24 Go modules, 28 attributions, four browser licences and 63
+vendor payloads. The [comparison](https://github.com/Shapehost/shapebox/actions/runs/52060982366/job/160978906713)
+required distinct disposable publishers and matching payloads.
+
+| Payload | SHA-256 |
+| --- | --- |
+| Archive (59,712,499 bytes) | `a2d90bb96407387a55178cebdd159bf204cb37a806b92668930b0eb614dd61ce` |
+| Companion | `2f423231289e85c7d6232ab06ac54e32878c270d7c38b73e9a8c0f58114744e4` |
+
+These builds predate the [producer checks](../../signed-release-archives.md)
+in `0b8039418` and `0cbcf22ec`. The noVNC release, patch identity and
+exact file names are now checked before generating the browser inventory.
+The shipped RFB file hash matches both entries in the provenance record.
+Independent static review passed. Hosted regression tests remain pending.
+Production custody, signing and installed lifecycle evidence remain open.
+
+At `adf3615e7` the [operator guide](../../operator/backup-restore.md)
+distinguishes the backup manifest from the startup receipt and historical
+release floor. Installed artifact verification cost still needs measurement.
+The [documentation job](https://github.com/Shapehost/shapebox/actions/runs/52067408847/job/160994142463)
+passed at `f7feab4ed` after the citation correction.

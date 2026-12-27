@@ -330,6 +330,15 @@ or a different upstream URL stops the build even if the README matches
 the digest in the provenance file. Repeat the publication check against
 the public source for the selected release.
 
+Before generating SPDX, the [release builder](../internal/releasebuild/supplychain.go)
+requires the exact noVNC 1.7.0 release source and one documented patch
+to `core/rfb.js`. It checks the reviewed upstream digest and matches the
+changed digest to the shipped file. Every listed payload must use the
+literal path in the vendor tree. On a browser upgrade, review the new
+source, upstream file and patch scope and update both the builder and
+[independent notice check](../scripts/lab/release_source_notices.py).
+Neither comparison downloads the upstream archive.
+
 The [vendor comparison](../scripts/lab/release_source_vendor.py) reads
 the full browser directory from local Git at the release commit. It checks
 the two provenance records and compares every listed payload with its
