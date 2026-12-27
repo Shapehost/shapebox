@@ -15320,7 +15320,10 @@ compare the restart admission, running machine and inbox command.
 Generation two must have a fresh assignment and operation while retaining
 the original disk owner and command digest. The qualified node generation
 may change. Guest identity, boot and both marker checks still apply.
-Hosted regressions are pending. The [independent restore](../../runbooks/lw18-two-host-lab.md#m4-02-installed-restore-evidence)
+At `58d3fe414`, jobs `161081840884` and `161081843762` each passed
+all six late shutdown, launch and disk changes. Python job `161081843897`
+passed 13 publication restore tests including the restart binding.
+The [independent restore](../../runbooks/lw18-two-host-lab.md#m4-02-installed-restore-evidence)
 requires separate source power and target evidence.
 
 ### 27 December 2026 · Independent store refusals and placement checks
@@ -15332,7 +15335,9 @@ the verification timer before signal delivery or thaw. Fake service
 cases include a missing bucket, conflicting object identity, a delayed
 probe and an ambiguous response after freeze. No live fault was injected.
 The [driver hashes](../../runbooks/object-store-provider-acceptance.md#pins-of-the-lw9-drivers)
-cover both clients and their tests. Hosted checks are pending.
+cover both clients and their tests. At `c542e1eba`, Python job
+`161081838960` passed all 62 LW9 tests with no skips, including the
+ambiguous and stalled frozen reads. Live provider evidence remains open.
 
 [Job 161034499804](https://github.com/Shapehost/shapebox/actions/runs/52080081515/job/161034499804)
 expected the former inline placement loop.
@@ -15916,3 +15921,23 @@ directories. Hosted verification remains pending. The tests must show
 that a fresh fleet refuses adoption of a claimed operation and skips
 its UID with both intact and missing manifests. CKP-10 still needs
 resource admission, recovery routing, launch and interruption proof.
+
+### 27 December 2026 · Capacity before a recovery claim
+
+All five required checks passed on `b724a3f0b`, `58d3fe414` and
+`c542e1eba`. On the first revision Python job `161081839995` passed
+10 import abort and 12 publication restore tests. The second revision
+also passed the 10 abort tests and corrected the route citation that
+failed on `3ad5f765b`. Job `161081843524` passed the docscheck package.
+These results do not prove installed recovery.
+
+At `884768fe0` the [claim capacity check](../../design/checkpoint-damaged-recovery.md#capacity-before-a-recovery-claim)
+precedes the source write. Previously the claim could reserve an
+extra disk without checking the host. Static review passed after the
+fixture corrections at `78285b366` and `dead82f72`. With one pending
+peer, the exact fixture demand is two vCPUs, 1,536 MiB memory and
+3,456 MiB disk. Missing capture metadata keeps a third compute slot
+and another disk copy, for three vCPUs, 2,304 MiB memory and 4,032 MiB
+disk. Hosted checks are pending for both cases, each limit one unit
+short, peer contention, ancestor memory, simulated host refusal and
+cancellation. No installed capacity measurement or launch was made.

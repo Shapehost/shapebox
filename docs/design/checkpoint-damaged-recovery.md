@@ -1042,7 +1042,7 @@ retirement history. The proposed owner takes the next unused UID above
 all live and reserved UIDs and the corresponding GID. It inherits the
 manifest resources and network mode. No route or workspace is created.
 The helper checks retired IDs and the root history budget before
-recording the source claim. Full resource admission remains open.
+recording the source claim. Admission must be repeated at launch.
 
 ### Source reservation after a damage fence
 
@@ -1068,6 +1068,18 @@ claim. The trust provider must read a local snapshot without acquiring
 either lock. The [fleet writers](../fleet-route-retention.md#11-writers-class-w)
 honor reserved IDs and runtime identities when creating new routes.
 
-The trial stops at the source claim. Workspace allocation still needs
-full resource admission, fresh authority and a distinct recovery route.
-Never use a claim as authority to boot or release a predecessor.
+### Capacity before a recovery claim
+
+The source manager is already locked. Count its retained disk and
+checkpoint copies directly from the pinned projection. Refuse an
+unsettled alias or conflicting checkpoint work. Use ordinary fleet
+accounting for the other owners, snapshots and exports. Add a disk and
+compute allocation for the successor. If capture metadata is missing,
+keep the additional source copy and compute hold. A damaged ownership
+journal remains ineligible.
+
+Check the tenant limits, qualification reserve, ancestor memory and
+host capacity before writing. Recheck authority after the journal
+barrier. The trial stops at the claim. Workspace allocation and launch
+still require a distinct recovery route, current capacity and fresh
+authority. Never use a claim as authority to boot or release a predecessor.
