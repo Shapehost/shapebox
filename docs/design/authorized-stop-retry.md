@@ -723,3 +723,12 @@ cancellation, expiry, failure at each write barrier and same-inode changes
 before the first file stamp. No product caller invokes this method.
 The fixture cannot prove installed timing, delivery across a helper
 boundary, reboot inventory acceptance or recovery after a lost reply.
+
+The [joint scenario](../../internal/machines/stop_verification_joint_integration_test.go)
+requests a second stop grant after the challenge and obtains the separate
+approval against the pending PostgreSQL stop. The isolated Linux child
+checks each write and sync descriptor, then queries ordinary authorized
+stop history through a fresh manager. It requires the exact timestamp
+and proof on replay and refuses another stop ID. The parent still requires
+a pending operation and all reservations. No terminal report travels to
+the control plane in this scenario.

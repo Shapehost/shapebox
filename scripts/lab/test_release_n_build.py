@@ -461,6 +461,21 @@ class BuildTests(unittest.TestCase):
                     tool.check_release(cfg, again, pin)
                 self.assertEqual(again.argvs, [])
 
+    def test_each_record_digest_map_required_before_verification(self):
+        with setup() as (cfg, host):
+            original = tool.record_text(tool.build(cfg, host))
+            path = cfg.release / 'release-n-build.json'
+            for field in ('build_files', 'hashes'):
+                with self.subTest(field=field):
+                    record = json.loads(original)
+                    record[field].pop(next(iter(record[field])))
+                    changed = tool.record_text(record).encode()
+                    path.write_bytes(changed)
+                    again = FakeHost(cfg)
+                    with self.assertRaisesRegex(tool.Refused, 'release artifacts differ from build record'):
+                        tool.check_release(cfg, again, sha(changed))
+                    self.assertEqual(again.argvs, [])
+
     def test_matching_substitutions_refused_before_either_verifier(self):
         for field in tool.SUFFIXES:
             with self.subTest(field=field), setup() as (cfg, host):

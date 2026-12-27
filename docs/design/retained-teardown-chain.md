@@ -334,3 +334,10 @@ missing archive destination. It replaces the second receipt in disposable
 test storage after the review and isolates the inode comparison from the
 parent directory change. These checks do not authorize a second teardown,
 recover legacy provenance or change any installed marker.
+
+The locked review now repeats the journal and archive comparisons
+after each disclosure before requesting the next one. The pair fixture
+replaces the next receipt or the first archive owner with equal bytes
+during the first disclosure and requires refusal before the second.
+Each additional comparison costs a full walk under the same deadline.
+A two-installation fixture cannot establish timing for a full prefix.

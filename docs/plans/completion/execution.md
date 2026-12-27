@@ -14664,3 +14664,25 @@ adds exact readback after independent review found a same-inode change
 could precede the first file stamp. The isolated runner requires 23
 named outcomes including refusal of both rewritten records. Hosted
 execution is pending. The public retry remains disabled.
+
+## Hosted handoff evidence and joint publication on 27 December
+
+At `8a47544dc` the five required checks passed. The [unit job](https://github.com/Shapehost/shapebox/actions/runs/52052874436/job/160947824002)
+ran the upgrade handoff checks for target and restored services.
+The [inventory job](https://github.com/Shapehost/shapebox/actions/runs/52052874386/job/160947821070)
+passed all six paired HTTP publication cases, including short response,
+write, flush and cancellation failures. Installed upgrade and teardown
+acceptance remain open.
+
+At `d849acb74` the [isolated job](https://github.com/Shapehost/shapebox/actions/runs/52054116836/job/160951778711)
+passed six PostgreSQL stop approval scenarios, including both commit
+acknowledgement faults. The new [publication scenario](../../design/authorized-stop-retry.md#private-publication-exercise)
+at `d154bf386` adds a fresh stop grant, exact lifecycle replay and
+descriptor checks. It awaits execution and retains database reservations.
+
+At `af2357c88` the [retained review](../../design/retained-teardown-chain.md#reading-a-retained-prefix-under-lock)
+checks local continuity between disclosures. At `3b18007ec` the
+[offline release check](../../runbooks/release-n-format4.md#recheck-offline)
+requires both pinned digest maps before either verifier. Both await
+hosted regression results. Original installation records, signing key
+custody and independent backup verification remain outstanding.

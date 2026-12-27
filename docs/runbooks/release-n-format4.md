@@ -75,6 +75,9 @@ and Mac verifier digests. Keep both `build-a.result.json` and
 signature and companion for the selected version under its own container
 directory (`/out/build-a/` or `/out/build-b/`). The checker compares these
 paths with the expected inventory before invoking either verifier.
+It rejects duplicate manifest fields and compares the two matching
+builds against both digest maps in the independently pinned record.
+Identical substitutions in both directories must fail before bootstrap.
 Keep the four files directly inside each build directory. Rechecking
 rejects subdirectories, symbolic links and files with additional hard
 links, including links between matching outputs. Preserve the two
