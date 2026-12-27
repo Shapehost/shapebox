@@ -50,6 +50,12 @@ type LatencyStats struct {
 	P50    float64           `json:"p50_seconds"`
 	P90    float64           `json:"p90_seconds"`
 	P99    float64           `json:"p99_seconds"`
+
+	// An overflow rank exceeds the recorded finite boundary. Keep the
+	// historical seconds field as that boundary, now a strict lower bound.
+	P50Overflow bool `json:"p50_overflow,omitempty"`
+	P90Overflow bool `json:"p90_overflow,omitempty"`
+	P99Overflow bool `json:"p99_overflow,omitempty"`
 }
 
 // Trend summarises one process gauge over the steady phase.
@@ -1058,19 +1064,23 @@ func latencies(target string, t *targetSamples) []LatencyStats {
 			bounds = append(bounds, b)
 		}
 		sort.Float64s(bounds)
-		q := func(p float64) float64 {
+		q := func(p float64) (float64, bool) {
 			want := p * h.count
 			for _, b := range bounds {
 				if h.bounds[b] >= want {
 					if math.IsInf(b, 1) && len(bounds) > 1 {
-						return bounds[len(bounds)-2]
+						return bounds[len(bounds)-2], true
 					}
-					return b
+					return b, false
 				}
 			}
-			return bounds[len(bounds)-1]
+			return bounds[len(bounds)-1], false
 		}
-		out = append(out, LatencyStats{Target: target, Family: h.family, Labels: h.labels, Count: h.count, Mean: h.sum / h.count, P50: q(0.5), P90: q(0.9), P99: q(0.99)})
+		row := LatencyStats{Target: target, Family: h.family, Labels: h.labels, Count: h.count, Mean: h.sum / h.count}
+		row.P50, row.P50Overflow = q(0.5)
+		row.P90, row.P90Overflow = q(0.9)
+		row.P99, row.P99Overflow = q(0.99)
+		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Family != out[j].Family {
@@ -1265,9 +1275,15 @@ func Markdown(r Report) string {
 		}
 		fmt.Fprintf(&b, "| %s | %d | %d | %s | %s | %s | %s | %v |\n", a.Action, a.Count, a.Failures, latency(a.P50), latency(a.P90), latency(a.P99), latency(a.Max), a.Errors)
 	}
-	b.WriteString("\n## Server-side latency (bucket upper bounds)\n\n| Target | Family | Labels | Count | Mean s | p50 s | p90 s | p99 s |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("\n## Server-side latency (bucket upper bounds, > marks overflow)\n\n| Target | Family | Labels | Count | Mean s | p50 s | p90 s | p99 s |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	bound := func(v float64, overflow bool) string {
+		if overflow {
+			return ">" + f3(v)
+		}
+		return f3(v)
+	}
 	for _, l := range r.Latencies {
-		fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %s | %s | %s | %s |\n", l.Target, l.Family, labelsKey(l.Labels, ""), l.Count, f3(l.Mean), f3(l.P50), f3(l.P90), f3(l.P99))
+		fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %s | %s | %s | %s |\n", l.Target, l.Family, labelsKey(l.Labels, ""), l.Count, f3(l.Mean), bound(l.P50, l.P50Overflow), bound(l.P90, l.P90Overflow), bound(l.P99, l.P99Overflow))
 	}
 	streamMarkdown(&b, r)
 	c := r.Capacity

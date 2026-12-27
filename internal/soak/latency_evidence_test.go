@@ -1,6 +1,7 @@
 package soak
 
 import (
+	"encoding/json"
 	"math"
 	"strings"
 	"testing"
@@ -55,6 +56,49 @@ func TestRecorderNumberRoundTrip(t *testing.T) {
 		gauge, ok := samples[i].Values["gauge"]
 		if !ok || math.Float64bits(gauge) != math.Float64bits(-v) || math.Float64bits(events[i].Seconds) != math.Float64bits(v) {
 			t.Errorf("changed measurement %g", v)
+		}
+	}
+}
+
+func TestServerLatencyOverflowRanks(t *testing.T) {
+	// Baseline observations must not change the rank of the next 100 calls.
+	sample := func(finite, total float64) *Sample {
+		return &Sample{Values: map[string]float64{
+			`helper_seconds_bucket{le="30"}`:   finite,
+			`helper_seconds_bucket{le="+Inf"}`: total,
+			"helper_seconds_count":             total,
+			"helper_seconds_sum":               finite*20 + (total-finite)*40,
+		}}
+	}
+	for _, tc := range []struct {
+		finite float64
+		row    string
+	}{
+		{99, "| 30.000 | 30.000 | 30.000 |"},
+		{90, "| 30.000 | 30.000 | >30.000 |"},
+		{50, "| 30.000 | >30.000 | >30.000 |"},
+		{49, "| >30.000 | >30.000 | >30.000 |"},
+	} {
+		rows := latencies("cp", &targetSamples{firstBaseline: sample(100, 100), lastObserved: sample(100+tc.finite, 200)})
+		if len(rows) != 1 || rows[0].P50 != 30 || rows[0].P90 != 30 || rows[0].P99 != 30 {
+			t.Fatalf("unexpected rank boundaries: %+v", rows)
+		}
+		raw, err := json.Marshal(rows[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for key, rank := range map[string]float64{"p50_overflow": 50, "p90_overflow": 90, "p99_overflow": 99} {
+			v, present := fields[key]
+			if present != (tc.finite < rank) || (present && v != true) {
+				t.Fatalf("wrong overflow flag %s for %v finite observations: %s", key, tc.finite, raw)
+			}
+		}
+		if !strings.Contains(Markdown(Report{Latencies: rows}), tc.row) {
+			t.Errorf("missing overflow row %s", tc.row)
 		}
 	}
 }
