@@ -1,0 +1,82 @@
+package machines
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+)
+
+// checkpointDamageCandidate checks evidence inside a caller-owned transaction.
+// The caller locks the project quota, node and capacity before the machine.
+// This neither grants admission on a cordoned node nor reserves compute.
+// A future admission must check policy and capacity in the same transaction.
+func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, m Machine, fenceHash, source string, acknowledged bool) (hostruntime.CheckpointDamageCandidate, error) {
+	var zero hostruntime.CheckpointDamageCandidate
+	if !acknowledged || fenceHash == "" || source == "" {
+		return zero, ErrInvalid
+	}
+	if m.DesiredState != "suspended" || m.ObservedState != "checkpoint_damaged" || m.Generation >= 1024 {
+		return zero, ErrConflict
+	}
+	f, err := scanCheckpointDamageFence(tx.QueryRowContext(ctx, `SELECT `+checkpointDamageFenceColumns+` FROM checkpoint_damage_fences WHERE machine_id=$1 AND resume_operation_id=$2 FOR UPDATE`, m.ID, m.CurrentOperationID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return zero, ErrConflict
+	}
+	if err != nil {
+		return zero, err
+	}
+	if f.Result == nil || f.Result.SHA256() != fenceHash || f.Deletion != "" || !f.Notice.DiskDataPreserved {
+		return zero, ErrConflict
+	}
+	r, err := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1 FOR UPDATE`, f.CheckpointID))
+	if err != nil {
+		return zero, err
+	}
+	if err = checkpointDamageFenceBound(ctx, tx, r, f); err != nil {
+		return zero, err
+	}
+	if r.State != "damage_fenced" || r.MachineID != m.ID || r.ProjectID != m.ProjectID || r.NodeID != m.NodeID || !damageResumeAssigned(m, r.ResumeCommand) ||
+		r.ResumeReceipt != nil || r.AbortCommand != nil || r.AbortReceipt != nil || r.RefusalObservation != nil || r.CleanupCommand != nil || r.CleanupReceipt != nil ||
+		r.SuspendCommand == nil || r.SuspendReceipt == nil || !r.SuspendReceipt.ValidFor(*r.SuspendCommand) ||
+		!checkpoint.DamageSourceExitMatches(f.Result.Diagnosis, r.SuspendReceipt.Manifest, r.SuspendReceipt.SourceExit) {
+		return zero, ErrConflict
+	}
+	var generation string
+	if err = tx.QueryRowContext(ctx, `SELECT reported_generation FROM nodes WHERE id=$1`, m.NodeID).Scan(&generation); err != nil {
+		return zero, err
+	}
+	if generation != m.NodeGenerationSHA256 {
+		return zero, ErrConflict
+	}
+	if err = checkpointColdSameBoot(ctx, tx, m.NodeID, r.SuspendReceipt.Manifest.Compatibility); err != nil {
+		return zero, err
+	}
+	if err = lockSuspendedReservations(ctx, tx, r, *r.ResumeCommand); err != nil {
+		return zero, err
+	}
+	op, err := id()
+	if err != nil {
+		return zero, err
+	}
+	assignment, err := id()
+	if err != nil {
+		return zero, err
+	}
+	var now time.Time
+	if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return zero, err
+	}
+	candidate := hostruntime.CheckpointDamageCandidate{
+		Version: 1, Fence: *f.Result, FenceSHA256: fenceHash, Source: source, IssuedAt: now.UTC(),
+		ProcessLossAcknowledged: acknowledged, DiskConsistency: hostruntime.CheckpointColdDiskConsistency,
+		Identity: checkpoint.ResumeIdentity{OperationID: op, AssignmentID: assignment, AssignmentEpoch: 1, MachineGeneration: m.Generation + 1, NodeGenerationSHA256: generation},
+	}
+	if !candidate.Valid() {
+		return zero, ErrConflict
+	}
+	return candidate, nil
+}
