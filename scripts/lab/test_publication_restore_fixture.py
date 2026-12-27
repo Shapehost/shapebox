@@ -64,6 +64,59 @@ class ManagedPublicationRestoreEvidenceTests(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
                 check_initial_restore(dict(initial, **{key: value}), machine, op)
 
+    def test_cold_restart_matches_admission_and_original_command(self):
+        from paired_snapshot_fixture import check_fork_restart
+        original = dict(self.command, assignment_id='1'*32, node_id='node-a', node_generation_sha256='2'*64,
+                        assignment_epoch=1, generation=1, template={'network_mode': 'none'})
+        op, current, pin = original['operation_id'], '3'*32, '4'*64
+        first = dict(id=original['machine_id'], project_id='p1', operation_id=op, current_operation_id=op,
+                     assignment_id='1'*32, assignment_epoch=1, node_id='node-a', node_generation_sha256='2'*64,
+                     generation=1, observed_state='running')
+        running = dict(first, current_operation_id=current, generation=2, assignment_id='5'*32,
+                       node_generation_sha256='6'*64)
+        admitted = dict(machine=dict(running, observed_state='pending'), replayed=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            inbox = directory/'command-inbox'
+            inbox.mkdir()
+            path = inbox/(current+'.command.json')
+
+            def save(command):
+                path.write_text(json.dumps(command))
+                path.chmod(0o600)
+
+            for publication in (False, True):
+                initial = dict(original)
+                if publication:
+                    initial.update(version=4, action='machine.restore.publication',
+                                   publication_restore={'publication_id': '7'*32})
+                restart = dict(initial, action='machine.start', version=2, operation_id=current, generation=2,
+                               assignment_id='5'*32, node_generation_sha256='6'*64,
+                               previous_operation_id=op, previous_command_sha256=pin, disk_owner_operation_id=op)
+                save(restart)
+                args = (directory, initial, pin, first, admitted, running)
+                self.assertEqual(check_fork_restart(*args), current)
+                for field in restart:
+                    with self.subTest(publication=publication, field=field), self.assertRaises(RuntimeError):
+                        save(dict(restart, **{field: None}))
+                        check_fork_restart(*args)
+                for changes in (dict(version=2.0), dict(assignment_epoch=True), dict(extra=True),
+                                dict(previous_command_sha256='9'*64), dict(disk_owner_operation_id=current),
+                                dict(assignment_id=first['assignment_id']), dict(machine_id='9'*32)):
+                    with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                        save(dict(restart, **changes))
+                        check_fork_restart(*args)
+                save(restart)
+                for index, changes in ((3, dict(node_id='other')), (4, dict(replayed=True)),
+                                       (4, dict(machine=first)), (5, dict(generation=2.0)),
+                                       (5, dict(assignment_epoch=True)), (5, dict(observed_state='pending')),
+                                       (5, dict(assignment_id=first['assignment_id'])),
+                                       (5, dict(current_operation_id=op)), (5, dict(operation_id=current))):
+                    changed = list(args)
+                    changed[index] = dict(args[index], **changes)
+                    with self.subTest(index=index, changes=changes), self.assertRaises(RuntimeError):
+                        check_fork_restart(*changed)
+
     def test_prepared_import_matches_command(self):
         from paired_snapshot_fixture import fork_record
         from publication_restore_fixture import prepared_import
