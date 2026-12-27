@@ -1442,3 +1442,23 @@ source copy and compute hold. An unreadable or substituted ownership
 journal leaves accounting unresolved and requires operator review.
 The general checkpoint reader remains strict. Never retry a failed
 strict read as a missing manifest.
+
+### Private lookup by operation and command digest
+
+The launcher freezes the command before starting the child. Only
+after both startup records have synced and passed their final checks
+does the held child receive that private copy. The [resolver](../../internal/hostruntime/checkpoint_damage_replay_linux.go)
+takes the successor operation ID and recovery command digest. It
+reserves the original source activity, checks that the same attempt
+still owns the slot and verifies the command against both operation
+IDs before probing the child. A new helper cannot recreate this route.
+
+When the reservation records a missing manifest, repeat the store
+hold check during the prepared handoff and around live observation.
+A returned manifest, extra file or changed payload identity prevents
+use even when the source exit still matches. This check grants no
+execution authority.
+
+Keep the target outside ordinary fleet routes. An ordinary start may
+create an absent workspace. Recovery must preserve the original one.
+Manager transfer, restart reconciliation and terminal stop remain open.

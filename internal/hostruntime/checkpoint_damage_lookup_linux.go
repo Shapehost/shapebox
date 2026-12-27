@@ -218,7 +218,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 					return err
 				}
 				defer store.Close()
-				if err = store.VerifyDamageSourceExit(checkpoint.ReadOnlyContext(ctx), resume.Manifest, cmd.Candidate.Fence.Diagnosis, exit); err != nil {
+				if err = verifyReservedDamageSource(ctx, store, cmd, exit); err != nil {
 					return err
 				}
 				if err = pinned(spawn); err != nil {

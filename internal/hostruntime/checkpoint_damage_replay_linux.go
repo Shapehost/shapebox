@@ -16,28 +16,43 @@ type confirmedDamageChild struct {
 	damageBootChild
 	witness damageRecordPin
 	command string
+	route   string
 }
 
-// Re-observe the same held process without a grant, a launch or a route.
+// Re-observe the same held process without a grant, a launch or an ordinary route.
 // A failed observation leaves all evidence and ownership with the fleet.
 func (f *PersistentFleet) lookupHeldDamage(ctx context.Context, cmd CheckpointDamageRecoveryCommand) (CheckpointDamageRecoveryResult, error) {
+	return f.resolveHeldDamage(ctx, cmd.Candidate.Identity.OperationID, cmd.SHA256())
+}
+
+// Resolve only a confirmed private route. Never reconstruct a manager or
+// acquire execution authority from disk. The source key is immutable even
+// during launch. Access the child only after reserving that source.
+func (f *PersistentFleet) resolveHeldDamage(ctx context.Context, id, hash string) (CheckpointDamageRecoveryResult, error) {
 	var zero CheckpointDamageRecoveryResult
-	hash := cmd.SHA256()
-	if hash == "" {
+	if !operationPattern.MatchString(id) || !digestPattern.MatchString(hash) {
 		return zero, ErrInvalid
 	}
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	owner := cmd.Candidate.Fence.Command.Resume().Manifest.Source.DiskOwnerOperationID
-	id := cmd.Candidate.Identity.OperationID
+	f.mu.Lock()
+	slot := f.damageAttempts[id]
+	f.mu.Unlock()
+	if slot == nil {
+		return zero, ErrRecoveryRequired
+	}
+	owner := slot.source
 	call, done, a, m, err := f.beginHeldDamageObservation(ctx, owner, id)
 	if err != nil {
 		return zero, err
 	}
 	defer done()
 	child, ok := a.child.(*confirmedDamageChild)
-	if !ok || child == nil || child.command != hash || !child.witness.valid() {
+	var cmd CheckpointDamageRecoveryCommand
+	if a != slot || !ok || child == nil || child.command != hash || !child.witness.valid() ||
+		decode([]byte(child.route), &cmd) != nil || cmd.SHA256() != hash || cmd.Candidate.Identity.OperationID != id ||
+		cmd.Candidate.Fence.Command.Resume().Manifest.Source.DiskOwnerOperationID != owner {
 		return zero, ErrRecoveryRequired
 	}
 	if m != nil {
@@ -211,7 +226,7 @@ func (f *PersistentFleet) checkHeldDamageAt(ctx context.Context, fleet, ws, root
 		return err
 	}
 	defer store.Close()
-	if err = store.VerifyDamageSourceExit(checkpoint.ReadOnlyContext(ctx), resume.Manifest, cmd.Candidate.Fence.Diagnosis, suspended.SourceExit); err != nil {
+	if err = verifyReservedDamageSource(ctx, store, cmd, suspended.SourceExit); err != nil {
 		return err
 	}
 	if err = scan(&g); err != nil {

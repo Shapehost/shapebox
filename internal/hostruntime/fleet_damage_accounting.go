@@ -2,7 +2,6 @@ package hostruntime
 
 import (
 	"context"
-
 	"path/filepath"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
@@ -100,15 +99,25 @@ func (f *PersistentFleet) fleetCheckpointUsage(entries map[string]fleetEntry, ow
 		return zero, err
 	}
 	defer store.Close()
-	verify := store.VerifyDamageSourceExit
-	if missing {
-		verify = store.VerifyMissingManifestHold
-	}
-	if err = verify(checkpoint.ReadOnlyContext(ctx), resume.Manifest, claim.Command.Candidate.Fence.Diagnosis, suspended.SourceExit); err != nil {
+	if err = verifyReservedDamageSource(ctx, store, claim.Command, suspended.SourceExit); err != nil {
 		return zero, err
 	}
 	if sameJournalEntry(j.root, checkpointJournalName, j.dir) != nil {
 		return zero, ErrRecoveryRequired
 	}
 	return g, ctx.Err()
+}
+
+// Do not accept a missing-manifest reservation on the exit record alone.
+// This is an additional hold check, never sufficient authority to boot.
+func verifyReservedDamageSource(ctx context.Context, store *checkpoint.Reader, cmd CheckpointDamageRecoveryCommand, exit checkpoint.ExitProof) error {
+	if !cmd.Valid() {
+		return ErrRecoveryRequired
+	}
+	fence := cmd.Candidate.Fence
+	verify := store.VerifyDamageSourceExit
+	if fence.Diagnosis.Objects[4].State == checkpoint.ObjectMissing {
+		verify = store.VerifyMissingManifestHold
+	}
+	return verify(checkpoint.ReadOnlyContext(ctx), fence.Command.Resume().Manifest, fence.Diagnosis, exit)
 }

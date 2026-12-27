@@ -16321,3 +16321,20 @@ the job passed. Only the failed job was requested again. Replacement
 job `161180006964` was queued on the same revision. No custody check
 or deadline changed. The required checks passed at `abc5a8bcf`,
 `4953068a1` and `c507415ca`, with additional jobs pending.
+
+### 27 December 2026 · Private recovery lookup
+
+The [private resolver](../../../internal/hostruntime/checkpoint_damage_replay_linux.go)
+uses the operation ID and command digest with a command frozen before
+launch. The original source activity and confirmed child are required.
+The missing manifest check now applies at prepared handoff and live
+lookup as well as accounting. Ordinary manager transfer, helper restart,
+terminal stop and installed verification remain open.
+
+All nine missing manifest cases, checkpoint reader guards, hostruntime
+source checks, Linux amd64 compilation and vet passed. The attempt and
+accounting tests passed 20 runs under race. Hosted Linux still needs
+to exercise the private lookup, including valid unknown and malformed
+IDs, wrong digest and a foreign capture file added during inspection.
+At review, `1c9a9e0c6` had 23 passes and one skip. `5669f350c` passed
+the required checks with one other check pending.

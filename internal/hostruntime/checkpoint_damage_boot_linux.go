@@ -128,6 +128,12 @@ func (f *PersistentFleet) runDamageBoot(action context.Context, l *damageLaunch,
 		return zero, err
 	}
 	cmd := l.claim.Command
+	// Freeze the route before starting. Command fields may alias the caller.
+	route, err := json.Marshal(cmd)
+	if err != nil {
+		return zero, err
+	}
+	hash := cmd.SHA256()
 	id := cmd.Candidate.Identity.OperationID
 	owner := cmd.Candidate.Fence.Command.Resume().Manifest.Source.DiskOwnerOperationID
 	attempt, err := f.holdDamageAttempt(action, owner, id, l.root, l.lock)
@@ -224,10 +230,10 @@ func (f *PersistentFleet) runDamageBoot(action context.Context, l *damageLaunch,
 	if err = l.bindStartup(out, proof, original, launched, damagePin(stamp, raw)); err != nil {
 		return zero, err
 	}
-	if !l.confirmed.valid() {
+	if !l.confirmed.valid() || hash == "" || cmd.SHA256() != hash {
 		return zero, ErrRecoveryRequired
 	}
-	attempt.child = &confirmedDamageChild{damageBootChild: child, witness: l.confirmed, command: cmd.SHA256()}
+	attempt.child = &confirmedDamageChild{damageBootChild: child, witness: l.confirmed, command: hash, route: string(route)}
 	l.completed = true
 	return out, nil
 }

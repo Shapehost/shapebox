@@ -238,6 +238,33 @@ func checkHeldDamageReplay(t *testing.T, f damageFenceFixture, cmd CheckpointDam
 		t.Fatal("unchanged fixture")
 	}
 	refused(f.fleet, other)
+	n := child.inspections
+	if _, e := f.fleet.resolveHeldDamage(ctx, "other", cmd.SHA256()); !errors.Is(e, ErrInvalid) {
+		t.Fatal("malformed route", e)
+	}
+	for _, key := range [][2]string{{strings.Repeat("a", 32), cmd.SHA256()}, {id, other.SHA256()}} {
+		if result, e := f.fleet.resolveHeldDamage(ctx, key[0], key[1]); !errors.Is(e, ErrRecoveryRequired) || result.Version != 0 || child.inspections != n {
+			t.Fatal("wrong private route reached child", e)
+		}
+	}
+	got, e := f.fleet.resolveHeldDamage(ctx, id, cmd.SHA256())
+	if e != nil || got.Command.SHA256() != cmd.SHA256() || child.inspections != n+1 || child.starts != 1 {
+		t.Fatal("private route", e)
+	}
+	if kind == "launch_boot_missing_manifest" {
+		extra := filepath.Join(f.dir(), "unexpected")
+		child.onInspect = func() {
+			if err := os.WriteFile(extra, []byte("foreign"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		refused(f.fleet, cmd)
+		child.onInspect = nil
+		if err := os.Remove(extra); err != nil {
+			t.Fatal(err)
+		}
+		accepted()
+	}
 	child.startup.Runtime.StartTicks++
 	refused(f.fleet, cmd)
 	child.startup.Runtime.StartTicks--
