@@ -13760,3 +13760,26 @@ credentials and reset keys, and the durable queued command for the pair.
 It cannot verify guest boot, actual credential resets or Android isolation.
 The findings summary now compares all 55 accepted IDs against the
 [S43 table](beyond-beta.md). No disposition or gate changed.
+
+## Separate administrator acknowledgements and Android admission on 27 December
+
+At `54c60df90` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52023253718/job/160852280228)
+reported 3,743 distinct required passes, including 203 top-level tests.
+Installer comparisons passed for reordered rows, changed prior count
+and digest, changed release keys and missing modern sources. These
+checks predate the six [child admission cases](../../../internal/serviceinstall/upgrade_installed_admission_linux_test.go)
+at `24866cbe6`. The latter use a refusing service owner to check the
+effective deadline and stop before DATA access.
+
+For S04, `e3c71268a` requires [separate acknowledgements](../../design/teardown-inventory-issuer.md#independent-review-before-online-collection-on-27-december)
+for the requester and second administrator. Both the ordinary and
+paired-only fixtures must refuse partial delivery, recipient or digest
+substitution and a changed scope during either delivery. The HTTPS
+fixture uses separately pinned test recipients. Operational custody
+and authenticated provisioning of each recipient remain open.
+
+For M4-03 the [Android admission fixture](../../../internal/httpapi/snapshot_fork_integration_test.go)
+at `24866cbe6` checks the queued runtime profile, kernel and initrd and
+the copied Android identifiers, keys and app data. It supplies synthetic
+disk observations. Hosted results for these new cases are pending.
+First boot and independent inspection of the restored disks remain open.
