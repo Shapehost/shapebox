@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"golang.org/x/sys/unix"
 )
 
 // Observation only. A successful lookup cannot renew a grant, create a
@@ -76,6 +77,9 @@ func (f *PersistentFleet) lookupPreparedDamage(ctx context.Context, cmd Checkpoi
 			return err
 		}
 		defer ws.Close()
+		if !sameColdDirectory(int(m.lock.Fd()), int(ws.Fd())) {
+			return ErrRecoveryRequired
+		}
 		j, err := openCheckpointJournalIn(int(ws.Fd()), m.p.Workspace)
 		if err != nil {
 			return err
@@ -113,6 +117,14 @@ func (f *PersistentFleet) lookupPreparedDamage(ctx context.Context, cmd Checkpoi
 		}
 		_, now.record, err = readDamageRecord(j.dir, resume.Identity.OperationID+damageClaimSuffix)
 		if err != nil || now.record.SHA256 != snapshotHash(*claim) || sameJournalEntry(fleet, start.Owner, ws) != nil || sameJournalEntry(ws, checkpointJournalName, j.dir) != nil || sameJournalEntry(fleet, id, dest) != nil {
+			return ErrRecoveryRequired
+		}
+		liveFleet, e := openOwnershipPath(f.dir, unix.O_RDONLY|unix.O_DIRECTORY)
+		if e != nil {
+			return e
+		}
+		defer unix.Close(liveFleet)
+		if !sameColdDirectory(liveFleet, int(fleet.Fd())) {
 			return ErrRecoveryRequired
 		}
 		if first == (snapshot{}) {

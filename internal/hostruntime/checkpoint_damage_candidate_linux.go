@@ -105,6 +105,14 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 		return err
 	}
 	readFence := func(call context.Context, expected *damageRecoveryClaim) (SuspendResult, error) {
+		live, err := openOwnershipPath(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY)
+		if err != nil {
+			return SuspendResult{}, err
+		}
+		defer unix.Close(live)
+		if !sameColdDirectory(live, int(m.lock.Fd())) {
+			return SuspendResult{}, ErrRecoveryRequired
+		}
 		g, err := readCheckpointDamageProjection(call, m.p, resume)
 		if err != nil {
 			return SuspendResult{}, err
