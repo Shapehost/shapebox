@@ -727,6 +727,17 @@ jobs:
           for name in TestNetworkReceiptLimits{,/legacy,/default,/default_drift,/custom,/missing,/partial,/invalid,/wrong} TestSmokeLimitMismatchReplay TestPoolPolicyDropAccounting TestCheckpointDamageProbeSourcePair{,/matches,/jail_replaced,/jail_missing,/root_replaced_inode,/data_content_differs,/root_mode,/data_owner,/data_group,/data_missing}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
+      - name: Verify cold clone file and directory identity
+        env:
+          TMPDIR: /tmp/w
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -count=1 -timeout 2m -v -run '^TestCheckpointCold(ClonesOnlyAuthenticatedDisks|CloneIdentity|VerifyAllocation)$' ./internal/hostruntime 2>&1 | tee "$result"
+          for name in TestCheckpointColdClonesOnlyAuthenticatedDisks TestCheckpointColdCloneIdentity{,/root_target,/data_target,/earlier_target,/later_source,/earlier_source} TestCheckpointColdVerifyAllocation{,/group,/directory,/seal}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Verify fleet exclusion before delegated cgroup preparation
         env:
           TMPDIR: /tmp/w

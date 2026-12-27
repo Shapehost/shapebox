@@ -4,7 +4,9 @@ package hostruntime
 
 import (
 	"context"
+	"errors"
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"testing"
@@ -99,6 +101,155 @@ func TestCheckpointColdRejectsChangedSourceWithoutLaunch(t *testing.T) {
 			}
 			if _, e := os.Lstat(path); e != nil {
 				t.Fatal("source removed", e)
+			}
+		})
+	}
+}
+
+// Replace one name with an identical file during a successful clone.
+// The originals stay available and the helper must not adopt a substitute.
+func TestCheckpointColdCloneIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		at     int
+		source bool
+		disk   string
+	}{
+		{"root_target", 1, false, checkpoint.RootFileName},
+		{"data_target", 2, false, checkpoint.DataFileName},
+		{"earlier_target", 2, false, checkpoint.RootFileName},
+		{"later_source", 1, true, checkpoint.DataFileName},
+		{"earlier_source", 2, true, checkpoint.RootFileName},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, m, source := checkpointCleanupFileFixture(t)
+			p.UID, p.GID = 61011, 61012
+			c, _ := coldRecoveryFixture()
+			c.Abort.Command.Resume.Manifest = m
+			records := filepath.Join(p.Workspace, "checkpoint-cold-recovery")
+			if err := os.Mkdir(records, 0700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(p.Workspace, filepath.Join(coldDiskComponents(c.Identity.OperationID)...))
+			dir := target
+			if tc.source {
+				dir = source
+			}
+			name := filepath.Join(dir, tc.disk)
+			original := filepath.Join(p.Workspace, "original")
+			saved := checkpointColdDiskClone
+			defer func() { checkpointColdDiskClone = saved }()
+			calls := 0
+			checkpointColdDiskClone = func(dst, src int) error {
+				if err := saved(dst, src); err != nil {
+					return err
+				}
+				calls++
+				if calls != tc.at {
+					return nil
+				}
+				data, err := os.ReadFile(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Rename(name, original); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(name, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if !tc.source {
+					if err = os.Chown(name, int(p.UID), int(p.GID)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return nil
+			}
+			_, err := prepareCheckpointColdDisks(t.Context(), p, c, filepath.Dir(source))
+			if !errors.Is(err, ErrRecoveryRequired) || calls != tc.at {
+				t.Fatal("replacement was not refused at clone boundary", calls, err)
+			}
+			a, err := os.Stat(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.Stat(name)
+			if err != nil || os.SameFile(a, b) || a.Size() != b.Size() {
+				t.Fatal("original or substitute changed", err)
+			}
+			for _, marker := range []string{"prepared.json", "launch.json"} {
+				if _, err = os.Stat(filepath.Join(records, marker)); !os.IsNotExist(err) {
+					t.Fatal("unexpected marker", marker, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckpointColdVerifyAllocation(t *testing.T) {
+	for _, kind := range []string{"group", "directory", "seal"} {
+		t.Run(kind, func(t *testing.T) {
+			p, m, source := checkpointCleanupFileFixture(t)
+			p.UID, p.GID = 61011, 61012
+			c, _ := coldRecoveryFixture()
+			c.Abort.Command.Resume.Manifest = m
+			if err := os.Mkdir(filepath.Join(p.Workspace, "checkpoint-cold-recovery"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			seals, err := prepareCheckpointColdDisks(t.Context(), p, c, filepath.Dir(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = verifyCheckpointColdDisks(t.Context(), p, c, seals); err != nil {
+				t.Fatal("initial verification", err)
+			}
+			dir := filepath.Join(p.Workspace, filepath.Join(coldDiskComponents(c.Identity.OperationID)...))
+			root := filepath.Join(dir, checkpoint.RootFileName)
+			switch kind {
+			case "group":
+				if err = os.Chown(root, -1, 61013); err != nil {
+					t.Fatal(err)
+				}
+			case "directory":
+				if err = os.Rename(dir, dir+".old"); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range []string{checkpoint.RootFileName, checkpoint.DataFileName} {
+					if err = os.Rename(filepath.Join(dir+".old", name), filepath.Join(dir, name)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "seal":
+				raw, err := os.ReadFile(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Rename(root, root+".old"); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(root, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Chown(root, int(p.UID), int(p.GID)); err != nil {
+					t.Fatal(err)
+				}
+				fd, err := openRetainedJail(p.Workspace, c.Identity.OperationID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unix.Close(fd)
+				f, seal, err := openRetainedDisk(fd, checkpoint.RootFileName, p.UID, seals.Root.Bytes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.Close()
+				seals.Root.Inode = seal.Inode
+			}
+			if err = verifyCheckpointColdDisks(t.Context(), p, c, seals); !errors.Is(err, ErrRecoveryRequired) {
+				t.Fatal("accepted changed clone", err)
 			}
 		})
 	}

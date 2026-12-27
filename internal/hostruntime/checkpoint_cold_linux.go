@@ -74,7 +74,7 @@ func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointCold
 			return out, ErrRecoveryRequired
 		}
 		allocation := checkpointColdFileAllocation{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid()), Version: 1, CommandSHA256: c.SHA256(), ProfileSHA256: profileHash(p), Name: item.name, Artifact: item.artifact}
-		if e = writeExclusive(allocationDir, item.name+".create.json", allocation); e != nil {
+		if e := writeExclusive(allocationDir, item.name+".create.json", allocation); e != nil {
 			return out, e
 		}
 		fd, e := unix.Openat(dest, item.name, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
