@@ -778,7 +778,9 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOPATH=/tmp/go -e CGO_ENABLED=0 -e GOTOOLCHAIN=local \
             -v "$GITHUB_WORKSPACE:/src:ro" -w /src -v "$RUNNER_TEMP/preview:/out" \
             mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
-            go test -buildvcs=false -mod=readonly -tags integration -c -o /out/httpapi.test ./internal/httpapi
+            sh -ec '
+              go build -buildvcs=false -mod=readonly -o /out/shapebox ./cmd/shapebox
+              go test -buildvcs=false -mod=readonly -tags integration -c -o /out/httpapi.test ./internal/httpapi'
       - name: Install Chromium for workflow tests
         working-directory: scripts/lab
         run: |

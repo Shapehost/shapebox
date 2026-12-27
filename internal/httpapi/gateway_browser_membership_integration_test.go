@@ -4,14 +4,18 @@ package httpapi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,7 +88,28 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 	server.StartTLS()
 	pin := sha256.Sum256(server.Certificate().RawSubjectPublicKeyInfo)
 
-	// A line protocol keeps the administrator session in Go. No control
+	// Separate CLI profile for the disposable bootstrap administrator.
+	// Never pass this profile, its login or the database URL to Node.
+	exe, err := os.Executable()
+	must(err)
+	private, err := filepath.EvalSymlinks(t.TempDir())
+	must(err)
+	ca := filepath.Join(private, "server.pem")
+	state := filepath.Join(private, "admin")
+	must(os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600))
+	cli := func(parent context.Context, action string, input []byte, args ...string) ([]byte, error) {
+		step, cancel := context.WithTimeout(parent, 8*time.Second)
+		defer cancel()
+		flags := []string{"user", action, "--origin", origin, "--state-dir", state, "--ca-file", ca}
+		command := exec.CommandContext(step, filepath.Join(filepath.Dir(exe), "shapebox"), append(flags, args...)...)
+		command.Env = []string{"HOME=" + private}
+		command.Stdin = bytes.NewReader(input)
+		return command.Output()
+	}
+	_, err = cli(ctx, "login", []byte("long HTTP events password"), "--email", "events-http@example.test", "--password-stdin")
+	must(err)
+
+	// A line protocol keeps administrator operations outside the browser. No control
 	// endpoint, browser profile or process argument receives that session.
 	run, stop := context.WithCancel(ctx)
 	cmd := exec.CommandContext(run, "node", "../../scripts/ci/a2-gateway-browser.mjs")
@@ -143,26 +168,59 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 		}
 	}
 	checkRole(ctx, role)
-	// Do not retry a write under a new key after an uncertain commit.
-	// Resolve only an existing matching operation in this disposable DB.
-	change := func(check context.Context, action, desired, previous, key string) auth.ProvisionReceipt {
+	// Resolve an uncertain response by the exact key the CLI persisted
+	// before submission. Never infer a successful removal from absence alone.
+	committed := func(check context.Context, action, name string, spec auth.ProvisionSpec) auth.ProvisionReceipt {
 		t.Helper()
-		spec := auth.ProvisionSpec{ProjectID: f.project, UserID: member.User.ID, Role: desired, ExpectedRole: auth.ExpectedRole(previous)}
-		receipt, err := f.service.Provision(check, f.token, key, action, spec, "")
-		if err != nil {
-			reconcile, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			body, e := json.Marshal(spec)
-			must(e)
-			hash := sha256.Sum256(body)
-			var stored []byte
-			must(f.db.QueryRowContext(reconcile, "SELECT observed_state FROM operations WHERE project_id=$1 AND action=$2 AND idempotency_key=$3 AND request_sha256=$4 AND status='succeeded'",
-				"admin:"+admin.User.ID, "admin."+action, key, hash[:]).Scan(&stored))
-			must(json.Unmarshal(stored, &receipt))
+		var request struct {
+			Key    string
+			Origin string
+			UserID string `json:"user_id"`
+			Action string
+			Target string
+			Spec   json.RawMessage
 		}
-		return receipt
+		record, err := os.ReadFile(filepath.Join(state, "request-operator-"+name+".json"))
+		must(err)
+		must(json.Unmarshal(record, &request))
+		target := "/v1/admin/projects/" + f.project + "/members/" + member.User.ID
+		if action == "member.remove" {
+			target += "/remove"
+		}
+		input, err := json.Marshal(spec)
+		must(err)
+		if request.Origin != origin || request.UserID != admin.User.ID || request.Target != target || request.Action != "provision."+action || !bytes.Equal(request.Spec, input) || len(request.Key) != 32 {
+			t.Fatal("wrong retained CLI request")
+		}
+		spec.ProjectID, spec.UserID = f.project, member.User.ID
+		body, err := json.Marshal(spec)
+		must(err)
+		digest := sha256.Sum256(body)
+		var stored []byte
+		must(f.db.QueryRowContext(check, "SELECT observed_state FROM operations WHERE project_id=$1 AND action=$2 AND idempotency_key=$3 AND request_sha256=$4 AND status='succeeded'", "admin:"+admin.User.ID, "admin."+action, request.Key, digest[:]).Scan(&stored))
+		var result auth.ProvisionReceipt
+		must(json.Unmarshal(stored, &result))
+		if result.Action != action || result.ProjectID != f.project || result.UserID != member.User.ID || result.Role != spec.Role || len(result.ID) != 32 {
+			t.Fatal("unexpected committed membership receipt")
+		}
+		return result
 	}
-	removeKey, restoreKey := authzHex(t), authzHex(t)
+	change := func(check context.Context, action, name string, spec auth.ProvisionSpec) auth.ProvisionReceipt {
+		t.Helper()
+		input, err := json.Marshal(spec)
+		must(err)
+		out, err := cli(check, strings.Replace(action, ".", "-", 1), input, "--request", name, "--project", f.project, "--user", member.User.ID, "--spec-stdin")
+		readback, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		result := committed(readback, action, name, spec)
+		var receipt auth.ProvisionReceipt
+		if err != nil || json.Unmarshal(out, &receipt) != nil || receipt != result {
+			t.Error("membership CLI response missing or inconsistent with commit")
+		}
+		return result
+	}
+	removeName, restoreName := authzHex(t), authzHex(t)
+	removal := auth.ProvisionSpec{ExpectedRole: auth.ExpectedRole(role)}
 	attempted, restoring := false, false
 	restore := func() {
 		if !attempted || restoring {
@@ -171,19 +229,9 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 		restoring = true
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		// Even if the first receipt lookup failed, only restore a
-		// removal committed under this coordinator's exact request.
-		body, err := json.Marshal(auth.ProvisionSpec{ProjectID: f.project, UserID: member.User.ID, ExpectedRole: auth.ExpectedRole(role)})
-		must(err)
-		digest := sha256.Sum256(body)
-		var committed bool
-		must(f.db.QueryRowContext(cleanup, "SELECT EXISTS(SELECT 1 FROM operations WHERE project_id=$1 AND action='admin.member.remove' AND idempotency_key=$2 AND request_sha256=$3 AND status='succeeded')", "admin:"+admin.User.ID, removeKey, digest[:]).Scan(&committed))
-		if !committed {
-			checkRole(cleanup, role)
-			t.Fatal("no matching membership removal")
-		}
+		committed(cleanup, "member.remove", removeName, removal)
 		checkRole(cleanup, "absent")
-		receipt := change(cleanup, "member.set", role, "absent", restoreKey)
+		receipt := change(cleanup, "member.set", restoreName, auth.ProvisionSpec{Role: role, ExpectedRole: "absent"})
 		if receipt.Action != "member.set" || receipt.Role != role || receipt.ProjectID != f.project || receipt.UserID != member.User.ID {
 			t.Fatal("invalid restoration receipt")
 		}
@@ -205,7 +253,7 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 	}
 	invoked := time.Now().UnixMilli()
 	attempted = true
-	receipt := change(ctx, "member.remove", "", role, removeKey)
+	receipt := change(ctx, "member.remove", removeName, removal)
 	issued := receipt.CreatedAt.UnixMilli()
 	if receipt.Action != "member.remove" || receipt.UserID != member.User.ID || receipt.ProjectID != f.project ||
 		issued < invoked-bound || issued > time.Now().UnixMilli()+bound {
@@ -222,5 +270,5 @@ func idleBrowserRemoval(t *testing.T, ctx context.Context, f *eventFixture, mach
 	must(stdin.Close())
 	expect("verified")
 	must(cmd.Wait())
-	t.Logf("idle 4401 unauthorized, ticket 403, role restored; invocation to close %d ms, receipt to close %+d ms, clock bound %d ms", closed-invoked, closed-issued, bound)
+	t.Logf("CLI removal and restoration receipts verified, idle 4401 unauthorized, ticket 403; invocation to close %d ms, receipt to close %+d ms, clock bound %d ms", closed-invoked, closed-issued, bound)
 }
