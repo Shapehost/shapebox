@@ -157,7 +157,7 @@ class ObserverTests(unittest.TestCase):
     def test_identity_prints_digests_only(self):
         body = observer.identity(self.identity_runtime('abcdef\n'))
         self.assertEqual(body['android_data_inode'], 1234)
-        self.assertEqual(body['os_machine_id_sha256'], hashlib.sha256(b'machine').hexdigest())
+        self.assertEqual(body['os_machine_id_sha256'], hashlib.sha256(b'a' * 32).hexdigest())
         self.assertEqual(body['android_id_sha256'], hashlib.sha256(b'abcdef').hexdigest())
         self.assertEqual(body['ssh_host_keys_sha256'], '')
         self.assertEqual(body['adb_keys_sha256'], '')

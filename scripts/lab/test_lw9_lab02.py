@@ -127,6 +127,7 @@ class FakeS3:
         self.page, self.serial, self.lock = 1000, 0, threading.Lock()
         self.fail = {}  # (method, kind) -> status
         self.ignore_put = False
+        self.truncate = None
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -145,6 +146,9 @@ class FakeS3:
                 self.send_header('Content-Length', str(len(data)))
                 self.end_headers()
                 if method != 'HEAD':
+                    if method == 'GET' and outer.truncate and self.path.endswith(outer.truncate):
+                        data = data[:-1]
+                        self.close_connection = True
                     self.wfile.write(data)
 
             def do_GET(self):
@@ -292,7 +296,7 @@ def manifest(version, project, chunks):
     m = {'version': version, 'format': 'raw-zero-v1' if version == 1 else 'raw-zero-gzip-v2', 'chunk_bytes': 8 << 20, 'project_id': project,
          'snapshot_id': 'c' * 32, 'source_manifest_sha256': 'd' * 64}
     for role in ('root', 'data'):
-        m[role] = {'bytes': offset[role] or 1, 'sha256': 'e' * 64, 'extents': disks[role]}
+        m[role] = {'bytes': offset[role] or 1, 'sha256': sha(b''.join(raw for name, raw, _ in chunks if name == role)), 'extents': disks[role]}
     return json.dumps(m, sort_keys=True).encode(), stored
 
 
@@ -526,6 +530,17 @@ class Store(StoreFixture):
         pin, _, _ = self.publish(chunks=[('root', b'shared', 'raw'), ('data', b'shared', 'raw')])
         self.assertEqual(self.store('verify', 0, pin=pin)['target']['unique_objects'], 1)
 
+    def test_verify_short_transport_read_is_inconclusive(self):
+        for version in (1, 2):
+            self.s3.truncate = None
+            pin, stored, _ = self.publish(version, chunks=[('root', b'a' * 4096, 'raw'),
+                                                         ('data', b'b' * 4096, 'gzip' if version == 2 else 'raw')])
+            self.assertEqual(self.store('verify', 0, pin=pin)['target']['unique_objects'], 2)
+            self.s3.truncate = next(iter(stored))
+            failed = self.store('verify', 3, pin=pin)
+            self.assertNotIn('target', failed)
+            self.assertEqual(self.puts(), [])
+
     def test_verify_distinguishes_missing_corrupt_and_denied_reads(self):
         pin, stored, base = self.publish(2)
         root, data = list(stored)[:2]
@@ -550,7 +565,7 @@ class Store(StoreFixture):
         self.assertIn('LAB_CONFIRM', self.store('verify', 2, pin=pin, LAB_CONFIRM='yes'))
         self.assertEqual(self.s3.requests, [])
         self.assertNotIn('target', self.store('verify', 3, pin='0' * 64))
-        changed = [("if s3.get(MANIFEST_KEY, 1 << 20) != manifest:", "if s3.get(MANIFEST_KEY, 1 << 20) != (manifest[0], 'other'):")]
+        changed = [("if read_object(MANIFEST_KEY, 1 << 20) != manifest:", "if read_object(MANIFEST_KEY, 1 << 20) != (manifest[0], 'other'):")]
         self.assertNotIn('target', self.store('verify', 3, pin=pin, replace=changed))
         self.s3.requests.clear()
         pin, _, _ = self.publish(chunks=[('root', b'x', 'raw')] * 512 + [('data', b'y', 'raw')])

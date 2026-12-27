@@ -348,13 +348,27 @@ def referenced(raw, disks=None):
 def verify(s3):
     import signal
 
+    def read_object(key, limit):
+        status, headers, body = s3.call('GET', key, limit=limit)
+        # A bounded HTTPResponse.read may silently return a partial body on EOF.
+        length = headers.get('content-length')
+        transfer = headers.get('transfer-encoding')
+        if not ((transfer is None and length == str(len(body))) or
+                (length is None and transfer and transfer.lower() == 'chunked')):
+            raise S3Error('incomplete or ambiguous GET response')
+        if status == 404:
+            return None
+        if status != 200:
+            raise S3Error('GET answered %d' % status)
+        return body, headers.get('x-amz-version-id', '')
+
     def expired(*_):
         raise S3Error('verification time limit reached')
 
     signal.signal(signal.SIGALRM, expired)
     signal.alarm(600)
     try:
-        manifest = s3.get(MANIFEST_KEY, 1 << 20)
+        manifest = read_object(MANIFEST_KEY, 1 << 20)
         if manifest is None or sha(manifest[0]) != pin:
             fail('manifest absent or pin differs')
         disks = {'root': set(), 'data': set()}
@@ -369,14 +383,14 @@ def verify(s3):
         verified = set()
         faults = []
         for key, (digest, size) in objects.items():
-            got = s3.get(PROJECT_PREFIX + key, CHUNK_MAX)
+            got = read_object(PROJECT_PREFIX + key, CHUNK_MAX)
             if got is None:
                 faults.append({'key': key, 'status': 404, 'reason': 'store_missing'})
             elif len(got[0]) != size or sha(got[0]) != digest:
                 faults.append({'key': key, 'status': 200, 'reason': 'integrity_mismatch'})
             else:
                 verified.add(key)
-        if s3.get(MANIFEST_KEY, 1 << 20) != manifest:
+        if read_object(MANIFEST_KEY, 1 << 20) != manifest:
             fail('manifest or manifest version changed during verification')
         doc['target'] = {'manifest_sha256': pin, 'version': version, 'unique_objects': len(objects),
                          'fault_count': len(faults), 'faults': faults[:16],
