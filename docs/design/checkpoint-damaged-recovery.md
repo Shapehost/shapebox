@@ -1149,3 +1149,18 @@ and new grants, including a lookup waiting on the fence. The source
 assignment remains suspended, the operation pending and all resources
 charged. A separate reconciliation step must establish the successor
 incarnation and runtime state. No public receipt route is enabled.
+
+### Verifying the successor assignment
+
+The [lineage reader](../../internal/machines/checkpoint_damage_lineage.go)
+reconstructs the successor from the locked version 5 resume, fence,
+private command and startup receipt. It checks the source assignment,
+node generation, boot, operation request digest and both reservations.
+It refuses a conflicting incarnation, command receipt or ordinary cold
+recovery. The result is valid only inside that transaction.
+
+The generic dispatcher excludes damage recovery operations even if
+the assignment is pending without a command receipt. Its redacted
+request event cannot reconstruct the private command. Applying the
+successor, recording its running interval and observation, and supporting
+later stops and cleanup still require dedicated handling.

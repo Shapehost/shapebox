@@ -16007,3 +16007,23 @@ exact and conflicting retries, redelivery refusal and retained charges.
 The assignment and operation remain unchanged pending reconciliation.
 All six approved zones still reported empty hourly EM-I220E-NVME
 stock in the 27 December follow-up. No rental or lab action followed.
+
+### 27 December 2026 · Successor lineage and CI evidence
+
+At `87ab41b83`, `f428856de`, `5ff476389`, `2608732b3`, `d388a4624`
+and `7ba675a9b` the check API reported 23 successes and one skipped
+CI infrastructure acceptance job per revision. On `ae0f84797` all
+five required checks passed. PostgreSQL job `161081848597` passed
+both route coverage tests and the browser, node and cross-node
+authorization matrices. Python job `161081848641` counted 4,025
+tests including 93 skips and 11 listed failures. The source notice
+suite ran 32 tests without skips or listed failures. The machines
+and comparison jobs were still unfinished at review.
+
+At `b818c8877` and `62f541266` the [lineage reader](../../design/checkpoint-damaged-recovery.md#verifying-the-successor-assignment)
+checks the private command and stored receipt under lock. Independent
+review of `1216ab8c9` covered the pending assignment fixture and its
+control query. Hosted verification remains pending for both sources,
+five locked rows, missing compute refusal, zero platform transfer
+and the ordinary dispatch exclusion. The assignment fixture rolls
+back. No live successor or release gate is claimed.
