@@ -722,7 +722,7 @@ one new helper route:
   way). Every corpus kind is diagnosed with exactly its named states and class.
 - **Source pair.** The helper observes the source start's retained `root.ext4` and
   `data.ext4` against the identities its prepared ownership sealed, the runtime owner, mode,
-  size and full digest (§2.3), and reports `matches`, `differs`, `missing` or `unreadable`.
+  size and full digest (§2.3), and reports `matches`, `differs`, `missing` or `unreadable`. The probe also checks the prepared boot and jail identity and reopens both matching names while the hashed files remain pinned.
 - **Probe and record.** The trigger is `resume_preclaim` only: after the helper answers a
   refusal probe with no observation, the node asks for a damage probe (scope
   `linux_checkpoint_damage_probe`, bound like the refusal probe's grant), the helper

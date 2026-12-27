@@ -15565,3 +15565,14 @@ launch, release of reservations or automated disposal is authorized.
 The [unit failure](https://github.com/Shapehost/shapebox/actions/runs/52087106484/job/161056995856)
 at `3ad5f765b` cited a blank fixture line. The correction at `b6285b1e2`
 points R21 to the owner route read. Replacement CI is pending.
+
+### 27 December 2026 · Retained checkpoint disk identity
+
+CKP-10 at `8f789c888` and `bc1c585ca` checks the prepared boot, disk
+sizes and jail identity during read-only diagnosis. Both matching files
+stay open through the final name and metadata checks. Moving the original
+disks into a replacement jail must invalidate both matches. A change to
+the DATA group alone must invalidate DATA. Hosted Linux CI requires
+named passes for all nine cases of `TestCheckpointDamageProbeSourcePair`.
+Execution is pending. This observation grants no authority to clone,
+launch, dispose of objects or clear a journal hold.
