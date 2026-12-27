@@ -70,15 +70,28 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 		}
 	}
 	checkUsage(false)
-	for _, commit := range []bool{false, true, true} {
+	reject := func(query, id string) {
+		t.Helper()
+		var pg interface{ SQLState() string }
+		if _, err := db.ExecContext(ctx, query, id); !errors.As(err, &pg) || pg.SQLState() != "23514" {
+			t.Fatal("missing recovery guard", query, err)
+		}
+	}
+	reject(`UPDATE checkpoint_damage_fences SET recovery_source_disk_mib=768 WHERE operation_id=$1`, request.FenceOperationID)
+	lost := source == checkpoint.DamageSourceOwnerDisks
+	faults := []bool{false}
+	if lost {
+		faults = append(faults, true, true)
+	}
+	for _, commit := range faults {
 		if id, replay, e := reserve(unconfirmedRelease(t, ctx, s, commit)); !errors.Is(e, errReleaseCommit) || id != "" || replay {
 			t.Fatal("unconfirmed admission", id, replay, e)
 		}
 		checkUsage(commit)
 	}
 	op, replay, err := reserve(s)
-	if err != nil || !replay || !commandID.MatchString(op) {
-		t.Fatal("confirmed replay", err)
+	if err != nil || replay != lost || !commandID.MatchString(op) {
+		t.Fatal("confirmed admission", op, replay, err)
 	}
 	if again, replayed, e := reserve(s); e != nil || !replayed || again != op {
 		t.Fatal("replay changed", e)
@@ -118,6 +131,8 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_damage_fences SET recovery_sha256=repeat('0',64) WHERE recovery_operation_id=$1`, op); !errors.As(err, &pg) || pg.SQLState() != "23514" {
 		t.Fatal("mutable recovery", err)
 	}
+	reject(`UPDATE checkpoint_damage_fences SET deletion_operation_id=operation_id,deletion_requested_at=clock_timestamp() WHERE recovery_operation_id=$1`, op)
+	reject(`INSERT INTO checkpoint_damage_fences SELECT * FROM checkpoint_damage_fences WHERE recovery_operation_id=$1`, op)
 	checkUsage(true)
 	counts, err := s.ObservabilitySnapshot(ctx)
 	if err != nil {
