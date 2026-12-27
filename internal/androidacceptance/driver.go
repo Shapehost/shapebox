@@ -47,6 +47,7 @@ type Driver struct {
 	admitted               time.Time
 	forkAdmission          machines.Machine
 	forkUnverified         bool
+	placementDrift         bool
 	templatePolicyID       string
 	snapshotManifestSHA256 string
 	snapshotID             string
@@ -98,6 +99,9 @@ func (d *Driver) track(ref string) {
 // by the runtime (current) operation, which changes on every start and resume,
 // so the teardown leak check must cover each incarnation the run observed.
 func (d *Driver) trackMachine(m machines.Machine) {
+	if !d.matchesTarget(m) {
+		d.placementDrift = true
+	}
 	d.track(m.OperationID)
 	d.track(m.CurrentOperationID)
 }
@@ -129,7 +133,7 @@ func (d *Driver) wait(ctx context.Context, timeout time.Duration, probe func() (
 
 var terminalMachine = []string{"deleted", "recovery_required", "resume_refused", "cold_disposed", "cold_target_recovered", "cold_contained_recovered", "checkpoint_damaged", "checkpoint_lost", "awaiting_operator_disposal"}
 
-func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time.Duration) (machines.Machine, error) {
+func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time.Duration, cleanup bool) (machines.Machine, error) {
 	var m machines.Machine
 	_, e := d.wait(ctx, timeout, func() (bool, string, error) {
 		var e error
@@ -137,6 +141,9 @@ func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time
 			return false, "", e
 		}
 		d.trackMachine(m)
+		if d.placementDrift && !cleanup {
+			return false, "", errPlacement
+		}
 		observed := m.DesiredState + "/" + m.ObservedState
 		if m.ObservedState != state && slices.Contains(terminalMachine, m.ObservedState) {
 			return false, observed, errors.New("machine reached terminal state " + m.ObservedState)
@@ -243,6 +250,7 @@ func (d *Driver) awaitReady(ctx context.Context, phase string, admission machine
 			return false, "", e
 		}
 		if !d.matchesTarget(m) {
+			d.trackMachine(m)
 			return false, "", errPlacement
 		}
 		if phase == "fork" && !sameRuntimeAdmission(admission, m) {
@@ -926,10 +934,7 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 		d.fail("M6-01.stop", "clean stop", e)
 		return errStop
 	}
-	m, e := d.waitMachine(ctx, d.source.ID, "stopped", d.Config.LifecycleTimeout)
-	if e == nil && !d.matchesTarget(m) {
-		e = errPlacement
-	}
+	m, e := d.waitMachine(ctx, d.source.ID, "stopped", d.Config.LifecycleTimeout, false)
 	if !d.check("M6-01.stop", "clean stop", "machine observed stopped", e == nil, errText(e, m.ObservedState)) {
 		return errStop
 	}
@@ -1185,7 +1190,7 @@ func (d *Driver) deleteFork(ctx context.Context, label, check string) {
 		d.fail(check, "fork cleanup", e)
 		return
 	}
-	deleted, e := d.waitMachine(ctx, id, "deleted", d.Config.LifecycleTimeout)
+	deleted, e := d.waitMachine(ctx, id, "deleted", d.Config.LifecycleTimeout, true)
 	if e == nil && (!sameRuntimeAdmission(d.forkAdmission, deleted) || !deletionConfirmed(deleted)) {
 		e = errors.New("deleted machine does not match the fork")
 	}
@@ -1249,10 +1254,7 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	var suspended machines.Machine
 	cp, e = d.waitCheckpoint(ctx, cp.ID, "suspended")
 	if e == nil {
-		suspended, e = d.waitMachine(ctx, d.source.ID, "suspended", d.Config.CheckpointTimeout)
-	}
-	if e == nil && !d.matchesTarget(suspended) {
-		e = errPlacement
+		suspended, e = d.waitMachine(ctx, d.source.ID, "suspended", d.Config.CheckpointTimeout, false)
 	}
 	if !d.check("M0-10.suspend", "checkpoint", "checkpoint and machine suspended with a matching source-exit receipt", e == nil && cp.ID != previous.CheckpointID && d.suspendedCheckpoint(admitted, cp, suspended), errText(e, cp.State)) {
 		return errStop
@@ -1275,12 +1277,9 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	cp, e = d.waitCheckpoint(ctx, c.CheckpointID, "running")
 	var m machines.Machine
 	if e == nil {
-		m, e = d.waitMachine(ctx, d.source.ID, "running", d.Config.CheckpointTimeout)
+		m, e = d.waitMachine(ctx, d.source.ID, "running", d.Config.CheckpointTimeout, false)
 	}
 	// The resume must restore this cycle's checkpoint, not another one.
-	if e == nil && !d.matchesTarget(m) {
-		e = errPlacement
-	}
 	warm := e == nil && d.resumedCheckpoint(admitted, cp, m)
 	if !d.check("M0-10.resume", "restore", "warm RAM resume (command v5 machine.resume) of this cycle's manifest reaches running with a matching runtime receipt", e == nil && warm, errText(e, fmt.Sprintf("%s warm=%t", cp.State, warm))) {
 		return errStop
@@ -1416,7 +1415,7 @@ func (d *Driver) teardown(ctx context.Context) {
 	} else if e == nil {
 		if m.ObservedState == "running" || m.DesiredState == "running" {
 			if e = d.API.Lifecycle(ctx, d.name("teardown-stop"), "stop", m.ID); e == nil {
-				m, e = d.waitMachine(ctx, m.ID, "stopped", d.Config.LifecycleTimeout)
+				m, e = d.waitMachine(ctx, m.ID, "stopped", d.Config.LifecycleTimeout, true)
 				if e == nil {
 					e = d.checkSource(m)
 				}
@@ -1443,7 +1442,7 @@ func (d *Driver) teardown(ctx context.Context) {
 			d.check("teardown.delete_admitted", "teardown", "delete admitted", e == nil, errText(e, "admitted"))
 		}
 		if e == nil {
-			m, e = d.waitMachine(ctx, m.ID, "deleted", d.Config.LifecycleTimeout)
+			m, e = d.waitMachine(ctx, m.ID, "deleted", d.Config.LifecycleTimeout, true)
 			if e == nil {
 				e = d.checkSource(m)
 			}
@@ -1453,8 +1452,12 @@ func (d *Driver) teardown(ctx context.Context) {
 			d.check("teardown.deleted", "teardown", "machine observed deleted", e == nil, errText(e, "deleted"))
 		}
 	}
+	// Even an empty scan on the reviewed node cannot account for
+	// operations observed on a different node or generation.
 	leaks, e := d.Observer.Leaks(ctx, slices.Clone(d.operations))
-	if e != nil {
+	if d.placementDrift {
+		d.fail("teardown.leaks", "leak check", errors.New("observer cannot certify cleanup after placement drift"))
+	} else if e != nil {
 		d.fail("teardown.leaks", "leak check", e)
 	} else {
 		d.r.scannedOperations = slices.Clone(leaks.Operations)

@@ -91,6 +91,7 @@ func TestQualificationPlacement(t *testing.T) {
 	}
 	for _, tc := range []struct{ fault, phase, assertion string }{
 		{"wrong_node", "cold", "M6-01.cold_readiness"},
+		{"transient_stop_drift", "restart", "M6-01.stop"},
 		{"wrong_generation_fork", "fork", "M6-03.fork_readiness"},
 		{"wrong_generation_restart", "restart", "M6-01.cold_restart_readiness"},
 		{"wrong_generation_resume", "resume", "M0-10.resume"},
@@ -98,11 +99,17 @@ func TestQualificationPlacement(t *testing.T) {
 		t.Run(tc.fault, func(t *testing.T) {
 			w := newWorld()
 			w.faults["bound_target"], w.faults[tc.fault] = -1, -1
+			if tc.fault == "transient_stop_drift" {
+				w.faults[tc.fault] = 1
+			}
 			d := driver(w, 2)
 			d.Config.ExpectedTargetSHA256 = target
 			r := d.Run(t.Context())
 			if r.Passed || !failedIDs(r)[tc.assertion] || w.hits["observed:"+tc.phase] != 0 {
 				t.Fatalf("placement drift: %v %v", r.Failures, w.hits)
+			}
+			if !failedIDs(r)["teardown.leaks"] || r.Teardown["passed"] != false {
+				t.Fatal("certified cleanup after placement drift")
 			}
 			if tc.phase == "cold" && w.machines[r.Identity["machine_id"]].m.ObservedState != "deleted" {
 				t.Fatal("misplaced source left behind")
@@ -255,6 +262,12 @@ func (a fakeAPI) Machine(ctx context.Context, id string) (machines.Machine, erro
 	f, ok := a.w.machines[id]
 	if !ok {
 		return machines.Machine{}, errors.New("absent")
+	}
+	if f.m.ObservedState == "stopped" && a.w.hit("transient_stop_drift") {
+		pending := f.m
+		pending.ObservedState = "stopping"
+		pending.NodeGenerationSHA256 = hexN(3, 64)
+		return pending, nil
 	}
 	if f.phase == "restart" && a.w.hit("pending_restart_operation") {
 		pending := f.m
