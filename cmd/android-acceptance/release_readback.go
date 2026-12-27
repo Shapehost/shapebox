@@ -34,7 +34,7 @@ var errReleaseProbe = errors.New("Android launcher APK differs from the reviewed
 var errReleaseReadback = errors.New("Android release readback does not match review, driver or cycle budget")
 var releaseCommit = regexp.MustCompile("^[0-9a-f]{40}$")
 
-func verifyReleaseReadback(raw []byte, pin, review, probe string, cycles int, info *debug.BuildInfo) (releaseReadback, error) {
+func verifyReleaseReadback(raw []byte, pin, review string, cycles int, info *debug.BuildInfo) (releaseReadback, error) {
 	var r, zero releaseReadback
 	digest := sha256.Sum256(raw)
 	if len(raw) > 4096 || hex.EncodeToString(digest[:]) != pin || !hex64.MatchString(review) ||
@@ -65,10 +65,15 @@ func verifyReleaseReadback(raw []byte, pin, review, probe string, cycles int, in
 			return zero, errReleaseReadback
 		}
 	}
-	if probe != releaseProbeSHA256 {
-		return zero, errReleaseProbe
-	}
 	return r, nil
+}
+
+// Check the separately loaded APK after both offline receipts, before login.
+func verifyReleaseProbe(probe string) error {
+	if probe != releaseProbeSHA256 {
+		return errReleaseProbe
+	}
+	return nil
 }
 
 // loadM604 already checked the APK bytes and package uniqueness. The

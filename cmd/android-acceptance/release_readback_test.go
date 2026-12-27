@@ -34,6 +34,10 @@ func TestReleaseReadback(t *testing.T) {
 		t.Fatal("invalid development probe fixture", err)
 	}
 
+	if verifyReleaseProbe(cfg.APKSHA256) != errReleaseProbe || verifyReleaseProbe(probe) != nil {
+		t.Fatal("release must accept only the reviewed launcher digest")
+	}
+
 	rev := strings.Repeat("a1", 20)
 	review := sum([]byte("independent format 4 review"))
 	info := &debug.BuildInfo{
@@ -75,10 +79,7 @@ func TestReleaseReadback(t *testing.T) {
 	}
 	for _, cycles := range []int{2, 100} {
 		raw := change("cycles", cycles)
-		if got, err := verifyReleaseReadback(raw, sum(raw), review, cfg.APKSHA256, cycles, info); err != errReleaseProbe || got != (releaseReadback{}) {
-			t.Fatal("release accepted a substituted probe", cycles, err)
-		}
-		got, err := verifyReleaseReadback(raw, sum(raw), review, probe, cycles, info)
+		got, err := verifyReleaseReadback(raw, sum(raw), review, cycles, info)
 		if err != nil {
 			t.Fatal("refused canonical readback", cycles, err)
 		}
@@ -93,7 +94,7 @@ func TestReleaseReadback(t *testing.T) {
 	reject := func(name string, body []byte, pin, witness string, cycles int, build *debug.BuildInfo) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
-			if _, err := verifyReleaseReadback(body, pin, witness, probe, cycles, build); err == nil {
+			if _, err := verifyReleaseReadback(body, pin, witness, cycles, build); err == nil {
 				t.Fatal("accepted invalid release readback")
 			}
 		})
