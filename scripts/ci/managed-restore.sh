@@ -33,13 +33,20 @@ if (type(cleanup.get('remaining_owned_containers')) is not int
     sys.exit('Disposable fixture cleanup incomplete')
 print('Verified managed drill cleanup of containers, network and volumes')
 if sys.argv[2] != '0' or type(cleanup.get('exit_status')) is not int or cleanup['exit_status'] != 0:
-    stage = 'before seed'
+    stage = 'building binaries'
+    if (root / 'bin/machines.test').exists():
+        stage = 'starting fixtures'
+    if (root / 'secrets/test.env').exists():
+        stage = 'checking private bucket access'
+    if (root / 'drill.log').exists() and b'--- PASS: TestRecoveryDrillBucket ' in (root / 'drill.log').read_bytes():
+        stage = 'seeding recovery source'
     if (root / 'seed.json').exists():
         stage = 'after seed'
     if (root / 'unverified-results.json').exists():
         stage = 'validating results'
     sys.exit('Managed restore failed ' + stage)
 PYTHON
+grep -q '^--- PASS: TestRecoveryDrillBucket ' "$work/drill.log"
 grep -q '^--- PASS: TestControlPlaneDisasterRecoveryDrillSeed ' "$work/drill.log"
 python3 -IB scripts/lab/check_dr_custody.py "$work/seed.json" "$work/results.json" managed
 echo 'Verified managed CLI recovery, authority replacement, fenced state and six startup refusals'

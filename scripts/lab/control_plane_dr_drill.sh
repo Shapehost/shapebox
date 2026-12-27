@@ -174,8 +174,6 @@ for c in "$src" "$dst"; do
   for _ in $(seq 90); do docker exec "$c" pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 1; done
   docker exec "$c" pg_isready -q -h 127.0.0.1 -U postgres
 done
-for _ in $(seq 60); do docker exec "$s3" sh -c 'echo "s3.bucket.create -name acdr" | weed shell -master=127.0.0.1:9333' >/dev/null 2>&1 && break; sleep 1; done
-note "fixtures ready: $(docker exec "$run" $pgbin/pg_dump --version), $(docker exec "$s3" weed version 2>/dev/null | grep -m1 -i version)"
 
 restore_user=postgres
 restore_role=default
@@ -205,6 +203,11 @@ SHAPEBOX_TEST_S3_BUCKET=acdr
 SHAPEBOX_TEST_S3_ACCESS_KEY=$s3_key
 SHAPEBOX_TEST_S3_SECRET_KEY=$s3_secret
 EOF
+
+docker exec --env-file "$work/secrets/test.env" -e SHAPEBOX_DR_BUCKET_PROBE=1 -w /tmp "$run" /opt/acdr/bin/machines.test \
+  -test.run '^TestRecoveryDrillBucket$' -test.v -test.count=1 -test.timeout=75s 2>&1 | tee -a "$log"
+grep -q '^--- PASS: TestRecoveryDrillBucket ' "$log"
+note "fixtures ready: $(docker exec "$run" $pgbin/pg_dump --version), $(docker exec "$s3" weed version 2>/dev/null | grep -m1 -i version)"
 
 if [ "$mode" = test ]; then
   docker exec --env-file "$work/secrets/test.env" -e TMPDIR=/drill -w /tmp "$run" /opt/acdr/bin/machines.test \
