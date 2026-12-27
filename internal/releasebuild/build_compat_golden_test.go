@@ -25,8 +25,8 @@ import (
 // in this fixture, which uses a synthetic NOTICE. Both hashes were remeasured.
 // Replacing the synthetic bare pako version with the upstream attribution
 // changed only sbom/control-plane.spdx.json (the fixture README digest).
-// The values below were measured with the revised fixture and the previous
-// builder at 00ae3c272, before tightening the attribution check.
+// The pako fixture hashes were measured with the previous builder at
+// 00ae3c272, before tightening the attribution check.
 // The noVNC fixture now declares the reviewed 1.7.0 release and upstream
 // patch identity in place of 9.9.9 and example.test. This changes browser
 // attribution in the signed fixture. Job 161005879458 at b293b6278 measured
