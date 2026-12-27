@@ -62,6 +62,7 @@ func checkDamageCandidate(t *testing.T, ctx context.Context, db *sql.DB, current
 	if err != nil || !c.Valid() || c.Identity.MachineGeneration != current.Generation+1 || c.FenceSHA256 != pin || c.Source != source {
 		t.Fatal("proposal", err)
 	}
+	checkDamageRecoveryEnvelope(t, current, c)
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -118,5 +119,33 @@ func TestCheckpointDamageCandidateIncident(t *testing.T) {
 	defer tx.Rollback()
 	if _, err = checkpointDamageCandidate(ctx, tx, execProject, current.MachineID, receipt.SHA256(), checkpoint.DamageSourceOwnerDisks, true); !errors.Is(err, ErrConflict) {
 		t.Fatal("after deletion request", err)
+	}
+}
+
+func checkDamageRecoveryEnvelope(t *testing.T, old Command, c hostruntime.CheckpointDamageCandidate) {
+	t.Helper()
+	e, err := damageRecoveryFor(old, c)
+	if err != nil || !e.validFor(old) || e.Machine.Valid() || e.Recovery.SHA256() == "" {
+		t.Fatal("damage command", err)
+	}
+	raw, err := json.Marshal(e)
+	var decoded damageRecoveryEnvelope
+	if err != nil || json.Unmarshal(raw, &decoded) != nil || !decoded.validFor(old) || decoded.Recovery.SHA256() != e.Recovery.SHA256() {
+		t.Fatal("changed envelope round trip")
+	}
+	for name, mutate := range map[string]func(*Command){
+		"template":    func(m *Command) { m.Template.Name += "x" },
+		"budget":      func(m *Command) { m.ReservedDiskMiB++ },
+		"predecessor": func(m *Command) { m.PreviousCommandSHA256 = c.FenceSHA256 },
+		"resume":      func(m *Command) { m.CheckpointResume = old.CheckpointResume },
+		"start":       func(m *Command) { m.Version, m.Action = 2, "machine.start" },
+		"cold":        func(m *Command) { m.Version, m.Action = 6, "machine.checkpoint.cold-recover" },
+	} {
+		bad := e
+		mutate(&bad.Machine)
+		bad.Recovery.MachineCommandSHA256 = bad.Machine.MachineCommandPreimageSHA256()
+		if bad.validFor(old) {
+			t.Fatal("accepted rebound", name)
+		}
 	}
 }
