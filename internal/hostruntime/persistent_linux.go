@@ -518,7 +518,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	stage = launch.enter("network_probe")
 	if s.network != nil {
 		s.evidence.Network, e = s.network.Probe(ctx, s.vsock)
-		if e != nil || !persistentNetworkPassed(s.evidence.Network) {
+		if e != nil || !persistentNetworkPassed(s.evidence.Network) || !s.evidence.Network.appliedLimitsMatch(s.p.RuntimeShape()) {
 			stage := "network"
 			if s.evidence.Network != nil {
 				stage = s.evidence.Network.FailedStage

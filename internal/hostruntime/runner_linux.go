@@ -327,6 +327,9 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 		} else {
 			evidence.Network, err = network.probe(ctx, vsock)
 		}
+		if err == nil && !evidence.Network.appliedLimitsMatch(p.RuntimeShape()) {
+			return evidence, ErrRecoveryRequired
+		}
 		if err != nil {
 			return evidence, err
 		}
