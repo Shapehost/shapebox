@@ -16287,3 +16287,37 @@ started record and every failed publication. Earlier revisions
 `287203b59` and `4c960cc5b` each still had 22 pending checks and
 one skip. Live route publication, manager transfer, helper restart
 handling and installed proof remain open.
+
+### 27 December 2026 · Successor capacity
+
+At `cb6f86c90` [fleet accounting](../../design/checkpoint-damaged-recovery.md#accounting-for-the-reserved-successor)
+counts the held target separately. Review moved the choice of reader
+before the projection, preserving ordinary store behavior and preventing
+a failed strict read from triggering a second attempt.
+
+All nine `TestVerifyMissingManifestHold` cases passed locally, including
+replacement of the ownership journal and provenance, reappearance of
+the manifest and an export hold. The store mutation and reader checks,
+Linux amd64 hostruntime test compilation, Linux vet for checkpoint and
+hostruntime, local hostruntime guards, formatting and docscheck passed.
+The mixed profile and target collision tests passed 20 runs under race.
+
+Hosted Linux must still verify `TestCheckpointDamageCandidate` under
+both `claim/fleet_accounting` and `claim_missing_manifest/fleet_accounting`.
+With one peer expect three retained owners. The first case needs
+2 vCPUs, 1536 MiB memory and 3456 MiB disk. The second keeps the source
+hold at 3 vCPUs, 2304 MiB memory and 4032 MiB disk. No claim has
+become a route or gained authority for deletion. At inspection
+`13a7cd5b7` had 22 pending checks and one skip.
+
+### 27 December 2026 · Joint inventory witness exchange
+
+The [inventory job](https://github.com/Shapehost/shapebox/actions/runs/52100677135/job/161100751406)
+at `f968d77d7` failed in `TestTeardownJointPairedInventory/extended`.
+The assignment witness exchange reported a conflict and child exit 1.
+The child output does not identify a cause. The other four subtests
+passed. The machines package was unchanged from `ae0f84797` where
+the job passed. Only the failed job was requested again. Replacement
+job `161180006964` was queued on the same revision. No custody check
+or deadline changed. The required checks passed at `abc5a8bcf`,
+`4953068a1` and `c507415ca`, with additional jobs pending.
