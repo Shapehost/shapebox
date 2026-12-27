@@ -27,7 +27,10 @@ import (
 //	acct accounting by owner route (R9)
 //	self the retired-route reader itself
 var fleetRouteIndexSites = map[string]string{
-	"stop_verification_route_linux.go pinStopRouteLocked id": "D", // Requires an unaliased owner, including retired routes.
+	"checkpoint_damage_successor.go planDamageSuccessor id":                          "B",
+	"checkpoint_damage_successor.go planDamageSuccessor source.StartOperationID":     "C",
+	"checkpoint_damage_successor.go planDamageSuccessor resume.Identity.OperationID": "C",
+	"stop_verification_route_linux.go pinStopRouteLocked id":                         "D", // Requires an unaliased owner, including retired routes.
 	// This offline reader combines live and retired routes and rejects
 	// divergent copies. Its index is never used to authorize route reuse.
 	"teardown_absence_linux.go readUnpairedRoute id":                                                                     "self",

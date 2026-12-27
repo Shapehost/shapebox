@@ -13,6 +13,11 @@ func (f *PersistentFleet) planDamageSuccessor(entries map[string]fleetEntry, cmd
 	if _, exists := entries[id]; exists {
 		return zero, ErrRecoveryRequired
 	}
+	// Absence from the live map cannot prove an operation ID is fresh.
+	// Publication must repeat this provisional check under the fleet lock.
+	if err := f.refuseRetiredRouteReuse(entries, id); err != nil {
+		return zero, err
+	}
 	resume := cmd.Candidate.Fence.Command.Resume()
 	source := resume.Manifest.Source
 	start, ok := entries[source.StartOperationID]
