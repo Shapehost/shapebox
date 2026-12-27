@@ -39,7 +39,7 @@ func TestClientForkOperationBinding(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 			enc.Encode(map[string]any{"machine": m, "replayed": false})
 		case "GET /v1/projects/project/operations/op":
-			enc.Encode(operations.Operation{ID: "op", ProjectID: "project", Action: "machine.restore", DesiredState: json.RawMessage(`{"target":"snap"}`)})
+			enc.Encode(operations.Operation{ID: "op", ProjectID: "project", Action: "machine.restore", Status: "pending", DesiredState: json.RawMessage(`{"target":"snap"}`)})
 		case "GET /v1/projects/project/machines":
 			enc.Encode(map[string]any{"machines": []machines.Machine{m}})
 		default:
