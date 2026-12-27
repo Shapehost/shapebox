@@ -18,6 +18,7 @@ type fakeRunner struct {
 	archiveErr, storageErr bool
 	fail                   string
 	calls                  []string
+	inspectReply           []byte
 }
 
 func fixedContainer() container {
@@ -77,6 +78,9 @@ func (f *fakeRunner) Run(_ context.Context, bin string, args ...string) ([]byte,
 			return nil, errors.New("lost reply")
 		}
 	case "inspect":
+		if f.inspectReply != nil {
+			return f.inspectReply, nil
+		}
 		return json.Marshal([]container{f.c})
 	case "start":
 		f.c.State.Running = true
@@ -98,6 +102,50 @@ func count(f *fakeRunner, word string) int {
 	}
 	return n
 }
+func TestAndroidInspectRequiresExplicitPublicationPolicy(t *testing.T) {
+	raw, err := json.Marshal([]container{fixedContainer()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mutate the wire reply before decoding. Marshaling a typed bool would
+	// restore an omitted false and discard ambiguous keys.
+	const policy = `"PublishAllPorts":false`
+	const host = `"HostConfig":{`
+	base := strings.Replace(string(raw), host, `"Other":{},"HostConfig":{"Other":{"PublishAllPorts":true},`, 1)
+	if strings.Count(base, policy) != 1 || strings.Count(base, host) != 1 {
+		t.Fatal("unexpected inspect fixture")
+	}
+	for name, reply := range map[string]string{
+		"explicit-false":   base,
+		"missing":          strings.Replace(base, policy, `"Unused":false`, 1),
+		"null":             strings.Replace(base, policy, `"PublishAllPorts":null`, 1),
+		"string":           strings.Replace(base, policy, `"PublishAllPorts":"false"`, 1),
+		"number":           strings.Replace(base, policy, `"PublishAllPorts":0`, 1),
+		"true":             strings.Replace(base, policy, `"PublishAllPorts":true`, 1),
+		"duplicate":        strings.Replace(base, policy, policy+","+policy, 1),
+		"masked":           strings.Replace(base, policy, `"PublishAllPorts":true,`+policy, 1),
+		"alias":            strings.Replace(base, policy, `"publishAllPorts":false`, 1),
+		"extra-alias":      strings.Replace(base, policy, `"publishallports":true,`+policy, 1),
+		"host-alias":       strings.Replace(base, host, `"hostConfig":{`, 1),
+		"host-duplicate":   strings.Replace(base, host, `"HostConfig":{},`+host, 1),
+		"host-extra-alias": strings.Replace(base, host, `"hostconfig":{},`+host, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !json.Valid([]byte(reply)) {
+				t.Fatal("malformed fixture")
+			}
+			_, err := inspect(t.Context(), &fakeRunner{inspectReply: []byte(reply)})
+			if name == "explicit-false" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err != ErrUnconfirmed {
+				t.Fatalf("expected refusal, got %v", err)
+			}
+		})
+	}
+}
+
 func TestFreshStartupAndExactReuse(t *testing.T) {
 	f := &fakeRunner{}
 	if Start(context.Background(), f) != nil {

@@ -66,6 +66,57 @@ func TestAndroidListenerCapture(t *testing.T) {
 	}
 }
 
+func TestAndroidInspectRequiresExplicitPublicationPolicy(t *testing.T) {
+	p, q := androidFixture()
+	raw, err := json.Marshal([]androidContainer{androidTestContainer(q, p)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mutate the wire reply before decoding. Marshaling a typed bool would
+	// restore an omitted false and discard ambiguous keys.
+	const policy = `"PublishAllPorts":false`
+	const host = `"HostConfig":{`
+	base := strings.Replace(string(raw), host, `"Other":{},"HostConfig":{"Other":{"PublishAllPorts":true},`, 1)
+	if strings.Count(base, policy) != 1 || strings.Count(base, host) != 1 {
+		t.Fatal("unexpected inspect fixture")
+	}
+	for name, reply := range map[string]string{
+		"explicit-false":   base,
+		"missing":          strings.Replace(base, policy, `"Unused":false`, 1),
+		"null":             strings.Replace(base, policy, `"PublishAllPorts":null`, 1),
+		"string":           strings.Replace(base, policy, `"PublishAllPorts":"false"`, 1),
+		"number":           strings.Replace(base, policy, `"PublishAllPorts":0`, 1),
+		"true":             strings.Replace(base, policy, `"PublishAllPorts":true`, 1),
+		"duplicate":        strings.Replace(base, policy, policy+","+policy, 1),
+		"masked":           strings.Replace(base, policy, `"PublishAllPorts":true,`+policy, 1),
+		"alias":            strings.Replace(base, policy, `"publishAllPorts":false`, 1),
+		"extra-alias":      strings.Replace(base, policy, `"publishallports":true,`+policy, 1),
+		"host-alias":       strings.Replace(base, host, `"hostConfig":{`, 1),
+		"host-duplicate":   strings.Replace(base, host, `"HostConfig":{},`+host, 1),
+		"host-extra-alias": strings.Replace(base, host, `"hostconfig":{},`+host, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !json.Valid([]byte(reply)) {
+				t.Fatal("malformed fixture")
+			}
+			b := &linuxAndroidBackend{run: func(_ context.Context, binary string, args ...string) ([]byte, error) {
+				if binary != "/usr/bin/docker" || strings.Join(args, " ") != "inspect --type container "+p.Container {
+					t.Fatalf("unexpected command %s %v", binary, args)
+				}
+				return []byte(reply), nil
+			}}
+			_, err := b.container(t.Context(), p, q)
+			if name == "explicit-false" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err != errAndroid {
+				t.Fatalf("expected refusal, got %v", err)
+			}
+		})
+	}
+}
+
 func TestAndroidLinuxReadinessStages(t *testing.T) {
 	p, q := androidFixture()
 	c := androidTestContainer(q, p)
