@@ -14151,3 +14151,17 @@ PostgreSQL jobs were 160892220640, 160892267100 and 160892324027.
 The required checks on `a470f9297` passed while the Python job
 160895041267 was still queued. This does not resolve its prior cgroup
 fixture failure.
+
+## Paired request and browser fixtures
+
+At `c517f6906` the [paired request](../../design/teardown-freshness.md#paired-request-and-issuer-selection-on-27-december)
+separates the supervisor selection from the qualified challenge. The
+joint runner requires all three domains and ten exchange cases in each
+qualified mode. At `8ef966abf` the dashboard tests use a loopback TLS
+relay for native Chromium terminal and desktop closes. The relay supplies
+synthetic membership and denial results. It checks the cookie, CSRF,
+origin and ticket body. Both suites await hosted verification. Actual
+membership changes, installed issuer custody and teardown remain held.
+
+On `a4040f2bd` the machines PostgreSQL job 160892238587 passed,
+bringing the total to 22 successes and one skipped infrastructure check.

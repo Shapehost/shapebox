@@ -33,11 +33,19 @@ cleanup() {
 }
 trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
 # Check identity pins and qualified responses before starting any child or database.
-go test -tags integration -count=1 -v -run '^Test(JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedReviewWindow|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown |
+go test -tags integration -count=1 -v -run '^Test(PairedChallenge|JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedReviewWindow|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown ./internal/teardownproof |
   tee "$tmp/identity"
 grep -q '^--- PASS: TestJointClientIdentityPin (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedReviewWindow (' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryQualifiedPlanResponse (' "$tmp/identity"
+for name in history review pre-apply; do
+  grep -Eq "^[[:space:]]+--- PASS: TestPairedChallenge/$name [(]" "$tmp/identity"
+done
+for name in exact short trailing signed_error changed_request wrong_key canceled wrong_pin empty_purpose unbounded; do
+  for prefix in '' pre_apply/; do
+    grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/${prefix}exchange/$name [(]" "$tmp/identity"
+  done
+done
 for name in fresh replayed_response wrong_purpose v1_response different_certificate different_sequence different_challenge non-plan_refresh signed_error \
   different_{plan,signature,plan_file,intent,complete,data_identity,request,graph,response_key}; do
   for prefix in '' pre_apply/; do

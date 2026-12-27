@@ -1771,3 +1771,20 @@ first host callback. Neither case may reach authority. The paired
 fixture checks the original descriptor through the pre-apply request,
 reply and final host observations, then requires release. These cases
 do not enable version 1 teardown or permit reuse after the lock closes.
+
+### Paired request and issuer selection on 27 December
+
+The [request](../../internal/teardownproof/paired_challenge.go) uses the
+existing signed message for history, qualified review or pre-apply. The
+recipient reconstructs the entire message from its own pins. Only a
+matching request supplies a nonce. The qualified issuer also checks its
+retained anchor and response key before recovery. The original supervisor
+deadline covers both opening and signing. The restart fixture carries the
+qualified selection over the supervisor pipe separately from the request.
+
+The [node adapter](../../internal/nodeteardown/inventory_exchange.go)
+requires a single 64-byte signature against the pinned response key and
+its own message copy. The outer walk still verifies freshness. A matching
+request alone establishes neither custody nor authorization. The exchange
+callback needs independent transport authentication and bounded reads.
+No installed endpoint or removal command is enabled.
