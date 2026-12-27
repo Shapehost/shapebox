@@ -252,3 +252,21 @@ to a heartbeat. The control plane requires numeric version 1 for both
 admission and preparation. A lost capability keeps an admitted operation
 pending with its reservations intact. Keep the existing assignment
 suspended and preserve its records. There is no installed launch action.
+
+## Recovery history after a restart
+
+The administrator report keeps the fence and its recovery operation ID.
+Use the fence state to interpret the startup history.
+
+| State | Meaning |
+| --- | --- |
+| `recovery_pending` | The recovery operation is pending. This includes a startup result awaiting application. |
+| `recovery_applied` | The control plane verified the recorded startup and applied it. This history remains after shutdown. Check current machine state separately. |
+| `recovery_unverified` | The operation or its application evidence could not be verified. Preserve the records and reservations for operator review. |
+
+A renewed grant for a completed recovery stop requires the original
+request, applied report, matching runtime times, completion and retained
+disk charges. An existing receipt can still replay without issuing a new
+grant. If local evidence changes during a retry, keep both sides of the
+record for investigation. The server may already have completed the stop.
+None of these states authorizes deletion or overrides a journal hold.

@@ -20,7 +20,7 @@ func damageStopReport(r RuntimeObservation, stop string) bool {
 		r.ObservedAt.Format(time.RFC3339Nano) == v.StoppedAt.Format(time.RFC3339Nano)
 }
 
-// Verify the stopped successor before committing its compute release.
+// Verify the stopped successor before compute release or renewed authority.
 // Use only the locked current assignment and the verified startup binding.
 // This proves retained ownership, never eligibility for disposal.
 func verifyDamageStop(ctx context.Context, tx *sql.Tx, m Machine, b runtimeBinding, stop string) error {
@@ -38,6 +38,9 @@ func verifyDamageStop(ctx context.Context, tx *sql.Tx, m Machine, b runtimeBindi
 	if err != nil {
 		return err
 	}
+	if err = checkpointJournalClear(ctx, tx, id); err != nil {
+		return err
+	}
 	envelope := damageRecoveryEnvelope{Machine: c, Recovery: recovery}
 	if cp.State != "damage_fenced" || cp.ProjectID != m.ProjectID || cp.ResumeCommand == nil || !envelope.validFor(*cp.ResumeCommand) {
 		return ErrConflict
@@ -45,6 +48,8 @@ func verifyDamageStop(ctx context.Context, tx *sql.Tx, m Machine, b runtimeBindi
 	if err = lockCheckpointReservations(ctx, tx, cp, *cp.ResumeCommand, false); err != nil {
 		return err
 	}
+	request := stopRequestBytes(m.ID)
+	requestHash := sha256.Sum256(request)
 	var raw, hash, completion, report, reportHash, ack []byte
 	var received, completed time.Time
 	err = tx.QueryRowContext(ctx, `SELECT s.runtime_receipt,s.receipt_sha256,s.completion,s.completed_at,
@@ -57,6 +62,7 @@ func verifyDamageStop(ctx context.Context, tx *sql.Tx, m Machine, b runtimeBindi
  AND f.recovery_operation_id=s.create_operation_id AND f.recovery_sha256=s.command_sha256
  JOIN machine_checkpoints k ON k.id=f.checkpoint_id AND k.id=$9 AND k.machine_id=s.machine_id AND k.state='damage_fenced'
  WHERE s.machine_id=$2 AND s.node_id=$3 AND s.create_operation_id=$4 AND s.command_sha256=$5 AND s.operation_id=$6
+ AND o.desired_state=$10::jsonb AND o.request_sha256=$11
  AND o.action='machine.stop' AND o.status='succeeded' AND o.revision=2 AND o.observed_state=s.runtime_receipt
  AND s.completed_at IS NOT NULL AND r.compute_released_at=s.completed_at AND r.disk_released_at IS NULL AND r.released_at IS NULL
  AND r.disk_mib=$8 AND f.recovery_source_disk_mib=$8 AND f.deletion_operation_id IS NULL
@@ -64,7 +70,7 @@ func verifyDamageStop(ctx context.Context, tx *sql.Tx, m Machine, b runtimeBindi
  AND t.observed_state=s.runtime_receipt AND t.resulting_revision=t.expected_revision+1 AND
  ((t.resulting_revision=1 AND t.target_status='running' AND t.transition_key='stop:running') OR
  (t.resulting_revision=2 AND t.target_status='succeeded' AND t.transition_key='stop:succeeded')))=2`,
-		m.ProjectID, m.ID, m.NodeID, c.OperationID, b.digest, stop, m.ObservedRevision, c.ReservedDiskMiB, id).Scan(&raw, &hash, &completion, &completed, &report, &reportHash, &ack, &received)
+		m.ProjectID, m.ID, m.NodeID, c.OperationID, b.digest, stop, m.ObservedRevision, c.ReservedDiskMiB, id, string(request), requestHash[:]).Scan(&raw, &hash, &completion, &completed, &report, &reportHash, &ack, &received)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrConflict
 	}
@@ -73,6 +79,9 @@ func verifyDamageStop(ctx context.Context, tx *sql.Tx, m Machine, b runtimeBindi
 	}
 	var result StopResult
 	if decodeStrictJSON(raw, &result) != nil || result.StopOperationID != stop || result.CommandSHA256 != b.digest || !b.matchesStatus(result.Status, true) || result.Status.StoppedAt == nil || !result.Status.StoppedAt.Truncate(time.Microsecond).Equal(*m.RuntimeStoppedAt) {
+		return ErrConflict
+	}
+	if m.ObservedAt == nil || !m.ObservedAt.Equal(*m.RuntimeStoppedAt) || m.RuntimeStartedAt == nil || !m.RuntimeStartedAt.Equal(result.Status.StartedAt.Truncate(time.Microsecond)) {
 		return ErrConflict
 	}
 	observation := RuntimeObservation{ReportKey: stop, OperationID: c.OperationID, CommandSHA256: b.digest, ObservedAt: *result.Status.StoppedAt, Status: result.Status}

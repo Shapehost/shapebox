@@ -338,7 +338,13 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	if e = rows.Err(); e != nil {
 		return CheckpointDamageReport{}, e
 	}
-	fences, e := tx.QueryContext(ctx, `SELECT `+checkpointDamageFenceColumns+`,requested_at,completed_at FROM checkpoint_damage_fences WHERE machine_id=$1 ORDER BY requested_at,checkpoint_id LIMIT $2`, machine, limit)
+	// Verify historical applications after closing the rows. A successful
+	// startup says nothing about whether the process is still alive.
+	applied := make(map[int]damageStartupTarget)
+	fences, e := tx.QueryContext(ctx, `SELECT `+checkpointDamageFenceColumns+`,requested_at,completed_at,
+ COALESCE(recovery_sha256,''),COALESCE((SELECT o.status FROM operations o WHERE o.id=f.recovery_operation_id
+ AND o.project_id=f.project_id AND o.action='machine.checkpoint.damage-recover'),'')
+ FROM checkpoint_damage_fences f WHERE machine_id=$1 ORDER BY requested_at,checkpoint_id LIMIT $2`, machine, limit)
 	if e != nil {
 		return CheckpointDamageReport{}, e
 	}
@@ -346,12 +352,13 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	for fences.Next() {
 		var f CheckpointDamageFenceSummary
 		var completed sql.NullTime
-		stored, err := scanCheckpointDamageFence(fences, &f.RequestedAt, &completed)
+		var digest, recoveryStatus string
+		stored, err := scanCheckpointDamageFence(fences, &f.RequestedAt, &completed, &digest, &recoveryStatus)
 		if err != nil {
 			fences.Close()
 			return CheckpointDamageReport{}, err
 		}
-		if completed.Valid != (stored.Result != nil) {
+		if completed.Valid != (stored.Result != nil) || (stored.recoveryOperation != "" && (!completed.Valid || stored.Deletion != "")) {
 			fences.Close()
 			return CheckpointDamageReport{}, ErrConflict
 		}
@@ -366,7 +373,13 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 			f.CompletedAt, f.State = &at, "fenced"
 		}
 		if stored.recoveryOperation != "" {
-			f.State, f.RecoveryOperationID = "recovery_pending", stored.recoveryOperation
+			f.State, f.RecoveryOperationID = "recovery_unverified", stored.recoveryOperation
+			switch recoveryStatus {
+			case "pending":
+				f.State = "recovery_pending"
+			case "succeeded":
+				applied[len(out.Fences)] = damageStartupTarget{project: stored.Command.Resume().Manifest.Source.ProjectID, op: stored.recoveryOperation, digest: digest}
+			}
 		}
 		if f.DeletionOperationID != "" {
 			f.State, f.QuotaAttribution = "awaiting_operator_disposal", "platform"
@@ -377,6 +390,15 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	fences.Close()
 	if e != nil {
 		return CheckpointDamageReport{}, e
+	}
+	for index, target := range applied {
+		if err := verifyDamageApplication(ctx, tx, target.project, target.op, target.digest); err != nil {
+			if errors.Is(err, ErrConflict) {
+				continue
+			}
+			return CheckpointDamageReport{}, err
+		}
+		out.Fences[index].State = "recovery_applied"
 	}
 	policy := s.checkpointDamagePolicy()
 	out.Policy = policy

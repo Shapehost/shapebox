@@ -140,6 +140,7 @@ case "${1:-}" in
       TestDamageStartupReceipt
       TestDamageStopJournal
       TestDamageStopReplay
+      TestDamageStopReplayProofChangedDuringRequest
       TestDamageStopDelivery
       TestDamageStopDispatch
       TestDamageStopBinding

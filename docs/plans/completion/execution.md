@@ -16596,3 +16596,25 @@ record reader. Both now sync the file and its pinned directory before
 trusting the result. The extracted guard passed locally on the corrected
 allocation and the later combined changes. Linux AMD64 hostruntime vet
 passed. Full Linux execution still needs CI.
+
+### 27 December 2026 · Restart evidence and renewed stop authority
+
+At `82d7a40c8`, a fresh store signed another completed stop with a
+checkpoint reservation short by 1 MiB. Both PostgreSQL 16 recovery
+fixtures now refuse that renewal and refuse changed startup or stop
+digests. Exact completion replay remained available with a changed
+observation digest. Restoring the fixture evidence allowed renewal.
+The administrator history showed pending before application, applied
+after startup and shutdown, and unverified on a changed startup hash.
+Machine vet passed with and without the integration tag.
+
+Three race-enabled runs of the portable node grant, authority and
+startup space tests passed. The journal replay tests require Linux
+openat2 and could not run locally. The Linux AMD64 node test binary
+cross-compiled and vet passed. The CI interruption suite now exercises
+replacement, disappearance and corruption during both network calls.
+Linux execution and installed acceptance remain pending.
+
+At 17:10 UTC the hourly EM-I220E-NVME offer showed empty stock in
+fr-par-1, fr-par-2, nl-ams-1, nl-ams-2, pl-waw-2 and pl-waw-3.
+No rental or lab activation occurred.

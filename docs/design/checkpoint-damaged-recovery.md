@@ -1748,3 +1748,18 @@ the stored receipt. First completion verifies the applied observation,
 both operation transitions, receipt hashes and retained disks before
 committing compute release. A stopped successor still owns its disks.
 A damaged ownership journal stays on a separate operator-only hold.
+
+### Restart and stop replay
+
+For a completed recovery stop, the control plane locks the current
+machine and operation and verifies the retained proof again before
+signing. A renewed grant requires the original stop request, applied
+startup and stop observations, runtime timestamps, matching disk charges
+and a clear ownership journal history. Exact completion replay remains
+a historical read.
+
+The node rereads its local stop record after each network call. If the
+proof changed during observation, withhold the completion request.
+If it changed while completion was in flight, leave the local record
+untouched even if the server returned success. The server may already
+have released compute. Retain the disks and investigate the discrepancy.

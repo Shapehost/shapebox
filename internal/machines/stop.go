@@ -182,6 +182,13 @@ func (s *Store) AuthorizeStop(ctx context.Context, leaf *x509.Certificate, opera
 	if status != "pending" && !(status == "succeeded" && m.ObservedState == "stopped") {
 		return empty, ErrConflict
 	}
+	// Renewing authority after restart requires the current retained proof.
+	// An exact replay of the historical completion never signs a new grant.
+	if binding.startup != nil && status == "succeeded" {
+		if e = verifyDamageStop(ctx, tx, m, binding, d.OperationID); e != nil {
+			return empty, e
+		}
+	}
 	if e := rebootUnfenced(ctx, tx, c.MachineID); e != nil {
 		return empty, e
 	}

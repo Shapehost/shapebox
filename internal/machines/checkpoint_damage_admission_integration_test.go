@@ -356,8 +356,17 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 	if got, e := s.LookupDamageStartup(ctx, cert, startup.Status.OperationID, startup.SHA256()); !errors.Is(e, ErrConflict) || got != (DamageStartupReceipt{}) {
 		t.Fatal("unapplied startup receipt", e)
 	}
+	checkHistory := func(t *testing.T, want string) {
+		t.Helper()
+		report, err := s.CheckpointDamageDiagnoses(ctx, "admin", current.MachineID)
+		if err != nil || len(report.Fences) != 1 || report.Fences[0].State != want || report.Fences[0].RecoveryOperationID != op || report.Fences[0].QuotaAttribution != "project" {
+			t.Fatal("wrong recovery history", want, err)
+		}
+	}
+	checkHistory(t, "recovery_pending")
 	t.Run("apply_startup", func(t *testing.T) {
 		checkDamageApplication(t, s, db, ctx, current, delivered.Recovery, g.Payload.IssuedAt, lost)
+		checkHistory(t, "recovery_applied")
 		ack, e := s.LookupDamageStartup(ctx, cert, startup.Status.OperationID, startup.SHA256())
 		if e != nil || ack.ResultSHA256 != startup.SHA256() || !ack.Observation.Applied || ack.Observation.ReportKey != op {
 			t.Fatal("startup receipt", e)
@@ -493,18 +502,18 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 			if err := db.QueryRowContext(ctx, `SELECT request_sha256 FROM machine_runtime_observations WHERE operation_id=$1 AND report_key=$2`, op, req.OperationID).Scan(&original); err != nil {
 				t.Fatal(err)
 			}
-			setDigest := func(hash []byte) {
+			setDigest := func(key string, hash []byte) {
 				t.Helper()
-				if _, err := db.ExecContext(ctx, `UPDATE machine_runtime_observations SET request_sha256=$3 WHERE operation_id=$1 AND report_key=$2`, op, req.OperationID, hash); err != nil {
+				if _, err := db.ExecContext(ctx, `UPDATE machine_runtime_observations SET request_sha256=$3 WHERE operation_id=$1 AND report_key=$2`, op, key, hash); err != nil {
 					t.Fatal(err)
 				}
 			}
-			setDigest(make([]byte, 32))
+			setDigest(req.OperationID, make([]byte, 32))
 			if _, _, e := s.CompleteStop(ctx, cert, result); !errors.Is(e, ErrConflict) {
 				t.Fatal("corrupt report digest accepted", e)
 			}
 			checkUsage(t, true)
-			setDigest(original)
+			setDigest(req.OperationID, original)
 			adjustCheckpoint := func(delta int) {
 				t.Helper()
 				var held int64
@@ -526,6 +535,40 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 				t.Fatal("completion replay", e)
 			}
 			stopped = true
+			checkHistory(t, "recovery_applied")
+			reopened := NewStoreWithSigner(db, s.signer)
+			renew := func(want bool) {
+				t.Helper()
+				grant, err := reopened.AuthorizeStop(ctx, cert, op, digest)
+				if want {
+					if err != nil || grant.StopOperationID != req.OperationID || grant.Grant.Signature == "" {
+						t.Fatal("missing renewed stop grant", err)
+					}
+				} else if !errors.Is(err, ErrConflict) || grant.StopOperationID != "" || grant.Grant.Signature != "" {
+					t.Fatal("renewed stop without retained proof", err)
+				}
+			}
+			renew(true)
+			adjustCheckpoint(-1)
+			renew(false)
+			adjustCheckpoint(1)
+			setDigest(req.OperationID, make([]byte, 32))
+			renew(false)
+			if _, replay, err := reopened.CompleteStop(ctx, cert, result); err != nil || !replay {
+				t.Fatal("lost historical completion", err)
+			}
+			setDigest(req.OperationID, original)
+			var startupHash []byte
+			if err := db.QueryRowContext(ctx, `SELECT request_sha256 FROM machine_runtime_observations WHERE operation_id=$1 AND report_key=$1`, op).Scan(&startupHash); err != nil {
+				t.Fatal(err)
+			}
+			setDigest(op, make([]byte, 32))
+			checkHistory(t, "recovery_unverified")
+			renew(false)
+			setDigest(op, startupHash)
+			checkHistory(t, "recovery_applied")
+			renew(true)
+			checkUsage(t, true)
 			if got, e := s.LookupDamageStartup(ctx, cert, startup.Status.OperationID, startup.SHA256()); e != nil || got != ack {
 				t.Fatal("changed startup receipt", e)
 			}
