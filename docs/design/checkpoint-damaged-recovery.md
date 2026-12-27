@@ -1889,7 +1889,22 @@ the hold remains in place. It checks the source disk pair and the original
 source exit. Journal damage produces the separate Q10 operator hold.
 A cleanup observation cannot satisfy a preclaim source-exit check.
 
-Delivery, durable acceptance of a cleanup diagnosis, multiple checkpoints,
+The control plane can privately issue one 30-second inspection grant.
+Migration 117 retains the challenge, time window and digest of the exact
+delete and suspension. The hold starts when issuance commits. A lost
+reply or expiry leaves the hold intact. Ordinary delivery skips the
+held delete. New cleanup grants and first completion are refused.
+Existing completed receipts can still replay.
+
+The same authenticated node can record one observation. The control
+plane checks the assignment, reservations, pending operation and
+original request again. An exact retry after an uncertain commit can
+acknowledge the retained observation. A changed reply fails. Neither
+the grant nor the observation permits deletion or quota release.
+
+No live route uses the issuer. Before enabling one, fence already
+issued cleanup grants at the helper and verify the installed flow.
+Replacement challenges, repeated D5 samples, multiple checkpoints,
 historical collection, transition drain and tenant recovery decisions
-remain open. These private functions neither complete a delete nor grant
-authority to remove records.
+remain open. Journal damage requires an operator-only hold regardless
+of future inspection results.

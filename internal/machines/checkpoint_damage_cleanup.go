@@ -22,6 +22,15 @@ func (s *Store) cleanupDamageTarget(ctx context.Context, leaf *x509.Certificate,
 		return zero, err
 	}
 	defer tx.Rollback()
+	target, err := lockedCleanupDamageTarget(ctx, tx, leaf, id, hash)
+	if err != nil {
+		return zero, err
+	}
+	return confirmedResult(target, tx.Commit())
+}
+
+func lockedCleanupDamageTarget(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, id, hash string) (hostruntime.CleanupDamageTarget, error) {
+	var zero hostruntime.CleanupDamageTarget
 	r, err := checkpointNode(ctx, tx, leaf, id)
 	if err != nil {
 		return zero, err
@@ -81,5 +90,5 @@ func (s *Store) cleanupDamageTarget(ctx context.Context, leaf *x509.Certificate,
 	if err = lockSuspendedReservations(ctx, tx, r, source); err != nil {
 		return zero, err
 	}
-	return confirmedResult(target, tx.Commit())
+	return target, nil
 }

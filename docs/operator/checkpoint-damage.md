@@ -272,6 +272,12 @@ grant. If local evidence changes during a retry, keep both sides of the
 record for investigation. The server may already have completed the stop.
 None of these states authorizes deletion or overrides a journal hold.
 
+The private direct-delete inspection retains disk reservations even if
+the inspection times out. A damaged ownership journal requires operator
+review. Preserve the journal and the original records. There is no
+automated disposal path for this hold. Live inspection delivery remains
+disabled.
+
 ### Why disks remain held
 
 A verified recovery can still have an unfinished earlier resume. If

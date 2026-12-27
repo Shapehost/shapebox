@@ -228,14 +228,20 @@ func TestManagedCheckpointRefreshRequiresCurrentAuthority(t *testing.T) {
 }
 
 func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T) {
-	testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t, false)
+	testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t, false, "")
 }
 
 func TestManagedCheckpointCleanupExactReceiptAndUnrelatedHoldCommitFailure(t *testing.T) {
-	testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t, true)
+	testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t, true, "")
 }
 
-func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, injectCommitFailure bool) {
+func TestManagedCheckpointCleanupInspection(t *testing.T) {
+	for _, kind := range []string{"journal", "d1", "uncertain"} {
+		t.Run(kind, func(t *testing.T) { testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t, false, kind) })
+	}
+}
+
+func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, injectCommitFailure bool, kind string) {
 	s, db, ctx, cert, c, template := execStoreFixture(t)
 	peer, _, e := s.Create(ctx, "operator", execProject, "unrelated", template.ID)
 	if e != nil {
@@ -276,7 +282,8 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 	if err != nil {
 		t.Fatal(err)
 	}
-	if target, err := s.cleanupDamageTarget(ctx, damageOtherNode(t, ctx, db), r.ID, hash); !errors.Is(err, ErrUnauthorized) || target.Cleanup.OperationID != "" {
+	foreign := damageOtherNode(t, ctx, db)
+	if target, err := s.cleanupDamageTarget(ctx, foreign, r.ID, hash); !errors.Is(err, ErrUnauthorized) || target.Cleanup.OperationID != "" {
 		t.Fatal("foreign cleanup diagnosis", err)
 	}
 	if target, err := s.cleanupDamageTarget(ctx, cert, r.ID, c.SHA256()); !errors.Is(err, ErrConflict) || target.Cleanup.OperationID != "" {
@@ -312,6 +319,76 @@ func testManagedCheckpointCleanupExactReceiptAndUnrelatedHold(t *testing.T, inje
 	}
 	cc := *r.CleanupCommand
 	receipt := hostruntime.CheckpointCleanupResult{Version: 1, Command: cc, Deleted: hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: cc.StartOperationID, CommandSHA256: cc.StartCommandSHA256, DeleteOperationID: cc.OperationID, ProfileSHA256: cc.ProfileSHA256, DeletedAt: now, RuntimeStopped: true, DisksRemoved: true}, CompletedAt: now, ArtifactsRemoved: true}
+	if kind != "" {
+		challenge := strings.Repeat("a", 32)
+		checkHold := func() {
+			t.Helper()
+			if _, err := s.AuthorizeCheckpointCleanup(ctx, cert, r.ID, hash); !errors.Is(err, ErrConflict) {
+				t.Fatal("cleanup grant", err)
+			}
+			if _, _, err := s.CompleteCheckpointCleanup(ctx, cert, receipt); !errors.Is(err, ErrConflict) {
+				t.Fatal("cleanup completion", err)
+			}
+			if next, err := s.NextCheckpoint(ctx, cert); err != nil || next != nil {
+				t.Fatal("held cleanup delivered", err)
+			}
+			if after, err := usageFor(ctx, db, "project_id", execProject); err != nil || after != before {
+				t.Fatal("usage changed", err)
+			}
+		}
+		if kind == "uncertain" {
+			q, g, err := unconfirmedRelease(t, ctx, s, true).authorizeCleanupInspection(ctx, cert, r.ID, hash, challenge)
+			if !errors.Is(err, errReleaseCommit) || q.SHA256() != "" || g.Payload.Scope != "" {
+				t.Fatal("unconfirmed inspection escaped", err)
+			}
+			checkHold()
+			return
+		}
+		q, g, err := s.authorizeCleanupInspection(ctx, cert, r.ID, hash, challenge)
+		if err != nil || q.VerifyGrant(s.signer.PublicKey(), cc.NodeID, cc.NodeGenerationSHA256, challenge, g, time.Now()) != nil {
+			t.Fatal("inspection grant", err)
+		}
+		if q.VerifyGrant(s.signer.PublicKey(), cc.NodeID, cc.NodeGenerationSHA256, challenge, g, q.ExpiresAt) == nil || q.VerifyGrant(s.signer.PublicKey(), cc.NodeID, cc.NodeGenerationSHA256, r.ID, g, q.IssuedAt) == nil {
+			t.Fatal("expired or wrong challenge")
+		}
+		checkHold()
+		d := damageDiagnosisKind(t, manifest, checkpoint.DamageTriggerCleanup, q.IssuedAt, kind)
+		if kind == "d1" {
+			if err := s.recordCleanupDiagnosis(ctx, cert, q, d); !errors.Is(err, ErrInvalid) {
+				t.Fatal("wrong journal", err)
+			}
+			bindCandidateJournal(t, ctx, db, &d)
+		}
+		if err := s.recordCleanupDiagnosis(ctx, foreign, q, d); !errors.Is(err, ErrUnauthorized) {
+			t.Fatal("foreign diagnosis", err)
+		}
+		wrong := q
+		wrong.Challenge = strings.Repeat("b", 32)
+		if err := s.recordCleanupDiagnosis(ctx, cert, wrong, d); !errors.Is(err, ErrConflict) {
+			t.Fatal("unissued challenge", err)
+		}
+		if err := unconfirmedRelease(t, ctx, s, true).recordCleanupDiagnosis(ctx, cert, q, d); !errors.Is(err, errReleaseCommit) {
+			t.Fatal("uncertain recording", err)
+		}
+		if err := s.recordCleanupDiagnosis(ctx, cert, q, d); err != nil {
+			t.Fatal("exact replay", err)
+		}
+		changed := d
+		changed.ObservedAt = changed.ObservedAt.Add(time.Microsecond)
+		if err := s.recordCleanupDiagnosis(ctx, cert, q, changed); !errors.Is(err, ErrConflict) {
+			t.Fatal("changed replay", err)
+		}
+		if _, _, err := s.authorizeCleanupInspection(ctx, cert, r.ID, hash, wrong.Challenge); !errors.Is(err, ErrConflict) {
+			t.Fatal("second inspection", err)
+		}
+		var raw []byte
+		var stored checkpoint.DamageDiagnosis
+		if err := db.QueryRowContext(ctx, `SELECT diagnosis FROM checkpoint_cleanup_inspections WHERE checkpoint_id=$1`, r.ID).Scan(&raw); err != nil || json.Unmarshal(raw, &stored) != nil || stored.SHA256() != d.SHA256() || checkpoint.DamageJournalHold(stored) != (kind == "journal") {
+			t.Fatal("retained diagnosis", err)
+		}
+		checkHold()
+		return
+	}
 	bad := receipt
 	bad.Command.Checkpoints = append([]hostruntime.CheckpointPin{}, cc.Checkpoints...)
 	bad.Command.Checkpoints[0].ManifestSHA256 = strings.Repeat("f", 64)

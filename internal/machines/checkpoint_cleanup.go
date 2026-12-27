@@ -271,6 +271,32 @@ func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, mac
 	anchor.AdmissionOperationID = op
 	return confirmedRelease(anchor, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "checkpoint.machine.delete", audit.OutcomeAccepted).Target(project, machine).Operation(op).With("checkpoint_id", anchor.ID)))
 }
+
+// A pending inspection holds ordinary cleanup even if its grant expires or
+// the result never arrives. Match each identity independently so command
+// drift cannot turn a held delete back into ordinary work.
+const checkpointCleanupUnheld = `NOT EXISTS (
+ SELECT 1 FROM checkpoint_cleanup_inspections i
+ WHERE i.checkpoint_id=machine_checkpoints.id
+    OR i.machine_id=machine_checkpoints.machine_id
+    OR i.operation_id=machine_checkpoints.cleanup_operation_id
+)`
+
+// Call only after checkpointNode has locked the machine and checkpoint.
+func requireCleanupUnheld(ctx context.Context, tx *sql.Tx, r CheckpointOperation) error {
+	var clear bool
+	err := tx.QueryRowContext(ctx, `SELECT `+checkpointCleanupUnheld+`
+ AND NOT EXISTS (SELECT 1 FROM checkpoint_cleanup_inspections WHERE operation_id=$2 OR machine_id=$3)
+ FROM machine_checkpoints WHERE id=$1`, r.ID, r.CleanupCommand.OperationID, r.CleanupCommand.MachineID).Scan(&clear)
+	if err != nil {
+		return err
+	}
+	if !clear {
+		return ErrConflict
+	}
+	return nil
+}
+
 func (s *Store) AuthorizeCheckpointCleanup(ctx context.Context, leaf *x509.Certificate, id, hash string) (executiongrant.Grant, error) {
 	var empty executiongrant.Grant
 	if s.signer == nil {
@@ -287,6 +313,9 @@ func (s *Store) AuthorizeCheckpointCleanup(ctx context.Context, leaf *x509.Certi
 	}
 	if r.CleanupCommand == nil || r.CleanupCommand.SHA256() != hash || (r.State != "cleaning" && r.CleanupReceipt == nil) {
 		return empty, ErrConflict
+	}
+	if e = requireCleanupUnheld(ctx, tx, r); e != nil {
+		return empty, e
 	}
 	var now time.Time
 	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
@@ -333,6 +362,9 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 	}
 	if r.State != "cleaning" {
 		return empty, false, ErrConflict
+	}
+	if e = requireCleanupUnheld(ctx, tx, r); e != nil {
+		return empty, false, e
 	}
 	for _, pin := range input.Command.Checkpoints {
 		prior, err := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1 AND machine_id=$2 FOR UPDATE`, pin.CheckpointID, r.MachineID))

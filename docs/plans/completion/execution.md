@@ -16818,3 +16818,18 @@ retired aliases. The fleet route guard initially rejected the unclassified
 start lookup. It passed after classification as a lookup that refuses
 absence. Native Linux `TestCheckpointCleanupDiagnosis` awaits CI. No
 delivery, retirement or disposal path was enabled.
+
+### 27 December 2026 · CKP-10 first retained delete observation
+
+Starting from `240027a72`, the [pending delete inspection](../../design/checkpoint-damaged-recovery.md#11-d8a-diagnosis-during-a-pending-delete)
+holds ordinary cleanup from issuance. PostgreSQL 16 race tests exercised
+an uncertain issuance, a lost recording response, exact replay, changed
+evidence, wrong node and challenge, damaged journal and memory mismatch.
+Delivery, signing and completion stayed blocked and usage stayed constant.
+The fixture uses synthetic observations. It gives no installed proof.
+
+The first run exposed duplicate fixture enrollment and stale transfer
+writer expectations for damage startup. After corrections the focused
+migration, transfer, reboot, grant and compatibility tests passed.
+Review added database expiry checks and authenticated replay. A prior
+cleanup grant can still be valid locally. Keep live delivery disabled.
