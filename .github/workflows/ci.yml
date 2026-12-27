@@ -179,7 +179,10 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^Test(RFBViewer(GeometryBounds|FrameCoverage|HandshakeFrameAndInput)|ClientForkOperationBinding|PendingResumeMatchesAdmission|QualificationPlacement|PythonObserverExposure|ExternalObserverCaptureBounds|ExternalObserverHostListeners|HostListenerRows|ColdBootMismatchStopsBeforeRelaunch|ResumeMismatchStopsBeforeInteractionAndCollection|CleanupRequiresEveryAndroidCheckpoint|CleanupOrdersAndroidCheckpointsByID)$' ./internal/androidacceptance 2>&1 | tee "$result"
+          go test -count=1 -timeout 2m -v -run '^Test(RFBViewer(GeometryBounds|FrameCoverage|HandshakeFrameAndInput)|ClientForkOperationBinding|PendingResumeMatchesAdmission|QualificationPlacement|PythonObserverExposure|ExternalObserverCaptureBounds|ExternalObserverHostListeners|HostListenerRows|ColdBootMismatchStopsBeforeRelaunch|ResumeMismatchStopsBeforeInteractionAndCollection|CleanupRequiresEveryAndroidCheckpoint|CleanupOrdersAndroidCheckpointsByID|PollDeadline|M604GraphicsWindows)$' ./internal/androidacceptance 2>&1 | tee "$result"
+          for name in TestPollDeadline{,/on_time,/late_read,/at_deadline,/long_interval,/canceled} TestM604GraphicsWindows{,/interrupted_match,/concurrent,/read_error,/duplicate_time,/late_confirmation,/deadline_confirmation,/canceled_confirmation,/late_return,/prior_success}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
           for name in TestColdBootMismatchStopsBeforeRelaunch TestResumeMismatchStopsBeforeInteractionAndCollection{,/foreign_ready_container,/exposure_wildcard,/clock_unavailable,/clock_missing,/clock_skew} TestCleanupRequiresEveryAndroidCheckpoint{,/cleanup_omit_previous,/cleanup_change_previous,/cleanup_extra,/interrupted} TestCleanupOrdersAndroidCheckpointsByID; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done

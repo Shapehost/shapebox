@@ -27,7 +27,9 @@ Every step uses typed product APIs. The driver never sends raw ADB, never uses t
 generic exec, file, terminal or preview routes (it only checks that they are
 refused), and never resubmits a mutation. Each mutation has a fresh run-scoped
 request name. Polls are reads that stop at a deadline. A failed read or a missed
-deadline fails the assertion. Every assertion is recorded in the report, passed or
+deadline fails the assertion. Reads must finish strictly before the deadline,
+including the confirming frame of a graphics swipe. A canceled or late
+confirmation cannot produce a successful swipe window. Every assertion is recorded in the report, passed or
 failed. After a failed step, the steps that depend on it are recorded as skipped;
 nothing is attempted against unknown state. A step that stops the run without
 a failed assertion fails as its step name, and a context that ends before every
@@ -270,7 +272,9 @@ Known limits of the M6-04 evidence:
    In the guest startup and readiness paths, require one `HostConfig`
    with one explicit `PublishAllPorts: false` in the Docker inspection.
    Duplicate or case-variant keys invalidate this observation. Verify
-   both binaries in the effective guest before crediting these checks.
+   the effective `/usr/local/bin/guest-agent` before crediting these checks.
+   The startup unit runs it with `--android-startup` and the guest service
+   uses the same binary for readiness.
    The retained 26 December candidate predates this change.
    Record the full Docker container inspection byte counts before
    and after startup in the disposable run. Include trailing whitespace.

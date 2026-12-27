@@ -192,7 +192,9 @@ case "${1:-}" in
     required+=(TestAuthorizedStopLifecyclePublicationFailure{,/cleanup_failure,/occupied_intent,/occupied_terminal,/visible_intent,/visible_terminal,/displaced_intent,/displaced_terminal}
               TestAuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown
               TestPersistentTerminalPublication{,/failed-start,/stop,/failed-inspect})
-    pattern+='|^Test(LaunchArtifactCloneDirectorySync|StopVerificationFleetRoute)$'
+    pattern+='|^Test(LaunchArtifactCloneDirectorySync|StopVerificationFleetRoute|StopVerificationPublish)$'
+    required+=(TestStopVerificationPublish{,/exact,/intent_readback,/terminal_readback}
+              TestStopVerificationPublish/{intent,terminal}_{create,write,fsync,dirfsync})
     required+=(TestLaunchArtifactCloneDirectorySync TestLaunchArtifactCloneDirectorySync/{root,data}/{cancel,eio}
               TestStopVerificationFleetRoute{,/exact,/unlock_before_challenge,/checkpoint_before_challenge})
     pattern+='|^TestSnapshotCaptureUsesQualificationLaneProfile$'
