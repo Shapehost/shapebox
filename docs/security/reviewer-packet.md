@@ -30,7 +30,7 @@ outcomes in the [findings register](findings-register.md), the
    its evidence and to what is still open.
 2. Answers to the security-design questions that wait on a reviewer:
    - the multi-generation reboot contract, Q1–Q11
-     (`docs/design/multi-generation-reboot-contract.md:1112-1130`). Its steps 3
+     (`docs/design/multi-generation-reboot-contract.md:1115-1133`). Its steps 3
      and later must not merge without them (`:3`);
    - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6, Q8 and Q10
      (`docs/design/checkpoint-damaged-recovery.md:522-625`; brief S5): the
@@ -75,8 +75,8 @@ which the review gives input but does not decide.
 
 | Surface | Where it starts | Tests that cover it |
 | --- | --- | --- |
-| Browser API, CSRF, Origin, request limits | `internal/httpapi/server.go:139` (`ServeHTTP`) | `TestAuthzMatrixCoversEveryDispatcherRoute` (`internal/httpapi/authz_matrix_test.go:682`); `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (`internal/httpapi/authz_matrix_integration_test.go:679`, PostgreSQL) |
-| Node mTLS routes | `internal/httpapi/nodes.go:21` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:256`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:455`) |
+| Browser API, CSRF, Origin, request limits | `internal/httpapi/server.go:139` (`ServeHTTP`) | `TestAuthzMatrixCoversEveryDispatcherRoute` (`internal/httpapi/authz_matrix_test.go:683`); `TestAuthorizationMatrixEveryBrowserAndNodeRoute` (`internal/httpapi/authz_matrix_integration_test.go:679`, PostgreSQL) |
+| Node mTLS routes | `internal/httpapi/nodes.go:21` (`machineRequest`) | `TestAuthorizationMatrixCrossNode` (`internal/httpapi/authz_node_matrix_integration_test.go:339`); `TestAuthzNodeMatrixCoversEveryNodeRoute` (`internal/httpapi/authz_node_matrix_test.go:455`) |
 | Node agent to root helper | `internal/localhelper/peer_linux.go:13` (peer UID); `internal/executiongrant/grant.go:205` (`Verify`) | SEC-15 restart-replay suites ([report](../reports/sec-15-grant-replay-restart-2026-11-27.md)) |
 | Guest (untrusted) to host | `internal/guestprotocol/README.md`; the host network policy `internal/hostruntime/network_policy.go` | `docs/testing/fuzzing.md` (SEC-14); `internal/hostruntime/network_policy_adversarial_test.go` |
 | Preview origin | `internal/previewgateway/gateway.go:156` (`ServeHTTP`) | B8 rows of the threat model |
@@ -92,7 +92,7 @@ which the review gives input but does not decide.
    after them.
 3. Skim the two designs that wait on you: the
    [multi-generation reboot contract](../design/multi-generation-reboot-contract.md)
-   (§4 authority model, §6 threat analysis at `docs/design/multi-generation-reboot-contract.md:874`, §9 questions at `:1112`)
+   (§4 authority model, §6 threat analysis at `docs/design/multi-generation-reboot-contract.md:877`, §9 questions at `:1115`)
    and [damaged-checkpoint recovery](../design/checkpoint-damaged-recovery.md)
    (§5 safety rules, §6 questions at `docs/design/checkpoint-damaged-recovery.md:520`).
 4. Choose the boundaries you want to test yourself first. The authorization
