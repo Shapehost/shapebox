@@ -14567,3 +14567,31 @@ journal entries. New admission and collection can still wait behind them.
 This does not explain the historical snapshot capture failures in SNP-59.
 Independent review tightened the route controls and CI pass requirements.
 Hosted execution is pending. LNX-24, LNX-25 and installed gates remain open.
+
+## Android frame coverage and snapshot diagnosis on 27 December
+
+At `6fc082d2e` the [Android viewer](../../../internal/androidacceptance/rfb.go)
+counts distinct pixels across all rectangles for each non-incremental
+request. The 65 by 2 fixture starts with a complete image and then sends
+overlapping columns across two updates. Closing before the last column
+must fail. Delivering it later must replace the old pixels on both rows.
+The handshake tests also reject matching but out-of-range dimensions.
+These are driver checks. The retained candidate is unchanged. M6-02 and
+M6-04 still need measurements from a matched build and installed viewer.
+
+At `93a4a5fb7` a failed create in the [snapshot helper](../../../internal/hostruntime/persistent_snapshot_store.go)
+emits `snapshot_capture_failed` after lock release. During L02 and L09
+correlate its `stage` with the authenticated operation and existing trace.
+A refusal at `source_profile` covers routing or profile matching. A refusal
+at `stopped_source` covers the stopped journal and shutdown proof. Neither
+identifies the exact failed predicate. Record the stage and sanitized
+operation sequence, check whether intent and ready records exist, and
+verify the independent operation before and after restart. A missing event
+cannot establish success or show that the call reached the helper.
+The test requires both profile modes, lock release, unchanged refusals
+and no capture event for a deletion. Hosted checks are pending. The 47
+historical calls remain unexplained.
+
+The [unit job](https://github.com/Shapehost/shapebox/actions/runs/52046926923/job/160928645150)
+also passed the audit package at `27ea5fe71`. The infrastructure acceptance
+job was skipped. It contributes no acceptance evidence.
