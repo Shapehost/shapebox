@@ -379,7 +379,7 @@ fencing already committed in the database, but it disables the receipt,
 origin and key checks; never remove it, and treat a target whose receipt is
 incomplete as unusable.
 
-The [rolling CA procedure](../operator/nodes.md#node-ca-rotation) has
+Check [verification keys during rotation](#verification-keys-during-rotation) first. The [rolling CA procedure](../operator/nodes.md#node-ca-rotation) has
 an additional constraint after restore. When present, the receipt's node CA must remain
 loaded exactly once, either as issuer or in the single verify-only slot
 (`node_ca_verify_cert_files`). Recording a cutover does not release that
@@ -825,3 +825,20 @@ original path is absent before recovery and again after the HTTPS check,
 state queries and service shutdown. Return the directory for the refusal
 test with the original keys. These two observations cover a shared runner.
 Independent custody and recovery on another host still require a separate drill.
+
+## Verification keys during rotation
+
+For a takeover during rotation, supply the matching public CA certificate
+in `node_ca_verify_cert_files` and the recorded retired execution keys in
+`execution_retired_public_keys`. The latter is a JSON array in configuration.
+The public identity stores these keys sorted and separated by commas.
+Restore rejects added or missing members before installing the active keys.
+An active-only legacy backup cannot prove an overlap. Take a new backup
+and export while the source is available. Use a reader that supports v2
+overlap bundles for restore and rollback. A takeover receipt that records
+two CAs pins both across restart, including when their roles switch.
+
+A fenced target must exclude both source CAs, even after re-signing.
+The retained disposition adds only the immediate source execution signer.
+Review any older verification history separately before configuring it
+within the four-key limit. Never add a compromised key.

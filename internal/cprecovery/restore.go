@@ -252,6 +252,9 @@ func (o RestoreOptions) targetConfig(v VerifiedBackup) (config.Config, error) {
 			return cfg, errors.New("target key paths must be new files under protected directories")
 		}
 	}
+	if err := checkTargetVerification(o.Mode, cfg, k); err != nil {
+		return cfg, err
+	}
 	if o.Mode == ModeFenced {
 		disposition, err := o.keyOptions()
 		if err != nil {

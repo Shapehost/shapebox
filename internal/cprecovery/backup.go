@@ -182,7 +182,7 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 	if free, err := freeBytes(filepath.Dir(o.Output)); err != nil || free < 1<<30 {
 		return m, refuse("preflight", "output parent needs at least 1 GiB free")
 	}
-	_, keys, err := loadInstallationKeys(o.Config)
+	_, keys, err := loadInstallationAuthority(o.Config)
 	if err != nil {
 		return m, refuse("preflight", err.Error())
 	}

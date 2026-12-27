@@ -16665,3 +16665,20 @@ installed takeover drill remain pending. A supported transition that
 verifies replacement keys across restart is still open. Keep the receipt
 and source fence in place as described in the
 [runbook](../../runbooks/alerts.md#shapeboxauthorityrotationdue).
+
+### 27 December 2026 · OPS-05 verification keys during takeover
+
+Two disposable PostgreSQL 16.16 clusters exercised scheduled export,
+sealed backup, unsealing and takeover after signer rotation. The fixture
+kept the previous signer for verification. A target missing it was refused
+before installation. With matching history the restored control plane
+reached TLS readiness and read the expected project marker. Removing that
+history at restart failed. The running process emitted the takeover warning
+and gauge. Fenced startup and subsequent CA switches stayed clear.
+
+Unit fixtures checked both CA roles, a re-signed source key, changed
+execution history, authenticated v1 downgrade refusal, custody mismatch
+and a receipt as the sole source of a retired public key. The
+[restore procedure](../../runbooks/disaster-recovery.md) explains the
+operator inputs. Installed rotation, independent custody and release of
+the receipt pins remain open.

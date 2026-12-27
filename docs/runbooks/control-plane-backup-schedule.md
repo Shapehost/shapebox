@@ -226,13 +226,17 @@ control-plane-recovery export-keys --config /etc/shapebox/server.json \
 install -o root -g root -m 0644 custody-identity-YYYYMMDD.json /etc/shapebox/custody-identity.json
 ```
 
-The identity file holds no key material. It holds the bundle's public
+The identity file holds no private keys. It holds the bundle's public
 header (key fingerprints, source origin, wrapping-key ID, creation time) and
 the bundle file's SHA-256. With `custody_identity_file` set, every run that
 produces a verified entry compares the key identity recorded in that
 entry's manifest with the file. It uses the same comparison a takeover
-makes when it opens the bundle: the node CA certificate hash and the
-execution public key. The result goes into `status.json` as
+makes when it opens the bundle. Re-export on each change to the active CA,
+execution signer, verification CA or retired execution keys. The v2 bundle
+and custody identity record any overlap, including public keys retained
+through a restore receipt. Keep the public CA certificate separately for
+takeover. A change in the order of retired keys alone needs no new export.
+The result goes into `status.json` as
 `key_identity.result`:
 
 | Result | Meaning | Run exit |

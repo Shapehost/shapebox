@@ -131,7 +131,7 @@ optional `custody_identity_file` compares each verified entry's recorded keys wi
 takeover's own bundle comparison. It reports `key_identity` in `status.json`, exits non-zero and
 keeps the entry on a mismatch, and exports
 `shapebox_backup_key_identity_unexported` for `ShapeboxBackupKeyIdentityUnexported` (§6.2).
-The K6 takeover warning is implemented. Remaining K4–K8 work includes bundle v2 and verified completion of post-takeover rotation. The INS-01 amendment that K3 and
+K6 implements the takeover warning and v2 overlap bundles. Verified completion of post-takeover rotation remains open. The INS-01 amendment that K3 and
 K4 depend on is proposed as a dated addendum, `docs/design/node-service-upgrade.md` §7
 (2026-11-27, Proposed). Its code citations are against `52e1c54b`. §2.4, §3.3 and §7.1 below
 point to it.
@@ -284,8 +284,8 @@ without a restart would therefore keep the generation, the checkpoints and the q
 
 | Fact | Evidence |
 |---|---|
-| `KeyIdentity` holds one node CA certificate SHA-256, its `NotAfter`, and one execution public key | `internal/cprecovery/keys.go:41-46` |
-| The wrapped bundle holds the node CA certificate and key and the execution private key, AES-256-GCM under a separately held wrapping key | `internal/cprecovery/keys.go:51-55`, `:200-279` |
+| `KeyIdentity` holds active authority identities and optional verification-only identities | `internal/cprecovery/keys.go:41-47` |
+| The wrapped bundle holds the node CA certificate and key and the execution private key, AES-256-GCM under a separately held wrapping key | `internal/cprecovery/keys.go:52-56`, `:200-279` |
 | Every backup manifest records the live key identity, including the scheduled backups of #682 | `internal/cprecovery/backup.go:185`, `:224`; `docs/runbooks/control-plane-backup-schedule.md:22` |
 | Restore refuses a bundle whose identity differs from the manifest | `internal/cprecovery/keys.go:397-399` |
 | A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:207-208` |
@@ -301,7 +301,7 @@ without a restart would therefore keep the generation, the checkpoints and the q
   (`packaging/prometheus/control-plane-alerts.yml:96-97`). The node agent has the same alert
   for its own leaf (`packaging/prometheus/node-agent-alerts.yml:72-73`).
 - Nothing exports the **CA's** remaining validity or the execution key's age. The manifest
-  records `node_ca_not_after` (`internal/cprecovery/keys.go:157`), but nothing reads it.
+  records `node_ca_not_after` (`internal/cprecovery/keys.go:158`), but nothing reads it.
 - SEC-07 lists `certificate.rotate` and the recovery actions, but no authority-key actions
   (`docs/design/audit-log.md:247-251`).
 
@@ -646,7 +646,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   So the restore takes `--source-execution-key compromised`, and then the source's retained
   records fail closed.
 - **Nodes, in-flight commands and the startup gate.** Fenced mode already revokes every node
-  and retires every certificate in the target (`internal/cprecovery/restore.go:345-354`).
+  and retires every certificate in the target (`internal/cprecovery/restore.go:368-372`).
   The target can neither deliver to nor authenticate a source node, whatever keys it holds.
   Fresh keys change nothing for those nodes. They keep serving the original, which still
   holds its own keys, so grants it has in flight stay valid there. A host moves to the
@@ -658,7 +658,7 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   and only for revoked nodes. The startup gate's role is unchanged: refuse to start on keys
   other than those the receipt names. Receipt v2 adds "and not the source's".
 - **Receipt v2.** It records `source_keys` (from the manifest) and `keys` (fresh target keys).
-  The startup gate (`internal/cprecovery/receipt.go:295-315`) checks the loaded keys against `keys` and
+  The startup gate (`internal/cprecovery/receipt.go:298-318`) checks the loaded keys against `keys` and
   refuses if they equal `source_keys`. A v1 receipt (takeover, or an older release) keeps
   today's check.
 - **Proving the bundle still opens.** A fenced drill today proves, in passing, that the
@@ -681,11 +681,13 @@ control. The distinct keys of option A *are* the installation binding. A non-sec
   Verifying completion of both rotations and clearing this condition
   across restarts remain open.
 - **Backups after a rotation.** A rotation changes the live key identity, so new manifests no
-  longer match the old bundle (`internal/cprecovery/keys.go:397-399`). Every phase that changes the active key
-  (R2, E2) requires a fresh `export-keys`. A backup taken during an overlap must carry both
-  active and verify-only identities. Proposal: `KeyIdentity` v2 holds the active and
-  verify-only public identities, and the bundle v2 holds the active private keys only.
-  Verify-only material is public.
+  longer match the old bundle (`internal/cprecovery/keys.go:397-399`). Every change to the active or verification-only
+  set requires a fresh export. During overlap, the authenticated v2 header
+  carries the additional CA certificate and SPKI hashes and the sorted
+  retired execution public keys, including receipt-derived history.
+  The private payload contains active material only. The manifest and
+  [custody check](../runbooks/control-plane-backup-schedule.md#key-bundle-check)
+  use the same identity. Active-only exports retain v1 compatibility.
 - **Old bundles hold the old keys.** A bundle is a wrapped copy of the key. "C1 destroyed"
   (R4) and "K1 destroyed" (E4) are true only once every bundle that wraps it is destroyed
   too. Today a bundle is kept as long as the backups that name it
@@ -816,7 +818,7 @@ only registered metrics.
 | K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool. **Built with K2b `cutover`**, except the INS-01 journal integration (see the status section) | yes | INS-01 U3a (journal, chain and class (i)) to integrate with the installer on installed nodes; the INS-01 amendment for class (i-T), proposed as INS-01 §7.3 (§2.4); Q4 (decided 2026-12-05: node-local) |
 | K4 | Helper trust reload on a root-only socket, per-record key selection, versioned runtime trust with `revoked_key_ids`, `execution_trust` report, unknown-key counter | yes | INS-01 U3a; the INS-01 amendment for the reload-only class (i-R), proposed as INS-01 §7.4 (§3.3); review gate for §3.4 |
 | K5 | `execution-key-rotation` commands and CP gating | no | K4 |
-| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/Shapehost/shapebox/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key. **`custody-identity.json` and the scheduled-backup check built** ([#804](https://github.com/Shapehost/shapebox/pull/804): `export-keys --identity-output`, `custody_identity_file`, `ShapeboxBackupKeyIdentityUnexported`). The takeover warning is implemented. Bundle v2 and verified rotation completion remain open. | no | K2 |
+| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/Shapehost/shapebox/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key. **`custody-identity.json` and the scheduled-backup check built** ([#804](https://github.com/Shapehost/shapebox/pull/804): `export-keys --identity-output`, `custody_identity_file`, `ShapeboxBackupKeyIdentityUnexported`). Overlap bundles and the takeover warning are implemented. Verified rotation completion remains open. | no | K2 |
 | K7 | Successor key and promotion statement (optional) | yes | Q8, D-04 |
 | K8 | Lab drills on lab02: CA rotation R0–R4 with one node offline across R2; execution rotation E0–E4 with a suspended checkpoint and an in-flight transition; fenced restore with fresh authority | — | K1–K5 |
 
