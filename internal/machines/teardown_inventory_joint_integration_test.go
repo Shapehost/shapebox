@@ -277,7 +277,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 	if err != nil {
 		t.Fatal(err)
 	}
-	send, receive, finish := openJointFixture(t, child, fixture, refreshKey, args...)
+	send, receive, finish, boundPipes := openJointFixturePipes(t, child, fixture, refreshKey, args...)
 	var q jointtest.Qualification
 	prior := machinesDatabase
 	machinesDatabase = func(*testing.T) (*sql.DB, context.Context) { return f.Owner, ctx }
@@ -784,12 +784,22 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 					step, cancel := context.WithTimeout(ctx, pairedExchangeLimit)
 					defer cancel()
 					local := teardownproof.PairedChallenge{Expected: refresh.expected}
+					defer boundPipes(step)()
+					var message []byte
+					signed := false
+					signOnce := func(call context.Context, b []byte) ([]byte, error) {
+						if signed || message == nil || !bytes.Equal(b, message) || !pairedCustodyLive(call) {
+							return nil, ErrConflict
+						}
+						signed = true
+						return sign(call, b)
+					}
 					var handler http.Handler
 					if purpose == "" {
 						handler = &pairedHistoryHandler{
 							session: session, opening: step, state: *refresh, review: clientReview,
 							responseKey: [32]byte(refreshKey), issuer: s, reader: NewStore(pool),
-							authority: authority, source: source, sign: sign,
+							authority: authority, source: source, sign: signOnce,
 						}
 					} else {
 						if selected.Qualified == nil || *selected.Qualified != clientReview.client || selected.Expected != local.Expected ||
@@ -809,10 +819,10 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 						}
 						handler = &pairedChallengeHandler{
 							session: session, opening: step, local: local, selection: selection,
-							issuer: s, reader: NewStore(pool), authority: authority, sign: sign,
+							issuer: s, reader: NewStore(pool), authority: authority, sign: signOnce,
 						}
 					}
-					var message []byte
+
 					inspect := func(body []byte) bool {
 						nonce, err := local.Match(body)
 						if err != nil || message != nil || seen[nonce] || nonce == [32]byte{} {
@@ -827,7 +837,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 					}
 					before := session.completed
 					sig := jointDirectTLS(t, step, savedQualification.caPEM, handler, send, receive, inspect)
-					if message == nil || !ed25519.Verify(refreshKey, message, sig) || session.completed != before+1 || !session.live() {
+					if !signed || message == nil || !ed25519.Verify(refreshKey, message, sig) || session.completed != before+1 || !session.live() {
 						t.Fatal("incomplete supervised HTTP delivery", purpose)
 					}
 					return sig
@@ -1859,6 +1869,11 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 }
 
 func openJointFixture(t *testing.T, child, fixture string, refreshKey ed25519.PublicKey, args ...string) (send, receive func(any), finish func()) {
+	send, receive, finish, _ = openJointFixturePipes(t, child, fixture, refreshKey, args...)
+	return
+}
+
+func openJointFixturePipes(t *testing.T, child, fixture string, refreshKey ed25519.PublicKey, args ...string) (send, receive func(any), finish func(), boundPipes func(context.Context) func()) {
 	t.Helper()
 	// Testing cancels t.Context before cleanup. Allow EOF cleanup below
 	// to run first while keeping an independent deadline on the child.
@@ -1876,6 +1891,27 @@ func openJointFixture(t *testing.T, child, fixture string, refreshKey ed25519.Pu
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
+	}
+	boundPipes = func(step context.Context) func() {
+		t.Helper()
+		outer, _ := ctx.Deadline()
+		end, ok := step.Deadline()
+		if !ok || step.Err() != nil {
+			t.Fatal("unbounded supervised pipe exchange")
+		}
+		if outer.Before(end) {
+			end = outer
+		}
+		reader, rok := stdout.(*os.File)
+		writer, wok := stdin.(*os.File)
+		set := func(deadline time.Time) {
+			t.Helper()
+			if !rok || !wok || reader.SetReadDeadline(deadline) != nil || writer.SetWriteDeadline(deadline) != nil {
+				t.Fatal("cannot bound supervised pipes")
+			}
+		}
+		set(end)
+		return func() { set(outer) }
 	}
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -1924,6 +1960,12 @@ func openJointFixture(t *testing.T, child, fixture string, refreshKey ed25519.Pu
 		}
 		if err := decodeStrictJSON(raw, dst); err != nil {
 			t.Fatalf("fixture %T: %v", dst, err)
+		}
+		if frame, ok := dst.(*jointtest.ServiceFrame); ok {
+			canonical, err := json.Marshal(frame)
+			if err != nil || !bytes.Equal(canonical, raw) {
+				t.Fatal("noncanonical service frame")
+			}
 		}
 	}
 	send = func(msg any) {
