@@ -767,19 +767,29 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 			if cold && i == 18 {
 				// The service wrote a different identity inode. Require three
 				// fresh walks before accepting its separate locked review.
+				// This exchange conveys only canonical request bytes and the detached
+				// signature. The issuer fixes every field except the fresh nonce.
+				serviceNonce := func(local teardownproof.PairedChallenge) [32]byte {
+					t.Helper()
+					var raw []byte
+					receive(&raw)
+					nonce, err := local.Match(raw)
+					if err != nil || nonce == [32]byte{} || seen[nonce] {
+						t.Fatal("unexpected or repeated service challenge", err)
+					}
+					seen[nonce] = true
+					return nonce
+				}
 				answerServiceWalks := func() {
 					t.Helper()
 					for walk := range 3 {
-						c := nextChallenge("")
-						if c.Plan != nil || c.Qualified != nil {
-							t.Fatal("unexpected service review challenge", walk)
-						}
+						nonce := serviceNonce(teardownproof.PairedChallenge{Expected: refresh.expected})
 						before := len(nonces)
-						got, sig, err := refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, c.Nonce)
+						got, sig, err := refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, nonce)
 						if err != nil || got != refresh.expected || len(sig) != ed25519.SignatureSize || len(nonces) != before+4 {
 							t.Fatal("service review refresh failed", walk, err)
 						}
-						send(jointtest.PairedRefreshResponse{Observation: got, Signature: sig})
+						send(sig)
 					}
 				}
 				answerServiceWalks()
@@ -817,17 +827,13 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				operator.check(t, 6, 12, 6)
 				answerServiceWalks()
 				t.Log("three additional history walks completed for the independent service plan review")
-				c := nextChallenge(teardownproof.QualifiedReview)
-				if c.Plan == nil || *c.Plan != selected.Plan || c.Qualified == nil || *c.Qualified != *selected.Qualified {
-					t.Fatal("service challenge differs from retained plan or client")
-				}
-				selected.Challenge = c.Nonce
+				selected.Challenge = serviceNonce(teardownproof.PairedChallenge{Expected: selected.Expected, Plan: selected.Plan, Client: *selected.Qualified, Purpose: teardownproof.QualifiedReview})
 				before := len(nonces)
-				sig := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", string(c.Purpose))
+				sig := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", string(teardownproof.QualifiedReview))
 				if len(sig) != ed25519.SignatureSize || len(nonces) != before+10 {
 					t.Fatal("missing witnessed service plan response")
 				}
-				send(jointtest.PairedRefreshResponse{Observation: selected.Expected, Signature: sig})
+				send(sig)
 				operator.check(t, 12, 24, 12)
 				t.Log("fresh service identity plan verified after prior selector refusal")
 				t.Log("two service issuers and twelve fresh custody processes completed")
@@ -835,14 +841,10 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				// The separate DATA lock requires another three walks. Only
 				// this final exchange uses the pre-apply signing domain.
 				answerServiceWalks()
-				final := nextChallenge(teardownproof.QualifiedPreApply)
-				if final.Plan == nil || *final.Plan != selected.Plan || final.Qualified == nil || *final.Qualified != *selected.Qualified {
-					t.Fatal("pre-apply challenge differs from retained plan or client")
-				}
 				before = len(nonces)
-				selected.Challenge = final.Nonce
-				proof := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", string(final.Purpose))
-				reviewMessage, err := selected.Expected.QualifiedPlanMessage(selected.Plan, *selected.Qualified, final.Nonce)
+				selected.Challenge = serviceNonce(teardownproof.PairedChallenge{Expected: selected.Expected, Plan: selected.Plan, Client: *selected.Qualified, Purpose: teardownproof.QualifiedPreApply})
+				proof := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", string(teardownproof.QualifiedPreApply))
+				reviewMessage, err := selected.Expected.QualifiedPlanMessage(selected.Plan, *selected.Qualified, selected.Challenge)
 				if err != nil || len(proof) != ed25519.SignatureSize || len(nonces) != before+10 ||
 					ed25519.Verify(refreshKey, reviewMessage, proof) {
 					t.Fatal("wrong witnessed pre-apply response", err)
@@ -851,7 +853,8 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				if len(serviceNonces) != 72 {
 					t.Fatal("missing service enrollment comparisons", len(serviceNonces))
 				}
-				send(jointtest.PairedRefreshResponse{Observation: selected.Expected, Signature: proof})
+				send(proof)
+				t.Log("matched nine canonical history requests and two purpose-bound service requests")
 				t.Log("fresh pre-apply issuer completed six custody processes and ten witness comparisons")
 			}
 			qualified := cold && i == 17

@@ -108,27 +108,31 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	}()
 
 	reads, checks, walks, answers := 0, 0, 0, 0
-	exchange := func(c jointtest.Challenge) (teardownproof.PairedRevalidation, []byte, error) {
+	review, sendPlan, err := newPairedExchange(r.refresh.expected, r.refresh.key, func(context.Context) (inventoryQualification, error) {
 		r.locked()
-		r.send(c)
+		reads++
+		return r.authority.Qualification, nil
+	}, func(step context.Context, raw []byte) ([]byte, error) {
 		r.locked()
-		var response jointtest.PairedRefreshResponse
-		r.receive(&response)
+		if step.Err() != nil {
+			t.Fatal("expired service exchange")
+		}
+		r.send(raw)
 		r.locked()
-		return response.Observation, response.Signature, nil
-	}
-	r.refresh.fetch = func(step context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
+		var signature []byte
+		r.receive(&signature)
+		r.locked()
+		return signature, nil
+	})
+	must(err)
+	sendHistory := review.pairedRefresh.fetch
+	review.pairedRefresh.fetch = func(step context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
 		walks++
 		if walks > 9 || step.Err() != nil {
 			t.Fatal("unexpected service identity refresh")
 		}
-		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true})
+		return sendHistory(step, nonce)
 	}
-	review := inventoryReview{pairedRefresh: &r.refresh, pairedQualification: func(context.Context) (inventoryQualification, error) {
-		r.locked()
-		reads++
-		return r.authority.Qualification, nil
-	}}
 	var record retainedPairedRecord
 	var want teardownproof.PairedPlan
 	fetch := func(step context.Context, purpose teardownproof.QualifiedPurpose, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
@@ -136,7 +140,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		if step.Err() != nil || binding != want || client != r.client || answers > 2 || reads != 3+3*answers || walks != reads {
 			t.Fatal("unexpected fresh plan challenge")
 		}
-		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &client, Purpose: purpose})
+		return sendPlan(step, purpose, nonce, binding, client)
 	}
 	// Reusing DATA and the install plan does not transfer a prior review.
 	// Change only one independently supplied journal digest at a time.
@@ -206,7 +210,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		path := r.dir + "/record/qualified"
 		must(WritePlanFile(path, raw, ForbiddenOutputRoots(h.DataDir)))
 		confirm := func(record string, digest [32]byte, installation teardownproof.Installation) error {
-			return p.confirmQualifiedPairedPlan(ctx, h, r.dir+"/install.json", record, digest, installation, r.refresh, result.pairedObservation, fetch)
+			return p.confirmQualifiedPairedPlan(ctx, h, r.dir+"/install.json", record, digest, installation, *review.pairedRefresh, result.pairedObservation, fetch)
 		}
 		if confirm(r.dir+"/record/review", r.oldPin, r.original) != errInventoryPreview || confirm(path, r.oldPin, r.original) != errInventoryPreview || answers != 0 || checks != 1 {
 			t.Fatal("stale review reached fresh plan challenge")
