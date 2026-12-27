@@ -77,6 +77,11 @@ func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointCold
 		if e := writeExclusive(allocationDir, item.name+".create.json", allocation); e != nil {
 			return out, e
 		}
+		// The durable intent may have blocked. Check the source name
+		// again before creating a target, including after a mount change.
+		if !src.current(dir) {
+			return out, ErrRecoveryRequired
+		}
 		fd, e := unix.Openat(dest, item.name, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 		if e != nil {
 			return out, e
