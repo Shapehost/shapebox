@@ -15576,3 +15576,22 @@ the DATA group alone must invalidate DATA. Hosted Linux CI requires
 named passes for all nine cases of `TestCheckpointDamageProbeSourcePair`.
 Execution is pending. This observation grants no authority to clone,
 launch, dispose of objects or clear a journal hold.
+
+### 27 December 2026 · Damage fence identity and storage charges
+
+The PostgreSQL ownership step passed on
+[`d54eab332`](https://github.com/Shapehost/shapebox/actions/runs/52084377304/job/161048343319)
+and [`4acf6415e`](https://github.com/Shapehost/shapebox/actions/runs/52084377929/job/161048346550).
+It required `TestCheckpointDamageFenceRequiresSourceExitedRevisionOne`
+and its claimed, advanced and missing cases. These runs precede the
+following checks.
+
+CKP-10 at `d32a324b0`, `c2d5321fa` and `7273caacd` binds each fence to
+the locked resume and its assignment before grants, first completion
+and changes to quota attribution. The [operator guide](../../operator/checkpoint-damage.md#fence)
+explains how to handle mismatches. Hosted PostgreSQL verification of
+`TestCheckpointDamageFenceStoredBinding` and
+`TestCheckpointDamageFenceOperatorClassToPlatformAccount` is pending.
+The first test changes the query projection without altering retained
+records. It also checks a valid command for a different assignment, a
+stale epoch and exact receipt replay. Cold restart remains open.

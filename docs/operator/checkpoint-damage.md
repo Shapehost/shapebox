@@ -122,6 +122,13 @@ a later slice adds its adapter (fail closed). A lost response is recovered by ex
 lookup (`checkpoints/damage-fence-lookup`); a re-delivered command answers the helper's
 own receipt.
 
+Before granting a fence, accepting its first receipt or transferring
+storage charges, the control plane checks the stored command against the
+locked checkpoint and machine assignment. It derives the reason, disk
+preservation and disposal requirements from the diagnosis. If the stored
+fields disagree, preserve the records for operator review. An exact replay
+of a completed receipt can still confirm the earlier outcome.
+
 On completion the control plane cancels the resume, releases its compute (as an abort
 does), keeps every disk and checkpoint hold, and records a `machine.checkpoint_damaged`
 event on the fence operation. The machine shows:
