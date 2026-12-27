@@ -1254,7 +1254,8 @@ class Record(unittest.TestCase):
                                                              'TimersCalendar': '{ OnCalendar=*-*-* 02:30:00 UTC ; next_elapse=x }',
                                                              'RandomizedDelayUSec': '30min'}}
         def put(name, obj):
-            (d / name).write_text('qga stdout\n' + json.dumps(obj) + '\n')
+            prefix = '' if name.startswith('key-bundle-') else 'qga stdout\n'
+            (d / name).write_text(prefix + json.dumps(obj) + '\n')
         inventory = [
             {'name': 'cp-20261214T030320Z', 'verified': True, 'encrypted': False,
              'manifest_sha256': 'c' * 64, 'snapshot_at': '2026-12-14T03:03:20Z'},
@@ -1654,6 +1655,16 @@ class Record(unittest.TestCase):
                 self.assertFalse(result['runs'][0]['pass'])
                 self.assertEqual(result['measured']['rto_s']['min'], 32.0)
                 self.assertEqual(result['measured']['drill_rpo_s']['min'], 25003.0)
+
+    def test_custody_cli_document(self):
+        d = self.evidence(key_custody='offhost')
+        path = d / 'key-bundle-r1.json'
+        raw = json.dumps(json.loads(path.read_text()), indent=2) + '\n'
+        path.write_text(raw)
+        self.assertEqual(self.evaluate(d, key_custody='offhost')['drill'], 'pass')
+        for bad in (raw + raw, raw.replace('{', '{"key_bundle":"invalid",', 1)):
+            path.write_text(bad)
+            self.assertEqual(self.evaluate(d, key_custody='offhost')['drill'], 'fail')
 
     def test_custody_must_identify_the_selected_backup(self):
         for custody in ('onhost', 'offhost'):

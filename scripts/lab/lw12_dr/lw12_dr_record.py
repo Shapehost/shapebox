@@ -111,18 +111,30 @@ def release_pins(tool):
     return out
 
 
-def load(path):
+def unique_fields(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError('duplicate evidence field')
+    return obj
+
+
+def load(path, *, custody=False):
     try:
         text = Path(path).read_text(encoding='utf-8')
     except OSError:
         raise Refused('missing evidence file %s' % path)
-    lines = [l for l in text.splitlines() if l.startswith('{')]
-    if not lines:
-        raise Refused('%s holds no JSON document' % path)
+    # Custody files are direct, indented CLI output. Only the guest
+    # runner wraps its compact result in transport diagnostics.
+    payload = text
+    if not custody:
+        lines = [l for l in text.splitlines() if l.startswith('{')]
+        if not lines:
+            raise Refused('%s holds no JSON document' % path)
+        payload = lines[-1]
     try:
-        doc = json.loads(lines[-1])
+        doc = json.loads(payload, object_pairs_hook=unique_fields)
     except ValueError:
-        raise Refused('%s: last JSON line does not parse' % path)
+        raise Refused('%s: invalid JSON evidence' % path)
     if not isinstance(doc, dict):
         raise Refused('%s: not a JSON object' % path)
     return doc, text
@@ -368,8 +380,8 @@ def evaluate(evidence, key_custody, objectives, tool):
             failures.append(why)
         return bool(cond)
 
-    def get(name):
-        doc, text = load(ev / name)
+    def get(name, *, custody=False):
+        doc, text = load(ev / name, custody=custody)
         texts[name] = text
         return doc
 
@@ -463,7 +475,7 @@ def evaluate(evidence, key_custody, objectives, tool):
         ok &= backup_ok and receipt_ok
         if key_custody == 'offhost':
             try:
-                kb = get('key-bundle-r%d.json' % n)
+                kb = get('key-bundle-r%d.json' % n, custody=True)
                 ok &= need(verified_bundle(kb, 'key_bundle', manifest), '%s: custody-side key bundle not verified' % tag)
             except Refused as e:
                 ok &= need(False, '%s: %s' % (tag, e))
