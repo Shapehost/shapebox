@@ -14849,3 +14849,20 @@ caught a missing directory sync after reading back stop records. At
 names. The joint test requires retained ownership on either readback
 sync failure. The replacement guard job 160987540360
 was queued at review time.
+
+### 27 December · Publication and Android acceptance
+
+Through `5dea6102f` the [provider fixture](../../runbooks/object-store-provider-acceptance.md#verify-stored-objects)
+checks referenced stored bytes on both disks and distinguishes missing
+objects from digest mismatches. Incomplete HTTP reads invalidate the
+observation. The managed publication fixture also compares both SQL
+reservations with the admitted operation and checks backend identity on
+replay. M4-02 still needs independent storage, source power evidence,
+actual refusal and successful boot after repair.
+
+For M6-03 the Android driver checks the fork hostname digest against
+the admitted machine. The observer checks machine ID syntax and verifies
+distinct directories for Android data, runtime, Docker, containerd and
+import on the data disk. Regenerate the staged driver and observer
+inventory together before use. Static review covered the changes.
+Hosted tests and installed source and fork measurements remain open.
