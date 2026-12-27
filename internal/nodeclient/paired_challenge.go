@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/teardownproof"
@@ -88,7 +89,21 @@ func (c *Client) pairedIdentityReady() bool {
 		return false
 	}
 	defer root.Close()
-	return c.checkRevocationMarkerAt(root) == nil
+	// Do not accept the absence of a marker under a replacement state
+	// directory or after substitution of the lock held by this client.
+	intact := func() bool {
+		info, err := root.Stat()
+		if err != nil || c.stateRootAtOpen == nil || !os.SameFile(info, c.stateRootAtOpen) || info.Mode().Perm()&0077 != 0 {
+			return false
+		}
+		held, err := journalStat(c.lock)
+		if err != nil || held.Nlink != 1 || held.Mode&0077 != 0 || int(held.Uid) != os.Geteuid() {
+			return false
+		}
+		named, err := lstatJournalAt(root, "lock")
+		return err == nil && named.Dev == held.Dev && named.Ino == held.Ino
+	}
+	return intact() && c.checkRevocationMarkerAt(root) == nil && intact()
 }
 
 // A trusted HTTPS server might omit CertificateRequest. Require the

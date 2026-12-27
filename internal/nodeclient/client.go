@@ -242,8 +242,9 @@ type Client struct {
 	// sync. Guarded by mu. Only the matching installation can retry it.
 	unconfirmed *identityInstall
 	// trust is nodeCA parsed (OPS-05 K3), read once at open.
-	trust *nodepki.NodeTrust
-	lock  *os.File
+	trust           *nodepki.NodeTrust
+	lock            *os.File
+	stateRootAtOpen os.FileInfo
 
 	checkpointRefusalObserver CheckpointRefusalObserver
 	// checkpointDamageObserver is the CKP-10 S1 helper damage probe;
@@ -400,7 +401,12 @@ func openClient(c Config, existingOnly bool, root *os.File, controlled bool) (*C
 		lock.Close()
 		return nil, errors.New("node state already in use")
 	}
-	client := &Client{cfg: c, lock: lock}
+	rootInfo, err := root.Stat()
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	client := &Client{cfg: c, lock: lock, stateRootAtOpen: rootInfo}
 	success := false
 	defer func() {
 		if !success {

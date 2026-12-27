@@ -141,3 +141,68 @@ func TestPairedChallenge(t *testing.T) {
 		})
 	}
 }
+
+func TestPairedChallengeStateContinuity(t *testing.T) {
+	for _, fault := range []string{"busy", "new_root", "new_lock", "late_root", "late_lock", "late_marker"} {
+		t.Run(fault, func(t *testing.T) {
+			var calls atomic.Int32
+			var dir string
+			disturb := func() {
+				switch fault {
+				case "new_root", "late_root":
+					if err := os.Rename(dir, dir+".old"); err != nil {
+						t.Error(err)
+						return
+					}
+					if err := os.Mkdir(dir, 0700); err != nil {
+						t.Error(err)
+						return
+					}
+					if err := os.Rename(filepath.Join(dir+".old", "lock"), filepath.Join(dir, "lock")); err != nil {
+						t.Error(err)
+					}
+				case "new_lock", "late_lock":
+					lock := filepath.Join(dir, "lock")
+					if err := os.Rename(lock, lock+".old"); err != nil {
+						t.Error(err)
+						return
+					}
+					if err := os.WriteFile(lock, nil, 0600); err != nil {
+						t.Error(err)
+					}
+				case "late_marker":
+					if err := os.WriteFile(filepath.Join(dir, revocationFile), []byte("uncertain"), 0600); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			ready := make(chan struct{})
+			open, dir := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				<-ready
+				calls.Add(1)
+				disturb()
+				w.Header().Set("Content-Type", "application/octet-stream")
+				w.Write(make([]byte, ed25519.SignatureSize))
+			}))
+			close(ready)
+			c := open()
+			defer c.Close()
+			var want int32
+			switch fault {
+			case "busy":
+				c.identityMu.Lock()
+				defer c.identityMu.Unlock()
+			case "new_lock", "new_root":
+				disturb()
+			default:
+				want = 1
+			}
+			ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+			defer stop()
+			got, err := c.PairedChallenge(ctx, []byte("challenge"))
+			if err == nil || got != nil || calls.Load() != want {
+				t.Fatal("state substitution admitted", err, calls.Load())
+			}
+		})
+	}
+}
