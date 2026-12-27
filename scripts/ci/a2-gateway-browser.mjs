@@ -35,14 +35,23 @@ try {
     function check(ok) { if (!ok) throw Error(); }
     let csrf;
     async function request(path, status, data) {
-      check(location.origin === origin);
+      check(location.origin === origin && !navigator.serviceWorker?.controller);
       const options = {credentials: 'same-origin', cache: 'no-store', redirect: 'error',
         signal: AbortSignal.timeout(5000)};
       if (data) Object.assign(options, {method: 'POST', body: JSON.stringify(data),
         headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf}});
       const response = await fetch(path, options);
-      check(response.status === status && response.headers.get('content-type') === 'application/json');
-      return response.json();
+      check(!navigator.serviceWorker?.controller && response.url === origin + path &&
+        response.status === status && response.headers.get('content-type') === 'application/json');
+      if (status !== 403) return response.json();
+      // Compare raw ASCII bytes so duplicate keys and trailing data cannot disappear in JSON parsing.
+      const expected = '{"error":"unauthorized"}\n';
+      let count = 0;
+      for await (const chunk of response.body) {
+        check(count + chunk.length <= expected.length);
+        for (const byte of chunk) check(byte === expected.charCodeAt(count++));
+      }
+      check(count >= expected.length - 1);
     }
     async function membership(expected) {
       const session = await request('/v1/session', 200);
@@ -110,8 +119,7 @@ try {
           const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(0), 10000); });
           const at = await Promise.race([closed, timeout]);
           check(at && stream.closed && stream.closeCode === 4401);
-          const denied = await request(path + '/tickets', 403, body);
-          check(denied.error === 'unauthorized' && Object.keys(denied).length === 1);
+          await request(path + '/tickets', 403, body);
           await membership(false);
           sameStream();
           return at;
