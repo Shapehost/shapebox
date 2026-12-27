@@ -5,12 +5,12 @@ package serviceinstall
 import (
 	"errors"
 	"io"
-
-	"github.com/shapehost/shapebox/internal/fsidentity"
-	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/shapehost/shapebox/internal/fsidentity"
+	"golang.org/x/sys/unix"
 )
 
 // errUnprotectedPath is rootPath's refusal of a component that is not a

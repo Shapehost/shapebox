@@ -80,3 +80,17 @@ func TestRebootRecoveryInstallPreservesAndRechecksProtectedDirectories(t *testin
 		t.Fatal("writable retained parent accepted")
 	}
 }
+
+func TestFreshRegistryChecksBracketActivation(t *testing.T) {
+	fs, fn, src := applyFuncBody(t, "apply.go", "Apply")
+	locate := func(text string) int { return first(t, callOffsets(fs, fn, src, text), text) }
+	replay := locate("replay(ctx, p, journal, state)")
+	journal := locate("mkdirOwned(journal, 0700)")
+	reload := locate(`runSystemctl(ctx, "daemon-reload")`)
+	enable := locate(`runSystemctl(ctx, "enable", helperUnitName, nodeUnitName)`)
+	start := locate(`runSystemctl(ctx, "start", helperUnitName)`)
+	checks := callOffsets(fs, fn, src, "verifyFreshRebootRecoveryDirectories(p)")
+	if len(checks) != 3 || !(replay < checks[0] && checks[0] < journal && reload < checks[1] && checks[1] < enable && enable < checks[2] && checks[2] < start) {
+		t.Fatalf("fresh registry check order changed: %v", checks)
+	}
+}
