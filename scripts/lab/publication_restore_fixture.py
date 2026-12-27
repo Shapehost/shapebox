@@ -9,7 +9,7 @@ import re
 import secrets
 import stat
 
-from paired_snapshot_fixture import read_fork_identity
+from paired_snapshot_fixture import observe_markers, read_fork_identity, restore_binding
 
 HEX32 = re.compile(r'^[0-9a-f]{32}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
@@ -87,6 +87,8 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
     directory = Path(state_directory)
     uid = directory.stat().st_uid
     initial_command = private_record(directory/'command-inbox'/(operation+'.command.json'), uid)
+    binding = restore_binding(initial_command, publication=True, project=project, manifest_sha256=ready['manifest_sha256'],
+                              machine_id=rid, snapshot_id=sid, operation_id=operation)
     origin = initial_command.get('publication_restore') or {}
     check(initial_command.get('version') == 4 and initial_command.get('action') == 'machine.restore.publication' and
           origin.get('publication_id') == pid and origin.get('snapshot') == ready['manifest'] and
@@ -101,11 +103,10 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
     def exec_(script):
         return execute(['/bin/sh', '-c', 'set -eu; '+script], machine_id=rid)
     def identity():
-        return read_fork_identity(exec_, machine_id=rid, snapshot_id=sid, operation_id=operation,
+        return read_fork_identity(exec_, binding=binding,
                                   source_identity=source_identity, prior_values=prior_values)
     instance, values = identity()
-    check(exec_('cat /snapshot-root /data/snapshot-data') == 'snapshot-old-root\nsnapshot-old-data\n',
-          'Managed restore did not preserve captured root/data markers')
+    observe_markers(exec_, progress, 'publication_restore')
     queue.observe(exec_, 'publication_restore', 'captured')
     queue.observe(exec_, 'publication_changed', 'published', write=True)
     verify_peer('managed_publication_restore')
@@ -133,8 +134,7 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
           'Cold start created or rewrote an import journal')
     check(identity() == (instance, values) and exec_('cat /proc/sys/kernel/random/boot_id').strip() != boot,
           'Managed restore cold start changed identity or reused the guest')
-    check(exec_('cat /snapshot-root /data/snapshot-data') == 'snapshot-old-root\nsnapshot-old-data\n',
-          'Managed restore cold start lost captured markers')
+    observe_markers(exec_, progress, 'publication_restarted')
     queue.observe(exec_, 'publication_restarted', 'published')
     verify_peer('managed_publication_restore_cold_restart')
     progress.update(cold_restart_identity_stable=True, cold_restart_reimported=False, stage='delete')
