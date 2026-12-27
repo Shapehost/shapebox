@@ -45,3 +45,4 @@ for suffix in '' /terminal /desktop; do
     exit 1
   }
 done
+test "$(grep -c 'CLI removal and restoration receipts verified, idle 4401 unauthorized, ticket 403' "$tmp/a2")" -eq 2

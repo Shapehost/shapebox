@@ -106,8 +106,8 @@ export async function observeMembershipRemoval(page, request, removeMember) {
     if (!Number.isSafeInteger(skew) || skew < 0 || skew > 1000) throw Error();
     const role = surface === 'terminal' ? 'operator' : 'viewer';
     const scope = {origin, project_id, machine_id, generation, user_id, surface, role};
-    // A terminal GET requires Origin, which the browser omits on a
-    // same-origin read. Bind the actual fresh dashboard POST response.
+    // Bind this stream to its fresh dashboard admission. A later GET
+    // cannot show whether the admission was a replay.
     const path = origin + '/v1/projects/' + project_id + '/machines/' + machine_id + '/' + surface + 's';
     const button = surface === 'terminal' ? '#terminal-new' : '#desktop-connect';
     if (new URL(page.url()).origin !== origin) throw Error();
@@ -139,7 +139,7 @@ export async function observeMembershipRemoval(page, request, removeMember) {
       .update(JSON.stringify(['A2', scope, receipt_id, receipt.id])).digest('hex');
     stage = 'verification';
     const elapsed_ms = await handle.evaluate((observer, time) => observer.finish(time), started);
-    if (!Number.isSafeInteger(elapsed_ms) || elapsed_ms < 0 ||
+    if (!Number.isSafeInteger(elapsed_ms) || elapsed_ms < 0 || elapsed_ms > 10000 ||
         started + elapsed_ms < issued - skew || started + elapsed_ms > Date.now()) throw Error();
     return {
       version: 1, surface, mode: surface === 'terminal' ? 'control' : 'view',

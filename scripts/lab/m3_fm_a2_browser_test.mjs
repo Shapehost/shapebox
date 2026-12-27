@@ -79,6 +79,7 @@ function fixture(surface = 'terminal', changes = {}) {
   async function remove(target) {
     trace.targets.push(target);
     if (changes.fault) throw Error('private administrator output');
+    changes.beforeClose?.();
     removed = true;
     const code = changes.code ?? 4401;
     Object.assign(record, {closed: true, closeCode: code, closedAt: Date.now(), clientClose: !!changes.client});
@@ -144,6 +145,18 @@ test('A2 rejects unrelated closes, reconnects, ambiguous denials and login chang
   ]) {
     const {run, trace} = fixture('terminal', changes);
     await assert.rejects(run(), {message: 'A2 verification failed'});
+    assert.equal(trace.targets.length, 1);
+    assert.ok(trace.disposed && !trace.listener);
+  }
+});
+
+test('A2 includes time waiting for the administrator in the close bound', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  for (const delay of [10000, 10001]) {
+    const {run, trace} = fixture('terminal', {beforeClose() { now += delay; }});
+    if (delay === 10000) assert.equal((await run()).invocation_to_close_ms, delay);
+    else await assert.rejects(run(), {message: 'A2 verification failed'});
     assert.equal(trace.targets.length, 1);
     assert.ok(trace.disposed && !trace.listener);
   }
