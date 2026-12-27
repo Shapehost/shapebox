@@ -15123,8 +15123,8 @@ tests leave the 72-hour workload open.
 
 The [integration job](https://github.com/Shapehost/shapebox/actions/runs/52071749235/job/161007950117)
 at `1d2020cf3` failed both citation tests. The restore references now
-point to the scoped lookup, inserts and audit commit. Hosted reruns
-against the corrected documents remain pending.
+point to the scoped lookup, inserts and audit commit. The [replacement integration job](https://github.com/Shapehost/shapebox/actions/runs/52084378328/job/161048347607)
+for `d99335d9f` tested merge `9e4c348` and passed the docscheck package in 82.468 seconds.
 
 S32 at `72874ed4e` checks the driver and client targets before backup
 or recovery. CI requires the connection identity test and each refusal
@@ -15256,7 +15256,7 @@ At `758e089a5` the hosted comparison uses the verified
 The previous producer must reproduce the original golden values, then
 the new values with the reviewed 1.7.0 fixture. The current producer
 must reproduce those same new values without overlays. This check is
-specific to the migration review branch. Hosted results remain pending.
+specific to the migration review branch. Both hosted comparisons passed.
 
 At `fe6e8037d` the disposable rehearsal checks the final staged
 observer and records [matching inputs](../../runbooks/android-managed-acceptance.md#commands).
@@ -15266,7 +15266,7 @@ Production signing, publication and both Android campaigns remain held.
 For L06 the [revised network digest](../../reports/format4-lab-payloads-2026-12-15.md#l04-l06-and-l07-read-only-observer-candidates)
 matched an independent reconstruction from the committed substitutions
 and the value in job 161034496391. The three historical inputs and the
-other two derived digests were unchanged. The export rerun is pending.
+other two derived digests were unchanged. Job 161048342049 passed the export tests.
 
 ### 27 December 2026 · Route coverage and placement cancellation
 
@@ -15278,7 +15278,7 @@ A hosted pass cannot supply the owner's verdict.
 
 At `6bf8ce381` S09 compares the upstream archive URL and rejects
 additional package checksums. The [migration replay](https://github.com/Shapehost/shapebox/actions/runs/52081989805/job/161040707293)
-stays on its original review branch. Its results are pending.
+passed at `212e3bf9d` on its original review branch.
 
 [Job 160994148380](https://github.com/Shapehost/shapebox/actions/runs/52067410501/job/160994148380)
 at `613790a6d` returned a bad connection during the caller deadline
@@ -15418,8 +15418,12 @@ found three blank citation endpoints after the recovery procedure
 expanded. At `20285bc8a` the design notes, verification report and
 findings register point to the current instructions. The historical
 revision citation is unchanged. The [replacement check](https://github.com/Shapehost/shapebox/actions/runs/52087109499/job/161057028341)
-and the [archive replay](https://github.com/Shapehost/shapebox/actions/runs/52087106809/job/161056991521)
-at `913ce0672` await results.
+is pending. The [archive replay](https://github.com/Shapehost/shapebox/actions/runs/52087106809/job/161056991521)
+at `913ce0672` passed. Both this run and `212e3bf9d` reported the
+original archive prefix `cfcf6f40ab6d` and twice reproduced
+`75bba3598cb8` with file digest prefix `48f7af1539ed`. Each log shows
+three passes of `TestBuildWithoutCompatIsByteIdenticalToPreU1`.
+These are fixture results. Production signing remains held.
 
 ### 27 December 2026 · Helper OOM policy and matched Android builds
 
@@ -15503,3 +15507,19 @@ with 33 tests, zero skips and no listed failures in those files. The full
 job reported 4,014 tests, 93 skips and 11 listed failures. The offline
 comparison grants no dispatch authority. [Machine integration](https://github.com/Shapehost/shapebox/actions/runs/52080083776/job/161034526077)
 on `151a7b6c8` passed in 1,890.143 seconds.
+
+### 27 December 2026 · Browser identity and checkpoint cadence
+
+At `730fe7082` the [A1 and A2 observers](../../runbooks/m3-installed-fault-matrix.md)
+check the document again after reading identity and membership responses.
+Previously a service worker taking control during the last read could
+go unnoticed. The fixtures cover late takeover and unexpected response
+metadata, including a Chromium case with valid JSON sent as plain text.
+
+At `dfc6f5f57` and `fe90f1146` the [soak report](../../runbooks/soak.md)
+distinguishes a cycle in one runner's steady phase from a complete sequence
+in the shared interval. Review found that sorting could hide backwards
+timestamps. At `a619d10e0` the check rejects regressions before combining
+worker results. Hosted Node, Chromium and Go checks remain pending.
+BRW-16 needs installed isolation and revocation. OPS-01 still needs a
+representative uninterrupted 72-hour run.
