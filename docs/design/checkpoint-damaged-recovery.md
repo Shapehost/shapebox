@@ -243,8 +243,8 @@ Two candidates exist, tried in this order:
 
 The existing cold recovery pins and hashes both sources before creating the first
 target (`internal/hostruntime/checkpoint_cold_linux.go:53`). It reflinks each pinned
-file (`:264`) after rechecking the empty allocation. It verifies the copy against the
-allocated inode and manifest (`:276`, `:206-224`). It reopens live directories and
+file (`:267`) after rechecking the empty allocation. It verifies the copy against the
+allocated inode and manifest (`:279`, `:206-224`). It reopens live directories and
 verifies the pair again before launch (`:126`, `:170-192`). A second file with identical content cannot replace an allocated
 disk. S3 still needs its separate damage fence admission before using these checks.
 

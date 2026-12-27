@@ -56,6 +56,7 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	// Typed by the CKP-102 abort-closure adapter (#675): the cold recovery
 	// families wait for CKP-10 Q6.
 	"checkpoint-cold-recovery":           RecoveryRefusalColdRecoveryHistory,
+	damageAllocationJournal:              RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-disposal":           RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-launch-recovery":    RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-contained-recovery": RecoveryRefusalColdRecoveryHistory,
@@ -132,12 +133,12 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 	joinedFile := regexp.MustCompile(`(?:Workspace|workspace|\(ws), "([a-z][a-z0-9-]*\.json)"`)
 	// SEC-90: a family made below a pinned workspace descriptor is made
 	// with mkdirJournalAt (slice 5d: the tenant tombstone directory).
-	made := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+|mkdirJournalAt\([a-zA-Z.]+), "([a-z][a-z0-9-]*)"`)
+	made := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+|mkdirJournalAt\([a-zA-Z.]+|create\(ws), "([a-z][a-z0-9-]*)"`)
 	// A family named by a constant (fleetRetiredRouteFamily,
 	// tenantNetworkReleasedFamily, ...) is joined by identifier, so the
 	// identifier forms are resolved through the package's string constants.
 	joinedName := regexp.MustCompile(`(?:Workspace|workspace|target|source), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
-	madeName := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+|mkdirJournalAt\([a-zA-Z.]+), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
+	madeName := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+|mkdirJournalAt\([a-zA-Z.]+|create\(ws), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
 	constant := regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([a-z][a-z0-9-]*)"\s*$`)
 	alias := regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\s*$`)
 	found := map[string]bool{}

@@ -526,7 +526,7 @@ func TestRebootInventoryRefusesColdRecoveryAndFenceUnderQ6(t *testing.T) {
 			reason string
 		}{record(strings.Repeat("f", 32) + suffix), RecoveryRefusalColdRecoveryHistory}
 	}
-	for _, name := range []string{"checkpoint-cold-recovery", "checkpoint-cold-launch-recovery", "checkpoint-cold-contained-recovery", "checkpoint-cold-disposal"} {
+	for _, name := range []string{damageAllocationJournal, "checkpoint-cold-recovery", "checkpoint-cold-launch-recovery", "checkpoint-cold-contained-recovery", "checkpoint-cold-disposal"} {
 		cases["target-"+name] = struct {
 			write  write
 			reason string
