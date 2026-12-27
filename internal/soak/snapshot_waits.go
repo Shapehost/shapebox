@@ -85,6 +85,9 @@ func timedWorkload(info RunInfo, events []Event, from, to int64, pressure *Press
 		// steady start before clipping. A constant host offset cancels.
 		delta := e.Time.UTC().Sub(info.SteadyStart.UTC()) - time.Duration(w.End)
 		out.MaxLocalClockDifference = max(out.MaxLocalClockDifference, delta.Abs())
+		if pressure != nil && e.Action == "storage_pressure" {
+			pressure.MaxLocalClockDifference = max(pressure.MaxLocalClockDifference, delta.Abs())
+		}
 		// The runner owns the worker and machine throughout admission.
 		// Find the shortest possible recorded duration without rounding
 		// floating-point seconds back into an earlier claim.

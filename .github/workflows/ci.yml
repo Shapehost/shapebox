@@ -165,6 +165,15 @@ jobs:
         run: bash scripts/ci/interruption-tests.sh devcompose
       - name: Require retention size and interrupted deletion cases
         run: bash scripts/ci/interruption-tests.sh cprecovery
+      - name: Require soak replay and shared pressure evidence
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -count=1 -timeout 2m -v -run '^Test(RecordedCrossTargetPhaseOrder|SteadyScrapeBoundaryGaps|PressureSharedWindow|PressureGapOption)$' ./internal/soak ./cmd/soak-harness 2>&1 | tee "$result"
+          for name in TestRecordedCrossTargetPhaseOrder{,/shared_coverage,/incomplete_final,/partial_final_sampler,/duplicate_in_batch,/later_batch_starts_early,/failed_request_finishes_late} TestSteadyScrapeBoundaryGaps TestPressureSharedWindow{,/exact,/mixed,/mixed_conflict,/tight,/peer_only,/failed,/legacy,/overlap,/bad_duration,/duplicate_time} TestPressureGapOption; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Require Android guest and observer exposure checks
         run: |
           set -euo pipefail
