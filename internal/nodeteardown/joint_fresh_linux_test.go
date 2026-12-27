@@ -124,10 +124,10 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		}
 		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true})
 	}
-	review := inventoryReview{pairedRefresh: &r.refresh, observe: func(context.Context) (inventoryAuthority, error) {
+	review := inventoryReview{pairedRefresh: &r.refresh, pairedQualification: func(context.Context) (inventoryQualification, error) {
 		r.locked()
 		reads++
-		return r.authority, nil
+		return r.authority.Qualification, nil
 	}}
 	var record retainedPairedRecord
 	var want teardownproof.PairedPlan
@@ -206,7 +206,7 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		path := r.dir + "/record/qualified"
 		must(WritePlanFile(path, raw, ForbiddenOutputRoots(h.DataDir)))
 		confirm := func(record string, digest [32]byte, installation teardownproof.Installation) error {
-			return p.confirmQualifiedPairedPlan(ctx, h, r.dir+"/install.json", record, digest, installation, r.refresh, r.authority, fetch)
+			return p.confirmQualifiedPairedPlan(ctx, h, r.dir+"/install.json", record, digest, installation, r.refresh, result.pairedObservation, fetch)
 		}
 		if confirm(r.dir+"/record/review", r.oldPin, r.original) != errInventoryPreview || confirm(path, r.oldPin, r.original) != errInventoryPreview || answers != 0 || checks != 1 {
 			t.Fatal("stale review reached fresh plan challenge")
@@ -314,10 +314,10 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	// later comparison fall back to the last available authority.
 	unavailable := review
 	attempts := 0
-	unavailable.observe = func(context.Context) (inventoryAuthority, error) {
+	unavailable.pairedQualification = func(context.Context) (inventoryQualification, error) {
 		r.locked()
 		attempts++
-		return r.authority, context.DeadlineExceeded
+		return r.authority.Qualification, context.DeadlineExceeded
 	}
 	if err := reopen(record, unavailable, 1); err != errInventoryPreview || attempts != 1 || walks != 6 || answers != 1 || ctx.Err() != nil {
 		t.Fatal("retained review reused authority", err, attempts, walks, answers)

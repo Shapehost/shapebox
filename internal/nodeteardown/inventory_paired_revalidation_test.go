@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 	claims.Paired = &inventoryPairedProofs{Version: 1, Snapshots: []inventorySnapshotProof{pair}}
 	body := marshal(claims)
 	signed := inventoryExport{Body: body, Signature: ed25519.Sign(issuer, body)}
-	for name, want := range map[string]int{"valid": 3, "second replay": 1, "final replay": 2, "changed audit tip": 2, "changed approval": 2, "changed admin": 2, "demotion": 1, "final authority outage": 2, "final signed error": 2, "canceled": 2, "failed fetch": 1, "wrong key": 0, "missing fetch": 0, "assignment witness": 0, "ordinary refresh": 0, "ordinary head": 0, "same admin": 0, "execution key": 0, "inventory key": 0, "different receipt": 0, "different generation": 0, "expiry extension": 0} {
+	for name, want := range map[string]int{"valid": 3, "direct": 3, "direct outage": 2, "direct replay": 2, "direct changed successor": 2, "direct wrong qualification": 0, "direct shared key": 0, "direct missing issuer": 0, "direct ambiguous": 0, "second replay": 1, "final replay": 2, "changed audit tip": 2, "changed approval": 2, "changed admin": 2, "demotion": 1, "final authority outage": 2, "final signed error": 2, "canceled": 2, "failed fetch": 1, "wrong key": 0, "missing fetch": 0, "assignment witness": 0, "ordinary refresh": 0, "ordinary head": 0, "same admin": 0, "execution key": 0, "inventory key": 0, "different receipt": 0, "different generation": 0, "expiry extension": 0} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -80,6 +81,29 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 				}
 				return current, nil
 			}}
+			if strings.HasPrefix(name, "direct") {
+				if name != "direct ambiguous" {
+					review.observe = nil
+				}
+				if name == "direct missing issuer" {
+					review.pairedRefresh = nil
+				}
+				review.pairedQualification = func(context.Context) (inventoryQualification, error) {
+					observations++
+					q := current.Qualification
+					switch name {
+					case "direct outage":
+						if observations == 3 {
+							return q, context.DeadlineExceeded
+						}
+					case "direct wrong qualification":
+						q.QualificationChallengeID = id("other")
+					case "direct shared key":
+						q.ExecutionPublicKey = encode(public)
+					}
+					return q, nil
+				}
+			}
 			v.fetch = func(request context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
 				if request != ctx || seen[nonce] || nonce == [32]byte{} || len(seen) != walks || observations != walks+1 {
 					t.Fatal("unexpected paired refresh")
@@ -87,9 +111,9 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 				seen[nonce] = true
 				reply := expected
 				switch {
-				case name == "second replay" && walks == 1, name == "final replay" && walks == 2:
+				case name == "second replay" && walks == 1, (name == "final replay" || name == "direct replay") && walks == 2:
 					return reply, first, nil
-				case name == "changed audit tip" && walks == 2:
+				case (name == "changed audit tip" || name == "direct changed successor") && walks == 2:
 					reply.Successor.Seq++
 				case name == "changed approval" && walks == 2:
 					reply.ApprovalSHA256 = digest("other")
@@ -160,7 +184,14 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 			if walks != want {
 				t.Fatalf("walks = %d, want %d, error %v", walks, want, err)
 			}
-			if name == "valid" {
+			if (name == "direct ambiguous" || name == "direct missing issuer") && observations != 0 ||
+				strings.HasPrefix(name, "direct") && want == 0 && len(seen) != 0 {
+				t.Fatal("invalid source reached authority", observations, len(seen))
+			}
+			if name == "valid" || name == "direct" {
+				if observations != 3 || !reflect.DeepEqual(result.pairedObservation, current) {
+					t.Fatal("missing verified paired authority", observations)
+				}
 				if err != nil || !result.paired || result.checkpointSHA256 != "" || result.preview.ExportSHA256 != current.ExportSHA256 {
 					t.Fatal("paired-only observation refused", err)
 				}

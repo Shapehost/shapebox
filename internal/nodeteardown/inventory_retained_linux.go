@@ -60,7 +60,7 @@ func compareRetainedPairedRecord(ctx context.Context, env Environment, in Input,
 		preApply && env.heldData == nil || record.pin == [32]byte{} || record.installPath == "" || record.recordPath == "" || record.installPath == record.recordPath ||
 		!record.qualification.valid() || !hexDigest.MatchString(record.receipt) || len(record.decision) > MaxDecisionBytes ||
 		record.original.PlanDigest != in.InstallPlan.Digest || record.original.PlanFile != in.InstallPlanFileSHA256 ||
-		review.observe == nil || review.pairedRefresh == nil || review.pairedRefresh.preApply ||
+		!review.hasSource() || review.pairedRefresh == nil || review.pairedRefresh.preApply ||
 		!inventoryKeyPresent(review.pairedRefresh.key) || fetch == nil {
 		return errInventoryPreview
 	}
@@ -73,19 +73,6 @@ func compareRetainedPairedRecord(ctx context.Context, env Environment, in Input,
 	refresh := *review.pairedRefresh
 	refresh.key = bytes.Clone(refresh.key)
 	review.pairedRefresh = &refresh
-	// Retain the same authenticated observation checked by the three walks.
-	// The final challenge independently checks both admins and current history.
-	observe := review.observe
-	var current inventoryAuthority
-	review.observe = func(step context.Context) (inventoryAuthority, error) {
-		a, err := observe(step)
-		if err != nil || !inventoryKeyPresent(a.PublicKey) {
-			return inventoryAuthority{}, errInventoryPreview
-		}
-		current = a
-		current.PublicKey = bytes.Clone(a.PublicKey)
-		return a, nil
-	}
 	blocked, err := buildReview(ctx, env, in, func(p *planner, h Host, rebuild func() bool) error {
 		// Reject another requested plan before any authority observation.
 		// Confirmation below independently reopens the same pinned record
@@ -117,7 +104,8 @@ func compareRetainedPairedRecord(ctx context.Context, env Environment, in Input,
 			}
 		}
 		pins := pairedJournalPins{original: record.original, qualification: record.qualification, receipt: record.receipt, decision: record.decision}
-		if _, err := p.reviewPairedJournalLocked(signed, review, pins, h, rebuild); err != nil {
+		verified, err := p.reviewPairedJournalLocked(signed, review, pins, h, rebuild)
+		if err != nil {
 			return errInventoryPreview
 		}
 		// Confirmation reopens both files and repeats the blocked build and
@@ -125,7 +113,7 @@ func compareRetainedPairedRecord(ctx context.Context, env Environment, in Input,
 		final := refresh
 		final.preApply = preApply
 		if held != nil && !held.matches(ctx) ||
-			p.confirmQualifiedPairedPlan(ctx, h, record.installPath, record.recordPath, record.pin, record.original, final, current, fetch) != nil ||
+			p.confirmQualifiedPairedPlan(ctx, h, record.installPath, record.recordPath, record.pin, record.original, final, verified.pairedObservation, fetch) != nil ||
 			held != nil && !held.matches(ctx) || !p.installationLockMatches(h) {
 			return errInventoryPreview
 		}
@@ -153,7 +141,7 @@ func (p *planner) reviewPairedJournalLocked(signed inventoryExport, review inven
 		return pairedInventoryReview{}, errInventoryPreview
 	}
 	p.pairedOutput.close()
-	if !checkpointLive(p.ctx) || p.blockedDigest == "" || review.observe == nil || review.pairedRefresh == nil || rebuild == nil ||
+	if !checkpointLive(p.ctx) || p.blockedDigest == "" || !review.hasSource() || review.pairedRefresh == nil || rebuild == nil ||
 		!pins.qualification.valid() || !hexDigest.MatchString(pins.receipt) || len(pins.decision) > MaxDecisionBytes {
 		return pairedInventoryReview{}, errInventoryPreview
 	}
@@ -162,13 +150,23 @@ func (p *planner) reviewPairedJournalLocked(signed inventoryExport, review inven
 	if err != nil || decision.NodeID != pins.original.NodeID || FileSHA256(pins.decision) != p.cp.DecisionSHA256 {
 		return pairedInventoryReview{}, errInventoryPreview
 	}
-	observe := review.observe
-	review.observe = func(ctx context.Context) (inventoryAuthority, error) {
-		a, err := observe(ctx)
-		if err != nil || a.Qualification != pins.qualification {
-			return inventoryAuthority{}, errInventoryPreview
+	if read := review.pairedQualification; read != nil {
+		review.pairedQualification = func(ctx context.Context) (inventoryQualification, error) {
+			q, err := read(ctx)
+			if err != nil || q != pins.qualification {
+				return inventoryQualification{}, errInventoryPreview
+			}
+			return q, nil
 		}
-		return a, nil
+	} else {
+		observe := review.observe
+		review.observe = func(ctx context.Context) (inventoryAuthority, error) {
+			a, err := observe(ctx)
+			if err != nil || a.Qualification != pins.qualification {
+				return inventoryAuthority{}, errInventoryPreview
+			}
+			return a, nil
+		}
 	}
 	// Identify the original installation before collecting its workspace
 	// history or requesting any remote observations. Confirmation repeats
