@@ -83,9 +83,11 @@ func TestSecurityFloorRaisesAndNeverLowers(t *testing.T) {
 }
 
 // TestSecurityFloorPendingUpgradeDefersRaise pins the §3.2 rule: while the INS-01
-// pending record lacks the outcome "completed", the agent checks but does not raise,
+// pending record lacks a valid completion report, the agent checks but does not raise,
 // so an automatic rollback of that upgrade never meets a raised floor.
 func TestSecurityFloorPendingUpgradeDefersRaise(t *testing.T) {
+	a, b, c := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	completed := `{"authorization_sha256":"` + a + `","plan_sha256":"` + b + `","receipt_sha256":"` + c + `","outcome":"completed"}`
 	for name, c := range map[string]struct {
 		pending string
 		raise   bool
@@ -99,7 +101,15 @@ func TestSecurityFloorPendingUpgradeDefersRaise(t *testing.T) {
 		"empty":               {``, false},
 		"undecodable":         {`{"outcome":`, false},
 		"not an object":       {`["completed"]`, false},
-		"completed":           {`{"authorization_sha256":"aa","plan_sha256":"bb","receipt_sha256":"cc","outcome":"completed"}`, true},
+		"completed":           {completed, true},
+		"incomplete":          {`{"outcome":"completed"}`, false},
+		"authorization":       {strings.Replace(completed, a, "aa", 1), false},
+		"plan":                {strings.Replace(completed, b, "bb", 1), false},
+		"receipt":             {strings.Replace(completed, c, "cc", 1), false},
+		"duplicate":           {`{"outcome":"rolled_back",` + completed[1:], false},
+		"alias":               {strings.Replace(completed, "outcome", "Outcome", 1), false},
+		"unknown":             {`{"extra":true,` + completed[1:], false},
+		"reordered":           {`{"outcome":"completed",` + strings.Split(completed[1:], `,"outcome"`)[0] + "}", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := floorDir(t)
@@ -120,7 +130,7 @@ func TestSecurityFloorPendingUpgradeDefersRaise(t *testing.T) {
 	}
 	// A pending record the agent cannot read (another owner's mode) defers too.
 	dir := floorDir(t)
-	writePrivate(t, filepath.Join(dir, ServiceUpgradePendingFile), `{"outcome":"completed"}`, 0644)
+	writePrivate(t, filepath.Join(dir, ServiceUpgradePendingFile), completed, 0644)
 	if s, _ := observeSecurityFloor(dir, 2); !s.Deferred || s.Raised || floorOnDisk(t, dir) != "" {
 		t.Fatalf("unreadable pending record raised: %+v", s)
 	}
@@ -128,6 +138,25 @@ func TestSecurityFloorPendingUpgradeDefersRaise(t *testing.T) {
 	os.Remove(filepath.Join(dir, ServiceUpgradePendingFile))
 	if s, _ := observeSecurityFloor(dir, 2); !s.Raised || s.Floor != 2 {
 		t.Fatalf("raise after the window closed: %+v", s)
+	}
+}
+
+func TestSecurityFloorLateUpgrade(t *testing.T) {
+	dir := floorDir(t)
+	const prior = `{"version":1,"epoch":1}` + "\n"
+	writePrivate(t, filepath.Join(dir, SecurityFloorFile), prior, 0600)
+	securityFloorBeforeRename = func() error {
+		writePrivate(t, filepath.Join(dir, ServiceUpgradePendingFile), "{}", 0400)
+		return nil
+	}
+	t.Cleanup(func() { securityFloorBeforeRename = nil })
+	status, err := observeSecurityFloor(dir, 2)
+	if err != nil || !status.Deferred || status.Raised || status.Floor != 1 || floorOnDisk(t, dir) != prior {
+		t.Fatal(status, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		t.Fatal("temporary floor survived refusal", err)
 	}
 }
 

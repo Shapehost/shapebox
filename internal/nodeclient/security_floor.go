@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/shapehost/shapebox/internal/securityepoch"
+	"github.com/shapehost/shapebox/internal/upgradegrant"
 )
 
 // Node security floor, slice A2 of docs/design/release-anti-rollback.md (REL-05),
@@ -22,7 +23,7 @@ import (
 //
 // The agent raises the file to its own epoch, and never lowers it, only when no node
 // service upgrade is in its window (§3.2): while service-upgrade-pending.json (INS-01
-// §3.7) exists without the outcome "completed", the agent checks but does not raise.
+// §3.7) exists without a valid completion report, the agent checks but does not raise.
 // INS-01 treats a pending file in any form, even empty or undecodable, as reopened, so
 // such a file defers the raise too. An automatic rollback of that upgrade therefore
 // never meets a raised floor.
@@ -121,7 +122,7 @@ func readSecurityFloorAt(root *os.File) (int, error) {
 }
 
 // upgradeWindowOpenAt reports whether a pending upgrade record defers a raise:
-// it exists in any form and does not carry the outcome "completed". It is
+// only a valid terminal report can close an existing window. The record is
 // checked and read below the pinned state directory.
 func upgradeWindowOpenAt(root *os.File) bool {
 	if _, e := lstatJournalAt(root, ServiceUpgradePendingFile); errors.Is(e, os.ErrNotExist) {
@@ -131,18 +132,15 @@ func upgradeWindowOpenAt(root *os.File) bool {
 	if e != nil {
 		return true
 	}
-	var pending struct {
-		Outcome *string `json:"outcome"`
-	}
-	if json.Unmarshal(data, &pending) != nil || pending.Outcome == nil {
-		return true
-	}
-	return *pending.Outcome != "completed"
+	_, completed := upgradegrant.ParseTerminal(data)
+	return !completed
 }
 
 // securityFloorBeforeRename, when set (tests only), runs after the temporary record
 // is written and synced and before the rename; its error stands for a crash there.
 var securityFloorBeforeRename func() error
+
+var errFloorDeferred = errors.New("upgrade window opened before floor publication")
 
 // writeSecurityFloorAt installs the record atomically below the pinned state
 // directory: a crash leaves the old record or the new one, never a partial
@@ -152,7 +150,19 @@ func writeSecurityFloorAt(root *os.File, epoch int) error {
 	if e != nil {
 		return e
 	}
-	return replaceStateRecordAt(root, ".security-floor-*", SecurityFloorFile, data, securityFloorBeforeRename)
+	return replaceStateRecordAt(root, ".security-floor-*", SecurityFloorFile, data, func() error {
+		if securityFloorBeforeRename != nil {
+			if err := securityFloorBeforeRename(); err != nil {
+				return err
+			}
+		}
+		// Sync may block. Check again under the same directory pin. The service
+		// owner must still exclude concurrent changes through rename.
+		if upgradeWindowOpenAt(root) {
+			return errFloorDeferred
+		}
+		return nil
+	})
 }
 
 // observeSecurityFloor checks the compiled epoch against the floor and raises the
@@ -183,6 +193,10 @@ func observeSecurityFloor(dir string, epoch int) (SecurityFloorStatus, error) {
 		return s, nil
 	}
 	if e = writeSecurityFloorAt(root, epoch); e != nil {
+		if errors.Is(e, errFloorDeferred) {
+			s.Deferred = true
+			return s, nil
+		}
 		return s, fmt.Errorf("security floor not raised: %w", e)
 	}
 	s.Floor, s.Raised = epoch, true
