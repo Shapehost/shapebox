@@ -67,7 +67,7 @@ func verifyPreparedDamageTarget(ctx context.Context, p Profile, cmd CheckpointDa
 
 // Only the private handoff takes the target lifecycle lock. All pins
 // remain borrowed for the duration of the callback.
-type preparedDamageConsumer func(*os.File, int, [2]coldDiskPin, func() error, func(time.Time, time.Time) error) error
+type preparedDamageConsumer func(*os.File, int, [2]coldDiskPin, func(*damageSpawnCheck) error, func(time.Time, time.Time) error) error
 
 // This is evidence of a possible launch, never proof that a process
 // started or permission to try again. Store no reusable credential.
@@ -166,7 +166,7 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 	// Only this call can acquire the eighth record. Never populate its
 	// pin from a record left by an interrupted predecessor.
 	var launch damageRecordPin
-	check := func() error {
+	check := func(spawn *damageSpawnCheck) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -218,6 +218,9 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 			if e != nil || !journalPrivateDirectory(st) || !sameColdDirectory(fd, fds[i]) {
 				return ErrRecoveryRequired
 			}
+			if spawn != nil {
+				continue
+			}
 			count := 1
 			if i == 0 || i == len(walk)-1 {
 				count = 2
@@ -226,9 +229,18 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 				return ErrRecoveryRequired
 			}
 		}
+		if spawn != nil {
+			o := spawn.owner
+			if !launch.valid() || spawn.lifetime == nil || spawn.lifetime.Err() != nil || spawn.files == nil || o.OperationID != id || o.CommandSHA256 != hash || o.ProfileSHA256 != prepared.ProfileSHA256 || o.BootID != prepared.BootID || !spawn.files.ownedBy(o) || !sameColdDirectory(ws, spawn.files.dirs[0]) {
+				return ErrRecoveryRequired
+			}
+			if err := spawn.files.current(spawn.lifetime); err != nil {
+				return err
+			}
+		}
 		return ctx.Err()
 	}
-	if err = check(); err != nil {
+	if err = check(nil); err != nil {
 		return err
 	}
 	jail := fds[len(fds)-1]
@@ -243,8 +255,8 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 			return ErrRecoveryRequired
 		}
 	}
-	recheck := func() error {
-		if err := check(); err != nil {
+	recheck := func(spawn *damageSpawnCheck) error {
+		if err := check(spawn); err != nil {
 			return err
 		}
 		if !pins[0].current(jail) || !pins[1].current(jail) {
@@ -252,7 +264,7 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 		}
 		return ctx.Err()
 	}
-	if err := recheck(); err != nil || use == nil {
+	if err := recheck(nil); err != nil || use == nil {
 		return err
 	}
 	publish := func(issued, expires time.Time) error {
@@ -272,7 +284,7 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 		if !launch.valid() {
 			return ErrRecoveryRequired
 		}
-		return recheck()
+		return recheck(nil)
 	}
 	return use(root, jail, pins, recheck, publish)
 }

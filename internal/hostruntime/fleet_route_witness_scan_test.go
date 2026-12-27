@@ -27,8 +27,8 @@ import (
 //	acct accounting by owner route (R9)
 //	self the retired-route reader itself
 var fleetRouteIndexSites = map[string]string{
-	"checkpoint_damage_lookup_linux.go inspectPreparedDamage source.StartOperationID":                "C",
-	"checkpoint_damage_lookup_linux.go inspectPreparedDamage resume.Identity.OperationID":            "C",
+	"checkpoint_damage_lookup_linux.go inspectPreparedDamage source.StartOperationID":               "C",
+	"checkpoint_damage_lookup_linux.go inspectPreparedDamage resume.Identity.OperationID":           "C",
 	"fleet_journal.go checkFleetOwnersAt id":                                                        "C",
 	"fleet_damage_reservations.go damageReservationAt source.StartOperationID":                      "C",
 	"checkpoint_damage_claim_linux.go claimDamageSuccessor resume.Manifest.Source.StartOperationID": "C",
@@ -184,7 +184,7 @@ func routeMapNames(fn *ast.FuncDecl) map[string]bool {
 		if !ok {
 			return true
 		}
-		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "entries" && len(call.Args) == 0 || sel.Sel.Name == "entriesAt" && len(call.Args) == 1) {
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "entries" && len(call.Args) == 0 || sel.Sel.Name == "entriesAt" && len(call.Args) >= 1) {
 			if id, ok := as.Lhs[0].(*ast.Ident); ok {
 				names[id.Name] = true
 			}
@@ -429,5 +429,48 @@ func TestFleetRouteRetirementHasNoProductCaller(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// No ordinary route scan can provide its own exception for a held
+// workspace. Count constructors as well as calls to the staged reader.
+func damageStageSites(n ast.Node) (calls, constructors int) {
+	ast.Inspect(n, func(node ast.Node) bool {
+		switch v := node.(type) {
+		case *ast.CallExpr:
+			if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "entriesAt" && len(v.Args) > 1 {
+				calls++
+			}
+		case *ast.CompositeLit:
+			if id, ok := v.Type.(*ast.Ident); ok && id.Name == "damageFleetStage" {
+				constructors++
+			}
+		}
+		return true
+	})
+	return
+}
+
+func TestDamageFleetStageCallerGuard(t *testing.T) {
+	snippet, err := parser.ParseExpr("f.entriesAt(dir, &damageFleetStage{})")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls, literals := damageStageSites(snippet); calls != 1 || literals != 1 {
+		t.Fatal("missed staged route reader")
+	}
+	var found bool
+	for _, h := range hostruntimeFuncs(t) {
+		calls, literals := damageStageSites(h.fn.Body)
+		if calls == 0 && literals == 0 {
+			continue
+		}
+		if h.file != "checkpoint_damage_lookup_linux.go" || h.fn.Name.Name != "inspectPreparedDamage" || calls != 1 || literals != 1 || found {
+			t.Errorf("unexpected staged route reader in %s %s", h.file, h.fn.Name.Name)
+		}
+		found = true
+	}
+	if !found {
+		t.Fatal("missing staged route check")
 	}
 }

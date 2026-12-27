@@ -121,7 +121,14 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 // (at most 2048 entries, refused before any record is read) through a fresh
 // descriptor of it, so the held descriptor's offset never moves, and read and
 // made durable below it (SEC-86).
-func (f *PersistentFleet) entriesAt(dir *os.File) (map[string]fleetEntry, error) {
+func (f *PersistentFleet) entriesAt(dir *os.File, staged ...*damageFleetStage) (map[string]fleetEntry, error) {
+	var stage *damageFleetStage
+	if len(staged) > 1 {
+		return nil, ErrRecoveryRequired
+	}
+	if len(staged) == 1 {
+		stage = staged[0]
+	}
 	result := map[string]fleetEntry{}
 	list, e := openJournalBeneath(dir, ".")
 	if e != nil {
@@ -162,7 +169,7 @@ func (f *PersistentFleet) entriesAt(dir *os.File) (map[string]fleetEntry, error)
 	// fleet descriptor and reject collisions with any live identity.
 	// Leave held workspaces out of result so ordinary lookups cannot
 	// construct managers for them or treat them as pending starts.
-	if err := f.checkFleetOwnersAt(dir, files, result); err != nil {
+	if err := f.checkFleetOwnersAt(dir, files, result, stage); err != nil {
 		return nil, err
 	}
 	uids := map[uint32]string{}
@@ -341,7 +348,15 @@ func newFleetManager(ctx context.Context, p Profile, check func(Profile) error) 
 	return newPersistentManagerWith(ctx, p, check)
 }
 
-func (f *PersistentFleet) checkFleetOwnersAt(dir *os.File, files []os.DirEntry, entries map[string]fleetEntry) error {
+// Only the current guarded launch can account for its staged workspace.
+// The reservation remains mandatory and never enters the route index.
+type damageFleetStage struct {
+	id     string
+	root   *os.File
+	verify func() error
+}
+
+func (f *PersistentFleet) checkFleetOwnersAt(dir *os.File, files []os.DirEntry, entries map[string]fleetEntry, stage *damageFleetStage) error {
 	var held map[string]bool
 	for _, file := range files {
 		if !file.IsDir() {
@@ -362,9 +377,28 @@ func (f *PersistentFleet) checkFleetOwnersAt(dir *os.File, files []os.DirEntry, 
 				return err
 			}
 		}
-		if !held[id] || !heldDamageWorkspace(dir, id) {
+		if !held[id] {
 			return ErrRecoveryRequired
 		}
+		if stage != nil && stage.id == id {
+			if stage.root == nil || stage.verify == nil || sameJournalEntry(dir, id, stage.root) != nil {
+				return ErrRecoveryRequired
+			}
+			if err := stage.verify(); err != nil {
+				return err
+			}
+			if sameJournalEntry(dir, id, stage.root) != nil {
+				return ErrRecoveryRequired
+			}
+			stage = nil
+			continue
+		}
+		if !heldDamageWorkspace(dir, id) {
+			return ErrRecoveryRequired
+		}
+	}
+	if stage != nil {
+		return ErrRecoveryRequired
 	}
 	return nil
 }

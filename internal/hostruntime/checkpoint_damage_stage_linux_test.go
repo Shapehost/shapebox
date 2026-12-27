@@ -113,13 +113,16 @@ func TestDamageStagePins(t *testing.T) {
 	}
 }
 
-func checkDamageStageAuthorization(t *testing.T, ctx context.Context, stage *damageStage, fc, fault string) {
+func damageStageSession(t *testing.T, stage *damageStage, o PersistentOwnership) (*persistentSession, PersistentContainment) {
 	t.Helper()
-	_, o := ownershipFixture(t)
 	p := stage.p
 	id := stage.id
 	o.OperationID = id
 	o.ProfileSHA256 = profileHash(p)
+	o.RuntimeUID, o.RuntimeGID = p.UID, p.GID
+	o.RuntimeProfileSHA256 = p.RuntimeShape().SHA256()
+	o.NetworkMode = persistentNetworkMode(p)
+	maximum := p.RuntimeShape().DiskMiB << 20
 	var err error
 	must := func(e error) {
 		t.Helper()
@@ -131,9 +134,9 @@ func checkDamageStageAuthorization(t *testing.T, ctx context.Context, stage *dam
 	must(err)
 	o.Jail, _, err = ownershipObjectFD(stage.dirs[6])
 	must(err)
-	o.RootDisk, o.RootSize, err = ownershipDiskAt(stage.dirs[6], "root.ext4", p.UID, p.GID, 1024)
+	o.RootDisk, o.RootSize, err = ownershipDiskAt(stage.dirs[6], "root.ext4", p.UID, p.GID, maximum)
 	must(err)
-	o.DataDisk, o.DataSize, err = ownershipDiskAt(stage.dirs[6], "data.ext4", p.UID, p.GID, 1024)
+	o.DataDisk, o.DataSize, err = ownershipDiskAt(stage.dirs[6], "data.ext4", p.UID, p.GID, maximum)
 	must(err)
 	hash, err := o.SHA256()
 	must(err)
@@ -143,8 +146,22 @@ func checkDamageStageAuthorization(t *testing.T, ctx context.Context, stage *dam
 		writeUnspawnedFixtureRecord(t, p.Workspace, id+suffix, record)
 	}
 	session := &persistentSession{p: p, id: id, ownership: o, unspawned: true, unspawnedRecord: &u}
+	return session, c
+}
+
+func checkDamageStageAuthorization(t *testing.T, ctx context.Context, stage *damageStage, fc, fault string) {
+	t.Helper()
+	_, o := ownershipFixture(t)
+	session, c := damageStageSession(t, stage, o)
+	p, id := stage.p, stage.id
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
 	called := false
-	err = session.guardDamageSpawn(c, stage, func(context.Context) error {
+	err := session.guardDamageSpawn(c, stage, func(context.Context) error {
 		called = true
 		switch fault {
 		case "guard_replaced":

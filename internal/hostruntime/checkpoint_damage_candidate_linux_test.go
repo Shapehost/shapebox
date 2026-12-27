@@ -19,7 +19,7 @@ import (
 )
 
 func TestCheckpointDamageCandidate(t *testing.T) {
-	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest", "launch", "launch_missing_manifest", "launch_file", "launch_directory", "launch_replaced", "after_claim", "after_workspace", "replace_claim", "fake_route"} {
+	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest", "launch", "launch_missing_manifest", "launch_staged", "launch_staged_missing_manifest", "launch_file", "launch_directory", "launch_replaced", "after_claim", "after_workspace", "replace_claim", "fake_route"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			f := newDamageFenceFixture(t, false)
@@ -46,7 +46,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 				if err := os.WriteFile(f.dir()+".provenance.json", []byte("{}"), 0600); err != nil {
 					t.Fatal(err)
 				}
-			} else if kind == "claim_missing_manifest" || kind == "launch_missing_manifest" {
+			} else if strings.HasSuffix(kind, "missing_manifest") {
 				if err := os.Remove(filepath.Join(f.dir(), "manifest.json")); err != nil {
 					t.Fatal(err)
 				}
@@ -1022,8 +1022,78 @@ func checkDamageInterruption(t *testing.T, f damageFenceFixture, cmd CheckpointD
 	}
 }
 
+// This fixture reaches the final contained spawn guard with the actual
+// disks, fleet reservations and grant. It never starts a process.
+func checkStagedDamageHandoff(t *testing.T, action context.Context, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, p Profile, check func(context.Context) error) error {
+	t.Helper()
+	id := cmd.Candidate.Identity.OperationID
+	stage, err := newDamageStage(p, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stage.close()
+	// The inventory profile uses a placeholder image path. Its original
+	// work and jail files contain the exact bytes with the pinned digests.
+	sourceID := f.resume.Manifest.Source.StartOperationID
+	source := filepath.Join(f.root, "fleet", f.owner, "persistent-disks", sourceID)
+	work := filepath.Join(p.Workspace, "persistent-disks", id)
+	copyCtx := stage.copyContext(action)
+	copyFile := func(a Artifact, src, dst string, mode os.FileMode, uid, gid uint32) {
+		t.Helper()
+		// Resolve the placeholder only in this test's input table. The
+		// profile, destination and digest remain bound to the claim.
+		stage.files[dst].artifact.Path = src
+		a.Path = src
+		if err := copyPinned(copyCtx, a, dst, mode, uid, gid); err != nil {
+			t.Fatal("staging", dst, err)
+		}
+	}
+	copyFile(p.Firecracker, filepath.Join(source, "firecracker"), filepath.Join(work, "firecracker"), 0555, 0, 0)
+	copyFile(p.Jailer, filepath.Join(source, "jailer"), filepath.Join(work, "jailer"), 0555, 0, 0)
+	for _, item := range bootArtifacts(p) {
+		if item.name == "vmlinux" || item.name == "initrd" {
+			src := filepath.Join(source, "jails", "firecracker", sourceID, "root", item.name)
+			dst := filepath.Join(work, "jails", "firecracker", id, "root", item.name)
+			copyFile(item.a, src, dst, 0600, p.UID, p.GID)
+		}
+	}
+
+	_, o := ownershipFixture(t)
+	o.CommandSHA256 = cmd.SHA256()
+	o.BootID = f.resume.Manifest.Compatibility.HostBootID
+	o.PreparedAtUTC = time.Now().UTC()
+	session, c := damageStageSession(t, stage, o)
+	var escaped context.Context
+	called := false
+	err = session.guardDamageSpawn(c, stage, func(ctx context.Context) error {
+		called = true
+		escaped = context.WithoutCancel(ctx)
+		if err := check(action); err == nil {
+			t.Fatal("ordinary check admitted a staged target")
+		}
+		if err := check(ctx); err != nil {
+			t.Fatal("staged capacity", err)
+		}
+		f.fleet.limits.DiskMiB--
+		err := check(ctx)
+		f.fleet.limits.DiskMiB++
+		if !errors.Is(err, ErrBusy) {
+			t.Fatal("staged disk limit", err)
+		}
+		return check(ctx)
+	})(action)
+	if !called || err != nil || session.unspawned {
+		t.Fatalf("staged guard called=%v unspawned=%v err=%v", called, session.unspawned, err)
+	}
+	if err := check(escaped); err == nil {
+		t.Fatal("staged authorization escaped its callback")
+	}
+	return nil
+}
+
 func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, grant damageGrantRequest, target Profile, kind string) {
 	ctx := t.Context()
+	staged := strings.HasPrefix(kind, "launch_staged")
 	fleet := f.fleet
 	root, err := os.Open(target.Workspace)
 	if err != nil {
@@ -1052,7 +1122,7 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 			during()
 		}
 		return g, nil
-	}, use: func(action context.Context, p Profile, workspace *os.File, jail int, pins [2]coldDiskPin, check func() error) error {
+	}, use: func(action context.Context, p Profile, workspace *os.File, jail int, pins [2]coldDiskPin, check func(context.Context) error) error {
 		uses++
 		borrowed = pins[0].file
 		raw, e := os.ReadFile(launchPath)
@@ -1067,7 +1137,7 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 			if e = os.Rename(launchPath+".new", launchPath); e != nil {
 				t.Fatal(e)
 			}
-			return check()
+			return check(action)
 		}
 		if _, ok := action.Deadline(); !ok || profileHash(p) != profileHash(target) || !sameColdDirectory(int(workspace.Fd()), int(root.Fd())) || !pins[0].current(jail) || !pins[1].current(jail) {
 			t.Fatal("unbound handoff")
@@ -1078,15 +1148,18 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 			}
 			t.Fatal("unlocked target", e)
 		}
-		if err := check(); err != nil {
+		if err := check(action); err != nil {
 			t.Fatal("live recheck", err)
 		}
 		revoked = true
-		if check() == nil {
+		if check(action) == nil {
 			t.Fatal("revocation ignored")
 		}
 		revoked = false
-		return check()
+		if err := check(action); err != nil || !staged {
+			return err
+		}
+		return checkStagedDamageHandoff(t, action, f, cmd, p, check)
 	}}
 	run := func(call context.Context, change func(), want error, n int) {
 		t.Helper()
@@ -1148,7 +1221,11 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 			t.Fatal("retried launch", e, calls, uses)
 		}
 		routes, e := fresh.entries()
-		if e != nil {
+		if staged {
+			if !errors.Is(e, ErrRecoveryRequired) || fresh.managers[cmd.Candidate.Identity.OperationID] != nil {
+				t.Fatal("reopened staged target", e)
+			}
+		} else if e != nil {
 			t.Fatal(e)
 		}
 		if _, ok := routes[cmd.Candidate.Identity.OperationID]; ok {

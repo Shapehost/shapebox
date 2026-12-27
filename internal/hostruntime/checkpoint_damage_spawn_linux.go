@@ -9,6 +9,13 @@ import (
 	"os"
 )
 
+type damageSpawnKey struct{}
+type damageSpawnCheck struct {
+	files    *damageStage
+	owner    PersistentOwnership
+	lifetime context.Context
+}
+
 // Only a guarded, contained boot uses this path. Its workspace belongs
 // to one recovery attempt. Ordinary transition settlement must never
 // drain it, even if a record disappears during authorization.
@@ -39,7 +46,9 @@ func (s *persistentSession) guardDamageSpawn(c PersistentContainment, files *dam
 			if err := files.check(ctx); err != nil {
 				return err
 			}
-			return guard(ctx)
+			scope, cancel := context.WithCancel(ctx)
+			defer cancel()
+			return guard(context.WithValue(scope, damageSpawnKey{}, &damageSpawnCheck{files, s.ownership, scope}))
 		}, func(dir *os.File, pin damageRecordPin) error {
 			if err := current(); err != nil {
 				return err

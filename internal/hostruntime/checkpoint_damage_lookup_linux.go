@@ -24,7 +24,7 @@ func (f *PersistentFleet) lookupPreparedDamage(ctx context.Context, cmd Checkpoi
 type preparedDamageHandoff struct {
 	trust   func() damageGrantTrust
 	request damageGrantRequest
-	use     func(context.Context, Profile, *os.File, int, [2]coldDiskPin, func() error) error
+	use     func(context.Context, Profile, *os.File, int, [2]coldDiskPin, func(context.Context) error) error
 }
 
 func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd CheckpointDamageRecoveryCommand,
@@ -63,7 +63,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 	var exit checkpoint.ExitProof
 	var first snapshot
 	id := cmd.Candidate.Identity.OperationID
-	check := func(call context.Context) error {
+	check := func(call context.Context, stage *damageFleetStage) error {
 		if err := call.Err(); err != nil {
 			return err
 		}
@@ -75,7 +75,15 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 			return err
 		}
 		defer fleet.Close()
-		routes, err := f.entriesAt(fleet)
+		if stage != nil {
+			if err = f.rootHistoryAdmission(); err != nil {
+				return err
+			}
+			if names, e := listJournalAt(fleet, 2048); e != nil || len(names) >= 2048 {
+				return ErrRecoveryRequired
+			}
+		}
+		routes, err := f.entriesAt(fleet, stage)
 		if err != nil {
 			return err
 		}
@@ -161,7 +169,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 		}
 		return call.Err()
 	}
-	if err = f.withDamageFleetLock(func() error { return check(call) }); err != nil {
+	if err = f.withDamageFleetLock(func() error { return check(call, nil) }); err != nil {
 		return err
 	}
 	current, err := observe(call, m.p)
@@ -169,8 +177,12 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 		return err
 	}
 	if handoff != nil {
-		return withPinnedPreparedDamageTarget(call, target, cmd, current, first.record, func(root *os.File, jail int, pins [2]coldDiskPin, pinned func() error, publish func(time.Time, time.Time) error) error {
-			validate := func(ctx context.Context) error {
+		return withPinnedPreparedDamageTarget(call, target, cmd, current, first.record, func(root *os.File, jail int, pins [2]coldDiskPin, pinned func(*damageSpawnCheck) error, publish func(time.Time, time.Time) error) error {
+			validate := func(ctx context.Context, spawn *damageSpawnCheck) error {
+				var stage *damageFleetStage
+				if spawn != nil {
+					stage = &damageFleetStage{id, root, func() error { return pinned(spawn) }}
+				}
 				if err := ctx.Err(); err != nil {
 					return err
 				}
@@ -187,7 +199,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 				if !ColdCompatibilityMatches(resume.Manifest.Compatibility, live) {
 					return ErrRecoveryRequired
 				}
-				if err = f.withDamageFleetLock(func() error { return check(ctx) }); err != nil {
+				if err = f.withDamageFleetLock(func() error { return check(ctx, stage) }); err != nil {
 					return err
 				}
 				store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
@@ -198,12 +210,12 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 				if err = store.VerifyDamageSourceExit(checkpoint.ReadOnlyContext(ctx), resume.Manifest, cmd.Candidate.Fence.Diagnosis, exit); err != nil {
 					return err
 				}
-				if err = pinned(); err != nil {
+				if err = pinned(spawn); err != nil {
 					return err
 				}
 				return ctx.Err()
 			}
-			if err := validate(call); err != nil {
+			if err := validate(call, nil); err != nil {
 				return err
 			}
 			wait, cancel := context.WithTimeout(call, executiongrant.CheckpointMaxLifetime)
@@ -227,8 +239,12 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 			}
 			action, stop := context.WithDeadline(call, grant.Payload.ExpiresAt)
 			defer stop()
-			authorized := func() error {
-				if err := validate(action); err != nil {
+			authorized := func(request context.Context) error {
+				if err := request.Err(); err != nil {
+					return err
+				}
+				spawn, _ := request.Value(damageSpawnKey{}).(*damageSpawnCheck)
+				if err := validate(action, spawn); err != nil {
 					return err
 				}
 				if err := verify(); err != nil {
@@ -236,13 +252,13 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 				}
 				return action.Err()
 			}
-			if err = authorized(); err != nil {
+			if err = authorized(action); err != nil {
 				return err
 			}
 			// Serialize the final capacity and route slot check with the
 			// exclusive publication. Do not retain the fleet lock for use.
 			err = f.withDamageFleetLock(func() error {
-				if err := check(action); err != nil {
+				if err := check(action, nil); err != nil {
 					return err
 				}
 				if err := f.rootHistoryAdmission(); err != nil {
@@ -261,7 +277,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 				if err != nil || len(names) >= 2048 {
 					return ErrRecoveryRequired
 				}
-				if err = pinned(); err != nil {
+				if err = pinned(nil); err != nil {
 					return err
 				}
 				if err = verify(); err != nil {
@@ -275,7 +291,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 			if err != nil {
 				return err
 			}
-			if err = authorized(); err != nil {
+			if err = authorized(action); err != nil {
 				return err
 			}
 			if err = handoff.use(action, target, root, jail, pins, authorized); err != nil {
@@ -287,5 +303,5 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 	if err = verifyPreparedDamageTarget(call, target, cmd, current, first.record); err != nil {
 		return err
 	}
-	return f.withDamageFleetLock(func() error { return check(call) })
+	return f.withDamageFleetLock(func() error { return check(call, nil) })
 }
