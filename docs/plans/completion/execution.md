@@ -15101,3 +15101,16 @@ forced restart sets. The [systemd v255 formatter](https://github.com/systemd/sys
 prints numeric statuses and includes empty sets with `--all`. Hosted
 execution of the temporary unit checks and the soak regressions remains
 pending. No installed takeover or revocation is claimed.
+
+### 27 December 2026 · Hosted provider and Android verification
+
+At `61de684acedbe50e85f4a372c9060a6baa751ef1` the
+[Python suite](https://github.com/Shapehost/shapebox/actions/runs/52067409519/job/160994146955)
+passed 55 LW9 lab tooling tests, 39 Android acceptance observer tests
+and five Android observer inventory tests with zero skips in those files.
+The [unit job](https://github.com/Shapehost/shapebox/actions/runs/52067409519/job/160994146848)
+passed the Android acceptance package, the named fork operation binding
+test and all seven Python observer exposure cases. This revision includes
+`b9a3b3fb5` and `39698d47f`. It predates the new pilot stop and complete
+cleanup checks. Independent provider readback, installed fork behavior
+and the 100-cycle run remain unverified.
