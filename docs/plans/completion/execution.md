@@ -14886,3 +14886,28 @@ S04 still requires independent custody and the original installation
 records. S08 still requires exclusive installed ownership. M0-10 still
 requires a matched build and a successful two-cycle pilot before 100
 managed cycles.
+
+### 27 December · Stop journal readback and creation timing
+
+The [isolated job](https://github.com/Shapehost/shapebox/actions/runs/52060982283/job/160973709583)
+at `6b3a2faba` passed disk sync and six joint approval cases including
+exit after the work directory sync. That run preceded publication.
+Through `996e03a6c` two more cases exit after syncing the intent or
+terminal entry. A fresh process in the same disposable container must
+take the workspace lock and read the matching journal bytes. PostgreSQL
+must retain the pending stop and all reservations across readback.
+This checks process exit on tmpfs. Power loss, installed recovery and
+public retry remain outside the fixture.
+
+The launch path now checks cancellation during cgroup acquisition and
+between limit writes. Linux tests use temporary limit files. The
+[R8 procedure](../../runbooks/r8-fresh-install-drill.md) measures the
+observed interval through deletion and the final resource sweep against
+an independently supplied window. Hosted tests and installed proof for
+LNX-24 and LNX-25 remain pending.
+
+The [documentation check](https://github.com/Shapehost/shapebox/actions/runs/52065338157/job/160987540643)
+found a stale network witness citation. The four affected branches
+now cite the tracked empty-file policy. Provider and Android citations
+were also checked against their current source locations. No finding
+changed severity or disposition.
