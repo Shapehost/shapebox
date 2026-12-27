@@ -14633,8 +14633,9 @@ at `6dbbbd2f8` exposed shifted resilience citations, a disconnected
 operator flag path in the recovery CLI and stale soak, command and
 latency fixtures. The corrected branches restore citation targets,
 route legacy verification directly from the flag and give each
-successful workload its own label and cleanup. The replacement unit
-job for #1571 is pending. At `bc1294599` snapshot cleanup must precede
+successful workload its own label and cleanup. The [replacement unit job](https://github.com/Shapehost/shapebox/actions/runs/52058415944/job/160965542449)
+at `0344da993` passed the recovery CLI, resilience drill, docscheck and
+soak packages. At `bc1294599` snapshot cleanup must precede
 machine drain. Preserving one failed machine cannot hide another
 owner's failed cleanup. L11 still needs a continuous 72-hour recording.
 
@@ -14726,3 +14727,9 @@ pending uploads. A mixed pass returns immediately. The full journal case
 combines cancellation refusal with another project's collection.
 The multipart sweep still requires an idle poll. Hosted tests are pending.
 Installed fairness and independent provider evidence remain outstanding.
+
+At `a757bf9b6` deferred passes use a 15-second work budget and retain
+the normal one-minute reporting reserve. Tests require both the deadline
+and a combined collection error with the original refusals. These tests
+await CI. No latency guarantee follows from context deadlines. The SNP-01
+reference now points to paged assembly. Its status and severity are unchanged.
