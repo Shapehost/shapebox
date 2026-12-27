@@ -15725,3 +15725,13 @@ They do not demonstrate installed enforcement or verify the later
 recovery changes. The 11 listed Python failures on this revision
 comprise two historical release assumptions and nine macOS-only cases
 under the [runner policy](../../../scripts/ci/python-tests.sh).
+
+### 27 December 2026 · Writer and reservation lifetime
+
+CKP-10 at `1283c899f` and `db5f9aa3c` checks the [project writer request](../../design/checkpoint-damaged-recovery.md#project-writer-request)
+against the visible fence operation. Both PostgreSQL fixtures use the
+machine listing. The separate transaction at `127b7212d` probes writer
+membership, both disk charges, the fence and node capacity before and
+after rollback. Hosted execution remains pending. These checks cover
+a proposal only. The tenant action, durable admission, launch and
+recovery after interruption remain open.

@@ -944,3 +944,13 @@ the trusted node and current generation. A grant issued before the
 proposal cannot be used. The existing fence, resume and abort-based
 recovery scopes remain separate. No live signer or helper route issues
 or consumes the new command yet.
+
+### Project writer request
+
+The internal proposal checks the writer's project membership and
+machine ownership. The writer names the machine, the fence operation
+from the machine listing and one disk source, and acknowledges process
+loss. The control plane checks the current operation and obtains the
+receipt digest inside the transaction. No host receipt or manifest
+digest is required from the tenant. A successful proposal does not
+reserve compute, issue a grant or expose a restart action.
