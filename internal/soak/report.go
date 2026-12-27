@@ -866,6 +866,10 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 		}
 		checkCapacityEvidence(n, t, add)
 		rep.Capacity.checkInodes(n, t, add)
+		helper := helperPIDCheck(n, t)
+		if helper != nil {
+			add(*helper)
+		}
 		proc := processEvidence(n, t)
 		add(proc)
 		add(ratioCheck("scrape_failure_ratio", n, float64(failed)/float64(len(t.all)), tol.ScrapeFailure, true, ""))
@@ -916,7 +920,9 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 			add(Check{Name: "gc_pause_p99", Target: n, Status: statusOf(f <= tol.GCPauseP99Second), Final: f, Limit: "<= " + strconv.FormatFloat(tol.GCPauseP99Second, 'g', -1, 64) + "s"})
 		}
 		// Node leaks.
-		notAbove("helper_processes", "shapebox_node_helper_cgroup_pids", nil, tol.HelperPids)
+		if helper != nil && helper.Status == "pass" {
+			notAbove("helper_processes", helperPIDs, nil, tol.HelperPids)
+		}
 		checkFilesystems(n, t, tol.DiskFreeBytes, add)
 	}
 	// Reservation and hold leak checks exist only for a target exporting the

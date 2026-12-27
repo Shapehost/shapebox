@@ -36,6 +36,7 @@ const (
 // Nonfinite filesystem, accounting and incident values invalidate the scrape. Other
 // nonfinite values are dropped because JSON cannot carry them.
 type Sample struct {
+	InvalidHelperPIDs bool               `json:"invalid_helper_pids,omitempty"`
 	InvalidFilesystem bool               `json:"invalid_filesystem,omitempty"`
 	Time              time.Time          `json:"t"`
 	Target            string             `json:"target"`
@@ -251,6 +252,8 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 				}
 			}
 			switch v.Name {
+			case helperPIDs:
+				out.InvalidHelperPIDs = true
 			case "shapebox_node_filesystem_free_inodes", "shapebox_node_filesystem_free_bytes", "shapebox_node_filesystem_readable", "shapebox_node_filesystem_size_bytes":
 				out.InvalidFilesystem = true
 			case "shapebox_storage_holds", "shapebox_storage_holds_disk_mib":
@@ -276,6 +279,9 @@ func (s *Scraper) Scrape(ctx context.Context, t Target, phase string) Sample {
 	}
 	if out.Error != "" {
 		return out
+	}
+	if out.InvalidHelperPIDs {
+		delete(values, helperPIDs)
 	}
 	for i, invalid := range invalidProcess {
 		if invalid {
