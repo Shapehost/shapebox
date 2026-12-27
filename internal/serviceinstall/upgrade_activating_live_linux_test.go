@@ -38,6 +38,7 @@ StartLimitIntervalSec=5min
 StartLimitBurst=1
 [Service]
 Type=notify
+OOMPolicy=continue
 NotifyAccess=main
 Delegate=cpu memory pids
 User=root
@@ -166,7 +167,7 @@ ExecStart=/usr/bin/sleep 60
 	for pass := range 2 {
 		var raw []byte
 		for {
-			raw, err = command(ctx, ctl, "show", name, "--all", "--no-pager", "--property="+activeServiceProperties)
+			raw, err = command(ctx, ctl, "show", name, "--all", "--no-pager", "--property="+runningServiceProperties(helperUnitName))
 			if err != nil || ctx.Err() != nil {
 				t.Fatal("cannot inspect activating service")
 			}
@@ -184,6 +185,14 @@ ExecStart=/usr/bin/sleep 60
 			if value, ok := strings.CutPrefix(line, "MainPID="); ok {
 				pid, _ = strconv.Atoi(value)
 			}
+		}
+		policy, err := command(ctx, ctl, "show", name, "--no-pager", "--property="+helperPolicyFields)
+		if err != nil || !hasActivationField(policy, "ControlGroup=/system.slice/"+name) {
+			t.Fatal("temporary helper policy unavailable")
+		}
+		mappedPolicy := strings.Replace(string(policy), "ControlGroup=/system.slice/"+name+"\n", "ControlGroup="+helperMemoryCgroup+"\n", 1)
+		if err := verifyHelperMemoryValues([]byte(mappedPolicy), pid, 0, nil); err != nil {
+			t.Fatal(err)
 		}
 		group, err := boundedMemoryRead("/proc/" + strconv.Itoa(pid) + "/cgroup")
 		// Check both views independently. Keep collecting property diagnostics
@@ -249,7 +258,7 @@ func logActivationFields(t *testing.T, raw []byte) {
 			continue
 		}
 		switch key {
-		case "SendSIGKILL", "RemainAfterExit", "TimeoutStopUSec", "SuccessExitStatus", "RestartPreventExitStatus", "RestartForceExitStatus", "Restart", "RestartUSec", "KillMode", "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
+		case "OOMPolicy", "SendSIGKILL", "RemainAfterExit", "TimeoutStopUSec", "SuccessExitStatus", "RestartPreventExitStatus", "RestartForceExitStatus", "Restart", "RestartUSec", "KillMode", "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
 			"ExecMainCode", "ExecMainStatus", "Result", "NRestarts", "Job", "JobType", "Id", "Unit", "ControlPID", "MainPID", "ControlGroup", "InvocationID", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
 			t.Logf("%s=%q", key, value)
 		}

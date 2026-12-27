@@ -10,6 +10,13 @@ import (
 
 const activeServiceProperties = upgradeUnitProperties + ",Result,NRestarts,InvocationID,ExecMainStartTimestampMonotonic," + activePolicyProperties
 
+func runningServiceProperties(name string) string {
+	if name == helperUnitName {
+		return activeServiceProperties + ",OOMPolicy"
+	}
+	return activeServiceProperties
+}
+
 const activePolicyProperties = "Type,NotifyAccess,User,Group,Delegate,Restart,RestartUSec,KillMode,SuccessExitStatus,RestartPreventExitStatus,RestartForceExitStatus,SendSIGKILL,RemainAfterExit,TimeoutStopUSec"
 
 // A manual start can reset NRestarts. Pin the invocation and start time
@@ -41,7 +48,7 @@ func showRunningUpgradeUnit(ctx context.Context, unit string) ([]byte, error) {
 	if unit != nodeUnitName && unit != helperUnitName {
 		return showUpgradeUnit(ctx, unit)
 	}
-	return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+activeServiceProperties)
+	return command(ctx, "/usr/bin/systemctl", "show", unit, "--all", "--no-pager", "--property="+runningServiceProperties(unit))
 }
 
 // Preserve both process identities across a generation GET. The caller
