@@ -2,6 +2,9 @@ package machines
 
 import (
 	"context"
+	"database/sql/driver"
+	"errors"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -79,4 +82,36 @@ func TestPlacementRetryPreservesCommittedResponse(t *testing.T) {
 			t.Fatalf("calls=%d err=%v replayed=%t id=%q", calls, err, replayed, m.ID)
 		}
 	})
+}
+
+func TestPlacementDriverCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		failure     error
+		expire      bool
+		wantContext bool
+	}{
+		{"deadline", driver.ErrBadConn, true, true},
+		{"wrapped", fmt.Errorf("query: %w", driver.ErrBadConn), true, true},
+		{"live", driver.ErrBadConn, false, false},
+		{"capacity", ErrNoCapacity, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				calls := 0
+				_, _, err := retryContendedPlacement(ctx, 2*time.Second, func() (Machine, bool, error) {
+					calls++
+					if tc.expire {
+						<-ctx.Done()
+					}
+					return Machine{}, false, tc.failure
+				})
+				if calls != 1 || !errors.Is(err, tc.failure) || errors.Is(err, context.DeadlineExceeded) != tc.wantContext {
+					t.Fatalf("calls=%d err=%v", calls, err)
+				}
+			})
+		})
+	}
 }
