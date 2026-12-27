@@ -16469,3 +16469,21 @@ Hosted Linux must run `TestDamageStartupReceipt` across reopen. Require
 no accepted entry on 404, 409, a command digest, unapplied evidence or
 missing retention. Require one entry after valid delivery and retry.
 The startup worker, evidence submission and installed proof remain open.
+
+### 27 December 2026 · Recovery startup evidence submission
+
+The [store](../../../internal/machines/checkpoint_damage_result.go)
+now validates the stored checkpoint owner before locking the submitted
+machine. The first cross-node test could not distinguish the owner
+from a foreign node. After binding to the stored checkpoint, the
+PostgreSQL 16 matrix passed across 174 routes. The owner received
+409 for mismatched evidence and the foreign node received 403.
+Recovery admission through stop, lifecycle priority and request
+boundary tests passed. Dispatch and binding passed five runs under
+race. Linux amd64 node tests compiled and vet passed.
+
+Hosted Linux must run `TestDamageStartupSubmission` across reopen.
+Check unchanged bytes after a lost reply, refusal of a wrong digest,
+no ownership on storage alone, acceptance after application and no
+further posts after acceptance. The production helper still needs to
+queue the initial result. No installation or release gate changed.

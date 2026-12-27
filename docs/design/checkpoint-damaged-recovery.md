@@ -1148,7 +1148,7 @@ After storage, omit the operation from discovery and refuse preparation
 and new grants, including a lookup waiting on the fence. The source
 assignment remains suspended, the operation pending and all resources
 charged. A separate reconciliation step must establish the successor
-incarnation and runtime state. The node can look up an applied receipt. No submission route is enabled.
+incarnation and runtime state. Submission and applied receipt lookup use separate node routes.
 
 ### Verifying the successor assignment
 
@@ -1235,11 +1235,11 @@ are ignored for ownership and counted against the 1024 entry and 8 MiB
 limits. The writer reserves room for both names. A conflicting result,
 malformed entry or failed directory sync blocks use of the inventory.
 
-The private retry sweep rotates through up to 32 entries per pass,
+The lifecycle retry sweep rotates through up to 32 entries per pass,
 even with no ordinary assignments. It asks for desired state and
 requires the exact assignment and current operation before replaying
 a saved stop. It supplies no helper authority. The caller must bound
-the pass and separately handle missing proof. Initial startup delivery and admission capacity checks remain open.
+the pass and separately handle missing proof. Helper startup delivery and admission capacity checks remain open.
 
 ### Rechecking prepared disks during authorization
 
@@ -1594,3 +1594,26 @@ checks the local identity, full digest, assignment evidence and
 retained charges before publishing the accepted startup. Missing or
 conflicting responses leave the inventory unchanged. The lookup
 cannot submit evidence, apply an assignment or launch a process.
+
+### Delivering historical startup evidence
+
+The [submission worker](../../internal/nodeclient/checkpoint_damage_submission.go)
+reads canonical results from `damage-startup-outbox`. The outgoing
+filename prefix distinguishes these files from accepted owners even
+if the directories are swapped. Each directory has its own entry and
+byte bounds. Preserve staged files and all published results. A
+conflict between the two inventories blocks submission.
+
+With lifecycle reconciliation enabled, try one unresolved owner every
+30 seconds under a ten-second deadline. Rotate before sending. Post
+the exact result to `/v1/nodes/checkpoints/damage-startup`. The store
+authenticates the checkpoint owner and compares the stored machine and
+project before taking the machine lock. It requires a matching recovery
+command and prior authorization. Return the result digest only after
+commit. An exact retry preserves the original recording time.
+
+Storage leaves the source suspended and all charges held. Only a
+separate applied receipt can populate the accepted inventory. Skip
+already accepted results on subsequent sweeps. The helper still needs
+to supply the startup result to the outbox. Application scheduling,
+restart recovery and installed proof remain open.

@@ -250,7 +250,7 @@ func TestDamageStopDispatch(t *testing.T) {
 	ctx, cancel = context.WithCancel(t.Context())
 	defer cancel()
 	failures := 0
-	c.RunDamageStopWorker(ctx, func() { failures++; cancel() })
+	c.RunDamageRecoveryWorker(ctx, func() { failures++; cancel() })
 	if failures != 1 || len(c.damageStopQueue) != 1 || c.damageStopQueue[0] != b {
 		t.Fatal("failed owner blocked queue")
 	}

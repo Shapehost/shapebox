@@ -1377,3 +1377,13 @@ control plane returns 404. A pending recovery can return 409.
 Preserve the local startup result and retry the exact lookup after
 the upgrade or application. Neither response permits a second boot,
 release of a reservation or removal of retained evidence.
+
+### Recovery startup evidence submission
+
+The control plane needs schema 116 and the authenticated
+`/v1/nodes/checkpoints/damage-startup` route before evidence delivery.
+Keep both `damage-startup-outbox` and `damage-startups` with the node
+state during upgrades. A storage acknowledgement confirms historical
+evidence only. If the receipt lookup still returns 409, preserve both
+inventories and all reservations. Do not copy files between the
+directories or repeat the boot.

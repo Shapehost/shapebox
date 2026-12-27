@@ -567,8 +567,8 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunDamageStopWorker(workerCtx, observability.onWorkerError("checkpoint", func() {
-				fmt.Fprintln(os.Stderr, "Recovery shutdown incomplete. Retaining evidence for reconciliation.")
+			client.RunDamageRecoveryWorker(workerCtx, observability.onWorkerError("checkpoint", func() {
+				fmt.Fprintln(os.Stderr, "Checkpoint recovery incomplete. Retaining evidence for reconciliation.")
 			}))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()

@@ -142,12 +142,19 @@ func (c *Client) dispatchDamageStop(ctx context.Context) error {
 	return c.reconcileDamageStopLocked(ctx, r, helper)
 }
 
-// RunDamageStopWorker never treats a hint as authority. Recheck the
+// RunDamageRecoveryWorker never treats a hint as authority. Recheck the
 // local startup, desired assignment and signed grant on every attempt.
-func (c *Client) RunDamageStopWorker(ctx context.Context, onError func()) {
+func (c *Client) RunDamageRecoveryWorker(ctx context.Context, onError func()) {
+	var nextStartup time.Time
 	for ctx.Err() == nil {
 		if err := c.dispatchDamageStop(ctx); err != nil && ctx.Err() == nil && onError != nil {
 			onError()
+		}
+		if ctx.Err() == nil && !time.Now().Before(nextStartup) {
+			if err := c.retryDamageStartup(ctx); err != nil && ctx.Err() == nil && onError != nil {
+				onError()
+			}
+			nextStartup = time.Now().Add(30 * time.Second)
 		}
 		timer := time.NewTimer(2 * time.Second)
 		select {

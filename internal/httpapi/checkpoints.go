@@ -171,7 +171,7 @@ func isNodeCheckpointRoute(path string) bool {
 		return true
 	case "/v1/nodes/checkpoints/suspend-residue-next", "/v1/nodes/checkpoints/suspend-residue-authorize", "/v1/nodes/checkpoints/suspend-residue-complete":
 		return true
-	case "/v1/nodes/checkpoints/collect-authorize", "/v1/nodes/checkpoints/collect-complete", "/v1/nodes/checkpoints/cold-contained-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-complete", "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/resume-failure", "/v1/nodes/checkpoints/suspend-failure", "/v1/nodes/checkpoints/suspend-recovery-probe", "/v1/nodes/checkpoints/suspend-recovery-observed", "/v1/nodes/checkpoints/damage-probe", "/v1/nodes/checkpoints/damage-observed", "/v1/nodes/checkpoints/damage-startup-receipt", "/v1/nodes/checkpoints/suspend-abort-authorize", "/v1/nodes/checkpoints/suspend-abort-complete", "/v1/nodes/checkpoints/suspend-abort-refuse", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
+	case "/v1/nodes/checkpoints/collect-authorize", "/v1/nodes/checkpoints/collect-complete", "/v1/nodes/checkpoints/cold-contained-recovery-authorize", "/v1/nodes/checkpoints/cold-contained-recovery-complete", "/v1/nodes/checkpoints/discovery-cancellation", "/v1/nodes/checkpoints/cold-launch-recovery-authorize", "/v1/nodes/checkpoints/cold-launch-recovery-complete", "/v1/nodes/checkpoints/cold-disposal-authorize", "/v1/nodes/checkpoints/cold-disposal-complete", "/v1/nodes/checkpoints/cold-next", "/v1/nodes/checkpoints/cold-authorize", "/v1/nodes/checkpoints/cold-complete", "/v1/nodes/checkpoints/refusal-probe", "/v1/nodes/checkpoints/refusal-observed", "/v1/nodes/checkpoints/resume-failure", "/v1/nodes/checkpoints/suspend-failure", "/v1/nodes/checkpoints/suspend-recovery-probe", "/v1/nodes/checkpoints/suspend-recovery-observed", "/v1/nodes/checkpoints/damage-probe", "/v1/nodes/checkpoints/damage-observed", "/v1/nodes/checkpoints/damage-startup-receipt", "/v1/nodes/checkpoints/damage-startup", "/v1/nodes/checkpoints/suspend-abort-authorize", "/v1/nodes/checkpoints/suspend-abort-complete", "/v1/nodes/checkpoints/suspend-abort-refuse", "/v1/nodes/checkpoints/abort-authorize", "/v1/nodes/checkpoints/abort-complete", "/v1/nodes/checkpoints/recovery-probe", "/v1/nodes/checkpoints/recovery-observed", "/v1/nodes/checkpoints/cleanup-authorize", "/v1/nodes/checkpoints/cleanup-complete", "/v1/nodes/checkpoints/next", "/v1/nodes/checkpoints/discovery-authorize", "/v1/nodes/checkpoints/discovery-complete", "/v1/nodes/checkpoints/suspend-authorize", "/v1/nodes/checkpoints/suspend-complete", "/v1/nodes/checkpoints/resume-authorize", "/v1/nodes/checkpoints/resume-complete":
 		return true
 	}
 	return false
@@ -307,6 +307,19 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 			machineError(w, e)
 		} else {
 			writeJSON(w, 200, map[string]any{"probe": probe, "grant": grant})
+		}
+		return true
+	}
+	if r.URL.Path == "/v1/nodes/checkpoints/damage-startup" {
+		var in hostruntime.CheckpointDamageRecoveryResult
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		replay, err := h.machines.RecordDamageStartup(r.Context(), leaf, in)
+		if err != nil {
+			machineError(w, err)
+		} else {
+			writeJSON(w, 200, map[string]any{"result_sha256": in.SHA256(), "replay": replay})
 		}
 		return true
 	}

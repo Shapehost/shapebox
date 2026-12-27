@@ -285,3 +285,84 @@ func TestDamageStartupReceipt(t *testing.T) {
 		}()
 	}
 }
+
+func TestDamageStartupSubmission(t *testing.T) {
+	r := damageStopFixture(t)
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var posts, lookups atomic.Int32
+	open, root := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		switch q.URL.Path {
+		case "/v1/nodes/checkpoints/damage-startup":
+			got, e := io.ReadAll(q.Body)
+			if e != nil || !bytes.Equal(got, raw) {
+				t.Error("changed startup")
+				w.WriteHeader(400)
+				return
+			}
+			h := r.SHA256()
+			switch posts.Add(1) {
+			case 1:
+				w.WriteHeader(503)
+				return
+			case 2:
+				h = r.Status.CommandSHA256
+			}
+			json.NewEncoder(w).Encode(map[string]any{"result_sha256": h, "replay": true})
+		case "/v1/nodes/checkpoints/damage-startup-receipt":
+			if lookups.Add(1) == 1 {
+				w.WriteHeader(409)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"receipt": damageStartupAck(r)})
+		default:
+			t.Error("unexpected route", q.URL.Path)
+		}
+	}))
+	name := filepath.Join(root, damageStartupOutbox, "outgoing-"+r.Status.OperationID+"."+r.SHA256()+".json")
+	func() {
+		c := open()
+		defer c.Close()
+		if err := c.retryDamageStartup(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.queueDamageStartup(r); err != nil {
+			t.Fatal(err)
+		}
+		other := r
+		other.Runtime.PID++
+		if other.SHA256() == "" || c.queueDamageStartup(other) == nil || posts.Load() != 0 {
+			t.Fatal("changed startup")
+		}
+		if accepted, e := c.readDamageStartupsLocked(); e != nil || len(accepted) != 0 {
+			t.Fatal("outgoing owner accepted", e)
+		}
+	}()
+	for i := 1; i <= 5; i++ {
+		func() {
+			c := open()
+			defer c.Close()
+			e := c.retryDamageStartup(t.Context())
+			if (e == nil) != (i >= 4) || int(posts.Load()) != min(i, 4) || int(lookups.Load()) != min(max(i-2, 0), 2) {
+				t.Fatal(i, e, posts.Load(), lookups.Load())
+			}
+			accepted, e := c.readDamageStartupsLocked()
+			if e != nil || i < 4 && len(accepted) != 0 || i >= 4 && accepted[r.Status.OperationID].SHA256() != r.SHA256() {
+				t.Fatal("wrong acceptance", i, e)
+			}
+			if got, e := os.ReadFile(name); e != nil || !bytes.Equal(got, raw) {
+				t.Fatal("lost startup", e)
+			}
+		}()
+	}
+	if err := os.WriteFile(name, append(raw, ' '), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := open()
+	defer c.Close()
+	if c.retryDamageStartup(t.Context()) == nil || posts.Load() != 4 {
+		t.Fatal("accepted noncanonical record")
+	}
+}

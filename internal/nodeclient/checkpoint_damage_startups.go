@@ -15,6 +15,15 @@ import (
 )
 
 const damageStartupJournal = "damage-startups"
+const damageStartupOutbox = "damage-startup-outbox"
+
+func startupPrefix(journal string) string {
+	if journal == damageStartupOutbox {
+		return "outgoing-"
+	}
+	return ""
+}
+
 const damageStartupLimit = 8 << 20
 
 var pendingDamageStartup = regexp.MustCompile("^\\.pending-[0-9a-f]{16}$")
@@ -22,10 +31,14 @@ var pendingDamageStartup = regexp.MustCompile("^\\.pending-[0-9a-f]{16}$")
 // The caller holds lifecycleMu. The checkpoint queue prunes completed
 // entries, while these owners must survive until explicit retirement.
 func (c *Client) readDamageStartupsLocked() (map[string]hostruntime.CheckpointDamageRecoveryResult, error) {
+	return c.readStartupInventoryLocked(damageStartupJournal)
+}
+
+func (c *Client) readStartupInventoryLocked(journal string) (map[string]hostruntime.CheckpointDamageRecoveryResult, error) {
 	if c.lock == nil {
 		return nil, errors.New("closed recovery client")
 	}
-	dir, err := openCommandJournal(filepath.Join(c.cfg.StateDirectory, damageStartupJournal))
+	dir, err := openCommandJournal(filepath.Join(c.cfg.StateDirectory, journal))
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -33,11 +46,11 @@ func (c *Client) readDamageStartupsLocked() (map[string]hostruntime.CheckpointDa
 		return nil, err
 	}
 	defer dir.Close()
-	records, _, _, err := c.damageStartupsAt(dir)
+	records, _, _, err := c.damageStartupsAt(dir, journal)
 	return records, err
 }
 
-func (c *Client) damageStartupsAt(dir *os.File) (map[string]hostruntime.CheckpointDamageRecoveryResult, int, int, error) {
+func (c *Client) damageStartupsAt(dir *os.File, journal string) (map[string]hostruntime.CheckpointDamageRecoveryResult, int, int, error) {
 	local := c.nodeIdentity.Load()
 	entries, err := dir.ReadDir(1025)
 	if local == nil || *local == "" || len(entries) > 1024 || err != nil && !errors.Is(err, io.EOF) {
@@ -61,7 +74,7 @@ func (c *Client) damageStartupsAt(dir *os.File) (map[string]hostruntime.Checkpoi
 			continue
 		}
 		var r hostruntime.CheckpointDamageRecoveryResult
-		if decodeCommandFile(raw, &r) != nil || !r.ValidFor(r.Command) || r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID != *local || name != r.Status.OperationID+"."+r.SHA256()+".json" {
+		if decodeCommandFile(raw, &r) != nil || !r.ValidFor(r.Command) || r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID != *local || name != startupPrefix(journal)+r.Status.OperationID+"."+r.SHA256()+".json" {
 			return nil, 0, 0, errors.New("invalid accepted recovery")
 		}
 		canonical, err := json.Marshal(r)
@@ -84,6 +97,10 @@ func (c *Client) damageStartupsAt(dir *os.File) (map[string]hostruntime.Checkpoi
 func (c *Client) confirmDamageStartup(ctx context.Context, r hostruntime.CheckpointDamageRecoveryResult) error {
 	c.lifecycleMu.Lock()
 	defer c.lifecycleMu.Unlock()
+	return c.confirmDamageStartupLocked(ctx, r)
+}
+
+func (c *Client) confirmDamageStartupLocked(ctx context.Context, r hostruntime.CheckpointDamageRecoveryResult) error {
 	local := c.nodeIdentity.Load()
 	h := r.SHA256()
 	if c.lock == nil || local == nil || h == "" || *local != r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID {
@@ -114,16 +131,25 @@ func (c *Client) saveDamageStartupLocked(r hostruntime.CheckpointDamageRecoveryR
 	if receipt.ResultSHA256 != r.SHA256() || *local != source.NodeID || a.NodeID != *local || a.MachineID != source.MachineID || a.ReportKey != op || a.OperationID != op || a.CommandSHA != r.Status.CommandSHA256 || !a.Applied || !a.ReservationsHeld || a.ReceivedAt.IsZero() || a.ReportedState != "running" || a.ObservedState != "running" {
 		return errors.New("unconfirmed recovery startup")
 	}
+	return c.writeStartupLocked(damageStartupJournal, r)
+}
+
+func (c *Client) writeStartupLocked(journal string, r hostruntime.CheckpointDamageRecoveryResult) error {
+	local := c.nodeIdentity.Load()
+	if c.lock == nil || local == nil || !r.ValidFor(r.Command) || r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID != *local {
+		return errors.New("invalid local startup")
+	}
+	op := r.Status.OperationID
 	raw, err := json.Marshal(r)
 	if err != nil || len(raw) > 65536 {
 		return errors.New("recovery startup exceeds bound")
 	}
-	dir, err := c.ensureCommandJournal(damageStartupJournal)
+	dir, err := c.ensureCommandJournal(journal)
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	records, total, count, err := c.damageStartupsAt(dir)
+	records, total, count, err := c.damageStartupsAt(dir, journal)
 	if err != nil {
 		return err
 	}
@@ -137,7 +163,7 @@ func (c *Client) saveDamageStartupLocked(r hostruntime.CheckpointDamageRecoveryR
 	if count+2 > 1024 || total+2*len(raw) > damageStartupLimit {
 		return errors.New("recovery startup retention required")
 	}
-	return publishDamageRecordAt(dir, op+"."+receipt.ResultSHA256+".json", raw)
+	return publishDamageRecordAt(dir, startupPrefix(journal)+op+"."+r.SHA256()+".json", raw)
 }
 
 // Both startup and initial stop intent require a complete file before

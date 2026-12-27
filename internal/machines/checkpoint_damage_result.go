@@ -11,10 +11,10 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
-// recordDamageStartup retains historical evidence only. Keep the pending
+// RecordDamageStartup retains historical evidence only. Keep the pending
 // operation, suspended assignment and all charges until reconciliation.
 // Retrying a lost reply must not require another execution grant.
-func (s *Store) recordDamageStartup(ctx context.Context, leaf *x509.Certificate, r hostruntime.CheckpointDamageRecoveryResult) (bool, error) {
+func (s *Store) RecordDamageStartup(ctx context.Context, leaf *x509.Certificate, r hostruntime.CheckpointDamageRecoveryResult) (bool, error) {
 	c := r.Command
 	if !r.ValidFor(c) {
 		return false, ErrInvalid
@@ -24,15 +24,29 @@ func (s *Store) recordDamageStartup(ctx context.Context, leaf *x509.Certificate,
 		return false, err
 	}
 	defer tx.Rollback()
-	source := c.Candidate.Fence.Command.Resume().Manifest.Source
-	node := source.NodeID
+	manifest := c.Candidate.Fence.Command.Resume().Manifest
+	source := manifest.Source
+	// Resolve ownership from the retained checkpoint before locking any
+	// machine named by the submitted result.
+	node, err := resolveNode(ctx, tx, leaf)
+	if err != nil {
+		return false, err
+	}
 	if err = authenticate(ctx, tx, leaf, node); err != nil {
 		return false, err
+	}
+	var project, owner string
+	err = tx.QueryRowContext(ctx, `SELECT project_id,machine_id FROM machine_checkpoints WHERE id=$1 AND node_id=$2`, manifest.CheckpointID, node).Scan(&project, &owner)
+	if err != nil {
+		return false, nodeRecord(err)
+	}
+	if node != source.NodeID || project != source.ProjectID || owner != source.MachineID {
+		return false, ErrConflict
 	}
 	// The reboot guard takes this lock on update. Follow the normal
 	// machine, fence, operation order even on an exact retry.
 	var machine string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 AND project_id=$2 FOR SHARE`, source.MachineID, source.ProjectID).Scan(&machine)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 AND project_id=$2 AND node_id=$3 FOR SHARE`, source.MachineID, source.ProjectID, node).Scan(&machine)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrUnauthorized
 	}

@@ -237,7 +237,7 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	}
 	// Use a complete receipt so the JSON checks alone would allow this update.
 	unissued := damageStartupReport(t, current, delivered.Recovery, delivered.Recovery.Candidate.IssuedAt)
-	if replay, e := s.recordDamageStartup(ctx, cert, unissued); !errors.Is(e, ErrConflict) || replay {
+	if replay, e := s.RecordDamageStartup(ctx, cert, unissued); !errors.Is(e, ErrConflict) || replay {
 		t.Fatal("unissued result", e)
 	}
 	rawResult, e := json.Marshal(unissued)
@@ -498,7 +498,7 @@ func checkDamageStartupStorage(t *testing.T, s *Store, db *sql.DB, ctx context.C
 	r := damageStartupReport(t, current, c, at)
 	expect := func(store *Store, leaf *x509.Certificate, result hostruntime.CheckpointDamageRecoveryResult, wantReplay bool, want error) {
 		t.Helper()
-		replay, err := store.recordDamageStartup(ctx, leaf, result)
+		replay, err := store.RecordDamageStartup(ctx, leaf, result)
 		if replay != wantReplay || !errors.Is(err, want) {
 			t.Fatal("startup receipt", replay, err, wantReplay, want)
 		}
