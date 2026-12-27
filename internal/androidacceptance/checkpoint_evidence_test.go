@@ -142,6 +142,21 @@ func (a alteredCheckpointAPI) Checkpoint(ctx context.Context, id string) (machin
 			cp.NodeID = "different"
 		case "empty suspend":
 			cp.SuspendReceipt = &hostruntime.SuspendResult{}
+		case "changed exit PID", "reused PID", "changed exit cgroup":
+			// Generation 2 is the cold start. Modify only the next exit,
+			// keeping an individually valid receipt for the same operation.
+			if cp.SuspendCommand.Source.Generation >= 3 {
+				r := *cp.SuspendReceipt
+				switch a.fault {
+				case "changed exit PID":
+					r.SourceExit.Runtime.PID++
+				case "reused PID":
+					r.SourceExit.Runtime.StartTicks++
+				case "changed exit cgroup":
+					r.SourceExit.Runtime.CgroupInode++
+				}
+				cp.SuspendReceipt = &r
+			}
 		case "no exit":
 			r := *cp.SuspendReceipt
 			r.SourceExit = checkpoint.ExitProof{}
@@ -244,7 +259,7 @@ func TestPendingResumeMatchesAdmission(t *testing.T) {
 
 func TestCheckpointCycleRejectsUnboundEvidence(t *testing.T) {
 	for assertion, cases := range map[string][]string{
-		"M0-10.suspend":              {"foreign project", "wrong machine", "wrong node", "empty suspend", "no exit", "suspended epoch", "suspended node generation", "suspended disk owner"},
+		"M0-10.suspend":              {"foreign project", "wrong machine", "wrong node", "empty suspend", "no exit", "changed exit PID", "reused PID", "changed exit cgroup", "suspended epoch", "suspended node generation", "suspended disk owner"},
 		"M0-10.resume":               {"missing resume", "foreign checkpoint", "foreign operation", "no runtime", "wrong assignment", "wrong admission envelope", "wrong command preimage", "resumed epoch", "resumed node generation", "resumed disk owner"},
 		"M0-10.collect":              {"empty collection"},
 		"teardown.checkpoint_delete": {"empty cleanup"},
@@ -258,6 +273,13 @@ func TestCheckpointCycleRejectsUnboundEvidence(t *testing.T) {
 				report := d.Run(context.Background())
 				if report.Passed || !failedIDs(report)[assertion] || report.Teardown["attempted"] != true {
 					t.Fatalf("expected %s, got %v", assertion, report.Failures)
+				}
+				switch fault {
+				case "changed exit PID", "reused PID", "changed exit cgroup":
+					if len(report.Cycles) != 2 || !report.Cycles[0].Passed || report.Cycles[1].Passed || w.machines[d.source.ID].resumes != 1 ||
+						!strings.Contains(strings.Join(report.Cycles[1].Failures, " "), "suspend exit runtime differs from previous resume") {
+						t.Fatal("expected runtime mismatch before second resume", report.Failures)
+					}
 				}
 				if fault == "resumed disk owner" || fault == "suspended disk owner" {
 					// The conflicting owner is still present on the teardown read.

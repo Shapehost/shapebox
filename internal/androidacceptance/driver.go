@@ -15,6 +15,7 @@ import (
 
 	"github.com/shapehost/shapebox/internal/androidops"
 	"github.com/shapehost/shapebox/internal/androidruntime"
+	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 )
@@ -43,6 +44,7 @@ type Driver struct {
 	initialButtonSHA256    string
 	operations             []string
 	checkpoint             hostruntime.CheckpointPin
+	resumedRuntime         checkpoint.RuntimeIdentity
 	cycle                  int
 	admitted               time.Time
 	forkAdmission          machines.Machine
@@ -1267,6 +1269,11 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	if e == nil {
 		suspended, e = d.waitMachine(ctx, d.source.ID, "suspended", d.Config.CheckpointTimeout, false)
 	}
+	// Only the first suspend follows a cold start. Later exits must
+	// identify the exact process returned by the preceding warm resume.
+	if e == nil && c.Cycle > 1 && cp.SuspendReceipt != nil && cp.SuspendReceipt.SourceExit.Runtime != d.resumedRuntime {
+		e = errors.New("suspend exit runtime differs from previous resume")
+	}
 	if !d.check("M0-10.suspend", "checkpoint", "checkpoint and machine suspended with a matching source-exit receipt", e == nil && cp.ID != previous.CheckpointID && d.suspendedCheckpoint(admitted, cp, suspended), errText(e, cp.State)) {
 		return errStop
 	}
@@ -1296,6 +1303,7 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 		return errStop
 	}
 	d.source = m
+	d.resumedRuntime = cp.ResumeReceipt.Runtime
 	c.ResumeOperationID = m.CurrentOperationID
 	c.ResumeSeconds = d.Now().Sub(t).Seconds()
 	d.r.sample("checkpoint_resume", c.ResumeSeconds)
