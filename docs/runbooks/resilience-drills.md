@@ -22,31 +22,6 @@ The same definitions are typed data in [`internal/resiliencedrill`](../../intern
 
 Common evidence keys for every drill: `revision`, `environment`, `fixture_inventory_before`, `fixture_inventory_after`, `duplicate_runtime_check`.
 
-### Compare a class (ii) rollback offline
-
-For an authorized L10 rehearsal retain the original installation and
-journal, the independent issuer head, the registration made before
-restart and the authenticated control-plane confirmation. Capture the
-source and restored helper observations and systemd invocation IDs
-independently. Check for the pending marker after settlement. Preserve
-the actual inventory and duplicate-runtime reports in restricted storage.
-
-Use the reviewed `lab-resilience-drill review-upgrade-rollback -` binary
-with the private comparison record on standard input. Supply version 1
-in [rollbackComparison field order](../../cmd/lab-resilience-drill/rollback.go)
-using the Go JSON encoding with UTC times. Formatting whitespace is
-allowed. The input limit is 128 KiB. Hash the compact Go receipt bytes
-without a final newline. Supply lowercase SHA-256 references to both
-inventories and the duplicate-runtime check.
-
-The command compares seven- and nine-stage rollback receipts, issuer
-and plan bindings in the supplied records, heartbeat timing, the new
-invocation and the restored generation with its new cgroup inode. It
-requires an absent marker and a distinct staged executable. A consistent
-result reports `installed_acceptance=not_assessed`. Verify record origin,
-installed files, process continuity, inventory contents and cleanup
-separately. This command grants no dispatch or recovery authority.
-
 ## Invariants every drill checks
 
 - No silent failover: database epochs, heartbeat age and lease expiry are never evidence that a runtime stopped. An ambiguous runtime stays bound to its node, with its reservations, until fresh node evidence or operator-verified fencing exists.
@@ -325,3 +300,28 @@ the injection point, pending state, retry behaviour and recovery.
 Keep shorter attempts as failed or aborted records. Leave an unknown count
 null. Preserve original records that lack timing evidence and use only
 contemporaneous observations for corrections.
+
+## Compare a class (ii) rollback offline
+
+For an authorized L10 rehearsal retain the original installation and
+journal, the independent issuer head, the registration made before
+restart and the authenticated control-plane confirmation. Capture the
+source and restored helper observations and systemd invocation IDs
+independently. Check for the pending marker after settlement. Preserve
+the actual inventory and duplicate-runtime reports in restricted storage.
+
+Use the reviewed `lab-resilience-drill review-upgrade-rollback -` binary
+with the private comparison record on standard input. Supply version 1
+in [rollbackComparison field order](../../cmd/lab-resilience-drill/rollback.go)
+using the Go JSON encoding with UTC times. Formatting whitespace is
+allowed. The input limit is 128 KiB. Hash the compact Go receipt bytes
+without a final newline. Supply lowercase SHA-256 references to both
+inventories and the duplicate-runtime check.
+
+The command compares seven- and nine-stage rollback receipts, issuer
+and plan bindings in the supplied records, heartbeat timing, the new
+invocation and the restored generation with its new cgroup inode. It
+requires an absent marker and a distinct staged executable. A consistent
+result reports `installed_acceptance=not_assessed`. Verify record origin,
+installed files, process continuity, inventory contents and cleanup
+separately. This command grants no dispatch or recovery authority.

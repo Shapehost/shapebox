@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -72,8 +73,15 @@ func recording(t *testing.T, change func(*soak.RunInfo, *soak.Report), edit func
 	for n := 100; n > 0; n-- {
 		events = append(events, soak.Event{Action: "create", Outcome: "success", Seconds: float64(n)})
 	}
+	// Keep cleanup outside the latency sample. Each successful create
+	// and the resumed machine have their own harness-local identity.
 	for i := range events {
 		events[i].Phase, events[i].Time = soak.PhaseSteady, start.Add(150*time.Second)
+		if events[i].Outcome == "success" {
+			label := fmt.Sprintf("m%05d", i)
+			events[i].Machine = label
+			events = append(events, soak.Event{Time: info.DrainStart.Add(time.Second), Phase: soak.PhaseDrain, Action: "drain_delete", Machine: label, Outcome: "success", Seconds: 1})
+		}
 	}
 	if edit != nil {
 		edit(samples, events)
@@ -237,7 +245,7 @@ func TestRefuseInvalidObservations(t *testing.T) {
 			e[1].Action, e[1].Error = "exec", "timeout"
 		},
 		"cleanup outside drain": func(_ []soak.Sample, e []soak.Event) {
-			e[1].Action, e[1].Phase = "drain_delete", soak.PhaseDrain
+			e[len(e)-1].Time = e[1].Time
 		},
 		"wrong action phase": func(_ []soak.Sample, e []soak.Event) { e[1].Phase = soak.PhaseDrain },
 	} {
