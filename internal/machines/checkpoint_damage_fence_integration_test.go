@@ -601,3 +601,63 @@ func TestCheckpointJournalHoldBlocksDelayedResume(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckpointDamageFenceStoredBinding(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	recordDamage(t, s, db, ctx, cert, current, "d4")
+	f, _, err := s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "f1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Alter only the SELECT projection. The retained row and its
+	// immutability trigger must stay intact.
+	check := func() {
+		t.Helper()
+		for _, column := range []string{"checkpoint_id", "machine_id", "node_id", "project_id", "resume_operation_id", "challenge_id", "class", "operation_id", "reason", "disk_data_preserved", "operator_disposal"} {
+			expr := column + " || '_other'"
+			if column == "disk_data_preserved" || column == "operator_disposal" {
+				expr = "NOT " + column
+			}
+			cols := strings.Split(checkpointDamageFenceColumns, ",")
+			for i, name := range cols {
+				if name == column {
+					cols[i] = expr
+				}
+			}
+			if _, e := scanCheckpointDamageFence(db.QueryRowContext(ctx, `SELECT `+strings.Join(cols, ",")+` FROM checkpoint_damage_fences WHERE checkpoint_id=$1`, f.CheckpointID)); !errors.Is(e, ErrConflict) {
+				t.Fatal("inconsistent fence", column, e)
+			}
+		}
+	}
+	check()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	r, err := checkpointNode(ctx, tx, cert, f.CheckpointID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = checkpointDamageFenceCurrent(ctx, tx, r, f); err != nil {
+		t.Fatal("current fence", err)
+	}
+	other := f
+	other.Command.Observation.Probe.Resume.Identity.AssignmentID = strings.Repeat("a", 32)
+	if _, err = checkpointDamageFenceCurrent(ctx, tx, r, other); !errors.Is(err, ErrConflict) {
+		t.Fatal("wrong resume", err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if got := damageMachineState(t, ctx, db, current.MachineID); got != "running/resuming/damage_fencing/false/true/1" {
+		t.Fatal("changed reservation", got)
+	}
+	_, receipt := completeDamageFence(t, s, ctx, cert, false)
+	check()
+	if _, replay, err := s.CompleteCheckpointDamageFence(ctx, cert, receipt); err != nil || !replay {
+		t.Fatal("receipt replay", err)
+	}
+}
