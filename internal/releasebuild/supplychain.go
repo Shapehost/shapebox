@@ -330,6 +330,11 @@ func listFiles(dir string) (map[string]bool, error) {
 // Match the reviewed source records checked by scripts/lab/release_source_notices.py.
 const maxBrowserVersionBytes = 64 << 10
 
+// Review the version, release source and local patch together with the
+// independent source comparison before upgrading the browser client.
+const noVNCVersion = "1.7.0"
+const noVNCSource = "https://github.com/novnc/noVNC/releases/tag/v" + noVNCVersion
+
 var xtermFiles = map[string]string{
 	"xterm.js": "@xterm/xterm", "xterm.css": "@xterm/xterm", "xterm-LICENSE": "@xterm/xterm",
 	"addon-fit.js": "@xterm/addon-fit", "addon-fit-LICENSE": "@xterm/addon-fit",
@@ -395,7 +400,7 @@ func vendoredComponents(repo string) ([]*component, error) {
 	// noVNC and its bundled pako.
 	raw, e = readExact(filepath.Join(root, "novnc", "provenance.json"))
 	var prov novncProvenance
-	if e != nil || strictJSON(raw, &prov) != nil || prov.Project != "noVNC" || prov.Version == "" || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(prov.ArchiveSHA256) {
+	if e != nil || strictJSON(raw, &prov) != nil || prov.Project != "noVNC" || prov.Version != noVNCVersion || prov.Source != noVNCSource || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(prov.ArchiveSHA256) {
 		return fail("novnc/provenance.json unreadable or invalid")
 	}
 	for p := range present {
@@ -416,6 +421,11 @@ func vendoredComponents(repo string) ([]*component, error) {
 	pako := &component{Kind: kindVendored, Name: "pako", Source: "https://github.com/nodeca/pako", Comment: "ES6-module translation bundled inside noVNC at vendor/pako."}
 	relNames := make([]string, 0, len(prov.Files))
 	for n := range prov.Files {
+		// Match the exact slash path before Join can normalize aliases.
+		// The provenance record itself is metadata, never a payload.
+		if n == "provenance.json" || !present["novnc/"+n] {
+			return fail("noVNC provenance names an unknown payload")
+		}
 		relNames = append(relNames, n)
 	}
 	sort.Strings(relNames)
