@@ -16051,3 +16051,21 @@ and separates first admission from replay. Static review passed.
 Hosted checks are pending for rollback, an ambiguous commit, concurrent
 retries, observation time, redacted outcome and retained charges.
 No production caller or installed startup is claimed.
+
+### 27 December 2026 · Recovered runtime stop
+
+At `58d3fe414` PostgreSQL job `161081843963` passed both aborted
+publication restore cases, with and without retained attempt history.
+It also passed `TestCheckpointDamageJournalHoldSurvivesLaterDiagnoses`.
+That revision, `699917364` and `c542e1eba` each had 23 successes and
+skipped CI infrastructure acceptance. The five required checks passed
+on `a33d44431` with six jobs still pending at inspection.
+
+The [stop path](../../design/checkpoint-damaged-recovery.md#stopping-an-accepted-successor)
+at `abd37e470` gained assignment and observation ordering checks after
+review. Static review passed at `639531e24`. The nested checks now
+report quota failures to the active subtest. Hosted PostgreSQL results
+are pending for `apply_startup/stop` under both recovery admission and
+manifest fallback. Each must preserve 3264 MiB of disk at project,
+node and fleet scope, release compute only on completion and replay
+without reopening the machine. No installed run or gate change.

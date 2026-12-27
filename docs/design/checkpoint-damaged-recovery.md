@@ -1181,5 +1181,22 @@ report hash and public outcome. A historical replay never advances
 the running interval or refreshes liveness. A revoked node cannot gain
 a new incarnation. Existing accepted history remains readable.
 
+### Stopping an accepted successor
+
+The [runtime binding](../../internal/machines/checkpoint_damage_runtime.go)
+checks the private envelope and accepted startup history for desired
+state, runtime observations and stop. Use the recovery digest throughout.
+The machine preimage alone cannot identify the runtime. A new stop
+requires the current assignment, epoch and generation. A cleaned failed
+boot report cannot replace a successful startup. A terminal report must
+preserve the guest boot, profile, UID and start time and cannot predate
+the last applied running report.
+
+Compute remains charged through the stopped observation. Completion
+matches that observation before releasing compute. Retrying a completed
+stop reads its existing receipt. Source, checkpoint and successor disk
+charges remain with the project. A damaged ownership journal stays on
+its separate operator-only hold with no automated disposal.
+
 Production dispatch stays disabled pending helper launch, interruption
-recovery and dedicated handling for observations, stop and cleanup.
+recovery, node reconciliation and dedicated cleanup.

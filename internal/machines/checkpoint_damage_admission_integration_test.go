@@ -48,7 +48,7 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 		return store.reserveDamageRecovery(ctx, "operator", execProject, "recover", request)
 	}
 	stopped := false
-	checkUsage := func(pending bool) {
+	checkUsage := func(t *testing.T, pending bool) {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -79,7 +79,7 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 			t.Fatal("recovery holds", p, n, fleet, want, err)
 		}
 	}
-	checkUsage(false)
+	checkUsage(t, false)
 	if got, e := s.pendingDamageIDs(ctx, cert, ""); e != nil || len(got) != 0 {
 		t.Fatal("delivered before admission", e)
 	}
@@ -101,7 +101,7 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 		if id, replay, e := reserve(unconfirmedRelease(t, ctx, s, commit)); !errors.Is(e, errReleaseCommit) || id != "" || replay {
 			t.Fatal("unconfirmed admission", id, replay, e)
 		}
-		checkUsage(commit)
+		checkUsage(t, commit)
 	}
 	op, replay, err := reserve(s)
 	if err != nil || replay != lost || !commandID.MatchString(op) {
@@ -322,7 +322,7 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 	if got, e := s.loadDamageRecovery(ctx, cert, op); !errors.Is(e, ErrUnauthorized) || got != nil {
 		t.Fatal("prepared after startup", e)
 	}
-	checkUsage(true)
+	checkUsage(t, true)
 	t.Run("apply_startup", func(t *testing.T) {
 		checkDamageApplication(t, s, db, ctx, current, delivered.Recovery, g.Payload.IssuedAt, lost)
 		t.Run("stop", func(t *testing.T) {
@@ -389,7 +389,7 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 			if e := observe("8", status, end); e != nil {
 				t.Fatal("stopped report", e)
 			}
-			checkUsage(true)
+			checkUsage(t, true)
 			result := StopResult{StopOperationID: req.OperationID, CommandSHA256: digest, Status: status}
 			if _, _, e := unconfirmedRelease(t, ctx, s, true).CompleteStop(ctx, cert, result); !errors.Is(e, errReleaseCommit) {
 				t.Fatal("lost completion", e)
@@ -409,7 +409,7 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 			}
 		})
 	})
-	checkUsage(true)
+	checkUsage(t, true)
 	counts, err := s.ObservabilitySnapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
