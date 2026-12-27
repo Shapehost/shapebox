@@ -15006,3 +15006,11 @@ S14 removed false pool exhaustion and closed a stale pending-state check
 during a start grant. The [PostgreSQL acceptance cases](../../scheduling-capacity-evidence.md#large-pools-and-concurrent-start-grants-on-27-december)
 await hosted execution. The approved hourly host was unavailable in all
 six checked zones. No installed roles or release gates changed.
+
+## Restart reservations and cleanup on 27 December
+
+S13 added [restart and cleanup checks](../../reports/m2-lifecycle-review-2026-12-14.md#restart-and-cleanup-authority-on-27-december)
+and [late launch handling](../../reports/launch-cancellation-2026-12-16.md#final-inspection-and-restart-handoff-on-27-december).
+Independent source review covered lock order, overlap expiry, interrupted
+staging and cleanup ownership. Hosted execution is pending. M2-03 and
+LNX-25 remain open for installed work.
