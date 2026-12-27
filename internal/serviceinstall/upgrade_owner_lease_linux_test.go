@@ -181,9 +181,13 @@ func TestUpgradeOwnerLease(t *testing.T) {
 			case "file_replaced":
 				journalOK(t, os.Rename(lock, lock+".old"))
 				journalOK(t, os.WriteFile(lock, nil, 0600))
-				// Before the monitor cancels the original child, the replacement
-				// is unlocked. The independently retained identity must reject it.
-				busy()
+				// Simulate an independent holder of the original stamps.
+				// The unlocked replacement must fail even with a fresh latch.
+				stale := pin
+				stale.occupied = new(atomic.Bool)
+				if alternate, err := acquireUpgradeOwnerLease(owner, root, stale, other, lost, check); err != ErrRecoveryRequired || alternate != nil {
+					t.Fatal("replacement file accepted")
+				}
 			case "directory_replaced":
 				journalOK(t, os.Rename(path, path+".old"))
 				journalOK(t, os.Mkdir(path, 0700))

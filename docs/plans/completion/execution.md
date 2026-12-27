@@ -14460,3 +14460,27 @@ backup and checks the public identities, without identifying a particular
 wrapping of the same keys. The fixture shares a trust domain. Historical
 LW12a records with empty key evidence cannot establish this comparison.
 No installed custody, L12 recovery time or 72-hour soak is claimed.
+
+## Supervisor records and missing cleanup on 27 December
+
+- S04 at `e5dca8b15` compares the original enrollment, qualified client,
+  signed inventory and approvals, response key, witness and reservation
+  directory with a separately pinned record. The publisher exits before
+  use. The cold fixture coordinator supplies both the inputs and digest.
+  Independent installed authority, final locked approval and teardown
+  remain open. A loss during marker creation can spend the export.
+- S08 at `5a144385d` and `f1b72a569` requires the original directory and
+  lock file identities. Copies of one supervisor pin stay busy until
+  clean retirement. Test replacement with a separate latch and loss of
+  the kernel lock before reaping. A second supervisor with a new pin
+  cannot observe the first latch. Direct service starts remain outside
+  this mechanism. Keep the installed launcher disabled.
+- S32 at `927de3975` adds two compiled CLI invocations to each fenced
+  rehearsal. Require empty stdout on a wrong point and compare the
+  correct digest and public keys on success. Include this time in the
+  rehearsal. Compare only runs with equivalent checks.
+- S35 at `a1726ccae` follows labeled workload events through deletion or
+  preservation even if both drain rows disappear. The archive alone
+  cannot reveal deletion of all events for a machine.
+
+Hosted execution is pending. These checks do not change gate status.
