@@ -290,3 +290,13 @@ no peer identifiers.
 An empty list cannot authorize collection. The helper must independently
 check its live work, pinned objects and ownership journal. Preserve every
 operator and forensic hold.
+
+Compare the assignment ID, epoch, machine generation and node generation
+when investigating `owner_changed`. The recovery operation ID can stay
+the same even when the assignment changes. A missing or malformed reboot
+registration expiry keeps the `reboot` reason visible. Use the original
+UTC registration record for review.
+
+If the helper refuses a stop retry after a disk change, preserve both
+disks and the original journal. Keep the machine held. Restarting the
+helper cannot recreate the evidence it held in memory.

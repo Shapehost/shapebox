@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"golang.org/x/sys/unix"
 )
 
 // Only the managed, originally launched session can initiate guest shutdown.
@@ -62,6 +63,41 @@ type damageStopHistory struct {
 	id       string
 	pins     map[string]damageRecordPin
 	complete bool
+	exited   bool
+	disks    *[2]damageStoppedDisk
+}
+
+// Running guests may write either disk. After verified backend exit, bind
+// the first stable pair to this manager and never refresh it on replay.
+type damageStoppedDisk struct {
+	device, inode     uint64
+	size              int64
+	modified, changed unix.Timespec
+}
+
+func stoppedDamageDisk(st unix.Stat_t) damageStoppedDisk {
+	return damageStoppedDisk{uint64(st.Dev), st.Ino, st.Size, st.Mtim, st.Ctim}
+}
+
+func (h *damageStopHistory) verifyDisks(pins [2]coldDiskPin) error {
+	if !h.exited {
+		return ErrRecoveryRequired
+	}
+	var pair [2]damageStoppedDisk
+	for i, pin := range pins {
+		st, err := journalStat(pin.file)
+		if err != nil || stoppedDamageDisk(st) != stoppedDamageDisk(pin.stat) {
+			return ErrRecoveryRequired
+		}
+		pair[i] = stoppedDamageDisk(st)
+	}
+	if h.disks == nil && !h.complete {
+		h.disks = &pair
+	}
+	if h.disks == nil || *h.disks != pair {
+		return ErrRecoveryRequired
+	}
+	return nil
 }
 
 type damageStopRecord struct {
@@ -126,14 +162,20 @@ func (m *damageRuntimeManager) shutdownHeldDamage(ctx context.Context, root *os.
 		return err
 	}
 	if m.stop != nil {
-		if !m.stop.complete || m.stop.id != s.id {
+		if !m.stop.complete || m.stop.id != s.id || !m.stop.exited || m.stop.disks == nil {
 			return ErrRecoveryRequired
 		}
 		s.status, err = m.terminalDamageStop(dir, r)
+		if err != nil {
+			return err
+		}
+		if err = check(ctx); err != nil {
+			return err
+		}
 		if sameJournalEntry(root, damageAllocationJournal, dir) != nil {
 			return ErrRecoveryRequired
 		}
-		return err
+		return nil
 	}
 	backend, ok := m.child.damageBootChild.(damageShutdownBackend)
 	if !ok {
@@ -181,12 +223,13 @@ func (m *damageRuntimeManager) shutdownHeldDamage(ctx context.Context, root *os.
 	if final.StopOperationID != s.id || !r.MatchesRuntimeObservation(v) {
 		return ErrRecoveryRequired
 	}
+	h.exited = true
 	commit, cancel := afterReceiptContext(ctx)
 	defer cancel()
 	if err = check(commit); err != nil {
 		return err
 	}
-	if sameJournalEntry(root, damageAllocationJournal, dir) != nil || !m.damageStopPhasesMatch(dir, final) {
+	if h.disks == nil || sameJournalEntry(root, damageAllocationJournal, dir) != nil || !m.damageStopPhasesMatch(dir, final) {
 		return ErrRecoveryRequired
 	}
 	pin, err := writeDamagePin(dir, "stop-completed.json", v)
@@ -194,11 +237,11 @@ func (m *damageRuntimeManager) shutdownHeldDamage(ctx context.Context, root *os.
 		return err
 	}
 	h.pins["completed"] = pin
-	if err = check(commit); err != nil {
-		return err
-	}
 	status, err := m.terminalDamageStop(dir, r)
 	if err != nil {
+		return err
+	}
+	if err = check(commit); err != nil {
 		return err
 	}
 	if sameJournalEntry(root, damageAllocationJournal, dir) != nil {

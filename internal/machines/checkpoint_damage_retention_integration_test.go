@@ -50,12 +50,22 @@ func TestCheckpointDamageRetentionReasons(t *testing.T) {
 			check()
 		}
 	}
+	exec(`INSERT INTO node_recovery_registrations(node_id,registration) VALUES
+ ('n','{"expires_at":"2000-01-01T00:00:00.123456789Z"}'),('other','{"expires_at":"invalid"}')`)
+	check()
 	for _, c := range []struct{ reason, seed string }{
 		{"resume_receipt_missing", "INSERT INTO checkpoint_resume_attempts(machine_id,node_id,operation_id) VALUES('m','n','older')"},
 		{"file_transfer", "INSERT INTO file_transfers(machine_id,body) VALUES('m','{}')"},
 		{"terminal_session", "INSERT INTO terminal_sessions(machine_id,phase) VALUES('m','running')"},
 		{"qualification", "INSERT INTO node_qualifications(node_id,generation_sha256,expires_at) VALUES('n','g',now()+interval '1 minute')"},
 		{"reboot", "INSERT INTO node_recovery_registrations(node_id,registration) VALUES('n','{}')"},
+		{"reboot", `INSERT INTO node_recovery_registrations(node_id,registration) VALUES('n','{"expires_at":"2020-02-31T12:00:00Z"}')`},
+		{"reboot", `INSERT INTO node_recovery_registrations(node_id,registration) VALUES('n','{"expires_at":"2000-01-01T24:00:00Z"}')`},
+		{"reboot", `INSERT INTO node_recovery_registrations(node_id,registration) VALUES('n','{"expires_at":"2000-01-01T12:00:00+02:00"}')`},
+		{"reboot", `INSERT INTO node_recovery_registrations(node_id,registration) VALUES('n','{"expires_at":"2000-01-01T00:00:60Z"}')`},
+		{"reboot", `INSERT INTO node_recovery_registrations(node_id,registration) VALUES('n','{"expires_at":"1969-12-31T23:59:59Z"}')`},
+		{"reboot", `INSERT INTO node_recovery_registrations(node_id,registration) VALUES('n','{"expires_at":"-infinity"}')`},
+		{"reboot", `INSERT INTO node_recovery_registrations(node_id,registration) VALUES('n','{"expires_at":"9999-12-31T00:00:00Z"}')`},
 		{"snapshot_capture", "UPDATE disk_snapshots SET state='capturing' WHERE id='source'"},
 		{"cold_recovery", "INSERT INTO machine_checkpoint_cold_recoveries(machine_id) VALUES('m')"},
 		{"transition", "INSERT INTO checkpoint_transition_preparations(machine_id,expires_at) VALUES('m',now()+interval '1 minute')"},

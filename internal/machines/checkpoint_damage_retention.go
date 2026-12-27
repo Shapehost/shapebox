@@ -15,7 +15,11 @@ func damageRetentionReasons(ctx context.Context, tx *sql.Tx, machine, checkpoint
  FROM machines m JOIN checkpoint_damage_fences f ON f.machine_id=m.id AND f.project_id=m.project_id AND f.node_id=m.node_id
  LEFT JOIN machine_stops s ON s.machine_id=m.id AND s.node_id=m.node_id AND s.create_operation_id=m.current_operation_id AND s.completed_at IS NOT NULL
  AND s.command_sha256=f.recovery_sha256 AND m.observed_state='stopped' AND m.desired_state='stopped'
- WHERE m.id=$1 AND f.checkpoint_id=$2 AND m.current_operation_id=$3 AND f.recovery_operation_id=$3`, machine, checkpointID, recovery).Scan(&node, &generation, &stop, &resume)
+ WHERE m.id=$1 AND f.checkpoint_id=$2 AND m.current_operation_id=$3 AND f.recovery_operation_id=$3
+ AND m.assignment_id=f.recovery_command #>> '{machine,assignment_id}'
+ AND m.assignment_epoch::text=f.recovery_command #>> '{machine,assignment_epoch}'
+ AND m.generation::text=f.recovery_command #>> '{machine,generation}'
+ AND m.node_generation_sha256=f.recovery_command #>> '{machine,node_generation_sha256}'`, machine, checkpointID, recovery).Scan(&node, &generation, &stop, &resume)
 	if errors.Is(err, sql.ErrNoRows) {
 		return []string{"owner_changed"}, nil
 	}
@@ -52,7 +56,12 @@ func damageReferenceReasons(ctx context.Context, tx *sql.Tx, machine, node, gene
  ('terminal_session',EXISTS(SELECT FROM terminal_sessions WHERE machine_id=$1 AND phase<>'closed')),
  ('reboot',EXISTS(SELECT FROM machine_reboot_collections WHERE machine_id=$1 AND result IS NULL)
  OR EXISTS(SELECT FROM machine_reboot_retirements WHERE machine_id=$1 AND superseded_at IS NULL AND result IS NULL)
- OR EXISTS(SELECT FROM node_recovery_registrations WHERE node_id=$2 AND COALESCE((registration->>'expires_at')::timestamptz>statement_timestamp(),true))),
+ -- Unreadable expirations keep the hold without aborting the operator report.
+ OR EXISTS(SELECT FROM node_recovery_registrations WHERE node_id=$2 AND CASE
+   WHEN registration->>'expires_at' ~ '^(19[789][0-9]|[2-9][0-9]{3})-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,9})?(Z|[+-]00:00)$'
+    AND pg_input_is_valid(registration->>'expires_at','timestamp with time zone')
+   THEN (registration->>'expires_at')::timestamptz>statement_timestamp()
+   ELSE true END)),
  ('qualification',EXISTS(SELECT FROM node_qualifications WHERE node_id=$2 AND generation_sha256=$3 AND receipt IS NULL AND expires_at>statement_timestamp()))
  ) AS holds(reason,held) WHERE held ORDER BY reason`, machine, node, generation, resume, checkpointID)
 	if err != nil {

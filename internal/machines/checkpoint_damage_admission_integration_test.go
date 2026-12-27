@@ -375,6 +375,42 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 	t.Run("apply_startup", func(t *testing.T) {
 		checkDamageApplication(t, s, db, ctx, current, delivered.Recovery, g.Payload.IssuedAt, lost)
 		checkHistory(t, "recovery_applied")
+		t.Run("assignment_drift", func(t *testing.T) {
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			exec := func(q string) {
+				t.Helper()
+				if _, err := tx.ExecContext(ctx, q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Change one field at a time in a private copy of the current
+			// assignment while preserving the original operation and fence.
+			exec("CREATE TEMP TABLE machines ON COMMIT DROP AS SELECT * FROM machines")
+			id := receipt.Command.Resume().Manifest.CheckpointID
+			for _, change := range []string{
+				"assignment_id=md5(assignment_id)",
+				"assignment_epoch=assignment_epoch+1",
+				"generation=generation+1",
+				"node_generation_sha256=md5(node_generation_sha256)||md5(node_generation_sha256)",
+			} {
+				exec("SAVEPOINT drift")
+				exec("UPDATE machines SET " + change)
+				got, err := damageRetentionReasons(ctx, tx, current.MachineID, id, op)
+				if err != nil || !slices.Equal(got, []string{"owner_changed"}) {
+					t.Fatal(change, got, err)
+				}
+				exec("ROLLBACK TO drift")
+				exec("RELEASE drift")
+			}
+			got, err := damageRetentionReasons(ctx, tx, current.MachineID, id, op)
+			if err != nil || !slices.Contains(got, "stop_unconfirmed") {
+				t.Fatal("original recovery assignment", got, err)
+			}
+		})
 		ack, e := s.LookupDamageStartup(ctx, cert, startup.Status.OperationID, startup.SHA256())
 		if e != nil || ack.ResultSHA256 != startup.SHA256() || !ack.Observation.Applied || ack.Observation.ReportKey != op {
 			t.Fatal("startup receipt", e)

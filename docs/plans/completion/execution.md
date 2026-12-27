@@ -16634,3 +16634,21 @@ ordinary recovery, qualification and reboot registration. The six
 targeted integration tests and both forms of machine vet passed.
 The helper checks and full live-reference review in design section
 5.1 remain open. No cleanup authority or release follows from this read.
+
+### 27 December 2026 · Recovery disk changes and assignment drift
+
+Review of `c164c425b` found that a same-size, same-inode write could
+escape the checks used for a stopped disk. Linux CI now requires cases
+for a guest write before exit, root disk change during terminal record
+publication and data disk change after successful replay. The Linux AMD64
+hostruntime tests cross-compiled, vet passed and the extracted journal
+scan guard passed. Linux execution is pending.
+
+The PostgreSQL 16 recovery CI step passed locally under the race
+detector with the new mandatory assertions. Both recovery fixtures
+refused to attribute retention to a changed assignment ID, epoch,
+machine generation or node generation. Malformed expiration values
+including impossible dates, leap seconds, nonzero offsets and infinity
+kept the reboot hold visible. An expired UTC timestamp and an unrelated
+node remained clear. These tests used disposable fixtures only. No
+installed machine or retained lab marker was inspected or modified.

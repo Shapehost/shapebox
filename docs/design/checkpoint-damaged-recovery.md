@@ -1763,3 +1763,18 @@ proof changed during observation, withhold the completion request.
 If it changed while completion was in flight, leave the local record
 untouched even if the server returned success. The server may already
 have released compute. Retain the disks and investigate the discrepancy.
+
+### Retained disks after confirmed shutdown
+
+The guest can write its root and data disks until the backend confirms
+exit and cleanup. The same helper then records each disk's device, inode,
+length, modification time and change time in memory during the first
+stable scan. It compares both open descriptors with the metadata from
+the start of that scan. It repeats the checks after reading the terminal
+record and on each completed stop replay.
+
+A mismatch keeps the attempt and locks in place. The helper cannot
+return a confirmed stop from that attempt or adopt it in another process.
+These metadata checks depend on filesystem timestamp resolution. They
+cannot prove content equality or replace the independent inspection
+required for disposal. Existing on-disk records retain their format.
