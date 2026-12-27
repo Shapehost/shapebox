@@ -266,6 +266,15 @@ jobs:
           test "$(stat -f -c %T "$SHAPEBOX_CHECKPOINT_TEST_PARENT")" = tmpfs
           test "$(stat -c '%a:%u:%g' "$SHAPEBOX_CHECKPOINT_TEST_PARENT")" = 700:0:0
           go test -count=1 -timeout 50m ./internal/checkpoint
+      - name: Require manifest-bound disk recovery evidence
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -count=1 -timeout 3m -v -run '^TestDamageRecoverySourceForManifest$' ./internal/checkpoint 2>&1 | tee "$result"
+          for name in TestDamageRecoverySourceForManifest{,/flip-memory,/flip-manifest,/extra-entry,/delete-provenance,/flip-data-and-memory,/replace-state-inode,/corrupt-provenance}; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Require cancellation before checkpoint publication continues
         run: bash scripts/ci/interruption-tests.sh checkpoint
       # ext4/overlayfs inode reuse exposed a real crash-model bug. Retain

@@ -329,3 +329,75 @@ func TestDamageReaderProvenancePinAndLegacyLinks(t *testing.T) {
 		}
 	})
 }
+
+func TestDamageRecoverySourceForManifest(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("production checkpoint files belong to root")
+	}
+	cases := map[string]string{
+		"flip-memory": DamageSourceCheckpointDisks, "flip-manifest": DamageSourceCheckpointDisks,
+		"extra-entry": DamageSourceCheckpointDisks, "delete-provenance": DamageSourceCheckpointDisks,
+		"flip-data-and-memory": "", "replace-state-inode": "", "corrupt-provenance": "",
+	}
+	for _, k := range damageKinds() {
+		want, ok := cases[k.name]
+		if !ok {
+			continue
+		}
+		delete(cases, k.name)
+		t.Run(k.name, func(t *testing.T) {
+			s, root, m := publishedDamageFixture(t)
+			k.inject(t, root, m)
+			d := diagnose(t, s, m)
+			if got, ok := DamageRecoverySourceForManifest(d, m); !ok || got != DamageSourceOwnerDisks {
+				t.Fatal("owner pair", got, ok)
+			}
+			d.SourceRoot = SourceDiskObservation{Status: SourceDiskDiffers}
+			if got, ok := DamageRecoverySourceForManifest(d, m); !ok || got != want {
+				t.Fatal("checkpoint fallback", got, ok)
+			}
+			if want == "" {
+				return
+			}
+			reject := func(name string, x DamageDiagnosis) {
+				t.Helper()
+				if !x.Valid() {
+					t.Fatal("invalid fixture", name)
+				}
+				if got, ok := DamageRecoverySourceForManifest(x, m); ok || got != "" {
+					t.Fatal("accepted", name, got)
+				}
+			}
+			wrong := d
+			wrong.ManifestSHA256 = strings.Repeat("a", 64)
+			reject("manifest", wrong)
+			for i := 0; i < 2; i++ {
+				for name, change := range map[string]func(*ObjectIdentity){
+					"digest":    func(id *ObjectIdentity) { id.SHA256 = strings.Repeat("b", 64) },
+					"size":      func(id *ObjectIdentity) { id.Bytes++ },
+					"owner":     func(id *ObjectIdentity) { id.UID++ },
+					"mode":      func(id *ObjectIdentity) { id.Mode |= 0040 },
+					"links":     func(id *ObjectIdentity) { id.Links++ },
+					"device":    func(id *ObjectIdentity) { id.Device = 0 },
+					"duplicate": func(id *ObjectIdentity) { id.Inode = d.Objects[1-i].Observed.Inode },
+				} {
+					x := d
+					id := *x.Objects[i].Observed
+					change(&id)
+					x.Objects[i].Observed = &id
+					if d.Class != DamageD6 {
+						x.Objects[i].Expected = id
+						x.Objects[i].Expected.MTimeNS = 0
+					}
+					reject(name, x)
+				}
+				x := d
+				x.Objects[i].Expected.Inode++
+				reject("incorrect or invented provenance", x)
+			}
+		})
+	}
+	if len(cases) != 0 {
+		t.Fatal("missing corpus cases", cases)
+	}
+}
