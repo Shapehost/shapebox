@@ -2216,7 +2216,7 @@ guest clock within the probe's host bracket ± 5 s (`--clock-allowance`), and
 the guest clock not behind the earlier probe. The clock checks confirm the
 restore's guest clock synchronisation, not continuity: every checkpoint
 restore resets the guest clock to the host's
-(`internal/hostruntime/persistent_linux.go:379-388`). Any other result is the
+(`internal/hostruntime/persistent_linux.go:371-380`). Any other result is the
 J.2 continuity failure of the stop list.
 
 J.2a. Guest memory after the transition (evidence, not a gate): repeat E.2a's
@@ -10707,7 +10707,7 @@ The cause was inferred from the source in #784 (read at head `a16b2edd`,
 based on `fc5730fd`; merged since as `6a969415`, head `ff9f4ad5`, whose
 `client.go` is the same blob). The lines below are at `3cadf7d1`:
 - Every persistent session builds its Firecracker client with a 2 s
-  per-call bound (`internal/hostruntime/persistent_linux.go:299`), and
+  per-call bound (`internal/hostruntime/persistent_linux.go:291`), and
   `PUT /snapshot/create` used the same bound
   (`internal/vmm/firecracker/client.go:217-226`).
 - Firecracker answers that request only after it has written the whole
@@ -11760,7 +11760,7 @@ runtime cgroup. The grant expired at 17:23:47.689Z. lab02 is still on boot
 lines at `REV_S4` `1931f0d5`, confirmed in the rv872 review on #872):
 - A restricted-network transition launch writes
   `checkpoint-network/<op>.request.json` inside its guarded boot
-  (`internal/hostruntime/persistent_linux.go:249` →
+  (`internal/hostruntime/persistent_linux.go:241` →
   `checkpoint_network_linux.go:88`). That is after the last pre-boot
   `verify(true)` and before the before-spawn guard (`persistent_linux.go:285-286`).
 - The guard (`checkpoint_transition_launch_linux.go:206-226`) runs the

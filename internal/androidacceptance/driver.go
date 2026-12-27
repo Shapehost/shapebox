@@ -440,9 +440,9 @@ func ValidADBTargets(targets []string) bool {
 		}
 		var bit uint8
 		switch ap.Port() {
-		case 5037:
+		case androidruntime.ADBServerPort:
 			bit = 1
-		case 5555:
+		case androidruntime.ADBDevicePort:
 			bit = 2
 		default:
 			return false

@@ -162,12 +162,12 @@ the same ID:
 | fleet route (host capacity reservation) | `$WS/fleet/<OP>.json`; `command_sha256` in it is the recovery `--command-sha` | `internal/hostruntime/fleet.go:203`, `internal/hostruntime/fleet.go:604` |
 | owner workspace | `$WS/fleet/<OWN>/` | `internal/hostruntime/fleet.go:912` |
 | lifecycle records | `$WS/fleet/<OWN>/persistent/<OP>.{intent,started,stopped}.json` | step map rows 5, 6, 12 |
-| disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:144`, `internal/hostruntime/persistent_linux.go:231-232` |
+| disks and jail | `$WS/fleet/<OWN>/persistent-disks/<OP>/`, jail `…/jails/firecracker/<OP>/root` | `internal/hostruntime/persistent_linux.go:136`, `internal/hostruntime/persistent_linux.go:223-224` |
 | ownership records | `$WS/fleet/<OWN>/persistent-ownership/<OP>.{kernel-intent,prepared,launched,receipt}.json` | `internal/hostruntime/persistent_ownership_linux.go:203-230` |
-| network namespace | `ac-persistent-<OP>` (`/run/netns/…`) | `internal/hostruntime/persistent_linux.go:142-143` |
+| network namespace | `ac-persistent-<OP>` (`/run/netns/…`) | `internal/hostruntime/persistent_linux.go:134-135` |
 | network claim | `$WS/persistent-network/<OP>.{intent,staged,activation-intent,active,released}.json` | `internal/hostruntime/network_pool_linux.go:362` |
 | host veth and nft tables | `acpo<OP[:10]>` (host), `acpi<OP[:10]>` (namespace); `inet acpn_<OP[:12]>` in the host, and `inet` + `arp` `acpn_<OP[:12]>` in the namespace; `tap0` in the namespace | `internal/hostruntime/network_pool_linux.go:83` |
-| cgroup leaf | `$H/persistent/<OP>` | `internal/hostruntime/persistent_linux.go:142` |
+| cgroup leaf | `$H/persistent/<OP>` | `internal/hostruntime/persistent_linux.go:134` |
 | node inbox | `<state>/command-inbox/<id>.command.json`, `.receipt.json` | `internal/nodeclient/commands.go:29` |
 | CP | machine row and `observed_state`; the reservation's `compute_released_at` | `internal/machines/stop.go:286` |
 
@@ -280,11 +280,11 @@ at `internal/hostruntime/fleet.go:418-481`) sums the memory budget
 qualification reserve, checks the ancestor cgroups, and refuses with `ErrBusy`
 when `MemAvailable` is below that sum plus 256 MiB
 (`internal/hostruntime/qualification_lane.go:139-169`,
-`internal/hostruntime/fleet_linux.go:17-43`). This happens before the route
+`internal/hostruntime/fleet_linux.go:18-57`). This happens before the route
 record is written (`internal/hostruntime/fleet.go:604`). `ErrBusy`'s text is
 `smoke busy` (`internal/hostruntime/journal.go:16`). If fleet admission
 passes, `persistentAdmission` checks the one runtime again before the start
-intent (`internal/hostruntime/persistent_linux.go:34-75`, called at
+intent (`internal/hostruntime/persistent_linux.go:34-67`, called at
 `internal/hostruntime/persistent.go:201`). No real node has exercised either
 check ([scheduling evidence](../scheduling-capacity-evidence.md#still-requires-two-physical-hosts-m2-gate)).
 Nothing in them needs a second host.
