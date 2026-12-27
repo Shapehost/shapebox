@@ -190,6 +190,8 @@ case "${1:-}" in
     pattern+='|^Test(LaunchArtifactCloneDirectorySync|StopVerificationFleetRoute)$'
     required+=(TestLaunchArtifactCloneDirectorySync TestLaunchArtifactCloneDirectorySync/{root,data}/{cancel,eio}
               TestStopVerificationFleetRoute{,/exact,/unlock_before_challenge,/checkpoint_before_challenge})
+    pattern+='|^TestSnapshotCaptureUsesQualificationLaneProfile$'
+    required+=(TestSnapshotCaptureUsesQualificationLaneProfile{,/legacy,/qualification-lane})
     required+=(TestTeardownInventoryInstallerLock TestGenerationHelperDigest TestGenerationHelperReadFailure TestLaunchArtifactCancelPartialCopy TestLaunchArtifactCancelPartialCopy/{firecracker,jailer,vmlinux,initrd}/{before_read,before_write})
     ;;
   *) exit 2 ;;

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"time"
+
+	"github.com/shapehost/shapebox/internal/telemetry"
 )
 
 type snapshotRecord struct {
@@ -183,7 +185,15 @@ func (f *PersistentFleet) GetSnapshot(ctx context.Context, id string) (SnapshotM
 	}
 	return s.Intent.Manifest, nil
 }
-func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (SnapshotResult, error) {
+func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (result SnapshotResult, err error) {
+	// Register before acquiring locks so logging cannot delay their release.
+	// Use the existing correlation fields only. Never log the command or the returned error.
+	stage := "admission"
+	defer func() {
+		if err != nil && c.Action == "create" {
+			telemetry.Event(ctx, "snapshot_capture_failed", "stage", stage)
+		}
+	}()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var zero SnapshotResult
@@ -193,6 +203,7 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 	if e := ctx.Err(); e != nil {
 		return zero, e
 	}
+	stage = "journal"
 	dir, e := snapshotDirectory(f.p.Workspace)
 	if e != nil {
 		return zero, e
@@ -234,6 +245,7 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 		}
 		return snapshotResult(c, s.Intent.Manifest, "deleted"), nil
 	}
+	stage = "replay"
 	if exists {
 		if s.Intent.Command.SHA256() != c.SHA256() || s.Delete != nil {
 			return zero, ErrProfileConflict
@@ -245,6 +257,7 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 			return snapshotResult(c, s.Intent.Manifest, "ready"), nil
 		}
 	}
+	stage = "source_profile"
 	entries, e := f.entries()
 	if e != nil {
 		return zero, e
@@ -259,10 +272,12 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 	if !ok || entry.Owner != c.DiskOwnerOperationID || entry.CommandSHA256 != c.SourceStartCommandSHA256 || !sameRuntimeProfile(entry.RuntimeProfile, c.RuntimeProfile) || entry.RuntimeProfileSHA256 != c.RuntimeProfileSHA256 || c.KernelSHA256 != f.p.Kernel.SHA256 || c.RootFSSHA256 != f.p.RootFS.SHA256 || c.DataDiskSHA256 != f.p.DataDisk.SHA256 || c.InitrdSHA256 != profileInitrdHash(f.p) || c.QualifiedProfileSHA256 != profileHash(qualifiedProfile) {
 		return zero, ErrProfileConflict
 	}
+	stage = "resources"
 	_, _, resources, e := f.resourceUsage(entries)
 	if e != nil {
 		return zero, e
 	}
+	stage = "workspace"
 	m, e := f.manager(entry)
 	if e != nil {
 		return zero, e
@@ -277,10 +292,12 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 		return zero, e
 	}
 	defer lock.Close()
+	stage = "stopped_source"
 	st, e := m.snapshotStopped(ctx, lock, c)
 	if e != nil {
 		return zero, e
 	}
+	stage = "lineage"
 	lineage, e := readRestartLineage(m.p.Workspace)
 	if e != nil {
 		return zero, e
@@ -291,13 +308,16 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 	if e = restartNotDeletedAt(lock, c.SourceStartOperationID, c.DiskOwnerOperationID); e != nil {
 		return zero, e
 	}
+	stage = "resource_release"
 	if e = persistentDeleteResourcesAbsent(c.SourceStartOperationID); e != nil {
 		return zero, e
 	}
 	if !exists {
+		stage = "record_limit"
 		if len(states) >= 512 {
 			return zero, ErrBusy
 		}
+		stage = "source_seals"
 		root, data, e := snapshotSourceSeals(ctx, m.p, st)
 		if e != nil {
 			return zero, e
@@ -305,6 +325,7 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 		if root.Bytes != st.Shutdown.RootFilesystem.FilesystemBytes || data.Bytes != st.Shutdown.DataFilesystem.FilesystemBytes {
 			return zero, ErrRecoveryRequired
 		}
+		stage = "capacity"
 		// Count independently from historical owner headroom. Inspect other owners
 		// before taking the source manager mutex (usage itself locks managers).
 		resources.DiskMiB += (root.Bytes + data.Bytes + (1 << 20) - 1) >> 20
@@ -316,13 +337,16 @@ func (f *PersistentFleet) Snapshot(ctx context.Context, c SnapshotCommand) (Snap
 		}
 		manifest := SnapshotManifest{Version: 1, Command: c.Canonical(), Consistency: "offline", Durability: "local_ready", Root: SnapshotDisk{root.Bytes, root.SHA256}, Data: SnapshotDisk{data.Bytes, data.SHA256}, CreatedAt: time.Now().UTC()}
 		s.Intent = snapshotRecord{Command: c.Canonical(), Manifest: manifest, Root: root, Data: data}
+		stage = "intent"
 		if e = snapshotWrite(dir, c.SnapshotID+".intent.json", s.Intent); e != nil {
 			return zero, e
 		}
 	}
+	stage = "pair"
 	if e = publishSnapshotPair(ctx, dir, m.p, s.Intent); e != nil {
 		return zero, e
 	}
+	stage = "ready"
 	if e = snapshotWrite(dir, c.SnapshotID+".ready.json", s.Intent); e != nil {
 		return zero, e
 	}
