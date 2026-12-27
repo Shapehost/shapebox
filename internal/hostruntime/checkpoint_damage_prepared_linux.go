@@ -22,7 +22,12 @@ type damageRecordPin struct {
 	SHA256     string         `json:"sha256"`
 }
 
+func (p damageRecordPin) valid() bool {
+	return p.Object.Valid() && digestPattern.MatchString(p.SHA256)
+}
+
 type damagePrepared struct {
+	Claim         damageRecordPin            `json:"claim"`
 	Version       int                        `json:"version"`
 	CommandSHA256 string                     `json:"command_sha256"`
 	ProfileSHA256 string                     `json:"profile_sha256"`
@@ -55,7 +60,7 @@ func readDamageRecord(j *os.File, name string) ([]byte, damageRecordPin, error) 
 
 // Reopen all names after a helper restart. An incomplete target never
 // acquires a prepared marker here. No returned value authorizes launch.
-func verifyPreparedDamageTarget(ctx context.Context, p Profile, cmd CheckpointDamageRecoveryCommand, current checkpoint.Compatibility) error {
+func verifyPreparedDamageTarget(ctx context.Context, p Profile, cmd CheckpointDamageRecoveryCommand, current checkpoint.Compatibility, claim damageRecordPin) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -88,7 +93,7 @@ func verifyPreparedDamageTarget(ctx context.Context, p Profile, cmd CheckpointDa
 	defer journal.Close()
 	raw, marker, err := readDamageRecord(journal, "prepared.json")
 	var prepared damagePrepared
-	if err != nil || decode(raw, &prepared) != nil || prepared.Version != 1 || prepared.CommandSHA256 != hash || prepared.ProfileSHA256 != profileHash(p) || prepared.BootID != current.HostBootID || len(prepared.Records) != 6 {
+	if err != nil || decode(raw, &prepared) != nil || prepared.Version != 2 || !claim.valid() || prepared.Claim != claim || prepared.CommandSHA256 != hash || prepared.ProfileSHA256 != profileHash(p) || prepared.BootID != current.HostBootID || len(prepared.Records) != 6 {
 		return ErrRecoveryRequired
 	}
 	canonical, err := json.Marshal(prepared)

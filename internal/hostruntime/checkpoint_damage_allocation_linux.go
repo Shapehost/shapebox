@@ -25,11 +25,11 @@ type damageAllocationIntent struct {
 // allocateDamageDisks runs inside the pinned source callback with an
 // independently allocated, empty successor workspace. Never adopt an
 // interrupted target, remove a record, or use the abort recovery namespace.
-func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd CheckpointDamageRecoveryCommand, dir int, sources [2]coldDiskPin, authorized func() error) (checkpointColdDisks, error) {
+func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd CheckpointDamageRecoveryCommand, dir int, sources [2]coldDiskPin, claim damageRecordPin, authorized func() error) (checkpointColdDisks, error) {
 	var zero checkpointColdDisks
 	hash := cmd.SHA256()
 	id := cmd.Candidate.Identity.OperationID
-	if hash == "" || ws == nil || authorized == nil || filepath.Base(p.Workspace) != id || p.UID == 0 || p.GID == 0 {
+	if !claim.valid() || hash == "" || ws == nil || authorized == nil || filepath.Base(p.Workspace) != id || p.UID == 0 || p.GID == 0 {
 		return zero, ErrInvalid
 	}
 	m := cmd.Candidate.Fence.Command.Resume().Manifest
@@ -219,7 +219,7 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 	if !targets[0].current(int(dest.Fd())) || !targets[1].current(int(dest.Fd())) {
 		return zero, ErrRecoveryRequired
 	}
-	prepared := damagePrepared{Version: 1, CommandSHA256: hash, ProfileSHA256: profileHash(p), BootID: m.Compatibility.HostBootID, Disks: checkpointColdDisks{Root: targets[0].seal, Data: targets[1].seal}, Records: make(map[string]damageRecordPin, 6)}
+	prepared := damagePrepared{Version: 2, Claim: claim, CommandSHA256: hash, ProfileSHA256: profileHash(p), BootID: m.Compatibility.HostBootID, Disks: checkpointColdDisks{Root: targets[0].seal, Data: targets[1].seal}, Records: make(map[string]damageRecordPin, 6)}
 	for name, r := range records {
 		prepared.Records[name] = damagePin(r.stamp, r.raw)
 	}

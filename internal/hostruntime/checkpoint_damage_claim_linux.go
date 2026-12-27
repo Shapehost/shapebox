@@ -175,7 +175,7 @@ func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd Checkpoi
 				if err := receiptHook(hook, "workspace"); err != nil {
 					return err
 				}
-				_, err := allocateDamageDisks(ctx, targetProfile, workspace, cmd, dir, pins, check)
+				_, err := allocateDamageDisks(ctx, targetProfile, workspace, cmd, dir, pins, expected, check)
 				return err
 			}
 			return nil

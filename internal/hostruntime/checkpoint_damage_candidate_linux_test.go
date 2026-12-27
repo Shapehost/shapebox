@@ -253,6 +253,12 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 	}
 }
 
+// Only independent allocator fixtures use a synthetic claim identity.
+// Fleet trials must read the real identity from the source journal.
+func fixtureDamagePin() damageRecordPin {
+	return damageRecordPin{Object: ObjectIdentity{Device: 1, Inode: 2}, SHA256: strings.Repeat("c", 64)}
+}
+
 // The trial workspace is independent of the source fleet. This does
 // not register a new machine or publish a launch receipt.
 func cloneDamageFixture(ctx context.Context, dir int, pins [2]coldDiskPin, dest string, cmd CheckpointDamageRecoveryCommand, authorized func() error) error {
@@ -267,11 +273,11 @@ func cloneDamageFixture(ctx context.Context, dir int, pins [2]coldDiskPin, dest 
 		return err
 	}
 	defer ws.Close()
-	disks, err := allocateDamageDisks(ctx, p, ws, cmd, dir, pins, authorized)
+	disks, err := allocateDamageDisks(ctx, p, ws, cmd, dir, pins, fixtureDamagePin(), authorized)
 	if err != nil {
 		return err
 	}
-	if _, err = allocateDamageDisks(ctx, p, ws, cmd, dir, pins, authorized); !errors.Is(err, ErrRecoveryRequired) {
+	if _, err = allocateDamageDisks(ctx, p, ws, cmd, dir, pins, fixtureDamagePin(), authorized); !errors.Is(err, ErrRecoveryRequired) {
 		return ErrInvalid
 	}
 	journal, err := openPrivateJournalBeneath(ws, damageAllocationJournal)
@@ -342,7 +348,7 @@ func interruptedDamageAllocation(t *testing.T, ctx context.Context, dir int, pin
 	defer ws.Close()
 	moved := false
 	receipt := filepath.Join(p.Workspace, damageAllocationJournal, checkpoint.RootFileName+".created.json")
-	disks, err := allocateDamageDisks(ctx, p, ws, cmd, dir, pins, func() error {
+	disks, err := allocateDamageDisks(ctx, p, ws, cmd, dir, pins, fixtureDamagePin(), func() error {
 		if err := authorized(); err != nil {
 			return err
 		}
@@ -373,10 +379,10 @@ func interruptedDamageAllocation(t *testing.T, ctx context.Context, dir int, pin
 	if _, e = os.Lstat(filepath.Join(jail, checkpoint.DataFileName)); !os.IsNotExist(e) {
 		t.Fatal("allocated DATA after refusal", e)
 	}
-	if e = verifyPreparedDamageTarget(ctx, p, cmd, cmd.Candidate.Fence.Command.Resume().Manifest.Compatibility); e == nil {
+	if e = verifyPreparedDamageTarget(ctx, p, cmd, cmd.Candidate.Fence.Command.Resume().Manifest.Compatibility, fixtureDamagePin()); e == nil {
 		t.Fatal("interrupted target verified")
 	}
-	if _, e = allocateDamageDisks(ctx, p, ws, cmd, dir, pins, authorized); !errors.Is(e, ErrRecoveryRequired) {
+	if _, e = allocateDamageDisks(ctx, p, ws, cmd, dir, pins, fixtureDamagePin(), authorized); !errors.Is(e, ErrRecoveryRequired) {
 		t.Fatal("adopted interrupted target", e)
 	}
 	return nil
@@ -391,7 +397,7 @@ func checkDamagePreparedRestart(t *testing.T, dest string, cmd CheckpointDamageR
 	p := Profile{Workspace: filepath.Join(dest, id), UID: 61011, GID: 61012, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256()}
 	check := func(want bool) {
 		t.Helper()
-		if err := verifyPreparedDamageTarget(t.Context(), p, cmd, m.Compatibility); (err == nil) != want {
+		if err := verifyPreparedDamageTarget(t.Context(), p, cmd, m.Compatibility, fixtureDamagePin()); (err == nil) != want {
 			t.Fatal("prepared target", want, err)
 		}
 	}
@@ -399,22 +405,22 @@ func checkDamagePreparedRestart(t *testing.T, dest string, cmd CheckpointDamageR
 	checkDamageChild(t, p.Workspace, cmd, true)
 	other := m.Compatibility
 	other.HostBootID = "fedcba98-7654-3210-fedc-ba9876543210"
-	if !other.Valid() || other.HostBootID == m.Compatibility.HostBootID || verifyPreparedDamageTarget(t.Context(), p, cmd, other) == nil {
+	if !other.Valid() || other.HostBootID == m.Compatibility.HostBootID || verifyPreparedDamageTarget(t.Context(), p, cmd, other, fixtureDamagePin()) == nil {
 		t.Fatal("old boot")
 	}
 	changed := cmd
 	changed.MachineCommandSHA256 = strings.Repeat("b", 64)
-	if !changed.Valid() || verifyPreparedDamageTarget(t.Context(), p, changed, m.Compatibility) == nil {
+	if !changed.Valid() || verifyPreparedDamageTarget(t.Context(), p, changed, m.Compatibility, fixtureDamagePin()) == nil {
 		t.Fatal("changed command")
 	}
 	changedProfile := p
 	changedProfile.GID++
-	if verifyPreparedDamageTarget(t.Context(), changedProfile, cmd, m.Compatibility) == nil {
+	if verifyPreparedDamageTarget(t.Context(), changedProfile, cmd, m.Compatibility, fixtureDamagePin()) == nil {
 		t.Fatal("changed profile")
 	}
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := verifyPreparedDamageTarget(cancelled, p, cmd, m.Compatibility); !errors.Is(err, context.Canceled) {
+	if err := verifyPreparedDamageTarget(cancelled, p, cmd, m.Compatibility, fixtureDamagePin()); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancelled verification", err)
 	}
 	journal := filepath.Join(p.Workspace, damageAllocationJournal)
@@ -511,7 +517,7 @@ func TestDamagePreparedReaderChild(t *testing.T) {
 	m := cmd.Candidate.Fence.Command.Resume().Manifest
 	shape := m.Resources
 	p := Profile{Workspace: workspace, UID: 61011, GID: 61012, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256()}
-	if err := verifyPreparedDamageTarget(t.Context(), p, cmd, m.Compatibility); err != nil {
+	if err := verifyPreparedDamageTarget(t.Context(), p, cmd, m.Compatibility, fixtureDamagePin()); err != nil {
 		if !errors.Is(err, ErrRecoveryRequired) {
 			t.Fatal(err)
 		}
@@ -704,7 +710,16 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 	}
 	id := f.resume.Identity.OperationID
 	t.Run("prepared_fleet", func(t *testing.T) {
-		if err := verifyPreparedDamageTarget(t.Context(), f.fleet.ownerProfile(after.damageClaim.Target), cmd, f.resume.Manifest.Compatibility); err != nil {
+		journal, err := os.Open(f.journal())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer journal.Close()
+		_, pin, err := readDamageRecord(journal, id+damageClaimSuffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyPreparedDamageTarget(t.Context(), f.fleet.ownerProfile(after.damageClaim.Target), cmd, f.resume.Manifest.Compatibility, pin); err != nil {
 			t.Fatal("prepared fleet target", err)
 		}
 	})
