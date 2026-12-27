@@ -992,7 +992,9 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 		return errStop
 	}
 	d.binding, d.display = res.Binding, res.Display.Epoch
-	d.check("M0-10.cold_new_boot", "cold restart", "new guest boot identity after stop/start", res.Binding.GuestBootID != previous.GuestBootID, res.Binding.GuestBootID)
+	if !d.check("M0-10.cold_new_boot", "cold restart", "new guest boot identity after stop/start", res.Binding.GuestBootID != previous.GuestBootID, res.Binding.GuestBootID) {
+		return errStop
+	}
 	if !d.packagePresent(ctx, d.source.ID, "M0-10.cold_package_retained", "app persistence across stop/start") {
 		return errStop
 	}
@@ -1311,7 +1313,9 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	d.r.sample("checkpoint_resume", c.ResumeSeconds)
 	verify := d.Now()
 	r, e := d.Observer.Readiness(ctx, refOf(m))
-	d.check("M0-10.binder_display_ready", "Binder/display", "node staged readiness 'ready' (Binder, ADB, display) on the same guest boot and container", e == nil && r.Stage == "ready" && r.MachineID == m.ID && r.matches(refOf(m)) && r.GuestBootID == before.GuestBootID && r.ContainerID == before.ContainerID, errText(e, r.Stage+" "+r.GuestBootID))
+	if !d.check("M0-10.binder_display_ready", "Binder/display", "node staged readiness 'ready' (Binder, ADB, display) on the same guest boot and container", e == nil && r.Stage == "ready" && r.MachineID == m.ID && r.matches(refOf(m)) && r.GuestBootID == before.GuestBootID && r.ContainerID == before.ContainerID, errText(e, r.Stage+" "+r.GuestBootID)) {
+		return errStop
+	}
 	res, e := d.describe(ctx, d.source.ID)
 	if !d.check("M0-10.same_incarnation", "RAM restore", "same guest boot, agent epoch, profile, container and container epoch after resume", e == nil && before.Valid() && res.Binding == before, errText(e, func() string {
 		if res == nil {
@@ -1322,17 +1326,23 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 		return errStop
 	}
 	d.binding, d.display = res.Binding, res.Display.Epoch
-	d.exposure(ctx, m, "M0-10.adb_loopback_only")
+	if !d.exposure(ctx, m, "M0-10.adb_loopback_only") {
+		return errStop
+	}
 	if s, e := d.Observer.Clock(ctx, refOf(m)); e != nil {
 		d.fail("M0-10.clock", "clock", e)
+		return errStop
 	} else if !s.validFor(refOf(m)) {
 		d.fail("M0-10.clock", "clock", errors.New("invalid resume clock sample"))
+		return errStop
 	} else {
 		c.ClockSample = &s
 		tol := d.r.ClockToleranceMS
 		skew, within := s.compare(tol)
 		c.ClockSkewMS = &skew
-		d.check("M0-10.clock", "clock", fmt.Sprintf("guest realtime within %dms of host after resume", tol), within, fmt.Sprintf("skew %dms", skew))
+		if !d.check("M0-10.clock", "clock", fmt.Sprintf("guest realtime within %dms of host after resume", tol), within, fmt.Sprintf("skew %dms", skew)) {
+			return errStop
+		}
 	}
 	v, _, ok := d.openViewer(ctx, d.source.ID, "portrait", 720, 1280, "M0-10.display", "display")
 	if !ok {
