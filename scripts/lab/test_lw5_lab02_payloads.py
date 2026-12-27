@@ -949,7 +949,7 @@ if mode == 'release':
 data['name'] = a[a.index('-name') + 1]
 if behave == 'wrongname':
     data['name'] += '-other'
-t = {'id': 'f' * 32, 'phase': 'ready', 'input': data}
+t = {'id': 'f' * 32, 'phase': 'pending_discovery', 'input': data}
 emit({'event': 'admitted', 'transfer': t})
 if behave == 'noopen':
     time.sleep(120); sys.exit(1)
@@ -1003,7 +1003,7 @@ class HelperBusy(unittest.TestCase):
             src = src.replace(line, "e = None")
         if interrupt_at_admission:
             # Signal this disposable script at the exact admission boundary.
-            line = "doc['transfer_id'] = tid"
+            line = "\n                doc['transfer_id'] = tid"
             self.assertEqual(src.count(line), 1)
             src = src.replace(line, line + "; signal.raise_signal(signal.SIGTERM)")
         if hold_scale:
