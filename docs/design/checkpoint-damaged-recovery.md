@@ -1115,3 +1115,20 @@ This reports only whether the prepared pair passed inspection. The
 caller receives no descriptors, grant or route. An older marker,
 interrupted preparation or replaced claim stays held. A damaged
 ownership journal remains in the separate operator-only hold.
+
+### Startup evidence for a damage recovery
+
+The [startup result](../../internal/hostruntime/checkpoint_damage_recovery.go)
+binds the running observation and runtime identity to the dedicated
+recovery command digest. Require the reserved operation, manifest
+resources and network mode, same host boot, different guest boot and
+explicit loss of process state. The start must follow or equal the
+proposal time and precede or equal completion. The complete result
+must fit the 64 KiB journal reader.
+
+Before accepting the result locally, compare its runtime UID with
+the reserved UID and its profile digest with the profile derived for
+that workspace. A result cannot establish current liveness. Durable
+acceptance still requires the source claim, launch evidence, exact
+started record and the first committed authorization. No result alone
+releases source disks or permits another launch.

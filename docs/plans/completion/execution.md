@@ -15978,3 +15978,15 @@ replacement with identical bytes during inspection and before a new
 fleet reads the records. The fresh fleet uses fixture compatibility
 in the same test process. Installed boot observation, launch, result
 recovery and cleanup evidence remain open. No release gate changed.
+
+### 27 December 2026 · Damage recovery startup evidence
+
+On `7ba675a9b` the PostgreSQL 16 machines job `161081836221` passed
+failure reporting after abort with and without history and delayed
+failures. The full machines package passed in 1,791.042 seconds.
+
+At `9a7230b3c` and `9edac40d5` the [startup result](../../design/checkpoint-damaged-recovery.md#startup-evidence-for-a-damage-recovery)
+requires fresh guest evidence under the authorized command. Independent
+static review passed. Both manifest variants require the startup
+fixture in hosted CI. These simulated observations do not verify
+a launch, durable result replay, installed operation or cleanup.
