@@ -1,0 +1,82 @@
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"errors"
+)
+
+type pendingDamageRecovery struct {
+	leaf     *x509.Certificate
+	envelope damageRecoveryEnvelope
+}
+
+// nextDamageRecovery returns preparation data only. It cannot authorize
+// execution. A later grant must repeat the locked checks for the exact ID.
+func (s *Store) nextDamageRecovery(ctx context.Context, leaf *x509.Certificate) (*damageRecoveryEnvelope, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	node, err := resolveNode(ctx, tx, leaf)
+	if err != nil {
+		return nil, err
+	}
+	var op, project, actor, machine, fence, digest string
+	var held int64
+	var raw, desired []byte
+	// Discover without taking locks ahead of the admission lock order.
+	// The fence's recovery fields are write-once. Recheck its binding
+	// and the mutable operation status under lock before returning.
+	err = tx.QueryRowContext(ctx, `SELECT f.recovery_operation_id,f.project_id,f.recovery_requested_by,f.machine_id,f.operation_id,
+ f.recovery_command,f.recovery_sha256,f.recovery_source_disk_mib,o.desired_state
+ FROM checkpoint_damage_fences f JOIN operations o ON o.id=f.recovery_operation_id AND o.project_id=f.project_id
+ WHERE f.node_id=$1 AND o.action='machine.checkpoint.damage-recover' AND o.status='pending'
+ ORDER BY f.requested_at,f.checkpoint_id LIMIT 1`, node).Scan(&op, &project, &actor, &machine, &fence, &raw, &digest, &held, &desired)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, tx.Commit()
+	}
+	if err != nil {
+		return nil, err
+	}
+	var request damageRecoveryRequest
+	var e damageRecoveryEnvelope
+	if decodeStrictJSON(desired, &request) != nil || request.MachineID != machine || request.FenceOperationID != fence ||
+		decodeStrictJSON(raw, &e) != nil || e.Machine.OperationID != op || e.Machine.NodeID != node || e.Machine.ReservedDiskMiB != held || e.Recovery.SHA256() != digest {
+		return nil, ErrConflict
+	}
+	if err = authorizeDamageRequest(ctx, tx, actor, project, request); err != nil {
+		return nil, err
+	}
+	if _, err = validateDamageCandidate(ctx, tx, project, request, &pendingDamageRecovery{leaf, e}); err != nil {
+		return nil, err
+	}
+	if err = rebootUnfenced(ctx, tx, machine); err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.Sum256(body)
+	var stored []byte
+	err = tx.QueryRowContext(ctx, `SELECT request_sha256 FROM operations WHERE id=$1 AND project_id=$2 AND action='machine.checkpoint.damage-recover' AND status='pending' AND desired_state=$3::jsonb FOR UPDATE`, op, project, string(body)).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrConflict
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(stored, hash[:]) {
+		return nil, ErrConflict
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &e, nil
+}

@@ -53,6 +53,12 @@ func authorizeDamageRequest(ctx context.Context, tx *sql.Tx, actor, project stri
 }
 
 func lockedDamageCandidate(ctx context.Context, tx *sql.Tx, project string, request damageRecoveryRequest) (hostruntime.CheckpointDamageCandidate, error) {
+	return validateDamageCandidate(ctx, tx, project, request, nil)
+}
+
+// Admission and delivery share the same lock order and evidence. Delivery
+// reuses the saved identity and verifies the already charged reservation.
+func validateDamageCandidate(ctx context.Context, tx *sql.Tx, project string, request damageRecoveryRequest, pending *pendingDamageRecovery) (hostruntime.CheckpointDamageCandidate, error) {
 	var zero hostruntime.CheckpointDamageCandidate
 	machine, source := request.MachineID, request.Source
 	var node string
@@ -63,6 +69,16 @@ func lockedDamageCandidate(ctx context.Context, tx *sql.Tx, project string, requ
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); err != nil {
 		return zero, err
+	}
+	var expected string
+	if pending != nil {
+		if err := authenticate(ctx, tx, pending.leaf, node); err != nil {
+			return zero, err
+		}
+		expected = pending.envelope.Machine.OperationID
+		if !commandID.MatchString(expected) {
+			return zero, ErrConflict
+		}
 	}
 	if err := lockAdmissionNode(ctx, tx, node); err != nil {
 		return zero, err
@@ -92,7 +108,7 @@ func lockedDamageCandidate(ctx context.Context, tx *sql.Tx, project string, requ
 	if err != nil {
 		return zero, err
 	}
-	if f.Result == nil || f.OperationID != request.FenceOperationID || f.Deletion != "" || f.recoveryOperation != "" || !f.Notice.DiskDataPreserved {
+	if f.Result == nil || f.OperationID != request.FenceOperationID || f.Deletion != "" || f.recoveryOperation != expected || !f.Notice.DiskDataPreserved {
 		return zero, ErrConflict
 	}
 	r, err := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1 FOR UPDATE`, f.CheckpointID))
@@ -118,7 +134,7 @@ func lockedDamageCandidate(ctx context.Context, tx *sql.Tx, project string, requ
 	if err = checkpointColdSameBoot(ctx, tx, m.NodeID, r.SuspendReceipt.Manifest.Compatibility); err != nil {
 		return zero, err
 	}
-	if err = lockSuspendedReservations(ctx, tx, r, *r.ResumeCommand); err != nil {
+	if err = lockCheckpointReservations(ctx, tx, r, *r.ResumeCommand, pending != nil); err != nil {
 		return zero, err
 	}
 	var busy bool
@@ -142,28 +158,40 @@ func lockedDamageCandidate(ctx context.Context, tx *sql.Tx, project string, requ
 		return zero, err
 	}
 	old := *r.ResumeCommand
-	if old.ReservedVCPUs > quota.VCPUs-pu.VCPUs || old.ReservedMemoryMiB > quota.MemoryMiB-pu.MemoryMiB || old.ReservedDiskMiB > quota.DiskMiB-pu.DiskMiB {
+	extra := Quota{VCPUs: old.ReservedVCPUs, MemoryMiB: old.ReservedMemoryMiB, DiskMiB: old.ReservedDiskMiB}
+	if pending != nil {
+		extra = Quota{}
+	}
+	if extra.VCPUs > quota.VCPUs-pu.VCPUs || extra.MemoryMiB > quota.MemoryMiB-pu.MemoryMiB || extra.DiskMiB > quota.DiskMiB-pu.DiskMiB {
 		return zero, ErrQuotaExceeded
 	}
-	if old.ReservedVCPUs > capacity.VCPUs-nu.VCPUs || old.ReservedMemoryMiB > capacity.MemoryMiB-nu.MemoryMiB || old.ReservedDiskMiB > capacity.DiskMiB-nu.DiskMiB {
+	if extra.VCPUs > capacity.VCPUs-nu.VCPUs || extra.MemoryMiB > capacity.MemoryMiB-nu.MemoryMiB || extra.DiskMiB > capacity.DiskMiB-nu.DiskMiB {
 		return zero, ErrNoCapacity
 	}
-	op, err := id()
-	if err != nil {
-		return zero, err
-	}
-	assignment, err := id()
-	if err != nil {
-		return zero, err
-	}
-	var now time.Time
-	if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
-		return zero, err
-	}
-	candidate := hostruntime.CheckpointDamageCandidate{
-		Version: 1, Fence: *f.Result, FenceSHA256: f.Result.SHA256(), Source: source, IssuedAt: now.UTC(),
-		ProcessLossAcknowledged: request.AcknowledgeProcessLoss, DiskConsistency: hostruntime.CheckpointColdDiskConsistency,
-		Identity: checkpoint.ResumeIdentity{OperationID: op, AssignmentID: assignment, AssignmentEpoch: 1, MachineGeneration: m.Generation + 1, NodeGenerationSHA256: generation},
+	var candidate hostruntime.CheckpointDamageCandidate
+	if pending != nil {
+		candidate = pending.envelope.Recovery.Candidate
+		if !pending.envelope.validFor(old) || candidate.Identity.MachineGeneration != m.Generation+1 || candidate.Identity.NodeGenerationSHA256 != generation || candidate.FenceSHA256 != f.Result.SHA256() || candidate.Source != source {
+			return zero, ErrConflict
+		}
+	} else {
+		op, err := id()
+		if err != nil {
+			return zero, err
+		}
+		assignment, err := id()
+		if err != nil {
+			return zero, err
+		}
+		var now time.Time
+		if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+			return zero, err
+		}
+		candidate = hostruntime.CheckpointDamageCandidate{
+			Version: 1, Fence: *f.Result, FenceSHA256: f.Result.SHA256(), Source: source, IssuedAt: now.UTC(),
+			ProcessLossAcknowledged: request.AcknowledgeProcessLoss, DiskConsistency: hostruntime.CheckpointColdDiskConsistency,
+			Identity: checkpoint.ResumeIdentity{OperationID: op, AssignmentID: assignment, AssignmentEpoch: 1, MachineGeneration: m.Generation + 1, NodeGenerationSHA256: generation},
+		}
 	}
 	if _, err = damageRecoveryFor(old, candidate); err != nil {
 		return zero, err
