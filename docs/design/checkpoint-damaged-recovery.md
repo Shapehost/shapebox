@@ -1801,3 +1801,22 @@ complete accepted history to the request before use. Busy operations and
 restart or resume receipts also need independent checks under §5.1.
 No product caller invokes this helper. It creates no disposal authority,
 collection intent or receipt and releases no holds.
+
+### Checking retained diagnoses against a fence
+
+The control plane reads by checkpoint ID alone, independently of the
+operator report page. Each retained challenge, route, trigger, class and
+diagnosis digest must agree with the stored observation. Every observation
+must name the fenced resume. The newest must equal the command observation,
+including its probe. The helper receipt cannot extend the series.
+
+An empty history, more than 64 rows, non-increasing observation times,
+a journal hold or a binding mismatch suppresses the fenced tenant notice
+and prevents recovery admission and quota transfer. An administrator
+cannot see an applied recovery as verified on that evidence. The checks
+leave the stop path available. They rely on append-only retention and
+cannot detect removal of an interior row outside those protections.
+
+The reader returns diagnoses in chronological order. Binding them and
+the policy to a helper request remains open. Database validation alone
+cannot authorize collection.

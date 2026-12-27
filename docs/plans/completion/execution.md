@@ -16727,3 +16727,19 @@ and vet passed locally. Native Linux `TestCheckpointDamageEvidence` awaits
 CI. CKP-10 remains open for binding the complete history, checking busy
 operations and restart evidence, and implementing durable recovery.
 Q10 remains operator-only. No disposal, release or lab action ran.
+
+### 27 December 2026 · CKP-10 retained diagnosis history
+
+At `20441b44a` the tenant view showed a fenced checkpoint despite an
+earlier journal hold, a wrong digest or assignment, a newer report or
+an empty history. Review also identified a direct D4 quota transfer.
+`TestCheckpointDamageFenceStoredBinding` reproduced that transfer with a
+changed digest in a disposable transaction. The new [history check](../../design/checkpoint-damaged-recovery.md#checking-retained-diagnoses-against-a-fence)
+refused it before the attribution changed.
+
+PostgreSQL 16 race tests passed for the fence cases, candidate incident,
+recovery admission and journal hold. The typed case returned the three
+original diagnoses in order and suppressed the five inconsistent notices.
+The fixtures use temporary tables for the inconsistent histories. The
+helper request still needs to authenticate the series and policy. No
+installed recovery, disposal or release was exercised.

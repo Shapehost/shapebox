@@ -342,7 +342,11 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 	}
 	// Verify historical applications after closing the rows. A successful
 	// startup says nothing about whether the process is still alive.
-	applied := make(map[int]damageStartupTarget)
+	type application struct {
+		fence  CheckpointDamageFenceOperation
+		digest string
+	}
+	applied := make(map[int]application)
 	fences, e := tx.QueryContext(ctx, `SELECT `+checkpointDamageFenceColumns+`,requested_at,completed_at,
  COALESCE(recovery_sha256,''),COALESCE((SELECT o.status FROM operations o WHERE o.id=f.recovery_operation_id
  AND o.project_id=f.project_id AND o.action='machine.checkpoint.damage-recover'),'')
@@ -380,7 +384,7 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 			case "pending":
 				f.State = "recovery_pending"
 			case "succeeded":
-				applied[len(out.Fences)] = damageStartupTarget{project: stored.Command.Resume().Manifest.Source.ProjectID, op: stored.recoveryOperation, digest: digest}
+				applied[len(out.Fences)] = application{fence: stored, digest: digest}
 			}
 		}
 		if f.DeletionOperationID != "" {
@@ -394,7 +398,14 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 		return CheckpointDamageReport{}, e
 	}
 	for index, target := range applied {
-		if err := verifyDamageApplication(ctx, tx, target.project, target.op, target.digest); err != nil {
+		if _, err := checkpointDamageHistory(ctx, tx, target.fence); err != nil {
+			if errors.Is(err, ErrConflict) {
+				continue
+			}
+			return CheckpointDamageReport{}, err
+		}
+		op := target.fence.recoveryOperation
+		if err := verifyDamageApplication(ctx, tx, target.fence.Command.Resume().Manifest.Source.ProjectID, op, target.digest); err != nil {
 			if errors.Is(err, ErrConflict) {
 				continue
 			}
@@ -402,7 +413,7 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 		}
 		f := &out.Fences[index]
 		f.State = "recovery_applied"
-		f.RetentionReasons, e = damageRetentionReasons(ctx, tx, machine, f.CheckpointID, target.op)
+		f.RetentionReasons, e = damageRetentionReasons(ctx, tx, machine, f.CheckpointID, op)
 		if e != nil {
 			return CheckpointDamageReport{}, e
 		}

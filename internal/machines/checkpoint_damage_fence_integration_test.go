@@ -407,7 +407,7 @@ func testCheckpointDamageFenceTyped(t *testing.T, inject bool) {
 	// Two D5 diagnoses taken minutes apart in real time are not persistent
 	// (Q4e: 3 diagnoses at least 10 minutes apart by their own clock): the
 	// machine stays held, with the reason shown and no fence.
-	recordDamage(t, s, db, ctx, cert, current, "d5")
+	old := recordDamage(t, s, db, ctx, cert, current, "d5")
 	recordDamage(t, s, db, ctx, cert, current, "d5")
 	list, e := s.List(ctx, "operator", execProject)
 	if e != nil || list[0].CheckpointDamage == nil || list[0].CheckpointDamage.State != "diagnosed" || list[0].CheckpointDamage.FenceAvailable || list[0].CheckpointDamage.Reason != checkpoint.DamageReasonArtifactUnreadable {
@@ -425,6 +425,9 @@ func testCheckpointDamageFenceTyped(t *testing.T, inject bool) {
 	completeDamageFence(t, s, ctx, cert, inject)
 	if got := damageMachineState(t, ctx, db, current.MachineID); got != "suspended/checkpoint_lost/damage_fenced/true/true/1" {
 		t.Fatal("lost state", got)
+	}
+	if !inject {
+		testDamageHistoryView(t, s, db, ctx, current, old)
 	}
 	// A typed class is no security incident.
 	if got := damageNodeIncident(t, ctx, db, current.NodeID, current.MachineID); got != "false/false/capacity/admin/unconfigured>active/0" {
@@ -686,6 +689,31 @@ func TestCheckpointDamageFenceStoredBinding(t *testing.T) {
 	if err = stale.Rollback(); err != nil {
 		t.Fatal(err)
 	}
+	drift, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drift.Rollback()
+	if _, err = drift.ExecContext(ctx, "CREATE TEMP TABLE checkpoint_damage_diagnoses ON COMMIT DROP AS SELECT * FROM checkpoint_damage_diagnoses"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = drift.ExecContext(ctx, "UPDATE pg_temp.checkpoint_damage_diagnoses SET diagnosis_sha256=repeat('f',64) WHERE checkpoint_id=$1", f.CheckpointID); err != nil {
+		t.Fatal(err)
+	}
+	m, err = scanMachine(drift.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id=$1 FOR UPDATE", current.MachineID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, op, err := s.deleteDamagedCheckpointMachine(ctx, drift, execProject, "history", make([]byte, 32), []byte("{}"), m); !errors.Is(err, ErrConflict) || op != "" {
+		t.Fatal("unverified quota transfer", err)
+	}
+	var retained bool
+	if err = drift.QueryRowContext(ctx, "SELECT deletion_operation_id IS NULL FROM checkpoint_damage_fences WHERE checkpoint_id=$1", f.CheckpointID).Scan(&retained); err != nil || !retained {
+		t.Fatal("changed attribution", err)
+	}
+	if err = drift.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	check()
 	if _, replay, err := s.CompleteCheckpointDamageFence(ctx, cert, receipt); err != nil || !replay {
 		t.Fatal("receipt replay", err)
@@ -748,4 +776,68 @@ func TestCheckpointDamageManifestFallback(t *testing.T) {
 		t.Fatal("legacy holds", got)
 	}
 	checkReservedDamageRecovery(t, s, db, ctx, cert, current, receipt, checkpoint.DamageSourceCheckpointDisks)
+}
+
+// Simulate inconsistent retained rows in a disposable transaction only.
+// Even a valid latest observation cannot repair an earlier journal hold.
+func testDamageHistoryView(t *testing.T, s *Store, db *sql.DB, ctx context.Context, c Command, old hostruntime.CheckpointDamageObservation) {
+	t.Helper()
+	for _, kind := range []string{"valid", "digest", "journal", "assignment", "newer", "missing"} {
+		t.Run(kind, func(t *testing.T) {
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			m, err := scanMachine(tx.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id=$1", c.MachineID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := old
+			switch kind {
+			case "journal":
+				o.Diagnosis = damageDiagnosisKind(t, o.Probe.Resume.Manifest, o.Probe.Trigger, o.Probe.IssuedAt, "journal")
+			case "assignment":
+				o.Probe.Resume.Identity.AssignmentID = strings.Repeat("a", 32)
+				o.RequestSHA256 = o.Probe.SHA256()
+			}
+			if !validDamageReport(o) {
+				t.Fatal("invalid fixture")
+			}
+			body, err := json.Marshal(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sha := o.Diagnosis.SHA256()
+			if kind == "digest" {
+				sha = strings.Repeat("f", 64)
+			}
+			// Shadow the table for this connection without touching the
+			// retained rows or switching off their immutability trigger.
+			if _, err = tx.ExecContext(ctx, "CREATE TEMP TABLE checkpoint_damage_diagnoses ON COMMIT DROP AS SELECT * FROM checkpoint_damage_diagnoses WHERE $1", kind != "missing"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE pg_temp.checkpoint_damage_diagnoses SET observation=$1,class=$2,diagnosis_sha256=$3,recorded_at=CASE WHEN $4 THEN clock_timestamp() ELSE recorded_at END WHERE challenge_id=$5", string(body), o.Diagnosis.Class, sha, kind == "newer", o.Probe.ChallengeID); err != nil {
+				t.Fatal(err)
+			}
+			f, err := scanCheckpointDamageFence(tx.QueryRowContext(ctx, "SELECT "+checkpointDamageFenceColumns+" FROM checkpoint_damage_fences WHERE checkpoint_id=$1", o.Diagnosis.CheckpointID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			history, err := checkpointDamageHistory(ctx, tx, f)
+			if kind == "valid" {
+				if err != nil || len(history) != 3 || history[0].SHA256() != old.Diagnosis.SHA256() || history[2].SHA256() != f.Command.Observation.Diagnosis.SHA256() {
+					t.Fatal("wrong accepted history", err)
+				}
+			} else if !errors.Is(err, ErrConflict) || history != nil {
+				t.Fatal("partial or accepted history", err)
+			}
+			if err = s.checkpointDamageView(ctx, tx, &m); err != nil {
+				t.Fatal(err)
+			}
+			if (m.CheckpointDamage != nil) != (kind == "valid") {
+				t.Fatalf("tenant notice with %s history: %+v", kind, m.CheckpointDamage)
+			}
+		})
+	}
 }
