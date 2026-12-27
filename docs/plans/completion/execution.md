@@ -16338,3 +16338,24 @@ to exercise the private lookup, including valid unknown and malformed
 IDs, wrong digest and a foreign capture file added during inspection.
 At review, `1c9a9e0c6` had 23 passes and one skip. `5669f350c` passed
 the required checks with one other check pending.
+
+### 27 December 2026 · Inventory witness failure diagnostics
+
+The [child fixture](../../../internal/machines/teardown_assignment_child_integration_test.go)
+now reports a fixed failure stage and separate startup, fetch and total
+durations to distinguish a slow exchange from an early refusal. The
+parent discards unrecognized or mixed output. No request, key, path or
+child log is printed. The two second exchange limit, nonce checks and
+expected refusal codes are unchanged.
+
+The setup refusal subprocess, mixed output rejection, assignment stream
+and exchange tests passed locally with the integration tag. The Linux
+amd64 integration binary compiled. This does not establish a cause for
+the failure at `f968d77d7`. The original retry still needs a result.
+The separate revision `54b7f0a06` recorded 23 passes and one skip.
+
+The same three test groups passed under race. Linux integration vet
+and docscheck passed. At the next check `c507415ca` and `5669f350c`
+each had 23 passes and one skip. Around 15:02 UTC the six approved
+zones all returned empty stock for hourly EM-I220E-NVME. The capacity
+check was read only.
