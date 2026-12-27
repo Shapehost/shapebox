@@ -179,6 +179,28 @@ def parse_hashes(text, dirs):
     return out, {'root': int(devices[1]), 'data': int(devices[2])}, lines[len(want) + 1:]
 
 
+def matches(row, pins):
+    # JSON booleans and floats compare equal to some integers in Python.
+    return isinstance(row, dict) and all(type(row.get(k)) is type(v) and row[k] == v for k, v in pins.items())
+
+
+def encoded(value, pattern=HEX):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def machine_identity(row):
+    if not isinstance(row, dict):
+        return None
+    ids = ('id', 'project_id', 'template_id', 'operation_id', 'current_operation_id', 'assignment_id')
+    counters = ('generation', 'assignment_epoch')
+    node = row.get('node_id')
+    if not (isinstance(node, str) and node and encoded(row.get('node_generation_sha256'), DIGEST) and
+            all(encoded(row.get(k)) for k in ids) and
+            all(type(row.get(k)) is int and 0 < row[k] < 1 << 63 for k in counters)):
+        return None
+    return {k: row[k] for k in ids + counters + ('node_id', 'node_generation_sha256')}
+
+
 class Driver:
     def __init__(self, o):
         self.o = o
@@ -219,21 +241,24 @@ class Driver:
         require(r.returncode == 0, 'vmctl %s failed' % action)
         require(len(r.stdout) <= 1 << 20, 'vmctl output exceeds bound')
         try:
-            return json.loads(r.stdout)
+            reply = json.loads(r.stdout)
         except ValueError:
             raise Failed('vmctl %s printed no JSON' % action)
+        require(isinstance(reply, dict), 'vmctl %s response malformed' % action)
+        return reply
 
     def machine(self, mid):
         rows = self.cli('machines', []).get('machines')
         require(isinstance(rows, list), 'machine list malformed')
-        for v in rows:
-            if isinstance(v, dict) and v.get('id') == mid:
-                return v
-        return None
+        found = [v for v in rows if isinstance(v, dict) and v.get('id') == mid]
+        require(len(found) <= 1, 'ambiguous machine identity')
+        return found[0] if found else None
 
-    def wait_machine(self, mid, state):
+    def wait_machine(self, pins, state):
+        mid = pins['id']
         while True:
             v = self.machine(mid)
+            require(v is None or matches(v, pins), 'machine identity changed during transition')
             if v and v.get('observed_state') == state and (state != 'running' or v.get('runtime_current') is True):
                 return v
             require(v is None or v.get('observed_state') not in ('failed', 'deleted'), 'machine %s failed' % mid)
@@ -255,15 +280,12 @@ class Driver:
         src = self.machine(o.machine)
         require(src is not None and src.get('observed_state') == 'running' and src.get('runtime_current') is True,
                 'the source machine is not running', Refused)
-        node, generation = src.get('node_id'), src.get('generation')
-        require(src.get('project_id') == o.project and isinstance(node, str) and node and
-                type(generation) is int and generation > 0, 'invalid source identity', Refused)
+        source = machine_identity(src)
+        require(source and source['project_id'] == o.project, 'invalid source identity', Refused)
+        rec['source_identity'] = source
+        node, generation = source['node_id'], source['generation']
         rec['source_generation'] = generation
         rec['source_node'] = node
-
-        def same_source(row):
-            return (row is not None and row.get('project_id') == o.project and row.get('node_id') == node and
-                    type(row.get('generation')) is int and row['generation'] == generation)
 
         self.stage('write')
         marker = 'm305-%s-%s' % (o.run, secrets.token_hex(16))
@@ -277,52 +299,71 @@ class Driver:
 
         self.stage('stop')
         stop = self.cli('stop', ['--machine', o.machine, '--request', self.request('stop')]).get('stop') or {}
-        require(stop.get('machine_id') == o.machine and stop.get('node_id') == node and
-                HEX.fullmatch(stop.get('operation_id', '')), 'stop admission malformed')
+        require(isinstance(stop, dict) and stop.get('machine_id') == o.machine and stop.get('node_id') == node and
+                stop.get('create_operation_id') == source['current_operation_id'] and
+                encoded(stop.get('command_sha256'), DIGEST) and encoded(stop.get('operation_id')), 'stop admission malformed')
         rec['stop_operation'] = stop['operation_id']
-        require(same_source(self.wait_machine(o.machine, 'stopped')), 'source changed during stop')
+        stopped = dict(source, lifecycle_operation_id=stop['operation_id'])
+        require(matches(self.wait_machine(source, 'stopped'), stopped), 'source changed during stop')
 
         self.stage('snapshot')
         snap = self.cli('snapshot-create', ['--machine', o.machine, '--request', self.request('snapshot')]).get('snapshot') or {}
-        require(HEX.fullmatch(snap.get('id', '')) and snap.get('source_machine_id') == o.machine and
+        require(isinstance(snap, dict) and encoded(snap.get('id')) and encoded(snap.get('create_operation_id')) and
+                snap.get('source_machine_id') == o.machine and snap.get('template_id') == source['template_id'] and
                 snap.get('project_id') == o.project and snap.get('node_id') == node, 'snapshot admission malformed')
         rec['snapshot'] = snap['id']
+        capture = {k: snap[k] for k in ('id', 'source_machine_id', 'project_id', 'node_id', 'template_id', 'create_operation_id')}
+        command = {
+            'action': 'create', 'operation_id': snap['create_operation_id'], 'snapshot_id': snap['id'],
+            'project_id': o.project, 'source_machine_id': o.machine, 'source_generation': generation,
+            'source_node_id': node, 'source_node_generation_sha256': source['node_generation_sha256'],
+            'source_assignment_id': source['assignment_id'], 'source_assignment_epoch': source['assignment_epoch'],
+            'source_start_operation_id': source['current_operation_id'], 'source_start_command_sha256': stop['command_sha256'],
+            'stop_operation_id': stop['operation_id'],
+        }
+        require(matches(snap.get('command'), command), 'snapshot admission does not match the observed stop')
+        rec['capture_identity'] = command
         while True:
             s = self.cli('snapshot', ['--snapshot', snap['id']])
-            require(all(s.get(k) == snap[k] for k in ('id', 'source_machine_id', 'project_id', 'node_id')),
-                    'snapshot identity changed')
+            require(matches(s, capture) and matches(s.get('command'), command), 'snapshot identity changed')
             if s.get('state') == 'ready':
                 break
             require(s.get('state') == 'capturing', 'snapshot state %s' % s.get('state'))
             time.sleep(min(POLL_S, self.seconds()))
-        m = s.get('manifest') or {}
-        require(m.get('consistency') == 'offline' and m.get('durability') == 'local_ready', 'snapshot manifest is not offline/local_ready')
+        m = s.get('manifest')
+        require(matches(m, {'consistency': 'offline', 'durability': 'local_ready'}), 'snapshot manifest is not offline/local_ready')
         cmd = m.get('command')
-        require(isinstance(cmd, dict), 'snapshot command malformed')
-        require(cmd.get('project_id') == o.project and cmd.get('snapshot_id') == snap['id'] and
-                cmd.get('source_machine_id') == o.machine and cmd.get('source_node_id') == node and
-                type(cmd.get('source_generation')) is int and cmd['source_generation'] == generation and
-                cmd.get('stop_operation_id') == rec['stop_operation'], 'snapshot does not match the observed stop')
-        require(isinstance(s.get('manifest_sha256'), str) and DIGEST.fullmatch(s['manifest_sha256']),
-                'snapshot manifest digest malformed')
+        require(matches(cmd, command), 'snapshot does not match the observed stop')
+        require(encoded(s.get('manifest_sha256'), DIGEST), 'snapshot manifest digest malformed')
         for role in ('root', 'data'):
-            require(DIGEST.fullmatch((m.get(role) or {}).get('sha256', '')), 'snapshot %s digest malformed' % role)
+            disk = m.get(role)
+            require(isinstance(disk, dict) and encoded(disk.get('sha256'), DIGEST) and
+                    type(disk.get('bytes')) is int and 0 < disk['bytes'] <= 1 << 40, 'snapshot %s disk malformed' % role)
         rec['manifest_source'] = {k: cmd[k] for k in ('project_id', 'source_machine_id', 'source_generation',
                                                        'source_node_id', 'snapshot_id', 'stop_operation_id')}
         rec['manifest'] = {'consistency': m['consistency'], 'durability': m['durability'], 'sha256': s.get('manifest_sha256'),
+                           'root_bytes': m['root']['bytes'], 'data_bytes': m['data']['bytes'],
                            'root_sha256': m['root']['sha256'], 'data_sha256': m['data']['sha256']}
         rec['clean_shutdown_proof'] = 'snapshot admitted: unforced guest_shutdown_observed with both filesystems (snapshot.go snapshotStopped)'
 
         self.stage('fork')
         fork = self.cli('snapshot-restore', ['--snapshot', snap['id'], '--request', self.request('fork')]).get('machine') or {}
-        require(HEX.fullmatch(fork.get('id', '')) and fork['id'] != o.machine, 'fork admission malformed')
+        fork = machine_identity(fork)
+        require(fork and fork['id'] != o.machine and fork['generation'] == fork['assignment_epoch'] == 1 and
+                fork['operation_id'] == fork['current_operation_id'] and
+                fork['operation_id'] not in (source['operation_id'], source['current_operation_id'],
+                                             stop['operation_id'], snap['create_operation_id']) and
+                fork['assignment_id'] != source['assignment_id'], 'fork admission malformed')
         rec['fork_machine'] = fork['id']
-        require(fork.get('project_id') == o.project and fork.get('node_id') == node, 'fork placement differs')
-        running = self.wait_machine(fork['id'], 'running')
-        require(running.get('project_id') == o.project and running.get('node_id') == node, 'running fork placement differs')
+        rec['fork_identity'] = fork
+        require(all(fork[k] == source[k] for k in ('project_id', 'template_id', 'node_id', 'node_generation_sha256')),
+                'fork placement differs')
+        self.wait_machine(fork, 'running')
 
         self.stage('readback')
         out = self.execute(fork['id'], READ, 'readback')
+        require(matches(self.machine(fork['id']), dict(fork, observed_state='running', runtime_current=True)),
+                'fork changed during readback')
         got, rec['fork_devices'], rest = parse_hashes(out, self.dirs)
         require(len(rest) == len(self.dirs) + 1 and BOOT.fullmatch(rest[-1]), 'fork readback output malformed')
         markers = rest[:-1]
@@ -335,7 +376,7 @@ class Driver:
         self.stage('source_after')
         after = self.machine(o.machine)
         rec['source_after'] = {'observed_state': (after or {}).get('observed_state'), 'generation': (after or {}).get('generation')}
-        rec['source_after']['same_identity'] = same_source(after)
+        rec['source_after']['same_identity'] = matches(after, stopped)
         equal = (all(c['equal'] for c in comparison) and rec['fork_boot_differs'] and
                  rec['source_after']['observed_state'] == 'stopped' and rec['source_after']['same_identity'])
         rec['verdict'] = 'readback_equal' if equal else 'readback_DIFFERS'
