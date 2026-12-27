@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -243,6 +244,109 @@ func TestPairedChallengeHandlerRefusals(t *testing.T) {
 				})
 			}
 			if calls != want || rec.Code != http.StatusForbidden || rec.Body.Len() != 0 {
+				t.Fatal("unexpected exchange", calls, rec.Code, rec.Body.Len())
+			}
+		})
+	}
+}
+
+func TestPairedHistoryHandler(t *testing.T) {
+	local, signer, pair, _ := pairedHTTPFixture(t)
+	selector, anchor := qualifiedSelectorFixture(t)
+	pin := selector.Enrollment
+	pin.Certificate = local.Client.Certificate
+	pin.CSRSHA256 = hex.EncodeToString(local.Client.CSR[:])
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := [32]byte{1}
+	raw, err := local.Expected.Message(nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		"valid", "review", "pre-apply", "wrong leaf", "wrong node", "wrong enrollment", "wrong client",
+		"wrong key", "shared key", "missing key", "changed observation", "late cancellation", "missing database",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			h := &pairedHistoryHandler{
+				opening: ctx, state: pairedRevalidation{expected: local.Expected, pins: anchor.Pins, witness: anchor.Witness},
+				review: qualifiedPlanReview{pin: pin, client: local.Client}, responseKey: local.Plan.ResponseKey,
+			}
+			body := raw
+			want := 0
+			switch name {
+			case "review", "pre-apply":
+				other := local
+				other.Purpose = teardownproof.QualifiedPurpose(name)
+				b, err := other.Encode(nonce)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body = b
+			case "wrong leaf":
+				h.review.client.Certificate[0] ^= 1
+				h.review.pin.Certificate = h.review.client.Certificate
+			case "wrong node":
+				h.review.client.NodeID = local.Expected.Actor
+			case "wrong enrollment":
+				h.review.pin.Certificate[0] ^= 1
+			case "wrong client":
+				h.review.client.Sequence = 0
+			case "shared key":
+				h.responseKey = anchor.Witness
+			case "missing key":
+				h.responseKey = [32]byte{}
+			case "wrong key":
+				h.responseKey[0] ^= 1
+				want = 1
+			case "valid", "changed observation", "late cancellation":
+				want = 1
+			}
+			calls := 0
+			request := func() pairedHTTPRecorder {
+				req := httptest.NewRequest(http.MethodPost, pairedChallengePath, bytes.NewReader(body))
+				req.Header.Set("Content-Type", "application/octet-stream")
+				req.Header.Set("Accept", "application/octet-stream")
+				req.TLS = &tls.ConnectionState{
+					HandshakeComplete: true, Version: tls.VersionTLS13,
+					PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}},
+				}
+				rec := pairedHTTPRecorder{httptest.NewRecorder()}
+				if name == "missing database" {
+					h.ServeHTTP(rec, req)
+					if !h.used.Load() {
+						t.Fatal("history request did not reach issuer")
+					}
+					return rec
+				}
+				h.serve(rec, req, func(step context.Context, b []byte) (teardownproof.PairedRevalidation, []byte, error) {
+					calls++
+					if !pairedCustodyLive(step) || !bytes.Equal(b, raw) {
+						t.Fatal("unexpected history request")
+					}
+					got := local.Expected
+					switch name {
+					case "changed observation":
+						got.Successor.Seq++
+					case "late cancellation":
+						cancel()
+					}
+					return got, ed25519.Sign(signer, b), nil
+				})
+				return rec
+			}
+			rec := request()
+			if name == "valid" {
+				if rec.Code != http.StatusOK || !ed25519.Verify(h.responseKey[:], raw, rec.Body.Bytes()) {
+					t.Fatal("missing history signature")
+				}
+				rec = request()
+			}
+			if calls != want || rec.Code != http.StatusForbidden || rec.Body.Len() != 0 || rec.Header().Get("Cache-Control") != "no-store" {
 				t.Fatal("unexpected exchange", calls, rec.Code, rec.Body.Len())
 			}
 		})

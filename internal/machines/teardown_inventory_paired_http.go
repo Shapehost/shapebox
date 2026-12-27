@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"strconv"
@@ -45,7 +46,92 @@ func (h *pairedChallengeHandler) issue(ctx context.Context, raw []byte) (teardow
 	return held.answer(h.issuer, h.reader, h.authority, h.sign)
 }
 
-func (h *pairedChallengeHandler) live(r *http.Request) bool {
+// History has its own supervisor and no selector, plan or fallback.
+// The certificate, settled client and response key come from independent
+// review. None of these fields is carried by a history challenge.
+type pairedHistoryHandler struct {
+	opening        context.Context
+	state          pairedRevalidation
+	review         qualifiedPlanReview
+	responseKey    [32]byte
+	issuer, reader *Store
+	authority      teardownAssignmentAuthority
+	source         teardownReviewSource
+	sign           teardownReviewSigner
+	used           atomic.Bool
+}
+
+func (h *pairedHistoryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.serve(w, r, h.issue)
+}
+
+func (h *pairedHistoryHandler) authorized() bool {
+	if h == nil {
+		return false
+	}
+	c, p, e := h.review.client, h.review.pin, h.state.expected
+	return c.Valid() && c.NodeID == e.NodeID && c.ChallengeID == e.QualificationChallengeID &&
+		c.GenerationSHA256 == e.GenerationSHA256 && c.ReceiptSHA256 == e.QualificationReceiptSHA256 &&
+		p.NodeID == c.NodeID && p.Certificate == c.Certificate && p.CSRSHA256 == hex.EncodeToString(c.CSR[:]) &&
+		p.InstallPlanSHA256 == e.InstallPlanSHA256 && p.ChallengeID == c.ChallengeID &&
+		p.GenerationSHA256 == c.GenerationSHA256 && p.ReceiptSHA256 == c.ReceiptSHA256 &&
+		h.state.validResponseKey(h.responseKey)
+}
+
+func (h *pairedHistoryHandler) issue(ctx context.Context, raw []byte) (teardownproof.PairedRevalidation, []byte, error) {
+	if !h.authorized() || !pairedCustodyLive(ctx) {
+		return teardownproof.PairedRevalidation{}, nil, ErrConflict
+	}
+	local := teardownproof.PairedChallenge{Expected: h.state.expected}
+	nonce, err := local.Match(raw)
+	if err != nil {
+		return teardownproof.PairedRevalidation{}, nil, ErrConflict
+	}
+	review := h.review
+	return h.state.answerChecked(ctx, h.issuer, h.reader, h.authority, h.source, h.responseKey, h.sign, nonce, nil, nil, nil, false, &review)
+}
+
+type pairedHTTPExchange struct {
+	opening     context.Context
+	local       teardownproof.PairedChallenge
+	certificate [32]byte
+	responseKey [32]byte
+	used        *atomic.Bool
+}
+
+type pairedHTTPIssuer func(context.Context, []byte) (teardownproof.PairedRevalidation, []byte, error)
+
+func (h *pairedHistoryHandler) serve(w http.ResponseWriter, r *http.Request, issue pairedHTTPIssuer) {
+	if !h.authorized() {
+		refusePairedChallenge(w)
+		return
+	}
+	step := pairedHTTPExchange{
+		opening: h.opening, local: teardownproof.PairedChallenge{Expected: h.state.expected},
+		certificate: h.review.client.Certificate, responseKey: h.responseKey, used: &h.used,
+	}
+	step.serve(w, r, issue)
+}
+
+func (h *pairedChallengeHandler) serve(w http.ResponseWriter, r *http.Request, issue pairedHTTPIssuer) {
+	if h == nil || h.local.Purpose == "" || h.local.Purpose != h.selection.purpose || h.selection.legacy != nil {
+		refusePairedChallenge(w)
+		return
+	}
+	step := pairedHTTPExchange{
+		opening: h.opening, local: h.local, certificate: h.local.Client.Certificate,
+		responseKey: h.local.Plan.ResponseKey, used: &h.used,
+	}
+	step.serve(w, r, issue)
+}
+
+func refusePairedChallenge(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Connection", "close")
+	w.WriteHeader(http.StatusForbidden)
+}
+
+func (h *pairedHTTPExchange) live(r *http.Request) bool {
 	if h == nil || !pairedCustodyLive(h.opening) || r == nil || assignmentReviewExpired(r.Context()) {
 		return false
 	}
@@ -59,7 +145,7 @@ func (h *pairedChallengeHandler) live(r *http.Request) bool {
 	}
 	leaf := state.PeerCertificates[0]
 	if leaf == nil || leaf.IsCA || len(leaf.Raw) == 0 || state.VerifiedChains[0][0] == nil || !leaf.Equal(state.VerifiedChains[0][0]) ||
-		sha256.Sum256(leaf.Raw) != h.local.Client.Certificate || len(leaf.URIs) != 1 || leaf.URIs[0] == nil ||
+		sha256.Sum256(leaf.Raw) != h.certificate || len(leaf.URIs) != 1 || leaf.URIs[0] == nil ||
 		leaf.URIs[0].String() != "spiffe://shapebox/nodes/"+e.NodeID {
 		return false
 	}
@@ -104,12 +190,9 @@ func pairedChallengeRequest(r *http.Request) bool {
 
 // Refusals disclose no custody or SQL detail. Only one matching request
 // can reach the issuer, even if its reply is lost.
-func (h *pairedChallengeHandler) serve(w http.ResponseWriter, r *http.Request, issue func(context.Context, []byte) (teardownproof.PairedRevalidation, []byte, error)) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Connection", "close")
-	refuse := func() { w.WriteHeader(http.StatusForbidden) }
-	if !h.live(r) || !pairedChallengeRequest(r) || h.used.Load() || h.local.Purpose == "" ||
-		h.local.Purpose != h.selection.purpose || h.selection.legacy != nil || issue == nil {
+func (h *pairedHTTPExchange) serve(w http.ResponseWriter, r *http.Request, issue pairedHTTPIssuer) {
+	refuse := func() { refusePairedChallenge(w) }
+	if !h.live(r) || !pairedChallengeRequest(r) || h.used == nil || h.used.Load() || issue == nil {
 		refuse()
 		return
 	}
@@ -140,10 +223,12 @@ func (h *pairedChallengeHandler) serve(w http.ResponseWriter, r *http.Request, i
 	}
 	got, sig, err := issue(ctx, bytes.Clone(raw))
 	if err != nil || got != h.local.Expected || len(sig) != ed25519.SignatureSize ||
-		!ed25519.Verify(h.local.Plan.ResponseKey[:], raw, sig) || !pairedCustodyLive(ctx) || !h.live(r) {
+		!ed25519.Verify(h.responseKey[:], raw, sig) || !pairedCustodyLive(ctx) || !h.live(r) {
 		refuse()
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Connection", "close")
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.Itoa(ed25519.SignatureSize))
 	w.WriteHeader(http.StatusOK)

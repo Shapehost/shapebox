@@ -769,7 +769,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				// fresh walks before accepting its separate locked review.
 				// This exchange conveys only canonical request bytes and the detached
 				// signature. The issuer fixes every field except the fresh nonce.
-				serviceNonce := func(local teardownproof.PairedChallenge) [32]byte {
+				serviceRequest := func(local teardownproof.PairedChallenge) ([32]byte, []byte) {
 					t.Helper()
 					var raw []byte
 					receive(&raw)
@@ -778,14 +778,18 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 						t.Fatal("unexpected or repeated service challenge", err)
 					}
 					seen[nonce] = true
-					return nonce
+					return nonce, raw
 				}
 				answerServiceWalks := func() {
 					t.Helper()
 					for walk := range 3 {
-						nonce := serviceNonce(teardownproof.PairedChallenge{Expected: refresh.expected})
+						_, raw := serviceRequest(teardownproof.PairedChallenge{Expected: refresh.expected})
 						before := len(nonces)
-						got, sig, err := refresh.answer(ctx, s, NewStore(pool), authority, source, [32]byte(refreshKey), sign, nonce)
+						history := &pairedHistoryHandler{
+							opening: ctx, state: *refresh, review: qualifiedPlanReview{pin: enrolled.pin, client: *review.Qualified},
+							responseKey: [32]byte(refreshKey), issuer: s, reader: NewStore(pool), authority: authority, source: source, sign: sign,
+						}
+						got, sig, err := history.issue(ctx, raw)
 						if err != nil || got != refresh.expected || len(sig) != ed25519.SignatureSize || len(nonces) != before+4 {
 							t.Fatal("service review refresh failed", walk, err)
 						}
@@ -827,7 +831,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				operator.check(t, 6, 12, 6)
 				answerServiceWalks()
 				t.Log("three additional history walks completed for the independent service plan review")
-				selected.Challenge = serviceNonce(teardownproof.PairedChallenge{Expected: selected.Expected, Plan: selected.Plan, Client: *selected.Qualified, Purpose: teardownproof.QualifiedReview})
+				selected.Challenge, _ = serviceRequest(teardownproof.PairedChallenge{Expected: selected.Expected, Plan: selected.Plan, Client: *selected.Qualified, Purpose: teardownproof.QualifiedReview})
 				before := len(nonces)
 				sig := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", string(teardownproof.QualifiedReview))
 				if len(sig) != ed25519.SignatureSize || len(nonces) != before+10 {
@@ -842,7 +846,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				// this final exchange uses the pre-apply signing domain.
 				answerServiceWalks()
 				before = len(nonces)
-				selected.Challenge = serviceNonce(teardownproof.PairedChallenge{Expected: selected.Expected, Plan: selected.Plan, Client: *selected.Qualified, Purpose: teardownproof.QualifiedPreApply})
+				selected.Challenge, _ = serviceRequest(teardownproof.PairedChallenge{Expected: selected.Expected, Plan: selected.Plan, Client: *selected.Qualified, Purpose: teardownproof.QualifiedPreApply})
 				proof := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", string(teardownproof.QualifiedPreApply))
 				reviewMessage, err := selected.Expected.QualifiedPlanMessage(selected.Plan, *selected.Qualified, selected.Challenge)
 				if err != nil || len(proof) != ed25519.SignatureSize || len(nonces) != before+10 ||
