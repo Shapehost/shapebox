@@ -72,14 +72,9 @@ func (r UpgradeHeartbeatReviewer) live(ctx context.Context) error {
 // Recheck the same session using the database clock after every lock
 // wait. Lock the administrator first, as in the grant issuer. Session
 // expiry and step-up freshness can lapse even under shared row locks.
-func heartbeatOperator(ctx context.Context, tx *sql.Tx, p auth.Principal, maxAge time.Duration) error {
-	_, err := lockUpgradeOperator(ctx, tx, p, maxAge)
-	return err
-}
-
 // Return the earlier of session expiry and the authentication age limit
 // so later database waits cannot extend the authority to commit.
-func lockUpgradeOperator(ctx context.Context, tx *sql.Tx, p auth.Principal, maxAge time.Duration) (time.Time, error) {
+func heartbeatOperator(ctx context.Context, tx *sql.Tx, p auth.Principal, maxAge time.Duration) (time.Time, error) {
 	if !p.User.PlatformAdmin || !commandID.MatchString(p.User.ID) || !commandID.MatchString(p.SessionID) || p.ExpiresAt.IsZero() || maxAge < 0 {
 		return time.Time{}, ErrUnauthorized
 	}
@@ -129,7 +124,7 @@ func (r UpgradeHeartbeatReviewer) Register(ctx context.Context, p auth.Principal
 		if err := r.live(ctx); err != nil {
 			return err
 		}
-		if err := heartbeatOperator(ctx, tx, p, maxAge); err != nil {
+		if _, err := heartbeatOperator(ctx, tx, p, maxAge); err != nil {
 			return err
 		}
 		if !claimed {

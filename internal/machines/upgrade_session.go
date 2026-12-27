@@ -31,7 +31,7 @@ type upgradeSessionAttempt struct {
 func (u *sessionUpgradeIssuer) issue(ctx context.Context, p auth.Principal, key string, req upgradeIssueRequest, e upgradeIssueEvidence) ([]byte, error) {
 	request, ok := audit.RequestFrom(ctx)
 	if !ok || u == nil || u.store == nil || u.store.db == nil || u.refusals == nil || u.maxAge < 0 ||
-		!p.User.PlatformAdmin || !commandID.MatchString(p.SessionID) || !commandID.MatchString(u.actor) ||
+		!commandID.MatchString(p.SessionID) || !commandID.MatchString(u.actor) ||
 		u.actor != p.User.ID || request.UserID != u.actor || request.AuthnMethod != audit.AuthnSession || request.AuthSessionID != p.SessionID {
 		return nil, ErrUnauthorized
 	}

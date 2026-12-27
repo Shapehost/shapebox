@@ -126,7 +126,7 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 	}
 	var sessionEnd time.Time
 	if e.session != nil {
-		sessionEnd, err = lockUpgradeOperator(ctx, tx, e.session.principal, e.session.maxAge)
+		sessionEnd, err = heartbeatOperator(ctx, tx, e.session.principal, e.session.maxAge)
 		if err != nil {
 			return nil, err
 		}
@@ -186,10 +186,14 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 	plan, artifacts, err := l.assessBinaryUpgrade(ctx, e.Source, req.PolicyID, target.HelperSHA256)
 	if err == errUpgradeTargetPolicy {
 		if e.session != nil {
-			if genesis != nil && !genesis.live(ctx) {
+			now, err := l.issueTime(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if genesis != nil && !genesis.current(ctx, now) {
 				return nil, ErrConflict
 			}
-			if _, err := lockUpgradeOperator(ctx, tx, e.session.principal, e.session.maxAge); err != nil {
+			if _, err := heartbeatOperator(ctx, tx, e.session.principal, e.session.maxAge); err != nil {
 				return nil, err
 			}
 			if err := tx.Rollback(); err != nil {
@@ -217,7 +221,7 @@ func (s *Store) issueUpgradeTx(ctx context.Context, actor, key, digest string, r
 		return nil, ErrConflict
 	}
 	if e.session != nil {
-		if _, err := lockUpgradeOperator(ctx, tx, e.session.principal, e.session.maxAge); err != nil {
+		if _, err := heartbeatOperator(ctx, tx, e.session.principal, e.session.maxAge); err != nil {
 			return nil, err
 		}
 	}

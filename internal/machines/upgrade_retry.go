@@ -85,7 +85,7 @@ func (l upgradeMaintenanceLock) replayReviewedUpgrade(ctx context.Context, reque
 		result = entry.Authorization
 	}
 	if session != nil {
-		if _, err := lockUpgradeOperator(ctx, l.tx, session.principal, session.maxAge); err != nil {
+		if _, err := heartbeatOperator(ctx, l.tx, session.principal, session.maxAge); err != nil {
 			return nil, false, err
 		}
 	}
