@@ -109,7 +109,7 @@ case "${1:-}" in
       TestHeldRollbackHeartbeat/{pending_echo,wrong_reply_sequence,release_error,canceled,late_marker,late_identity}
       TestInstalledRestartHeartbeat TestInstalledRestartHeartbeat/{ordinary,non_service,no_invocation,zero_invocation,changed_invocation,late_marker,orphan,temp,failed_probe,lost_reply,terminal}
       TestOpenService TestOpenService/{ordinary,pending,completed,malformed,partial,duplicate,wrong_outcome,orphan,temp,existing_ack,missing_lock,missing_identity,wrong_node,missing_node,trust_change,revoked,marker_exchange,identity_exchange,state_exchange}
-      TestSecurityFloorLateUpgrade TestSecurityFloorPendingUpgradeDefersRaise{,/completed,/incomplete,/authorization,/plan,/receipt,/duplicate,/alias,/unknown,/reordered}
+      TestSecurityFloorLateUpgrade TestSecurityFloorPendingUpgradeDefersRaise{,/writable,/hardlink,/completed,/incomplete,/authorization,/plan,/receipt,/duplicate,/alias,/unknown,/reordered}
       TestUpgradeTerminalHeartbeat TestUpgradeTerminalHeartbeat/{completed,non_service,late_marker,pending,malformed,duplicate,replaced,changed_receipt,missing,mode,hardlink,symlink}
       TestUpgradeTerminalHeartbeat/release_{absent,ack,deferred,failure,replaced,temp,wrong_ack,wrong_grant,wrong_plan}
       TestFirstUpgradeHeartbeat/{missing_wait,release_unchecked,release_closed,release_denied,release_canceled,release_ack,release_marker,release_identity,release_lock,release_revoked,release_revocation_file,release_rotation,release_temp}

@@ -64,38 +64,66 @@ func DecodeDecision(b []byte) (Decision, error) {
 	if len(b) > MaxDecisionBytes {
 		return d, &Refusal{Reason: RefusalInvalidDecision}
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&d) != nil || dec.Decode(&struct{}{}) != io.EOF {
-		return d, &Refusal{Reason: RefusalInvalidDecision}
+	// Struct decoding folds case and accepts repeated names. Consume each
+	// exact field once, preserving the operator's choice of order and spacing.
+	fields := map[string]any{
+		"version": &d.Version, "kind": &d.Kind, "use": &d.Use,
+		"hostname": &d.Hostname, "machine_id_hash": &d.MachineIDHash, "install_plan_sha256": &d.InstallPlanDigest,
+		"enrollment": &d.Enrollment, "node_id": &d.NodeID, "workload_teardown": &d.WorkloadTeardown,
+		"ticket_id": &d.TicketID, "reserved_node_id": &d.ReservedNodeID, "ticket_cancellation": &d.TicketCancellation,
+		"reason": &d.Reason, "decided_by": &d.DecidedBy, "reference": &d.Reference,
 	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return Decision{}, &Refusal{Reason: RefusalInvalidDecision}
+	}
+	for dec.More() {
+		token, err := dec.Token()
+		name, ok := token.(string)
+		var raw json.RawMessage
+		if err != nil || !ok || fields[name] == nil || dec.Decode(&raw) != nil ||
+			string(raw) == "null" || json.Unmarshal(raw, fields[name]) != nil {
+			return Decision{}, &Refusal{Reason: RefusalInvalidDecision}
+		}
+		delete(fields, name)
+	}
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') || dec.Decode(&struct{}{}) != io.EOF {
+		return Decision{}, &Refusal{Reason: RefusalInvalidDecision}
+	}
+	if err := d.validate(); err != nil {
+		return Decision{}, err
+	}
+	return d, nil
+}
+
+func (d Decision) validate() error {
 	if d.Version != DecisionVersion || d.Kind != DecisionKind {
-		return d, &Refusal{Reason: RefusalInvalidDecision}
+		return &Refusal{Reason: RefusalInvalidDecision}
 	}
 	if d.Use != UseLabDrill {
-		return d, &Refusal{Reason: RefusalDecisionProductionUse}
+		return &Refusal{Reason: RefusalDecisionProductionUse}
 	}
 	if d.Hostname == "" || len(d.Hostname) > 253 || !decisionText.MatchString(d.Hostname) || !hexDigest.MatchString(d.MachineIDHash) || !hexDigest.MatchString(d.InstallPlanDigest) {
-		return d, &Refusal{Reason: RefusalInvalidDecision}
+		return &Refusal{Reason: RefusalInvalidDecision}
 	}
 	for _, s := range []string{d.Reason, d.DecidedBy, d.Reference} {
 		if !decisionText.MatchString(s) {
-			return d, &Refusal{Reason: RefusalInvalidDecision}
+			return &Refusal{Reason: RefusalInvalidDecision}
 		}
 	}
 	switch d.Enrollment {
 	case EnrollmentEnrolled:
 		if !nodeID.MatchString(d.NodeID) || (d.WorkloadTeardown != WorkloadTeardownCompleted && d.WorkloadTeardown != WorkloadTeardownAcceptedLoss) || d.TicketID != "" || d.ReservedNodeID != "" || d.TicketCancellation != "" {
-			return d, &Refusal{Reason: RefusalInvalidDecision}
+			return &Refusal{Reason: RefusalInvalidDecision}
 		}
 	case EnrollmentNeverEnrolled:
 		if d.NodeID != "" || d.WorkloadTeardown != "" || !ticketID.MatchString(d.TicketID) || !nodeID.MatchString(d.ReservedNodeID) || d.TicketCancellation != TicketCancelledWithdrawn {
-			return d, &Refusal{Reason: RefusalInvalidDecision}
+			return &Refusal{Reason: RefusalInvalidDecision}
 		}
 	default:
-		return d, &Refusal{Reason: RefusalInvalidDecision}
+		return &Refusal{Reason: RefusalInvalidDecision}
 	}
-	return d, nil
+	return nil
 }
 
 // nodeID is the node identity shape the planner accepts from identity.json.
@@ -111,10 +139,9 @@ func bindDecision(cp CP, host Host, installDigest string, d *Decision, sha strin
 	if !hexDigest.MatchString(sha) {
 		return cp, &Refusal{Reason: RefusalInvalidDecision}
 	}
-	// Q4: a record that is not for the lab drill is never bound, even when
-	// a caller hands Build a Decision that did not come from DecodeDecision.
-	if d.Use != UseLabDrill {
-		return cp, &Refusal{Reason: RefusalDecisionProductionUse}
+	// Direct Build callers must satisfy the same interlock as file inputs.
+	if err := d.validate(); err != nil {
+		return cp, err
 	}
 	mismatch := &Refusal{Reason: RefusalDecisionMismatch}
 	if d.Hostname != host.Hostname || d.MachineIDHash != host.MachineIDHash || d.InstallPlanDigest != installDigest || d.Enrollment != cp.Enrollment {

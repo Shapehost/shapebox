@@ -75,6 +75,7 @@ require_pass TestHelperNodeProbe TestUpgradeGenerationNodeProbe TestUpgradeGener
 require_pass TestUpgradeCurrentResponder TestUpgradePlanCurrentSourceHistoryOrder
 require_pass TestUpgradeCurrentResponder/{issuer_witness,issuer_execution,issuer_length,unused_witness,unused_issuer,unused_execution,oversized_key,excess_entries}
 require_pass TestUpgradeCurrentResponder/{node,nonce,pin,missing,oversized,signature,snapshot,installation,unverified,proof,signer,canceled,drift,second_scan}
+require_pass TestTeardownDecision{,/completed,/cancelled,/loss,/duplicate_use,/duplicate_workload,/escaped_duplicate,/case_alias,/optional_null,/extra,/case_only,/duplicate_ticket,/version,/kind,/reference,/workload,/mixed,/missing_cancellation} TestApplyDecisionInterlock/invalid_direct_decision
 require_pass TestRetainedDecisionMatches TestRetainedDecisionsByInstallation
 require_pass TestRetainedDecisionMatches/{accepted_loss,duplicate,whitespace,never_enrolled,different_digest}
 require_pass TestRetainedDecisionsByInstallation/{missing,exchanged,reused,extra,exchanged_installations,reused_installation}

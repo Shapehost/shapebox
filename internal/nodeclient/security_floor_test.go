@@ -128,6 +128,23 @@ func TestSecurityFloorPendingUpgradeDefersRaise(t *testing.T) {
 			}
 		})
 	}
+	for _, name := range []string{"writable", "hardlink"} {
+		t.Run(name, func(t *testing.T) {
+			dir := floorDir(t)
+			path := filepath.Join(dir, ServiceUpgradePendingFile)
+			writePrivate(t, path, completed, 0400)
+			if name == "writable" {
+				if err := os.Chmod(path, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Link(path, filepath.Join(dir, "alias")); err != nil {
+				t.Fatal(err)
+			}
+			if status, err := observeSecurityFloor(dir, 2); err != nil || !status.Deferred || status.Raised || floorOnDisk(t, dir) != "" {
+				t.Fatal(status, err)
+			}
+		})
+	}
 	// A pending record the agent cannot read (another owner's mode) defers too.
 	dir := floorDir(t)
 	writePrivate(t, filepath.Join(dir, ServiceUpgradePendingFile), completed, 0644)

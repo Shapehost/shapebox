@@ -128,8 +128,8 @@ func upgradeWindowOpenAt(root *os.File) bool {
 	if _, e := lstatJournalAt(root, ServiceUpgradePendingFile); errors.Is(e, os.ErrNotExist) {
 		return false
 	}
-	data, e := readStateSecretAt(root, ServiceUpgradePendingFile)
-	if e != nil {
+	data, ok := readFloorTerminal(root)
+	if !ok {
 		return true
 	}
 	_, completed := upgradegrant.ParseTerminal(data)

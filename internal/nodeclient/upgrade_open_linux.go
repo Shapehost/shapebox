@@ -170,3 +170,15 @@ func openSelectedService(cfg Config, uid, gid uint32, open func(Config, bool, *o
 	}
 	return client, controlled, nil
 }
+
+// Use the same inode, owner, mode and link checks as terminal reporting.
+// Failure after observing the marker defers the raise until a fresh check.
+func readFloorTerminal(root *os.File) ([]byte, bool) {
+	d := upgradeAckTarget{root, uint32(os.Geteuid()), uint32(os.Getegid())}
+	f, stamp := d.openRecord(ServiceUpgradePendingFile)
+	if f == nil {
+		return nil, false
+	}
+	defer f.Close()
+	return d.read(ServiceUpgradePendingFile, f, stamp)
+}
