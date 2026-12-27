@@ -8,11 +8,13 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/audit"
 	"github.com/shapehost/shapebox/internal/auth"
+	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
 // These aliases are available only to the external integration test.
@@ -113,6 +115,7 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
 			released = *out
 			successor = refresh.expected.Successor
 			recheck = func() {
+				checkHTTPSPairedPlan(t, f.Owner, pool, authority, source, nonces, *refresh)
 				checkHTTPSRevalidation(t, f.Owner, pool, authority, pins, source, nonces, refresh.expected.ExpiresAt, refresh.expected, refresh.answer)
 			}
 		} else {
@@ -123,6 +126,7 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
 			released = out.inventory
 			successor = out.revalidation.expected.Successor.Anchor
 			recheck = func() {
+				checkHTTPSAssignmentPlan(t, f.Owner, pool, authority, source, nonces, out)
 				checkHTTPSRevalidation(t, f.Owner, pool, authority, pins, source, nonces, out.revalidation.expected.ExpiresAt, out.revalidation.expected, out.revalidation.answer)
 			}
 		}
@@ -142,6 +146,7 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
 		if err != nil || !ok {
 			t.Fatal("expected one export attributed to the authenticated requester", err)
 		}
+		authority.Retained = tip
 		recheck()
 		if calls != 1 {
 			t.Fatal("refresh requested another approval round")
@@ -158,7 +163,6 @@ func checkHTTPSRevalidation[T interface {
 	answer func(context.Context, *Store, *Store, teardownAssignmentAuthority, teardownReviewSource, [32]byte, teardownReviewSigner, [32]byte) (T, []byte, error)) {
 	t.Helper()
 	ctx := t.Context()
-	authority.Retained = pins.Tip
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -232,5 +236,109 @@ func checkHTTPSRevalidation[T interface {
 	var exports int
 	if err := owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&exports); err != nil || exports != 1 {
 		t.Fatal("refresh changed the export count", exports, err)
+	}
+}
+
+// The plan and workspace digests model a separate locked reviewer. Bind
+// them to the delivered signature and witnessed checkpoint, then challenge
+// both observation purposes without the original authenticated request.
+func checkHTTPSAssignmentPlan(t *testing.T, owner, pool *sql.DB, authority teardownAssignmentAuthority, source teardownReviewSource, nonces map[[32]byte]bool, handoff *teardownAssignmentHandoff) {
+	t.Helper()
+	ctx := t.Context()
+	response := handoff.revalidation
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(private)
+	checkpoint, err := json.Marshal(handoff.successor)
+	if err != nil || handoff.successor != response.expected.Successor {
+		t.Fatal("assignment checkpoint differs from the HTTPS export", err)
+	}
+	install := response.pins.Scope.Installation
+	plan := teardownproof.AssignmentPlan{
+		Plan: sha256.Sum256([]byte("reviewed plan")), Request: sha256.Sum256([]byte("workspace request")), Graph: sha256.Sum256([]byte("workspace graph")),
+		Signature: sha256.Sum256(handoff.inventory.Signature), Checkpoint: sha256.Sum256(checkpoint), ResponseKey: [32]byte(public),
+		PlanFile: install.PlanFile, Intent: install.Intent, Complete: install.Complete, DataIdentity: install.DataIdentity,
+	}
+	pin, err := response.expected.PlanCommitment(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the same challenge for the two successes so only the signed
+	// purpose distinguishes their replies. Never reuse a witness nonce.
+	nonce := [32]byte{41}
+	review, err := response.expected.PlanMessage(plan, nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preApply, err := response.expected.PreApplyMessage(plan, nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := response.expected.Message(nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, answer := range []struct {
+		name      string
+		preApply  bool
+		want, bad []byte
+	}{
+		{"plan", false, review, preApply},
+		{"pre-apply", true, preApply, review},
+	} {
+		respond := response.answerPlan
+		if answer.preApply {
+			respond = response.answerPreApply
+		}
+		for failAt := 0; failAt <= 4; failAt++ {
+			challenge := nonce
+			if failAt != 0 {
+				challenge[1], challenge[2] = byte(i), byte(failAt)
+			}
+			before, reads, signs := len(nonces), 0, 0
+			check := func(step context.Context) {
+				t.Helper()
+				end, ok := step.Deadline()
+				if !ok || end.After(time.Unix(response.expected.ExpiresAt, 0)) || assignmentReviewExpired(step) ||
+					owner.Stats().InUse != 0 || pool.Stats().InUse != 0 {
+					t.Fatal(answer.name, "unbounded callback or retained SQL connection")
+				}
+			}
+			custody := func(step context.Context) ([32]byte, error) {
+				check(step)
+				reads++
+				if reads == failAt {
+					if reads%2 == 1 {
+						return pin, ErrConflict
+					}
+					changed := pin
+					changed[0] ^= 1
+					return changed, nil
+				}
+				return pin, nil
+			}
+			sign := func(step context.Context, raw []byte) ([]byte, error) {
+				check(step)
+				if reads != 2 || signs != 0 || len(nonces) != before+4 {
+					t.Fatal(answer.name, "unexpected signing order", reads, signs, len(nonces)-before)
+				}
+				signs++
+				return ed25519.Sign(private, raw), nil
+			}
+			got, sig, err := respond(ctx, NewStore(owner), NewStore(pool), authority, source, plan.ResponseKey, sign, challenge, plan, custody)
+			if failAt != 0 {
+				if err != ErrConflict || got != (teardownproof.Revalidation{}) || sig != nil || ctx.Err() != nil ||
+					reads != failAt || (signs == 1) != (failAt > 2) || len(nonces)-before != 2*(failAt-1) {
+					t.Fatal(answer.name, "unexpected custody refusal", failAt, reads, signs, len(nonces)-before, err)
+				}
+				continue
+			}
+			if err != nil || got != response.expected || signs != 1 || reads != 4 || len(nonces) != before+8 ||
+				!ed25519.Verify(public, answer.want, sig) || ed25519.Verify(public, answer.bad, sig) || ed25519.Verify(public, plain, sig) {
+				t.Fatal(answer.name, "missing or misbound HTTPS export observation", err)
+			}
+		}
 	}
 }

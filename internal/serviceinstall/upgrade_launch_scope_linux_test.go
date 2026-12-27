@@ -9,7 +9,14 @@ import (
 // proposal without forwarding. The fixture boot is synthetic.
 func launchScopeFixture(t *testing.T, forwarding bool) (reviewed, plan, observation string, forward time.Time) {
 	t.Helper()
+	return launchScopeBootFixture(t, forwarding, hiBootA)
+}
+
+// The supervised pipe probe binds the real boot before signing.
+func launchScopeBootFixture(t *testing.T, forwarding bool, boot string) (reviewed, plan, observation string, forward time.Time) {
+	t.Helper()
 	f := newUpgradeFixture(t)
+	f.e.Installed.Snapshot.BootID, f.e.Host.BootID, f.e.Generation.BootID = boot, boot, boot
 	now := time.Now().UTC().Truncate(time.Second)
 	p := &f.e.Installed
 	p.Config.ResourceEnvelope = false

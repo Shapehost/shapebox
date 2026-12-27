@@ -38,9 +38,9 @@ go test -count=1 -timeout 3m -v -run '^Test(ControlledHeartbeat|RunRefusesStartW
   rm -- "$stage/shapebox"
   # Start the supervision fixture in a clean process before the other
   # probes exercise helper and node credentials. Use the same executable,
-  # mount and credentials, and require every case from both invocations.
+  # mount and credentials, and require every case from each invocation.
   {
-    for selector in '^TestInstalledParent$' '^Test(UpgradeLauncher|HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess|UpgradePublicationPeer|InstalledStageBegin)$'; do
+    for selector in '^TestInstalledParent$' '^TestInstalledPipeProbe$' '^Test(UpgradeLauncher|HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess|UpgradePublicationPeer|InstalledStageBegin)$'; do
       env -i HOME=/root TMPDIR="$private" SHAPEBOX_TEST_NODE_PROBE=1 \
         "$stage/serviceinstall.test" -test.v -test.timeout=90s -test.run="$selector" || exit 1
     done
@@ -62,6 +62,7 @@ require_pass() {
 }
 
 require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent,/missing_stage,/aliased_stage,/stage_file}
+require_pass TestInstalledPipeProbe{,/success,/wrong_reply}
 require_pass TestInstalledParent{,/success,/blocked,/after_wait,/wrong_reply}
 require_pass TestInstalledChildStdio{,/ticket,/response,/no_deadline,/missing_eof,/blocked_output,/disconnected,/fifo,/identity,/unprovisioned,/suffix,/nil_child}
 require_pass TestInventoryApplyWindow{,/ordinary,/mixed,/paired}
