@@ -36,8 +36,9 @@ func (c *Client) readOperationSnapshot(ctx context.Context, project, id string) 
 	var wire struct {
 		ID, ProjectID, Status string
 		Revision              json.RawMessage
+		ProjectAlias          json.RawMessage `json:"project_id"`
 	}
-	if !uniqueObjectKeys(data, false) || json.Unmarshal(data, &wire) != nil || wire.ID != id || wire.ProjectID != project {
+	if !uniqueObjectKeys(data, false) || json.Unmarshal(data, &wire) != nil || wire.ID != id || wire.ProjectID != project || wire.ProjectAlias != nil {
 		return operationSnapshot{}, errors.New("operation response does not match request")
 	}
 	switch wire.Status {

@@ -325,7 +325,10 @@ func TestMachineCreateControlPlaneCrash(t *testing.T) {
 		t.Fatal("duplicate delivery or changed admission after acknowledgement")
 	}
 	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM machine_command_receipts c JOIN machine_reservations r USING(machine_id,node_id)
- WHERE c.operation_id=$1 AND c.command_sha256=$2 AND c.received_at=$3 AND r.released_at IS NULL AND r.compute_released_at IS NULL)`, cmd.OperationID, cmd.SHA256(), receipt.ReceivedAt).Scan(&ok); err != nil || !ok {
+ WHERE c.operation_id=$1 AND c.command_sha256=$2 AND c.received_at=$3
+ AND c.machine_id=$4 AND c.assignment_id=$5 AND c.node_id=$6
+ AND r.released_at IS NULL AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL
+ AND r.vcpus=1 AND r.memory_mib=768 AND r.disk_mib=768)`, cmd.OperationID, cmd.SHA256(), receipt.ReceivedAt, accepted.ID, accepted.AssignmentID, accepted.NodeID).Scan(&ok); err != nil || !ok {
 		t.Fatal("missing durable receipt or reservation", err)
 	}
 	t.Log("mTLS acknowledgement replayed after restart with one held assignment and no redelivery")

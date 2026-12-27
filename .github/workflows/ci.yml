@@ -531,7 +531,16 @@ jobs:
               for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData TestAuditVerifyCommandPostgreSQL TestAuditCheckRetentionPostgreSQL \
                 TestDBMigrateCommand TestInstallPreflightRefusesIncompatibleBootstrap/{checksum,future}; do
                 grep -Eq "^[[:space:]]*--- PASS: $t " /tmp/shapebox.log || { echo "$t did not pass"; exit 1; }
-              done'
+              done
+              # This process test requires a literal loopback URL. The
+              # ordinary httpapi job has a service hostname and skips it.
+              go build -o /tmp/control-plane ./cmd/control-plane
+              export SHAPEBOX_TEST_CREATE_CONTROL_PLANE=/tmp/control-plane
+              go test -tags integration -count=1 -timeout 2m -v -run "^Test(OIDCRestartDatabaseGuard|MachineCreateControlPlaneCrash)$" ./internal/httpapi 2>&1 | tee /tmp/create-crash.log
+              for t in TestOIDCRestartDatabaseGuard TestMachineCreateControlPlaneCrash; do
+                grep -Eq "^--- PASS: $t " /tmp/create-crash.log || { echo "$t did not pass"; exit 1; }
+              done
+              grep -Fq "mTLS acknowledgement replayed after restart with one held assignment and no redelivery" /tmp/create-crash.log'
           # The container wrote the caches as root; let the runner user save them.
           docker run --rm --network none \
             -v "$RUNNER_TEMP/go-mod:/cache/mod" -v "$RUNNER_TEMP/go-build:/cache/build" \
