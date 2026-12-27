@@ -25,6 +25,8 @@ on:
       - internal/teardownproof/**
       - internal/hostruntime/*teardown*.go
       - internal/hostruntime/accepted_generation_linux*.go
+      - internal/nodeclient/client.go
+      - internal/nodeclient/paired*.go
       - internal/nodeclient/enrollment_review*.go
       - internal/nodeclient/qualified*.go
       - internal/nodeclient/qualification*.go
@@ -72,6 +74,19 @@ jobs:
           test "$(go env GOVERSION)" = go1.27.3
           test "$(go env CGO_ENABLED)" = 1
           initdb --version
+          # The enrolled client and the private issuer must agree over actual mutual TLS.
+          go test -tags integration -race -count=1 -v -run '^TestPairedChallenge(Interop|StateContinuity)?$' ./internal/nodeclient | tee "$RUNNER_TEMP/paired-interoperability.log"
+          for purpose in review pre-apply; do
+            for name in exact other_leaf other_purpose wrong_signature; do
+              grep -Eq "^[[:space:]]+--- PASS: TestPairedChallengeInterop/$purpose/$name [(]" "$RUNNER_TEMP/paired-interoperability.log"
+            done
+          done
+          for name in busy new_identity late_identity late_copy new_root new_lock late_root late_lock late_marker; do
+            grep -Eq "^[[:space:]]+--- PASS: TestPairedChallengeStateContinuity/$name [(]" "$RUNNER_TEMP/paired-interoperability.log"
+          done
+          for name in exact short long chunked_long redirect forbidden retryable wrong_type duplicate_type encoding empty over_limit unbounded late canceled closed pending unenrolled marked no_client_auth; do
+            grep -Eq "^[[:space:]]+--- PASS: TestPairedChallenge/$name [(]" "$RUNNER_TEMP/paired-interoperability.log"
+          done
           go test -count=1 -v -run '^TestQualifiedIdentityPersistsAcrossRestart$' ./internal/nodeclient |
             tee "$RUNNER_TEMP/qualified-client.log"
           grep -q '^--- PASS: TestQualifiedIdentityPersistsAcrossRestart (' "$RUNNER_TEMP/qualified-client.log"

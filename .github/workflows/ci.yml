@@ -257,8 +257,8 @@ jobs:
   # About 29 minutes on the shared 4-CPU lab-host runner (TST-137), 174 s on
   # a hosted runner (run 47680906258): its own job, optional (owner decision
   # G1), with a generous timeout in case TST-137's load sensitivity shows. With
-  # -tags integration its only tagged test (the S3 storage-full contract)
-  # skips: it needs SHAPEBOX_TEST_S3_STORAGE_FULL=1 and a loopback store.
+  # -tags integration paired HTTPS interoperability runs in teardown-joint.
+  # The storage-full contract requires a separate loopback store.
   nodeclient:
     name: unit tests (internal/nodeclient)
     if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
@@ -316,9 +316,8 @@ jobs:
           # above; cmd/shapebox, which has its own job (postgres-vmctl: its CLI
           # tests refuse a database that is not on a literal loopback
           # address, and here the service is reached as postgres:5432); and
-          # internal/nodeclient, whose only tagged test is the S3 storage-full
-          # contract (it skips without a loopback store) and which runs in
-          # the nodeclient job.
+          # internal/nodeclient, whose paired interoperability tests run in
+          # teardown-joint and whose S3 fixtures need a loopback store.
           - suite: other
             packages: OTHER
     container:

@@ -32,13 +32,6 @@ cleanup() {
   return "$failed"
 }
 trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
-# The enrolled client and the private issuer must agree over actual mutual TLS.
-go test -tags integration -race -count=1 -v -run '^TestPairedChallengeInterop$' ./internal/nodeclient | tee "$tmp/interop"
-for purpose in review pre-apply; do
-  for name in exact other_leaf other_purpose wrong_signature; do
-    grep -Eq "^[[:space:]]+--- PASS: TestPairedChallengeInterop/$purpose/$name [(]" "$tmp/interop"
-  done
-done
 # Check identity pins and qualified responses before starting any child or database.
 go test -tags integration -count=1 -v -run '^Test(PairedChallenge|JointClientIdentityPin|JointWorkerFrames|JointWorkerCompletion|PairedReviewWindow|PairedInventoryRevalidation|PairedInventoryQualifiedPlanResponse)$' ./internal/nodeteardown ./internal/teardownproof |
   tee "$tmp/identity"
