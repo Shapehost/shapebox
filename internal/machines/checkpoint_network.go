@@ -57,12 +57,18 @@ func checkpointNetworkSource(ctx context.Context, tx *sql.Tx, c Command) error {
 // record's consistency (docs/renewal-smoke-probe-retry.md).
 func qualificationRebindProof(raw []byte, shape runtimeprofile.Shape) bool {
 	var evidence hostruntime.Evidence
-	return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.PassedForProfile(shape)
+	if json.Unmarshal(raw, &evidence) != nil || !evidence.NetworkRebind || !evidence.Network.PassedForProfile(shape) {
+		return false
+	}
+	return true
 }
 
 // sessionRebindProof checks a running session's evidence. A session never
 // retries an allow probe, so its evidence refuses a retry record.
 func sessionRebindProof(raw []byte, shape runtimeprofile.Shape) bool {
 	var evidence hostruntime.Evidence
-	return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.PassedForProfile(shape) && evidence.Network.AllowRetry == nil
+	if json.Unmarshal(raw, &evidence) != nil || !evidence.NetworkRebind || !evidence.Network.PassedForProfile(shape) {
+		return false
+	}
+	return evidence.Network.AllowRetry == nil
 }

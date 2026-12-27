@@ -399,6 +399,16 @@ jobs:
           for name in TestTeardown{SessionHandoff,HTTPSApprovals}{,/ordinary_assignment,/authorized} TestTeardownApprovalSessions{,/future_requester,/future_second,/stale_authentication,/fresh_pair}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
+      - name: Verify restricted network proof through placement and checkpoint admission
+        if: matrix.suite == 'machines'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(RestrictedNetworkQualificationAndCommandBinding|CheckpointRebindProofAllowRetryScope)$' ./internal/machines 2>&1 | tee "$result"
+          for name in TestRestrictedNetworkQualificationAndCommandBinding TestCheckpointRebindProofAllowRetryScope; do
+            grep -Eq "^--- PASS: $name [(]" "$result"
+          done
       - name: Require exact restart reservations and fresh cleanup authority
         if: matrix.suite == 'machines'
         run: |
@@ -623,6 +633,17 @@ jobs:
         env:
           TMPDIR: /tmp/w
         run: go test -count=1 -timeout 40m -v -run "$GUARD_PATTERN" ./internal/hostruntime
+      - name: Verify applied network limits and smoke receipt replay
+        env:
+          TMPDIR: /tmp/w
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -count=1 -timeout 2m -v -run '^Test(NetworkReceiptLimits|SmokeLimitMismatchReplay|PoolPolicyDropAccounting)$' ./internal/hostruntime 2>&1 | tee "$result"
+          for name in TestNetworkReceiptLimits{,/legacy,/default,/default_drift,/custom,/missing,/partial,/invalid,/wrong} TestSmokeLimitMismatchReplay TestPoolPolicyDropAccounting; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
       - name: Verify fleet exclusion before delegated cgroup preparation
         env:
           TMPDIR: /tmp/w
