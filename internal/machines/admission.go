@@ -171,27 +171,6 @@ func (s *Store) createOnce(ctx context.Context, actor, project, key, templateID 
 	if used.Machines >= quota.Machines || spec.VCPUs > quota.VCPUs-used.VCPUs || memory > quota.MemoryMiB-used.MemoryMiB || disk > quota.DiskMiB-used.DiskMiB {
 		return empty, false, ErrQuotaExceeded
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT n.id FROM nodes n JOIN node_capacities c ON c.node_id=n.id WHERE n.pool=$1 AND NOT c.maintenance ORDER BY n.id LIMIT 1001`, spec.Pool)
-	if e != nil {
-		return empty, false, e
-	}
-	var candidates []string
-	for rows.Next() {
-		var id string
-		if e = rows.Scan(&id); e != nil {
-			rows.Close()
-			return empty, false, e
-		}
-		candidates = append(candidates, id)
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return empty, false, e
-	}
-	if len(candidates) > 1000 {
-		return empty, false, ErrNoCapacity
-	}
 	// fits evaluates one candidate. With locked=true it is authoritative: the
 	// caller holds the node identity and capacity row locks. With locked=false
 	// it is only a latest-committed hint used to decide whether a skipped node
@@ -237,40 +216,9 @@ func (s *Store) createOnce(ctx context.Context, actor, project, key, templateID 
 		}
 		return generation, true, nil
 	}
-	var node, generation string
-	var skipped []string
-	for _, candidate := range candidates {
-		var locked string
-		e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE SKIP LOCKED`, candidate).Scan(&locked)
-		if errors.Is(e, sql.ErrNoRows) {
-			skipped = append(skipped, candidate)
-			continue
-		}
-		if e != nil {
-			return empty, false, e
-		}
-		g, ok, e := fits(candidate, true)
-		if e != nil {
-			return empty, false, e
-		}
-		if ok {
-			node, generation = candidate, g
-			break
-		}
-	}
-	if node == "" {
-		// A skipped node is not proof of exhaustion. Retry the whole
-		// transaction (dropping all locks) while any skipped node could fit.
-		for _, candidate := range skipped {
-			_, ok, e := fits(candidate, false)
-			if e != nil {
-				return empty, false, e
-			}
-			if ok {
-				return empty, false, errPlacementContended
-			}
-		}
-		return empty, false, ErrNoCapacity
+	node, generation, e := selectPlacement(ctx, tx, spec.Pool, fits)
+	if e != nil {
+		return empty, false, e
 	}
 	identifiers := make([]string, 4)
 	for i := range identifiers {

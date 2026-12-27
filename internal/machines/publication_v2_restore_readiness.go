@@ -89,7 +89,7 @@ func (s *Store) checkPublicationV2RestoreFit(ctx context.Context, actor string, 
 	if !spec.QualifiedRuntimeProfile() || spec.Pool != quota.Pool {
 		return ErrNoCapacity
 	}
-	if _, err = publicationRestoreCandidates(ctx, tx, pins.ProjectID, quota, spec); err != nil {
+	if err = checkPublicationRestoreQuota(ctx, tx, pins.ProjectID, quota, spec); err != nil {
 		return err
 	}
 	if err = qualifiedRuntimeProfile(ctx, tx, target.NodeID, spec); err != nil {
