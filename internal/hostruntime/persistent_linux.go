@@ -340,10 +340,14 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	if e = ctx.Err(); e != nil {
 		return nil, e
 	}
-	cgFile, created, createErr := createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())
+	cgFile, created, createErr := createRuntimeCgroup(ctx, persistentCgroup, id, p.RuntimeShape())
 	s.cgOwned = created
 	if createErr != nil {
 		return nil, createErr
+	}
+	if e = ctx.Err(); e != nil {
+		cgFile.Close()
+		return nil, e
 	}
 	if e = bindRuntimeCgroup(s.command, cgFile); e != nil {
 		cgFile.Close()

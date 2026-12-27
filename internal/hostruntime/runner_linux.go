@@ -216,16 +216,20 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	command.Stderr = serial
 	command.Env = []string{}
 	command.WaitDelay = time.Second
-	cgFile, created, e := createRuntimeCgroup(cgroupParent, id, p.RuntimeShape())
+	cgFile, created, e := createRuntimeCgroup(ctx, cgroupParent, id, p.RuntimeShape())
 	cgOwned = created
 	if e != nil {
+		return evidence, e
+	}
+	if e = ctx.Err(); e != nil {
+		cgFile.Close()
 		return evidence, e
 	}
 	if e = bindRuntimeCgroup(command, cgFile); e != nil {
 		cgFile.Close()
 		return evidence, e
 	}
-	err = command.Start()
+	err = startGuardedPersistentCommand(ctx, command, nil)
 	cgFile.Close()
 	if err != nil {
 		return evidence, err

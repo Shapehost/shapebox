@@ -123,7 +123,7 @@ func TestPersistentBootEntersEveryLaunchStage(t *testing.T) {
 	if e = ctx.Err(); e != nil {
 		return nil, e
 	}
-	cgFile, created, createErr := createRuntimeCgroup(`) {
+	cgFile, created, createErr := createRuntimeCgroup(ctx, persistentCgroup, id, p.RuntimeShape())`) {
 		t.Fatal("recheck the launch deadline after stage entry before creating the cgroup")
 	}
 	if !strings.Contains(src, `if e = os.MkdirAll(s.jail, 0700); e != nil {
