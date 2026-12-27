@@ -107,7 +107,11 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		restore()
 	}()
 
-	reads, checks, walks, answers := 0, 0, 0, 0
+	installed := pinJointState(t, host.DataDir+"/service-agent")
+	defer installed.close()
+	installed.named(t, saved)
+	var want teardownproof.PairedPlan
+	reads, checks, walks, answers, exchanges := 0, 0, 0, 0, 0
 	review, sendPlan, err := newPairedExchange(r.refresh.expected, r.refresh.key, func(context.Context) (inventoryQualification, error) {
 		r.locked()
 		reads++
@@ -117,12 +121,21 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		if step.Err() != nil {
 			t.Fatal("expired service exchange")
 		}
-		r.send(raw)
-		r.locked()
-		var signature []byte
-		r.receive(&signature)
-		r.locked()
-		return signature, nil
+		// Select the expected domain before the listener sees the request.
+		exchanges++
+		local := teardownproof.PairedChallenge{Expected: r.refresh.expected}
+		switch exchanges {
+		case 1, 2, 3, 4, 5, 6, 8, 9, 10:
+		case 7, 11:
+			local.Plan, local.Client = want, r.client
+			local.Purpose = teardownproof.QualifiedReview
+			if exchanges == 11 {
+				local.Purpose = teardownproof.QualifiedPreApply
+			}
+		default:
+			t.Fatal("extra service exchange")
+		}
+		return r.pairedTLS(t, step, installed, local, raw), nil
 	})
 	must(err)
 	sendHistory := review.pairedRefresh.fetch
@@ -134,7 +147,6 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 		return sendHistory(step, nonce)
 	}
 	var record retainedPairedRecord
-	var want teardownproof.PairedPlan
 	fetch := func(step context.Context, purpose teardownproof.QualifiedPurpose, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
 		answers++
 		if step.Err() != nil || binding != want || client != r.client || answers > 2 || reads != 3+3*answers || walks != reads {
@@ -465,8 +477,9 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	}()
 	t.Log("original pre-apply DATA descriptor held through issuer exchange and final host observations")
 	r.unlocked()
-	if r.lockCount() != before+2 || reads != 9 || walks != 9 || answers != 2 || ctx.Err() != nil {
+	if r.lockCount() != before+2 || reads != 9 || walks != 9 || answers != 2 || exchanges != 11 || ctx.Err() != nil {
 		t.Fatal("incomplete pre-apply comparison", reads, walks, answers)
 	}
+	t.Log("eleven service UID mutual TLS exchanges preserved the installed identity under DATA")
 	t.Log("qualified pre-apply check repeated the retained review under the caller's DATA lock")
 }
