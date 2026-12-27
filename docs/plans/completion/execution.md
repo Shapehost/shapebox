@@ -13873,3 +13873,35 @@ unmeasured inode headroom from a complete series. At `80f95a153` the
 reuses prior evidence across 14 synthetic cases. These changes await CI.
 The [placement matrix](../../runbooks/lw18-two-host-lab.md#m2-placement-and-contention-lnx-05)
 still requires an authorized pair. No installed assignment changed.
+
+## Hosted checks and transfer evidence on 27 December
+
+At `1ae9daaf3` the [unit log](https://github.com/Shapehost/shapebox/actions/runs/52029240058/job/160871422092)
+shows all 17 teardown decision cases and six interrupted or refused PUT
+cases passed. The same job failed in four parent probes, also seen at
+[`9bf02d900`](https://github.com/Shapehost/shapebox/actions/runs/52028033629/job/160867518558).
+The [node client](https://github.com/Shapehost/shapebox/actions/runs/52029240058/job/160871421707)
+passed file and directory sync retry and reopen for both rotation and
+certificate recovery. These fixtures do not establish reboot durability.
+
+At `4380aec40` the [Linux guards](https://github.com/Shapehost/shapebox/actions/runs/52032764944/job/160882948937)
+passed 14 admission and 14 isolation cases. The [isolated transport job](https://github.com/Shapehost/shapebox/actions/runs/52032764944/job/160882949334)
+passed all four parent cases and all three transport cases.
+The [Python job](https://github.com/Shapehost/shapebox/actions/runs/52032764944/job/160882949275)
+passed 33 Android observer, 22 snapshot readback, three pin and nine
+inventory capture tests without skips in those files. Across the wider
+job, 93 skips and 11 listed failures remain outside that result.
+The snapshot pins still await merge.
+
+At `14ebcbbd1` the [metrics reader](../../../scripts/lab/service_split_smoke.py)
+checks the connected PID and root UID before the GET. The
+[bridge fixture](../../../internal/guestfilestreambridge/malformed_upload_linux_test.go)
+checks digest, offset and missing final frame failures against the guest
+engine. At `a50f03132` the [busy fixture](../../runbooks/checkpoint-fault-gates.md#pins-of-the-lw5-tools)
+binds partial and release evidence to one admission. These additions
+await hosted execution. Installed K4 still needs the typed refusal and
+same-request retry. No workload, fault or access was authorized by this review.
+
+All previously pending ledger entries now identify evidence or a remaining
+requirement. This records the scope of review only. Baseline statuses,
+the eight gate holds and the 20 outstanding installed assignments stand.

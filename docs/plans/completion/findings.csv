@@ -37,7 +37,7 @@ SEC-25,blocker,needs-lab-evidence,S15,L06,G7,../../security/findings-register.md
 SEC-26,high,needs-lab-evidence,S31,L15,G7,../../security/findings-register.md#sec-26,The 26 December installation qualified Linux smoke only. Installed raw denials and loopback and external ADB checks remain open.,../../reports/android-qualification-2026-12-26.md
 SEC-84,high,needs-lab-evidence,S31,L15,G7,../../security/findings-register.md#sec-84,Observer fixtures only. Installed guest privilege and VMM thread confinement and host process checks remain open.,execution.md#android-exposure-evidence-on-27-december
 SEC-27,high,needs-lab-evidence,S33,L10 L12,G7,../../security/findings-register.md#sec-27,Disposable retained and compromised signer restores passed. Installed helper rotation and independent recovery remain open.,../../reports/scheduled-fenced-2026-12-16.md#source-signer-disposition-on-26-december
-SEC-28,medium,needs-lab-evidence,S21,L03,G7,../../security/findings-register.md#sec-28,pending,
+SEC-28,medium,needs-lab-evidence,S21,L03,G7,../../security/findings-register.md#sec-28,Five shared budgets exercised behind local proxy. Installed public proxy and preview limits remain open.,../../reports/sec28-multi-cp-rate-limits-2026-12-05.md
 SEC-29,medium,accepted-risk,S43,,G7,../../security/findings-register.md#sec-29,check scope,
 SEC-30,medium,accepted-risk,S43,,G7,../../security/findings-register.md#sec-30,check scope,
 SEC-31,medium,accepted-risk,S43,,G7,../../security/findings-register.md#sec-31,check scope,
@@ -81,7 +81,7 @@ SEC-71,low,fixed,G7,,G7,../../security/findings-register.md#sec-71,verify on imp
 SEC-72,medium,fixed,G7,,G7,../../security/findings-register.md#sec-72,verify on impact,
 SEC-73,medium,fixed,G7,,G7,../../security/findings-register.md#sec-73,verify on impact,
 SEC-74,medium,fixed,G7,,G7,../../security/findings-register.md#sec-74,verify on impact,
-SEC-75,medium,open,S15,L06,G7,../../security/findings-register.md#sec-75,pending,
+SEC-75,medium,open,S15,L06,G7,../../security/findings-register.md#sec-75,N2 retains repeated one-way UDP charging for beta. Kernel observations remain open.,../../decisions-brief.md
 SEC-14,medium,fixed,G7,,G7,../../security/findings-register.md#sec-14,verify on impact,
 SEC-76,low,open,S37,,G7,../../security/findings-register.md#sec-76,A2 accepted local operator stop availability risk. Route boundary covered. Human review pending.,../../architecture/persistent-linux-runtime.md
 SEC-77,low,fixed,G7,,G7,../../security/findings-register.md#sec-77,verify on impact,
@@ -153,8 +153,8 @@ INS-43,medium,fixed,G1,,G1,../../security/findings-register.md#ins-43,verify on 
 INS-44,high,fixed,G1,,G1,../../security/findings-register.md#ins-44,verify on impact,
 INS-45,low,fixed,G1,,G1,../../security/findings-register.md#ins-45,verify on impact,
 LNX-01,high,needs-lab-evidence,S13,L04 L13,G2,../../security/findings-register.md#lnx-01,reservation and deletion replay verified - installed proof pending,execution.md#source-verification
-LNX-02,medium,open,S13,L13,G2,../../security/findings-register.md#lnx-02,pending,
-LNX-03,high,needs-lab-evidence,S15,L06 L18,G2,../../security/findings-register.md#lnx-03,pending,
+LNX-02,medium,open,S13,L13,G2,../../security/findings-register.md#lnx-02,Same-boot dead-owner recovery only. Active I/O reboot observations remain open.,../../reports/g2-open-runtime-2026-12-15.md
+LNX-03,high,needs-lab-evidence,S15,L06 L18,G2,../../security/findings-register.md#lnx-03,Pool accounting covered. Delegated service and two-host network isolation remain open.,../../reports/g2-open-runtime-2026-12-15.md
 LNX-04,medium,needs-lab-evidence,S14,L04,G2,../../security/findings-register.md#lnx-04,Host admission checks prepared. Installed headroom refusal remains open.,execution.md#hosted-evidence-and-linux-admission-on-27-december
 LNX-05,medium,needs-lab-evidence,S14,L18,G2,../../security/findings-register.md#lnx-05,Spill and contention procedure prepared. Two physical hosts still required.,../../runbooks/lw18-two-host-lab.md#m2-placement-and-contention-lnx-05
 LNX-06,medium,accepted-risk,S43,,G2,../../security/findings-register.md#lnx-06,check scope,
@@ -175,16 +175,16 @@ LNX-20,medium,fixed,G2,,G2,../../security/findings-register.md#lnx-20,verify on 
 LNX-21,medium,fixed,G2,,G2,../../security/findings-register.md#lnx-21,verify on impact,
 LNX-22,low,fixed,G2,,G2,../../security/findings-register.md#lnx-22,verify on impact,
 LNX-23,medium,fixed,G2,,G2,../../security/findings-register.md#lnx-23,verify on impact,
-BRW-01,medium,open,S21,L17,G3,../../security/findings-register.md#brw-01,pending,
+BRW-01,medium,open,S21,L17,G3,../../security/findings-register.md#brw-01,Loopback TLS rehearsed. Public deployment and browser trust remain open.,../../design/customer-preview-domains.md
 BRW-02,medium,open,S17,L02,G3,../../security/findings-register.md#brw-02,fixed - independent builds produced byte-identical disk pairs with explained metadata differences,../../reports/desktop-rebuild-2026-12-13.md
 BRW-03,medium,open,S18,L02,G3,../../security/findings-register.md#brw-03,Busy overlap reproduced locally - historical cause unproven,../../reports/s18-early-reconnect-2026-12-14.md
 BRW-04,medium,open,S19,L02,G3,../../security/findings-register.md#brw-04,Download interruption and retention passed locally - guest and independent review remain,../../reports/s19-download-membership-2026-12-14.md
 BRW-05,high,fixed,G3,,G3,../../security/findings-register.md#brw-05,verify on impact,
 BRW-06,medium,open,S17,L02,G3,../../security/findings-register.md#brw-06,both desktop builds verified offline - installed workflow pending,../../reports/desktop-rebuild-2026-12-13.md
 BRW-07,medium,open,S18,L02,G3,../../security/findings-register.md#brw-07,Controller and gateway retries passed - installed process checks outstanding,../../reports/s18-early-reconnect-2026-12-14.md
-BRW-08,medium,open,S18,L02,G3,../../security/findings-register.md#brw-08,pending,
+BRW-08,medium,open,S18,L02,G3,../../security/findings-register.md#brw-08,Broker restart exercised on loopback. Multiple active gateways and failover remain unqualified.,../../operator/stream-close-reasons.md#terminal-recovery-after-a-gateway-restart
 BRW-80,medium,open,S19,L02,G3,../../security/findings-register.md#brw-80,Process exits during quarantine tested locally. Installed recovery pending.,../../reports/brw80-journal-process-interruption-2026-12-14.md
-BRW-09,low,open,S20,L02,G3,../../security/findings-register.md#brw-09,pending,
+BRW-09,low,open,S20,L02,G3,../../security/findings-register.md#brw-09,Firefox process identity and seccomp observed. No sandbox certification.,../../reports/m3-desktop-integration-2026-11-14.md
 BRW-10,low,fixed,G3,,G3,../../security/findings-register.md#brw-10,verify on impact,
 BRW-11,low,fixed,G3,,G3,../../security/findings-register.md#brw-11,verify on impact,
 BRW-12,low,open,S12,L02,G3,../../security/findings-register.md#brw-12,Fresh qualification expected after cgroup replacement. Installed timing pending.,../../design/node-identity-liveness.md#helper-cgroup-replacement-on-14-december-2026
@@ -193,13 +193,13 @@ BRW-14,low,fixed,G3,,G3,../../security/findings-register.md#brw-14,verify on imp
 BRW-15,low,open,S21,L17,G3,../../security/findings-register.md#brw-15,fixed for installed private warm wake only at 21481528e,execution.md#private-preview-and-release-evidence
 BRW-16,blocker,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-16,Pre-issued tickets and active sessions rejected locally after removal. Installed L03 pending. 7bb8adecd checked project-scoped exec removal with the same session on PostgreSQL.,../../reports/s20-membership-revocation-2026-12-14.md
 BRW-17,high,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-17,Installed W1 passed only at 85718976. Synthetic desktop phases passed 18/19/3 at 55baff0dc. Repeat installed W1 on the selected release.,../../reports/m3-lab02-step3-rerun9-2026-11-19.md
-BRW-18,medium,needs-lab-evidence,S19,L02 L13,G3,../../security/findings-register.md#brw-18,pending,
+BRW-18,medium,needs-lab-evidence,S19,L02 L13,G3,../../security/findings-register.md#brw-18,Six process interruption cases passed. Installed reboot and journal repair remain open.,execution.md#hosted-checks-and-transfer-evidence-on-27-december
 BRW-19,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-19,Separate B1 run approved. Immediate recovery counts. Prove expiry independently.,../../reports/s20-browser-lifecycle-2026-12-14.md#browser-closure-and-lease-expiry
-BRW-20,medium,needs-lab-evidence,S19,L02,G3,../../security/findings-register.md#brw-20,pending,
-BRW-21,medium,needs-lab-evidence,S19,L02,G3,../../security/findings-register.md#brw-21,pending,
+BRW-20,medium,needs-lab-evidence,S19,L02,G3,../../security/findings-register.md#brw-20,Three malformed upload fixtures prepared. Installed parser qualification remains open.,execution.md#hosted-checks-and-transfer-evidence-on-27-december
+BRW-21,medium,needs-lab-evidence,S19,L02,G3,../../security/findings-register.md#brw-21,Lost file Commit reply recovered exact receipt. Exec and PTY and crash windows remain open.,../../reports/m3-file-stream-faults-2026-11-14.md#actual-fault-acceptance
 BRW-22,medium,needs-lab-evidence,S20,L03,G3,../../security/findings-register.md#brw-22,Interrupted upload refused locally - installed file transfers pending,../../reports/s20-membership-revocation-2026-12-14.md
-BRW-23,medium,needs-lab-evidence,S21,L03 L17,G3,../../security/findings-register.md#brw-23,pending,
-BRW-24,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-24,pending,
+BRW-23,medium,needs-lab-evidence,S21,L03 L17,G3,../../security/findings-register.md#brw-23,Local HTTPS negatives exercised. Installed revocation timing and public trust remain open.,../../reports/m3-private-preview-gateway-2026-11-14.md
+BRW-24,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-24,Offline stress client reproduced. Installed project fairness and progress remain open.,../../reports/m3-client-builds-2026-12-14.md
 BRW-25,medium,needs-lab-evidence,S18,L02,G3,../../security/findings-register.md#brw-25,Broker killed during blocked pipe and raw Linux PTY writes. Partial delivery reproduced. No duplicate on retry. Installed service and guest drill remains open.,../../reports/m3-terminal-desktop-review-2026-12-14.md#pending-write-and-broker-exit
 BRW-26,low,needs-lab-evidence,S18,L03,G3,../../security/findings-register.md#brw-26,Accelerated terminal expiry passed for read and both mutations. One-hour browser run remains open.,execution.md#terminal-expiry-upload-interruption-and-outbox-recovery-on-24-december
 BRW-27,low,needs-lab-evidence,S20,L02,G3,../../security/findings-register.md#brw-27,Separate capture and staging verified offline. Installed navigation and page review outstanding.,../../runbooks/m3-cold-navigation.md
@@ -271,7 +271,7 @@ SNP-12,medium,open,S23,L09,G4,../../security/findings-register.md#snp-12,72 loca
 SNP-13,medium,open,S24,L09,G4,../../security/findings-register.md#snp-13,Holder inventory and optional key ID digest tested locally - installed provider evidence pending,execution.md#publication-credential-reports
 SNP-14,medium,open,S23,L09,G4,../../security/findings-register.md#snp-14,SeaweedFS recovery and HTTP 507 node counter tested - control-plane visibility and qualified provider pending,execution.md#publication-capacity-and-retry-evidence
 SNP-15,medium,open,S23,L09,G4,../../security/findings-register.md#snp-15,Fresh v2 refusals verified on PostgreSQL for both storage scopes. Managed enablement and provider qualification pending.,../../reports/s23-compressed-admission-2026-12-15.md
-SNP-16,medium,open,S23,L09,G4,../../security/findings-register.md#snp-16,pending,
+SNP-16,medium,open,S23,L09,G4,../../security/findings-register.md#snp-16,Metrics peer check prepared. Installed throughput measurements remain open.,execution.md#hosted-checks-and-transfer-evidence-on-27-december
 SNP-17,medium,open,S24,L09,G4,../../security/findings-register.md#snp-17,Two full retention intervals passed locally after engine reopen. Installed coverage remains partial.,../../reports/natural-spool-retention-2026-12-14.md
 SNP-18,medium,open,S24,L09,G4,../../security/findings-register.md#snp-18,Credential replacement tested on a fixture. Target provider rotation remains open.,execution.md#identity-installation-and-generation-accounting-on-24-december
 SNP-19,medium,fixed,G4,,G4,../../security/findings-register.md#snp-19,verify on impact,
@@ -325,14 +325,14 @@ CKP-06,high,open,S26,L13,G5,../../security/findings-register.md#ckp-06,Pinned qu
 CKP-07,high,open,S26,L13,G5,../../security/findings-register.md#ckp-07,At 22550687c all 20 required results passed. Real boot transition skipped. L13 needs installed replay and retirement evidence.,execution.md#repeated-captures-in-reboot-inventory-on-25-december
 CKP-08,high,open,S27,L18R,G5,../../security/findings-register.md#ckp-08,Remote suspend disabled pending key management. Encrypt before any real guest memory upload. Fencing and second-host proof outstanding.,execution.md#remote-suspend-decision
 CKP-09,high,open,S03,L10,G5,../../security/findings-register.md#ckp-09,Signed head and canonical records tested. Candidate recovery at 9a5333ef7 leaves the node stopped. Installed warm resume across a helper upgrade remains unverified.,execution.md#source-verification
-CKP-10,medium,open,S25,L05,G5,../../security/findings-register.md#ckp-10,pending,
+CKP-10,medium,open,S25,L05,G5,../../security/findings-register.md#ckp-10,Simulated diagnosis and fencing exercised. Storage holds retained and Q10 unresolved.,../../reports/s25-damage-confirmation-2026-12-14.md#recovery-checks
 CKP-11,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-11,verify on impact,
 CKP-12,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-12,verify on impact,
 CKP-13,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-13,verify on impact,
-CKP-14,medium,open,S28,L05,G5,../../security/findings-register.md#ckp-14,pending,
-CKP-15,medium,open,S28,L05,G5,../../security/findings-register.md#ckp-15,pending,
+CKP-14,medium,open,S28,L05,G5,../../security/findings-register.md#ckp-14,Automatic restart lost retained leaf without receipt. Quarantine and holds remain.,../../reports/m5-cold-contained-recovery-2026-11-15.md
+CKP-15,medium,open,S28,L05,G5,../../security/findings-register.md#ckp-15,Typed deletion after resumed VMM exit exercised. Running peer and transfer preservation unproven.,../../reports/m5-dead-resume-recovery-2026-11-15.md
 CKP-16,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-16,verify on impact,
-CKP-17,medium,open,S12,L01,G5,../../security/findings-register.md#ckp-17,pending,
+CKP-17,medium,open,S12,L01,G5,../../security/findings-register.md#ckp-17,Linux retry and reopen passed at both sync boundaries. Installed interruption still required.,execution.md#hosted-checks-and-transfer-evidence-on-27-december
 CKP-18,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-18,verify on impact,
 CKP-19,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-19,verify on impact,
 CKP-20,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-20,verify on impact,
@@ -347,11 +347,11 @@ CKP-28,low,open,S26,L13,G5,../../security/findings-register.md#ckp-28,project st
 CKP-29,low,accepted-risk,S43,,G5,../../security/findings-register.md#ckp-29,check scope,
 CKP-30,high,needs-lab-evidence,S29,L08D,G5,../../security/findings-register.md#ckp-30,fixed for release 185d6fd5f disk profile,../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification
 CKP-31,medium,needs-lab-evidence,S29,L08D,G5,../../security/findings-register.md#ckp-31,fixed for release 185d6fd5f disk profile,../../reports/release-n-lw8-disk-2026-12-13.md#terminal-verification
-CKP-32,medium,needs-lab-evidence,S25,L05,G5,../../security/findings-register.md#ckp-32,pending,
+CKP-32,medium,needs-lab-evidence,S25,L05,G5,../../security/findings-register.md#ckp-32,Override-only recovery. Default unit still needs K1 authorization and installed proof.,../../runbooks/checkpoint-fault-gates.md
 CKP-33,medium,needs-lab-evidence,S25,L05 L13,G5,../../security/findings-register.md#ckp-33,Kernel XFS clone proved on synthetic lab02 images. Installed interruption and power evidence outstanding.,execution.md#lab-tooling-and-kernel-clone-verification
 CKP-34,medium,needs-lab-evidence,S29,L08N,G5,../../security/findings-register.md#ckp-34,Joint replay and pinned staging passed offline. Independent installed network proof outstanding.,execution.md#checkpoint-hardware-and-rehearsal-evidence
-CKP-35,medium,needs-lab-evidence,S25,L05,G5,../../security/findings-register.md#ckp-35,pending,
-CKP-36,low,needs-lab-evidence,S19,L05,G5,../../security/findings-register.md#ckp-36,pending,
+CKP-35,medium,needs-lab-evidence,S25,L05,G5,../../security/findings-register.md#ckp-35,Refusal and abort exercised. Live stale grant after abort fence remains open.,../../reports/m5-prelaunch-refusal-2026-11-15.md
+CKP-36,low,needs-lab-evidence,S19,L05,G5,../../security/findings-register.md#ckp-36,Busy evidence checks prepared. Installed busy retry and lost reply remain open.,execution.md#hosted-checks-and-transfer-evidence-on-27-december
 CKP-37,medium,accepted-risk-proposed,S41,,G5,../../security/findings-register.md#ckp-37,Fresh installed transition evidence required by the 5 December decision. Keep 13345 ineligible.,human-review.md
 CKP-38,low,accepted-risk,S43,,G5,../../security/findings-register.md#ckp-38,check scope,
 CKP-39,high,fixed,G5,,G5,../../security/findings-register.md#ckp-39,verify on impact,
@@ -416,7 +416,7 @@ CKP-97,low,fixed,G5,,G5,../../security/findings-register.md#ckp-97,verify on imp
 CKP-98,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-98,verify on impact,
 CKP-99,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-99,verify on impact,
 CKP-100,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-100,verify on impact,
-CKP-101,medium,open,S25,L05,G5,../../security/findings-register.md#ckp-101,pending,
+CKP-101,medium,open,S25,L05,G5,../../security/findings-register.md#ckp-101,Pre-claim recovery only. Other damage classes remain held.,../../design/checkpoint-damaged-recovery.md
 CKP-102,medium,open,S26,L13,G5,../../security/findings-register.md#ckp-102,Completed D1 collection passed 228 injected faults and same-boot checks. Wider recovery and fence replay pending.,../../design/reboot-checkpoint-deleted-owner.md#collection-fault-matrix-on-14-december-2026
 CKP-103,medium,open,S26,L05,G5,../../security/findings-register.md#ckp-103,S6 Q8 typed no-match and correction verified locally. Other stuck retirements remain held.,execution.md#retirement-correction-and-publication-contention
 CKP-104,low,accepted-risk,S43,,G5,../../security/findings-register.md#ckp-104,check scope,
