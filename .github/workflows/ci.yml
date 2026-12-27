@@ -862,6 +862,8 @@ jobs:
               MarkerTests('test_sync_and_separate_reads'),
               MarkerTests('test_rejects_coherent_previous_run_before_recording_success'),
               MarkerTests('test_rejects_split_content_and_wrong_mounts_without_recording_success'),
+              ForkQueueTests('test_queue_rejects_aliases_before_read_or_write'),
+              ForkQueueTests('test_detect_mixed_disks_and_coherent_wrong_generation'),
               ForkQueueTests('test_two_ext4_images_preserve_queue_after_source_and_local_fork_diverge'),
           ]
           result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(cases))

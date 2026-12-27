@@ -107,9 +107,29 @@ class ForkQueueTests(unittest.TestCase):
                 raise AssertionError('unexpected guest fixture paths')
             script = script.replace('/var/lib/fork-queue', '"$1/fork-queue"')
             script = script.replace('/data/fork-uploads', '"$2/fork-uploads"')
+            script = script.replace('stat -c %d /)', 'stat -c %d "$1")')
+            script = script.replace('stat -c %d /data)', 'stat -c %d "$2")')
             return subprocess.run(['/bin/sh', '-c', 'set -eu; ' + script, 'test', tree/'root', tree/'data'],
                                   check=True, capture_output=True, text=True, timeout=10).stdout
         return execute
+
+    def test_queue_rejects_aliases_before_read_or_write(self):
+        for relative in ('root/fork-queue/pending', 'data/fork-uploads/upload.bin'):
+            original = self.source / relative
+            saved = original.with_suffix('.saved')
+            original.rename(saved)
+            content = saved.read_bytes()
+            for link in (original.symlink_to, original.hardlink_to):
+                link(saved)
+                for write in (False, True):
+                    with self.subTest(relative=relative, link=link.__name__, write=write):
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            self.queue.observe(self.guest(self.source), 'alias',
+                                               'source' if write else 'captured', write=write)
+                        self.assertEqual(saved.read_bytes(), content)
+                original.unlink()
+            saved.rename(original)
+        self.assertEqual(len(self.progress['application_queue']), 1)
 
     def test_detect_mixed_disks_and_coherent_wrong_generation(self):
         fork = self.base / 'fork'
@@ -118,7 +138,7 @@ class ForkQueueTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Fork queue differs'):
             self.queue.observe(self.guest(self.source), 'restore', 'captured')
         shutil.copyfile(self.source/'data/fork-uploads/upload.bin', fork/'data/fork-uploads/upload.bin')
-        with self.assertRaises(subprocess.CalledProcessError):
+        with self.assertRaisesRegex(RuntimeError, 'Fork queue differs'):
             self.queue.observe(self.guest(fork), 'restore', 'captured')
         self.assertEqual(len(self.progress['application_queue']), 2)
 

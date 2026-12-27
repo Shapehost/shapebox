@@ -211,16 +211,37 @@ class ForkQueue:
         payload = hashlib.sha256(label.encode() + b'\x00\xff\n').hexdigest()
         index = hashlib.sha256((payload + '  upload.bin\n').encode()).hexdigest()
         script = 'umask 077; queue=/var/lib/fork-queue; uploads=/data/fork-uploads\n'
-        if write:
-            if generation == 'captured':
-                script += 'mkdir "$queue" "$uploads"\n'
-            script += rf'''cd "$uploads"
-printf '%s\000\377\n' '{label}' >upload.bin
-sha256sum upload.bin >"$queue/pending"
+        if write and generation == 'captured':
+            script += 'mkdir "$queue" "$uploads"\n'
+        script += '''test -d "$queue"
+test -d "$uploads"
+test ! -L "$queue"
+test ! -L "$uploads"
+root_dev=$(stat -c %d /)
+data_dev=$(stat -c %d /data)
+test "$root_dev" = "$(stat -c %d "$queue")"
+test "$data_dev" = "$(stat -c %d "$uploads")"
+cd "$uploads"
 '''
-        script += r'''cd "$uploads"
-sha256sum -c "$queue/pending" >/dev/null
-sha256sum <"$queue/pending"
+        if write and generation == 'captured':
+            script += 'set -C\n'
+        else:
+            script += '''for file in "$queue/pending" upload.bin; do
+    test -f "$file"
+    test ! -L "$file"
+    test "$(stat -c %h "$file")" = 1
+done
+test "$root_dev" = "$(stat -c %d "$queue/pending")"
+test "$data_dev" = "$(stat -c %d upload.bin)"
+'''
+        if write:
+            script += rf'''printf '%s\000\377\n' '{label}' >upload.bin
+sha256sum upload.bin >"$queue/pending"
+sync upload.bin "$queue/pending" "$uploads" "$queue"
+'''
+        # Compare both digests outside the guest. Never interpret a restored
+        # index as a list of arbitrary paths to open.
+        script += '''sha256sum <"$queue/pending"
 sha256sum <upload.bin
 '''
         output = run(script)
