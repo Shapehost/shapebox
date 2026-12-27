@@ -14613,3 +14613,34 @@ compare complete stderr and require empty stdout. Key checks expect the
 fixture's owner-role warning before refusal. Receipt checks run earlier.
 Hosted execution is pending. A synthetic recovery cannot verify the
 scheduled recovery points, installed guest or key custody required by L12.
+
+## Hosted checks and retained prefix review on 27 December
+
+The [Node job](https://github.com/Shapehost/shapebox/actions/runs/52046929754/job/160928662092)
+at `0b3002453` passed 451 tests in 30 files. That revision predates the
+A2 browser observer. The isolated inventory jobs at
+[99e3878b0](https://github.com/Shapehost/shapebox/actions/runs/52046930010/job/160928638931),
+[979dadb6f](https://github.com/Shapehost/shapebox/actions/runs/52046927727/job/160928635740)
+and [c6bd5e009](https://github.com/Shapehost/shapebox/actions/runs/52046928746/job/160928638457)
+passed paired original disclosures, swapped records, missing proof and
+refusal at each position. All four revisions had 22 successful checks
+and skipped infrastructure acceptance. These jobs predate the
+[ordered disk reader](../../design/retained-teardown-chain.md#reading-a-retained-prefix-under-lock)
+and its new refusal cases. L01 and INS-46 remain held.
+
+The [unit job](https://github.com/Shapehost/shapebox/actions/runs/52055744618/job/160957025898)
+at `6dbbbd2f8` exposed shifted resilience citations, a disconnected
+operator flag path in the recovery CLI and stale soak, command and
+latency fixtures. The corrected branches restore citation targets,
+route legacy verification directly from the flag and give each
+successful workload its own label and cleanup. The replacement unit
+job for #1571 is pending. At `bc1294599` snapshot cleanup must precede
+machine drain. Preserving one failed machine cannot hide another
+owner's failed cleanup. L11 still needs a continuous 72-hour recording.
+
+At `f5573797b` the private stop handoff checks backend identity and
+accepts only the exact post-exit timeout while the caller remains live.
+The synthetic fixture exercises a foreign backend refusal and models
+the matching session return separately. Public callers request no
+handoff. Approval delivery, terminal publication and installed recovery
+remain outstanding. All new tests await hosted execution.
