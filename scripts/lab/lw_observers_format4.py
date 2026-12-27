@@ -108,9 +108,52 @@ doc['host'] = host""")
                 raise ValueError('invalid route')
             check_ip_rows(argv, data)
         return data""")
+        # Ordinary starts pin only the outer link. Restore claims additionally
+        # record the TAP pair. See network_pool_linux.go and runtimeprofile/network.go.
+        replace("LIMIT_KEY = re.compile(r'[a-z0-9_]{1,48}')", '''LIMITS = {
+    'egress_kbps': (1000, 10000000), 'ingress_kbps': (1000, 10000000),
+    'egress_packets_per_second': (100, 1000000), 'new_connections_per_second': (1, 10000),
+    'max_connections': (16, 65536),
+}''')
+        replace('def claim(ws, cid):', '''def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('duplicate claim field')
+    return fields
+
+
+def claim(ws, cid):''')
+        replace("c = json.loads(raw.decode('utf-8'))", "c = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_fields)")
+        replace("        return {'file': cid + suffix", '''        if (limits.keys() != LIMITS.keys() or
+                any(type(limits[k]) is not int or not lo <= limits[k] <= hi for k, (lo, hi) in LIMITS.items())):
+            problems.append('claim %s: invalid effective limits' % cid)
+            limits = {}
+        index = c.get('host_ifindex')
+        outer = [v['ifindex'] for v in veth if v['ifname'] == 'acpo' + cid[:10]]
+        if (type(c.get('version')) is not int or c['version'] != 1 or type(index) is not int or index < 1
+                or len(outer) != 1 or type(outer[0]) is not int or outer[0] != index):
+            problems.append('claim %s: invalid version or host link' % cid)
+        if 'tap_ifindex' in c or 'tap_mac' in c:
+            if (type(c.get('tap_ifindex')) is not int or c['tap_ifindex'] < 1 or
+                    not isinstance(c.get('tap_mac'), str) or not c['tap_mac']):
+                problems.append('claim %s: incomplete tap identity' % cid)
+        return {'file': cid + suffix, 'tap_ifindex': c.get('tap_ifindex') if type(c.get('tap_ifindex')) is int else None''')
+        replace("{k: v for k, v in sorted(limits.items()) if LIMIT_KEY.fullmatch(k) and isinstance(v, int)}", 'limits')
+        replace("doc['claims'] = []", '''slots, links = set(), set()
+doc['claims'] = []''')
+        replace("    if not c['namespace_present']:", '''    if c['claim']:
+        slot = c['claim']['slot']
+        if slot in slots or cid[:10] in links:
+            problems.append('%s: duplicate claim slot or link' % ns)
+        slots.add(slot)
+        links.add(cid[:10])
+    if not c['namespace_present']:''')
         replace("    c['tap0'] = {", """    if (t.get('ifname') != 'tap0' or type(t.get('ifindex')) is not int or t['ifindex'] <= 0
             or not re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', str(t.get('address', '')), re.I)):
         problems.append(ns + ': missing or invalid tap0')
+    elif c['claim'] and c['claim']['tap_mac'] and (c['claim']['tap_mac'].lower() != t['address'].lower()
+                                                  or c['claim']['tap_ifindex'] != t['ifindex']):
+        problems.append(ns + ': tap0 identity mismatch')
     c['tap0'] = {""")
         # Refuse a link back to a profile from another installation.
         replace("    with open(profile_path, 'rb') as f:",
