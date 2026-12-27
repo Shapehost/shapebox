@@ -53,7 +53,7 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 		stamp unix.Stat_t
 		raw   []byte
 	}
-	records := make(map[string]evidence, 6)
+	records := make(map[string]evidence, 7)
 	chain := []*os.File{ws}
 	components := coldDiskComponents(id)
 	check := func() error {
@@ -221,5 +221,24 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 	if !targets[0].current(int(dest.Fd())) || !targets[1].current(int(dest.Fd())) {
 		return zero, ErrRecoveryRequired
 	}
-	return checkpointColdDisks{Root: targets[0].seal, Data: targets[1].seal}, nil
+	prepared := damagePrepared{Version: 1, CommandSHA256: hash, ProfileSHA256: profileHash(p), BootID: m.Compatibility.HostBootID, Disks: checkpointColdDisks{Root: targets[0].seal, Data: targets[1].seal}, Records: make(map[string]damageRecordPin, 6)}
+	for name, r := range records {
+		prepared.Records[name] = damagePin(r.stamp, r.raw)
+	}
+	if len(prepared.Records) != 6 {
+		return zero, ErrRecoveryRequired
+	}
+	if err = record("prepared.json", prepared); err != nil {
+		return zero, err
+	}
+	if err = authorized(); err != nil {
+		return zero, err
+	}
+	if err = check(); err != nil {
+		return zero, err
+	}
+	if !targets[0].current(int(dest.Fd())) || !targets[1].current(int(dest.Fd())) {
+		return zero, ErrRecoveryRequired
+	}
+	return prepared.Disks, ctx.Err()
 }
