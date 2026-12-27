@@ -1317,3 +1317,19 @@ spawn commit. The prepared ownership record must match the pinned work
 and jail directories and both disk identities and sizes. Recovery seals
 remain responsible for disk contents. This does not admit a staged
 workspace into ordinary fleet scans or grant authority to restart it.
+
+### Accounting for the staged target
+
+While the ownership guard is active, the [private fleet check](../../internal/hostruntime/checkpoint_damage_lookup_linux.go)
+can inspect the one reserved target with staged files. It requires the
+original workspace, launch record, claim, command, profile, boot and
+disk pins. The authorization expires when the callback returns even if
+a caller strips cancellation from a derived context. Ordinary readers
+still refuse a held directory containing persistent ownership.
+
+Recheck the route slot, history budget, peer usage, source exit, both
+reboot fences and live grant. The reservation already charges the disk
+pair. Keep any separate source compute hold when the manifest is
+missing. This check creates neither a route nor a manager. The lifecycle
+lock and durable result still need to transfer to the runtime owner
+before enabling recovery delivery.

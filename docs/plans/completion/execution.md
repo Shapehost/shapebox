@@ -16177,3 +16177,27 @@ cases, including identical replacement during authorization and commit,
 loss before commit and directory sync failure after unlink. These
 fixtures exercise the journal without starting a process. No live
 launch, installed evidence, journal disposal or gate change follows.
+
+### 27 December 2026 · Staged launch and reservation accounting
+
+GitHub reported 23 successes and a skipped infrastructure acceptance
+check on each of `c69041228` and `f712de1b6`. At inspection, `c2592e2c0`
+and `1c9a9e0c6` passed the five required checks with other jobs pending.
+A repository-wide formatting pass found two route classification lines
+missed by the narrower file check. The corrected revisions are
+`18a195cab`, `2e5c1a324` and `cc635f613`.
+
+The [file pins](../../design/checkpoint-damaged-recovery.md#staged-files-for-a-contained-recovery)
+at `6db8c6d18` and [reservation check](../../design/checkpoint-damaged-recovery.md#accounting-for-the-staged-target)
+at `44f3e5edd` passed Linux amd64 hostruntime test compilation and vet.
+Full gofmt, docscheck and local hostruntime guard, scan, classification
+and launch stage tests passed. Review prompted a combined ownership
+test and a check for authorization escaping the callback.
+
+Hosted Linux still needs all 14 `TestDamageStagePins` cases and both
+`TestCheckpointDamageCandidate` staged launches with and without the
+manifest. The latter use disposable source copies with the fixture
+digests. Verify exact capacity, refusal below capacity, retained source
+holds and no route, manager or repeated grant after interruption.
+These tests stop before starting a process. Installed qualification,
+runtime handoff and release gates remain open.
