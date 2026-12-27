@@ -253,6 +253,17 @@ def verified_publications(volume, artifacts, state):
             and (counts[0] != 0 or logical == 0))
 
 
+def verified_bundle(bundle, result_field, manifest):
+    # The pinned CLI returns the digest of the manifest it actually verified.
+    keys = bundle.get('keys')
+    return (bundle.get(result_field) == 'verified' and isinstance(manifest, str)
+            and bundle.get('backup_manifest_sha256') == manifest and isinstance(keys, dict)
+            and isinstance(keys.get('execution_signing_public_key'), str)
+            and bool(keys['execution_signing_public_key'].strip())
+            and isinstance(keys.get('node_ca_cert_sha256'), str)
+            and HEX64.fullmatch(keys['node_ca_cert_sha256']) is not None)
+
+
 def verified_refusals(probes):
     """A crash, unrelated startup error or missing probe is not a gate refusal."""
     if not isinstance(probes, dict) or set(probes) != set(PROBES):
@@ -453,11 +464,11 @@ def evaluate(evidence, key_custody, objectives, tool):
         if key_custody == 'offhost':
             try:
                 kb = get('key-bundle-r%d.json' % n)
-                ok &= need(kb.get('key_bundle') == 'verified', '%s: custody-side key bundle not verified' % tag)
+                ok &= need(verified_bundle(kb, 'key_bundle', manifest), '%s: custody-side key bundle not verified' % tag)
             except Refused as e:
                 ok &= need(False, '%s: %s' % (tag, e))
         else:
-            ok &= need((r.get('key_bundle') or {}).get('result') == 'verified', '%s: key bundle not verified on host' % tag)
+            ok &= need(verified_bundle(fields(r.get('key_bundle')), 'result', manifest), '%s: key bundle not verified on host' % tag)
         try:
             c = get('cleanup-r%d.json' % n)
             receipt_ok &= need(c.get('receipt_sha256') == digest, '%s: cleanup receipt digest differs' % tag)

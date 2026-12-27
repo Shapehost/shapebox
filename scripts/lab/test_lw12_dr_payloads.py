@@ -209,7 +209,7 @@ def arg(k):
     return a[a.index(k) + 1]
 with open(os.path.join(fake, 'calls.log'), 'a') as f:
     f.write('recovery %s %s\n' % (cmd, ' '.join(a)))
-if cmd in ('decrypt-backup', 'verify-restore', 'restore'):
+if cmd in ('decrypt-backup', 'verify-key-bundle', 'verify-restore', 'restore'):
     assert a.count('--backup-manifest-sha256') == 1 and arg('--backup-manifest-sha256') == st['manifest_sha256']
 if st.get('fail') == cmd:
     sys.stderr.write('control-plane-recovery: control-plane recovery refused: %s: injected\n' % cmd); sys.exit(1)
@@ -221,7 +221,8 @@ if cmd == 'decrypt-backup':
         shutil.copy(os.path.join(fake, 'plain', f), os.path.join(out, f))
     print(json.dumps({'backup_manifest_sha256': st.get('decrypt_digest', st['manifest_sha256']), 'output': 'created'}))
 elif cmd == 'verify-key-bundle':
-    print(json.dumps({'key_bundle': 'verified', 'keys': {'execution_signing_public_key': 'src-exec'}}))
+    print(json.dumps({'key_bundle': 'verified', 'backup_manifest_sha256': st.get('bundle_digest', st['manifest_sha256']),
+                      'keys': {'execution_signing_public_key': 'src-exec', 'node_ca_cert_sha256': 'a' * 64}}))
 elif cmd == 'verify-restore':
     assert '--scratch-database-url' in a
     print(json.dumps({'scratch_database': 'ac_backup_verify_' + 'a' * 32, 'tables': 80, 'rows': 1234, 'duration_ms': 812,
@@ -244,9 +245,12 @@ elif cmd == 'restore':
                'source_external_origin': 'https://127.0.0.1:18443', 'target_external_origin': cfg['external_origin'], 'schema': 'public',
                'migrations': {'version': 78, 'plan_sha256': 'p' * 64}, 'keys': keys, 'source_keys': src,
                'source_execution_key': st.get('receipt_source_execution_key', arg('--source-execution-key')),
-               'artifacts': {'references': 0, 'verified': 0, 'logical_mib': 0, 'duration_ms': 1},
-               'fencing': {'revoked_nodes': 1, 'revoked_auth_sessions': 3}, 'stages': [{'name': 'pg_restore', 'duration_ms': 900}],
-               'total_ms': 1500}
+               'artifacts': {'references': 0, 'verified': 0, 'logical_mib': 0, 'duration_ms': 0},
+               'fencing': {'revoked_nodes': 1, 'revoked_auth_sessions': 3},
+               'stages': [{'name': name, 'duration_ms': 0} for name in
+                          ('verify_backup', 'target_configuration', 'keys', 'artifacts', 'target_preflight',
+                           'pg_restore', 'verify_and_fence', 'install_keys')],
+               'total_ms': 0}
     fd = os.open(cfg['recovery_receipt_file'], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     raw = (json.dumps(receipt, indent=2) + '\n').encode()
     os.write(fd, raw); os.close(fd)
@@ -980,6 +984,14 @@ class Restore(unittest.TestCase):
         self.assertEqual(d['startup_refusals']['wrong_execution_key']['result'], 'STILL_RUNNING')
         self.assertEqual([k for k, v in d['checks'].items() if not v], ['startup_refusals_all_refused'])
 
+    def test_misbound_bundle_stops_before_verification_restore(self):
+        f = self.fixture()
+        f.cli({'bundle_digest': '0' * 64})
+        r, d = f.restore()
+        self.assertEqual(r.returncode, 4, r.stdout)
+        self.assertIn('different backup manifest', d['failed'])
+        self.assertFalse(any(c.startswith('recovery verify-restore') for c in f.calls()))
+
     def test_an_unsealed_entry_with_another_manifest_fails(self):
         f = self.fixture(sealed=True, custody=())
         f.cli({'decrypt_digest': '0' * 64})
@@ -1283,7 +1295,9 @@ class Record(unittest.TestCase):
                             'artifacts': {'references': 0, 'verified': 0, 'logical_mib': 0, 'duration_ms': 1}},
                 'entry_record': {'manifest_sha256': msha, 'encrypted': backup['encrypted'],
                                  'snapshot_at': '2026-12-14T%02d:03:20+02:00' % (5 - index)},
-                'key_bundle': {'result': 'verified' if key_custody == 'onhost' else 'offhost: attach'},
+                'key_bundle': {'result': 'verified', 'backup_manifest_sha256': msha,
+                               'keys': {'execution_signing_public_key': 'src-exec', 'node_ca_cert_sha256': 'a' * 64}}
+                              if key_custody == 'onhost' else {'result': 'offhost: attach'},
                 'times_utc': {'t0': '2026-12-14T10:00:%02d.000Z' % n,
                               't_serving': '2026-12-14T10:00:%02d.000Z' % (30 + 2*n)},
                 'rpo_s': 25000.0 + 3600 * index + n, 'durations_s': {'rto_total': 30.0 + n, 'copy': 1.0, 'unseal': 0.0,
@@ -1292,7 +1306,8 @@ class Record(unittest.TestCase):
             put('cleanup-r%d.json' % n, {'verdict': 'clean', 'run': RUN, 'n': n, 'receipt_sha256': 'f' * 64})
             put('observe-after-r%d.json' % n, {'observation': 'complete', 'run': RUN, 'units': units, 'schedule': schedule, 'status': status})
             if key_custody == 'offhost':
-                put('key-bundle-r%d.json' % n, {'key_bundle': 'verified', 'keys': {}})
+                put('key-bundle-r%d.json' % n, {'key_bundle': 'verified', 'backup_manifest_sha256': msha,
+                                                 'keys': {'execution_signing_public_key': 'src-exec', 'node_ca_cert_sha256': 'a' * 64}})
         return d
 
     def evaluate(self, d, key_custody='onhost', objectives=None):
@@ -1639,6 +1654,24 @@ class Record(unittest.TestCase):
                 self.assertFalse(result['runs'][0]['pass'])
                 self.assertEqual(result['measured']['rto_s']['min'], 32.0)
                 self.assertEqual(result['measured']['drill_rpo_s']['min'], 25003.0)
+
+    def test_custody_must_identify_the_selected_backup(self):
+        for custody in ('onhost', 'offhost'):
+            for field, value in (('backup_manifest_sha256', None), ('backup_manifest_sha256', 'd' * 64), ('keys', {})):
+                with self.subTest(custody=custody, field=field, value=value):
+                    d = self.evidence(key_custody=custody)
+                    path = d / ('r1.json' if custody == 'onhost' else 'key-bundle-r1.json')
+                    doc = doc_of(path.read_text())
+                    bundle = doc['key_bundle'] if custody == 'onhost' else doc
+                    if value is None:
+                        del bundle[field]
+                    else:
+                        bundle[field] = value
+                    path.write_text(json.dumps(doc))
+                    result = self.evaluate(d, key_custody=custody)
+                    self.assertEqual(result['drill'], 'fail')
+                    self.assertEqual(result['measured']['rto_s']['min'], 32.0)
+                    self.assertTrue(any('key bundle' in why for why in result['failures']))
 
     def test_restore_stage_clock(self):
         run = doc_of((self.evidence() / 'r1.json').read_text())
