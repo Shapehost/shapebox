@@ -329,14 +329,33 @@ sha256sum "$PRIVATE/release-readback.json"
 
 Stop on failure. Transfer the exact receipt privately to the vantage host.
 Retain its digest independently as READBACK_SHA and the original replay
-digest as REVIEW_SHA. The receipt carries `qualified=false`. Verify
-the running control plane, effective guest boot, observer, target,
-qualification and registration separately. Build metadata alone cannot
+digest as REVIEW_SHA. The receipt carries `qualified=false`.
+
+Save the exact stdout of the [independent qualification comparison](android-qualification-review.md#replay-on-the-trusted-workstation)
+as a new private `qualification-review.json` on success. Use the same
+service review for both receipts, including any compressed archive options.
+A registration replay over loose disks has a different digest. Keep
+that replay and its comparison with the archive separately. Compare the
+capture and initrd hashes against independent evidence. Retain the SHA-256
+of the comparison file, including its final newline, as QUALIFICATION_SHA.
+Use the independently verified control-plane qualification receipt digest
+as RECEIPT_SHA. Transfer only the comparison summary to the vantage host.
+Do not take either expected hash from the received copy.
+
+Before reading credentials the driver checks both pinned files, their
+shared review digest, the comparison scope and the receipt digest.
+Any release or qualification flag requires the complete set. Confirm that
+the qualification is still current for this installation. Verify the
+running control plane, effective guest boot, observer, target and
+registration separately. Build metadata alone cannot
 authenticate an executable. Compare the driver and wrapper hashes against
 independent build records. A report without both release digests and
-the four reviewed artifact hashes has no release credit. The legacy
+the four reviewed artifact hashes has no release credit. Also require
+`qualification_review_sha256`, `qualification_capture_sha256`,
+`qualification_receipt_sha256` and `reviewed_initrd_sha256` in the
+report identity to match the independent evidence. The legacy
 invocation without any release flags remains available for development.
-Repeat the review and readback for the 100-cycle budget only after the
+Repeat the review, qualification comparison and readback for 100 cycles after the
 successful two-cycle trial and separate window approval.
 
 ## Commands
@@ -454,6 +473,8 @@ cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
   /ABS/PRIVATE/bin/android-acceptance \
     --release-readback /ABS/PRIVATE/release-readback.json \
     --release-readback-sha256 "$READBACK_SHA" --review-sha256 "$REVIEW_SHA" \
+    --qualification-review /ABS/PRIVATE/qualification-review.json \
+    --qualification-review-sha256 "$QUALIFICATION_SHA" --qualification-receipt-sha256 "$RECEIPT_SHA" \
     --config /ABS/PRIVATE/android-acceptance-2.json \
     --state-dir /ABS/PRIVATE/runs/android-2-state \
     --output /ABS/PRIVATE/runs/android-2-out
@@ -479,6 +500,8 @@ cat /ABS/PRIVATE/operator-password /ABS/PRIVATE/foreign-password | \
   /ABS/PRIVATE/bin/android-acceptance \
     --release-readback /ABS/PRIVATE/release-readback.json \
     --release-readback-sha256 "$READBACK_SHA" --review-sha256 "$REVIEW_SHA" \
+    --qualification-review /ABS/PRIVATE/qualification-review.json \
+    --qualification-review-sha256 "$QUALIFICATION_SHA" --qualification-receipt-sha256 "$RECEIPT_SHA" \
     --config /ABS/PRIVATE/android-acceptance-m604.json \
     --state-dir /ABS/PRIVATE/runs/android-m604-state \
     --output /ABS/PRIVATE/runs/android-m604-out

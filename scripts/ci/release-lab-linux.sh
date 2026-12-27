@@ -190,17 +190,32 @@ cfg.write_text(json.dumps(dict(origin='https://cp.invalid', project='p1', templa
     operator_email='op@example.test', foreign_email='foreign@example.test',
     external_adb_targets=['192.0.2.10:5555','192.0.2.10:5037','[2001:db8::10]:5555','[2001:db8::10]:5037'])))
 receipt = root / 'driver-receipt'
-for source in (rev, ('1' if rev[0] == '0' else '0') + rev[1:]):
-    doc = dict(version=1, rev=source, cycles=2, qualified=False, control_plane_sha256=pin,
+qualification = root / 'driver-qualification'
+receipt_pin = hashlib.sha256(b'synthetic qualification').hexdigest()
+compared = dict(scope='offline-android-qualification-comparison', applicable=False,
+                capture_sha256=hashlib.sha256(b'capture').hexdigest(), initrd_sha256=hashlib.sha256(b'initrd').hexdigest(),
+                receipt_sha256=receipt_pin, review_sha256=pin)
+foreign = ('1' if rev[0] == '0' else '0') + rev[1:]
+for case in ('match', 'revision', 'scope', 'applicable', 'review', 'receipt', 'comparison_pin', 'receipt_pin', 'missing'):
+    doc = dict(version=1, rev=foreign if case == 'revision' else rev, cycles=2, qualified=False, control_plane_sha256=pin,
                data_disk_sha256=pin, guest_agent_sha256=pin, root_sha256=pin, review_sha256=pin)
     receipt.write_text(json.dumps(doc, sort_keys=True, separators=(',', ':')) + '\n')
+    changes = {'scope': dict(scope='other'), 'applicable': dict(applicable=True),
+               'review': dict(review_sha256=receipt_pin), 'receipt': dict(receipt_sha256=pin)}
+    qualification.write_text(json.dumps(dict(compared, **changes.get(case, {})), sort_keys=True) + '\n')
+    comparison_pin = hashlib.sha256(qualification.read_bytes()).hexdigest()
+    extra = [] if case == 'missing' else [
+        '--qualification-review', qualification,
+        '--qualification-review-sha256', pin if case == 'comparison_pin' else comparison_pin,
+        '--qualification-receipt-sha256', pin if case == 'receipt_pin' else receipt_pin]
     state, out = root / 'driver-state', root / 'driver-output'
     p = subprocess.run([root / 'driver', '--config', cfg, '--state-dir', state, '--output', out,
                         '--release-readback', receipt, '--review-sha256', pin, '--release-readback-sha256',
-                        hashlib.sha256(receipt.read_bytes()).hexdigest()], stdin=subprocess.DEVNULL,
+                        hashlib.sha256(receipt.read_bytes()).hexdigest(), *extra], stdin=subprocess.DEVNULL,
                        capture_output=True, timeout=15)
-    expected = b'standard input must hold exactly two lines' if source == rev else b'Android release readback does not match'
+    expected = {'match': b'standard input must hold exactly two lines',
+                'revision': b'Android release readback does not match'}.get(case, b'Android qualification comparison does not match')
     if p.returncode != 1 or expected not in p.stderr or p.stdout or state.exists() or out.exists():
-        sys.exit('unexpected release binding result: ' + repr(p.stderr[:256]))
-print('Verified clean driver revision and rejected foreign release before login')
+        sys.exit('unexpected release binding result for ' + case + ': ' + repr(p.stderr[:256]))
+print('Verified clean driver revision and matching qualification, rejected foreign evidence before login')
 PYTHON

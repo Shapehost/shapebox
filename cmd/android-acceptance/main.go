@@ -315,6 +315,9 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 	readbackPath := flags.String("release-readback", "", "private offline Android release receipt")
 	readbackPin := flags.String("release-readback-sha256", "", "independently retained release receipt digest")
 	reviewPin := flags.String("review-sha256", "", "independent format 4 review digest")
+	qualificationPath := flags.String("qualification-review", "", "private Android qualification comparison")
+	qualificationPin := flags.String("qualification-review-sha256", "", "independently retained comparison digest")
+	receiptPin := flags.String("qualification-receipt-sha256", "", "independently retained qualification receipt digest")
 	if e := flags.Parse(args); e != nil {
 		return e
 	}
@@ -331,10 +334,12 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 		}
 	}
 	var release releaseReadback
+	var qualification qualificationReview
 	bound := false
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "release-readback", "release-readback-sha256", "review-sha256":
+		case "release-readback", "release-readback-sha256", "review-sha256",
+			"qualification-review", "qualification-review-sha256", "qualification-receipt-sha256":
 			bound = true
 		}
 	})
@@ -348,6 +353,17 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 			return errReleaseReadback
 		}
 		release, err = verifyReleaseReadback(raw, *readbackPin, *reviewPin, cfg.Cycles, info)
+		if err != nil {
+			return err
+		}
+		if !cleanAbs(*qualificationPath) || !hex64.MatchString(*qualificationPin) || !hex64.MatchString(*receiptPin) {
+			return errQualificationReview
+		}
+		raw, err = privateRead(*qualificationPath, 4096)
+		if err != nil {
+			return errQualificationReview
+		}
+		qualification, err = verifyQualificationReview(raw, *qualificationPin, *receiptPin, release)
 		if err != nil {
 			return err
 		}
@@ -413,6 +429,10 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 		identity["reviewed_root_sha256"] = release.Root
 		identity["reviewed_data_disk_sha256"] = release.Data
 		identity["reviewed_guest_agent_sha256"] = release.Agent
+		identity["qualification_review_sha256"] = *qualificationPin
+		identity["qualification_capture_sha256"] = qualification.Capture
+		identity["qualification_receipt_sha256"] = qualification.Receipt
+		identity["reviewed_initrd_sha256"] = qualification.Initrd
 	}
 	d := androidacceptance.Driver{
 		API:      androidacceptance.ClientAPI{C: operator, Project: cfg.Project},
