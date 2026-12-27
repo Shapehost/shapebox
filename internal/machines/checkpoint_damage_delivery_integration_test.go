@@ -12,7 +12,8 @@ import (
 )
 
 // Isolate the production page query from lifecycle setup. No synthetic
-// fence or operation enters the durable tables.
+// fence or operation enters the durable tables. Row 38 is pending
+// with a stored result and must not be delivered again.
 func TestCheckpointDamageRecoveryPage(t *testing.T) {
 	_, db, ctx, _, _, _ := execStoreFixture(t)
 	tx, err := db.BeginTx(ctx, nil)
@@ -21,9 +22,9 @@ func TestCheckpointDamageRecoveryPage(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
-		`CREATE TEMP TABLE checkpoint_damage_fences (recovery_operation_id text,project_id text,node_id text) ON COMMIT DROP`,
+		`CREATE TEMP TABLE checkpoint_damage_fences (recovery_operation_id text,project_id text,node_id text,recovery_result jsonb) ON COMMIT DROP`,
 		`CREATE TEMP TABLE operations (id text,project_id text,action text,status text) ON COMMIT DROP`,
-		`INSERT INTO checkpoint_damage_fences SELECT lpad(to_hex(i),32,'0'),'project',CASE WHEN i=34 THEN 'other' ELSE 'node' END FROM generate_series(37,1,-1) i`,
+		`INSERT INTO checkpoint_damage_fences SELECT lpad(to_hex(i),32,'0'),'project',CASE WHEN i=34 THEN 'other' ELSE 'node' END,CASE WHEN i=38 THEN '{}'::jsonb END FROM generate_series(38,1,-1) i`,
 		`INSERT INTO operations SELECT recovery_operation_id,CASE WHEN recovery_operation_id=lpad(to_hex(35),32,'0') THEN 'other' ELSE project_id END,
  CASE WHEN recovery_operation_id=lpad(to_hex(36),32,'0') THEN 'machine.start' ELSE 'machine.checkpoint.damage-recover' END,
  CASE WHEN recovery_operation_id=lpad(to_hex(37),32,'0') THEN 'completed' ELSE 'pending' END FROM checkpoint_damage_fences`,
