@@ -1804,8 +1804,12 @@ requires a verified chain, the selected node URI and exact leaf digest.
 It accepts a single matching qualified request, reconstructs the issuer
 from held custody and verifies the detached signature before replying.
 The handler has no registered route. The node must never receive the
-administrator sessions or issuer files. History refresh needs its own
-authorized source. Keep the installation blocked until transport,
+administrator sessions or issuer files. The separate history
+handler binds the verified peer to the supervisor's enrollment, settled
+client and response key. It checks qualification in the issuer snapshots
+before and after signing. No plan, client or key travels in the history
+request. The supervisor must choose the handler before reading the body.
+Keep the installation blocked until transport,
 supervisor provisioning and recovery evidence are verified together.
 
 The Linux interoperability fixture uses a real test certificate and a

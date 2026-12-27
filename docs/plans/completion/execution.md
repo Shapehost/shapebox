@@ -14180,3 +14180,21 @@ continuity cases and eight client and handler interoperability cases
 under the race detector. Hosted results remain pending. The handler
 and precomputed answer are separate from installed provisioning.
 No issuer route, lab access or gate approval follows.
+
+## Locked service exchanges and foreign browser comparisons
+
+At `71dcd5420` the isolated Linux service comparison uses the paired
+exchange for nine history challenges, one qualified review and one
+pre-apply request. The PostgreSQL parent matches bytes against its own
+pins and rejects repeated nonces. The private history issuer checks
+the settled client on both sides of signing. Only the detached signature
+returns through the fixture pipe. The TLS handler remains unregistered.
+Combining the installed service identity, network transport and live
+custody under one lock remains outstanding.
+
+At `da6875200` the [A1 observer](../../../scripts/lab/m3_fm_a1_observer.mjs)
+validates fixture identifiers before requesting 14 paired comparisons.
+It brackets each capture with a same-document login and membership check.
+Synthetic comparator and callback tests await hosted execution. BRW-16
+still requires approved owner controls, confirmed absent IDs, live browser
+captures and the separate A2 removal and restoration evidence.
