@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 )
 
 // Isolate the production page query from lifecycle setup. No synthetic
@@ -89,11 +90,18 @@ func TestCheckpointDamageRecoveryHeldWriter(t *testing.T) {
 	if err != nil || len(ids) != 2 || ids[0] >= ids[1] {
 		t.Fatal("pending pair", ids, err)
 	}
+	first, e := s.loadDamageRecovery(ctx, cert, ids[0])
+	if e != nil || first == nil {
+		t.Fatal("before demotion", e)
+	}
 	if _, err = db.ExecContext(ctx, `UPDATE project_memberships SET role='viewer' WHERE project_id=$1 AND user_id=(SELECT recovery_requested_by FROM checkpoint_damage_fences WHERE recovery_operation_id=$2)`, execProject, ids[0]); err != nil {
 		t.Fatal(err)
 	}
 	if got, e := s.loadDamageRecovery(ctx, cert, ids[0]); !errors.Is(e, ErrUnauthorized) || got != nil {
 		t.Fatal("demoted writer", e)
+	}
+	if g, e := s.authorizeDamageRecovery(ctx, cert, ids[0], first.Recovery.SHA256()); !errors.Is(e, ErrUnauthorized) || g != (executiongrant.Grant{}) {
+		t.Fatal("signed after writer demotion", e)
 	}
 	tail, err := s.pendingDamageIDs(ctx, cert, ids[0])
 	if err != nil || len(tail) != 1 || tail[0] != ids[1] {

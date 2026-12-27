@@ -7,8 +7,10 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"errors"
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"github.com/shapehost/shapebox/internal/enrollment"
@@ -187,6 +189,41 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 		digest = got.Recovery.SHA256()
 	}
 	setDisk(original)
+	delivered, e := s.loadDamageRecovery(ctx, cert, op)
+	if e != nil || delivered == nil {
+		t.Fatal("preparation", e)
+	}
+	refuse := func(store *Store, leaf *x509.Certificate, id, hash string, want error) {
+		t.Helper()
+		g, e := store.authorizeDamageRecovery(ctx, leaf, id, hash)
+		if !errors.Is(e, want) || g != (executiongrant.Grant{}) {
+			t.Fatal("unexpected recovery authority", e)
+		}
+	}
+	unsigned := *s
+	unsigned.signer = nil
+	refuse(&unsigned, cert, op, digest, ErrNoCapacity)
+	refuse(s, nil, op, digest, ErrUnauthorized)
+	refuse(s, cert, current.OperationID, digest, ErrUnauthorized)
+	refuse(s, cert, op, "bad", ErrInvalid)
+	refuse(s, cert, op, delivered.Recovery.MachineCommandSHA256, ErrConflict)
+	refuse(s, cert, op, receipt.SHA256(), ErrConflict)
+	setCapability("null")
+	refuse(s, cert, op, digest, ErrNoCapacity)
+	setCapability("1")
+	setDisk(charged - 1)
+	refuse(s, cert, op, digest, ErrNoCapacity)
+	setDisk(original)
+	for _, committed := range []bool{false, true} {
+		refuse(unconfirmedRelease(t, ctx, s, committed), cert, op, digest, errReleaseCommit)
+	}
+	g, e := s.authorizeDamageRecovery(ctx, cert, op, digest)
+	if e != nil || g.Payload.ExpiresAt.Sub(g.Payload.IssuedAt) != 30*time.Second || delivered.Recovery.VerifyGrant(s.signer.PublicKey(), current.NodeID, current.NodeGeneration, g, time.Now().UTC()) != nil {
+		t.Fatal("dedicated grant", e)
+	}
+	if executiongrant.VerifyCheckpointFor(s.signer.PublicKey(), g, executiongrant.CheckpointColdRecoveryScope, digest, current.NodeID, current.NodeGeneration, op, time.Now().UTC()) == nil {
+		t.Fatal("grant accepted for abort recovery")
+	}
 	var events, audits, owners int
 	var public string
 	err = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM outbox_events WHERE operation_id=o.id AND event_type='operation.requested'),
