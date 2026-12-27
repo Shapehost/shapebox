@@ -739,7 +739,7 @@ func (f *PersistentFleet) lookup(id string) (*PersistentManager, fleetEntry, err
 	if !ok {
 		return nil, zero, ErrNotFound
 	}
-	m, e := f.managerAt(fleet, v)
+	m, e := f.lookupManagerAt(fleet, entries, v)
 	return m, v, e
 }
 func (f *PersistentFleet) Inspect(ctx context.Context, id string) (PersistentStatus, error) {

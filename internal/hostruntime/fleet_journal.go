@@ -317,21 +317,6 @@ func (f *PersistentFleet) ownerWorkspaceAt(fleet *os.File, owner string) error {
 	if _, err := lstatJournalAt(ws, damageAllocationJournal); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}
-	// An interrupted claim can leave an empty directory before the
-	// allocation journal exists. A conflicting route cannot adopt it.
-	names, err := listJournalAt(ws, 1)
-	if err != nil {
-		return err
-	}
-	if len(names) == 0 {
-		routes, err := f.entriesAt(fleet)
-		if err != nil {
-			return err
-		}
-		if _, _, err = f.damageReservationsAt(fleet, routes); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
@@ -382,4 +367,27 @@ func (f *PersistentFleet) checkFleetOwnersAt(dir *os.File, files []os.DirEntry, 
 		}
 	}
 	return nil
+}
+
+// Check an empty or missing workspace against the caller's existing
+// route snapshot. Never reread and resync routes during manager creation.
+func (f *PersistentFleet) lookupManagerAt(dir *os.File, entries map[string]fleetEntry, v fleetEntry) (*PersistentManager, error) {
+	if f.managers[v.Owner] == nil && len(fleetOwners(entries)) > 1 {
+		ws, err := openJournalBeneath(dir, v.Owner)
+		pending := os.IsNotExist(err)
+		if err == nil {
+			names, e := listJournalAt(ws, 1)
+			ws.Close()
+			if e != nil {
+				return nil, e
+			}
+			pending = len(names) == 0
+		}
+		if pending {
+			if _, _, e := f.damageReservationsAt(dir, entries); e != nil {
+				return nil, e
+			}
+		}
+	}
+	return f.managerAt(dir, v)
 }

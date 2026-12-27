@@ -102,9 +102,9 @@ under the pinned fleet directory. A held workspace can be empty or
 contain the private `checkpoint-damage-recovery` directory and optional
 `persistent-disks`. It never enters the route map. Ordinary lookups
 with no unmatched directories skip this scan. New managers refuse
-workspaces containing the recovery directory. Before building a
-manager for an empty workspace, check reservations for a collision
-even if a matching route is present. Writers still check
+workspaces containing the recovery directory. When a lookup needs a new
+manager for an empty or missing workspace alongside another owner,
+check reservations using the same route snapshot. Writers still check
 reservations even when all directories have routes.
 
 ### 1.2 Product readers
