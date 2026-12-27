@@ -29,6 +29,18 @@ func TestStopVerificationDiskSync(t *testing.T) {
 		{"queued_launch", 0, true},
 		{"queued_prepared", 0, true},
 		{"queued_network", 0, true},
+		{"queued_owner_unlock", 0, true},
+		{"queued_runtime_downgrade", 0, true},
+		{"queued_fleet_unlock", 0, true},
+		{"queued_identity_downgrade", 0, true},
+		{"owner_downgrade_after_root", 1, true},
+		{"runtime_unlock_after_root", 1, true},
+		{"fleet_downgrade_after_root", 1, true},
+		{"identity_unlock_after_root", 1, true},
+		{"pending_data_write", 0, true},
+		{"pending_request_replaced", 0, true},
+		{"pending_started_replaced", 0, true},
+		{"pending_launch_replaced", 0, true},
 		{"pending_route", 0, true},
 		{"pending_identity_lock", 0, true},
 		{"checkpoint", 0, true},
@@ -65,6 +77,10 @@ func TestStopVerificationDiskSync(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f, a, guest := stopFleetBindingFixture(t, tc.name != "queued_late_command")
+				if tc.name == "queued_late_command" {
+					// The fixture checks refusal before and after restoring the command.
+					return
+				}
 				m, s := a.manager, a.session
 				check := func(err error) { t.Helper(); ownershipMust(t, err) }
 				raw, err := executiongrant.GenerateKey()
@@ -90,6 +106,33 @@ func TestStopVerificationDiskSync(t *testing.T) {
 				defer cancel()
 				data := filepath.Join(s.jail, "data.ext4")
 				switch tc.name {
+				case "queued_owner_unlock":
+					check(unix.Flock(int(m.lock.Fd()), unix.LOCK_UN))
+				case "queued_runtime_downgrade":
+					check(unix.Flock(int(f.runtimeLock.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+				case "queued_fleet_unlock":
+					check(unix.Flock(int(f.lock.Fd()), unix.LOCK_UN))
+				case "queued_identity_downgrade":
+					check(unix.Flock(int(f.identityLock.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+				case "pending_data_write":
+					disk, err := os.OpenFile(data, os.O_WRONLY, 0)
+					check(err)
+					_, err = disk.WriteAt([]byte{1}, 0)
+					check(err)
+					check(disk.Close())
+					check(os.Chtimes(data, time.Unix(1, 0), time.Unix(1, 0)))
+				case "pending_request_replaced", "pending_started_replaced", "pending_launch_replaced":
+					family, suffix := persistentShutdownFamily, ".request.json"
+					if tc.name == "pending_started_replaced" {
+						family, suffix = persistentJournalName, ".started.json"
+					} else if tc.name == "pending_launch_replaced" {
+						family, suffix = "persistent-ownership", ".launched.json"
+					}
+					record := filepath.Join(s.p.Workspace, family, s.id+suffix)
+					contents, err := os.ReadFile(record)
+					check(err)
+					check(os.WriteFile(record+".tmp", contents, 0600))
+					check(os.Rename(record+".tmp", record))
 				case "queued_command":
 					s.command = &exec.Cmd{Process: s.command.Process}
 				case "queued_process":
@@ -248,6 +291,14 @@ func TestStopVerificationDiskSync(t *testing.T) {
 					check(op.Err)
 					if syncs == 1 {
 						switch tc.name {
+						case "owner_downgrade_after_root":
+							check(unix.Flock(int(m.lock.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+						case "runtime_unlock_after_root":
+							check(unix.Flock(int(f.runtimeLock.Fd()), unix.LOCK_UN))
+						case "fleet_downgrade_after_root":
+							check(unix.Flock(int(f.lock.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+						case "identity_unlock_after_root":
+							check(unix.Flock(int(f.identityLock.Fd()), unix.LOCK_UN))
 						case "replace_route_after_root":
 							replaceRoute()
 						case "cancel_after_root":

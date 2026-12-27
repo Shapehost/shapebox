@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/shapehost/shapebox/internal/fsidentity"
 	"golang.org/x/sys/unix"
 )
 
@@ -16,7 +17,7 @@ type stopRoutePin struct {
 	fleet                                        *PersistentFleet
 	attempt                                      *stopVerificationAttempt
 	rootLock, fleetLock, identityLock, ownerLock *os.File
-	root, directory, owner, route                unix.Stat_t
+	root, directory, owner, route, identity      unix.Stat_t
 }
 
 func (f *PersistentFleet) pinStopRouteLocked(a *stopVerificationAttempt) (*stopRoutePin, error) {
@@ -34,6 +35,9 @@ func (f *PersistentFleet) pinStopRouteLocked(a *stopVerificationAttempt) (*stopR
 	}
 	pin := &stopRoutePin{fleet: f, attempt: a, rootLock: f.runtimeLock, fleetLock: f.lock, identityLock: f.identityLock, ownerLock: m.lock}
 	var err error
+	if pin.identity, err = journalStat(pin.identityLock); err != nil {
+		return nil, ErrRecoveryRequired
+	}
 	if pin.root, err = journalStat(pin.rootLock); err != nil {
 		return nil, ErrRecoveryRequired
 	}
@@ -91,7 +95,14 @@ func (p *stopRoutePin) currentLocked() bool {
 		!a.session.verificationOwner(a.manager) || a.session.verification != a {
 		return false
 	}
-	return true
+	// An open descriptor and matching path survive unlock or downgrade.
+	// Inspect the original descriptions without attempting reacquisition.
+	identity, err := journalStat(p.identityLock)
+	return err == nil && inventorySameStat(p.identity, identity) &&
+		fsidentity.ExclusiveFlockHeld(int(p.identityLock.Fd()), p.identity.Ino) &&
+		fsidentity.ExclusiveFlockHeld(int(p.rootLock.Fd()), p.root.Ino) &&
+		fsidentity.ExclusiveFlockHeld(int(p.fleetLock.Fd()), p.directory.Ino) &&
+		fsidentity.ExclusiveFlockHeld(int(p.ownerLock.Fd()), p.owner.Ino)
 }
 
 func (p *stopRoutePin) namedLocked() bool {

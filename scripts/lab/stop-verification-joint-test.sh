@@ -53,6 +53,9 @@ engine exec -w /tmp "$cid" ./hostruntime.test -test.run='^TestStopVerificationDi
 if grep -q -- '--- SKIP:' "$tmp/disk-result"; then exit 1; fi
 grep -q '^--- PASS: TestStopVerificationDiskSync (' "$tmp/disk-result"
 for outcome in exact queued_{command,process,late_command,jail,launch,prepared,network} \
+  queued_{owner_unlock,runtime_downgrade,fleet_unlock,identity_downgrade} \
+  {owner_downgrade,runtime_unlock,fleet_downgrade,identity_unlock}_after_root \
+  pending_{data_write,request_replaced,started_replaced,launch_replaced} \
   pending_{route,identity_lock} checkpoint successor replace_route_after_{root,workspace} \
   change_{disk,cgroup}_final_scan_after_workspace {cancel,expire}_route_after_workspace \
   wrong_challenge issued_before_challenge expired retired canceled_before missing_data \

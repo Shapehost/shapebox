@@ -185,6 +185,9 @@ case "${1:-}" in
     required+=(TestAuthorizedStopLifecyclePublicationFailure{,/cleanup_failure,/occupied_intent,/occupied_terminal,/visible_intent,/visible_terminal,/displaced_intent,/displaced_terminal}
               TestAuthorizedStopPersistsProofAndExactReplayWithoutNewShutdown
               TestPersistentTerminalPublication{,/failed-start,/stop,/failed-inspect})
+    pattern+='|^Test(LaunchArtifactCloneDirectorySync|StopVerificationFleetRoute)$'
+    required+=(TestLaunchArtifactCloneDirectorySync TestLaunchArtifactCloneDirectorySync/{root,data}/{cancel,eio}
+              TestStopVerificationFleetRoute{,/exact,/unlock_before_challenge,/checkpoint_before_challenge})
     required+=(TestTeardownInventoryInstallerLock TestGenerationHelperDigest TestGenerationHelperReadFailure TestLaunchArtifactCancelPartialCopy TestLaunchArtifactCancelPartialCopy/{firecracker,jailer,vmlinux,initrd}/{before_read,before_write})
     ;;
   *) exit 2 ;;

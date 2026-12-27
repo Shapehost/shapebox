@@ -21,6 +21,7 @@ type stopVerificationAttempt struct {
 	lock     *os.File
 	original stopChallengeOwner
 	route    *stopRoutePin
+	storage  *stopVerificationPin
 	request  executiongrant.StopVerificationRequest
 	proof    ShutdownEvidence
 	binding  [sha256.Size]byte

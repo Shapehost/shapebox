@@ -1,6 +1,7 @@
 package hostruntime
 
 import (
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,6 +147,18 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 		challenge = f.challengeStopStorageLocked
 	}
 	request, err := challenge(m, node, generation, stop, proof, ErrPersistentSourceTimeout)
+	if !commandAtChallenge {
+		s.command = command
+		for i := 0; i < 2; i++ {
+			if i > 0 {
+				request, err = challenge(m, node, generation, stop, proof, ErrPersistentSourceTimeout)
+			}
+			if err != ErrRecoveryRequired || request != (executiongrant.StopVerificationRequest{}) || s.verification == nil || !s.verification.spent || s.verification.storage != nil || guest.calls != 1 || !m.unfinishedShutdown {
+				t.Fatal("missing challenge command did not permanently retire slot", i, err)
+			}
+		}
+		return s.verification, guest
+	}
 	check(err)
 	if s.verification == nil || request != s.verification.request {
 		t.Fatal("challenge did not match retained request")
