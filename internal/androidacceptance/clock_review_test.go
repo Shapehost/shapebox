@@ -381,6 +381,12 @@ func TestCheckpointObservationsMatchVerdict(t *testing.T) {
 				extend(n - 2)
 				checkReportEvidence(t, r, true)
 				extend(n - 1)
+				r.Cycles[n-2] = original[n-2]
+				r.samples[metric][n-2] = samples[n-2]
+				r.Measurements[i] = summarize(metric, r.samples[metric])
+				checkReportEvidence(t, r, true)
+				// Both isolated claims fit. Together they exceed the available time.
+				extend(n - 2)
 				checkReportEvidence(t, r, false)
 			})
 			t.Run("cycle_interval", func(t *testing.T) {

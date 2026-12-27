@@ -15370,3 +15370,28 @@ The 50 milestone IDs match the baseline at `5840dc061`. Restored
 the original tracker lines for M2-03, M4-02, M7-03 and M7-05 after
 batch numbers replaced them. M6-02 keeps the revised native RFB
 acceptance text. No task or gate changed state.
+
+### 27 December 2026 · Late registry records and Android cycle timing
+
+The [fresh installer](../../../internal/serviceinstall/apply.go)
+previously checked emptiness during planning and only directory
+identity during apply. A journal could appear at the same inode.
+At `78df489bf` the installer rechecks the protected directories and
+reads at most one registry name before creating the install journal,
+before optional enablement and before starting the helper. An occupied
+registry requires recovery. Preserve any intent and records. An existing
+installation may replay with its own records. The checks cannot exclude
+a concurrent writer after the last observation. At `55c7ce4a1` Linux
+CI requires the directory and ordering cases. Installed recovery and
+teardown authority remain open.
+
+At `38ec632d2` and `8cf94c5e0` the [Android reviewer](../../../internal/androidacceptance/cycle_completion.go)
+bounds each cycle using the adjacent assertions and the earliest
+possible end of the prior cycle. The old run total could include time
+after cleanup or count a gap twice. CI requires live and saved report
+checks at two and 100 simulated cycles. Hosted results are pending.
+No installed cycle was measured.
+
+[Unit job 161034526098](https://github.com/Shapehost/shapebox/actions/runs/52080083776/job/161034526098)
+at `151a7b6c8` passed `internal/releasebuild`. This does not cover the
+separate historical archive replay.
