@@ -14008,3 +14008,10 @@ The isolated child reviews the paired inventory and first reopened plan.
 The issuer exercises qualified pre-apply after the child exits. CI must
 confirm the named case and its challenge counts. Installed pre-apply
 under the node's original lock and actual teardown remain outstanding.
+
+The separate `TestTeardownJointHTTPSLockedInventory` case uses a fresh
+database, two new sessions and a separate export. It requires the full
+Linux service walk including the locked comparison, then checks issuer
+refusal after demotion and a new response after restoration. Its CI
+checks require 241 issuer and 122 service enrollment challenges.
+This is pending disposable fixture work. No installed data is involved.

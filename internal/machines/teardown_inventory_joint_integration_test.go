@@ -168,6 +168,16 @@ func RunTeardownJointHTTPSQualifiedInventory(t *testing.T, login jointHTTPSLogin
 	jointInventoryWithLogin(t, jointInventoryChild(t), jointQualifiedIssuer, login, jointtest.Start{Fork: true, ProbeOnly: true})
 }
 
+// Use a separate export and witness budget for the complete service walk.
+// This time the child keeps the original DATA lock during pre-apply.
+func RunTeardownJointHTTPSLockedInventory(t *testing.T, login jointHTTPSLogin) {
+	t.Helper()
+	if login == nil {
+		t.Fatal("missing HTTPS administrators")
+	}
+	jointInventoryWithLogin(t, jointInventoryChild(t), jointDetached, login, jointtest.Start{Fork: true})
+}
+
 // A detached snapshot witness needs the approved successor before the
 // post-commit read. Copy only signatures accepted by the live session round.
 // The collector must finish before the witness can see the approval pair.
@@ -1023,7 +1033,11 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				if len(nonces) != 241 {
 					t.Fatal("unexpected detached issuer witness count", len(nonces))
 				}
-				t.Log("detached cold comparison completed with 122 service enrollment challenges after restoration")
+				if login != nil {
+					t.Log("HTTPS export completed locked service comparison with 241 issuer and 122 service challenges")
+				} else {
+					t.Log("detached cold comparison completed with 122 service enrollment challenges after restoration")
+				}
 				return
 			}
 		}
