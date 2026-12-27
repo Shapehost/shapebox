@@ -146,7 +146,7 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
                               machine_id=rid, snapshot_id=sid, operation_id=operation)
     origin = initial_command.get('publication_restore') or {}
     check(initial_command.get('version') == 4 and initial_command.get('action') == 'machine.restore.publication' and
-          origin == expected_origin,
+          json.dumps(origin, sort_keys=True, allow_nan=False) == json.dumps(expected_origin, sort_keys=True, allow_nan=False),
           'Managed restore command lost immutable publication binding')
     journal_path = directory/'publication-restores'/(operation+'.json')
     journal_sha = prepared_import(journal_path, uid, initial_command, command_sha)

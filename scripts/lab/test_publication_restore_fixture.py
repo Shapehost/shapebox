@@ -1,5 +1,6 @@
 import base64
 import copy
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -62,6 +63,46 @@ class ManagedPublicationRestoreEvidenceTests(unittest.TestCase):
                            ('generation', True), ('generation', 1.0), ('generation', 2), ('observed_state', 'stopped')):
             with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
                 check_initial_restore(dict(initial, **{key: value}), machine, op)
+
+    def test_prepared_import_matches_command(self):
+        from paired_snapshot_fixture import fork_record
+        from publication_restore_fixture import prepared_import
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            uid = directory.stat().st_uid
+            inbox, path = directory/'command', directory/'journal'
+            for template in ({}, dict(network_mode='restricted_ipv4_egress', runtime_profile={'version': 1})):
+                cmd = dict(self.command, version=4, action='machine.restore.publication', template=template,
+                           publication_restore={'publication_id': 'a'*32})
+                raw = json.dumps(cmd, sort_keys=True, separators=(',', ':')).encode()
+                inbox.write_bytes(raw)
+                inbox.chmod(0o600)
+                command, pin = fork_record(inbox, uid)
+                self.assertEqual(pin, hashlib.sha256(raw).hexdigest())
+                restore = dict(snapshot_id=cmd['snapshot_id'], manifest_sha256='1'*64, project_id='p1',
+                               operation_id=cmd['operation_id'], command_sha256=pin, identity=cmd['restore_identity'],
+                               network_mode='isolated_no_nic')
+                restore.update(template)
+                spec = dict(restore=restore, source=cmd['publication_restore'])
+                prepared = dict(version=1, state='prepared', command_sha256=pin, spec=spec)
+                journal = dict(version=1, spec=spec, prepared=prepared)
+                path.write_text(json.dumps(journal))
+                path.chmod(0o600)
+                first = prepared_import(path, uid, command, pin)
+                path.write_text(json.dumps(journal, indent=2))
+                self.assertNotEqual(first, prepared_import(path, uid, command, pin))
+                other = dict(spec, restore=dict(restore, operation_id='9'*32))
+                for bad in (dict(prepared={'state': 'prepared'}), dict(journal, version=True),
+                            dict(journal, abort={}), dict(journal, prepared=dict(prepared, version=True)),
+                            dict(journal, prepared=dict(prepared, command_sha256='0'*64)),
+                            dict(journal, prepared=dict(prepared, spec=other)),
+                            dict(journal, spec=other, prepared=dict(prepared, spec=other))):
+                    path.write_text(json.dumps(bad))
+                    with self.assertRaises(RuntimeError):
+                        prepared_import(path, uid, command, pin)
+                path.write_text('{"version":1,' + json.dumps(journal)[1:])
+                with self.assertRaisesRegex(RuntimeError, 'Duplicate'):
+                    prepared_import(path, uid, command, pin)
 
     def test_private_command_duplicate_fields(self):
         from paired_snapshot_fixture import read_fork_command
