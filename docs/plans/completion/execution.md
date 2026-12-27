@@ -15815,3 +15815,17 @@ requires the identical-content replacement and no-sweep checks.
 Hosted execution remains pending. The fixture clone does not establish
 installed reflink, target allocation, a launch or crash recovery.
 A damaged journal remains on operator hold with no automated disposal.
+
+### 27 December 2026 · Damage target allocation
+
+CKP-10 [target allocation](../../design/checkpoint-damaged-recovery.md#damage-target-allocation)
+at `144f62d85` and `b7a9c545e` records the target workspace, six
+directories and two disk identities. Review prompted a second check
+of all records after authority waits and propagation of the grant
+deadline into journal locks at `2cf98b95d` and `a7d58f22b`. The
+fixture at `44ea3fbc2` replaces a receipt with identical bytes before
+the first clone and checks that root stays empty and DATA is absent.
+The reboot reader and required Q6 refusal check at `629034f5d` and
+`d8298ffad` cover the new directory. Static review passed after the
+corrections. Hosted evidence remains pending. These are disposable
+target fixtures without a production fleet route, launch or disposal.

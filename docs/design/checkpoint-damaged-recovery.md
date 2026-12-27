@@ -1007,3 +1007,21 @@ rechecks eligibility and keeps that time even when the first response
 was lost. No signature is stored. The timestamp alone proves neither
 delivery nor execution. Durable result records, installed verification,
 launch and crash recovery remain open.
+
+### Damage target allocation
+
+The trial allocator requires an empty successor workspace and the two
+verified source descriptors. It creates a separate
+`checkpoint-damage-recovery` journal. An exclusive intent binds the
+workspace, journal, operation, profile and command digest. The directory
+receipt records each component leading to the new jail. Before cloning
+each disk the allocator persists a creation intent, creates an empty
+file exclusively, syncs the file and parent and records its inode.
+
+After each grant recheck the allocator verifies the directory chain,
+record contents and identities before using the target. An interruption
+leaves the workspace intact. A new allocation refuses that workspace.
+Reboot inventory refuses the journal under Q6. There is no implicit
+adoption, rollback, cleanup or authorization to boot from an old host
+session. Installed use still needs fleet assignment, a durable prepared
+result, verification after restart and launch under fresh authority.
