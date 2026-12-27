@@ -107,20 +107,52 @@ def values(env):
     return v
 
 
+def client_event(line):
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError('duplicate client field')
+        return obj
+
+    try:
+        event = json.loads(line.decode('utf-8'), object_pairs_hook=unique)
+        if isinstance(event, dict) and event.get('event') in ('admitted', 'partial_sent', 'released', 'stream_closed'):
+            return event
+    except (ValueError, RecursionError):
+        pass
+    return {'event': 'unparsable'}
+
+
 def brief(transfer):
-    """The transfer fields worth recording: IDs, phase and receipt state, never a descriptor or command body."""
+    """Record only checked identifiers and labels, never raw client output."""
     if not isinstance(transfer, dict):
         return None
-    out = {k: transfer.get(k) for k in ('id', 'phase', 'name', 'request_id') if k in transfer}
+    out = {}
+    tid = transfer.get('id')
+    if isinstance(tid, str) and HEX32.fullmatch(tid):
+        out['id'] = tid
+    if transfer.get('phase') in ('pending_discovery', 'ready', 'allocated', 'released'):
+        out['phase'] = transfer['phase']
     receipt = transfer.get('receipt')
-    if isinstance(receipt, dict):
-        out['receipt_state'] = receipt.get('state')
+    if isinstance(receipt, dict) and receipt.get('state') == 'released':
+        out['receipt_state'] = 'released'
     return out
+
+
+def released(event, rc, tid, expected):
+    if rc != 0 or not tid or not event or event.get('event') != 'released':
+        return False
+    t = event.get('transfer')
+    if not isinstance(t, dict) or t.get('id') != tid or t.get('input') != expected or t.get('phase') != 'released':
+        return False
+    receipt = t.get('receipt')
+    return (t.get('descriptor') is None and isinstance(receipt, dict) and receipt.get('transfer_id') == tid
+            and receipt.get('state') == 'released' and 'descriptor_sha256' not in receipt)
 
 
 class Client:
     def __init__(self, argv):
-        self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.buf = b''
 
     def event(self, timeout):
@@ -137,10 +169,7 @@ class Client:
                     return None
                 self.buf += chunk
         line, _, self.buf = self.buf.partition(b'\n')
-        try:
-            return json.loads(line.decode('utf-8'))
-        except ValueError:
-            return {'event': 'unparsable'}
+        return client_event(line)
 
     def cancel(self):
         try:
@@ -188,27 +217,36 @@ def run(env, interrupted):
               '-project', v['LW5_PROJECT'], '-machine', v['LW5_MACHINE']]
     events = doc.setdefault('events', [])
     c = Client([v['LW5_CLIENT'], '-mode', 'hold'] + common + ['-request', request, '-name', name])
-    transfer = None
+    # Match the dedicated warm-file-client payload, including the guest basename.
+    expected = {'action': 'put', 'name': name, 'size': 1 << 20, 'max_bytes': 0,
+                'content_sha256': hashlib.sha256(b'A' * (1 << 20)).hexdigest()}
+    tid = None
     try:
         t0 = time.monotonic()
         while True:
             e = c.event(max(0.1, OPEN_WAIT_S - (time.monotonic() - t0)))
-            if interrupted['signal']:
-                raise Stop('interrupted %s' % interrupted['signal'])
             if e is None:
                 raise Stop('the client did not open its stream within %d s' % OPEN_WAIT_S)
-            events.append({'event': e.get('event'), 'transfer': brief(e.get('transfer')), 'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
-            if e.get('event') == 'admitted':
-                transfer = brief(e.get('transfer'))
-            elif e.get('event') == 'partial_sent':
+            t = e.get('transfer')
+            summary = brief(t)
+            events.append({'event': e['event'], 'transfer': summary, 'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
+            if not summary or 'id' not in summary or t.get('input') != expected:
+                raise Stop('missing or unrelated transfer')
+            if tid is None and e['event'] == 'admitted':
+                tid = summary['id']
+                doc['transfer_id'] = tid
+            elif (e['event'] == 'partial_sent' and summary['id'] == tid and summary.get('phase') == 'allocated'
+                  and type(e.get('bytes')) is int and e['bytes'] == 65536
+                  and e.get('sha256') == hashlib.sha256(b'A' * 65536).hexdigest()):
                 break
             else:
-                raise Stop('unexpected client event %r before the partial frame' % e.get('event'))
-        if not transfer or not HEX32.fullmatch(str(transfer.get('id', ''))):
-            raise Stop('the client admitted no transfer ID')
-        doc['transfer_id'] = transfer['id']
+                raise Stop('unexpected client event or mismatched partial frame')
+            if interrupted['signal']:
+                raise Stop('interrupted %s' % interrupted['signal'])
+        if interrupted['signal']:
+            raise Stop('interrupted %s' % interrupted['signal'])
         doc['held_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-        emit({'event': 'busy_held', 'transfer_id': transfer['id'], 'utc': doc['held_utc'], 'hold_s': v['hold_s']})
+        emit({'event': 'busy_held', 'transfer_id': tid, 'utc': doc['held_utc'], 'hold_s': v['hold_s']})
         t1 = time.monotonic()
         while time.monotonic() - t1 < v['hold_s']:
             if interrupted['signal']:
@@ -216,7 +254,7 @@ def run(env, interrupted):
             if c.p.poll() is not None:
                 raise Stop('the client exited while holding')
             r, _, _ = select.select([c.p.stdout], [], [], 0.2)
-            if r:
+            if r or c.buf:
                 e = c.event(1)
                 events.append({'event': e and e.get('event'), 'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
                 raise Stop('the stream closed while holding (%s)' % (e and e.get('event')))
@@ -225,28 +263,38 @@ def run(env, interrupted):
         e = c.event(RELEASE_WAIT_S)
         events.append({'event': e and e.get('event'), 'transfer': brief(e and e.get('transfer')), 'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
         rc = c.done(RELEASE_WAIT_S)
-        released = brief(e and e.get('transfer')) or {}
-        if not e or e.get('event') != 'released' or released.get('id') != transfer['id'] or rc != 0:
-            raise Stop('the own transfer was not released (event %r, client exit %r)' % (e and e.get('event'), rc))
+        if not released(e, rc, tid, expected):
+            raise Stop('the own transfer was not released (client exit %r)' % rc)
+        if interrupted['signal']:
+            doc['released_on_stop'] = True
+            raise Stop('interrupted %s' % interrupted['signal'])
         doc['released_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-        emit({'event': 'busy_released', 'transfer_id': transfer['id'], 'utc': doc['released_utc']})
+        emit({'event': 'busy_released', 'transfer_id': tid, 'utc': doc['released_utc']})
         doc.update(verdict='held_and_released', exit=0)
     except Stop as stop:
         doc.update(verdict='STOP', stop=str(stop), exit=4)
         if c.p.poll() is None:
             c.cancel()
-            e = c.event(RELEASE_WAIT_S)
-            if e:
+            # A signal can arrive after admission but before the partial
+            # frame. Drain at most that frame and the terminal response.
+            deadline = time.monotonic() + RELEASE_WAIT_S
+            for _ in range(2):
+                e = c.event(max(0, deadline - time.monotonic()))
+                if not e:
+                    break
                 events.append({'event': e.get('event'), 'transfer': brief(e.get('transfer'))})
-            c.done(RELEASE_WAIT_S)
-            if e and e.get('event') == 'released':
+                if e['event'] != 'partial_sent':
+                    break
+            if released(e, c.done(max(0, deadline - time.monotonic())), tid, expected):
                 doc['released_on_stop'] = True
-        if transfer and not doc.get('released_on_stop'):
-            # The client is gone without releasing: release exactly its own transfer once.
-            r = subprocess.run([v['LW5_CLIENT'], '-mode', 'release'] + common + ['-transfer-id', transfer['id']],
-                               stdin=subprocess.DEVNULL, capture_output=True, timeout=200)
-            doc['release_after_stop'] = {'exit': r.returncode, 'stdout_tail': r.stdout.decode('utf-8', 'replace')[-300:]}
-    doc['client_stderr'] = c.p.stderr.read().decode('utf-8', 'replace')[-300:] if c.p.stderr else ''
+        if tid and not doc.get('released_on_stop'):
+            # Only the validated admission can supply the fallback target.
+            try:
+                r = subprocess.run([v['LW5_CLIENT'], '-mode', 'release'] + common + ['-transfer-id', tid],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=200)
+                doc['release_after_stop'] = {'exit': r.returncode, 'verified': released(client_event(r.stdout), r.returncode, tid, expected)}
+            except (OSError, subprocess.TimeoutExpired):
+                doc['release_after_stop'] = {'exit': None, 'verified': False}
     doc['utc_end'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     fd = os.open(str(rdir / 'busy.json'), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     os.write(fd, (json.dumps(doc, sort_keys=True) + '\n').encode())
