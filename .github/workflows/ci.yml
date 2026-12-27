@@ -743,6 +743,23 @@ jobs:
           for name in TestRecoveryRepeatedCapture TestRecoveryRepeatedCapture/{ready_ready,ready_deleted}/{identical,root,data,assignment,successor}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$TMPDIR/deleted-captures.log"
           done
+      # The ordinary Python job cannot create root-owned bundles. These
+      # tests use synthetic entries and never start the installed harness.
+      - name: Verify root-owned disk and network checkpoint bundles
+        run: |
+          umask 077
+          /usr/bin/python3 -IB - <<'PY'
+          import sys
+          import unittest
+          sys.path.insert(0, 'scripts/lab')
+          from test_checkpoint_disk_cycle_launcher import BundleTests
+          from test_checkpoint_network_two_cycle_launcher import NetworkBundleTests
+          for case in (BundleTests, NetworkBundleTests):
+              suite = unittest.defaultTestLoader.loadTestsFromTestCase(case)
+              result = unittest.TextTestRunner(verbosity=2).run(suite)
+              if result.testsRun < 5 or result.skipped or not result.wasSuccessful():
+                  raise SystemExit(1)
+          PY
       - name: Check release profile and service plan interoperability
         env:
           TMPDIR: /tmp/w
