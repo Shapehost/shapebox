@@ -107,7 +107,10 @@ Neither tool produces a capacity figure or an SLO (D-06 stays open).
  "deadline_seconds": 60}
 ```
 
-Rules, all checked: only these keys (plus optional `initrd`); every input is
+Use UTF-8 JSON with integer version 1 and only the keys shown above
+plus optional `initrd`. Duplicate keys at any depth fail validation.
+The receipt hashes the exact profile bytes used to select the inputs.
+Every input must be
 a root-owned regular file (not a symlink), not group- or world-writable, and
 on the data mount. Linked inputs (the kernel, the initrd and `shared-ro`
 drives) must be world-readable, because the VMM user reads them in place.
@@ -204,8 +207,15 @@ samples (default 3), and an interval of 20–10,000 ms (default 200). Only
 these keys are accepted. The origin must be `https://host[:port]`, and TLS
 1.3 is verified against the given CA.
 
+A failed receipt write returns a nonzero exit code even after successful
+measurements. Discard partial output.
+
 **Terminal.** The client creates a terminal session (24×80) and takes a
-control ticket. It attaches with `shapebox-terminal-v1`, clears the line
+control ticket. It requires version 1 text replies for the created session
+and the agent epoch observed at open, including the final close reply.
+The client checks the request digest format only. It cannot reconstruct
+the private request behind the browser gateway.
+It attaches with `shapebox-terminal-v1`, clears the line
 (Ctrl-U), and then for each sample sends one printable byte (`a`–`z`, in
 turn) as an `input` frame. It then polls `read` frames back to back until
 that byte comes back. The input acknowledgement and echo polls share
@@ -349,7 +359,9 @@ no corresponding measurement interval.
 
 Review requires confirmed session revocation, a valid display format,
 at least one setup update and enough bytes for a full initial frame
-and each pointer hit. The elapsed window must accommodate all pixel
+and each pointer hit. Each measured or warmup cycle must fit the Raw
+encoding limit of 65,535 rectangles per update. Each rectangle can cover
+at most the full display, even when rectangles overlap. The elapsed window must accommodate all pixel
 completion times, the intervals and each 150 ms quiet period including
 the first and last. That minimum must fit within the 30-minute desktop
 session limit. The login may expire earlier. Check the client clock,

@@ -87,6 +87,10 @@ The same project request must replay the original admission and the
 database must still hold the exact assignment, CPU, memory and disk.
 
 The [loopback job](../ci.md#why-cmdshapebox-has-its-own-job) requires
-this path explicitly. Hosted execution is pending. The client uses a
+this path explicitly. At `b293b62782ab790a220c5f57df496742d59ed606`
+the [hosted job](https://github.com/Shapehost/shapebox/actions/runs/52071094686/job/161005879435)
+logged the mTLS replay with one held assignment and no redelivery.
+`TestMachineCreateControlPlaneCrash` passed in 0.81 seconds, including
+the receipt, conflict, reservation and clean shutdown checks. The client uses a
 fixture identity and keeps the first acknowledgement for comparison.
 This covers neither node journal recovery nor a running guest.

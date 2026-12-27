@@ -15161,3 +15161,16 @@ pass. The same publication source is present at `d456c7198`. At
 `ee032f89a` CI requires the expanded fixture, including intent and
 terminal readback errors and each write barrier. Execution is pending.
 Fixture success alone cannot establish installed shutdown safety.
+
+### 27 December 2026 · Acknowledgement replay and measurement integrity
+
+S42 verified the [fourth control plane](../../reports/m2-create-crash-2026-12-16.md#post-acknowledgement-extension-on-27-december)
+at `b293b6278` on hosted Linux with PostgreSQL. Replaying a receipt
+did not execute a command. Installed machine cleanup remains open.
+
+S34 at `0f93a5652` checks the terminal session, epoch and text frame
+on every reply. At `eea777f50` the desktop reviewer bounds traffic
+by the number and size of Raw rectangles and the client test exercises
+a failed receipt write. At `1fc6f3cb5` the boot receipt hashes the bytes
+it parsed even if the profile path changes during input validation.
+Hosted verification and dedicated host measurements remain open.
