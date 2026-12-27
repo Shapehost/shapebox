@@ -162,6 +162,21 @@ func TestPairedInventoryRevalidation(t *testing.T) {
 			case "expiry extension":
 				v.expected.ExpiresAt++
 			}
+			if name == "direct" {
+				challenge := teardownproof.PairedChallenge{Expected: expected}
+				adapter, _, err := newPairedExchange(expected, public, review.pairedQualification, func(step context.Context, raw []byte) ([]byte, error) {
+					nonce, err := challenge.Match(raw)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, signature, err := v.fetch(step, nonce)
+					return signature, err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				review = adapter
+			}
 			result, err := review.verify(ctx, signed, local, func(p inventoryPreview, journal []hostruntime.RecoveryOwnerClaim, k inventoryWalkKeys, pin string) (inventoryPairedIndex, bool) {
 				walks++
 				if len(seen) != walks || len(journal) != 1 || journal[0] != owner || pin != "" || k.witnessKey != "" || k.revalidationKey != "" || k.pairedRefreshKey != encode(public) {
@@ -271,6 +286,9 @@ func checkQualifiedResponse(t *testing.T, preApply bool) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
+	t.Run("exchange", func(t *testing.T) {
+		checkPairedExchange(t, signer, current, expected, plan, client, preApply)
+	})
 	names := []string{
 		"fresh", "replayed response", "wrong purpose", "v1 response", "different certificate", "different sequence",
 		"different challenge", "non-plan refresh", "signed error",
@@ -374,6 +392,85 @@ func checkQualifiedResponse(t *testing.T, preApply bool) {
 			}
 			if ctx.Err() != nil || err != errInventoryPreview || !reflect.DeepEqual(got, inventoryAuthority{}) {
 				t.Fatal("expected refusal without authority", err)
+			}
+		})
+	}
+}
+
+func checkPairedExchange(t *testing.T, signer ed25519.PrivateKey, current inventoryAuthority, expected teardownproof.PairedRevalidation, plan teardownproof.PairedPlan, client teardownproof.QualifiedClient, preApply bool) {
+	purpose := teardownproof.QualifiedReview
+	if preApply {
+		purpose = teardownproof.QualifiedPreApply
+	}
+	challenge := teardownproof.PairedChallenge{Expected: expected, Purpose: purpose, Plan: plan, Client: client}
+	qualification := func(context.Context) (inventoryQualification, error) { return current.Qualification, nil }
+	for _, fault := range []string{"exact", "short", "trailing", "signed error", "changed request", "wrong key", "canceled", "wrong pin", "empty purpose", "unbounded"} {
+		t.Run(fault, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			key := signer.Public().(ed25519.PublicKey)
+			var reply []byte
+			exchange := func(step context.Context, raw []byte) ([]byte, error) {
+				if step != ctx || len(raw) > teardownproof.MaxPairedChallengeBytes {
+					t.Fatal("unbounded exchange")
+				}
+				if _, err := challenge.Match(raw); err != nil {
+					t.Fatal(err)
+				}
+				if fault == "changed request" {
+					raw[len(raw)-1] ^= 1
+				}
+				reply = ed25519.Sign(signer, raw)
+				switch fault {
+				case "short":
+					return reply[:len(reply)-1], nil
+				case "trailing":
+					return append(reply, 0), nil
+				case "signed error":
+					return reply, context.DeadlineExceeded
+				case "wrong key":
+					return ed25519.Sign(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)), raw), nil
+				case "canceled":
+					cancel()
+				}
+				return reply, nil
+			}
+			review, fetch, err := newPairedExchange(expected, key, qualification, exchange)
+			if err != nil || !review.hasSource() {
+				t.Fatal("missing paired exchange", err)
+			}
+			clear(key)
+			if fault == "exact" {
+				refresh := *review.pairedRefresh
+				refresh.qualified, refresh.preApply = &client, preApply
+				refresh.fetch = func(step context.Context, nonce [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
+					observed, signature, err := fetch(step, purpose, nonce, plan, client)
+					clear(reply)
+					return observed, signature, err
+				}
+				got, err := refresh.refreshBound(ctx, current, &plan)
+				if err != nil || !reflect.DeepEqual(got, current) {
+					t.Fatal("outer verification failed", err)
+				}
+				return
+			}
+			// Check the adapter alone so outer verification cannot mask
+			// acceptance of a bad reply or a peer-mutated challenge.
+			step, use, binding := ctx, purpose, plan
+			switch fault {
+			case "wrong pin":
+				binding.ResponseKey[0] ^= 1
+			case "empty purpose":
+				use = ""
+			case "unbounded":
+				step = context.Background()
+			}
+			got, signature, err := fetch(step, use, [32]byte{1}, binding, client)
+			if err != errInventoryPreview || got != (teardownproof.PairedRevalidation{}) || signature != nil {
+				t.Fatal("returned unverified observation")
+			}
+			if (reply == nil) != (fault == "wrong pin" || fault == "empty purpose" || fault == "unbounded") {
+				t.Fatal("unexpected transport invocation")
 			}
 		})
 	}
