@@ -14032,3 +14032,18 @@ issuer or installed authorization was enabled.
 At `0a0814ac9` the [Android collection requirements](../../reports/android-builder-2026-12-26.md#candidate-identity-and-collection-limits-on-27-december)
 cover both host process scans and the listener inventory. Synthetic
 observer cases await CI. The retained build remains unqualified.
+
+## Export audit guard and guest listener checks on 27 December
+
+The [unit job](https://github.com/Shapehost/shapebox/actions/runs/52036556278/job/160895262283)
+at `947a585cb` found that the audit inventory still named the export
+wrapper. At `aad4466ad` the guard follows both administrator checks into
+`releaseTeardownExportWindow` and still requires `node.inventory.export`.
+Replacement runs are pending.
+
+At `148567300` the guest readiness check and external observer use the
+same numeric listener grammar as the host. The guest command and observer
+pipe tests cover exact limits and one extra byte. The Python fixture
+checks partial rows and warning output. See the [collection limits](../../reports/android-builder-2026-12-26.md#candidate-identity-and-collection-limits-on-27-december)
+before using the retained build. Hosted verification and installed
+qualification remain open.

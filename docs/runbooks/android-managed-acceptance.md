@@ -47,6 +47,14 @@ always runs, unless `--keep-on-failure` is given.
 | N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume` of this cycle's checkpoint, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same guest boot, agent epoch, profile digest, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed by ordered host readings. All three readings must be positive and guest seconds must fit in milliseconds), `M0-10.display`, `M0-10.app_state` (same button-region digest and recognized swipe colour), `M0-10.input_after_resume` (swipe flips colour for the next cycle without changing the tap count), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
 | Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no runtime process (in the operation's helper cgroup, or a `jailer`/`firecracker` naming the operation; the observer and its ancestors are excluded), persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed: each machine's creation operation and every runtime (current) operation seen after create, start and each resume) |
 
+For M6-05, require one complete `ss -H -ltn` table from each of the host
+and guest. Each row needs the LISTEN state, both queues and both numeric
+or wildcard endpoints. The host may report an empty table. The guest
+must show both ADB ports on IPv4 loopback. Treat warnings, malformed rows,
+duplicate tables and oversized captures as failed evidence. Record the
+observer hash and effective guest agent revision before the run. Keep
+process command lines and raw diagnostics out of the report.
+
 With an `m6_04` block, the M6-04 steps below are added to this sequence.
 
 The fork happens while the source is stopped, so only one Android runtime needs

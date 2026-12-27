@@ -66,7 +66,7 @@ rt = FakeRuntime({**STORAGE, INSPECT: CONTAINER,
                   ('/usr/bin/cat', '/etc/machine-id'): 'machine', ('/usr/bin/cat', '/etc/hostname'): 'host',
                   SETTINGS: 'abcdef', SSH_LIST: '', ADB_LIST: '',
                   ('/bin/busybox', 'date', '+%s'): '1800000000'})
-with patch.object(observer.os, 'geteuid', return_value=0), patch.object(observer, 'runtime', return_value=(rt, {})) as runtime, patch.object(observer, 'exposure', return_value={'publish_all_ports': False, 'host_listeners': ''}):
+with patch.object(observer.os, 'geteuid', return_value=0), patch.object(observer, 'runtime', return_value=(rt, {})) as runtime, patch.object(observer, 'exposure', return_value={'publish_all_ports': False, 'host_listeners': '', 'guest_listeners': ''}):
     observer.main(['--workspace', '/workspace', *sys.argv[1:]])
     runtime.assert_called_once_with('/workspace', 'a' * 32, 'b' * 32)
 PY

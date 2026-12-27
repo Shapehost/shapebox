@@ -161,13 +161,16 @@ Do not collect host process evidence using the observer from `24de56d5d`.
 It can skip unreadable processes and include command lines in results.
 The [observer](../../scripts/lab/android_acceptance_observer.py) at
 `947a585cb` limited the privilege scan to matching PIDs, but the
-cleanup scan could still expose command lines. Use the reviewed source
-at `0a0814ac9` or reverify its replacement. Its SHA-256 is
-`e97d131a36f18d8ed562a4964101a7994cc1c16b96259bef2385be8361fe85dd`.
+cleanup scan could still expose command lines. Revision `0a0814ac9`
+corrected cleanup but still ignored guest socket warnings. The Python
+observer at `148567300` has SHA-256
+`da18fd0e18b9a76de39fb6294791774d2422e7578a4b37ef26e4173074edc2cf`.
 Both scans now return PID evidence and reject incomplete reads of
 live processes. Capture a successful numeric TCP listener inventory
 without warnings. An explicit empty list represents no listeners.
 Missing or malformed inventory invalidates the observation. Build
 the driver and control plane from the same revision as the observer.
+Verify the effective guest agent independently. A new observer cannot
+supply the guest readiness checks missing from an older image.
 Compatibility and installed checks remain outstanding. A prior build
 or a redacted report cannot establish M6-05.
