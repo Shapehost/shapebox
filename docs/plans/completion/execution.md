@@ -13814,3 +13814,24 @@ deferral on a late marker, ambiguous JSON, missing or malformed digests,
 writable files and extra links. The service owner must still exclude
 concurrent changes through rename. K7 keeps beta reporting in place.
 No freshness guarantee or startup enforcement was added.
+
+## Transport and timer evidence on 27 December
+
+At `5d3534abd` the [isolated transport job](https://github.com/Shapehost/shapebox/actions/runs/52026446527/job/160862436556)
+passed matching admission, source mismatch and independent node restart.
+The [timer job](https://github.com/Shapehost/shapebox/actions/runs/52026446527/job/160862436482)
+reported 156 detailed prefixes, 156 legacy projections and 16 refusals.
+Neither job qualifies an installed service.
+
+At `53c4fb7f1` the [unit log](https://github.com/Shapehost/shapebox/actions/runs/52028601351/job/160869344804)
+shows 54 digest field cases, nine lifetime cases, 24 child cases,
+six owner admission cases and eight response cases passed. The job
+failed in all four parent probes, as at `5d3534abd` and `5288d4d55`.
+The failure occurred before the parent accepted a stage probe.
+The separate transport pass does not resolve it.
+
+At `028a6e120` the [snapshot driver](../../runbooks/m3-05-offline-snapshot-readback.md#pins)
+checks assignment and start continuity through fork readback. Its lab
+pins await merge. The [journal reader](../../reports/s26-journal-compare-2026-12-14.md#descriptor-capture-on-27-december)
+collects only from a separately pinned tree with caller-supplied identity.
+Both sets of Python fixtures await CI. Installed evidence remains open.

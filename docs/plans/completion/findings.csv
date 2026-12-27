@@ -265,7 +265,7 @@ SNP-06,medium,open,S24,L09,G4,../../security/findings-register.md#snp-06,Holder 
 SNP-07,medium,open,S23,L09,G4,../../security/findings-register.md#snp-07,Worker refused damaged gzip and recovered the original pin in a fixture. Managed rollout remains disabled.,../../reports/s23-compressed-worker-recovery-2026-12-14.md
 SNP-08,medium,open,S22,L09,G4,../../security/findings-register.md#snp-08,576 admission races with cancellation and nine release replay handoffs passed. Installed fairness remains open.,../../reports/s22-publication-slot-2026-12-14.md#release-replay-after-another-project-acquires-the-slot
 SNP-09,medium,fixed,G4,,G4,../../security/findings-register.md#snp-09,verify on impact,
-SNP-10,medium,open,S22,L09 L18,G4,../../security/findings-register.md#snp-10,pending,
+SNP-10,medium,open,S22,L09 L18,G4,../../security/findings-register.md#snp-10,The December 13 ordinary and warm resume sources passed eight local comparisons each. Independent-host L09 and L18 remain open.,../../runbooks/m3-05-offline-snapshot-readback.md
 SNP-11,medium,open,S22,L09,G4,../../security/findings-register.md#snp-11,Replay syncs completed disk copies before sealing. Partial copies retain their charge. Installed recovery pending.,../../reports/s22-snapshot-backing-2026-12-14.md#file-sync-after-interrupted-local-capture
 SNP-12,medium,open,S23,L09,G4,../../security/findings-register.md#snp-12,72 local engine RSS observations - node memory enforcement and qualification pending,../../reports/s23-engine-memory-2026-12-14.md
 SNP-13,medium,open,S24,L09,G4,../../security/findings-register.md#snp-13,Holder inventory and optional key ID digest tested locally - installed provider evidence pending,execution.md#publication-credential-reports
@@ -275,7 +275,7 @@ SNP-16,medium,open,S23,L09,G4,../../security/findings-register.md#snp-16,pending
 SNP-17,medium,open,S24,L09,G4,../../security/findings-register.md#snp-17,Two full retention intervals passed locally after engine reopen. Installed coverage remains partial.,../../reports/natural-spool-retention-2026-12-14.md
 SNP-18,medium,open,S24,L09,G4,../../security/findings-register.md#snp-18,pending,
 SNP-19,medium,fixed,G4,,G4,../../security/findings-register.md#snp-19,verify on impact,
-SNP-20,medium,open,S22,L02 L09,G4,../../security/findings-register.md#snp-20,pending,
+SNP-20,medium,open,S22,L02 L09,G4,../../security/findings-register.md#snp-20,At 1bd18aba4 eight lifecycle tests passed twice with synthetic receipts. Wider installed durability remains open. Live consistency is outside the paired capture scope.,execution.md#snapshot-eligibility-and-recovery-checks-on-16-december
 SNP-56,medium,fixed,G4,,G4,../../security/findings-register.md#snp-56,verify on impact,
 SNP-57,medium,fixed,G4,,G4,../../security/findings-register.md#snp-57,verify on impact,
 SNP-58,medium,fixed,G4,,G4,../../security/findings-register.md#snp-58,verify on impact,
@@ -320,9 +320,9 @@ CKP-01,high,open,S29,L08D L08N,G5,../../security/findings-register.md#ckp-01,Dis
 CKP-02,high,open,S01,L14,G5,../../security/findings-register.md#ckp-02,Pass A2 verified 16 items on a never-enrolled VM after ticket withdrawal. The deliberate lab02 drill and enrolled L14 remain open.,execution.md#decision-records-and-the-security-floor-on-27-december
 CKP-03,high,open,S25,L05 L13,G5,../../security/findings-register.md#ckp-03,Local retry injection and process death passed - installed faults pending,../../reports/ckp03-retry-faults-2026-12-14.md
 CKP-04,high,open,S29,L08D L08N,G5,../../security/findings-register.md#ckp-04,Installed disk 100/100 and cleanup passed. Network continuity and the resume 13 cause remain open.,execution.md#checkpoint-hardware-and-rehearsal-evidence
-CKP-05,high,open,S26,L13,G5,../../security/findings-register.md#ckp-05,pending,
+CKP-05,high,open,S26,L13,G5,../../security/findings-register.md#ckp-05,Boot binding passed at 53fd1eaa0. No installed checkpoint survival or independent fencing claim. L13 remains open.,../../reports/reboot-readiness-2026-12-13.md
 CKP-06,high,open,S26,L13,G5,../../security/findings-register.md#ckp-06,Pinned qualification revalidation tested locally. New record families and installed proof remain open.,execution.md#helper-memory-and-reboot-inventory-on-16-december
-CKP-07,high,open,S26,L13,G5,../../security/findings-register.md#ckp-07,pending,
+CKP-07,high,open,S26,L13,G5,../../security/findings-register.md#ckp-07,At 22550687c all 20 required results passed. Real boot transition skipped. L13 needs installed replay and retirement evidence.,execution.md#repeated-captures-in-reboot-inventory-on-25-december
 CKP-08,high,open,S27,L18R,G5,../../security/findings-register.md#ckp-08,Remote suspend disabled pending key management. Encrypt before any real guest memory upload. Fencing and second-host proof outstanding.,execution.md#remote-suspend-decision
 CKP-09,high,open,S03,L10,G5,../../security/findings-register.md#ckp-09,Signed head and canonical records tested. Candidate recovery at 9a5333ef7 leaves the node stopped. Installed warm resume across a helper upgrade remains unverified.,execution.md#source-verification
 CKP-10,medium,open,S25,L05,G5,../../security/findings-register.md#ckp-10,pending,
