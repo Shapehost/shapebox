@@ -1,6 +1,7 @@
 package hostruntime
 
 import (
+	"context"
 	"errors"
 	"os"
 )
@@ -9,8 +10,9 @@ import (
 // manager transfer, only the source activity may populate this slot.
 // Fleet shutdown waits for that activity before touching the child.
 type damageAttempt struct {
-	lock  *os.File
-	child interface{ stopOwnedProcess() error }
+	source string
+	lock   *os.File
+	child  interface{ stopOwnedProcess() error }
 }
 
 // Process-only fencing preserves disks, cgroups, network and journals.
@@ -24,4 +26,20 @@ func (a *damageAttempt) fence() error {
 	}
 	a.child = nil
 	return nil
+}
+
+// Reserve the original source before reading the mutable child slot.
+// Only the immutable key and lock are safe to inspect during launch.
+func (f *PersistentFleet) beginHeldDamageObservation(ctx context.Context, source, id string) (context.Context, func(), *damageAttempt, *PersistentManager, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a := f.damageAttempts[id]
+	if a == nil || a.source != source || a.lock == nil || source == id || f.managers[id] != nil || f.checkpointActivities[id] != nil {
+		return nil, nil, nil, nil, ErrRecoveryRequired
+	}
+	call, done, err := f.beginRecoveryObservationLocked(ctx, source)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return call, done, a, f.managers[source], nil
 }

@@ -312,7 +312,9 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 			// cancellation cannot revoke that event or interrupt its recording.
 			attempt.witness = func(bound damageRecordPin, result string, verifyTarget func() error) error {
 				return f.withDamageFleetLock(func() error {
-					ctx := context.WithoutCancel(call)
+					// Bound store lock waits independently of the already stamped grant.
+					ctx, cancel := context.WithTimeout(context.WithoutCancel(call), executiongrant.CheckpointMaxLifetime)
+					defer cancel()
 					stage := stageFor(verifyTarget)
 					recheck := func() error {
 						if !damageLockHeld(m.lock) || !damageLockHeld(attempt.lock) || recoveryAdmissionFence(m.p) != nil || recoveryAdmissionFence(target) != nil {
@@ -338,7 +340,11 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 					if err = recheck(); err != nil {
 						return err
 					}
-					return checkDamageWitness(m.lock, pin)
+					if err = checkDamageWitness(m.lock, pin); err != nil {
+						return err
+					}
+					attempt.confirmed = pin
+					return nil
 				})
 			}
 			if err = handoff.use(action, attempt); err != nil {

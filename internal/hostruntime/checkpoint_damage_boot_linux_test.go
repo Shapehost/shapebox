@@ -21,6 +21,7 @@ import (
 func (c *damageBootFixtureChild) launchRecord() LaunchedOwnership { return c.launched }
 
 type damageBootFixtureChild struct {
+	onInspect                               func()
 	launched                                LaunchedOwnership
 	startup                                 CheckpointDamageRecoveryResult
 	starts, inspections, identities, fences int
@@ -33,6 +34,9 @@ func (c *damageBootFixtureChild) stopOwnedProcess() error {
 
 func (c *damageBootFixtureChild) Inspect(ctx context.Context) (Evidence, error) {
 	c.inspections++
+	if c.onInspect != nil {
+		c.onInspect()
+	}
 	return c.startup.Status.Evidence, ctx.Err()
 }
 
@@ -106,7 +110,7 @@ func checkDamageBoot(t *testing.T, action context.Context, f damageFenceFixture,
 	path := filepath.Join(launch.p.Workspace, damageAllocationJournal, "completed.json")
 	raw, readErr := os.ReadFile(path)
 	sourceRaw, sourceErr := os.ReadFile(filepath.Join(filepath.Dir(f.journal()), damageWitnessName))
-	if kind == "launch_boot" || kind == "launch_boot_afterstamp" {
+	if bootFixtureConfirmed(kind) {
 		if err != nil || child.fences != 0 || child.inspections == 0 || child.identities == 0 ||
 			!f.fleet.damageResultMatchesClaim(result, launch.claim) || result.Runtime != child.startup.Runtime ||
 			result.Status.GuestBootID != child.startup.Status.GuestBootID {
@@ -188,4 +192,91 @@ func checkDamageBootClose(t *testing.T, fleet *PersistentFleet, root *os.File, c
 		t.Fatal("workspace retained after successful fence", e)
 	}
 	other.Close()
+}
+
+func bootFixtureConfirmed(kind string) bool {
+	return kind == "launch_boot" || kind == "launch_boot_afterstamp" || kind == "launch_boot_missing_manifest"
+}
+
+// Run after the launch callback and its borrowed descriptors are gone.
+func checkHeldDamageReplay(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, kind string, child *damageBootFixtureChild, fresh *PersistentFleet) {
+	t.Helper()
+	ctx := t.Context()
+	refused := func(fleet *PersistentFleet, c CheckpointDamageRecoveryCommand) {
+		t.Helper()
+		if got, e := fleet.lookupHeldDamage(ctx, c); e == nil || got.Version != 0 {
+			t.Fatal("unowned or changed startup admitted", e)
+		}
+	}
+	refused(fresh, cmd)
+	if !bootFixtureConfirmed(kind) {
+		refused(f.fleet, cmd)
+		if got, e := f.fleet.bootPreparedDamage(ctx, cmd, nil, nil); !errors.Is(e, ErrRecoveryRequired) || got.Version != 0 {
+			t.Fatal("failed attempt fell through to launch", e)
+		}
+		return
+	}
+	id := cmd.Candidate.Identity.OperationID
+	workspace := filepath.Join(f.fleet.dir, id)
+	raw, e := os.ReadFile(filepath.Join(workspace, damageAllocationJournal, "completed.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	accepted := func() {
+		t.Helper()
+		n := child.inspections
+		got, e := f.fleet.bootPreparedDamage(ctx, cmd, nil, nil)
+		encoded, marshalErr := json.Marshal(got)
+		if e != nil || marshalErr != nil || !bytes.Equal(raw, encoded) || child.inspections != n+1 || child.starts != 1 || child.fences != 0 {
+			t.Fatal("held result replay", e, marshalErr, child.inspections, n)
+		}
+	}
+	accepted()
+	other := cmd
+	other.MachineCommandSHA256 = strings.Repeat("b", 64)
+	if other.SHA256() == cmd.SHA256() {
+		t.Fatal("unchanged fixture")
+	}
+	refused(f.fleet, other)
+	child.startup.Runtime.StartTicks++
+	refused(f.fleet, cmd)
+	child.startup.Runtime.StartTicks--
+	child.startup.Status.Evidence.NetworkRebind = !child.startup.Status.Evidence.NetworkRebind
+	refused(f.fleet, cmd)
+	child.startup.Status.Evidence.NetworkRebind = !child.startup.Status.Evidence.NetworkRebind
+	// A guest write is allowed after startup, but the file must stay put.
+	disk := filepath.Join(workspace, filepath.Join(coldDiskComponents(id)...), checkpoint.DataFileName)
+	changeIntegrityByte(t, disk)
+	accepted()
+	path := filepath.Join(workspace, persistentJournalName, id+".started.json")
+	if kind == "launch_boot_afterstamp" {
+		path = filepath.Join(filepath.Dir(f.journal()), damageWitnessName)
+	}
+	if kind == "launch_boot_missing_manifest" {
+		path = filepath.Join(f.journal(), f.resume.Identity.OperationID+damageClaimSuffix)
+	}
+	replaced := false
+	child.onInspect = func() {
+		if !f.fleet.mu.TryLock() {
+			t.Fatal("fleet locked across live probe")
+		}
+		f.fleet.mu.Unlock()
+		data, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(path+".new", data, 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e = os.Rename(path+".new", path); e != nil {
+			t.Fatal(e)
+		}
+		replaced = true
+	}
+	refused(f.fleet, cmd)
+	child.onInspect = nil
+	if !replaced || child.fences != 0 {
+		t.Fatal("missed replay mutation or fenced owned child")
+	}
+	refused(f.fleet, cmd)
 }

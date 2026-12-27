@@ -77,3 +77,52 @@ func TestDamageAttemptFleetDrain(t *testing.T) {
 		}
 	}
 }
+
+func TestDamageAttemptObservation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	lock, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	child := &damageDrainProbe{}
+	a := &damageAttempt{source: "source", lock: lock, child: child}
+	f := &PersistentFleet{ctx: ctx, cancel: cancel, damageAttempts: map[string]*damageAttempt{"target": a}, managers: map[string]*PersistentManager{}}
+	refuse := func(source string, want error) {
+		t.Helper()
+		_, done, attempt, _, e := f.beginHeldDamageObservation(ctx, source, "target")
+		if !errors.Is(e, want) || done != nil || attempt != nil {
+			t.Fatal("unexpected admission", e)
+		}
+	}
+	refuse("foreign", ErrRecoveryRequired)
+	f.managers["target"] = &PersistentManager{}
+	refuse("source", ErrRecoveryRequired)
+	delete(f.managers, "target")
+	call, done, attempt, _, err := f.beginHeldDamageObservation(ctx, "source", "target")
+	if err != nil || attempt != a {
+		t.Fatal("observation", err)
+	}
+	refuse("source", ErrBusy)
+	closed := make(chan error, 1)
+	go func() { closed <- f.Close() }()
+	select {
+	case <-call.Done():
+	case <-time.After(5 * time.Second):
+		done()
+		t.Fatal("observation not canceled")
+	}
+	if child.calls != 0 {
+		t.Fatal("fenced during observation")
+	}
+	done()
+	select {
+	case err = <-closed:
+		if err != nil || child.calls != 1 {
+			t.Fatal("shutdown", err, child.calls)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("observation did not drain")
+	}
+}

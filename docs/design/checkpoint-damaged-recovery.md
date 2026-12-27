@@ -1402,3 +1402,24 @@ the damage hold. A complete record can remain when directory sync fails
 or the child is fenced. Keep the records and both workspaces. A route
 still requires evidence of a current live owner. Recovery after a helper
 restart cannot backfill a missing witness or assume a child is alive.
+
+### Observing the original held process
+
+A retry of the [private launcher](../../internal/hostruntime/checkpoint_damage_boot_linux.go)
+for a held operation can only observe the original attempt. It cannot
+request a new grant. The helper keeps the successful source write's
+file identity with the child. Failed sync, failed fencing and helper
+replacement cannot supply that confirmation.
+
+The [reader](../../internal/hostruntime/checkpoint_damage_replay_linux.go)
+reserves the source activity so shutdown can cancel the lookup and
+wait before fencing. It checks the source claim, exit, reservation,
+route history and both workspaces around a fresh process observation.
+The fleet mutex is released for checkpoint store waits and child API
+calls. Check the process identity again after the last store read.
+
+Return the original startup result only if the same child is running
+and its evidence still matches. Guest boot, disk probe and network
+probe data come from startup. The live checks cover the process,
+Firecracker state and isolation. This does not publish a route,
+reconstruct a lost process handle or authorize another launch.

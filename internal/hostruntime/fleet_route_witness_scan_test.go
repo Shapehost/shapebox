@@ -29,6 +29,8 @@ import (
 var fleetRouteIndexSites = map[string]string{
 	"checkpoint_damage_lookup_linux.go inspectPreparedDamage source.StartOperationID":               "C",
 	"checkpoint_damage_lookup_linux.go inspectPreparedDamage resume.Identity.OperationID":           "C",
+	"checkpoint_damage_replay_linux.go checkHeldDamageAt source.StartOperationID":                   "C",
+	"checkpoint_damage_replay_linux.go checkHeldDamageAt resume.Identity.OperationID":               "C",
 	"fleet_journal.go checkFleetOwnersAt id":                                                        "C",
 	"fleet_damage_reservations.go damageReservationAt source.StartOperationID":                      "C",
 	"checkpoint_damage_claim_linux.go claimDamageSuccessor resume.Manifest.Source.StartOperationID": "C",
@@ -459,18 +461,36 @@ func TestDamageFleetStageCallerGuard(t *testing.T) {
 	if calls, literals := damageStageSites(snippet); calls != 1 || literals != 1 {
 		t.Fatal("missed staged route reader")
 	}
-	var found bool
+	want := map[string]string{
+		"checkpoint_damage_lookup_linux.go": "inspectPreparedDamage",
+		"checkpoint_damage_replay_linux.go": "checkHeldDamageAt",
+	}
 	for _, h := range hostruntimeFuncs(t) {
 		calls, literals := damageStageSites(h.fn.Body)
 		if calls == 0 && literals == 0 {
 			continue
 		}
-		if h.file != "checkpoint_damage_lookup_linux.go" || h.fn.Name.Name != "inspectPreparedDamage" || calls != 1 || literals != 1 || found {
+		if want[h.file] != h.fn.Name.Name || calls != 1 || literals != 1 || h.fn.Recv == nil {
 			t.Errorf("unexpected staged route reader in %s %s", h.file, h.fn.Name.Name)
+			continue
 		}
-		found = true
+		ptr, ok := h.fn.Recv.List[0].Type.(*ast.StarExpr)
+		if !ok || scanExprString(ptr.X) != "PersistentFleet" {
+			t.Errorf("unexpected staged route receiver in %s %s", h.file, h.fn.Name.Name)
+		}
+		retired := 0
+		ast.Inspect(h.fn.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok && scanExprString(call.Fun) == "f.refuseRetiredRouteReuse" {
+				retired++
+			}
+			return true
+		})
+		if retired != 1 {
+			t.Errorf("%s checked retired route reuse %d times, want 1", h.fn.Name.Name, retired)
+		}
+		delete(want, h.file)
 	}
-	if !found {
-		t.Fatal("missing staged route check")
+	for file, name := range want {
+		t.Errorf("missing staged route check in %s %s", file, name)
 	}
 }

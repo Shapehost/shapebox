@@ -73,7 +73,7 @@ func (f *PersistentFleet) holdDamageAttempt(ctx context.Context, source, id stri
 		if f.damageAttempts == nil {
 			f.damageAttempts = make(map[string]*damageAttempt)
 		}
-		a = &damageAttempt{lock: held}
+		a = &damageAttempt{source: source, lock: held}
 		f.damageAttempts[id] = a
 		return nil
 	})

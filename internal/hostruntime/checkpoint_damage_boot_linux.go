@@ -16,20 +16,20 @@ import (
 // Borrowed from one prepared handoff. Only a duplicate of lock may
 // survive the callback. The result remains private until route promotion.
 type damageLaunch struct {
-	root, lock, journal     *os.File
-	jail                    int
-	pins                    [2]coldDiskPin
-	p                       Profile
-	claim                   damageRecoveryClaim
-	compatibility           checkpoint.Compatibility
-	marker, prepared, bound damageRecordPin
-	records                 map[string]damageRecordPin
-	expires                 time.Time
-	check                   func(context.Context) error
-	verify                  func() error
-	witness                 func(damageRecordPin, string, func() error) error
-	dirs                    []int
-	completed               bool
+	root, lock, journal                *os.File
+	jail                               int
+	pins                               [2]coldDiskPin
+	p                                  Profile
+	claim                              damageRecoveryClaim
+	compatibility                      checkpoint.Compatibility
+	marker, prepared, bound, confirmed damageRecordPin
+	records                            map[string]damageRecordPin
+	expires                            time.Time
+	check                              func(context.Context) error
+	verify                             func() error
+	witness                            func(damageRecordPin, string, func() error) error
+	dirs                               []int
+	completed                          bool
 }
 
 func (p heldDamageProcess) launchRecord() LaunchedOwnership { return p.launched }
@@ -82,6 +82,17 @@ func (l *damageLaunch) intact(count int) error {
 // before requesting a short-lived grant. Check headroom again before boot.
 func (f *PersistentFleet) bootPreparedDamage(ctx context.Context, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, request damageGrantRequest) (CheckpointDamageRecoveryResult, error) {
 	var result CheckpointDamageRecoveryResult
+	if !cmd.Valid() {
+		return result, ErrInvalid
+	}
+	// Once the fleet has held an attempt, a retry is observation only.
+	// Never fall through to a fresh grant after a failed observation.
+	f.mu.Lock()
+	held := f.damageAttempts[cmd.Candidate.Identity.OperationID] != nil
+	f.mu.Unlock()
+	if held {
+		return f.lookupHeldDamage(ctx, cmd)
+	}
 	handoff := &preparedDamageHandoff{trust: trust, request: request, preflight: validateProfile}
 	handoff.use = func(action context.Context, l *damageLaunch) error {
 		// Ownership directory plus three records (launched replaces
@@ -213,6 +224,10 @@ func (f *PersistentFleet) runDamageBoot(action context.Context, l *damageLaunch,
 	if err = l.bindStartup(out, proof, original, launched, damagePin(stamp, raw)); err != nil {
 		return zero, err
 	}
+	if !l.confirmed.valid() {
+		return zero, ErrRecoveryRequired
+	}
+	attempt.child = &confirmedDamageChild{damageBootChild: child, witness: l.confirmed, command: cmd.SHA256()}
 	l.completed = true
 	return out, nil
 }
