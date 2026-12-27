@@ -28,6 +28,8 @@ func TestUpgradeActivatingHelper(t *testing.T) {
 	for _, change := range [][2]string{
 		{"Job=87", "Job="}, {"Job=87", "Job=0"}, {"Job=87", "Job=087"}, {"Job=87", "Job=4294967296"},
 		{"Job=87", "Job=87\nJob=87"}, {"Job=87\n", ""}, {"Job=87", "Job=--all"},
+		{"SuccessExitStatus=", "SuccessExitStatus=77"}, {"RestartPreventExitStatus=", "RestartPreventExitStatus=77"},
+		{"RestartForceExitStatus=", "RestartForceExitStatus=77"}, {"RestartForceExitStatus=\n", ""},
 		{"Restart=on-failure", "Restart=always"}, {"RestartUSec=10s", "RestartUSec=1s"},
 		{"KillMode=control-group", "KillMode=process"}, {"RestartUSec=10s\n", ""},
 		{"User=root", "User=61002"}, {"Group=61002", "Group=0"}, {"Delegate=yes", "Delegate=no"},

@@ -55,6 +55,8 @@ WantedBy=multi-user.target
 		// node policy without ever starting a process under the numeric UID.
 		unit = `[Service]
 Type=simple
+SuccessExitStatus=77
+RestartPreventExitStatus=77
 User=61002
 Group=61002
 Restart=on-failure
@@ -122,7 +124,7 @@ ExecStart=/usr/bin/sleep 60
 		t.Fatal("temporary unit is not the expected inactive fragment")
 	}
 	if service == nodeUnitName {
-		raw, err := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=Id,FragmentPath,ActiveState,Job,Type,NotifyAccess,User,Group,Delegate,Restart,RestartUSec,KillMode")
+		raw, err := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=Id,FragmentPath,ActiveState,Job,Type,NotifyAccess,User,Group,Delegate,Restart,RestartUSec,KillMode,SuccessExitStatus,RestartPreventExitStatus,RestartForceExitStatus")
 		values := make(map[string]string)
 		for line := range strings.SplitSeq(strings.TrimSuffix(string(raw), "\n"), "\n") {
 			key, value, ok := strings.Cut(line, "=")
@@ -131,7 +133,7 @@ ExecStart=/usr/bin/sleep 60
 			}
 			values[key] = value
 		}
-		if err != nil || !owned() || len(values) != 12 || values["Id"] != name || values["FragmentPath"] != path || values["ActiveState"] != "inactive" || !hasActivationField(raw, "Job=") || !activeUnitPolicy(nodeUnitName, values) {
+		if err != nil || !owned() || len(values) != 15 || values["Id"] != name || values["FragmentPath"] != path || values["ActiveState"] != "inactive" || !hasActivationField(raw, "Job=") || !activeUnitPolicy(nodeUnitName, values) {
 			logActivationFields(t, raw)
 			t.Fatal("unexpected systemd node launch policy")
 		}
@@ -208,7 +210,7 @@ func logActivationFields(t *testing.T, raw []byte) {
 			continue
 		}
 		switch key {
-		case "Restart", "RestartUSec", "KillMode", "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
+		case "SuccessExitStatus", "RestartPreventExitStatus", "RestartForceExitStatus", "Restart", "RestartUSec", "KillMode", "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
 			"ExecMainCode", "ExecMainStatus", "Result", "NRestarts", "Job", "JobType", "Id", "Unit", "ControlPID", "MainPID", "ControlGroup", "InvocationID", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
 			t.Logf("%s=%q", key, value)
 		}

@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const activeServiceProperties = upgradeUnitProperties + ",Result,NRestarts,InvocationID,ExecMainStartTimestampMonotonic,Type,NotifyAccess,User,Group,Delegate,Restart,RestartUSec,KillMode"
+const activeServiceProperties = upgradeUnitProperties + ",Result,NRestarts,InvocationID,ExecMainStartTimestampMonotonic,Type,NotifyAccess,User,Group,Delegate,Restart,RestartUSec,KillMode,SuccessExitStatus,RestartPreventExitStatus,RestartForceExitStatus"
 
 // A manual start can reset NRestarts. Pin the invocation and start time
 // across both samples even if systemd reports zero automatic restarts.

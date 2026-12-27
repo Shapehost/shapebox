@@ -4,6 +4,8 @@ import (
 	"context"
 	"strconv"
 	"strings"
+
+	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
 // Compare the entire observation on each side of the rollback review.
@@ -89,6 +91,18 @@ func parseUpgradeUnit(raw []byte, name string) (upgradeUnitObservation, error) {
 // Check the effective systemd launch policy at activation and again while
 // running. A matching unit file and process alone cannot attest delegation.
 func activeUnitPolicy(name string, values map[string]string) bool {
+	// Only the node treats verified revocation as a successful exit
+	// that must not restart. Neither service forces any exit to restart.
+	expected := ""
+	if name == nodeUnitName {
+		expected = strconv.Itoa(nodeclient.RevokedExitStatus)
+	}
+	success, hasSuccess := values["SuccessExitStatus"]
+	prevent, hasPrevent := values["RestartPreventExitStatus"]
+	force, hasForce := values["RestartForceExitStatus"]
+	if !hasSuccess || !hasPrevent || !hasForce || success != expected || prevent != expected || force != "" {
+		return false
+	}
 	// NRestarts describes the past. Check what the manager would do
 	// after the next exit and which processes would survive a stop.
 	if values["Group"] != "61002" || values["Restart"] != "on-failure" ||
