@@ -26,7 +26,7 @@ class SourceNotices(unittest.TestCase):
     def setUp(self):
         self.public = {path: (ROOT / path).read_bytes() for path in check.PUBLIC_PATHS}
         self.provenance = json.loads(self.public[check.PROVENANCE])
-        self.notices = f"""THIRD-PARTY NOTICES for shapebox v1.0.0 (source commit {COMMIT})
+        preamble = f"""THIRD-PARTY NOTICES for shapebox v1.0.0 (source commit {COMMIT})
 
 This archive's binaries link the Go standard library and the third-party Go
 modules below, and the control-plane embeds the vendored browser libraries
@@ -42,6 +42,7 @@ Source for the locally modified noVNC core/rfb.js (MPL-2.0) in this release
 {LINK}
 
 """.encode()
+        blocks = b""
         inventory = RULE + b'COMPONENTS\n' + RULE
         relationships = []
         root = 'SPDXRef-Root'
@@ -81,10 +82,10 @@ Source for the locally modified noVNC core/rfb.js (MPL-2.0) in this release
             relationships.append(dict(spdxElementId=root, relationshipType='CONTAINS',
                                       relatedSpdxElement=owners[name]))
             text = self.public[check.VENDOR + path]
-            self.notices += (b'\n' + RULE + b'Applies to:\n'
+            blocks += (b'\n' + RULE + b'Applies to:\n'
                              + f'  {name} {version} ({path.removeprefix("novnc/")})\n'.encode()
                              + f'Recognized as: {licence}\n'.encode() + RULE + text.removesuffix(b'\n') + b'\n')
-        self.notices = self.notices.replace(RULE, inventory + RULE, 1)
+        self.notices = preamble + inventory + blocks
         paths = {check.NOVNC + path: 'pako' if path.startswith('vendor/pako/') else 'noVNC'
                  for path in self.provenance['files']}
         paths.update({check.VENDOR + path: row['package']
