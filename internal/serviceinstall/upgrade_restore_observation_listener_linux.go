@@ -51,6 +51,7 @@ func (l UpgradeListener) withObservationReady(ctx context.Context, enrolled [32]
 // returns. Only the stage socket transfers to this call. Supervision and
 // exclusion must continue through cleanup and the final child wait.
 type installedStagePeer struct {
+	forward        *forwardWitness
 	lifetime       *installedLifetime
 	socket, binary *os.File
 	pid            int
@@ -177,6 +178,11 @@ func serveInstalledObservations(ctx context.Context, peer installedStagePeer, re
 	}
 	o, err := observeAfterCapture(ctx, source, signal, intact, pinned.observe)
 	if err == ErrRecoveryRequired && pinned.stages.forwardDone(ctx, pinned.used.Load()) && intact() {
+		if peer.forward == nil || !pinned.stages.mu.TryLock() {
+			return ErrRecoveryRequired
+		}
+		defer pinned.stages.mu.Unlock()
+		*peer.forward = forwardWitness{pinned.stages.journal, append([]time.Time(nil), pinned.stages.times...)}
 		return nil
 	}
 	if err != nil || o.operator != nil || o.retain != nil || upgradeReviewExpired(ctx) || !intact() {

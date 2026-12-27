@@ -164,14 +164,16 @@ func launchInstalledUpgrade(owner context.Context, binary *os.File, grant *upgra
 			terminal, result = upgradegrant.Terminal{}, ErrRecoveryRequired
 		}
 	}()
+	var witnessed forwardWitness
 	raw, err := l.exchangeChild(binary, []string{"installed-upgrade-child"}, scope.ticket(), func(ctx context.Context, peer installedStagePeer) error {
+		peer.forward = &witnessed
 		return serveInstalledObservations(ctx, peer, reviewed, plan, observation, parent.input, protect, parent.listener, ready)
 	})
 	if err != nil {
 		return terminal, ErrRecoveryRequired
 	}
 	terminal, err = scope.response(plan, raw)
-	if err != nil || parent.verifyForwardReceipt(plan, observation, terminal) != nil {
+	if err != nil || parent.verifyForwardReceipt(witnessed, plan, observation, terminal) != nil {
 		return upgradegrant.Terminal{}, ErrRecoveryRequired
 	}
 	return terminal, nil
@@ -181,7 +183,7 @@ func launchInstalledUpgrade(owner context.Context, binary *os.File, grant *upgra
 // publication after Wait, while the independent owner still excludes a
 // competing installation. Never take the child's DATA lock or retire a
 // report here. This comparison does not establish health or settlement.
-func (p *installedParent) verifyForwardReceipt(plan, observation string, terminal upgradegrant.Terminal) error {
+func (p *installedParent) verifyForwardReceipt(witnessed forwardWitness, plan, observation string, terminal upgradegrant.Terminal) error {
 	var evidence upgradePlanEvidence
 	if p == nil || p.life == nil || len(observation) > 128<<10 || hash([]byte(observation)) != p.life.scope.observation ||
 		decode([]byte(observation), &evidence) != nil {
@@ -190,10 +192,10 @@ func (p *installedParent) verifyForwardReceipt(plan, observation string, termina
 	pinned := func() bool {
 		return p.input.roots.intact() && p.input.state.intactForReport(upgradeHistoricalProof{upgradePlanEvidence: evidence}, true)
 	}
-	return readForwardReceipt(p.life, p.input.state.data, plan, terminal, evidence, pinned)
+	return readForwardReceipt(p.life, p.input.state.data, plan, terminal, evidence, witnessed, pinned)
 }
 
-func readForwardReceipt(l *installedLifetime, data *os.File, plan string, terminal upgradegrant.Terminal, evidence upgradePlanEvidence, pinned func() bool) error {
+func readForwardReceipt(l *installedLifetime, data *os.File, plan string, terminal upgradegrant.Terminal, evidence upgradePlanEvidence, witnessed forwardWitness, pinned func() bool) error {
 	if l == nil || data == nil || pinned == nil || !l.scope.confirms(plan, terminal) {
 		return ErrRecoveryRequired
 	}
@@ -225,7 +227,7 @@ func readForwardReceipt(l *installedLifetime, data *os.File, plan string, termin
 	err = l.guard(l.forward, func(context.Context) error {
 		var err error
 		before, err = scan()
-		if err != nil || !before.matchesForwardReceipt(plan, report, evidence) {
+		if err != nil || !witnessed.matches(data.Name(), before, evidence) || !before.matchesForwardReceipt(plan, report, evidence) {
 			return ErrRecoveryRequired
 		}
 		return nil
@@ -264,10 +266,58 @@ func (s *upgradeJournalSnapshot) matchesForwardReceipt(plan string, report upgra
 	if hash([]byte(source)) != evidence.HeadReceiptSHA256 {
 		return false
 	}
-	// Replay the claimed timeline only for internal consistency against
-	// the pinned proposal. These times are not independent observations.
+	// Only the first eight timestamps have an independent witness.
 	proof := upgradeHistoricalProof{upgradePlanEvidence: evidence, IntentTime: receipt.Completion.StageTimes[0]}
 	inv := upgradeInventory{NodeID: evidence.NodeID, History: map[string]upgradeHistoricalProof{evidence.HeadReceiptSHA256: proof}}
 	_, err := inv.verifyLinkedRecords(records, receipt)
 	return err == nil
+}
+
+// The retired observer no longer appends records. Its final snapshot ends
+// at helper_verified, one stage beyond the last timestamp it issued.
+type forwardWitness struct {
+	journal *upgradeJournalSnapshot
+	times   []time.Time
+}
+
+func (w forwardWitness) matches(root string, after *upgradeJournalSnapshot, evidence upgradePlanEvidence) bool {
+	before := w.journal
+	if before == nil || after == nil || len(w.times) != 8 || evidence.Consumed == nil ||
+		len(before.attempts) != len(evidence.Consumed)+1 || !reflect.DeepEqual(before.attempts, after.attempts) || !reflect.DeepEqual(before.install, after.install) {
+		return false
+	}
+	last := len(before.attempts) - 1
+	dir := before.attempts[last]
+	for _, prior := range before.attempts[:last] {
+		if !reflect.DeepEqual(before.records[prior], after.records[prior]) {
+			return false
+		}
+	}
+	active := root + "/service-upgrade/" + dir
+	for path, stamp := range before.stamps {
+		got, ok := after.stamps[path]
+		if !ok || got.Dev != stamp.Dev || got.Ino != stamp.Ino || (path != active && got != stamp) {
+			return false
+		}
+	}
+	records := after.records[dir]
+	prefix := before.records[dir]
+	if len(prefix) != 10 || prefix["helper_verified.json"] == "" || before.stamps[active].Ino == 0 {
+		return false
+	}
+	for name, raw := range prefix {
+		if records[name] != raw {
+			return false
+		}
+	}
+	var receipt upgradeJournalReceipt
+	if !canonicalUpgradeRecord(records["receipt.json"], &receipt) || !receipt.ValidCompletion() || len(receipt.Completion.StageTimes) < len(w.times) {
+		return false
+	}
+	for i, at := range w.times {
+		if !at.Equal(receipt.Completion.StageTimes[i]) {
+			return false
+		}
+	}
+	return true
 }

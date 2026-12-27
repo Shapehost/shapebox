@@ -12,7 +12,7 @@ import (
 // A well-formed child reply alone cannot identify the durable receipt.
 func TestInstalledParentForwardReceipt(t *testing.T) {
 	for _, fault := range []string{
-		"exact", "unrelated_digest", "marker_agrees_with_wrong_digest", "missing_journal", "newer_attempt",
+		"exact", "extra_prior", "changed_time", "changed_install", "unrelated_digest", "marker_agrees_with_wrong_digest", "missing_journal", "newer_attempt",
 		"missing_receipt", "broken_stage_link", "missing_marker", "wrong_marker", "ack_reappeared",
 		"owner_lost", "deadline", "changed_pin", "receipt_replaced", "marker_replaced",
 	} {
@@ -49,7 +49,27 @@ func TestInstalledParentForwardReceipt(t *testing.T) {
 			if !scope.confirms(plan, other) || other == report {
 				t.Fatal("negative control must pass the launch scope comparison")
 			}
+			snapshot, scanErr := scanUpgradeRecords(stage.data)
+			journalOK(t, scanErr)
+			var completed upgradeJournalReceipt
+			if !canonicalUpgradeRecord(string(read(receipt)), &completed) {
+				t.Fatal("receipt")
+			}
+			witness := forwardWitness{snapshot, completed.Completion.StageTimes[:8]}
+			for _, name := range []string{"admission_reopen_intent.json", "node_started.json", "node_verified.json", "completed.json", "receipt.json"} {
+				delete(snapshot.records[filepath.Base(dir)], name)
+				delete(snapshot.stamps, filepath.Join(dir, name))
+			}
 			switch fault {
+			case "changed_time":
+				witness.times[7] = witness.times[7].Add(time.Nanosecond)
+			case "changed_install":
+				snapshot.install["intent.json"] = "changed"
+			case "extra_prior":
+				journalOK(t, os.Rename(dir, filepath.Join(journal, "0002-"+report.Plan)))
+				prior := filepath.Join(journal, "0001-"+hash(nil))
+				journalOK(t, os.Mkdir(prior, 0700))
+				journalOK(t, exclusive(filepath.Join(prior, "receipt.json"), read(filepath.Join(root, "service-install", "complete.json")), 0600))
 			case "unrelated_digest":
 				report = other
 			case "marker_agrees_with_wrong_digest":
@@ -96,7 +116,7 @@ func TestInstalledParentForwardReceipt(t *testing.T) {
 				guards++
 				return fault != "changed_pin" || guards == 1
 			}
-			err := readForwardReceipt(life, stage.data, plan, report, evidence, pinned)
+			err := readForwardReceipt(life, stage.data, plan, report, evidence, witness, pinned)
 			if fault == "exact" {
 				journalOK(t, err)
 				if checks < 2 || guards < 2 || hash(read(receipt)) != report.Receipt || string(read(marker)) != string(upgradeJSON(t, report)) {
