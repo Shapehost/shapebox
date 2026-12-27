@@ -605,6 +605,9 @@ func (s *persistentSession) Stop() error {
 	// Even an unsuccessful later cleanup breaks the original observation.
 	if s.verification != nil {
 		s.verification.spent = true
+		if s.verification.storageVerified {
+			return ErrRecoveryRequired
+		}
 	}
 	if s.stopped {
 		return nil

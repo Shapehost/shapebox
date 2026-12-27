@@ -39,7 +39,9 @@ if sys.argv[2] != '0' or type(cleanup.get('exit_status')) is not int or cleanup[
     if (root / 'secrets/test.env').exists():
         stage = 'checking private bucket access'
     if (root / 'drill.log').exists() and b'--- PASS: TestRecoveryDrillBucket ' in (root / 'drill.log').read_bytes():
-        stage = 'seeding recovery source'
+        stage = 'checking restored HTTPS probe'
+        if b'--- PASS: TestRecoveryDrillHTTPSRefusals ' in (root / 'drill.log').read_bytes():
+            stage = 'seeding recovery source'
     if (root / 'seed.json').exists():
         stage = 'after seed'
     if (root / 'unverified-results.json').exists():

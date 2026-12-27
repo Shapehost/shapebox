@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"golang.org/x/sys/unix"
 )
 
 // Both comparators share one real workspace and the same simulated stop.
@@ -102,10 +103,14 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 	m.active.ProfileSHA256 = o.ProfileSHA256
 	o.Work, err = ownershipDirectory(s.work, 0, uint32(os.Getegid()))
 	check(err)
-	jail, err := os.Open(s.jail)
+	jail, err := unix.Open(s.jail, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	check(err)
-	t.Cleanup(func() { jail.Close() })
-	s.jailfd = int(jail.Fd())
+	s.jailfd = jail
+	t.Cleanup(func() {
+		if s.jailfd == jail {
+			unix.Close(jail)
+		}
+	})
 	o.Jail, _, err = ownershipObjectFD(s.jailfd)
 	check(err)
 	for name, id := range map[string]*ObjectIdentity{"root.ext4": &o.RootDisk, "data.ext4": &o.DataDisk} {

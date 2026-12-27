@@ -141,6 +141,7 @@ func TestStopVerificationDiskSync(t *testing.T) {
 					duplicate, err := unix.Dup(s.jailfd)
 					check(err)
 					defer unix.Close(duplicate)
+					defer func(original int) { s.jailfd = original }(s.jailfd)
 					s.jailfd = duplicate
 				case "queued_launch":
 					// The journal and session agree on the same PID and a

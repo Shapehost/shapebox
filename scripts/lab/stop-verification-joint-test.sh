@@ -67,8 +67,17 @@ for outcome in exact queued_{command,process,late_command,jail,launch,prepared,n
     exit 1
   }
 done
+engine exec -w /tmp "$cid" ./hostruntime.test -test.run='^TestStopVerificationPublish$' -test.v -test.timeout=30s |
+  tee "$tmp/publication-result"
+if grep -q -- '--- SKIP:' "$tmp/publication-result"; then exit 1; fi
+grep -q '^--- PASS: TestStopVerificationPublish (' "$tmp/publication-result"
+for outcome in exact missing_key other_{grant,approval}_key wrong_{stop,generation} early_{grant,approval} \
+  key_drift closed canceled expired cancel_intent {intent,terminal}_{create,write,fsync,dirfsync}; do
+  grep -Eq "^[[:space:]]+--- PASS: TestStopVerificationPublish/$outcome [(]" "$tmp/publication-result" || exit 1
+done
 # Run cancellation tests in a separate process before starting PostgreSQL.
 launch_tests=(
+  LaunchWorkspaceCancellation
   FleetCanceledCreateReservations FleetCanceledRestartRoute FleetCanceledSnapshotRestoreRoute
   AuthorizedStopCancellationDuringGuestDrain PersistentLaunchContexts PersistentLaunchBudgetNotRenewed
   RestartDisconnectDuringHandoff RestartDeadlineDuringHandoff RestartHandoffPreservesBothRetainedImages
