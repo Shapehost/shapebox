@@ -55,6 +55,23 @@ class DashboardFixtures(unittest.TestCase):
                     proc.kill.assert_not_called()
                     self.assertEqual(proc.wait.call_count, 1)
 
+    def test_hosted_suite_uses_both_existing_binaries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            builds = Path(tmp)
+            for name in ("shapebox", "httpapi.test"):
+                binary = builds / name
+                binary.touch(mode=0o700)
+            database = "postgres://127.0.0.1/shapebox_test"
+            with patch.object(runner.sys, "argv", ["dashboard_browser", "--binaries", tmp]), \
+                    patch.dict(runner.os.environ, SHAPEBOX_TEST_DATABASE_URL=database), \
+                    patch.object(runner, "exercise") as exercise, patch.object(runner.subprocess, "run") as build:
+                runner.main()
+            build.assert_not_called()
+            self.assertEqual([call.args[1] for call in exercise.call_args_list], list(runner.CASES))
+            for call in exercise.call_args_list:
+                self.assertEqual(call.args[3:], (database, builds))
+                self.assertNotEqual(call.args[0], builds)
+
     def test_exact_fixture_and_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -81,7 +98,7 @@ class DashboardFixtures(unittest.TestCase):
                     self.assertFalse(runner.verified(work, name, passed))
             proof.update(cases["Idle"])
             passed = "--- PASS: TestIdleBrowserFixture (1s)"
-            for field in proof:
+            for field in ("completed", "credential_cleanup_completed", "schema_cleanup_completed"):
                 result.write_text(json.dumps(dict(proof, **{field: 1})))
                 self.assertFalse(runner.verified(work, "TestIdleBrowserFixture", passed))
             result.write_text(json.dumps(proof))
