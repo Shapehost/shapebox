@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
-
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 )
