@@ -781,10 +781,11 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 					t.Fatal("opening service comparison", err)
 				}
 				defer session.closeProvision()
+				record, marker := session.provision, session.reservation
 				requireReservation := func() {
 					t.Helper()
-					if !session.reserved() {
-						t.Fatal("lost service export reservation")
+					if session.provision != record || session.reservation != marker || !record.intact() || !session.reserved() {
+						t.Fatal("lost supervisor record or service export reservation")
 					}
 				}
 				var selected restartInput
@@ -996,6 +997,11 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				if reopened, err := serviceProvision.open(ctx, *refresh, clientReview, [32]byte(refreshKey)); err != ErrConflict || reopened != nil {
 					t.Fatal("reopened spent service export")
 				}
+				requireReservation()
+				if !session.live() || session.completed != 11 || session.phase != teardownproof.QualifiedPreApply {
+					t.Fatal("incomplete provisioned service session")
+				}
+				t.Logf("held supervisor record and marker through eleven replies and refused reuse for %s", t.Name())
 				t.Log("matched nine canonical history requests and two purpose-bound service requests")
 				t.Log("fresh pre-apply issuer completed six custody processes and ten witness comparisons")
 			}

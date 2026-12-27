@@ -236,7 +236,7 @@ export SHAPEBOX_TEST_INVENTORY_CHILD="$tmp/child"
 # The full inventory suite took 492 seconds before adding two independent
 # disclosures. The extended SQL case has three minutes including its
 # post-review probes. Child and individual challenge deadlines are unchanged.
-go test -tags integration -race -count=1 -v -timeout=16m -run '^Test(PairedRequestSigner|PairedReservation(Restart|Authority|Loss)|PairedHTTPPublication|PairedServiceDelivery|PairedDeliveryAdmissionDuringPublication|PairedHistoryHandler|PairedChallengeHandlerRefusals|PairedServiceSession|PairedSupervisorApproval|CustodianChallengeDeadline|AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint(HTTPS(Qualified|Locked)Inventory|(Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
+go test -tags integration -race -count=1 -v -timeout=16m -run '^Test(PairedRequestSigner|PairedReservation(Restart|Authority|Loss)|PairedHTTPPublication|PairedServiceDelivery|PairedDeliveryAdmissionDuringPublication|PairedHistoryHandler|PairedChallengeHandlerRefusals|PairedServiceSession|PairedSupervisor(Approval|Provision)|CustodianChallengeDeadline|AssignmentStream|AssignmentExchange|AssignmentReplay|AssignmentRetention|AssignmentInputs|AssignmentSnapshot|PublishColdSuccessor|ColdSuccessorInputs|ColdSuccessorStream|RestartSelectorPublication|AssignmentCustodyBootstrap|AssignmentCustodyProcess|AssignmentCustodyReopen|AssignmentCustodySocket|AssignmentCustodyAuthority|AssignmentDestination|AssignmentIssuerAnchor|AssignmentIssuerRecord(Bounds)?|DetachedTeardownApprovalRefusal|TeardownAssignmentIssuerRestart|TeardownPairedIssuerRestart|QualifiedSelectorFile|QualifiedIssuerSelector(Matches)?|Teardown((Mixed|Ordinary)InventoryNodeReview|InventoryRevalidation|InventoryHandoffIssuerSnapshot|PairedRevalidation|ExportTwoAdministrators|ExportSuccessor|ColdInstallationSource|ColdPairedHandoff|ColdProcessHandoff|ColdRetainedHandoff|RetainedDisclosurePair|EnrolledRetainedPair|ExportCommit|QualifiedClient|Joint(HTTPS(Qualified|Locked)Inventory|(Ordinary|Paired|Warm|FourOwner|MixedAssignment)Inventory|ColdPairedHandoff|ColdProcessHandoff|Enrolled(Ordinary|Paired)(Handoff|Retained))))$' ./internal/machines |
   tee "$tmp/result"
 for name in once changed foreign before during canceled error; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedRequestSigner/$name [(]" "$tmp/result"
@@ -256,6 +256,7 @@ done
 for name in eleven replay stage selector retained readmission failure invalid_signature canceled concurrent; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedServiceSession/$name [(]" "$tmp/result"
 done
+grep -Eq '^--- PASS: TestPairedSupervisorProvision [(]' "$tmp/result"
 for name in enrollment sequence locked_review response_key witness admin record observation; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedSupervisorApproval/$name [(]" "$tmp/result"
 done
@@ -396,6 +397,9 @@ grep -Fq 'independent cold plan enrollment first=144 second=144 service=72 for T
 grep -Fq 'service pre-apply refused after demotion and verified after restoration for TestTeardownJointHTTPSLockedInventory' "$tmp/result"
 grep -q 'supervised HTTP delivered nine history replies and both qualified replies for TestTeardownJointHTTPSLockedInventory$' "$tmp/result"
 grep -Fq 'HTTPS export completed locked service comparison with 241 issuer and 122 service challenges' "$tmp/result"
+for fixture in HTTPSLockedInventory PairedInventory/detached PairedInventory/extended; do
+  [[ $(grep -c "held supervisor record and marker through eleven replies and refused reuse for TestTeardownJoint$fixture$" "$tmp/result") == 1 ]]
+done
 for scenario in selector_custody qualified_issuer; do
   [[ $(grep -c "cold pair released with detached approvals for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
   [[ $(grep -Ec "cold probe witnesses issuer=[1-9][0-9]* direct=[1-9][0-9]* first=[1-9][0-9]* second=[1-9][0-9]* qualified=[0-9]+ for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]
