@@ -1300,3 +1300,20 @@ A damaged journal remains an operator-only hold.
 No live recovery caller combines these options yet. Staged executable
 and kernel validation, a fleet projection that recognizes the exact
 held owner, and transfer to the runtime manager remain open.
+
+### Staged files for a contained recovery
+
+The [stage guard](../../internal/hostruntime/checkpoint_damage_stage_linux.go)
+opens the prepared directory chain before copying. Create Firecracker,
+jailer, the kernel and any initrd exclusively below those descriptors.
+Capture the writer's file identity after sync and keep a matching
+read-only descriptor through launch. No writable duplicate survives
+to prevent execution. Cancellation leaves incomplete copies held.
+
+Before authorization, verify each staged digest under the launch
+deadline and require the exact directory contents. Check the names,
+file identities, timestamps, modes, link counts and owners again around
+spawn commit. The prepared ownership record must match the pinned work
+and jail directories and both disk identities and sizes. Recovery seals
+remain responsible for disk contents. This does not admit a staged
+workspace into ordinary fleet scans or grant authority to restart it.

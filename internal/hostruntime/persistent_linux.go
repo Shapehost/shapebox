@@ -224,6 +224,19 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			}
 		}
 	}()
+	var files *damageStage
+	original := ctx
+	if containment && beforeSpawn != nil {
+		if !prepared || restore != nil {
+			return nil, ErrRecoveryRequired
+		}
+		files, e = newDamageStage(p, id)
+		if e != nil {
+			return nil, e
+		}
+		defer files.close()
+		ctx = files.copyContext(ctx)
+	}
 	stage = launch.enter("runtime_artifacts")
 	launch.artifactBudget(ctx)
 	fc, jailer := filepath.Join(s.work, "firecracker"), filepath.Join(s.work, "jailer")
@@ -269,6 +282,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 	}
+	ctx = original
 	launch.artifact(artifactSync, itemDirectories)
 	if e = syncLaunchDirectories(ctx, s.jail, p.Workspace); e != nil {
 		return nil, e
@@ -372,7 +386,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 			return nil, e
 		}
 		if beforeSpawn != nil {
-			beforeSpawn = s.guardDamageSpawn(attestation, beforeSpawn)
+			beforeSpawn = s.guardDamageSpawn(attestation, files, beforeSpawn)
 		}
 	}
 

@@ -12,9 +12,9 @@ import (
 // Only a guarded, contained boot uses this path. Its workspace belongs
 // to one recovery attempt. Ordinary transition settlement must never
 // drain it, even if a record disappears during authorization.
-func (s *persistentSession) guardDamageSpawn(c PersistentContainment, guard func(context.Context) error) func(context.Context) error {
+func (s *persistentSession) guardDamageSpawn(c PersistentContainment, files *damageStage, guard func(context.Context) error) func(context.Context) error {
 	return func(ctx context.Context) error {
-		if !s.unspawned || s.unspawnedRecord == nil || !s.unspawnedRecord.validFor(s.ownership) || s.ownership.OperationID != s.id || s.ownership.ProfileSHA256 != profileHash(s.p) {
+		if files == nil || !files.ownedBy(s.ownership) || !s.unspawned || s.unspawnedRecord == nil || !s.unspawnedRecord.validFor(s.ownership) || s.ownership.OperationID != s.id || s.ownership.ProfileSHA256 != profileHash(s.p) {
 			return ErrRecoveryRequired
 		}
 		work, dir, err := ownershipDir(s.p.Workspace, false)
@@ -30,12 +30,15 @@ func (s *persistentSession) guardDamageSpawn(c PersistentContainment, guard func
 			}
 			defer live.Close()
 			defer child.Close()
-			if !sameColdDirectory(int(work.Fd()), int(live.Fd())) {
+			if !sameColdDirectory(int(work.Fd()), int(live.Fd())) || !files.ownedBy(s.ownership) {
 				return ErrRecoveryRequired
 			}
-			return ctx.Err()
+			return files.current(ctx)
 		}
 		return checkDamageSpawnOwnership(work, *s.unspawnedRecord, s.ownership, c, func() error {
+			if err := files.check(ctx); err != nil {
+				return err
+			}
 			return guard(ctx)
 		}, func(dir *os.File, pin damageRecordPin) error {
 			if err := current(); err != nil {
