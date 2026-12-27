@@ -236,7 +236,7 @@ if ! docker exec "$run" cat /drill/results.json > "$work/unverified-results.json
   echo "drill results unavailable" >&2
   exit 1
 fi
-if ! python3 -IB "$repo/scripts/lab/check_dr_custody.py" "$work/seed.json" "$work/unverified-results.json"; then
+if ! python3 -IB "$repo/scripts/lab/check_dr_custody.py" "$work/seed.json" "$work/unverified-results.json" "$restore_role"; then
   exit 1
 fi
 mv "$work/unverified-results.json" "$work/results.json"

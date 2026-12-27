@@ -216,6 +216,12 @@ q() {
     case "$1" in
       *"FROM projects WHERE id='project'"*) echo "$ORIGINAL" ;;
       *"FROM projects WHERE id='dr-after-backup'"*) echo "$MARKER" ;;
+      *"FROM nodes WHERE state='Revoked'"*) echo "$REVOKED" ;;
+      *"FROM node_certificates WHERE status='retired'"*) echo "$RETIRED" ;;
+      *"FROM node_certificates"*) echo "$OTHER" ;;
+      *"FROM auth_sessions WHERE id='dr-session'"*) echo "$SEED_SESSION" ;;
+      *"FROM auth_sessions WHERE revoked_at IS NOT NULL"*) echo 1 ;;
+      *"FROM auth_bootstrap"*) echo "$EXPIRED" ;;
       *"FROM nodes"*) echo 0 ;;
       *"FROM auth_sessions"*) echo 0 ;;
       *"FROM snapshot_publications"*) echo 1 ;;
@@ -223,11 +229,12 @@ q() {
     esac
 }
 """
-        for original, marker in [('1', '0'), ('0', '0'), ('2', '0'), ('1', '1')]:
-            with self.subTest(original=original, marker=marker):
+        good = dict(ORIGINAL='1', MARKER='0', REVOKED='1', RETIRED='1', OTHER='0', SEED_SESSION='1', EXPIRED='1')
+        for change in [{}, {'ORIGINAL': '2'}] + [{k: '0' if v == '1' else '1'} for k, v in good.items()]:
+            with self.subTest(change=change):
                 r = subprocess.run([BASH, '-eu', '-c', fake + block], text=True, capture_output=True,
-                                   env=dict(PATH='/usr/bin:/bin', ORIGINAL=original, MARKER=marker), timeout=10)
-                if (original, marker) == ('1', '0'):
+                                   env=dict(PATH='/usr/bin:/bin', **{**good, **change}), timeout=10)
+                if not change:
                     self.assertEqual(r.returncode, 0, r.stderr)
                 else:
                     self.assertNotEqual(r.returncode, 0)
@@ -248,28 +255,53 @@ docker() {
                   'execution_signing_public_key': 'A' * 43}
         target = {'node_ca_cert_sha256': 'd' * 64, 'node_ca_spki_sha256': 'e' * 64,
                   'execution_signing_public_key': 'B' * 42 + 'A'}
-        seed = {'backup_manifest_sha256': pin, 'source_keys': source}
+        seed = {'backup_manifest_sha256': pin, 'source_keys': source,
+                'schema': 'dr_test', 'snapshot_at': '2026-01-01T00:00:00Z'}
         (self.tmp / 'seed.json').write_text(json.dumps(seed))
         bundle = {'backup_manifest_sha256': pin, 'key_bundle': 'verified', 'keys': source}
-        receipt = {'backup_manifest_sha256': pin, 'completed': True, 'mode': 'fenced',
+        fencing = dict(revoked_nodes=1, retired_node_certificates=1, revoked_auth_sessions=1, expired_bootstrap_tokens=1)
+        state = dict(post_backup_marker_rows=0, active_node_identities=0, unrevoked_sessions=0, restorable_publications=1)
+        receipt = {'schema': seed['schema'], 'source_snapshot_at': seed['snapshot_at'],
+                   'fencing': fencing, 'artifacts': dict(references=1, verified=1),
+                   'backup_manifest_sha256': pin, 'completed': True, 'mode': 'fenced',
                    'source_execution_key': 'retained', 'source_keys': source, 'keys': target}
-        def document(kb=bundle, restored=receipt):
-            return json.dumps({'seed': seed, 'key_bundle_in_custody': kb, 'restore_receipt': restored})
+        refusals = {name: 'refused: restored installation receipt' for name in
+                    ('impersonating_origin', 'tampered_receipt', 'missing_receipt', 'changed_receipt')}
+        refusals.update({name: 'refused: restored installation keys' for name in ('source_keys', 'wrong_execution_key')})
+        def document(kb=bundle, restored=receipt, observed=fencing, rows=state, probes=refusals, managed=False):
+            return json.dumps({'seed': seed, 'key_bundle_in_custody': kb, 'restore_receipt': restored,
+                               'startup_refusals': probes, 'managed_restore_role_verified': managed,
+                               'observed_fencing': observed, 'restored_state': rows, 'pre_backup_project_rows': 1})
         valid = document()
-        bad = ['{}', document(dict(bundle, backup_manifest_sha256='f' * 64)),
+        bad = ['{}', document(probes={}), document(managed=True), document(managed=0),
+               document(probes=dict(refusals, source_keys=refusals['missing_receipt'])), document(dict(bundle, backup_manifest_sha256='f' * 64)),
                document({'key_bundle': 'verified', 'keys': source}), document(dict(bundle, keys={})),
                document(restored=dict(receipt, source_keys=target)),
                document(restored=dict(receipt, backup_manifest_sha256='f' * 64)),
                valid.replace('"completed": true', '"completed": false, "completed": true')]
+        bad.extend([document(restored=dict(receipt, schema='other')),
+                    document(restored=dict(receipt, source_snapshot_at='other')),
+                    document(restored=dict(receipt, artifacts=dict(references=1, verified=True))),
+                    document(restored=dict(receipt, artifacts=dict(references=0, verified=0))),
+                    document(observed=dict(fencing, expired_bootstrap_tokens=2)),
+                    document(rows=dict(state, unrevoked_sessions=False)),
+                    document(rows=dict(state, active_node_identities=1))])
+        for field in fencing:
+            for n in (0, 2, True):
+                bad.append(document(restored=dict(receipt, fencing={**fencing, field: n})))
         for field in target:
             bad.append(document(restored=dict(receipt, keys={**target, field: source[field]})))
-        for rc, body in [('1', 'partial'), ('0', ''), ('0', valid)] + [('0', item) for item in bad]:
+        for rc, body, role, passes in [
+                ('1', 'partial', 'default', False), ('0', '', 'default', False),
+                ('0', valid, 'default', True), ('0', valid, 'managed', False),
+                ('0', document(managed=True), 'managed', True), ('0', valid, 'unknown', False),
+        ] + [('0', item, 'default', False) for item in bad]:
             with self.subTest(rc=rc, body=body):
                 (self.tmp / 'results.json').unlink(missing_ok=True)
                 r = subprocess.run([BASH, '-eu', '-c', fake + block], text=True, capture_output=True,
                                    env=dict(PATH='/usr/bin:/bin', work=str(self.tmp), run='fake',
-                                            repo=str(INNER.parents[2]), RC=rc, BODY=body, status='0'), timeout=10)
-                if rc == '0' and body == valid:
+                                            repo=str(INNER.parents[2]), RC=rc, BODY=body, restore_role=role, status='0'), timeout=10)
+                if passes:
                     self.assertEqual(r.returncode, 0, r.stderr)
                     self.assertEqual(r.stdout, body)
                 else:

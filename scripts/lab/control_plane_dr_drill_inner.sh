@@ -99,14 +99,24 @@ trap 'kill "$cp" 2>/dev/null || true; wait "$cp" 2>/dev/null || true' EXIT
 for _ in $(seq 600); do grep -q 'is serving' $d/cp.out && break; kill -0 $cp 2>/dev/null || break; sleep 0.05; done
 grep -q 'is serving' $d/cp.out
 t3=$(ts)
-exec 3<>/dev/tcp/127.0.0.1/9443 && exec 3>&- # listener accepts connections
+exec 3<>/dev/tcp/127.0.0.1/9443
+exec 3>&- # listener accepts connections
 
 marker=$(q "SELECT count(*) FROM projects WHERE id='dr-after-backup'")
 original=$(q "SELECT count(*) FROM projects WHERE id='project'")
 active_nodes=$(q "SELECT count(*) FROM nodes WHERE state<>'Revoked'")
 live_sessions=$(q "SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL")
 publications=$(q "SELECT count(*) FROM snapshot_publications WHERE state IN ('verified','released')")
-[[ $original == 1 && $marker == 0 && $active_nodes == 0 && $live_sessions == 0 && $publications == 1 ]] ||
+# A missing identity or deleted session does not demonstrate fencing.
+revoked=$(q "SELECT count(*) FROM nodes WHERE state='Revoked' AND revoked_at IS NOT NULL")
+retired=$(q "SELECT count(*) FROM node_certificates WHERE status='retired'")
+other_certs=$(q "SELECT count(*) FROM node_certificates WHERE status IS DISTINCT FROM 'retired'")
+sessions=$(q "SELECT count(*) FROM auth_sessions WHERE revoked_at IS NOT NULL")
+seed_session=$(q "SELECT count(*) FROM auth_sessions WHERE id='dr-session' AND user_id='operator' AND revoked_at IS NOT NULL")
+expired=$(q "SELECT count(*) FROM auth_bootstrap WHERE singleton AND consumed_at IS NULL AND expires_at<=clock_timestamp()")
+[[ $revoked =~ ^[1-9][0-9]*$ && $retired =~ ^[1-9][0-9]*$ && $sessions =~ ^[1-9][0-9]*$ &&
+   $other_certs == 0 && $seed_session == 1 && $expired == 1 &&
+   $original == 1 && $marker == 0 && $active_nodes == 0 && $live_sessions == 0 && $publications == 1 ]] ||
   { echo "unexpected restored state" >&2; exit 1; }
 kill $cp; wait $cp || true
 trap - EXIT
@@ -156,6 +166,7 @@ cat > $d/results.json <<JSON
     "rto_disaster_declared_to_serving": $(since $t0 $t3)
   },
   "restored_state": {"post_backup_marker_rows": $marker, "active_node_identities": $active_nodes, "unrevoked_sessions": $live_sessions, "restorable_publications": $publications},
+  "observed_fencing": {"revoked_nodes": $revoked, "retired_node_certificates": $retired, "revoked_auth_sessions": $sessions, "expired_bootstrap_tokens": $expired},
   "startup_refusals": {$negatives}
 }
 JSON
