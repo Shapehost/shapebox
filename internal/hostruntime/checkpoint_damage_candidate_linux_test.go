@@ -583,6 +583,13 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 	perform := func(c CheckpointDamageRecoveryCommand, request damageGrantRequest) error {
 		return f.fleet.claimDamageSuccessor(ctx, c, f.sameBoot, trust, request)
 	}
+	t.Run("busy_fleet", func(t *testing.T) {
+		f.fleet.mu.Lock()
+		defer f.fleet.mu.Unlock()
+		if err := f.fleet.withDamageFleetLock(func() error { t.Fatal("entered busy fleet"); return nil }); !errors.Is(err, ErrBusy) {
+			t.Fatal("contention", err)
+		}
+	})
 	if err = perform(cmd, grant); err != nil {
 		t.Fatal("claim", err)
 	}
@@ -592,6 +599,47 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		after.diskMiB != before.diskMiB+shape.DiskBudgetMiB() || after.damaged != before.damaged {
 		t.Fatal("claim accounting", err, after.diskMiB)
 	}
+	t.Run("reopened_fleet", func(t *testing.T) {
+		fresh := &PersistentFleet{p: f.fleet.p, limits: f.fleet.limits, dir: f.fleet.dir, ctx: t.Context(), managers: map[string]*PersistentManager{}}
+		target := after.damageClaim.Target
+		if _, e := fresh.StartProfile(t.Context(), target.OperationID, target.CommandSHA256, target.NetworkMode, target.RuntimeProfile); !errors.Is(e, ErrProfileConflict) {
+			t.Fatal("ordinary start adopted reservation", e)
+		}
+		fresh.mu.Lock()
+		defer fresh.mu.Unlock()
+		dir, e := fresh.pinFleet()
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer dir.Close()
+		live, e := fresh.entriesAt(dir)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, ok := live[target.OperationID]; ok {
+			t.Fatal("published as a live route")
+		}
+		another := strings.Repeat("ec", 16)
+		uid, e := fresh.routeIdentityAt(dir, live, another)
+		if e != nil || uid != target.RuntimeUID+1 {
+			t.Fatal("reserved UID reused", uid, e)
+		}
+		clash := target
+		clash.Owner = another
+		clash.OperationID = another
+		live[another] = clash
+		if _, e = fresh.routeIdentityAt(dir, live, another); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("UID conflict", e)
+		}
+		delete(live, another)
+		clash = target
+		clash.RuntimeUID++
+		clash.RuntimeGID++
+		live[target.OperationID] = clash
+		if _, e = fresh.routeIdentityAt(dir, live, another); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("operation conflict", e)
+		}
+	})
 	if _, err = readCheckpointProjection(ctx, p); err == nil {
 		t.Fatal("legacy projection admitted a claim")
 	}
@@ -624,6 +672,14 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 	if err != nil {
 		t.Fatal(err)
 	}
+	refuseIdentity := func() {
+		t.Helper()
+		f.fleet.mu.Lock()
+		defer f.fleet.mu.Unlock()
+		if _, e := f.fleet.routeIdentityAt(nil, entries, strings.Repeat("ec", 16)); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("invalid reservation admitted", e)
+		}
+	}
 	writeFixture := func(v any) {
 		t.Helper()
 		raw, e := json.Marshal(v)
@@ -636,6 +692,7 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		if _, e = read(); e == nil {
 			t.Fatal("accepted substituted claim")
 		}
+		refuseIdentity()
 	}
 	changed := *after.damageClaim
 	changed.Target.RuntimeGID++
@@ -663,4 +720,5 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 	if _, err = read(); err == nil || checkpointResumeFence(f.journal(), id) == nil {
 		t.Fatal("orphaned claim allowed resume")
 	}
+	refuseIdentity()
 }
