@@ -155,15 +155,20 @@ func (d *Driver) waitMachine(ctx context.Context, id, state string, timeout time
 
 var badCheckpoint = []string{"aborting", "aborted", "resume_retiring", "resume_retryable", "resume_recovering", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "cleaning", "suspend_recovery_required", "suspend_disposed", "suspend_aborting", "suspend_aborted", "damage_fencing", "damage_fenced"}
 
-func (d *Driver) waitCheckpoint(ctx context.Context, id, state string) (machines.CheckpointOperation, error) {
+func (d *Driver) waitCheckpoint(ctx context.Context, id, state string, resume *machines.Command) (machines.CheckpointOperation, error) {
 	var c machines.CheckpointOperation
 	_, e := d.wait(ctx, d.Config.CheckpointTimeout, func() (bool, string, error) {
 		var e error
 		if c, e = d.API.Checkpoint(ctx, id); e != nil {
 			return false, "", e
 		}
-		if c.ID != id {
+		// A later matching result cannot repair a contradictory in-flight
+		// observation of the checkpoint owner or admitted resume attempt.
+		if !d.ownsCheckpoint(c, id) {
 			return false, c.ID, errors.New("checkpoint identity differs")
+		}
+		if state == "running" && !sameResumeCommand(resume, c.ResumeCommand) {
+			return false, c.State, errors.New("checkpoint resume differs from admission")
 		}
 		if c.State != state && slices.Contains(badCheckpoint, c.State) && !(state == "retired" && c.State == "cleaning") {
 			return false, c.State, errors.New("checkpoint reached " + c.State)
@@ -1256,7 +1261,7 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	c.CheckpointID = cp.ID
 	d.checkpoint = hostruntime.CheckpointPin{CheckpointID: cp.ID}
 	var suspended machines.Machine
-	cp, e = d.waitCheckpoint(ctx, cp.ID, "suspended")
+	cp, e = d.waitCheckpoint(ctx, cp.ID, "suspended", nil)
 	if e == nil {
 		suspended, e = d.waitMachine(ctx, d.source.ID, "suspended", d.Config.CheckpointTimeout, false)
 	}
@@ -1278,7 +1283,7 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 		return errStop
 	}
 	admitted = cp
-	cp, e = d.waitCheckpoint(ctx, c.CheckpointID, "running")
+	cp, e = d.waitCheckpoint(ctx, c.CheckpointID, "running", admitted.ResumeCommand)
 	var m machines.Machine
 	if e == nil {
 		m, e = d.waitMachine(ctx, d.source.ID, "running", d.Config.CheckpointTimeout, false)
@@ -1349,7 +1354,7 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 			d.fail("M0-10.collect", "checkpoint collection", e)
 			return errStop
 		}
-		old, e := d.waitCheckpoint(ctx, previous.CheckpointID, "retired")
+		old, e := d.waitCheckpoint(ctx, previous.CheckpointID, "retired", nil)
 		ok := e == nil && d.collectedCheckpoint(admitted, old, previous)
 		if !d.check("M0-10.collect", "checkpoint collection", "previous checkpoint retired with artifacts and backing removed", ok, errText(e, old.State)) {
 			return errStop
@@ -1431,7 +1436,7 @@ func (d *Driver) teardown(ctx context.Context) {
 			var admitted machines.CheckpointOperation
 			if admitted, e = d.API.CheckpointAction(ctx, d.name("teardown-checkpoint-delete"), "checkpoint-delete", m.ID); e == nil {
 				var c machines.CheckpointOperation
-				c, e = d.waitCheckpoint(ctx, d.checkpoint.CheckpointID, "retired")
+				c, e = d.waitCheckpoint(ctx, d.checkpoint.CheckpointID, "retired", nil)
 				if e == nil && (!d.ownsCheckpoint(admitted, d.checkpoint.CheckpointID) || admitted.CleanupCommand == nil ||
 					!d.cleanedCheckpoint(c, admitted.CleanupCommand.OperationID) || admitted.CleanupCommand.SHA256() != c.CleanupCommand.SHA256()) {
 					e = errors.New("checkpoint cleanup lacks removal proof matching the original suspend manifest")

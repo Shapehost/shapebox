@@ -185,6 +185,63 @@ func (a alteredCheckpointAPI) Checkpoint(ctx context.Context, id string) (machin
 	return cp, nil
 }
 
+// Return one intermediate response, followed by the unmodified final
+// receipt. Only the response copy changes, so owned cleanup remains possible.
+type pendingResumeAPI struct {
+	API
+	fault string
+	polls int
+}
+
+func (a *pendingResumeAPI) Checkpoint(ctx context.Context, id string) (machines.CheckpointOperation, error) {
+	cp, err := a.API.Checkpoint(ctx, id)
+	if err != nil || cp.State != "running" {
+		return cp, err
+	}
+	a.polls++
+	if a.polls == 1 {
+		cp.State, cp.ResumeReceipt = "resuming", nil
+		switch a.fault {
+		case "node":
+			cp.NodeID = "different"
+		case "machine":
+			cp.MachineID = "different"
+		case "project":
+			cp.ProjectID = "different"
+		case "missing":
+			cp.ResumeCommand = nil
+		case "operation":
+			cmd := *cp.ResumeCommand
+			cmd.OperationID = hexN(777, 32)
+			cp.ResumeCommand = &cmd
+		}
+	}
+	return cp, nil
+}
+
+func TestPendingResumeMatchesAdmission(t *testing.T) {
+	for _, fault := range []string{"valid", "node", "machine", "project", "missing", "operation"} {
+		t.Run(fault, func(t *testing.T) {
+			parallelSimulation(t)
+			w := newWorld()
+			d := driver(w, 1)
+			api := &pendingResumeAPI{API: d.API, fault: fault}
+			d.API = api
+			r := d.Run(t.Context())
+			if r.Teardown["passed"] != true {
+				t.Fatal("owned cleanup failed", r.Failures)
+			}
+			if fault == "valid" {
+				if !r.Passed || api.polls != 2 {
+					t.Fatal("valid pending resume refused", r.Failures)
+				}
+			} else if r.Passed || api.polls != 1 || !failedIDs(r)["M0-10.resume"] || w.hits["observed:resume"] != 0 {
+				t.Fatal("contradictory resume poll accepted", api.polls, r.Failures)
+			}
+		})
+	}
+}
+
 func TestCheckpointCycleRejectsUnboundEvidence(t *testing.T) {
 	for assertion, cases := range map[string][]string{
 		"M0-10.suspend":              {"foreign project", "wrong machine", "wrong node", "empty suspend", "no exit", "suspended epoch", "suspended node generation", "suspended disk owner"},
