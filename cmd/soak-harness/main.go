@@ -47,7 +47,7 @@ func run(args []string, out io.Writer) (int, error) {
 	root := flags.String("root", "/", "inventory: filesystem root to read")
 	baseline := flags.String("baseline", "", "inventory-compare: baseline inventory file")
 	final := flags.String("final", "", "inventory-compare: final inventory file")
-	var gap, browserGap, spread time.Duration
+	var gap, browserGap, pressureGap, spread time.Duration
 	var requireOverlap bool
 	if args[0] == "plan" {
 		flags.DurationVar(&spread, "start-spread", 0, "time between first and last steady start")
@@ -58,6 +58,14 @@ func run(args []string, out io.Writer) (int, error) {
 				return errors.New("invalid or duplicate overlap requirement")
 			}
 			requireOverlap = true
+			return nil
+		})
+		flags.Func("pressure-max-gap", "maximum gap between successful storage pressure commands in the shared workload", func(raw string) error {
+			d, err := time.ParseDuration(raw)
+			if err != nil || pressureGap != 0 || d <= 0 {
+				return errors.New("invalid or duplicate pressure gap")
+			}
+			pressureGap = d
 			return nil
 		})
 		flags.Func("browser-max-gap", "maximum gap between verified completions of each configured browser kind", func(raw string) error {
@@ -92,6 +100,9 @@ func run(args []string, out io.Writer) (int, error) {
 		r, err := soak.Combine(runs)
 		if err != nil {
 			return 2, err
+		}
+		if pressureGap != 0 {
+			r.RequirePressureCoverage(pressureGap)
 		}
 		if browserGap != 0 {
 			r.RequireBrowserCoverage(browserGap)
@@ -185,6 +196,9 @@ func run(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return 2, err
 		}
+		if pressureGap != 0 {
+			r.RequirePressureCoverage(pressureGap)
+		}
 		if browserGap != 0 {
 			r.RequireBrowserCoverage(browserGap)
 		}
@@ -237,7 +251,7 @@ func run(args []string, out io.Writer) (int, error) {
 	return 2, errors.New("unknown subcommand")
 }
 
-const usage = "use: run --config FILE | report --run DIR [--format md|json] [--coverage-72h-max-gap DURATION] [--browser-max-gap DURATION] [--require-snapshot-pressure-overlap] | combine --run DIR --run DIR... [--out DIR] [--format md|json] [--coverage-72h-max-gap DURATION] [--browser-max-gap DURATION] [--require-snapshot-pressure-overlap] | inventory --node NAME [--root DIR] [--out FILE] | inventory-compare --baseline FILE --final FILE | check-config --config FILE | plan --config FILE [--start-spread DURATION]"
+const usage = "use: run --config FILE | report --run DIR [--format md|json] [--coverage-72h-max-gap DURATION] [--browser-max-gap DURATION] [--pressure-max-gap DURATION] [--require-snapshot-pressure-overlap] | combine --run DIR --run DIR... [--out DIR] [--format md|json] [--coverage-72h-max-gap DURATION] [--browser-max-gap DURATION] [--pressure-max-gap DURATION] [--require-snapshot-pressure-overlap] | inventory --node NAME [--root DIR] [--out FILE] | inventory-compare --baseline FILE --final FILE | check-config --config FILE | plan --config FILE [--start-spread DURATION]"
 
 // geteuid is os.Geteuid; tests replace it.
 var geteuid = os.Geteuid

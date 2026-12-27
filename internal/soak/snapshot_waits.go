@@ -175,6 +175,10 @@ func timedWorkload(info RunInfo, events []Event, from, to int64, pressure *Press
 	}
 	if pressure != nil {
 		pressure.gap(info.SteadyStart, previous, to)
+		pressure.Status = "measured"
+		if len(ops) == 0 {
+			return missing
+		}
 	}
 	return out
 }

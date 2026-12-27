@@ -168,3 +168,57 @@ func TestPressureCoverageIncludesSteadyEdges(t *testing.T) {
 		t.Fatal("custom or historical command credited with a size check")
 	}
 }
+
+func TestPressureSharedWindow(t *testing.T) {
+	a, b := overlapping()
+	a.pressure, b.pressure = true, true
+	record := func(run fakeRun, ends ...int) recordedRun {
+		info := RunInfo{RunID: run.id, Workers: 2, MaxMachines: 2, Mix: Mix{StoragePressure: 1}, PressureSizeCheck: true, Started: at(run.started), SteadyStart: at(run.steady), DrainStart: at(run.drain), Finished: at(run.finished), Duration: Duration{at(run.drain).Sub(at(run.steady))}, Targets: []string{"cp"}}
+		r := recordedRun{info: info, samples: []Sample{{Time: at(6), Target: "cp", Phase: PhaseSteady, OK: true, Values: map[string]float64{"count": 1}}}}
+		for _, end := range ends {
+			offset := at(end).Sub(info.SteadyStart).Nanoseconds()
+			r.events = append(r.events, Event{Time: at(end), Phase: PhaseSteady, Action: "storage_pressure", Worker: 1, Machine: "m00001", Outcome: "success", Seconds: 1, ClientWindow: &ClientWindow{Start: offset - int64(time.Second), End: offset}})
+		}
+		return r
+	}
+	// The intersection is [5,10). An earlier and an end-boundary
+	// completion do not extend the shared sequence.
+	for _, name := range []string{"exact", "tight", "peer_only", "failed", "legacy", "overlap", "bad_duration", "duplicate_time"} {
+		t.Run(name, func(t *testing.T) {
+			first := record(a, 4, 6, 8, 10)
+			peer := record(b, 6, 8)
+			gap := 2 * time.Minute
+			switch name {
+			case "tight":
+				gap--
+			case "peer_only":
+				first = record(a, 4, 10)
+			case "failed":
+				first.events[2].Outcome = "failure"
+			case "legacy":
+				first.events[1].ClientWindow = nil
+			case "bad_duration":
+				first.events[1].Seconds = 2
+			case "overlap":
+				first.events = append(first.events, first.events[1])
+			case "duplicate_time":
+				dup := first.events[1]
+				dup.Worker = 2
+				dup.Machine = "m00002"
+				first.events = append(first.events, dup)
+			}
+			r := Report{Pass: true, Observation: observationWindow([]recordedRun{first, peer})}
+			r.RequirePressureCoverage(gap)
+			want := name == "exact" || name == "duplicate_time"
+			if r.Pass != want || len(r.Checks) != 2 || r.Checks[0].Status != statusOf(want) || r.Checks[1].Status != statusOf(name != "tight") {
+				t.Fatal(r.Checks)
+			}
+			if want {
+				row := r.Observation.Pressure[0]
+				if row.Completions != 2 || row.Longest != gap || row.From != at(6) || row.To != at(8) || !row.SizeChecked {
+					t.Fatal(row)
+				}
+			}
+		})
+	}
+}

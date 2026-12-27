@@ -171,16 +171,12 @@ func observationWindow(runs []recordedRun) *ObservationWindow {
 			}
 			waits := timedWorkload(r.info, r.events, from, to, pressure)
 			if pressure != nil {
-				if waits.Status != "measured" {
-					*pressure = PressureCoverage{RunID: r.info.RunID, SizeChecked: r.info.PressureSizeCheck}
+				if pressure.Status == "" {
+					*pressure = PressureCoverage{RunID: r.info.RunID, SizeChecked: r.info.PressureSizeCheck, Status: waits.Status}
 				}
-				pressure.Status = waits.Status
 				o.Pressure = append(o.Pressure, *pressure)
 			}
 			if snapshots {
-				if waits.Status == "measured" && waits.Waits == 0 {
-					waits = snapshotWaitsBetween(r.info, r.events, from, to)
-				}
 				o.SnapshotWaits = append(o.SnapshotWaits, waits)
 			}
 		}
