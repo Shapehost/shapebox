@@ -1585,3 +1585,18 @@ Only launchers using the same inode participate. Installed acceptance
 still requires evidence that service manager restarts and other launch
 paths cannot bypass the owner, including after interruption. The fixture
 does not provision or activate that control.
+
+## Effective launch policy on 27 December
+
+During helper activation and running service observations the reviewer
+requires the effective systemd service type, notification access, user,
+group and delegation policy. The helper uses notify, main, root, group
+61002 and delegation. The node uses simple, no notification access,
+UID and GID 61002 and no delegation. Missing or conflicting fields
+invalidate the observation. Delegation enabled alone cannot identify
+the controllers or prove exclusive service ownership.
+
+The hosted probe loads a temporary inactive node unit to check systemd
+defaults without starting a process under the node UID. A separate
+helper probe uses a sleeper awaiting readiness. Installed observation
+and restart exclusion still require the approved host.

@@ -14866,3 +14866,23 @@ distinct directories for Android data, runtime, Docker, containerd and
 import on the data disk. Regenerate the staged driver and observer
 inventory together before use. Static review covered the changes.
 Hosted tests and installed source and fork measurements remain open.
+
+### 27 December · Independent observations and runtime continuity
+
+At `0344da993` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/52058415928/job/160965617256)
+passed the qualified and locked HTTPS inventory cases. The
+[restore job](https://github.com/Shapehost/shapebox/actions/runs/52058415999/job/160965543112)
+verified managed CLI recovery, authority replacement, fenced state and
+six startup refusals. At `c8deb419c` the [Chromium job](https://github.com/Shapehost/shapebox/actions/runs/52058414646/job/160965539718)
+passed the idle, OIDC, account recovery and snapshot recovery fixtures
+with credential cleanup and no residual fixture schemas.
+
+Subsequent changes through `26a35ba6c` require separate recipient
+acknowledgements in the HTTPS fixture and check effective launch policy
+in the upgrade observer. Android checkpoint review compares the runtime
+from each resume with the following suspend and records both digests.
+Static review covered all three changes. Hosted checks remain pending.
+S04 still requires independent custody and the original installation
+records. S08 still requires exclusive installed ownership. M0-10 still
+requires a matched build and a successful two-cycle pilot before 100
+managed cycles.

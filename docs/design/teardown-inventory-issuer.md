@@ -810,6 +810,15 @@ waiting for commitment or submissions. An abandoned collection cannot
 accept later signatures. The issuer still checks both sessions in the
 final disclosure transaction.
 
+In the [HTTPS fixture](../../internal/machines/teardown_https_integration_test.go),
+each recipient runs in a separate process. A private Unix stream carries
+one freshly challenged commitment. The recipient checks its configured
+actor and public key and retains the digest in memory before replying.
+The sender checks the entire acknowledgement, EOF and successful child
+exit. No statement, session or signing key crosses that stream. The
+supervisor still supplies both pins. Neither independent enrollment nor
+durability across process exit follows from this exchange.
+
 The HTTPS fixture supplies test custody and reader inputs. Operational
 provisioning and independent delivery to each administrator remain open.
 The collector stays disabled at startup. Inventory-backed apply remains
