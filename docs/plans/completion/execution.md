@@ -14381,3 +14381,29 @@ service challenges. The [Node job](https://github.com/Shapehost/shapebox/actions
 passed 465 tests across 32 files with no skips or listed failures.
 These results cover the earlier relay and synthetic upgrade comparisons.
 They predate the direct TLS handler and native 14-pair browser changes.
+
+## Idle revocation and interrupted authority on 27 December
+
+At `26d4887f8` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52039057414/job/160903280309)
+passed the audit package and reported 3,922 required service test passes.
+At `cef64e47d` the [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/52048230307/job/160932811972)
+passed the eleven-request session and supervisor approval tests. Three
+comparisons reported nine history requests and two purpose-bound service
+requests across issuer restarts. HTTPS reported 241 issuer and 122 service
+challenges. This predates direct forwarding to the private HTTP handlers.
+
+The following changes await hosted execution.
+
+- S04 at `df13378ca` reserves the export before signing. Require refusal
+  after uncertain delivery in a separate process and on marker loss before
+  signing, during signing and during publication. The fixture retains a
+  directory pin outside the processes. Installed custody and protection
+  against storage rollback remain open.
+- S08 at `f10b8fdf9` monitors the owner lock during a blocked callback and
+  child wait. Require cancellation, child reap and monitor exit before
+  release. Independent owner notification remains mandatory.
+- At `9edbd2ff6` the [Android admission checks](../../runbooks/android-qualification-review.md)
+  reject cached and replayed launches. No installed receipt or candidate
+  changed.
+- S20 at `74ff59abe` adds [A2 idle transport checks](../../runbooks/m3-installed-fault-matrix.md)
+  in Chromium with conditional restoration. L03 remains held.

@@ -255,6 +255,17 @@ With [schema 109](../operator/upgrade.md#inventory-freshness-0109), the
 inventory itself also rejected the future heartbeat in three local replays.
 The collector retains its own timestamp check for older installations.
 
+For release-bound runs use a new private state directory for each run.
+The driver uses action and cycle names within that directory. The name
+prefix alone does not distinguish runs. Create, restart, snapshot restore
+and checkpoint resume each require a new durable request and an explicit
+`replayed: false` response. A retained successful response cannot establish
+a new scheduler decision. Preserve ambiguous requests and reconcile by
+their existing names and keys before proceeding. Never delete an unknown
+machine on the strength of a replay. Admission checks current eligibility
+for the selected placement. A later qualification on the same generation
+can change the receipt, so verify the receipt independently.
+
 **Installed Android qualification remains open.** Obtain a current receipt
 from an authorized installation and compare it with the approved service
 review and staged artifacts before the separate Android pin review. The
