@@ -31,7 +31,7 @@ func TestStopVerificationJointApproval(t *testing.T) {
 	if !filepath.IsAbs(child) {
 		t.Fatal("expected absolute fixture path")
 	}
-	for _, scenario := range []string{"verified", "interrupted_work", "failed_route_sync", "rollback_before_ack", "lost_commit_ack", "exit_after_work"} {
+	for _, scenario := range []string{"verified", "published", "interrupted_work", "failed_route_sync", "rollback_before_ack", "lost_commit_ack", "exit_after_work"} {
 		t.Run(scenario, func(t *testing.T) { runStopVerificationJoint(t, child, scenario) })
 	}
 }
@@ -139,6 +139,18 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 				}
 				requirePendingStopHeld(t, ctx, db, c, stop)
 			}
+			if scenario == "published" {
+				// Publication needs a fresh grant issued after the challenge.
+				requirePendingStopHeld(t, ctx, db, c, stop)
+				auth, err := store.AuthorizeStop(ctx, cert, c.OperationID, c.SHA256())
+				if err != nil || auth.StopOperationID != stop.OperationID || auth.Grant.Payload.IssuedAt.Before(created) ||
+					executiongrant.VerifyStopFor(public, auth.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, stop.OperationID, time.Now()) != nil {
+					t.Fatal("current pending stop grant", err)
+				}
+				if err = send.Encode(auth.Grant); err != nil {
+					t.Fatal(err)
+				}
+			}
 			approval, err := store.approveStopVerification(ctx, cert, r)
 			if err != nil || executiongrant.VerifyStopVerification(public, approval, expected, time.Now()) != nil {
 				t.Fatal("pending approval", err)
@@ -153,7 +165,7 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 				t.Fatal("unexpected process exit boundary")
 			}
 			exitBoundary = true
-		case line == "VERIFIED" || line == "INTERRUPTED_WORK" || line == "FAILED_ROUTE_SYNC":
+		case line == "VERIFIED" || line == "PUBLISHED" || line == "INTERRUPTED_WORK" || line == "FAILED_ROUTE_SYNC":
 			if !approved || observed || line != want {
 				t.Fatal("unexpected verification")
 			}

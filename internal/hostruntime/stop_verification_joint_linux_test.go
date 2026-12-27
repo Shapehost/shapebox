@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/executiongrant"
+	"golang.org/x/sys/unix"
 )
 
 // The parent owns the database and signer. Only this process holds the
@@ -60,6 +62,14 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	ownershipMust(t, err)
 	_, err = fmt.Printf("CHALLENGE %s %s\n", a.created.UTC().Format(time.RFC3339Nano), data)
 	ownershipMust(t, err)
+	publish := start.Scenario == "published"
+	var grant executiongrant.Grant
+	wantRouteReads := 2
+	if publish {
+		read(&grant)
+		// Publication rechecks the route again before the first write.
+		wantRouteReads += 2
+	}
 	var approval executiongrant.StopVerificationApproval
 	read(&approval)
 	// Let the slower fixture clock catch up. Never change signed times.
@@ -85,7 +95,14 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	completed, routeReads, routeSyncs := 0, 0, 0
 	allowIO, injected := false, false
 	metrics := new(GenerationMetrics)
-	requireSourcesAndFence := func() {
+	running, proof, lock, jail := m.active, a.proof, m.lock, s.jailfd
+	encode := func(value any) []byte {
+		raw, err := json.Marshal(value)
+		ownershipMust(t, err)
+		return raw
+	}
+	intent := encode(running)
+	requireSources := func() {
 		t.Helper()
 		checks := metrics.Snapshot().Artifacts[generationOperationIndex("stop")]
 		for _, role := range []int{rootDiskRole, dataDiskRole} {
@@ -93,15 +110,36 @@ func TestStopVerificationJointFixture(t *testing.T) {
 				t.Fatalf("expected one successful source check for role %d: %+v", role, c)
 			}
 		}
-		if guest.calls != 1 || !a.spent || a.request != request || s.verification != a ||
-			!s.verificationOwner(m) || !m.unfinishedShutdown || m.active.State != "running" || m.active.Shutdown != nil || s.stopped {
+		if guest.calls != 1 || !a.spent || a.request != request || s.verification != a {
+			t.Fatal("unexpected shutdown or verification count")
+		}
+	}
+	requireSourcesAndFence := func() {
+		t.Helper()
+		requireSources()
+		if !s.verificationOwner(m) || !m.unfinishedShutdown || m.active.State != "running" || m.active.Shutdown != nil || s.stopped {
 			t.Fatal("verification changed the original shutdown fence")
 		}
 	}
 	prev := durableHook
 	defer func() { durableHook = prev }()
+	var publication []string
 	durableHook = func(op durableOp) error {
-		if !allowIO || !a.spent || (op.Kind != "fsync" && op.Kind != "dirfsync") {
+		if !allowIO || !a.spent {
+			t.Fatal("unexpected verification I/O", op)
+		}
+		if publish && (strings.HasPrefix(op.Label, "exclusive:") || len(publication)%4 == 3 && op.Label == "dir:"+persistentJournalName) {
+			if completed != len(barriers) || routeSyncs != wantRouteReads || m.lock != lock || m.session != s ||
+				!m.unfinishedShutdown || !bytes.Equal(encode(m.active), intent) {
+				t.Fatal("premature publication or release", op)
+			}
+			if op.Done {
+				ownershipMust(t, op.Err)
+				publication = append(publication, op.Kind+" "+op.Label)
+			}
+			return nil
+		}
+		if op.Kind != "fsync" && op.Kind != "dirfsync" {
 			t.Fatal("unexpected verification I/O", op)
 		}
 		if completed > 0 && completed < len(barriers) && op.Kind == "dirfsync" && op.FD == int(f.lock.Fd()) {
@@ -113,7 +151,7 @@ func TestStopVerificationJointFixture(t *testing.T) {
 			switch {
 			case op.Kind == "fsync" && op.Label == "read:"+s.id+".json" && op.Done:
 				ownershipMust(t, op.Err)
-				if routeReads != routeSyncs || routeReads >= 2 {
+				if routeReads != routeSyncs || routeReads >= wantRouteReads {
 					t.Fatal("unexpected final route read")
 				}
 				routeReads++
@@ -172,6 +210,10 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	}
 	verify := func(parent context.Context, reply executiongrant.StopVerificationApproval) error {
 		_, err := metrics.Measure(parent, "stop", func(ctx context.Context) (GenerationObservation, error) {
+			if publish {
+				key := func() string { return start.Public }
+				return GenerationObservation{}, f.verifyAndPublishStopLocked(ctx, m, key, reply, grant)
+			}
 			return GenerationObservation{}, f.verifyStopStorageLocked(ctx, m, start.Public, reply)
 		})
 		return err
@@ -199,6 +241,21 @@ func TestStopVerificationJointFixture(t *testing.T) {
 			t.Fatal("wrong final route sync failure", err, completed, routeReads, routeSyncs, injected)
 		}
 		marker = "FAILED_ROUTE_SYNC"
+	case "published":
+		if err != nil || completed != len(barriers) || routeReads != wantRouteReads || routeSyncs != wantRouteReads {
+			t.Fatal("incomplete publication", err, completed, routeReads, routeSyncs)
+		}
+		var expected []string
+		for _, suffix := range []string{".stop-intent.json", ".stopped.json"} {
+			for _, kind := range []string{"create", "write", "fsync"} {
+				expected = append(expected, kind+" exclusive:"+s.id+suffix)
+			}
+			expected = append(expected, "dirfsync dir:"+persistentJournalName)
+		}
+		if strings.Join(publication, ",") != strings.Join(expected, ",") {
+			t.Fatal("wrong publication barriers", publication)
+		}
+		marker = "PUBLISHED"
 	case "verified":
 		if err != nil || completed != len(barriers) || routeReads != 2 || routeSyncs != 2 {
 			t.Fatal("incomplete verification", err, completed, routeReads, routeSyncs)
@@ -210,10 +267,42 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	// expiration cannot explain refusal of the spent challenge.
 	ownershipMust(t, t.Context().Err())
 	ownershipMust(t, executiongrant.VerifyStopVerification(start.Public, approval, request, time.Now()))
+	if publish {
+		ownershipMust(t, executiongrant.VerifyStopFor(start.Public, grant, start.Command, start.Node, start.Generation, start.Start, start.Stop, time.Now()))
+	}
 	if !a.spent || verify(t.Context(), approval) != ErrRecoveryRequired {
 		t.Fatal("unspent challenge or replayed approval")
 	}
-	requireSourcesAndFence()
+	if publish {
+		requireSources()
+		if !a.storageVerified || !s.stopped || s.jailfd != -1 || m.unfinishedShutdown || m.session != nil ||
+			m.lock != nil || lock.Fd() != ^uintptr(0) || !m.active.ValidObservation() || m.active.StoppedAt == nil ||
+			m.active.StoppedAt.Before(approval.IssuedAt) || m.active.StoppedAt.Before(grant.Payload.IssuedAt) {
+			t.Fatal("incomplete terminal or retained owner")
+		}
+		var st unix.Stat_t
+		if unix.Fstat(jail, &st) == nil && inventorySameStat(st, a.storage.owner.jail) {
+			t.Fatal("original jail descriptor retained")
+		}
+		reopened, err := persistentLock(m.p.Workspace)
+		ownershipMust(t, err)
+		ownershipMust(t, reopened.Close())
+		running.State, running.StoppedAt, running.Shutdown = "stopped", m.active.StoppedAt, &proof
+		running.Evidence.CleanupVerified = true
+		terminal := encode(running)
+		if !bytes.Equal(encode(m.active), terminal) {
+			t.Fatal("published terminal differs from original shutdown")
+		}
+		for suffix, want := range map[string][]byte{".stop-intent.json": intent, ".stopped.json": terminal} {
+			raw, err := os.ReadFile(filepath.Join(m.p.Workspace, persistentJournalName, s.id+suffix))
+			ownershipMust(t, err)
+			if !bytes.Equal(raw, want) {
+				t.Fatal("wrong durable publication", suffix)
+			}
+		}
+	} else {
+		requireSourcesAndFence()
+	}
 	_, err = fmt.Println(marker)
 	ownershipMust(t, err)
 }
