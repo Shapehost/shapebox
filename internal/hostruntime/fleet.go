@@ -561,11 +561,9 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 			return zero, e
 		}
 	}
-	uid := f.limits.UIDBase
-	for _, r := range entries {
-		if r.RuntimeUID >= uid {
-			uid = r.RuntimeUID + 1
-		}
+	uid, identityErr := f.routeIdentityAt(fleet, entries, id)
+	if identityErr != nil {
+		return zero, identityErr
 	}
 	if exists {
 		uid = v.RuntimeUID
@@ -643,6 +641,9 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	defer fleet.Close()
 	entries, e := f.entriesAt(fleet)
 	if e != nil {
+		return zero, e
+	}
+	if _, e = f.routeIdentityAt(fleet, entries, s.OperationID); e != nil {
 		return zero, e
 	}
 	previous, ok := entries[s.PreviousOperationID]

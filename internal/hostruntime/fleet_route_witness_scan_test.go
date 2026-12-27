@@ -27,6 +27,7 @@ import (
 //	acct accounting by owner route (R9)
 //	self the retired-route reader itself
 var fleetRouteIndexSites = map[string]string{
+	"fleet_damage_reservations.go damageReservationAt source.StartOperationID":                      "C",
 	"checkpoint_damage_claim_linux.go claimDamageSuccessor resume.Manifest.Source.StartOperationID": "C",
 	"checkpoint_damage_successor.go planDamageSuccessor id":                                         "B",
 	"checkpoint_damage_successor.go planDamageSuccessor source.StartOperationID":                    "C",
@@ -285,6 +286,9 @@ func TestFleetRouteWritersCheckWitnessAndBudget(t *testing.T) {
 			continue
 		}
 		calls := scanCalls(h.fn)
+		if !calls["routeIdentityAt"] {
+			t.Errorf("%s (%s) writes a route without checking damage reservations", key, w.name)
+		}
 		if !calls["refuseRetiredRouteReuse"] && !calls["retiredRouteReplay"] {
 			t.Errorf("%s (%s) writes a route without consulting the retired route", key, w.name)
 		}

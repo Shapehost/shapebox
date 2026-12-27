@@ -1,9 +1,11 @@
 package hostruntime
 
+import "os"
+
 // planDamageSuccessor consumes one validated entriesAt snapshot. The
 // trial requires a live warm alias. The caller must still check retired routes, history, capacity and the
 // durable source claim under lock. Never publish this as a start route.
-func (f *PersistentFleet) planDamageSuccessor(entries map[string]fleetEntry, cmd CheckpointDamageRecoveryCommand) (fleetEntry, error) {
+func (f *PersistentFleet) planDamageSuccessor(fleet *os.File, entries map[string]fleetEntry, cmd CheckpointDamageRecoveryCommand) (fleetEntry, error) {
 	var zero fleetEntry
 	hash := cmd.SHA256()
 	if hash == "" || !f.limits.Valid() {
@@ -32,11 +34,9 @@ func (f *PersistentFleet) planDamageSuccessor(entries map[string]fleetEntry, cmd
 	if !ok || !sameFleetEntry(alias, warmResumeRoute(start, resume)) {
 		return zero, ErrRecoveryRequired
 	}
-	uid := f.limits.UIDBase
-	for _, route := range entries {
-		if route.RuntimeUID >= uid {
-			uid = route.RuntimeUID + 1
-		}
+	uid, identityErr := f.routeIdentityAt(fleet, entries, id)
+	if identityErr != nil {
+		return zero, identityErr
 	}
 	if uid >= f.limits.UIDBase+1024 {
 		return zero, ErrRecoveryRequired

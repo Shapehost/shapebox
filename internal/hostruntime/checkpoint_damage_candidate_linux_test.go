@@ -224,7 +224,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err = f.fleet.planDamageSuccessor(entries, recovery); err != nil {
+				if _, err = f.fleet.planDamageSuccessor(nil, entries, recovery); err != nil {
 					t.Fatal("fresh successor", err)
 				}
 				priorAlias := entries[f.resume.Identity.OperationID]
@@ -237,7 +237,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 				if err = writeExclusive(filepath.Dir(retired), filepath.Base(retired), priorAlias); err != nil {
 					t.Fatal(err)
 				}
-				if _, err = f.fleet.planDamageSuccessor(entries, recovery); !errors.Is(err, ErrProfileConflict) {
+				if _, err = f.fleet.planDamageSuccessor(nil, entries, recovery); !errors.Is(err, ErrProfileConflict) {
 					t.Fatal("retired successor", err)
 				}
 			})
@@ -518,7 +518,7 @@ func checkDamageSuccessor(t *testing.T, f *PersistentFleet, cmd CheckpointDamage
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := f.planDamageSuccessor(entries, cmd)
+	next, err := f.planDamageSuccessor(nil, entries, cmd)
 	resume := cmd.Candidate.Fence.Command.Resume()
 	start := resume.Manifest.Source.StartOperationID
 	id := cmd.Candidate.Identity.OperationID
@@ -529,7 +529,7 @@ func checkDamageSuccessor(t *testing.T, f *PersistentFleet, cmd CheckpointDamage
 	}
 	refuse := func() {
 		t.Helper()
-		if _, err := f.planDamageSuccessor(entries, cmd); err == nil {
+		if _, err := f.planDamageSuccessor(nil, entries, cmd); err == nil {
 			t.Fatal("accepted inconsistent fleet")
 		}
 	}
