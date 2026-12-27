@@ -118,7 +118,8 @@ class HistoricalLoopTests(unittest.TestCase):
             def stat_path(path,*args,**kwargs):
                 if str(path)=='/sys/fs/cgroup/owned':return SimpleNamespace(st_dev=28,st_ino=790 if failure=='cgroup_replaced' else 789)
                 return original_stat(path,*args,**kwargs)
-            with patch.object(fixture.subprocess,'run',side_effect=cli),patch.object(fixture,'exited',return_value=True),patch.object(fixture.time,'time',return_value=1000),patch.object(Path,'read_text',read),patch.object(Path,'stat',stat_path):
+            expected_uid = files['memory'].stat().st_uid + int(failure == 'foreign_owner')
+            with patch.object(fixture, 'BACKING_UID', expected_uid), patch.object(fixture.subprocess,'run',side_effect=cli),patch.object(fixture,'exited',return_value=True),patch.object(fixture.time,'time',return_value=1000),patch.object(Path,'read_text',read),patch.object(Path,'stat',stat_path):
                 fixture.run(execute=execute,request=request,wait=lambda fn,*args,**kwargs:fn(),state=state,roots=base,endpoint='/machines',project='f'*32,first=first,peer={'id':'d'*32},vmctl='/owned/shapebox',common=[],sql=queries.append,progress=progress,cycle_strategy=strategy)
             self.journal_calls=journal_calls
             return progress,requests,queries,json.loads(strategy.progress_path.read_text())
@@ -195,6 +196,11 @@ class HistoricalLoopTests(unittest.TestCase):
         for kind in ('memory','state'):
             with self.subTest(kind=kind), self.assertRaisesRegex(RuntimeError,'backing digest'):
                 self.run_loop(kind)
+
+    def test_foreign_backing_owner_refused(self):
+        self.assertEqual(fixture.BACKING_UID, 0)
+        with self.assertRaisesRegex(RuntimeError, 'Current immutable backing'):
+            self.run_loop('foreign_owner')
 
     def test_backing_alias_refused_before_and_after_collection(self):
         for failure in ('linked_before', 'linked_during'):
