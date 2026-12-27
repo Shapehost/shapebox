@@ -242,9 +242,9 @@ Known limits of the M6-04 evidence:
    private file. Do not rebuild it: each build has its own signing identity.
 7. **Node observer.** The reviewed `scripts/lab/android_acceptance_observer.py`, with
    its imports `runtime_ownership_fixture.py`, `android_persistent_acceptance.py`,
-   `android_smoke.py`, `boot_smoke.py`, `checkpoint_smoke.py`, `lab_identity.py` and
-   their dependencies, staged read-only on the node from the same revision as the
-   driver. It runs as root (it reads the 0600 helper ownership records and the
+   `android_smoke.py`, `boot_smoke.py`, `checkpoint_smoke.py`, `lab_identity.py`
+   and `network.py` must be [verified on the node](#verify-the-observer-stage)
+   against the same revision as the driver. It runs as root (it reads the 0600 helper ownership records and the
    jailer vsock). `--workspace` is the installed helper's runtime-profile
    `workspace`: the directory that holds `fleet/<operation>/persistent-ownership`.
    Record `sha256sum` of the staged observer script. Its `cpu` verb (used only
@@ -350,6 +350,43 @@ CGO_ENABLED=0 go build -buildvcs=true -trimpath -o /ABS/PRIVATE/bin/android-acce
 sha256sum /ABS/PRIVATE/bin/android-acceptance scripts/lab/android_acceptance_observer.py
 ```
 
+### Verify the observer stage
+
+From the same clean checkout use the approved full commit ID as `REV`.
+The [inventory tool](../../scripts/lab/android_observer_inventory.py) reads
+the eight committed Python blobs. It includes `network.py` because
+`boot_smoke.py` imports it even for a networkless guest. Use a fresh
+private output directory outside the checkout.
+
+```sh
+umask 077
+python3 -IB scripts/lab/android_observer_inventory.py --rev "$REV" \
+  > "$PRIVATE/observer-inventory.json" &&
+sha256sum "$PRIVATE/observer-inventory.json" scripts/lab/android_observer_inventory.py
+```
+
+Retain both hashes independently of the transfer. Stage exactly the eight
+listed files in a fresh root-owned directory on the node. Use 0400 for
+the files and 0500 for the directory. Keep the verifier outside that
+directory at a trusted root-owned path. Independently compare its hash
+before using it. Exclude other writers and protect all ancestors through
+the final observer call. Verify the stage as root before the run. Success
+is silent. A mismatch, extra file or cache directory stops the run.
+
+```sh
+/usr/bin/python3 -IB /ABS/TRUSTED/android_observer_inventory.py \
+  --rev "$REV" --stage /ABS/STAGED/scripts/lab \
+  --inventory-sha256 "$OBSERVER_INVENTORY_SHA"
+```
+
+Obtain the node SSH host public key through the independent provisioning
+channel. Verify its fingerprint and put only the approved host entry in
+`/ABS/PRIVATE/node-known-hosts`. Replace the host, paths, full commit
+and inventory digest literals below before hashing the wrapper. Keep the
+SSH identity and host key file private and stable. The wrapper repeats
+the inventory check on each connection. This checks file contents and
+permissions on a trusted node. It cannot attest to a compromised host.
+
 Create the observer wrapper. The driver runs it as `WRAPPER <verb> <args>`, with
 only `PATH` and `LC_ALL` in its environment, a 60-second limit and a 512 KiB output
 limit. It must be a private file. Its SHA-256 goes in the config. The driver
@@ -361,13 +398,27 @@ files relative to `$0`. Use an explicit key, because no SSH agent is passed thro
 ```sh
 cat > /ABS/PRIVATE/android-observer <<'EOF'
 #!/bin/sh
-exec /usr/bin/ssh -o BatchMode=yes -o IdentitiesOnly=yes -i /ABS/PRIVATE/lab-node-key \
-  LAB_NODE sudo -n /usr/bin/python3 -I /ABS/STAGED/scripts/lab/android_acceptance_observer.py \
+# SSH passes the command through the remote shell. Only simple observer
+# arguments (verbs, flags and IDs) may cross this boundary.
+for arg; do
+  case "$arg" in ''|*[!A-Za-z0-9_-]*) exit 2 ;; esac
+done
+exec /usr/bin/ssh -F /dev/null -nT -o BatchMode=yes -o IdentitiesOnly=yes \
+  -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+  -o UserKnownHostsFile=/ABS/PRIVATE/node-known-hosts -o GlobalKnownHostsFile=/dev/null \
+  -i /ABS/PRIVATE/lab-node-key LAB_NODE \
+  sudo -n /usr/bin/python3 -IB /ABS/TRUSTED/android_observer_inventory.py \
+  --rev FULL_COMMIT --stage /ABS/STAGED/scripts/lab --inventory-sha256 INVENTORY_SHA256 \
+  '&&' sudo -n /usr/bin/python3 -IB /ABS/STAGED/scripts/lab/android_acceptance_observer.py \
   --workspace /ABS/HELPER/WORKSPACE "$@"
 EOF
 chmod 0700 /ABS/PRIVATE/android-observer
 sha256sum /ABS/PRIVATE/android-observer
 ```
+
+Retain the inventory hash and verifier hash with the run evidence.
+The config's `observer_sha256` authenticates the wrapper, including the
+embedded inventory hash. Keep the two hashes distinct.
 
 Write the config. It holds no credentials. Unknown fields are refused:
 
@@ -566,7 +617,7 @@ separate when comparing results. No performance threshold has been set.
 export GOTOOLCHAIN=local
 go test -race ./internal/androidacceptance ./cmd/android-acceptance ./internal/userclient
 go test ./internal/androidruntime -run TestADBReferencesAreGuestSideOnly
-(cd scripts/lab && python3 -m unittest -v test_android_acceptance_observer.py test_build_android_sample_apks.py)
+(cd scripts/lab && python3 -m unittest -v test_android_acceptance_observer.py test_android_observer_inventory.py test_build_android_sample_apks.py)
 ```
 
 The driver tests run the full sequence against fakes.

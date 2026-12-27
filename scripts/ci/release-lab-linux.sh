@@ -6,6 +6,18 @@ umask 077
 [[ $(uname -sm) == 'Linux x86_64' && $(git rev-parse HEAD) == "$REV" ]]
 [[ -z $(git status --porcelain --ignored) ]]
 root=$(mktemp -d "$HOME/shapebox-release.XXXXXXXX")
+# Compare an exact checkout copy against the reviewed Git objects.
+# Keep the node observer separate from the 19-file release package.
+observer="$root/observer"
+mkdir "$observer"
+python3 -IB scripts/lab/android_observer_inventory.py --rev "$REV" >"$root/observer-inventory.json"
+observer_pin=$(sha256sum "$root/observer-inventory.json" | cut -d' ' -f1)
+for module in android_acceptance_observer runtime_ownership_fixture android_persistent_acceptance android_smoke boot_smoke checkpoint_smoke lab_identity network; do
+  install -m 0400 "scripts/lab/$module.py" "$observer/"
+done
+chmod 0500 "$observer"
+python3 -IB scripts/lab/android_observer_inventory.py --rev "$REV" --stage "$observer" --inventory-sha256 "$observer_pin"
+printf 'Verified eight Android observer files for %s inventory %s\n' "$REV" "$observer_pin"
 image=mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
 docker pull "$image"
 docker tag "$image" golang:1.27.3
