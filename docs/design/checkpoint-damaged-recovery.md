@@ -1279,3 +1279,24 @@ The consumer still requires the prepared layout. Starting a contained
 process needs separate checks for staged files and ownership records,
 including the case where containment was recorded but spawn failed.
 The launch record proves neither startup nor permission to dispose.
+
+### Ownership immediately before a contained spawn
+
+For a boot with containment and a final authorization callback, the
+[ownership guard](../../internal/hostruntime/checkpoint_damage_spawn_linux.go)
+checks three records against the current session. The unspawned record
+binds the helper, command and boot. Prepared ownership binds the disk
+pair and runtime resources. The containment attestation binds the
+prepared digest and cgroup. Check the exact directory contents before
+and after authorization. A replacement with identical bytes also fails.
+
+Under the workspace lock, consume only this attempt's transient
+unspawned marker through the pinned directory. Require successful
+unlink, directory sync and confirmed absence. An interruption leaves
+the launch hold in force. Never infer permission to retry from absence
+or drain a contained attempt through ordinary transition settlement.
+A damaged journal remains an operator-only hold.
+
+No live recovery caller combines these options yet. Staged executable
+and kernel validation, a fleet projection that recognizes the exact
+held owner, and transfer to the runtime manager remain open.
