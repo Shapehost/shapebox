@@ -14198,3 +14198,10 @@ It brackets each capture with a same-document login and membership check.
 Synthetic comparator and callback tests await hosted execution. BRW-16
 still requires approved owner controls, confirmed absent IDs, live browser
 captures and the separate A2 removal and restoration evidence.
+
+## Supervisor regression verification
+
+On `a470f9297` the [hosted Python job](https://github.com/Shapehost/shapebox/actions/runs/52036480261/job/160895041267)
+passed all 36 tests in `scripts/lab/test_lw_lab02_payloads.py` with
+zero skips or listed failures. This includes the ordered cgroup removal
+and recreation simulation. It grants no installed supervision credit.
