@@ -31,7 +31,7 @@ import (
 // A new administrator path without an entry fails the guard; so does an
 // entry whose action literal, recorder or read-only shape is gone.
 var adminSites = map[string]string{
-	"internal/machines/teardown_sessions.go submit":                            "read: verifies one signature in memory, releaseTeardownExport locks both sessions and audits the disclosure",
+	"internal/machines/teardown_sessions.go submit":                            "read: verifies one signature in memory, releaseTeardownExportWindow locks both sessions and audits the disclosure",
 	"internal/machines/upgrade_heartbeat_login.go ReviewUpgradeHeartbeatLogin": "read: pairs a reviewed login with the current administrator and locked session before registration",
 	"internal/machines/upgrade_heartbeat_source.go ReviewUpgradeHeartbeat":     "read: validates a snapshot in memory. Registration and confirmation each audit the original session under lock",
 	"internal/machines/upgrade_heartbeat_reviewer.go heartbeatOperator":        "node.upgrade.heartbeat.register|node.upgrade.heartbeat.confirm",
@@ -43,8 +43,8 @@ var adminSites = map[string]string{
 	"internal/machines/teardown_inventory_paired_release.go pairedExportTip": "read: compare both active approvers and the audit tip in a read-only snapshot before and after the separately audited export",
 	"internal/nodeteardown/inventory_paired_revalidation.go refreshBound":    "read: compare the paired review administrator before challenging the issuer without issuing a command",
 
-	"internal/machines/teardown_inventory_handoff.go checkTeardownApprovers":           "read: verify both recipients before sending the digest, releaseTeardownExport locks both again and records the export",
-	"internal/machines/teardown_inventory_approval.go releaseTeardownExport":           "node.inventory.export",
+	"internal/machines/teardown_inventory_handoff.go checkTeardownApprovers":           "read: verify both recipients before sending the digest, releaseTeardownExportWindow locks both again and records the export",
+	"internal/machines/teardown_inventory_approval.go releaseTeardownExportWindow":     "node.inventory.export",
 	"internal/machines/teardown_inventory_successor.go matches":                        "read: compare the platform administrator flag on the witnessed export event",
 	"internal/machines/teardown_assignment_read.go readTeardownAssignmentsWithRefresh": "read: read-only audit and assignment preimages under an independent witness review",
 
