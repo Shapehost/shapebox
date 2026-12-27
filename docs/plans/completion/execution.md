@@ -14205,3 +14205,19 @@ On `a470f9297` the [hosted Python job](https://github.com/Shapehost/shapebox/act
 passed all 36 tests in `scripts/lab/test_lw_lab02_payloads.py` with
 zero skips or listed failures. This includes the ordered cgroup removal
 and recreation simulation. It grants no installed supervision credit.
+
+## Service identity and foreign profile continuity
+
+The isolated fixture at `217062ed5` requires all eleven exchanges to
+traverse a service UID process and the mutual TLS relay under DATA.
+Review identified an unbounded supervisor read and a delayed worker
+exit report. The paired phase now bounds replies, notices early exits
+and waits for the worker before restoring the fixture. The issuer still
+runs outside the container. Live route selection, supervisor provisioning,
+installed exclusion and interruption recovery remain unverified.
+
+At `560a3b2fe` A1 retains one browser document and login across the
+whole sweep. The Chromium fixture checks login rotation, project access
+changes and navigation. Its six upgrade rows are synthetic. Both the
+Linux and browser suites await hosted results. No lab, teardown or
+membership change is authorized by these tests.

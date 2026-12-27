@@ -1816,3 +1816,14 @@ The Linux interoperability fixture uses a real test certificate and a
 precomputed answer for one nonce. The separate restart fixture exercises
 the database and custody checks. Neither proves an installed exchange,
 continuous exclusion or authority to change the retained records.
+
+The [joint Linux worker](../../internal/nodeteardown/joint_paired_worker_linux_test.go)
+opens the service-written identity at its installed inode in an isolated
+fixture. The parent holds DATA. A separate service process opens the
+existing lock without creation or trust rebinding. It uses the original
+loopback endpoint and certificate for one request. The relay checks the
+independently selected domain, peer, bytes and signature. Only the
+canonical request and detached reply cross the supervisor pipe during
+each challenge. The SQL process retains the enrollment and custody
+checks. Reap the worker before restoring the original state, including
+after a failed exchange. This test arrangement grants no installed route.
