@@ -15014,3 +15014,26 @@ and [late launch handling](../../reports/launch-cancellation-2026-12-16.md#final
 Independent source review covered lock order, overlap expiry, interrupted
 staging and cleanup ownership. Hosted execution is pending. M2-03 and
 LNX-25 remain open for installed work.
+
+## Network limits and observer identity on 27 December
+
+At `fa2b1cdc8` the [runtime receipt checks](../../../internal/hostruntime/network_receipt_limits_test.go)
+bind reported limits to the effective profile. Previously a complete but
+different limit set could pass. Live Linux probes require all five values.
+Historical evidence may omit limits only for shapes without explicit
+network settings. At `84f613dd5` the control plane checks limits during
+[placement and grant issuance](../../../internal/machines/network_integration_test.go)
+and checkpoint rebind review. A session must still refuse an allow retry.
+The named host and PostgreSQL cases at `9a7bb8090` await hosted execution.
+
+The [format 4 observer](../../runbooks/lw-format4-observer-pins.md) at
+`9aca0cf32` checks links and limits against synthetic fixtures. It remains
+on hold. Acceptance still needs measured per-guest enforcement, the
+second tenant and cleanup under L06. N2 and L18 are unchanged.
+
+The [source guard job](https://github.com/Shapehost/shapebox/actions/runs/52065338157/job/160987540360)
+at `6c0589f7b` passed the journal path guards and their negative cases.
+The [restore job](https://github.com/Shapehost/shapebox/actions/runs/52067409506/job/160994228308)
+at `f7feab4ed` received HTTP 502 during image acquisition. Its rerun is
+pending. At `865317d86` the managed recovery script bounds retries to the
+pinned downloads before creating any fixture.
