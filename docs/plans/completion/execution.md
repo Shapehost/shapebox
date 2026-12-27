@@ -15053,7 +15053,7 @@ SNP-14 at `b890a56f1` adds a [node-reported HTTP 507 count](../../runbooks/alert
 to the admin inventory. No provider text or object identifier is added.
 At `f39a57998` and `68ec6f67d` the fixtures cover invalid values, the
 16 KiB request boundary, older workers, authenticated delivery and access
-after administrator demotion. Hosted runs are pending. Ambiguous responses
+after administrator demotion. The [named tests passed](../../reports/g2-integration-delta-2026-12-27.md#storage-refusal-evidence) at test merge `ad5c645`. Ambiguous responses
 and an independent qualified provider remain open.
 
 CKP-10 at `c8e4799cb` exercises a one-row admin page after later D1 and D4
@@ -15523,3 +15523,19 @@ timestamps. At `a619d10e0` the check rejects regressions before combining
 worker results. Hosted Node, Chromium and Go checks remain pending.
 BRW-16 needs installed isolation and revocation. OPS-01 still needs a
 representative uninterrupted 72-hour run.
+
+### 27 December 2026 · Register comparison and verification follow-up
+
+The [eight-area comparison](../../reports/g2-integration-delta-2026-12-27.md#follow-up-through-41f41a2e1)
+found three substantive register edits since `947a585cb`. The next
+citation correction at `5f46872e9` points TST-140 at the fourth upload
+poll and TST-004 at nil-safe display handling. The former references
+included blank endpoints. It also corrects the A1 and A2 route references,
+Android checks and soak measurements. No severity or status changed.
+
+The [replacement unit job](https://github.com/Shapehost/shapebox/actions/runs/52084377423/job/161048365785)
+for `a85062765` passed the audit and machines packages on test merge
+`fca8eee`. That job predates the shared checkpoint cadence change.
+At `6f1121c48` the hosted soak step requires named passes for
+`TestSharedCheckpointCoverage` and `TestCheckpointGapOption`.
+The updated checks await execution.
