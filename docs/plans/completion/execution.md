@@ -14165,3 +14165,18 @@ membership changes, installed issuer custody and teardown remain held.
 
 On `a4040f2bd` the machines PostgreSQL job 160892238587 passed,
 bringing the total to 22 successes and one skipped infrastructure check.
+
+## Qualified HTTPS transport
+
+The [private exchange](../../design/teardown-freshness.md#private-qualified-https-exchange)
+at `ba37d9b8d` requires the original state root and lock, including
+when a replacement directory contains the old lock. Independent review
+identified that an in-memory certificate alone could survive replacement
+of the identity file. The client now also checks the file and digest.
+The issuer retains a separate request copy across its signing callback.
+
+The joint workflow at `d00c580ae` requires 20 client cases, nine state
+continuity cases and eight client and handler interoperability cases
+under the race detector. Hosted results remain pending. The handler
+and precomputed answer are separate from installed provisioning.
+No issuer route, lab access or gate approval follows.

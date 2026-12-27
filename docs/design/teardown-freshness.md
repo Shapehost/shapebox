@@ -1788,3 +1788,27 @@ its own message copy. The outer walk still verifies freshness. A matching
 request alone establishes neither custody nor authorization. The exchange
 callback needs independent transport authentication and bounded reads.
 No installed endpoint or removal command is enabled.
+
+### Private qualified HTTPS exchange
+
+The [node transport](../../internal/nodeclient/paired_challenge.go)
+uses the installed TLS identity on one bounded HTTP/1.1 POST. The server
+must request the client certificate during TLS 1.3 negotiation. The
+client checks its state root, held lock, canonical identity bytes and
+revocation marker before and after the request. An in-flight identity
+change invalidates the response. The caller must still check the
+settled client, deadline and signature against independent pins.
+
+The [qualified handler](../../internal/machines/teardown_inventory_paired_http.go)
+requires a verified chain, the selected node URI and exact leaf digest.
+It accepts a single matching qualified request, reconstructs the issuer
+from held custody and verifies the detached signature before replying.
+The handler has no registered route. The node must never receive the
+administrator sessions or issuer files. History refresh needs its own
+authorized source. Keep the installation blocked until transport,
+supervisor provisioning and recovery evidence are verified together.
+
+The Linux interoperability fixture uses a real test certificate and a
+precomputed answer for one nonce. The separate restart fixture exercises
+the database and custody checks. Neither proves an installed exchange,
+continuous exclusion or authority to change the retained records.
