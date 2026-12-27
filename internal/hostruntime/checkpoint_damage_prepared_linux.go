@@ -16,8 +16,10 @@ import (
 )
 
 type damageRecordPin struct {
-	Object ObjectIdentity `json:"object"`
-	SHA256 string         `json:"sha256"`
+	ModifiedNS int64          `json:"modified_ns"`
+	ChangedNS  int64          `json:"changed_ns"`
+	Object     ObjectIdentity `json:"object"`
+	SHA256     string         `json:"sha256"`
 }
 
 type damagePrepared struct {
@@ -31,7 +33,7 @@ type damagePrepared struct {
 
 func damagePin(st unix.Stat_t, raw []byte) damageRecordPin {
 	h := sha256.Sum256(raw)
-	return damageRecordPin{Object: ObjectIdentity{Device: uint64(st.Dev), Inode: st.Ino}, SHA256: hex.EncodeToString(h[:])}
+	return damageRecordPin{ModifiedNS: st.Mtim.Nano(), ChangedNS: st.Ctim.Nano(), Object: ObjectIdentity{Device: uint64(st.Dev), Inode: st.Ino}, SHA256: hex.EncodeToString(h[:])}
 }
 
 func readDamageRecord(j *os.File, name string) ([]byte, damageRecordPin, error) {

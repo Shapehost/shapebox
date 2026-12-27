@@ -101,7 +101,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			}); err != nil || !used {
 				t.Fatal("pinned fixture clone", err)
 			}
-			t.Run("prepared_restart", func(t *testing.T) { checkDamagePreparedRestart(t, dest, recovery) })
+			t.Run("prepared_restart", func(t *testing.T) { checkDamagePreparedRestart(t, dest, recovery, kind) })
 			if kind == "checkpoint" {
 				err = f.fleet.withAuthorizedDamagePair(ctx, recovery, f.sameBoot, trust, grant, func(call context.Context, dir int, pins [2]coldDiskPin, authorized func() error) error {
 					return interruptedDamageAllocation(t, call, dir, pins, recovery, authorized)
@@ -341,7 +341,7 @@ func interruptedDamageAllocation(t *testing.T, ctx context.Context, dir int, pin
 }
 
 // Reopen after every descriptor used by the allocator has been closed.
-func checkDamagePreparedRestart(t *testing.T, dest string, cmd CheckpointDamageRecoveryCommand) {
+func checkDamagePreparedRestart(t *testing.T, dest string, cmd CheckpointDamageRecoveryCommand, kind string) {
 	t.Helper()
 	id := cmd.Candidate.Identity.OperationID
 	m := cmd.Candidate.Fence.Command.Resume().Manifest
@@ -399,7 +399,8 @@ func checkDamagePreparedRestart(t *testing.T, dest string, cmd CheckpointDamageR
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{filepath.Join(journal, "directories.json"), filepath.Join(journal, "root.ext4.created.json"), filepath.Join(jail, checkpoint.DataFileName)} {
+	check(true)
+	replaceFile := func(name string) {
 		raw, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -416,7 +417,17 @@ func checkDamagePreparedRestart(t *testing.T, dest string, cmd CheckpointDamageR
 		check(false)
 		move(held, name)
 	}
+	replaceFile(filepath.Join(jail, checkpoint.DataFileName))
 	check(true)
-	changeIntegrityByte(t, filepath.Join(jail, checkpoint.RootFileName))
-	check(false)
+	switch kind {
+	case "checkpoint":
+		replaceFile(filepath.Join(journal, "directories.json"))
+	case "legacy":
+		replaceFile(filepath.Join(journal, "root.ext4.created.json"))
+	case "owner_incident":
+		changeIntegrityByte(t, filepath.Join(jail, checkpoint.RootFileName))
+		check(false)
+	default:
+		t.Fatal("unknown recovery fixture")
+	}
 }
