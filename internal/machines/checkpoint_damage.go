@@ -268,6 +268,7 @@ type CheckpointDamageFenceSummary struct {
 	RequestedAt         time.Time  `json:"requested_at"`
 	CompletedAt         *time.Time `json:"completed_at,omitempty"`
 	DeletionOperationID string     `json:"deletion_operation_id,omitempty"`
+	RecoveryOperationID string     `json:"recovery_operation_id,omitempty"`
 }
 
 // CheckpointDamageDiagnoses is the platform operator's read of the recorded
@@ -363,6 +364,9 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 		if completed.Valid {
 			at := completed.Time.UTC()
 			f.CompletedAt, f.State = &at, "fenced"
+		}
+		if stored.recoveryOperation != "" {
+			f.State, f.RecoveryOperationID = "recovery_pending", stored.recoveryOperation
 		}
 		if f.DeletionOperationID != "" {
 			f.State, f.QuotaAttribution = "awaiting_operator_disposal", "platform"

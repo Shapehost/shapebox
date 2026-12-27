@@ -1,0 +1,146 @@
+//go:build integration
+
+package machines
+
+import (
+	"context"
+	"crypto/x509"
+	"database/sql"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/shapehost/shapebox/internal/checkpoint"
+	"github.com/shapehost/shapebox/internal/enrollment"
+	"github.com/shapehost/shapebox/internal/hostruntime"
+)
+
+func TestCheckpointDamageRecoveryAdmission(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	damageFenceCapable(t, ctx, db, current.NodeID, true)
+	q, _, err := s.CheckpointDamageProbe(ctx, cert, current.OperationID, current.SHA256())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := damageObservationFor(q)
+	o.Diagnosis = damageDiagnosisKind(t, q.Resume.Manifest, q.Trigger, q.IssuedAt, "d4")
+	bindCandidateJournal(t, ctx, db, &o.Diagnosis)
+	if _, _, err = s.ObserveCheckpointDamage(ctx, cert, o); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.FenceCheckpointDamage(ctx, "operator", execProject, current.MachineID, "incident"); err != nil {
+		t.Fatal(err)
+	}
+	_, receipt := completeDamageFence(t, s, ctx, cert, false)
+	checkDamageCandidate(t, s, ctx, db, current, receipt, checkpoint.DamageSourceOwnerDisks)
+
+	checkReservedDamageRecovery(t, s, db, ctx, cert, current, receipt, checkpoint.DamageSourceOwnerDisks)
+}
+
+func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, current Command, receipt hostruntime.CheckpointDamageFenceResult, source string) {
+	t.Helper()
+	request := damageRecoveryRequest{MachineID: current.MachineID, FenceOperationID: receipt.Command.OperationID, Source: source, AcknowledgeProcessLoss: true}
+	reserve := func(store *Store) (string, bool, error) {
+		return store.reserveDamageRecovery(ctx, "operator", execProject, "recover", request)
+	}
+	checkUsage := func(pending bool) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		want := Quota{Machines: 1, DiskMiB: 768 + 1728}
+		if pending {
+			want.VCPUs, want.MemoryMiB = 1, 768
+			want.DiskMiB += 768
+		}
+		p, err := projectQuotaUsage(ctx, tx, execProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := usage(ctx, tx, "node_id", current.NodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fleet, err := usageWhere(ctx, tx, "TRUE")
+		if err != nil || p != want || n != want || fleet != want {
+			t.Fatal("recovery holds", p, n, fleet, want, err)
+		}
+	}
+	checkUsage(false)
+	for _, commit := range []bool{false, true, true} {
+		if id, replay, e := reserve(unconfirmedRelease(t, ctx, s, commit)); !errors.Is(e, errReleaseCommit) || id != "" || replay {
+			t.Fatal("unconfirmed admission", id, replay, e)
+		}
+		checkUsage(commit)
+	}
+	op, replay, err := reserve(s)
+	if err != nil || !replay || !commandID.MatchString(op) {
+		t.Fatal("confirmed replay", err)
+	}
+	if again, replayed, e := reserve(s); e != nil || !replayed || again != op {
+		t.Fatal("replay changed", e)
+	}
+	if _, _, e := s.reserveDamageRecovery(ctx, "viewer", execProject, "recover", request); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("replay without role", e)
+	}
+	other := request
+	other.FenceOperationID = current.OperationID
+	if _, _, e := s.reserveDamageRecovery(ctx, "operator", execProject, "recover", other); !errors.Is(e, ErrConflict) {
+		t.Fatal("changed request", e)
+	}
+	if _, _, e := s.reserveDamageRecovery(ctx, "operator", execProject, "second", request); !errors.Is(e, ErrConflict) {
+		t.Fatal("second admission", e)
+	}
+	if _, _, e := s.DeleteCheckpointMachine(ctx, "operator", execProject, current.MachineID, "delete"); !errors.Is(e, ErrConflict) {
+		t.Fatal("delete during recovery", e)
+	}
+	if next, e := s.NextCommand(ctx, cert); e != nil || next != nil {
+		t.Fatal("generic dispatch", e)
+	}
+	list, e := s.List(ctx, "operator", execProject)
+	if e != nil || len(list) != 1 || list[0].CurrentOperationID != current.OperationID || list[0].LifecycleOperationID != op || list[0].CheckpointDamage == nil || list[0].CheckpointDamage.DeleteAvailable || list[0].CheckpointDamage.State != "recovery_pending" {
+		t.Fatal("pending state", e)
+	}
+	var events, audits, owners int
+	var public string
+	err = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM outbox_events WHERE operation_id=o.id AND event_type='operation.requested'),
+(SELECT count(*) FROM audit_events WHERE operation_id=o.id AND action='checkpoint.cold_recover'),
+(SELECT count(*) FROM machine_incarnations WHERE operation_id=o.id),
+o.desired_state::text||(SELECT payload::text FROM outbox_events WHERE operation_id=o.id AND event_type='operation.requested')
+FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, &owners, &public)
+	if err != nil || events != 1 || audits != 1 || owners != 0 || strings.Contains(public, "inode") || strings.Contains(public, receipt.SHA256()) {
+		t.Fatal("admission evidence", events, audits, owners, err)
+	}
+	var pg interface{ SQLState() string }
+	if _, err = db.ExecContext(ctx, `UPDATE checkpoint_damage_fences SET recovery_sha256=repeat('0',64) WHERE recovery_operation_id=$1`, op); !errors.As(err, &pg) || pg.SQLState() != "23514" {
+		t.Fatal("mutable recovery", err)
+	}
+	checkUsage(true)
+	counts, err := s.ObservabilitySnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, h := range counts.Holds {
+		if h.Kind == "cold_source" {
+			seen = h.Count == 1 && h.DiskMiB == 768
+		}
+	}
+	if !seen {
+		t.Fatal("missing recovery hold")
+	}
+	_, err = enrollment.NewStore(db, nil).RevokeNode(ctx, "admin", current.NodeID, enrollment.RevokeRequest{})
+	var refused *enrollment.CheckpointHoldsError
+	if !errors.As(err, &refused) {
+		t.Fatal("revoke with active holds", err)
+	}
+	for _, h := range refused.Holds {
+		if h.Kind == "cold_source" && h.Count == 1 && h.DiskMiB == 768 {
+			return
+		}
+	}
+	t.Fatal("revoke missed recovery hold")
+}
