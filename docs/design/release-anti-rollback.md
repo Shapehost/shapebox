@@ -137,8 +137,8 @@ The floor is the highest epoch that has run.
   `service-upgrade-pending.json` (INS-01 §3.7) exists without the outcome `completed`, the
   agent checks but does not raise. It raises on the first heartbeat cycle that finds no
   pending record, or a valid terminal record (stage 14, after health stage 2).
-  An outcome alone cannot close the window. The node checks the file and all three
-  digests again before publication if the marker is present. With no
+  An outcome alone cannot close the window. The node rechecks the marker file properties
+  and the format of all three digests before publication if the marker is present. With no
   pending record, for a fresh install or a binary swapped by hand, that is the first start.
 - The node agent and helper are one executable, but only the node agent reads the file. The
   helper still starts. A helper without a running node agent gets no grants.
