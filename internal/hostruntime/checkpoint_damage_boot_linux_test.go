@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,6 +105,7 @@ func checkDamageBoot(t *testing.T, action context.Context, f damageFenceFixture,
 	}
 	path := filepath.Join(launch.p.Workspace, damageAllocationJournal, "completed.json")
 	raw, readErr := os.ReadFile(path)
+	sourceRaw, sourceErr := os.ReadFile(filepath.Join(filepath.Dir(f.journal()), damageWitnessName))
 	if kind == "launch_boot" || kind == "launch_boot_afterstamp" {
 		if err != nil || child.fences != 0 || child.inspections == 0 || child.identities == 0 ||
 			!f.fleet.damageResultMatchesClaim(result, launch.claim) || result.Runtime != child.startup.Runtime ||
@@ -114,6 +116,10 @@ func checkDamageBoot(t *testing.T, action context.Context, f damageFenceFixture,
 		var b damageStartupBinding
 		if e != nil || decode(bound, &b) != nil || pin != launch.bound || !pin.valid() || b.ResultSHA256 != result.SHA256() || b.Started.SHA256 != snapshotHash(result.Status) || b.Intent.SHA256 != snapshotHash(damageHistoryIntent(result.Status)) {
 			t.Fatal("unbound history", e)
+		}
+		var witness damageSourceWitness
+		if sourceErr != nil || decode(sourceRaw, &witness) != nil || witness.Version != 1 || witness.CommandSHA256 != cmd.SHA256() || witness.ResultSHA256 != result.SHA256() || witness.Binding != pin || witness.Target != b.Workspace || witness.Claim.SHA256 != snapshotHash(launch.claim) || !witness.Source.Valid() || !witness.Fleet.Valid() || !witness.Journal.Valid() {
+			t.Fatal("source witness mismatch", sourceErr)
 		}
 		history, e := openPrivateJournalBeneath(launch.root, persistentJournalName)
 		if e != nil {
@@ -139,7 +145,15 @@ func checkDamageBoot(t *testing.T, action context.Context, f damageFenceFixture,
 	if launch.bound.valid() || launch.completed {
 		t.Fatal("accepted ambiguous binding")
 	}
-	if kind == "launch_boot_dirsync" || kind == "launch_boot_bound_sync" || kind == "launch_boot_missing_started" || kind == "launch_boot_replaced_started" {
+	sourceFailure := strings.HasPrefix(kind, "launch_boot_source_")
+	if sourceFailure {
+		if sourceErr != nil || (len(sourceRaw) == 0) != (kind == "launch_boot_source_sync") {
+			t.Fatal("unexpected source residue", sourceErr)
+		}
+	} else if !os.IsNotExist(sourceErr) {
+		t.Fatal("early source publication", sourceErr)
+	}
+	if sourceFailure || kind == "launch_boot_dirsync" || kind == "launch_boot_bound_sync" || kind == "launch_boot_missing_started" || kind == "launch_boot_replaced_started" {
 		var stored CheckpointDamageRecoveryResult
 		if readErr != nil || decode(raw, &stored) != nil || !f.fleet.damageResultMatchesClaim(stored, launch.claim) ||
 			stored.Runtime != child.startup.Runtime || stored.Status.GuestBootID != child.startup.Status.GuestBootID {

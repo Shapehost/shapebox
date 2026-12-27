@@ -64,6 +64,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 	var target Profile
 	var exit checkpoint.ExitProof
 	var first snapshot
+	var witnessPin damageRecordPin
 	id := cmd.Candidate.Identity.OperationID
 	check := func(call context.Context, stage *damageFleetStage) error {
 		if err := call.Err(); err != nil {
@@ -106,7 +107,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 			return err
 		}
 		defer ws.Close()
-		if !sameColdDirectory(int(m.lock.Fd()), int(ws.Fd())) {
+		if !sameColdDirectory(int(m.lock.Fd()), int(ws.Fd())) || checkDamageWitness(ws, witnessPin) != nil {
 			return ErrRecoveryRequired
 		}
 		j, err := openCheckpointJournalIn(int(ws.Fd()), m.p.Workspace)
@@ -187,10 +188,11 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 					return err
 				}
 			}
+			stageFor := func(verify func() error) *damageFleetStage { return &damageFleetStage{id, root, verify} }
 			validate := func(ctx context.Context, spawn *damageSpawnCheck) error {
 				var stage *damageFleetStage
 				if spawn != nil {
-					stage = &damageFleetStage{id, root, func() error { return pinned(spawn) }}
+					stage = stageFor(func() error { return pinned(spawn) })
 				}
 				if err := ctx.Err(); err != nil {
 					return err
@@ -306,6 +308,39 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 			attempt.claim = reserved
 			attempt.check = authorized
 			attempt.verify = verify
+			// The observed completion time has already been checked. A late
+			// cancellation cannot revoke that event or interrupt its recording.
+			attempt.witness = func(bound damageRecordPin, result string, verifyTarget func() error) error {
+				return f.withDamageFleetLock(func() error {
+					ctx := context.WithoutCancel(call)
+					stage := stageFor(verifyTarget)
+					recheck := func() error {
+						if !damageLockHeld(m.lock) || !damageLockHeld(attempt.lock) || recoveryAdmissionFence(m.p) != nil || recoveryAdmissionFence(target) != nil {
+							return ErrRecoveryRequired
+						}
+						if err := check(ctx, stage); err != nil {
+							return err
+						}
+						return verifyTarget()
+					}
+					if witnessPin.valid() || !bound.valid() || !digestPattern.MatchString(result) {
+						return ErrRecoveryRequired
+					}
+					if err := recheck(); err != nil {
+						return err
+					}
+					record := damageSourceWitness{Version: 1, Fleet: first.fleet, Source: first.owner, Journal: first.journal, Target: first.target, Claim: first.record, Binding: bound, CommandSHA256: hash, ResultSHA256: result}
+					pin, err := writeDamagePin(m.lock, damageWitnessName, record)
+					if err != nil {
+						return err
+					}
+					witnessPin = pin
+					if err = recheck(); err != nil {
+						return err
+					}
+					return checkDamageWitness(m.lock, pin)
+				})
+			}
 			if err = handoff.use(action, attempt); err != nil {
 				return err
 			}

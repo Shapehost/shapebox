@@ -19,7 +19,7 @@ import (
 )
 
 func TestCheckpointDamageCandidate(t *testing.T) {
-	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest", "launch", "launch_missing_manifest", "launch_staged", "launch_staged_missing_manifest", "launch_boot", "launch_boot_error", "launch_boot_invalid", "launch_boot_sync", "launch_boot_alloc", "launch_boot_executable", "launch_boot_containment", "launch_boot_dirsync", "launch_boot_afterstamp", "launch_boot_bound_sync", "launch_boot_missing_started", "launch_boot_replaced_started", "launch_file", "launch_directory", "launch_replaced", "after_claim", "after_workspace", "replace_claim", "fake_route"} {
+	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest", "launch", "launch_missing_manifest", "launch_staged", "launch_staged_missing_manifest", "launch_boot", "launch_boot_error", "launch_boot_invalid", "launch_boot_sync", "launch_boot_alloc", "launch_boot_executable", "launch_boot_containment", "launch_boot_dirsync", "launch_boot_afterstamp", "launch_boot_source_sync", "launch_boot_source_dirsync", "launch_boot_source_replaced", "launch_boot_source_binding", "launch_boot_source_disk", "launch_boot_bound_sync", "launch_boot_missing_started", "launch_boot_replaced_started", "launch_file", "launch_directory", "launch_replaced", "after_claim", "after_workspace", "replace_claim", "fake_route"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			f := newDamageFenceFixture(t, false)
@@ -884,6 +884,23 @@ func checkDamageCapacity(t *testing.T, f damageFenceFixture, peer string, missin
 				t.Fatal("claim after refusal", label, err)
 			}
 		}
+		// A surviving source record also blocks a new allocation if
+		// the old target and claim are both missing.
+		witness := filepath.Join(filepath.Dir(f.journal()), damageWitnessName)
+		if e := os.WriteFile(witness, nil, 0600); e != nil {
+			t.Fatal(e)
+		}
+		refuse("orphaned startup witness", ErrRecoveryRequired)
+		entries, e := fleet.entries()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = fleet.routeIdentityAt(nil, entries, strings.Repeat("a", 32)); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("released missing claim", e)
+		}
+		if e = os.Remove(witness); e != nil {
+			t.Fatal(e)
+		}
 		fleet.checkpointActivities[peer] = &fleetCheckpointActivity{}
 		refuse("busy peer", ErrBusy)
 		delete(fleet.checkpointActivities, peer)
@@ -1192,7 +1209,7 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 	if kind != "" {
 		call, cancel := context.WithCancel(ctx)
 		defer cancel()
-		armed, completed := false, false
+		armed, completed, witnessed := false, false, false
 		func() {
 			prior := durableHook
 			defer func() { durableHook = prior }()
@@ -1238,6 +1255,49 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 						}
 					}
 				}
+				if completed && op.Kind == "fsync" && op.Label == "exclusive:"+damageWitnessName {
+					witnessed = true
+					switch kind {
+					case "launch_boot_source_sync":
+						return fault
+					case "launch_boot_source_binding", "launch_boot_source_disk":
+						path := filepath.Join(target.Workspace, damageAllocationJournal, "bound.json")
+						if kind == "launch_boot_source_disk" {
+							path = filepath.Join(target.Workspace, filepath.Join(coldDiskComponents(cmd.Candidate.Identity.OperationID)...), checkpoint.DataFileName)
+						}
+						if e := os.Rename(path, path+".held"); e != nil {
+							t.Fatal(e)
+						}
+						if kind == "launch_boot_source_binding" {
+							data, e := os.ReadFile(path + ".held")
+							if e != nil {
+								t.Fatal(e)
+							}
+							if e = os.WriteFile(path, data, 0600); e != nil {
+								t.Fatal(e)
+							}
+							if e = os.Remove(path + ".held"); e != nil {
+								t.Fatal(e)
+							}
+						}
+					}
+				}
+				if witnessed && kind == "launch_boot_source_replaced" && op.Kind == "dirfsync" {
+					path := filepath.Join(filepath.Dir(f.journal()), damageWitnessName)
+					data, e := os.ReadFile(path)
+					if e != nil {
+						t.Fatal(e)
+					}
+					if e = os.WriteFile(path+".replacement", data, 0600); e != nil {
+						t.Fatal(e)
+					}
+					if e = os.Rename(path+".replacement", path); e != nil {
+						t.Fatal(e)
+					}
+				}
+				if witnessed && kind == "launch_boot_source_dirsync" && op.Kind == "dirfsync" {
+					return fault
+				}
 				if completed && kind == "launch_boot_dirsync" && op.Kind == "dirfsync" && op.Label == "dir:"+damageAllocationJournal {
 					return fault
 				}
@@ -1248,6 +1308,9 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 			}
 			err = fleet.inspectPreparedDamage(call, cmd, f.sameBoot, h)
 		}()
+		if strings.HasPrefix(kind, "launch_boot_source_") && !witnessed {
+			t.Fatal("missed source publication")
+		}
 		if kind == "launch_boot_afterstamp" && (!completed || !errors.Is(call.Err(), context.Canceled) || ctx.Err() != nil) {
 			t.Fatal("completion barrier did not cancel just the active request")
 		}
@@ -1257,9 +1320,9 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 		case "launch_file", "launch_directory":
 			wantUses = 0
 			want = fault
-		case "launch_boot_missing_started", "launch_boot_replaced_started", "launch_replaced", "launch_boot_invalid", "launch_boot_alloc", "launch_boot_executable", "launch_boot_containment":
+		case "launch_boot_source_replaced", "launch_boot_source_binding", "launch_boot_source_disk", "launch_boot_missing_started", "launch_boot_replaced_started", "launch_replaced", "launch_boot_invalid", "launch_boot_alloc", "launch_boot_executable", "launch_boot_containment":
 			want = ErrRecoveryRequired
-		case "launch_boot_bound_sync", "launch_boot_error", "launch_boot_sync", "launch_boot_dirsync":
+		case "launch_boot_source_sync", "launch_boot_source_dirsync", "launch_boot_bound_sync", "launch_boot_error", "launch_boot_sync", "launch_boot_dirsync":
 			want = fault
 		}
 		if !armed || !errors.Is(err, want) || calls != 1 || uses != wantUses {
@@ -1309,6 +1372,14 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 	}
 	run(ctx, nil, ErrBusy, 0)
 	lock.Close()
+	witnessPath := filepath.Join(filepath.Dir(f.journal()), damageWitnessName)
+	if e := os.WriteFile(witnessPath, nil, 0600); e != nil {
+		t.Fatal(e)
+	}
+	run(ctx, nil, ErrRecoveryRequired, 0)
+	if e := os.Remove(witnessPath); e != nil {
+		t.Fatal(e)
+	}
 	run(ctx, func() { revoked = true }, executiongrant.ErrInvalid, 1)
 	revoked = false
 	canceled, cancel := context.WithCancel(ctx)

@@ -6,6 +6,8 @@ import (
 
 const damageAllocationJournal = "checkpoint-damage-recovery"
 
+const damageWitnessName = "checkpoint-damage-witness.json"
+
 const damageClaimSuffix = ".damage-recovery-claim.json"
 
 // A claim is an unresolved reservation. It cannot authorize a boot or

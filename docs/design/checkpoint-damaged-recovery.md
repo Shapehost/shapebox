@@ -1385,3 +1385,20 @@ A complete target record can survive a failed sync. Publication still
 requires a separate source record identifying that exact target record,
 a current source claim and a fresh observation of the owned child.
 A restarted helper must never infer ownership from history alone.
+
+### Source confirmation of a held startup
+
+Write `checkpoint-damage-witness.json` once under the original disk
+owner. The record identifies the fleet, source, source journal and
+target directories, the source claim and the target binding. It carries
+the recovery command and result digests. Both lifecycle locks remain
+held while the fleet checks the reservation, capacity, fence, route
+history, retained disk identities and startup records before and after
+the write. Disk content and timestamps can change during guest startup.
+
+A missing claim alongside a surviving witness prevents allocation.
+Even an empty witness prevents another grant. Reboot inventory reports
+the damage hold. A complete record can remain when directory sync fails
+or the child is fenced. Keep the records and both workspaces. A route
+still requires evidence of a current live owner. Recovery after a helper
+restart cannot backfill a missing witness or assume a child is alive.

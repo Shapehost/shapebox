@@ -110,7 +110,7 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 			return SuspendResult{}, err
 		}
 		defer unix.Close(live)
-		if !sameColdDirectory(live, int(m.lock.Fd())) {
+		if !sameColdDirectory(live, int(m.lock.Fd())) || checkDamageWitness(m.lock, damageRecordPin{}) != nil {
 			return SuspendResult{}, ErrRecoveryRequired
 		}
 		g, err := readCheckpointDamageProjection(call, m.p, resume)

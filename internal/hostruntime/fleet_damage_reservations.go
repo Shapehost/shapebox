@@ -100,6 +100,9 @@ func (f *PersistentFleet) damageReservationAt(fleet *os.File, owner string, entr
 		return nil, ErrRecoveryRequired
 	}
 	if name == "" {
+		if _, err := lstatJournalAt(ws, damageWitnessName); !os.IsNotExist(err) {
+			return nil, ErrRecoveryRequired
+		}
 		return nil, nil
 	}
 	raw, err := j.read(name, true)

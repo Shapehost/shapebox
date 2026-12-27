@@ -83,11 +83,17 @@ func (l *damageLaunch) bindStartup(r CheckpointDamageRecoveryResult, proof *dama
 	if err != nil {
 		return err
 	}
-	if err = l.verifyBinding(b, r, proof, original, 10); err != nil {
-		return err
+	verify := func() error {
+		if err := l.verifyBinding(b, r, proof, original, 10); err != nil {
+			return err
+		}
+		if _, got, e := readDamageRecord(l.journal, "bound.json"); e != nil || got != pin {
+			return ErrRecoveryRequired
+		}
+		return l.checkStartedDisks()
 	}
-	if _, got, e := readDamageRecord(l.journal, "bound.json"); e != nil || got != pin {
-		return ErrRecoveryRequired
+	if err = l.witness(pin, b.ResultSHA256, verify); err != nil {
+		return err
 	}
 	l.bound = pin
 	return nil

@@ -27,6 +27,8 @@ type damageLaunch struct {
 	expires                 time.Time
 	check                   func(context.Context) error
 	verify                  func() error
+	witness                 func(damageRecordPin, string, func() error) error
+	dirs                    []int
 	completed               bool
 }
 
@@ -83,8 +85,8 @@ func (f *PersistentFleet) bootPreparedDamage(ctx context.Context, cmd Checkpoint
 	handoff := &preparedDamageHandoff{trust: trust, request: request, preflight: validateProfile}
 	handoff.use = func(action context.Context, l *damageLaunch) error {
 		// Ownership directory plus three records (launched replaces
-		// unspawned), completion, history directory and pair, binding.
-		const journalInodes = 4 + 1 + 3 + 1
+		// unspawned), completion, history directory and pair, binding and source witness.
+		const journalInodes = 4 + 1 + 3 + 2
 		if err := persistentAdmission(l.p, 0, persistentBootInodes(l.p, true)+journalInodes); err != nil {
 			return err
 		}
@@ -108,7 +110,7 @@ func (f *PersistentFleet) bootPreparedDamage(ctx context.Context, cmd Checkpoint
 
 func (f *PersistentFleet) runDamageBoot(action context.Context, l *damageLaunch, start damageBootStart) (out CheckpointDamageRecoveryResult, err error) {
 	var zero CheckpointDamageRecoveryResult
-	if l == nil || l.completed || start == nil || l.check == nil || l.verify == nil || !l.claim.valid() || profileHash(l.p) != profileHash(f.ownerProfile(l.claim.Target)) {
+	if l == nil || l.completed || start == nil || l.check == nil || l.verify == nil || l.witness == nil || !l.claim.valid() || profileHash(l.p) != profileHash(f.ownerProfile(l.claim.Target)) {
 		return zero, ErrRecoveryRequired
 	}
 	if err = l.check(action); err != nil {

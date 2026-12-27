@@ -60,6 +60,8 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	"checkpoint-cold-disposal":           RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-launch-recovery":    RecoveryRefusalColdRecoveryHistory,
 	"checkpoint-cold-contained-recovery": RecoveryRefusalColdRecoveryHistory,
+	// A source startup witness alone must keep the owner on hold.
+	damageWitnessName: RecoveryRefusalDamageFence,
 	// Owner-root record files (CKP-06 A0): the snapshot restore and
 	// publication import markers, accepted by slice R1.
 	restoreMarkerName:         "",
@@ -138,8 +140,8 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 	// tenantNetworkReleasedFamily, ...) is joined by identifier, so the
 	// identifier forms are resolved through the package's string constants.
 	joinedName := regexp.MustCompile(`(?:Workspace|workspace|target|source), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
-	madeName := regexp.MustCompile(`(?:checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+|mkdirJournalAt\([a-zA-Z.]+|create\(ws), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
-	constant := regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([a-z][a-z0-9-]*)"\s*$`)
+	madeName := regexp.MustCompile(`(?:writeDamagePin\(m\.lock|checkpointDirectory\([a-zA-Z.]+|Mkdirat\([a-zA-Z.]+|mkdirJournalAt\([a-zA-Z.]+|create\(ws), ([A-Za-z_][A-Za-z0-9_]*)[,)]`)
+	constant := regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([a-z][a-z0-9-]*(?:\.json)?)"\s*$`)
 	alias := regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\s*$`)
 	found := map[string]bool{}
 	constants := map[string]string{}
@@ -180,7 +182,7 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 
 		}
 	}
-	for _, family := range []string{damageAllocationJournal, fleetRetiredRouteFamily, tenantNetworkReleasedFamily, resumeRetirementRefusalFamily, "restore-prepared.json", "publication-import-prepared.json"} {
+	for _, family := range []string{damageWitnessName, damageAllocationJournal, fleetRetiredRouteFamily, tenantNetworkReleasedFamily, resumeRetirementRefusalFamily, "restore-prepared.json", "publication-import-prepared.json"} {
 		if !found[family] {
 			t.Errorf("constant-named family %s not found by the source scan", family)
 		}
@@ -217,7 +219,7 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 }
 
 // TestRebootInventoryRefusesUnadaptedFamiliesByName places each refused
-// family and root context, as an empty directory, in an otherwise valid root
+// family and root context as an empty directory or JSON file in a valid root
 // and requires its typed refusal at exactly that path.
 func TestRebootInventoryRefusesUnadaptedFamiliesByName(t *testing.T) {
 	type place struct{ name, relative, reason string }

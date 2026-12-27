@@ -288,7 +288,7 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 		}
 		return recheck(nil)
 	}
-	attempt := &damageLaunch{root: root, lock: lock, journal: journal, prepared: marker, records: prepared.Records, p: p, jail: jail, pins: pins, compatibility: current}
+	attempt := &damageLaunch{dirs: fds, root: root, lock: lock, journal: journal, prepared: marker, records: prepared.Records, p: p, jail: jail, pins: pins, compatibility: current}
 	return use(attempt, recheck, func(issued, expires time.Time) error {
 		if err := publish(issued, expires); err != nil {
 			return err
