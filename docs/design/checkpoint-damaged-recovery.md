@@ -1713,3 +1713,21 @@ timestamps, the largest shape and all thirteen network counters. Check
 the actual claim before writing and validate the actual startup result
 again after inspection. These checks preserve the historical command
 digest and receipt lookup. Node scheduling and tenant access remain off.
+
+### Node startup handoff
+
+The [one-command dispatcher](../../internal/nodeclient/checkpoint_damage_dispatch.go)
+uses a separate recovery lock. Shutdown waits for its work before
+releasing the state directory. Disk verification and grant requests
+leave lifecycle reconciliation free to dispatch stops. Check for stop
+hints, conflicting results, node identity changes and capacity in both
+journals before calling the helper and on both sides of grant issuance.
+Count pending files and allow for the temporary and final names. Reserve
+accepted journal space for outgoing results still awaiting confirmation.
+
+An observed boot requires another lookup and management handoff. Compare
+the complete result digest before queuing evidence. On a missing or
+changed reply, preserve the original attempt for independent discovery.
+On restart a matching local result suppresses further launch requests.
+Storage alone does not confirm application. The dispatcher has no
+production scheduler pending cleanup and control-plane application.

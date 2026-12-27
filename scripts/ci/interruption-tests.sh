@@ -94,7 +94,7 @@ case "${1:-}" in
     pattern+='|^TestPublication(WorkerStorageFullRedactionAndRetry|StorageFullHeartbeatBudget)$'
     pattern+='|^TestPublication(Collection.*|FullJournalRefusalKeepsCollectionError|RestorePinnedImportRecoveryAndStartGate|RestoreLostSealReportAndLookup|RestoreDelayedTerminal|RestoreTerminalAfterRelease|RestoreTerminalAcknowledgement)$'
     pattern+='|^TestRuntimeReport(StopBinding(Compatible)?|AppliedStopAfterRestart)$'
-    pattern+='|^TestDamage(StartupJournal|StartupDiscovery|StartupSubmission|StartupReceipt|StopJournal|StopReplay|StopDelivery|StopDispatch|StopBinding)$'
+    pattern+='|^TestDamage(RecoveryDispatch|StartupRoom|StartupJournal|StartupDiscovery|StartupSubmission|StartupReceipt|StopJournal|StopReplay|StopDelivery|StopDispatch|StopBinding)$'
     capture=TestSnapshotFailedCaptureAllowsIndependentProgress
     deletion=TestSnapshotDeletionIndependentProgress
     required=(
@@ -132,6 +132,8 @@ case "${1:-}" in
       TestFirstUpgradeHeartbeat/{exchange_before_send,send_error,sync_error_at_file_sync,sync_error_at_directory_sync,missing_sender}
       TestFirstUpgradeHeartbeat/{identity_before_post,identity_after_post}
       TestFirstUpgradeHeartbeat/{identity_changed,identity_missing,identity_replaced}_at_{file,directory}_sync
+      TestDamageRecoveryDispatch{,/valid,/lost,/changed,/unmanaged,/stop,/late_stop,/held,/foreign}
+      TestDamageStartupRoom
       TestDamageStartupJournal
       TestDamageStartupDiscovery
       TestDamageStartupSubmission

@@ -16556,3 +16556,12 @@ classification and witness tests passed. PostgreSQL 16 recovery and the
 headroom checks. Linux CI still needs to exercise the dispatcher against
 an interrupted claim, missing workspace, replaced record, held child and
 damaged journal. No installed guest was started. Release gates remain open.
+
+### 27 December 2026 · Startup handoff checks
+
+Node journal capacity and mutual TLS tests passed three runs under the
+race detector. Linux AMD64 node tests cross-compiled and Linux vet
+passed. The Linux interruption suite now requires restart suppression,
+lost and changed replies, missing management, held and foreign commands
+and stops arriving before or during signing. Execution of those cases
+remains pending in CI. Scheduling stays disabled.
