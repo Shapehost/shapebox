@@ -325,7 +325,7 @@ CKP-06,high,open,S26,L13,G5,../../security/findings-register.md#ckp-06,Pinned qu
 CKP-07,high,open,S26,L13,G5,../../security/findings-register.md#ckp-07,At 22550687c all 20 required results passed. Real boot transition skipped. L13 needs installed replay and retirement evidence.,execution.md#repeated-captures-in-reboot-inventory-on-25-december
 CKP-08,high,open,S27,L18R,G5,../../security/findings-register.md#ckp-08,Remote suspend disabled pending key management. Encrypt before any real guest memory upload. Fencing and second-host proof outstanding.,execution.md#remote-suspend-decision
 CKP-09,high,open,S03,L10,G5,../../security/findings-register.md#ckp-09,Signed head and canonical records tested. Candidate recovery at 9a5333ef7 leaves the node stopped. Installed warm resume across a helper upgrade remains unverified.,execution.md#source-verification
-CKP-10,medium,open,S25,L05,G5,../../security/findings-register.md#ckp-10,Simulated diagnosis and fencing exercised. Storage holds retained and Q10 unresolved.,../../reports/s25-damage-confirmation-2026-12-14.md#recovery-checks
+CKP-10,medium,open,S25,L05,G5,../../security/findings-register.md#ckp-10,Simulated diagnosis and fencing exercised. Q10 requires a separate operator-only hold without automated disposal. Existing records retained.,../../reports/s25-damage-confirmation-2026-12-14.md#recovery-checks
 CKP-11,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-11,verify on impact,
 CKP-12,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-12,verify on impact,
 CKP-13,medium,fixed,G5,,G5,../../security/findings-register.md#ckp-13,verify on impact,
