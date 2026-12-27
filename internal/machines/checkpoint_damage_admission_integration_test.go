@@ -386,14 +386,29 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 			bad.GuestBootID = "31234567-89ab-cdef-0123-456789abcdee"
 			bad.Evidence.GuestBootID = bad.GuestBootID
 			rejectStop(bad)
-			if e := observe("8", status, end); e != nil {
-				t.Fatal("stopped report", e)
+			report := RuntimeObservation{ReportKey: req.OperationID, OperationID: op, CommandSHA256: digest, ObservedAt: end, Status: status}
+			if _, _, e := unconfirmedRelease(t, ctx, s, true).ObserveRuntime(ctx, cert, report); !errors.Is(e, errReleaseCommit) {
+				t.Fatal("lost observation", e)
+			}
+			replayReport := func() {
+				t.Helper()
+				a, replayed, e := s.ObserveRuntime(ctx, cert, report)
+				if e != nil || !replayed || !a.Applied || !a.ReservationsHeld || a.ReportKey != req.OperationID || a.ObservedState != "stopped" {
+					t.Fatal("observation replay", e)
+				}
+			}
+			replayReport()
+			changed := report
+			changed.ObservedAt = end.Add(time.Nanosecond)
+			if _, _, e := s.ObserveRuntime(ctx, cert, changed); !errors.Is(e, ErrConflict) {
+				t.Fatal("changed stop report", e)
 			}
 			checkUsage(t, true)
 			result := StopResult{StopOperationID: req.OperationID, CommandSHA256: digest, Status: status}
 			if _, _, e := unconfirmedRelease(t, ctx, s, true).CompleteStop(ctx, cert, result); !errors.Is(e, errReleaseCommit) {
 				t.Fatal("lost completion", e)
 			}
+			replayReport()
 			if r, replay, e := s.CompleteStop(ctx, cert, result); e != nil || !replay || !r.ComputeReleased || !r.ReservationsHeld {
 				t.Fatal("completion replay", e)
 			}

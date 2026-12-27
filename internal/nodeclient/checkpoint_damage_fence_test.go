@@ -212,7 +212,8 @@ func TestHeartbeatAdvertisesDamageFence(t *testing.T) {
 	}
 }
 
-func TestDamageStopJournal(t *testing.T) {
+func damageStopFixture(t *testing.T) hostruntime.CheckpointDamageRecoveryResult {
+	t.Helper()
 	_, prev := checkpointLifecycleFixture(t)
 	_, f := transitiontest.DamageFence(prev.Command, strings.Repeat("d", 32), strings.Repeat("f4", 16))
 	m := prev.Command.Manifest
@@ -227,6 +228,12 @@ func TestDamageStopJournal(t *testing.T) {
 	runtime := prev.Runtime
 	runtime.OperationID, runtime.CommandSHA256 = v.OperationID, v.CommandSHA256
 	r := hostruntime.CheckpointDamageRecoveryResult{Version: 1, Command: c, Status: v, Runtime: runtime, CurrentCompatibility: m.Compatibility, CompletedAt: v.StartedAt.Add(time.Second), ProcessStateLost: true}
+	return r
+}
+func TestDamageStopJournal(t *testing.T) {
+	r := damageStopFixture(t)
+	c, v := r.Command, r.Status
+	id, m := c.Candidate.Identity, c.Candidate.Fence.Command.Resume().Manifest
 	stop := strings.Repeat("de", 16)
 	s := stopState{Version: 1, OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, StopOperationID: stop}
 	if !validDamageStopState(s, r, stop) || validDamageStopState(s, r, id.AssignmentID) {
