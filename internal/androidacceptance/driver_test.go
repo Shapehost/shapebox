@@ -91,6 +91,7 @@ func TestQualificationPlacement(t *testing.T) {
 	}
 	for _, tc := range []struct{ fault, phase, assertion string }{
 		{"wrong_node", "cold", "M6-01.cold_readiness"},
+		{"fork_delete_drift", "restart", "M6-03.placement"},
 		{"transient_stop_drift", "restart", "M6-01.stop"},
 		{"wrong_generation_fork", "fork", "M6-03.fork_readiness"},
 		{"wrong_generation_restart", "restart", "M6-01.cold_restart_readiness"},
@@ -99,7 +100,7 @@ func TestQualificationPlacement(t *testing.T) {
 		t.Run(tc.fault, func(t *testing.T) {
 			w := newWorld()
 			w.faults["bound_target"], w.faults[tc.fault] = -1, -1
-			if tc.fault == "transient_stop_drift" {
+			if tc.fault == "transient_stop_drift" || tc.fault == "fork_delete_drift" {
 				w.faults[tc.fault] = 1
 			}
 			d := driver(w, 2)
@@ -114,7 +115,7 @@ func TestQualificationPlacement(t *testing.T) {
 			if tc.phase == "cold" && w.machines[r.Identity["machine_id"]].m.ObservedState != "deleted" {
 				t.Fatal("misplaced source left behind")
 			}
-			if tc.phase == "fork" && r.Identity["cold_restart_operation_id"] != "" {
+			if (tc.phase == "fork" || tc.fault == "fork_delete_drift") && r.Identity["cold_restart_operation_id"] != "" {
 				t.Fatal("restarted source after misplaced fork")
 			}
 		})
@@ -262,6 +263,12 @@ func (a fakeAPI) Machine(ctx context.Context, id string) (machines.Machine, erro
 	f, ok := a.w.machines[id]
 	if !ok {
 		return machines.Machine{}, errors.New("absent")
+	}
+	if f.phase == "fork" && f.m.ObservedState == "deleted" && a.w.hit("fork_delete_drift") {
+		pending := f.m
+		pending.ObservedState = "deleting"
+		pending.NodeGenerationSHA256 = hexN(3, 64)
+		return pending, nil
 	}
 	if f.m.ObservedState == "stopped" && a.w.hit("transient_stop_drift") {
 		pending := f.m

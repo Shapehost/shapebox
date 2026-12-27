@@ -940,6 +940,10 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 	}
 	d.source = m
 	d.fork(ctx, sourceIdentity)
+	if d.placementDrift {
+		d.fail("M6-03.placement", "fork inventory", errPlacement)
+		return errStop
+	}
 	// Do not consume a second runtime or extra disk while cleanup is pending.
 	if d.snapshotUnverified || d.forkUnverified || d.forkAdmission.ID != "" || d.snapshotID != "" {
 		return errStop
