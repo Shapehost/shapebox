@@ -610,6 +610,11 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 			t.Logf("cold pair released with detached approvals for %s", t.Name())
 		}
 		review.Signed = *released
+		var serviceAuthority pairedReservationAuthority
+		if cold && !probeOnly {
+			// Retain the authority independently before disclosing the export.
+			serviceAuthority = provisionPairedReservation(t, refresh.expected)
+		}
 		exportSHA = review.ExportSHA256
 		review.PairedRefresh = refresh.expected
 		// Keep the issuer's private export separate from the locked node
@@ -769,9 +774,16 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				// The service wrote a different identity inode. Require three
 				// fresh walks before accepting its separate locked review.
 				// The issuer fixes every field except the fresh nonce.
-				session, err := newPairedServiceSession(ctx, refresh.expected, *review.Qualified, [32]byte(refreshKey))
+				session, reservation, err := serviceAuthority.reserve(ctx, refresh.expected, *review.Qualified, [32]byte(refreshKey))
 				if err != nil {
 					t.Fatal("opening service comparison", err)
+				}
+				defer reservation.close()
+				requireReservation := func() {
+					t.Helper()
+					if !reservation.intact() {
+						t.Fatal("lost service export reservation")
+					}
 				}
 				clientReview := qualifiedPlanReview{pin: enrolled.pin, client: *review.Qualified}
 				var selected restartInput
@@ -788,7 +800,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 					var message []byte
 					signed := false
 					signOnce := func(call context.Context, b []byte) ([]byte, error) {
-						if signed || message == nil || !bytes.Equal(b, message) || !pairedCustodyLive(call) {
+						if signed || message == nil || !bytes.Equal(b, message) || !pairedCustodyLive(call) || !reservation.intact() {
 							return nil, ErrConflict
 						}
 						signed = true
@@ -846,6 +858,8 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				// Keep the wider replay ledger covering earlier issuance as well.
 				serviceResponse := func(purpose teardownproof.QualifiedPurpose) []byte {
 					t.Helper()
+					requireReservation()
+					defer requireReservation()
 					if direct {
 						return directResponse(purpose)
 					}
@@ -976,6 +990,10 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				} else {
 					send(proof)
 					t.Log("verified supervisor approval across separate review and pre-apply issuer restarts")
+				}
+				requireReservation()
+				if reopened, held, err := serviceAuthority.reserve(ctx, refresh.expected, *review.Qualified, [32]byte(refreshKey)); err != ErrConflict || reopened != nil || held != nil {
+					t.Fatal("reopened spent service export")
 				}
 				t.Log("matched nine canonical history requests and two purpose-bound service requests")
 				t.Log("fresh pre-apply issuer completed six custody processes and ten witness comparisons")

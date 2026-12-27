@@ -23,17 +23,18 @@ type serviceReviewBinding struct {
 // review it and three before the final comparison. Only the supervisor
 // can admit either plan phase. There is no apply operation here.
 type pairedServiceSession struct {
-	mu        sync.Mutex
-	self      *pairedServiceSession
-	opening   context.Context
-	expected  teardownproof.PairedRevalidation
-	client    teardownproof.QualifiedClient
-	key       [32]byte
-	binding   serviceReviewBinding
-	phase     teardownproof.QualifiedPurpose
-	seen      [11][32]byte
-	completed int
-	failed    bool
+	mu          sync.Mutex
+	self        *pairedServiceSession
+	reservation *pairedPrivateFile
+	opening     context.Context
+	expected    teardownproof.PairedRevalidation
+	client      teardownproof.QualifiedClient
+	key         [32]byte
+	binding     serviceReviewBinding
+	phase       teardownproof.QualifiedPurpose
+	seen        [11][32]byte
+	completed   int
+	failed      bool
 }
 
 func newPairedServiceSession(ctx context.Context, e teardownproof.PairedRevalidation, c teardownproof.QualifiedClient, key [32]byte) (*pairedServiceSession, error) {
@@ -46,7 +47,7 @@ func newPairedServiceSession(ctx context.Context, e teardownproof.PairedRevalida
 }
 
 func (s *pairedServiceSession) live() bool {
-	if s == nil || s.self != s || s.failed || !pairedCustodyLive(s.opening) {
+	if s == nil || s.self != s || s.failed || (s.reservation != nil && !s.reservation.intact()) || !pairedCustodyLive(s.opening) {
 		return false
 	}
 	e := s.expected
