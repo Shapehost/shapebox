@@ -83,6 +83,7 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 		}
 	}
 	reject(`UPDATE checkpoint_damage_fences SET recovery_source_disk_mib=768 WHERE operation_id=$1`, request.FenceOperationID)
+	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at=clock_timestamp() WHERE operation_id=$1`, request.FenceOperationID)
 	lost := source == checkpoint.DamageSourceOwnerDisks
 	faults := []bool{false}
 	if lost {
@@ -214,8 +215,30 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	setDisk(charged - 1)
 	refuse(s, cert, op, digest, ErrNoCapacity)
 	setDisk(original)
-	for _, committed := range []bool{false, true} {
-		refuse(unconfirmedRelease(t, ctx, s, committed), cert, op, digest, errReleaseCommit)
+	readFirst := func() sql.NullTime {
+		t.Helper()
+		var first sql.NullTime
+		if err := db.QueryRowContext(ctx, `SELECT recovery_authorized_at FROM checkpoint_damage_fences WHERE recovery_operation_id=$1 AND recovery_sha256=$2`, op, digest).Scan(&first); err != nil {
+			t.Fatal(err)
+		}
+		return first
+	}
+	if readFirst().Valid {
+		t.Fatal("refusal recorded as authorization")
+	}
+	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at=clock_timestamp()+interval '1 day' WHERE recovery_operation_id=$1`, op)
+	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at='-infinity' WHERE recovery_operation_id=$1`, op)
+	refuse(unconfirmedRelease(t, ctx, s, false), cert, op, digest, errReleaseCommit)
+	if readFirst().Valid {
+		t.Fatal("authorization survived rollback")
+	}
+	var first sql.NullTime
+	if lost {
+		refuse(unconfirmedRelease(t, ctx, s, true), cert, op, digest, errReleaseCommit)
+		first = readFirst()
+		if !first.Valid || first.Time.Before(delivered.Recovery.Candidate.IssuedAt) {
+			t.Fatal("lost commit did not record first authorization")
+		}
 	}
 	// Model freshness expiring between the earlier candidate check and
 	// signing without relying on sleeps or the wall clock in the runner.
@@ -239,6 +262,15 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	g, e := s.authorizeDamageRecovery(ctx, cert, op, digest)
 	if e != nil || g.Payload.ExpiresAt.Sub(g.Payload.IssuedAt) != 30*time.Second || delivered.Recovery.VerifyGrant(s.signer.PublicKey(), current.NodeID, current.NodeGeneration, g, time.Now().UTC()) != nil {
 		t.Fatal("dedicated grant", e)
+	}
+	recorded := readFirst()
+	if !recorded.Valid || recorded.Time.After(g.Payload.IssuedAt) || lost && !recorded.Time.Equal(first.Time) || !lost && !recorded.Time.Equal(g.Payload.IssuedAt) {
+		t.Fatal("first authorization changed")
+	}
+	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at=NULL WHERE recovery_operation_id=$1`, op)
+	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at=recovery_authorized_at+interval '1 microsecond' WHERE recovery_operation_id=$1`, op)
+	if _, err = s.authorizeDamageRecovery(ctx, cert, op, digest); err != nil || !readFirst().Time.Equal(recorded.Time) {
+		t.Fatal("retry changed authorization", err)
 	}
 	if executiongrant.VerifyCheckpointFor(s.signer.PublicKey(), g, executiongrant.CheckpointColdRecoveryScope, digest, current.NodeID, current.NodeGeneration, op, time.Now().UTC()) == nil {
 		t.Fatal("grant accepted for abort recovery")
