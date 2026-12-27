@@ -44,6 +44,10 @@ func (c *installedChild) matches(ctx context.Context, ticket []byte) bool {
 // Consume the inherited files even on refusal. Only the installed attempt
 // accepts the launcher packet and constructs the stage client.
 func (c *installedChild) run(ctx context.Context, ticket []byte, image, control, stage *os.File) (upgradegrant.Terminal, error) {
+	return c.runExchange(ctx, ticket, nil, image, control, stage)
+}
+
+func (c *installedChild) runExchange(ctx context.Context, ticket []byte, pipes *installedChildPipes, image, control, stage *os.File) (upgradegrant.Terminal, error) {
 	var zero upgradegrant.Terminal
 	defer func() {
 		if image != nil {
@@ -62,6 +66,16 @@ func (c *installedChild) run(ctx context.Context, ticket []byte, image, control,
 	}
 	step, cancel := context.WithDeadline(ctx, c.scope.forward)
 	defer cancel()
+	if pipes != nil {
+		if !pipes.separate(image, control, stage) {
+			return zero, ErrRecoveryRequired
+		}
+		var err error
+		ticket, err = readInstalledTicket(step, pipes.input, c.scope)
+		if err != nil {
+			return zero, ErrRecoveryRequired
+		}
+	}
 	a := c.attempt
 	if !c.matches(step, ticket) || a.launcherImage != nil || a.supervision != nil || a.stageSocket != nil ||
 		a.operator != nil || a.observation == nil || a.exclusive == nil || a.support != (envelopeSupport{}) ||
@@ -92,6 +106,9 @@ func (c *installedChild) run(ctx context.Context, ticket []byte, image, control,
 	image, control, stage = nil, nil, nil
 	terminal, err := a.run(step, path, witness, source, prior, rows, next, scope.reviewed, approval)
 	if err != nil || !scope.confirms(next.Plan, terminal) || upgradeReviewExpired(step) {
+		return zero, ErrRecoveryRequired
+	}
+	if pipes != nil && writeInstalledResponse(step, pipes.output, scope, next.Plan, terminal) != nil {
 		return zero, ErrRecoveryRequired
 	}
 	return terminal, nil
