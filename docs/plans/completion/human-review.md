@@ -98,6 +98,23 @@ above still applies. This comparison checks the review population only.
 Verify release floor behavior and the installed Android leak scan on
 the actual candidate.
 
+### Register comparison through 580a0e9ce
+
+All 702 IDs matched `097746714`. Only the source line references for
+INS-39, LNX-18 and CKP-105 changed. The selection rules and register
+parser were unchanged since `798a26df5`. The 226 dispositions still
+include 55 accepted risks and 171 findings requiring action. Of those
+171, 120 remain open, 50 need lab evidence and one is a proposed
+exception. Severity totals remain 9 blocker, 40 high, 89 medium and 33 low.
+
+At 05:13 UTC on 27 December both branch heads still matched the
+[26 December check](../../ci.md#enforcement-through-pr-1292). Both
+reported protection. Their four effective rules and parameters matched
+active ruleset 29519131, including all five strict checks from app 15368.
+The administrator bypass remained limited to pull requests. No new
+merge extended the earlier review window. GOV-01 still requires the
+retrospective integration review and owner decision.
+
 ## Evidence still owed to the owner
 
 - **Severity and scope.** Use the [current severity counts](README.md#proposed-blocker-routing) for open findings, pending lab evidence and proposed exceptions. The [working inventory](findings.csv) preserves the baseline status of each finding. Confirm severity, resolve each [outstanding blocker](README.md#proposed-blocker-routing) against candidate evidence and record any changes with reasons. Require signing custody evidence under K1 and measured capacity, retention and recovery targets for [D-06](../../decisions-brief.md#still-open-after-5-december).
