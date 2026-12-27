@@ -18,6 +18,7 @@ RFB = NOVNC + 'core/rfb.js'
 PROVENANCE = NOVNC + 'provenance.json'
 # Review the patch set again when changing the upstream noVNC release.
 NOVNC_VERSION = '1.7.0'
+NOVNC_ARCHIVE = f'https://api.github.com/repos/novnc/noVNC/tarball/v{NOVNC_VERSION}'
 NOVNC_SOURCE = f'https://github.com/novnc/noVNC/releases/tag/v{NOVNC_VERSION}'
 UPSTREAM = 'c46dfefbf869eda0c6d06c5dd86c42e96fc8a77c125e91599a2cdf3841261564'
 LICENCES = {
@@ -90,6 +91,8 @@ def _check_patch(public, hashes):
         raise ValueError('invalid noVNC archive digest')
     if not isinstance(description, str) or not description.strip():
         raise ValueError('missing noVNC patch description')
+    if provenance.get('archive_url') != NOVNC_ARCHIVE:
+        raise ValueError('unexpected noVNC archive URL')
     if provenance.get('source') != NOVNC_SOURCE:
         raise ValueError('unexpected noVNC release source')
     if (patch.get('upstream_sha256') != UPSTREAM or hashes[RFB] == UPSTREAM
@@ -310,7 +313,8 @@ def check_binary_source(doc, binary, commit):
             continue
         if package['name'] in BROWSER_PACKAGES | {'go'} and 'sourceInfo' in package:
             raise ValueError('unexpected SPDX dependency source statement')
-        if package.get('filesAnalyzed') is not False or package.get('copyrightText') != 'NOASSERTION':
+        if ('checksums' in package or package.get('filesAnalyzed') is not False
+                or package.get('copyrightText') != 'NOASSERTION'):
             raise ValueError('unexpected SPDX dependency metadata')
 
 

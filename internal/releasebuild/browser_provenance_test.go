@@ -17,7 +17,7 @@ func TestBrowserVersionEvidence(t *testing.T) {
 		"valid", "upstream-pako", "manifest-at-limit", "pako-at-limit",
 		"manifest-trailer", "duplicate-file", "duplicate-field", "wrong-case",
 		"wrong-package", "malformed-version", "extra-file", "large-manifest",
-		"novnc-version", "novnc-source", "dot-alias", "parent-alias", "sibling-payload",
+		"novnc-version", "novnc-source", "novnc-archive", "empty-archive", "dot-alias", "parent-alias", "sibling-payload",
 		"no-patch", "duplicate-patch", "other-patch", "missing-payload", "blank-description", "wrong-upstream-hash", "wrong-patched-hash",
 		"duplicate-provenance", "provenance-trailer", "multiple-pako", "partial-pako", "large-pako",
 		"bare-pako", "wrong-upstream", "missing-period", "prefixed-pako",
@@ -80,7 +80,7 @@ func TestBrowserVersionEvidence(t *testing.T) {
 				writeTree(t, dir, map[string]string{"extra.js": read("xterm.js")})
 			case "large-manifest":
 				manifest += strings.Repeat(" ", limit+1-len(manifest))
-			case "novnc-version", "novnc-source", "dot-alias", "parent-alias", "sibling-payload",
+			case "novnc-version", "novnc-source", "novnc-archive", "empty-archive", "dot-alias", "parent-alias", "sibling-payload",
 				"no-patch", "duplicate-patch", "other-patch", "missing-payload", "blank-description", "wrong-upstream-hash", "wrong-patched-hash":
 				var prov novncProvenance
 				if err := json.Unmarshal([]byte(provenance), &prov); err != nil {
@@ -107,6 +107,10 @@ func TestBrowserVersionEvidence(t *testing.T) {
 					prov.LocalPatches[0].PatchedSHA256 = strings.Repeat("b", 64)
 				case "novnc-version":
 					prov.Version = "1.7.1"
+				case "novnc-archive":
+					prov.ArchiveURL = "https://api.github.com/repos/novnc/noVNC/tarball/v1.6.0"
+				case "empty-archive":
+					prov.ArchiveURL = ""
 				case "novnc-source":
 					prov.Source = "https://example.test/novnc"
 				case "dot-alias":

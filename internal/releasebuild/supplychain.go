@@ -334,6 +334,7 @@ const maxBrowserVersionBytes = 64 << 10
 // independent source comparison before upgrading the browser client.
 const noVNCVersion = "1.7.0"
 const noVNCUpstreamRFB = "c46dfefbf869eda0c6d06c5dd86c42e96fc8a77c125e91599a2cdf3841261564"
+const noVNCArchiveURL = "https://api.github.com/repos/novnc/noVNC/tarball/v" + noVNCVersion
 const noVNCSource = "https://github.com/novnc/noVNC/releases/tag/v" + noVNCVersion
 
 var xtermFiles = map[string]string{
@@ -401,7 +402,8 @@ func vendoredComponents(repo string) ([]*component, error) {
 	// noVNC and its bundled pako.
 	raw, e = readExact(filepath.Join(root, "novnc", "provenance.json"))
 	var prov novncProvenance
-	if e != nil || strictJSON(raw, &prov) != nil || prov.Project != "noVNC" || prov.Version != noVNCVersion || prov.Source != noVNCSource || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(prov.ArchiveSHA256) {
+	if e != nil || strictJSON(raw, &prov) != nil || prov.Project != "noVNC" || prov.Version != noVNCVersion || prov.Source != noVNCSource ||
+		prov.ArchiveURL != noVNCArchiveURL || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(prov.ArchiveSHA256) {
 		return fail("novnc/provenance.json unreadable or invalid")
 	}
 	for p := range present {

@@ -215,6 +215,14 @@ Source for the locally modified noVNC core/rfb.js (MPL-2.0) in this release
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.verify()
 
+    def test_archive_must_identify_the_reviewed_release(self):
+        missing = dict(self.provenance)
+        url = missing.pop('archive_url')
+        for record in (missing, dict(missing, archive_url=url.replace('1.7.0', '1.6.0')),
+                       dict(missing, archive_url=self.provenance['source'])):
+            with self.subTest(url=record.get('archive_url')), self.assertRaisesRegex(ValueError, 'archive URL'):
+                self.verify(public={**self.public, check.PROVENANCE: encoded(record)})
+
     def test_novnc_archive_and_patch_comment(self):
         def changed(**fields):
             return {**self.public, check.PROVENANCE: encoded(dict(self.provenance, **fields))}
