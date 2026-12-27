@@ -10,7 +10,7 @@ import re
 import secrets
 import stat
 
-from paired_snapshot_fixture import observe_markers, read_fork_identity, restore_binding
+from paired_snapshot_fixture import check_initial_restore, observe_markers, read_fork_command, read_fork_identity, restore_binding
 
 HEX32 = re.compile(r'^[0-9a-f]{32}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
@@ -122,11 +122,10 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
         assert_pair_absent(pair_directory)
         return progress
     restored = wait(lambda: state('running', rid), 'Managed publication restore did not run', seconds=1800)
-    check(restored.get('operation_id') == operation and restored.get('generation') == 1,
-          'Managed restore initial incarnation differs')
+    check_initial_restore(restored, rid, operation)
     directory = Path(state_directory)
     uid = directory.stat().st_uid
-    initial_command = private_record(directory/'command-inbox'/(operation+'.command.json'), uid)
+    initial_command = read_fork_command(directory, operation)
     binding = restore_binding(initial_command, publication=True, project=project, manifest_sha256=ready['manifest_sha256'],
                               machine_id=rid, snapshot_id=sid, operation_id=operation)
     origin = initial_command.get('publication_restore') or {}
@@ -162,7 +161,7 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
     current = restarted.get('current_operation_id', '')
     check(HEX32.fullmatch(current) and current != operation and restarted.get('generation') == 2,
           'Managed restore cold start did not create a new incarnation')
-    restart_command = private_record(directory/'command-inbox'/(current+'.command.json'), uid)
+    restart_command = read_fork_command(directory, current)
     check(restart_command.get('version') == 2 and restart_command.get('publication_restore') == origin and
           restart_command.get('restore_identity') == initial_command.get('restore_identity'),
           'Cold start lost publication origin or changed bootstrap identity')

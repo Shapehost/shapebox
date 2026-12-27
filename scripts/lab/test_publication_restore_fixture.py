@@ -53,6 +53,32 @@ class ManagedPublicationRestoreEvidenceTests(unittest.TestCase):
         self.args = dict(**self.local, prior_values=['f'*32, 'ac-' + '1'*32, host_key(bytes(range(1, 33))),
                                                    '/etc/machine-id'])
 
+    def test_initial_running_restore(self):
+        from paired_snapshot_fixture import check_initial_restore
+        machine, op = self.command['machine_id'], self.command['operation_id']
+        initial = dict(id=machine, observed_state='running', generation=1, operation_id=op, current_operation_id=op)
+        check_initial_restore(initial, machine, op)
+        for key, value in (('id', '0'*32), ('operation_id', '0'*32), ('current_operation_id', '0'*32),
+                           ('generation', True), ('generation', 1.0), ('generation', 2), ('observed_state', 'stopped')):
+            with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
+                check_initial_restore(dict(initial, **{key: value}), machine, op)
+
+    def test_private_command_duplicate_fields(self):
+        from paired_snapshot_fixture import read_fork_command
+        op = self.command['operation_id']
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            path = directory/'command-inbox'/(op+'.command.json')
+            path.parent.mkdir()
+            raw = json.dumps(self.command)
+            path.write_text(raw)
+            path.chmod(0o600)
+            self.assertEqual(read_fork_command(directory, op), self.command)
+            for key in ('action', 'nonce'):
+                path.write_text(raw.replace(f'"{key}":', f'"{key}":"ignored","{key}":'))
+                with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, 'Duplicate fork metadata'):
+                    read_fork_command(directory, op)
+
     def test_host_command_binding(self):
         for publication in (False, True):
             command = copy.deepcopy(self.command)

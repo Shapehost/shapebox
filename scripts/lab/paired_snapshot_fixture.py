@@ -49,6 +49,20 @@ def unique_fields(pairs):
     return record
 
 
+def read_fork_command(directory, operation):
+    from graceful_shutdown_fixture import private_record
+    check(isinstance(operation, str) and re.fullmatch('[0-9a-f]{32}', operation), 'Invalid fork operation')
+    return private_record(directory/'command-inbox'/(operation+'.command.json'), directory.stat().st_uid,
+                          object_pairs_hook=unique_fields)
+
+
+def check_initial_restore(restored, machine_id, operation):
+    check(restored.get('id') == machine_id and restored.get('observed_state') == 'running'
+          and type(restored.get('generation')) is int and restored['generation'] == 1
+          and restored.get('operation_id') == operation and restored.get('current_operation_id') == operation,
+          'Initial restore incarnation differs')
+
+
 def validate_identity(instance, observed, values, observed_values, *, binding,
                       source_identity, prior_values=None):
     machine_id = binding['machine_id']
@@ -185,7 +199,7 @@ def validate_manifest(ready, source, initrd_sha):
 def run(*, execute, request, wait, state, roots, state_directory, node_id, endpoint,
         project, first, peer_id, verify_peer, sql, command, progress, initrd_sha,
         publication=None, verify_published_after_delete=None, managed_publication_restore=False, abort_import=None):
-    from graceful_shutdown_fixture import GracefulShutdownFixture, private_record
+    from graceful_shutdown_fixture import GracefulShutdownFixture
     progress.update(completed=False, stage='source_identity_setup', durability='local_ready',
                     application_consistency=False, ssh_source_fixture='sentinel_not_running_ssh_server')
     source = first['id']
@@ -297,8 +311,8 @@ cat /etc/hostname
     finally:
         command('systemctl','start','shapebox-node.service')
     restored = wait(lambda:state('running',rid), 'Restored machine did not run', seconds=240)
-    directory = Path(state_directory)
-    initial = private_record(directory/'command-inbox'/(operation+'.command.json'), directory.stat().st_uid)
+    check_initial_restore(restored, rid, operation)
+    initial = read_fork_command(Path(state_directory), operation)
     binding = restore_binding(initial, publication=False, project=project, manifest_sha256=ready['manifest_sha256'],
                               machine_id=rid, snapshot_id=sid, operation_id=operation)
     def fork_exec(script):
