@@ -37,11 +37,25 @@ func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointCold
 		return out, err
 	}
 	defer unix.Close(root)
-	dir, err := unix.Openat(root, m.CheckpointID, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	dir, err := deleteOpen(root, m.CheckpointID)
 	if err != nil {
 		return out, err
 	}
 	defer unix.Close(dir)
+	// Pin the entire pair before creating either target. Never open DATA
+	// for the first time after the root clone has already started.
+	items := [...]struct {
+		name     string
+		artifact checkpoint.Artifact
+	}{{checkpoint.RootFileName, m.Artifacts.Root}, {checkpoint.DataFileName, m.Artifacts.Data}}
+	var sources, targets [2]coldDiskPin
+	for i, item := range items {
+		sources[i], err = pinColdDisk(ctx, dir, item.name, item.artifact, 0, nil, ObjectIdentity{})
+		if err != nil {
+			return out, err
+		}
+		defer sources[i].file.Close()
+	}
 	dest, err := makeRestartJail(p, c.Identity.OperationID)
 	if err != nil {
 		return out, err
@@ -51,30 +65,20 @@ func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointCold
 	if err = recordColdDirectories(p, c); err != nil {
 		return out, err
 	}
-	for i, item := range []struct {
-		name     string
-		artifact checkpoint.Artifact
-	}{{checkpoint.RootFileName, m.Artifacts.Root}, {checkpoint.DataFileName, m.Artifacts.Data}} {
+	for i, item := range items {
 		if err = ctx.Err(); err != nil {
 			return out, err
 		}
-		src, seal, e := openRetainedDisk(dir, item.name, 0, item.artifact.Bytes)
-		if e != nil {
-			return out, e
-		}
-		actual, e := hashRetained(ctx, src, seal)
-		if e != nil || actual.Bytes != item.artifact.Bytes || actual.SHA256 != item.artifact.SHA256 {
-			src.Close()
+		src := sources[i]
+		if !src.current(dir) {
 			return out, ErrRecoveryRequired
 		}
 		allocation := checkpointColdFileAllocation{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid()), Version: 1, CommandSHA256: c.SHA256(), ProfileSHA256: profileHash(p), Name: item.name, Artifact: item.artifact}
 		if e = writeExclusive(allocationDir, item.name+".create.json", allocation); e != nil {
-			src.Close()
 			return out, e
 		}
 		fd, e := unix.Openat(dest, item.name, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 		if e != nil {
-			src.Close()
 			return out, e
 		}
 		f := os.NewFile(uintptr(fd), item.name)
@@ -89,12 +93,10 @@ func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointCold
 			e = writeExclusive(allocationDir, item.name+".created.json", allocation)
 		}
 		if e != nil {
-			src.Close()
 			f.Close()
 			return out, e
 		}
-		e = checkpointColdDiskClone(fd, int(src.Fd()))
-		src.Close()
+		e = checkpointColdDiskClone(fd, int(src.file.Fd()))
 		if e == nil {
 			e = f.Chown(int(p.UID), int(p.GID))
 		}
@@ -104,50 +106,103 @@ func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointCold
 		if e == nil {
 			e = f.Sync()
 		}
+		// Keep the created inode alive until the verified descriptor owns
+		// the same inode, even if its directory entry is concurrently replaced.
+		if e == nil {
+			targets[i], e = pinColdDisk(ctx, dest, item.name, item.artifact, p.UID, &p.GID, allocation.Object)
+		}
 		f.Close()
 		if e != nil {
 			return out, e
 		}
-		copy, copySeal, e := openRetainedDisk(dest, item.name, p.UID, item.artifact.Bytes)
-		if e != nil {
-			return out, e
-		}
-		copySeal, e = hashRetained(ctx, copy, copySeal)
-		copy.Close()
-		if e != nil || copySeal.Bytes != item.artifact.Bytes || copySeal.SHA256 != item.artifact.SHA256 {
+		defer targets[i].file.Close()
+	}
+	for i := range items {
+		if !sources[i].current(dir) || !targets[i].current(dest) {
 			return out, ErrRecoveryRequired
 		}
-		if i == 0 {
-			out.Root = copySeal
-		} else {
-			out.Data = copySeal
-		}
 	}
+	out.Root, out.Data = targets[0].seal, targets[1].seal
 	if err = unix.Fsync(dest); err != nil {
 		return out, err
 	}
 	return out, syncDir(filepath.Join(p.Workspace, "persistent-disks"))
 }
 func verifyCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointColdRecoveryCommand, seals checkpointColdDisks) error {
-	fd, err := openRetainedJail(p.Workspace, c.Identity.OperationID)
+	plan, err := validateColdAllocation(p, c)
+	if err != nil || len(plan.Files) != 2 {
+		return ErrRecoveryRequired
+	}
+	fds, err := coldOpenDirectories(p, c.Identity.OperationID)
 	if err != nil {
 		return err
 	}
-	defer unix.Close(fd)
-	for i, n := range []string{checkpoint.RootFileName, checkpoint.DataFileName} {
-		expected := seals.Root
-		if i == 1 {
-			expected = seals.Data
-		}
-		f, seal, e := openRetainedDisk(fd, n, p.UID, p.RuntimeShape().DiskMiB<<20)
-		if e != nil {
-			return e
-		}
-		seal, e = hashRetained(ctx, f, seal)
-		f.Close()
-		if e != nil || seal != expected {
+	defer coldCloseDirectories(fds)
+	for i, fd := range fds[1:] {
+		obj, _, e := ownershipObjectFD(fd)
+		if e != nil || obj != plan.Allocation.Directories[i] {
 			return ErrRecoveryRequired
 		}
 	}
-	return nil
+	jail := fds[len(fds)-1]
+	var pins [2]coldDiskPin
+	for i, expected := range []retainedDiskSeal{seals.Root, seals.Data} {
+		file := plan.Files[i]
+		if file.Artifact.Bytes > p.RuntimeShape().DiskMiB<<20 {
+			return ErrRecoveryRequired
+		}
+		pins[i], err = pinColdDisk(ctx, jail, file.Name, file.Artifact, p.UID, &p.GID, file.Object)
+		if err != nil {
+			return err
+		}
+		defer pins[i].file.Close()
+		if pins[i].seal != expected {
+			return ErrRecoveryRequired
+		}
+	}
+	if !pins[0].current(jail) || !pins[1].current(jail) {
+		return ErrRecoveryRequired
+	}
+	return ctx.Err()
+}
+
+// coldDiskPin keeps the hashed file open until its last use. Access time
+// may change during reads. Content and metadata timestamps must not.
+type coldDiskPin struct {
+	file *os.File
+	stat unix.Stat_t
+	seal retainedDiskSeal
+}
+
+func pinColdDisk(ctx context.Context, dir int, name string, a checkpoint.Artifact, uid uint32, gid *uint32, expected ObjectIdentity) (coldDiskPin, error) {
+	f, seal, err := openRetainedDisk(dir, name, uid, a.Bytes)
+	if err != nil {
+		return coldDiskPin{}, err
+	}
+	obj, st, err := ownershipObjectFD(int(f.Fd()))
+	if err != nil || expected != (ObjectIdentity{}) && obj != expected || st.Mode != unix.S_IFREG|0600 || st.Nlink != 1 || st.Uid != uid || gid != nil && st.Gid != *gid || st.Size != a.Bytes {
+		f.Close()
+		return coldDiskPin{}, ErrRecoveryRequired
+	}
+	seal, err = hashRetained(ctx, f, seal)
+	pin := coldDiskPin{file: f, stat: st, seal: seal}
+	if err != nil || seal.Bytes != a.Bytes || seal.SHA256 != a.SHA256 || !pin.current(dir) {
+		f.Close()
+		if ctx.Err() != nil {
+			return coldDiskPin{}, ctx.Err()
+		}
+		return coldDiskPin{}, ErrRecoveryRequired
+	}
+	return pin, nil
+}
+
+func (pin coldDiskPin) current(dir int) bool {
+	named, seal, err := openRetainedDisk(dir, pin.file.Name(), pin.stat.Uid, pin.seal.Bytes)
+	if err != nil {
+		return false
+	}
+	defer named.Close()
+	var st unix.Stat_t
+	return seal.Device == pin.seal.Device && seal.Inode == pin.seal.Inode && seal.Bytes == pin.seal.Bytes &&
+		unix.Fstat(int(pin.file.Fd()), &st) == nil && st.Size == pin.stat.Size && st.Mtim == pin.stat.Mtim && st.Ctim == pin.stat.Ctim && st.Nlink == 1 && st.Mode == pin.stat.Mode && st.Uid == pin.stat.Uid && st.Gid == pin.stat.Gid
 }
