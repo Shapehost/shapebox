@@ -97,7 +97,8 @@ test('A1 requires a successful known owner control for masked not-found response
   refused(scope, captures);
   const control = captures[9].owner_control = {
     origin: scope.origin, receipt_id: scope.receipt_id, user_id: scope.user_id, status: 101,
-    path: captures[9].path, protocol: captures[9].protocol, method: 'GET'
+    path: captures[9].path, protocol: captures[9].protocol, method: 'GET',
+    generation: scope.generation, opened: true
   };
   assert.deepEqual(compareA1Denials(scope, captures).statuses.file_upgrade, {foreign: 404, unknown: 404});
   control.path = captures[23].path;
@@ -142,4 +143,28 @@ test('A1 validates route inputs before touching a profile', async () => {
   await assert.rejects(observeA1Denials({evaluateHandle() { touched = true; }}, scope, () => {}),
     {message: 'A1 denial comparison failed'});
   assert.equal(touched, false);
+});
+
+test('A1 binds masked owner success to the same generation and transport', () => {
+  for (const [index, status, opened] of [[7, 200, false], [8, 201, false], [9, 101, true]]) {
+    const {scope, captures} = fixture();
+    const row = captures[index];
+    const mask = {status: 404, body: '{"error":"not_found"}'};
+    Object.assign(row, mask);
+    Object.assign(captures[index + 14], mask);
+    const owner = {
+      origin: scope.origin, receipt_id: scope.receipt_id, user_id: scope.user_id,
+      path: row.path, protocol: row.protocol, method: row.method,
+      generation: scope.generation, status, opened
+    };
+    row.owner_control = owner;
+    assert.equal(compareA1Denials(scope, captures).stream_opened, false);
+    for (const change of [
+      {generation: undefined}, {generation: scope.generation - 1},
+      {opened: undefined}, {opened: !opened}, {opened: String(opened)}
+    ]) {
+      row.owner_control = {...owner, ...change};
+      refused(scope, captures);
+    }
+  }
 });

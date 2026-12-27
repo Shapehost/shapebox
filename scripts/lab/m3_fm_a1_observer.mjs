@@ -75,6 +75,7 @@ function compare(scope, captures) {
         const owner = row.owner_control;
         requireMatch(owner.origin === origin && owner.receipt_id === receipt_id &&
           owner.user_id === user_id && owner.path === route.foreign &&
+          owner.generation === generation && owner.opened === Boolean(route.protocol) &&
           owner.protocol === route.protocol && owner.method === route.method &&
           owner.status === (route.protocol ? 101 : route.method === 'POST' ? 201 : 200));
       }
