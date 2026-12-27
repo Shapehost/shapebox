@@ -15765,3 +15765,14 @@ after discovery. Independent static review found no blocker. Hosted
 checks are pending. The D4 and D6 fixtures exercise a single ID and
 an exhausted cursor. Crossing a full page and continuing past a held
 request still need evidence. No installed activation or lab use.
+
+### 27 December 2026 · Recovery queue coverage
+
+At `af095e0a9`, the machines job requires two additional PostgreSQL
+results. `TestCheckpointDamageRecoveryPage` runs the production query
+against temporary relations with 33 eligible IDs and four excluded
+rows. It expects pages of 32, one and zero.
+`TestCheckpointDamageRecoveryHeldWriter` uses two D1 reservations
+on one node, removes the first writer's permission and checks that
+the second request remains available only to its node. Independent
+static review passed. Both runtime results are pending.
