@@ -120,6 +120,38 @@ class BootReceiptTests(unittest.TestCase):
         self.assertFalse(self.work.exists())
         self.assertEqual(self.commands[-1], ('ip', 'netns', 'del', 'm0-test'))
 
+    def test_kernel_changed_while_making_disks(self):
+        run = smoke.run
+
+        def command(*args):
+            run(*args)
+            if args[0] == 'mkfs.ext4' and Path(args[-1]).name == 'data.ext4':
+                Path(args[-1]).with_name('vmlinux').write_bytes(b'changed')
+
+        with patch.object(smoke, 'run', command):
+            self.refuse_staging_change('vmlinux')
+
+    def test_config_changed_before_first_fingerprint(self):
+        digest = smoke.digest
+
+        def replaced(path):
+            if Path(path).name == 'root.ext4':
+                Path(path).with_name('config.json').write_bytes(b'{}')
+            return digest(path)
+
+        with patch.object(smoke, 'digest', replaced):
+            self.refuse_staging_change('config.json')
+
+    def refuse_staging_change(self, name):
+        with self.assertRaisesRegex(RuntimeError, 'Launch file checksum mismatch: ' + name):
+            smoke.boot(self.options, self.lock)
+        self.launch.assert_not_called()
+        summary, _ = self.receipts()
+        self.assertNotIn('prelaunch_sha256', summary)
+        self.assertTrue(summary['cleanup_verified'])
+        self.assertFalse(self.work.exists())
+        self.assertFalse(any(args[0] == 'ip' for args in self.commands))
+
     def test_runtime_changed_during_setup(self):
         self.refuse_change(self.base / 'jailer-v1.16.0-x86_64')
 

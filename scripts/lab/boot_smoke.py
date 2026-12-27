@@ -216,10 +216,15 @@ echo nameserver 1.1.1.1 > /etc/resolv.conf
             config['vsock'] = {'guest_cid': 3, 'uds_path': '/vsock.sock'}
         if network:
             config['network-interfaces'] = [{'iface_id': 'eth0', 'guest_mac': '06:00:0a:fa:00:02', 'host_dev_name': network.tap_name}]
-        (jail / 'config.json').write_text(json.dumps(config))
-        # Fingerprint the actual launch files before the VMM can write either disk.
-        result['prelaunch_sha256'] = {name: digest(jail / name) for name in
-                                      ('root.ext4', 'data.ext4', 'config.json', 'vmlinux')}
+        config_bytes = json.dumps(config).encode('ascii')
+        (jail / 'config.json').write_bytes(config_bytes)
+        # Only the new disks need first-observation pins. Do not silently
+        # adopt a changed kernel or config during filesystem preparation.
+        pins = {name: digest(jail / name) for name in ('root.ext4', 'data.ext4')}
+        expected = {'config.json': hashlib.sha256(config_bytes).hexdigest(),
+                    'vmlinux': manifest['kernel']['sha256']}
+        verify_inputs(jail, expected, 'Launch file')
+        result['prelaunch_sha256'] = {**pins, **expected}
         for p in jail.iterdir():
             os.chown(p, 61000, 61000)
         if network:
