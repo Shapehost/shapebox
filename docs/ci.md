@@ -542,6 +542,23 @@ starts a temporary notify service running only a sleeper. It checks the
 activating unit (Type=notify) and pending start job (JobType=start) twice, stops the service and removes
 the temporary file. It uses no installed Shapebox service.
 
+The same job runs the compiled node agent as the unprivileged runner
+in a transient service. A loopback mTLS server enrolls the agent and
+refuses its heartbeat with a typed revocation for that identity. The
+stop hook reports the systemd result, exit code, status and invocation
+ID. Require a single success with exit 77 and the revocation message.
+After 30 seconds the manager must have collected the unit. Recreate it
+once under the same name and check the same outcome with a different
+invocation ID. After another 30 seconds require collection again.
+The marker must retain its identity and contents. The combined request
+counts must remain one enrollment and one heartbeat.
+
+The [probe](../cmd/node-agent/revocation_systemd_linux_test.go) uses
+the node restart settings with a shorter runtime and a two-start cap.
+It does not run as the installed node account, reproduce the complete
+sandbox or continuously sample a retained unit. The installed R4 watch
+and 120-second control-plane observation remain separate.
+
 The [interruption checks](../scripts/ci/interruption-tests.sh) run in
 the existing Linux jobs. The unit job requires the six newest-backup
 retention cases, including sparse files up to 5 GiB, and checks both

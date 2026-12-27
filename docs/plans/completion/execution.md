@@ -15441,3 +15441,19 @@ requires the release compiler and trimmed paths in release mode.
 The same-host rebuild comparison and the new helper checks await CI.
 The earlier rehearsal cannot establish these results, installed
 qualification or production signing custody.
+
+### 27 December 2026 · Node revocation under systemd
+
+The [earlier process observation](../../reports/s12-rotation-process-2026-12-15.md#revocation-timing-on-16-december)
+measured exit 77 outside the service manager. At `99fe12d0d` and
+`463e46fc3` the [hosted job](../../../.github/workflows/helper-activation.yml)
+requires two explicit starts of a compiled agent with one disposable
+state directory. Check both exit observations, marker retention and
+request counts after each 30-second delay. The unit test separately
+checks the rendered policy. Hosted results are pending. Keep R4 open.
+
+A read-only check on 27 December confirmed the [branch rules](../../ci.md#enforcement-through-pr-1292)
+on both targets. All four effective rules matched ruleset 29519131,
+including the five strict Actions checks. Main remained at `5840dc061`
+and the integration branch at `338161069`. Neither branch had advanced
+since the last review. No bypass or rejected push was attempted.
