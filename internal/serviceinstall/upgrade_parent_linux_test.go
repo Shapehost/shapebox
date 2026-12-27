@@ -224,6 +224,11 @@ func TestInstalledParent(t *testing.T) {
 			}
 			if name != "success" {
 				refuseNext()
+			} else {
+				next, e := acquireUpgradeOwnerLease(owner, root, pin, scope, lost, func(ctx context.Context) error { return ctx.Err() })
+				journalOK(t, e)
+				journalOK(t, next.Close())
+				t.Log("confirmed child retirement allowed supervisor reuse")
 			}
 			if name == "lease_unlock" {
 				if checks != 0 || owner.Err() != nil {

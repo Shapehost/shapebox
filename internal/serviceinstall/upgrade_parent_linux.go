@@ -160,9 +160,9 @@ func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, p
 	}
 	// Retire the lifetime after Wait and the final receipt read. A clean
 	// process exit alone cannot establish a safe handoff to another plan.
-	confirmed := false
+	attempted, confirmed := false, false
 	defer func() {
-		if lease.finishLaunch(confirmed && result == nil) != nil {
+		if lease.finishLaunch(!attempted || (confirmed && result == nil)) != nil {
 			terminal, result = upgradegrant.Terminal{}, ErrRecoveryRequired
 		}
 	}()
@@ -176,6 +176,9 @@ func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, p
 			terminal, result = upgradegrant.Terminal{}, ErrRecoveryRequired
 		}
 	}()
+	// Parent validation alone does not dispatch an upgrade. Once the
+	// exchange begins, require a verified terminal before releasing the pin.
+	attempted = true
 	var witnessed forwardWitness
 	raw, err := l.exchangeChild(binary, []string{"installed-upgrade-child"}, scope.ticket(), func(ctx context.Context, peer installedStagePeer) error {
 		peer.forward = &witnessed
