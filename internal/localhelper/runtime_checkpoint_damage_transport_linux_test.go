@@ -3,7 +3,11 @@ package localhelper
 import (
 	"os"
 	"testing"
+
+	"github.com/shapehost/shapebox/internal/hostruntime"
 )
+
+var _ damageRecoveryManager = (*hostruntime.PersistentFleet)(nil)
 
 func TestDamageRecoveryUnixTransport(t *testing.T) {
 	if os.Geteuid() != 0 {

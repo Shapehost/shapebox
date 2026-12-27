@@ -154,7 +154,7 @@ func (s *Store) AuthorizeDamageRecovery(ctx context.Context, leaf *x509.Certific
 	if err != nil {
 		return zero, err
 	}
-	if e.Recovery.Candidate.Fence.Command.Resume().Manifest.CheckpointID != checkpointID || e.Recovery.SHA256() != hash {
+	if !e.Recovery.FitsDamageJournal() || e.Recovery.Candidate.Fence.Command.Resume().Manifest.CheckpointID != checkpointID || e.Recovery.SHA256() != hash {
 		return zero, ErrConflict
 	}
 	// lockedDamageRecovery already holds the fence row. A retry may

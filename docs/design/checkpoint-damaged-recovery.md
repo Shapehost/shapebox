@@ -1690,3 +1690,26 @@ No recovery manager means refusal before upgrade. The command must
 fit the 64 KiB transport limit. The durable claim and result must each
 fit their own 64 KiB bound, including their envelopes. Verify those
 bounds before launch and qualify interruption handling before rollout.
+
+### Linux recovery dispatch
+
+The [fleet dispatcher](../../internal/hostruntime/checkpoint_damage_dispatch_linux.go)
+classifies state under the fleet lock. A held attempt permits observation
+only. A matching reservation goes through the full prepared-workspace
+inspection. An unreadable claim, conflicting operation, unexpected
+workspace or failed inspection stops recovery. A new request must pass
+the normal successor plan, then the owner-locked source and fence checks
+before preparation. The dispatcher drops the fleet lock before requesting
+a grant. It checks each signed phase in addition to the helper's nonce
+check. An interrupted or uncertain attempt never falls back to a second
+allocation. No path removes the original records.
+
+For new admission and authorization, measure the encoded command plus
+the compatibility copy and [reserve 8 KiB](../../internal/hostruntime/checkpoint_damage_budget.go)
+of the 64 KiB journal limit for the remaining fields. Only fixed-width
+CPU and microcode fingerprints may differ between compatibility records.
+The envelope test includes maximal runtime integers, nanosecond UTC
+timestamps, the largest shape and all thirteen network counters. Check
+the actual claim before writing and validate the actual startup result
+again after inspection. These checks preserve the historical command
+digest and receipt lookup. Node scheduling and tenant access remain off.

@@ -16546,3 +16546,13 @@ a foreign certificate requesting a grant. The root Unix peer test is
 required in Linux CI and remains unverified here. The local tests used
 a simulated manager. Fleet integration, interruption qualification and
 dedicated cleanup remain open. No release or installation gate changed.
+
+### 27 December 2026 · Recovery dispatch and receipt limits
+
+The Linux runtime and helper test binaries cross-compiled for AMD64.
+Linux vet, portable journal size and admission guards, fleet route
+classification and witness tests passed. PostgreSQL 16 recovery and the
+177-route cross-node authorization matrix passed after adding journal
+headroom checks. Linux CI still needs to exercise the dispatcher against
+an interrupted claim, missing workspace, replaced record, held child and
+damaged journal. No installed guest was started. Release gates remain open.

@@ -595,6 +595,9 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 	if missing && (before.damaged != f.resume.Manifest.Source.SuspendOperationID || before.diskMiB != 3*(shape.MemoryMiB+shape.DiskMiB+64)) {
 		t.Fatal("missing capture hold", before.diskMiB)
 	}
+	if mode, e := f.fleet.damageDisposition(ctx, cmd); e != nil || mode != damagePrepare {
+		t.Fatal("fresh disposition", mode, e)
+	}
 	perform := func(c CheckpointDamageRecoveryCommand, request damageGrantRequest) error {
 		return f.fleet.claimDamageSuccessor(ctx, c, f.sameBoot, trust, request, nil)
 	}
@@ -636,11 +639,22 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		if _, e = f.fleet.routeIdentityAt(nil, routes, peer); e == nil {
 			t.Fatal("writer ignored damaged journal")
 		}
+		if _, e = f.fleet.damageDisposition(ctx, cmd); e == nil {
+			t.Fatal("dispatcher ignored damaged journal")
+		}
 	})
 	checkDamageCapacity(t, f, peer, missing, func(call context.Context) error {
 		return f.fleet.claimDamageSuccessor(call, cmd, f.sameBoot, trust, grant, nil)
 	}, read)
 	// Reopen without any in-memory claim state or live successor route.
+	if mode, e := f.fleet.damageDisposition(ctx, cmd); e != nil || mode != damageInspectClaim {
+		t.Fatal("sealed reservation", mode, e)
+	}
+	substitute := cmd
+	substitute.MachineCommandSHA256 = strings.Repeat("b", 64)
+	if _, e := f.fleet.damageDisposition(ctx, substitute); e == nil {
+		t.Fatal("substituted claim accepted")
+	}
 	after, err := read()
 	if err != nil || after.damageClaim == nil || !after.active || after.damageClaim.Command.SHA256() != cmd.SHA256() ||
 		after.diskMiB != before.diskMiB+shape.DiskBudgetMiB() || after.damaged != before.damaged {
@@ -1030,6 +1044,13 @@ func checkDamageInterruption(t *testing.T, f damageFenceFixture, cmd CheckpointD
 	}
 	if _, ok := routes[id]; ok {
 		t.Fatal("published held target")
+	}
+	snap := func() (string, string, string) { v := trust(); return v.public, v.node, v.generation }
+	if mode, e := fresh.damageDisposition(ctx, cmd); e != nil || mode != damageInspectClaim {
+		t.Fatal("lost partial reservation", mode, e)
+	}
+	if got, e := fresh.RecoverDamage(ctx, cmd, snap, sign, sign); e == nil || got.Version != 0 || requests != 1 {
+		t.Fatal("interrupted dispatch requested grant", e, requests)
 	}
 	if e := fresh.lookupPreparedDamage(ctx, cmd, f.sameBoot); e == nil {
 		t.Fatal("verified interrupted target")
@@ -1440,5 +1461,21 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 	}, ErrRecoveryRequired, 1)
 	if err = fleet.lookupPreparedDamage(ctx, cmd, f.sameBoot); err != nil {
 		t.Fatal("fresh marker lookup", err)
+	}
+}
+
+func TestDamageDispatchGrantPhase(t *testing.T) {
+	for _, phase := range []string{"prepare", "boot"} {
+		for _, signed := range []string{"", "prepare", "boot"} {
+			g := executiongrant.Grant{}
+			if signed != "" {
+				g.Payload.DamageChallenge = signed + ":" + strings.Repeat("a", 32)
+			}
+			request := damagePhaseRequest(phase, func(context.Context, string, string) (executiongrant.Grant, error) { return g, nil })
+			got, err := request(t.Context(), "op", "digest")
+			if (err == nil) != (phase == signed) || err != nil && got != (executiongrant.Grant{}) {
+				t.Fatal(phase, signed, err)
+			}
+		}
 	}
 }

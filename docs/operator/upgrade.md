@@ -1411,3 +1411,9 @@ helper builds in that order. A missing challenge, rejected upgrade,
 generation change or lost socket reply leaves recovery unresolved.
 Keep the disks and journal intact. Do not retry a boot manually.
 The socket transport alone does not enable recovery scheduling.
+
+The Linux fleet now handles the dedicated recovery request. Existing
+attempts can return a fresh observation of the original process. A
+reservation alone cannot authorize boot. A partial target, lost process
+handle after launch or damaged ownership journal requires a hold.
+Installing the handler does not schedule a recovery or authorize disposal.
