@@ -22,7 +22,7 @@ func TestInstalledParent(t *testing.T) {
 	boot, err := smallText("/proc/sys/kernel/random/boot_id")
 	journalOK(t, err)
 	reviewed := hash([]byte("parent lifetime"))
-	if args := flag.Args(); len(args) == 2 && args[0] == "parent-child" {
+	if args := flag.Args(); len(args) == 3 && args[0] == "parent-child" {
 		// Exercise the same absolute forward boundary as the private launcher.
 		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 65))
 		journalOK(t, err)
@@ -36,6 +36,28 @@ func TestInstalledParent(t *testing.T) {
 		if !separateStageFiles(image, channel, socket) {
 			t.Fatal("expected separate descriptors")
 		}
+		// Inspect the executed process before opening a competing descriptor.
+		var lock unix.Stat_t
+		journalOK(t, unix.Lstat(args[2], &lock))
+		entries, err := os.ReadDir("/proc/self/fd")
+		journalOK(t, err)
+		for _, entry := range entries {
+			var st unix.Stat_t
+			err := unix.Stat("/proc/self/fd/"+entry.Name(), &st)
+			if err == unix.ENOENT {
+				continue
+			}
+			journalOK(t, err)
+			if st.Dev == lock.Dev && st.Ino == lock.Ino {
+				t.Fatal("child inherited service lease")
+			}
+		}
+		contender, err := os.Open(args[2])
+		journalOK(t, err)
+		if unix.Flock(int(contender.Fd()), unix.LOCK_EX|unix.LOCK_NB) != unix.EWOULDBLOCK {
+			t.Fatal("child could claim service lease")
+		}
+		journalOK(t, contender.Close())
 		journalOK(t, stageSend(ctx, socket, []byte("descriptors")))
 		stamp, err := upgradeLauncherStamp(image)
 		journalOK(t, err)
@@ -82,7 +104,13 @@ func TestInstalledParent(t *testing.T) {
 			lost := make(chan struct{})
 			served := false
 			checks := 0
-			grant := newUpgradeLaunchGrant(scope, lost, func(ctx context.Context) error {
+			dir := rootFixture(t)
+			lock := dir + "/" + upgradeOwnerLockName
+			journalOK(t, os.WriteFile(lock, nil, 0600))
+			root, err := os.Open(dir)
+			journalOK(t, err)
+			defer root.Close()
+			lease, err := acquireUpgradeOwnerLease(owner, root, scope, lost, func(ctx context.Context) error {
 				if served {
 					checks++
 					if name == "after_wait" && checks == 2 {
@@ -91,15 +119,25 @@ func TestInstalledParent(t *testing.T) {
 				}
 				return ctx.Err()
 			})
-			l, err := newInstalledLifetime(owner, scope, grant)
 			journalOK(t, err)
-			defer l.Close()
+			defer func() {
+				if lease.held != nil {
+					lease.Close()
+				}
+			}()
+			l, err := newInstalledLifetime(owner, scope, lease.grant)
+			journalOK(t, err)
+			defer func() {
+				if lease.held != nil {
+					l.Close()
+				}
+			}()
 			var revoked time.Time
 			pid := 0
 			serve := func(step context.Context, peer installedStagePeer) error {
 				defer peer.socket.Close()
 				pid = peer.pid
-				if l.Close() == nil {
+				if l.Close() == nil || lease.Close() == nil {
 					t.Fatal("retired with a live child")
 				}
 				// These fixed test-only markers isolate failures before the first
@@ -135,7 +173,7 @@ func TestInstalledParent(t *testing.T) {
 			if name == "wrong_reply" {
 				expected = "wrong"
 			}
-			clean, err := l.runChild(binary, []string{"-test.run=^TestInstalledParent$", "--", "parent-child", name}, []byte(forward.UTC().Format(time.RFC3339Nano)), serve, expected)
+			clean, err := l.runChild(binary, []string{"-test.run=^TestInstalledParent$", "--", "parent-child", name, lock}, []byte(forward.UTC().Format(time.RFC3339Nano)), serve, expected)
 			if !served || pid <= 1 || (err == nil) != (name == "success") || clean != (name == "success" || name == "after_wait") {
 				t.Fatal("unexpected child result", served, clean, err)
 			}
@@ -152,6 +190,28 @@ func TestInstalledParent(t *testing.T) {
 			if _, err := l.runChild(binary, []string{"unused"}, nil, serve, expected); err == nil {
 				t.Fatal("reused lifetime")
 			}
+			if !leaseBusyAfterWait(t, lock) {
+				t.Fatal("lease released before retirement")
+			}
+			retired := l.Close()
+			released := lease.Close()
+			if name == "success" && (retired != nil || released != nil) || (name == "blocked" || name == "after_wait") && (retired == nil || released == nil) || lease.held != nil || leaseBusyAfterWait(t, lock) {
+				t.Fatal("incorrect lease retirement", retired, released)
+			}
+			t.Log("verified service lease contention across exec and release after reap")
 		})
 	}
+}
+
+func leaseBusyAfterWait(t *testing.T, lock string) bool {
+	t.Helper()
+	probe, err := os.Open(lock)
+	journalOK(t, err)
+	defer probe.Close()
+	err = unix.Flock(int(probe.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	if err == unix.EWOULDBLOCK {
+		return true
+	}
+	journalOK(t, err)
+	return false
 }

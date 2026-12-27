@@ -147,14 +147,24 @@ func newInstalledParent(owner context.Context, scope upgradeLaunchScope, grant *
 	return &installedParent{life: life, input: input, listener: pinned}, nil
 }
 
-// The independent owner retains the grant, listener and image through
+// The independent owner retains the pinned root, listener and image through
 // return. No command handler is registered until both sides are provisioned.
-func launchInstalledUpgrade(owner context.Context, binary *os.File, grant *upgradeLaunchGrant, reviewed, plan, observation string, forward time.Time, input installedObservationInput, protect func(context.Context, bool) error, listener UpgradeListener, ready func(context.Context) error) (terminal upgradegrant.Terminal, result error) {
+func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, lost <-chan struct{}, ownerCheck func(context.Context) error, reviewed, plan, observation string, forward time.Time, input installedObservationInput, protect func(context.Context, bool) error, listener UpgradeListener, ready func(context.Context) error) (terminal upgradegrant.Terminal, result error) {
 	scope, err := installedLaunchScope(reviewed, plan, observation, forward)
 	if err != nil || ready == nil || protect == nil {
 		return terminal, ErrRecoveryRequired
 	}
-	parent, err := newInstalledParent(owner, scope, grant, observation, input, listener)
+	lease, err := acquireUpgradeOwnerLease(owner, ownerRoot, scope, lost, ownerCheck)
+	if err != nil {
+		return terminal, ErrRecoveryRequired
+	}
+	// The lifetime retires first, after Wait and the final receipt read.
+	defer func() {
+		if lease.Close() != nil {
+			terminal, result = upgradegrant.Terminal{}, ErrRecoveryRequired
+		}
+	}()
+	parent, err := newInstalledParent(owner, scope, lease.grant, observation, input, listener)
 	if err != nil {
 		return terminal, ErrRecoveryRequired
 	}

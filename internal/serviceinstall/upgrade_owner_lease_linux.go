@@ -1,0 +1,187 @@
+package serviceinstall
+
+import (
+	"context"
+	"os"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/fsidentity"
+	"golang.org/x/sys/unix"
+)
+
+// All cooperating launchers on a host must use the same independently
+// provisioned directory and file. Neither name is selected by a proposal.
+// This lease cannot exclude direct systemd, namespace or freezer operations.
+const upgradeOwnerLockName = "service-owner.lock"
+
+type upgradeOwnerLease struct {
+	self   *upgradeOwnerLease
+	grant  *upgradeLaunchGrant
+	owner  context.Context
+	lost   <-chan struct{}
+	root   *os.File
+	dir    upgradeJournalStamp
+	file   upgradeJournalStamp
+	until  time.Time
+	mu     sync.Mutex
+	held   *os.File
+	active *installedLifetime
+	failed bool
+}
+
+func ownerDirectoryStamp(root *os.File) (upgradeJournalStamp, bool) {
+	var st unix.Stat_t
+	if root == nil || !rollbackRootMatches(root, root.Name()) ||
+		unix.Fstat(int(root.Fd()), &st) != nil || st.Mode != unix.S_IFDIR|0700 || st.Nlink == 0 {
+		return upgradeJournalStamp{}, false
+	}
+	return interruptedStamp(st), true
+}
+
+func ownerFileStamp(fd int) (upgradeJournalStamp, bool) {
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode != unix.S_IFREG|0600 || st.Uid != 0 || st.Gid != 0 ||
+		st.Nlink != 1 || st.Size != 0 || st.Ino == 0 {
+		return upgradeJournalStamp{}, false
+	}
+	return interruptedStamp(st), true
+}
+
+func openOwnerFile(root *os.File, flags uint64) (int, error) {
+	defer runtime.KeepAlive(root)
+	return unix.Openat2(int(root.Fd()), upgradeOwnerLockName, &unix.OpenHow{
+		Flags:   flags | unix.O_CLOEXEC | unix.O_NOFOLLOW,
+		Resolve: drainResolve | unix.RESOLVE_NO_XDEV,
+	})
+}
+
+// Borrow root until Close. Only the parent owns the fresh open file
+// description. Never pass it to the child, create a missing lock, or
+// reacquire a lost lock. The independent owner's notification and check
+// remain mandatory through cleanup.
+func acquireUpgradeOwnerLease(owner context.Context, root *os.File, scope upgradeLaunchScope, lost <-chan struct{}, check func(context.Context) error) (*upgradeOwnerLease, error) {
+	end, ok := supervisorDeadline(owner, scope.reviewed, scope.boot)
+	if !ok || end.Before(scope.until) || !scope.until.Equal(scope.forward.Add(upgradeCleanupGrace)) ||
+		!time.Now().Before(scope.forward) || lost == nil || check == nil {
+		return nil, ErrRecoveryRequired
+	}
+	dir, ok := ownerDirectoryStamp(root)
+	if !ok {
+		return nil, ErrRecoveryRequired
+	}
+	named, err := openOwnerFile(root, unix.O_PATH)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	defer unix.Close(named)
+	file, ok := ownerFileStamp(named)
+	if !ok {
+		return nil, ErrRecoveryRequired
+	}
+	fd, err := openOwnerFile(root, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	current, ok := ownerFileStamp(fd)
+	if !ok || current != file || unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil {
+		unix.Close(fd)
+		return nil, ErrRecoveryRequired
+	}
+	p := &upgradeOwnerLease{root: root, dir: dir, file: file, held: os.NewFile(uintptr(fd), upgradeOwnerLockName),
+		owner: owner, lost: lost, until: scope.until}
+	p.self = p
+	if !p.intact() || !time.Now().Before(scope.forward) {
+		p.Close()
+		return nil, ErrRecoveryRequired
+	}
+	p.grant = boundUpgradeLaunchGrant(scope, lost, func(step context.Context) error {
+		if !p.intact() || check(step) != nil || !p.intact() {
+			p.mu.Lock()
+			p.failed = true
+			p.mu.Unlock()
+			return ErrRecoveryRequired
+		}
+		return nil
+	}, p)
+	return p, nil
+}
+
+func (p *upgradeOwnerLease) intact() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.intactLocked()
+}
+
+func (p *upgradeOwnerLease) intactLocked() bool {
+	if p.held == nil || p.failed {
+		return false
+	}
+	p.failed = true
+	dir, ok := ownerDirectoryStamp(p.root)
+	if !ok || dir != p.dir {
+		return false
+	}
+	named, err := openOwnerFile(p.root, unix.O_PATH)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(named)
+	current, ok := ownerFileStamp(named)
+	fd := int(p.held.Fd())
+	held, valid := ownerFileStamp(fd)
+	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
+	if !ok || !valid || current != p.file || held != current || err != nil || flags&unix.FD_CLOEXEC == 0 ||
+		!fsidentity.ExclusiveFlockHeld(fd, p.file.Ino) {
+		return false
+	}
+	dir, ok = ownerDirectoryStamp(p.root)
+	select {
+	case <-p.lost:
+		return false
+	default:
+	}
+	p.failed = !ok || dir != p.dir || upgradeReviewExpired(p.owner) || !time.Now().Before(p.until)
+	return !p.failed
+}
+
+func (p *upgradeOwnerLease) attach(l *installedLifetime) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.active != nil || !p.intactLocked() {
+		return false
+	}
+	p.active = l
+	return true
+}
+
+// Only the admitted lifetime can retire after the child has been reaped.
+// Revocation cancels the child but cannot release a still-held descriptor.
+func (p *upgradeOwnerLease) retire(l *installedLifetime) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.active != l {
+		return false
+	}
+	p.active = nil
+	return p.intactLocked()
+}
+
+func (p *upgradeOwnerLease) Close() error {
+	if p == nil || p.self != p {
+		return ErrRecoveryRequired
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.active != nil || p.held == nil {
+		return ErrRecoveryRequired
+	}
+	ok := p.intactLocked()
+	file := p.held
+	p.held = nil
+	if file.Close() != nil || !ok {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
