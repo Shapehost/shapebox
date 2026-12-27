@@ -97,6 +97,14 @@ checks each source journal and matching fence even when a missing
 manifest prevents full checkpoint accounting. A malformed claim or
 a collision with a live route prevents allocation.
 
+If a workspace lacks a route, the fleet reader checks reservations
+under the pinned fleet directory. A held workspace can be empty or
+contain the private `checkpoint-damage-recovery` directory and optional
+`persistent-disks`. It never enters the route map. Ordinary lookups
+with no unmatched directories skip this scan. New managers refuse
+workspaces containing the recovery directory. Writers still check
+reservations even when all directories have routes.
+
 ### 1.2 Product readers
 
 | # | Reader | What it needs | Safe if a non-owner `X` is retired? |

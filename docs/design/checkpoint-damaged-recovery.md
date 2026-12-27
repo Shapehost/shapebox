@@ -1080,6 +1080,19 @@ journal remains ineligible.
 
 Check the tenant limits, qualification reserve, ancestor memory and
 host capacity before writing. Recheck authority after the journal
-barrier. The trial stops at the claim. Workspace allocation and launch
-still require a distinct recovery route, current capacity and fresh
-authority. Never use a claim as authority to boot or release a predecessor.
+barrier. Require two free fleet entries for the workspace and eventual
+route. A future publisher must repeat the space check.
+
+### Preparing a held workspace
+
+Create the private workspace exclusively under the fleet lock after
+the source claim is durable. Release the fleet lock before cloning.
+Keep the source lock, original grant deadline and open source disks.
+Recheck the claim bytes, inode and timestamps together with the named
+directories and current authority during preparation. A replacement
+claim with identical bytes still interrupts the operation.
+
+An empty workspace or partial allocation remains held. A prepared pair
+also stays outside the live routes. No retry adopts a workspace. Launch
+still requires a distinct route, current capacity and fresh authority.
+Never use a claim as authority to boot or release a predecessor.

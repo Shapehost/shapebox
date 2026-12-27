@@ -15941,3 +15941,20 @@ and another disk copy, for three vCPUs, 2,304 MiB memory and 4,032 MiB
 disk. Hosted checks are pending for both cases, each limit one unit
 short, peer contention, ancestor memory, simulated host refusal and
 cancellation. No installed capacity measurement or launch was made.
+
+### 27 December 2026 · Preparing disks under a source claim
+
+At `b994d2279`, `3a227f8d8` and `467a26eef` the private recovery
+trial [prepares a held workspace](../../design/checkpoint-damaged-recovery.md#preparing-a-held-workspace)
+under the original execution deadline. Static review found that the
+last fleet slot could be consumed and an unrelated checkpoint journal
+could block ordinary peer lookups. Revision `549906298` checks room for
+two entries and limits the additional lookup scan to fleets with
+unmatched directories. Writers retain the full reservation check.
+
+Hosted verification is pending for the fixtures at `5744f555e` and
+`549906298`. Check both manifest cases, ordinary start refusal,
+interruption after claim and workspace creation, claim replacement,
+a conflicting route, unrelated journal damage and the two-slot limit.
+This supplies no installed proof. CKP-10 remains open. No recovery
+route, launch or automated disposal is enabled.
