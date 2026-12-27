@@ -152,9 +152,15 @@ def read_fork_identity(execute, **expected):
     return instance, values
 
 
-def observe_markers(execute, progress, stage, *, diverged=False, write=False):
+def challenge_digest(run_id):
+    check(isinstance(run_id, str) and re.fullmatch('[0-9a-f]{32}', run_id), 'Invalid fork challenge')
+    return hashlib.sha256(run_id.encode('ascii')).hexdigest()
+
+
+def observe_markers(execute, progress, stage, *, run_id, diverged=False, write=False):
     """Check each guest file against its own fixture bytes and filesystem."""
-    label = 'source-new' if diverged else 'snapshot-old'
+    challenge = challenge_digest(run_id)
+    label = run_id + ('-source-new' if diverged else '-snapshot-old')
     paths = ('/snapshot-root', '/data/snapshot-data')
     script = """test -d /data
 test ! -L /data
@@ -179,7 +185,7 @@ sha256sum /snapshot-root /data/snapshot-data
           all(re.fullmatch('[1-9][0-9]{0,19}', device) for device in lines[:4]),
           'Invalid marker observation at ' + stage)
     check(lines[0] != lines[1] and lines[:2] == lines[2:4], 'Marker mount mismatch at ' + stage)
-    observation = dict(stage=stage, synced=write)
+    observation = dict(stage=stage, synced=write, challenge_sha256=challenge)
     for index, role in enumerate(('root', 'data')):
         path = paths[index]
         digest = hashlib.sha256(f'{label}-{role}\n'.encode()).hexdigest()
@@ -200,6 +206,7 @@ class ForkQueue:
         check(generation in ('captured', 'source', 'local', 'published'), 'Unknown upload generation')
         # The guest computes the queue index from the actual upload. Derive
         # both expected hashes independently here, outside the restored disks.
+        challenge = challenge_digest(self.run_id)
         label = self.run_id + '-' + generation
         payload = hashlib.sha256(label.encode() + b'\x00\xff\n').hexdigest()
         index = hashlib.sha256((payload + '  upload.bin\n').encode()).hexdigest()
@@ -219,7 +226,7 @@ sha256sum <upload.bin
         output = run(script)
         check(output == f'{index}  -\n{payload}  -\n', 'Fork queue differs at ' + stage)
         self.observations.append(dict(stage=stage, generation=generation, index_sha256=index,
-                                      upload_sha256=payload))
+                                      upload_sha256=payload, challenge_sha256=challenge))
 
 
 def prepare_initrd(fixture, filename, *, expected_sha256=None):
@@ -306,8 +313,8 @@ cat /etc/hostname
 """
     source_identity = exec_(script).splitlines()
     check(len(source_identity) == 2, 'Source identity unavailable')
-    observe_markers(exec_, progress, 'before_stop', write=True)
     queue = ForkQueue(progress)
+    observe_markers(exec_, progress, 'before_stop', write=True, run_id=queue.run_id)
     queue.observe(exec_, 'before_stop', 'captured', write=True)
     boot = exec_('cat /proc/sys/kernel/random/boot_id').strip()
     graceful = GracefulShutdownFixture(execute=execute, request=request, wait=wait, state=state,
@@ -343,7 +350,7 @@ cat /etc/hostname
     check(request(endpoint+'/'+source+'/start', {'key':secrets.token_hex(16)})[0] == 202, 'Source restart rejected')
     current = wait(lambda:state('running',source), 'Source did not restart')
     check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines() == source_identity, 'Normal cold boot changed source identity')
-    observe_markers(exec_, progress, 'source_changed', diverged=True, write=True)
+    observe_markers(exec_, progress, 'source_changed', diverged=True, write=True, run_id=queue.run_id)
     queue.observe(exec_, 'source_restarted', 'captured')
     queue.observe(exec_, 'source_changed', 'source', write=True)
     progress['source_diverged']=True
@@ -374,7 +381,7 @@ cat /etc/hostname
     def identity():
         return read_fork_identity(fork_exec, binding=binding, source_identity=source_identity)
     instance, values = identity()
-    observe_markers(fork_exec, progress, 'local_restore')
+    observe_markers(fork_exec, progress, 'local_restore', run_id=queue.run_id)
     queue.observe(fork_exec, 'local_restore', 'captured')
     queue.observe(fork_exec, 'local_changed', 'local', write=True)
     verify_peer('snapshot_restore')
@@ -385,7 +392,7 @@ cat /etc/hostname
     # the two-running-guest budget, and prove the copies did not rewind it.
     check(request(endpoint+'/'+source+'/start', {'key':secrets.token_hex(16)})[0]==202, 'Source verification start rejected')
     source_current=wait(lambda:state('running',source), 'Source verification start failed')
-    observe_markers(exec_, progress, 'source_after_local_write', diverged=True)
+    observe_markers(exec_, progress, 'source_after_local_write', diverged=True, run_id=queue.run_id)
     check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines()==source_identity, 'Restore changed source identity')
     queue.observe(exec_, 'source_after_local_write', 'source')
     graceful.stop(source_current,exec_('cat /proc/sys/kernel/random/boot_id').strip(),True)
@@ -397,7 +404,7 @@ cat /etc/hostname
     check_fork_restart(directory, initial, initial_sha, restored, admission, running)
     check(identity()==(instance,values), 'Restored cold start regenerated identities')
     check(exec_('cat /proc/sys/kernel/random/boot_id',rid).strip()!=boot, 'Restored cold start reused guest')
-    observe_markers(fork_exec, progress, 'local_restarted')
+    observe_markers(fork_exec, progress, 'local_restarted', run_id=queue.run_id)
     queue.observe(fork_exec, 'local_restarted', 'local')
     progress.update(cold_restart_identity_stable=True, stage='source_delete')
     check(request(endpoint+'/'+source+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Stopped source delete rejected')
@@ -410,7 +417,7 @@ cat /etc/hostname
     queue.observe(fork_exec, 'local_after_snapshot_delete', 'local')
     if managed_publication_restore:
         check(published is not None and published.get('state') == 'released', 'Managed restore requires completed publication')
-        observe_markers(fork_exec, progress, 'after_snapshot_delete')
+        observe_markers(fork_exec, progress, 'after_snapshot_delete', run_id=queue.run_id)
         check(request(endpoint+'/'+rid+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Local restored machine delete rejected before managed restore')
         wait(lambda:state('deleted',rid), 'Local restored machine delete failed before managed restore')
         from publication_restore_fixture import run as run_publication_restore
@@ -432,7 +439,7 @@ cat /etc/hostname
         else:
             progress['publication'].update(remote_reconstruction_verified=True, reconstruction=evidence)
     if not managed_publication_restore:
-        observe_markers(fork_exec, progress, 'after_snapshot_delete')
+        observe_markers(fork_exec, progress, 'after_snapshot_delete', run_id=queue.run_id)
     for machine in ((peer_id,) if managed_publication_restore else (rid,peer_id)):
         check(request(endpoint+'/'+machine+'/delete', {'key':secrets.token_hex(16)})[0]==202, 'Final machine delete rejected')
         wait(lambda m=machine:state('deleted',m), 'Final machine delete failed')

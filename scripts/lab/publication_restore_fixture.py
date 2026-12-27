@@ -156,7 +156,7 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
         return read_fork_identity(exec_, binding=binding,
                                   source_identity=source_identity, prior_values=prior_values)
     instance, values = identity()
-    observe_markers(exec_, progress, 'publication_restore')
+    observe_markers(exec_, progress, 'publication_restore', run_id=queue.run_id)
     queue.observe(exec_, 'publication_restore', 'captured')
     queue.observe(exec_, 'publication_changed', 'published', write=True)
     verify_peer('managed_publication_restore')
@@ -179,7 +179,7 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
           'Cold start created or rewrote an import journal')
     check(identity() == (instance, values) and exec_('cat /proc/sys/kernel/random/boot_id').strip() != boot,
           'Managed restore cold start changed identity or reused the guest')
-    observe_markers(exec_, progress, 'publication_restarted')
+    observe_markers(exec_, progress, 'publication_restarted', run_id=queue.run_id)
     queue.observe(exec_, 'publication_restarted', 'published')
     verify_peer('managed_publication_restore_cold_restart')
     progress.update(cold_restart_identity_stable=True, cold_restart_reimported=False, stage='delete')

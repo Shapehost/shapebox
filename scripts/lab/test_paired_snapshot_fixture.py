@@ -8,9 +8,12 @@ from pathlib import Path
 from paired_snapshot_fixture import ForkQueue, validate_manifest, prepare_initrd
 
 
+RUN = '1' * 32
+
+
 class MarkerTests(unittest.TestCase):
     @staticmethod
-    def output(root=b'snapshot-old-root\n', data=b'snapshot-old-data\n', devices=(10, 11, 10, 11)):
+    def output(root=b'1'*32+b'-snapshot-old-root\n', data=b'1'*32+b'-snapshot-old-data\n', devices=(10, 11, 10, 11)):
         return ('%d\n%d\n%d\n%d\n' % devices + hashlib.sha256(root).hexdigest() + '  /snapshot-root\n' +
                 hashlib.sha256(data).hexdigest() + '  /data/snapshot-data\n')
 
@@ -18,7 +21,7 @@ class MarkerTests(unittest.TestCase):
         from paired_snapshot_fixture import observe_markers
         progress = {}
         def source(script):
-            self.assertLess(script.index("printf 'snapshot-old-data\\n'"), script.index('sync /snapshot-root /data/snapshot-data'))
+            self.assertLess(script.index(f"printf '{RUN}-snapshot-old-data\\n'"), script.index('sync /snapshot-root /data/snapshot-data'))
             self.assertLess(script.index('sync /snapshot-root'), script.index('sha256sum'))
             return self.output()
         def restored(script):
@@ -26,11 +29,13 @@ class MarkerTests(unittest.TestCase):
             self.assertNotIn('sync ', script)
             self.assertIn('stat -c %d / /data /snapshot-root /data/snapshot-data', script)
             return self.output(devices=(12, 14, 12, 14))
-        observe_markers(source, progress, 'before_stop', write=True)
-        observe_markers(restored, progress, 'publication_restore')
-        observe_markers(lambda _: self.output(b'source-new-root\n', b'source-new-data\n'),
-                        progress, 'source_changed', diverged=True, write=True)
+        observe_markers(source, progress, 'before_stop', run_id=RUN, write=True)
+        observe_markers(restored, progress, 'publication_restore', run_id=RUN)
+        observe_markers(lambda _: self.output(b'1'*32+b'-source-new-root\n', b'1'*32+b'-source-new-data\n'),
+                        progress, 'source_changed', run_id=RUN, diverged=True, write=True)
         source_row, target_row, changed = progress['marker_observations']
+        for row in (source_row, target_row, changed):
+            self.assertEqual(row['challenge_sha256'], hashlib.sha256(RUN.encode()).hexdigest())
         self.assertTrue(source_row['synced'])
         self.assertFalse(target_row['synced'])
         for role, mount in [('root', '/'), ('data', '/data')]:
@@ -38,6 +43,17 @@ class MarkerTests(unittest.TestCase):
             self.assertEqual(target_row[role]['sha256'], source_row[role]['sha256'])
             self.assertNotEqual(target_row[role]['sha256'], changed[role]['sha256'])
             self.assertNotEqual(target_row[role]['device'], source_row[role]['device'])
+
+    def test_rejects_coherent_previous_run_before_recording_success(self):
+        from paired_snapshot_fixture import observe_markers
+        progress = {}
+        for stage in ('local_restore', 'publication_restore', 'publication_restarted'):
+            with self.subTest(stage=stage), self.assertRaisesRegex(RuntimeError, 'Wrong root marker'):
+                observe_markers(lambda _: self.output(), progress, stage, run_id='2'*32)
+        for bad in (None, '', RUN + '\n', 'x'*32, "'"*32):
+            with self.subTest(bad=bad), self.assertRaisesRegex(RuntimeError, 'Invalid fork challenge'):
+                observe_markers(self.fail, progress, 'before_stop', write=True, run_id=bad)
+        self.assertEqual(progress, {})
 
     def test_rejects_split_content_and_wrong_mounts_without_recording_success(self):
         from paired_snapshot_fixture import observe_markers
@@ -47,7 +63,7 @@ class MarkerTests(unittest.TestCase):
                        self.output(devices=(10, 11, 11, 10)), self.output(devices=(10, 11, 10, 12)),
                        self.output().replace('/snapshot-root', '/wrong'), self.output() + 'extra\n'):
             with self.subTest(result=result), self.assertRaises(RuntimeError):
-                observe_markers(lambda _: result, progress, 'publication_restarted')
+                observe_markers(lambda _: result, progress, 'publication_restarted', run_id=RUN)
             self.assertEqual(progress, {})
 
 
@@ -126,6 +142,7 @@ class ForkQueueTests(unittest.TestCase):
         self.queue.observe(self.guest(published), 'publication_restarted', 'published')
         rows = self.progress['application_queue']
         self.assertEqual(len(rows), 9)
+        self.assertEqual({row["challenge_sha256"] for row in rows}, {hashlib.sha256(self.queue.run_id.encode()).hexdigest()})
         for key in ('upload_sha256', 'index_sha256'):
             self.assertEqual(len({row[key] for row in rows}), 4)
             self.assertEqual(rows[0][key], rows[-3][key])
