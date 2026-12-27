@@ -43,6 +43,8 @@ func TestLoadConfigRefusesUnsafeOrUnpinnedInputs(t *testing.T) {
 		"http origin":         func(c map[string]any) { c["origin"] = "http://cp.lab.test" },
 		"apk pin":             func(c map[string]any) { c["apk_sha256"] = strings.Repeat("0", 64) },
 		"observer pin":        func(c map[string]any) { c["observer_sha256"] = strings.Repeat("0", 64) },
+		"negative readiness":  func(c map[string]any) { c["readiness_timeout_seconds"] = -1 },
+		"readiness overflow":  func(c map[string]any) { c["readiness_timeout_seconds"] = int64(9223372037) },
 		"negative dwell":      func(c map[string]any) { c["suspend_dwell_seconds"] = -1 },
 		"dwell overflow":      func(c map[string]any) { c["suspend_dwell_seconds"] = int64(9223372037) },
 		"negative clock":      func(c map[string]any) { c["clock_tolerance_ms"] = -1 },
@@ -62,6 +64,31 @@ func TestLoadConfigRefusesUnsafeOrUnpinnedInputs(t *testing.T) {
 	os.Chmod(path, 0666)
 	if _, _, e := loadConfig(path); e == nil {
 		t.Fatal("group/world-writable config accepted")
+	}
+}
+
+func TestLoadConfigRefusesAmbiguousReview(t *testing.T) {
+	for _, tc := range []struct{ field, override string }{
+		{`"cycles":2`, `"cycles":100,"cycles":2`},
+		{`"cycles":2`, `"CYCLES":100,"cycles":2`},
+		{`"app_set":"proposed"`, `"app_set":"other","app_set":"proposed"`},
+		{`"kind":"durable"`, `"KIND":"abi_refused","kind":"durable"`},
+	} {
+		path := m604Fixture(t, nil)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		altered := strings.Replace(string(raw), tc.field, tc.override, 1)
+		if altered == string(raw) {
+			t.Fatal("missing fixture field", tc.field)
+		}
+		if err := os.WriteFile(path, []byte(altered), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := loadConfig(path); err == nil || !strings.Contains(err.Error(), "strict JSON") {
+			t.Errorf("ambiguous %s: %v", tc.field, err)
+		}
 	}
 }
 
