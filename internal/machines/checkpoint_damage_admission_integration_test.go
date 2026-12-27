@@ -453,6 +453,31 @@ func checkDamageStartupLineage(t *testing.T, db *sql.DB, parent context.Context,
 			t.Fatal("unlocked lineage", row.query, e)
 		}
 	}
+	if c.Candidate.Source == checkpoint.DamageSourceCheckpointDisks {
+		// Simulate the assignment boundary without publishing a command
+		// receipt. Only the dedicated recovery exclusion should hide it.
+		if _, err = tx.ExecContext(ctx, `SAVEPOINT pending_assignment`); err != nil {
+			t.Fatal(err)
+		}
+		next := v.successor.Machine
+		if _, err = tx.ExecContext(ctx, `INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256,previous_operation_id) VALUES($1,$2,$3,$4,$5,1,$6,$7)`, op, current.MachineID, current.NodeID, next.AssignmentID, next.Generation, next.NodeGeneration, current.OperationID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE machines SET current_operation_id=$2,assignment_id=$3,generation=$4,desired_state='running',desired_revision=desired_revision+1,observed_state='pending',observed_at=NULL,runtime_started_at=NULL,runtime_stopped_at=NULL WHERE id=$1`, current.MachineID, op, next.AssignmentID, next.Generation); err != nil {
+			t.Fatal(err)
+		}
+		var selected string
+		if e := tx.QueryRowContext(ctx, nextMachineOperationSQL, current.NodeID, true).Scan(&selected); !errors.Is(e, sql.ErrNoRows) {
+			t.Fatal("ordinary dispatcher selected recovery", e)
+		}
+		control := strings.Replace(nextMachineOperationSQL, "AND NOT EXISTS(SELECT 1 FROM checkpoint_damage_fences f WHERE f.recovery_operation_id=m.current_operation_id)", "", 1)
+		if e := tx.QueryRowContext(ctx, control, current.NodeID, true).Scan(&selected); e != nil || selected != op {
+			t.Fatal("dispatch control", e)
+		}
+		if _, err = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT pending_assignment`); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err = tx.ExecContext(ctx, `UPDATE machine_reservations SET compute_released_at=clock_timestamp() WHERE machine_id=$1`, current.MachineID); err != nil {
 		t.Fatal(err)
 	}
