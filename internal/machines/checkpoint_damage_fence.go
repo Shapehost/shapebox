@@ -105,7 +105,7 @@ func scanCheckpointDamageFence(row scanner) (CheckpointDamageFenceOperation, err
 	source := resume.Manifest.Source
 	d := f.Command.Observation.Diagnosis
 	notice, ok := checkpoint.DamageTenantNoticeFor(d)
-	if !ok || notice != f.Notice || checkpoint.DamageOperatorDisposal(d) != f.OperatorDisposal ||
+	if !ok || !validDamageReport(f.Command.Observation) || notice != f.Notice || checkpoint.DamageOperatorDisposal(d) != f.OperatorDisposal ||
 		f.CheckpointID != resume.Manifest.CheckpointID || f.MachineID != source.MachineID || f.NodeID != source.NodeID || project != source.ProjectID ||
 		f.OperationID != f.Command.OperationID || resumeID != resume.Identity.OperationID || challenge != f.Command.Observation.Probe.ChallengeID || class != d.Class {
 		return f, ErrConflict
@@ -143,7 +143,7 @@ func checkpointDamageEligible(ctx context.Context, tx *sql.Tx, r CheckpointOpera
 			return o, false, false, e
 		}
 		var x hostruntime.CheckpointDamageObservation
-		if json.Unmarshal(raw, &x) != nil || !x.ValidFor(x.Probe) {
+		if json.Unmarshal(raw, &x) != nil || !validDamageReport(x) {
 			return o, false, false, ErrConflict
 		}
 		// Q10 survives later diagnoses, including an apparently repaired

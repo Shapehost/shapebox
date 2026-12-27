@@ -296,3 +296,47 @@ func SameDamageObservations(a, b DamageDiagnosis) bool {
 	y, e2 := json.Marshal(b)
 	return e1 == nil && e2 == nil && bytes.Equal(x, y)
 }
+
+// DamageRecoverySourceForManifest checks the evidence behind the source
+// reported to the control plane. An empty source with ok=true means there
+// is no usable pair. A contradiction in a proposed fallback is an invalid
+// report, never a reason to declare the disks lost. This does not authorize
+// a boot or replace hashing pinned descriptors under a completed fence.
+func DamageRecoverySourceForManifest(d DamageDiagnosis, m Manifest) (string, bool) {
+	if !d.Valid() || !m.Valid() || d.CheckpointID != m.CheckpointID || d.ManifestSHA256 != m.SHA256() {
+		return "", false
+	}
+	source := DamageRecoverySource(d)
+	if source != DamageSourceCheckpointDisks {
+		return source, true
+	}
+	published := d.Objects[5].State == ObjectIntact
+	var first ObjectIdentity
+	for i, a := range []Artifact{m.Artifacts.Root, m.Artifacts.Data} {
+		o := d.Objects[i]
+		id := *o.Observed // Valid requires an observation for ObjectIntact.
+		// The helper runs as root. The control plane may have a different UID.
+		if id.Device == 0 || id.Mode != damageModeRegular|0600 || id.UID != 0 || id.Links != 1 || id.Bytes != a.Bytes || id.SHA256 != a.SHA256 {
+			return "", false
+		}
+		if published {
+			id.MTimeNS = 0
+			if id != o.Expected {
+				return "", false
+			}
+		} else if o.Expected != (ObjectIdentity{Bytes: a.Bytes, SHA256: a.SHA256}) {
+			return "", false
+		}
+		if i == 0 {
+			first = id
+			continue
+		}
+		if first.Device == id.Device && first.Inode == id.Inode {
+			return "", false
+		}
+		if published && (first.Device != id.Device || first.GID != id.GID) {
+			return "", false
+		}
+	}
+	return source, true
+}

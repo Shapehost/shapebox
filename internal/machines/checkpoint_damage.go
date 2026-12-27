@@ -142,13 +142,21 @@ func (s *Store) CheckpointDamageProbe(ctx context.Context, leaf *x509.Certificat
 	return q, grant, nil
 }
 
+func validDamageReport(o hostruntime.CheckpointDamageObservation) bool {
+	if !o.ValidFor(o.Probe) {
+		return false
+	}
+	_, ok := checkpoint.DamageRecoverySourceForManifest(o.Diagnosis, o.Probe.Resume.Manifest)
+	return ok
+}
+
 // ObserveCheckpointDamage records the helper's diagnosis for the pending
 // probe of the node's own checkpoint, once. A replay of the same observation
 // answers replay=true; another observation for a recorded challenge is a
 // conflict. It changes no checkpoint, machine or hold.
 func (s *Store) ObserveCheckpointDamage(ctx context.Context, leaf *x509.Certificate, input hostruntime.CheckpointDamageObservation) (hostruntime.CheckpointDamageObservation, bool, error) {
 	var zero hostruntime.CheckpointDamageObservation
-	if !input.ValidFor(input.Probe) {
+	if !validDamageReport(input) {
 		return zero, false, ErrInvalid
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -313,7 +321,9 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 			return CheckpointDamageReport{}, e
 		}
 		var o hostruntime.CheckpointDamageObservation
-		if json.Unmarshal(raw, &o) != nil || !o.Diagnosis.Valid() || o.Diagnosis.Class != r.Class || o.Diagnosis.CheckpointID != r.CheckpointID || o.Diagnosis.SHA256() != r.DiagnosisSHA256 {
+		if json.Unmarshal(raw, &o) != nil || !validDamageReport(o) || o.Probe.ChallengeID != r.ChallengeID || o.Probe.Trigger != r.Trigger ||
+			o.Probe.Resume.Manifest.Source.MachineID != machine || o.Probe.Resume.Manifest.Source.NodeID != r.NodeID ||
+			o.Diagnosis.Class != r.Class || o.Diagnosis.CheckpointID != r.CheckpointID || o.Diagnosis.SHA256() != r.DiagnosisSHA256 {
 			return CheckpointDamageReport{}, ErrConflict
 		}
 		journalHolds[r.CheckpointID] = journalHold
