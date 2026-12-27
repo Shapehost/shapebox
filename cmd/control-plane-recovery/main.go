@@ -225,7 +225,14 @@ func run(ctx context.Context, command string, args []string) (any, error) {
 		if backup == "" || keys == "" || wrapping == "" {
 			return nil, errors.New("--backup, --keys and --wrapping-key required")
 		}
-		id, digest, err := cprecovery.VerifyKeyBundlePinned(backup, keys, wrapping, manifestPin)
+		// Keep both backup paths directly traceable to the operator flag.
+		var id cprecovery.KeyIdentity
+		var digest string
+		if manifestPin == "" {
+			id, err = cprecovery.VerifyKeyBundle(backup, keys, wrapping)
+		} else {
+			id, digest, err = cprecovery.VerifyKeyBundlePinned(backup, keys, wrapping, manifestPin)
+		}
 		if err != nil {
 			return nil, err
 		}
