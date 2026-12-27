@@ -350,6 +350,39 @@ func TestCheckpointObservationsMatchVerdict(t *testing.T) {
 				r.Measurements[i] = summarize(metric, frames)
 				checkReportEvidence(t, r, false)
 			})
+			t.Run("shared_interval", func(t *testing.T) {
+				const metric = "checkpoint_cycle"
+				i := slices.IndexFunc(r.Measurements, func(m Measurement) bool { return m.Metric == metric })
+				last := slices.IndexFunc(r.Assertions, func(a Assertion) bool { return a.Cycle == n })
+				if i < 0 || last < 1 {
+					t.Fatal("missing cycle boundary")
+				}
+				original, finish, assertions := r.Cycles, r.FinishedAt, r.Assertions
+				samples, summary := r.samples[metric], r.Measurements[i]
+				defer func() {
+					r.Cycles, r.FinishedAt, r.Assertions = original, finish, assertions
+					r.samples[metric], r.Measurements[i] = samples, summary
+				}()
+				r.Assertions = slices.Clone(assertions)
+				r.Cycles = slices.Clone(original)
+				r.samples[metric] = slices.Clone(samples)
+				// Insert one gap at the last cycle boundary, plus unrelated
+				// idle time at the end. Either cycle can use the gap alone.
+				extra := finish.Sub(r.StartedAt) + time.Second
+				for j := last; j < len(r.Assertions); j++ {
+					r.Assertions[j].AtSecond += extra.Seconds()
+				}
+				r.FinishedAt = finish.Add(2 * extra)
+				extend := func(j int) {
+					r.Cycles[j].TotalSeconds += extra.Seconds()
+					r.samples[metric][j] = r.Cycles[j].TotalSeconds
+					r.Measurements[i] = summarize(metric, r.samples[metric])
+				}
+				extend(n - 2)
+				checkReportEvidence(t, r, true)
+				extend(n - 1)
+				checkReportEvidence(t, r, false)
+			})
 			t.Run("cycle_interval", func(t *testing.T) {
 				const metric = "checkpoint_cycle"
 				i := slices.IndexFunc(r.Measurements, func(m Measurement) bool { return m.Metric == metric })
