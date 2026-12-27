@@ -36,6 +36,7 @@ var nodePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 var ErrInvalid = errors.New("invalid execution grant")
 
 type Payload struct {
+	DamageChallenge      string    `json:"damage_challenge,omitempty"`
 	PreviewRouteID       string    `json:"preview_route_id,omitempty"`
 	PreviewAttachmentID  string    `json:"preview_attachment_id,omitempty"`
 	FileTransferID       string    `json:"file_transfer_id,omitempty"`
@@ -135,6 +136,9 @@ func keyID(public ed25519.PublicKey) string {
 }
 func signingBytes(p Payload) []byte { raw, _ := json.Marshal(p); return append([]byte(domain), raw...) }
 func validPayload(p Payload) bool {
+	if p.DamageChallenge != "" && (p.Scope != CheckpointDamageRecoveryScope || !ValidDamageChallenge(p.DamageChallenge)) {
+		return false
+	}
 	scoped := false
 	switch p.Scope {
 	case PreviewDiscoveryScope:

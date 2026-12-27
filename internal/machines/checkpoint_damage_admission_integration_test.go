@@ -215,12 +215,12 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	if next, e := s.NextDamageRecovery(ctx, cert, op); e != nil || next != nil {
 		t.Fatal("delivery cursor", e)
 	}
-	if grant, e := s.AuthorizeDamageRecovery(ctx, cert, strings.Repeat("0", 32), op, digest); !errors.Is(e, ErrUnauthorized) || grant != (executiongrant.Grant{}) {
+	if grant, e := s.AuthorizeDamageRecovery(ctx, cert, strings.Repeat("0", 32), op, digest, "boot:"+strings.Repeat("a", 32)); !errors.Is(e, ErrUnauthorized) || grant != (executiongrant.Grant{}) {
 		t.Fatal("unknown checkpoint", e)
 	}
 	refuse := func(store *Store, leaf *x509.Certificate, id, hash string, want error) {
 		t.Helper()
-		g, e := store.AuthorizeDamageRecovery(ctx, leaf, receipt.Command.Resume().Manifest.CheckpointID, id, hash)
+		g, e := store.AuthorizeDamageRecovery(ctx, leaf, receipt.Command.Resume().Manifest.CheckpointID, id, hash, "boot:"+strings.Repeat("a", 32))
 		if !errors.Is(e, want) || g != (executiongrant.Grant{}) {
 			t.Fatal("unexpected recovery authority", e)
 		}
@@ -296,8 +296,8 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 			t.Fatal("stale after operation lock", e)
 		}
 	}()
-	g, e := s.AuthorizeDamageRecovery(ctx, cert, receipt.Command.Resume().Manifest.CheckpointID, op, digest)
-	if e != nil || g.Payload.ExpiresAt.Sub(g.Payload.IssuedAt) != 30*time.Second || delivered.Recovery.VerifyGrant(s.signer.PublicKey(), current.NodeID, current.NodeGeneration, g, time.Now().UTC()) != nil {
+	g, e := s.AuthorizeDamageRecovery(ctx, cert, receipt.Command.Resume().Manifest.CheckpointID, op, digest, "boot:"+strings.Repeat("a", 32))
+	if e != nil || g.Payload.DamageChallenge != "boot:"+strings.Repeat("a", 32) || g.Payload.ExpiresAt.Sub(g.Payload.IssuedAt) != 30*time.Second || delivered.Recovery.VerifyGrant(s.signer.PublicKey(), current.NodeID, current.NodeGeneration, g, time.Now().UTC()) != nil {
 		t.Fatal("dedicated grant", e)
 	}
 	if ref, e := s.NextDamageStartup(ctx, cert, ""); e != nil || ref == nil || ref.OperationID != op || ref.CommandSHA256 != digest {
@@ -316,7 +316,7 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	}
 	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at=NULL WHERE recovery_operation_id=$1`, op)
 	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at=recovery_authorized_at+interval '1 microsecond' WHERE recovery_operation_id=$1`, op)
-	if _, err = s.AuthorizeDamageRecovery(ctx, cert, receipt.Command.Resume().Manifest.CheckpointID, op, digest); err != nil || !readFirst().Time.Equal(recorded.Time) {
+	if _, err = s.AuthorizeDamageRecovery(ctx, cert, receipt.Command.Resume().Manifest.CheckpointID, op, digest, "boot:"+strings.Repeat("a", 32)); err != nil || !readFirst().Time.Equal(recorded.Time) {
 		t.Fatal("retry changed authorization", err)
 	}
 	if executiongrant.VerifyCheckpointFor(s.signer.PublicKey(), g, executiongrant.CheckpointColdRecoveryScope, digest, current.NodeID, current.NodeGeneration, op, time.Now().UTC()) == nil {

@@ -5,6 +5,7 @@ package machines
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
@@ -101,7 +102,7 @@ func TestCheckpointDamageRecoveryHeldWriter(t *testing.T) {
 	if got, e := s.loadDamageRecovery(ctx, cert, ids[0]); !errors.Is(e, ErrUnauthorized) || got != nil {
 		t.Fatal("demoted writer", e)
 	}
-	if g, e := s.AuthorizeDamageRecovery(ctx, cert, first.Recovery.Candidate.Fence.Command.Resume().Manifest.CheckpointID, ids[0], first.Recovery.SHA256()); !errors.Is(e, ErrUnauthorized) || g != (executiongrant.Grant{}) {
+	if g, e := s.AuthorizeDamageRecovery(ctx, cert, first.Recovery.Candidate.Fence.Command.Resume().Manifest.CheckpointID, ids[0], first.Recovery.SHA256(), "boot:"+strings.Repeat("a", 32)); !errors.Is(e, ErrUnauthorized) || g != (executiongrant.Grant{}) {
 		t.Fatal("signed after writer demotion", e)
 	}
 	if held, e := s.NextDamageRecovery(ctx, cert, ""); e != nil || held == nil || held.OperationID != ids[0] || held.Command != nil {

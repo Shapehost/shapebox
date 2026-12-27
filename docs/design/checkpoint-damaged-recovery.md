@@ -1652,12 +1652,12 @@ The [node callback](../../internal/nodeclient/checkpoint_damage_authority.go)
 captures the original command digest, operation, node and generation.
 A different challenge cannot reach the signer. Each matching challenge
 requests a new grant from `damage-recovery-authorize` using the
-checkpoint, operation and digest. The [store](../../internal/machines/checkpoint_damage_delivery.go)
+checkpoint, operation, digest and fresh phase challenge. The [store](../../internal/machines/checkpoint_damage_delivery.go)
 checks checkpoint ownership and its assigned recovery before repeating
 the locked command and eligibility checks. The node checks the returned
 scope, identifiers and time window. The helper must independently check
 the signature and live generation before use. Production scheduling and
-capability advertisement remain disabled pending the helper exchange,
+capability advertisement remain disabled pending fleet integration,
 interruption recovery and dedicated cleanup.
 
 ### Private helper grant exchange
@@ -1672,13 +1672,21 @@ challenge contains neither a grant nor a result.
 An existing observation can return immediately. A prepared workspace
 can request boot directly. A fresh preparation requires another grant
 for boot with a strictly later issue time. The 30-second budget covers
-the grant response write too. The phase controls message ordering.
-It is unsigned and cannot establish ownership, prove freshness across
-connections or authorize a runtime action. The helper must independently
-verify the signature and local generation and enforce the durable
-owner journal at every transition. Lost replies require observation.
-A damaged ownership journal stays on the separate operator-only hold.
+the grant response write too. Each phase gets a new 128-bit random
+nonce. The control plane signs the phase and nonce in `damage_challenge`.
+The helper checks the exact challenge even on a new connection.
+Neither a preparation grant nor an earlier boot grant can answer a
+new boot request. The runtime must separately enforce its durable
+owner journal. Lost replies require observation. A damaged ownership
+journal stays on the separate operator-only hold.
 
-The exchange has no public route yet. Before enabling it, bind the
-socket peer and upgrade to the command, reconcile transport size limits
-with the startup receipt bound and qualify interruption handling.
+The [helper transport](../../internal/localhelper/runtime_checkpoint_damage_transport.go)
+requires a protected Unix socket, root peer and HTTP 101 upgrade
+bound to the command digest. The request carries only the canonical
+command. The helper observes generation, boot ID, profile and six
+artifact pins before each grant request and verifies the returned
+signature against local trust. The exchange expires after 15 minutes.
+No recovery manager means refusal before upgrade. The command must
+fit the 64 KiB transport limit. The durable claim and result must each
+fit their own 64 KiB bound, including their envelopes. Verify those
+bounds before launch and qualify interruption handling before rollout.

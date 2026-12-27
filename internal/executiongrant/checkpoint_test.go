@@ -87,3 +87,40 @@ func TestCheckpointDisposalAuthorityWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestDamageRecoverySignedChallenge(t *testing.T) {
+	key, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	hash, generation, op := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 32)
+	sign := func(challenge string) (Grant, error) {
+		return s.SignDamageRecovery(hash, "node", generation, op, challenge, now, now.Add(CheckpointMaxLifetime))
+	}
+	for _, bad := range []string{"", "prepare", "boot:", "other:" + op, "boot:" + op + "0", "boot:" + strings.ToUpper(op)} {
+		if _, err := sign(bad); err == nil {
+			t.Fatal("invalid challenge accepted", bad)
+		}
+	}
+	g, err := sign("prepare:" + op)
+	if err != nil || VerifyCheckpointFor(s.PublicKey(), g, CheckpointDamageRecoveryScope, hash, "node", generation, op, now) != nil {
+		t.Fatal("signed challenge", err)
+	}
+	for _, change := range []string{"", "boot:" + op, "prepare:" + strings.Repeat("d", 32)} {
+		v := g
+		v.Payload.DamageChallenge = change
+		if Verify(s.PublicKey(), v, now) == nil {
+			t.Fatal("changed challenge accepted")
+		}
+	}
+	p := g.Payload
+	p.Scope = CheckpointDamageFenceScope
+	if validPayload(p) {
+		t.Fatal("challenge allowed outside recovery")
+	}
+}

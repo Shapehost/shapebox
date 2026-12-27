@@ -727,15 +727,15 @@ jobs:
           for name in TestNetworkReceiptLimits{,/legacy,/default,/default_drift,/custom,/missing,/partial,/invalid,/wrong} TestSmokeLimitMismatchReplay TestPoolPolicyDropAccounting TestCheckpointDamageProbeSourcePair{,/matches,/jail_replaced,/jail_missing,/root_replaced_inode,/data_content_differs,/root_mode,/data_owner,/data_group,/data_missing}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
-      - name: Verify checkpoint recovery stop over the root helper socket
+      - name: Verify checkpoint recovery, startup and stop over the root helper socket
         env:
           TMPDIR: /tmp/w
         run: |
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^TestDamage(Stop|Startup)UnixTransport$' ./internal/localhelper 2>&1 | tee "$result"
-          for name in TestDamageStartupUnixTransport{,/valid,/restarted,/foreign,/substitution} TestDamageStopUnixTransport{,/valid,/authority,/unsupported,/digest,/stop}; do
+          go test -count=1 -timeout 2m -v -run '^TestDamage(Stop|Startup|Recovery)UnixTransport$' ./internal/localhelper 2>&1 | tee "$result"
+          for name in TestDamageRecoveryUnixTransport{,/valid,/held,/foreign,/drift,/lost} TestDamageStartupUnixTransport{,/valid,/restarted,/foreign,/substitution} TestDamageStopUnixTransport{,/valid,/authority,/unsupported,/digest,/stop}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Verify fenced checkpoint disk candidates without launch

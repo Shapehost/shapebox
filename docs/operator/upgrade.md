@@ -1404,3 +1404,10 @@ Upgrade the control plane before using `damage-recovery-next` and
 Missing routes, missing commands or expired grants permit no launch.
 Preserve existing reservations and the damaged journal. No operator
 action to enable recovery follows from installing these routes.
+
+Recovery authorization now requires a fresh helper challenge for
+each preparation and boot. Install matching control plane, node and
+helper builds in that order. A missing challenge, rejected upgrade,
+generation change or lost socket reply leaves recovery unresolved.
+Keep the disks and journal intact. Do not retry a boot manually.
+The socket transport alone does not enable recovery scheduling.

@@ -1,6 +1,7 @@
 package nodeclient
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -54,12 +55,12 @@ func TestDamageRecoveryAuthority(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"recovery": d})
 		case "/v1/nodes/checkpoints/damage-recovery-authorize":
-			if len(req) != 3 || req["operation_id"] != id.OperationID || req["checkpoint_id"] != m.CheckpointID || req["command_sha256"] != hash {
+			if len(req) != 4 || req["operation_id"] != id.OperationID || req["checkpoint_id"] != m.CheckpointID || req["command_sha256"] != hash {
 				t.Error("foreign challenge")
 				return
 			}
 			now := time.Now().UTC()
-			g, e := signer.SignCheckpoint(executiongrant.CheckpointDamageRecoveryScope, hash, m.Source.NodeID, id.NodeGenerationSHA256, id.OperationID, now, now.Add(executiongrant.CheckpointMaxLifetime))
+			g, e := signer.SignDamageRecovery(hash, m.Source.NodeID, id.NodeGenerationSHA256, id.OperationID, req["damage_challenge"], now, now.Add(executiongrant.CheckpointMaxLifetime))
 			if e != nil {
 				t.Error(e)
 				return
@@ -79,6 +80,8 @@ func TestDamageRecoveryAuthority(t *testing.T) {
 				g.Payload.IssuedAt = cmd.Candidate.IssuedAt.Add(-time.Minute)
 			case 7:
 				g.Signature = ""
+			case 8:
+				g.Payload.DamageChallenge = "prepare:" + strings.Repeat("a", 32)
 			}
 			json.NewEncoder(w).Encode(map[string]any{"grant": g})
 		default:
@@ -129,16 +132,22 @@ func TestDamageRecoveryAuthority(t *testing.T) {
 	if err != nil || item == nil || item.SHA256() != hash {
 		t.Fatal("delivery", err)
 	}
-	request := c.damageGrantRequester(*item)
+	authorize := c.damageGrantRequester(*item)
+	if _, err = authorize(ctx, id.OperationID, hash, ""); err == nil {
+		t.Fatal("missing challenge")
+	}
+	request := func(ctx context.Context, id, hash string) (executiongrant.Grant, error) {
+		return authorize(ctx, id, hash, "boot:"+strings.Repeat("b", 32))
+	}
 	if _, err = request(ctx, id.OperationID, cmd.MachineCommandSHA256); err == nil {
 		t.Fatal("machine digest")
 	}
 	if _, err = request(ctx, id.AssignmentID, hash); err == nil || grants.Load() != 0 {
 		t.Fatal("foreign request reached signer")
 	}
-	for i := 1; i <= 9; i++ {
+	for i := 1; i <= 10; i++ {
 		g, e := request(ctx, id.OperationID, hash)
-		if i < 8 {
+		if i < 9 {
 			if e == nil || g != (executiongrant.Grant{}) {
 				t.Fatal("unbound grant", i)
 			}
@@ -146,7 +155,7 @@ func TestDamageRecoveryAuthority(t *testing.T) {
 			t.Fatal("grant", i, e)
 		}
 	}
-	if grants.Load() != 9 {
+	if grants.Load() != 10 {
 		t.Fatal("reused grant")
 	}
 }

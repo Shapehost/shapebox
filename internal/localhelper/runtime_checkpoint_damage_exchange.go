@@ -3,24 +3,28 @@ package localhelper
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
-// The upgraded socket carries one recovery only. Grant replies echo the
-// phase but the phase is not a signed capability. Runtime journal state
+// The upgraded socket carries one recovery only. Grant replies sign the
+// phase and a fresh helper nonce. Runtime journal state
 // determines which action is permissible under the owner lock.
 type damageFrame struct {
 	Version   int                                         `json:"version"`
 	Phase     string                                      `json:"phase"`
 	Operation string                                      `json:"operation_id"`
 	Digest    string                                      `json:"command_sha256"`
+	Challenge string                                      `json:"challenge,omitempty"`
 	Grant     *executiongrant.Grant                       `json:"grant,omitempty"`
 	Result    *hostruntime.CheckpointDamageRecoveryResult `json:"result,omitempty"`
 }
@@ -80,9 +84,9 @@ func (x *damageExchange) accept(f damageFrame) bool {
 		return false
 	}
 	if f.Phase == "result" {
-		return f.Result != nil && !x.prepared && f.Result.ValidFor(x.cmd)
+		return f.Challenge == "" && f.Result != nil && !x.prepared && f.Result.ValidFor(x.cmd)
 	}
-	if f.Result != nil || x.booted {
+	if !executiongrant.ValidDamageChallenge(f.Challenge) || !strings.HasPrefix(f.Challenge, f.Phase+":") || f.Result != nil || x.booted {
 		return false
 	}
 	switch f.Phase {
@@ -100,7 +104,7 @@ func (x *damageExchange) accept(f damageFrame) bool {
 	return true
 }
 
-type damageSigner func(context.Context, string, string) (executiongrant.Grant, error)
+type damageSigner func(context.Context, string, string, string) (executiongrant.Grant, error)
 
 // The node receives either a previously observed result, a boot
 // challenge, or preparation followed by boot. Never sign a changed or
@@ -128,7 +132,7 @@ func (x *damageExchange) reply(ctx context.Context, f damageFrame, sign damageSi
 	defer cancel()
 	stop := context.AfterFunc(bounded, func() { x.conn.Close() })
 	defer stop()
-	g, err := sign(bounded, f.Operation, f.Digest)
+	g, err := sign(bounded, f.Operation, f.Digest, f.Challenge)
 	if err != nil || bounded.Err() != nil {
 		return executiongrant.ErrInvalid
 	}
@@ -143,7 +147,9 @@ func (x *damageExchange) reply(ctx context.Context, f damageFrame, sign damageSi
 // The caller supplies a verifier bound to independently observed trust.
 func (x *damageExchange) challenge(ctx context.Context, phase, operation, digest string, verify func(executiongrant.Grant) error) (executiongrant.Grant, error) {
 	var zero executiongrant.Grant
-	f := damageFrame{Version: 1, Phase: phase, Operation: operation, Digest: digest}
+	var nonce [16]byte
+	rand.Read(nonce[:])
+	f := damageFrame{Version: 1, Challenge: phase + ":" + hex.EncodeToString(nonce[:]), Phase: phase, Operation: operation, Digest: digest}
 	if ctx.Err() != nil || !x.accept(f) {
 		return zero, executiongrant.ErrInvalid
 	}
@@ -157,7 +163,7 @@ func (x *damageExchange) challenge(ctx context.Context, phase, operation, digest
 	reply, err := readDamageFrame(x.reader, 4096)
 	g := reply.Grant
 	reply.Grant = nil
-	if err != nil || reply != f || g == nil || !g.Payload.IssuedAt.After(x.lastIssue) || verify(*g) != nil || bounded.Err() != nil {
+	if err != nil || reply != f || g == nil || g.Payload.DamageChallenge != f.Challenge || !g.Payload.IssuedAt.After(x.lastIssue) || verify(*g) != nil || bounded.Err() != nil {
 		return zero, executiongrant.ErrInvalid
 	}
 	x.lastIssue = g.Payload.IssuedAt

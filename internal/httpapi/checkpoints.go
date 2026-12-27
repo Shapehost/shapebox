@@ -327,14 +327,15 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	}
 	if r.URL.Path == "/v1/nodes/checkpoints/damage-recovery-authorize" {
 		var in struct {
-			CheckpointID  string `json:"checkpoint_id"`
-			OperationID   string `json:"operation_id"`
-			CommandSHA256 string `json:"command_sha256"`
+			DamageChallenge string `json:"damage_challenge"`
+			CheckpointID    string `json:"checkpoint_id"`
+			OperationID     string `json:"operation_id"`
+			CommandSHA256   string `json:"command_sha256"`
 		}
 		if !decodeFile(w, r, &in) {
 			return true
 		}
-		grant, err := h.machines.AuthorizeDamageRecovery(r.Context(), leaf, in.CheckpointID, in.OperationID, in.CommandSHA256)
+		grant, err := h.machines.AuthorizeDamageRecovery(r.Context(), leaf, in.CheckpointID, in.OperationID, in.CommandSHA256, in.DamageChallenge)
 		if err != nil {
 			machineError(w, err)
 		} else {

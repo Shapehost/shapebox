@@ -16529,3 +16529,20 @@ repeated phases, a replayed preparation grant and stalled writes.
 These tests do not establish installed helper behavior or release
 readiness. Both labs remain off. At 16:24 UTC all six approved zones
 reported empty hourly EM-I220E-NVME stock. No server was rented.
+
+### 27 December 2026 · Recovery socket and signed challenges
+
+The [helper transport tests](../../../internal/localhelper/runtime_checkpoint_damage_transport_test.go)
+and node mutual TLS callback passed three runs under the race detector.
+A new socket rejected an earlier preparation grant for both preparation
+and boot. Tests exercised a buffered first challenge after HTTP upgrade,
+duplicate and oversized headers, a changed digest, a changed generation
+between phases, a foreign owner, expired grants, key rotation and lost
+results. Helper route bounds and execution grant tests passed.
+
+PostgreSQL 16 recovery admission, pagination, demotion and lifecycle
+priority passed. The 177-route authorization matrix returned 403 for
+a foreign certificate requesting a grant. The root Unix peer test is
+required in Linux CI and remains unverified here. The local tests used
+a simulated manager. Fleet integration, interruption qualification and
+dedicated cleanup remain open. No release or installation gate changed.

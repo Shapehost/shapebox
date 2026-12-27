@@ -326,7 +326,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	// An ordinary start has an owner but no applied recovery receipt.
 	{Path: "/v1/nodes/checkpoints/damage-startup-receipt", Body: `{"operation_id":"{id}","result_sha256":"{sha}"}`, Resource: "start"},
 	{Path: "/v1/nodes/checkpoints/damage-recovery-next", Body: authzEmpty, Reach: reachIdle},
-	{Path: "/v1/nodes/checkpoints/damage-recovery-authorize", Body: `{"checkpoint_id":"{id}","operation_id":"{key}","command_sha256":"{sha}"}`, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/damage-recovery-authorize", Body: `{"damage_challenge":"boot:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","checkpoint_id":"{id}","operation_id":"{key}","command_sha256":"{sha}"}`, Resource: "checkpoint"},
 	{Path: "/v1/nodes/checkpoints/damage-startup-next", Body: authzEmpty, Reach: reachIdle},
 	{Path: "/v1/nodes/checkpoints/damage-startup", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "damage-startup"},
 	{Path: "/v1/nodes/checkpoints/damage-observed", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "damage-observation"},
