@@ -300,6 +300,9 @@ grep -Eq '^--- PASS: TestTeardownEnrolledRetainedPair [(]' "$tmp/result"
 for fault in missing plan decision data current_decision; do
   grep -Fq -- "--- PASS: TestTeardownRetainedPairChild/original_$fault (" "$tmp/result"
 done
+for fault in short_prefix wrong_receipt swapped_pins missing_target second_receipt_replaced; do
+  grep -Fq -- "--- PASS: TestTeardownRetainedPairChild/$fault (" "$tmp/result"
+done
 # Each cold handoff must finish its own isolated Linux observer.
 for name in TestAssignmentStream/{verified,max_node,zero,short,empty_node,bad_node,long_node,missing_request_eof,refusal,bad_head,short_signature,late_cancel,cancel,missing_reply_eof,oversize,malformed,duplicate,trailing,wrong_node,wrong_key,replay,invalid_signature} \
   TestAssignmentExchange/{verified,missing,duplicate,wrong_node,late_pin,peer_failure,late_cancel} \

@@ -213,6 +213,20 @@ func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
 				pins = pins[:1]
 				a = a[:4]
 				inputs = inputs[:1]
+				r, err := DecodeReceipt(saved.History.Journals[0].Receipt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				clear(targets)
+				for _, x := range r.Archived {
+					targets[x.To] = x.Identity
+				}
+				seed := retainedObservation{Journals: []retainedJournal{{Name: pins[0].PlanSHA256}}, Anchors: a, Targets: targets}
+				if !withRetainedLock(t.Context(), f.env, root, host, seed, func(ctx context.Context, _ *fsys, data int, held func() bool, o retainedObservation) bool {
+					return readRetainedPrefix(ctx, data, host, pins, o, held) == nil
+				}) {
+					t.Fatal("prefix reader accepted an extra journal or lost its lease")
+				}
 			case "wrong_receipt":
 				pins[1].ReceiptSHA256 = FileSHA256([]byte("other"))
 			case "swapped_pins":
@@ -328,4 +342,30 @@ func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
 			}
 		})
 	}
+	// Only mutate the disposable fixture after every read-only review and
+	// comparison of its original stamps has completed.
+	t.Run("second_receipt_replaced", func(t *testing.T) {
+		if !withRetainedLock(t.Context(), f.env, root, host, saved.History, func(ctx context.Context, _ *fsys, data int, held func() bool, o retainedObservation) bool {
+			first := readRetainedPrefix(ctx, data, host, saved.Pins, o, held)
+			if len(first) != 7 || inspectRetainedAfterRead(ctx, data, host, saved.Pins, o, first) == nil {
+				return false
+			}
+			path := filepath.Join(journals, saved.Pins[1].PlanSHA256, "receipt.json")
+			if err := os.WriteFile(path+".tmp", o.Journals[1].Receipt, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(path+".tmp", path); err != nil {
+				t.Fatal(err)
+			}
+			fresh := readRetainedPrefix(ctx, data, host, saved.Pins, o, held)
+			if len(fresh) != 7 || fresh[6].inode == first[6].inode || inspectRetainedAfterRead(ctx, data, host, saved.Pins, o, fresh) == nil {
+				return false
+			}
+			// Isolate the receipt from its parent directory's ctime change.
+			fresh[6] = first[6]
+			return inspectRetainedAfterRead(ctx, data, host, saved.Pins, o, fresh) == nil
+		}) {
+			t.Fatal("second receipt identity was not checked")
+		}
+	})
 }
