@@ -245,6 +245,20 @@ func TestCheckpointDamageProbeSourcePair(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		{"jail replaced", checkpoint.SourceDiskDiffers, checkpoint.SourceDiskDiffers, func(t *testing.T, jail string) {
+			previous := jail + ".previous"
+			if err := os.Rename(jail, previous); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(jail, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"root.ext4", "data.ext4"} {
+				if err := os.Rename(filepath.Join(previous, name), filepath.Join(jail, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
 		{"jail missing", checkpoint.SourceDiskMissing, checkpoint.SourceDiskMissing, func(t *testing.T, jail string) {
 			if e := os.RemoveAll(jail); e != nil {
 				t.Fatal(e)

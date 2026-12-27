@@ -26,7 +26,7 @@ func observeDamageSourcePair(ctx context.Context, p Profile, m checkpoint.Manife
 	if e != nil {
 		return both(damageSourceStatus(e))
 	}
-	if prepared.CommandSHA256 != m.Source.StartCommandSHA256 {
+	if prepared.CommandSHA256 != m.Source.StartCommandSHA256 || prepared.BootID != m.Compatibility.HostBootID || prepared.RootSize != m.Artifacts.Root.Bytes || prepared.DataSize != m.Artifacts.Data.Bytes {
 		return both(checkpoint.SourceDiskObservation{Status: checkpoint.SourceDiskDiffers})
 	}
 	jail, e := openRetainedJail(p.Workspace, prepared.OperationID)
@@ -34,12 +34,22 @@ func observeDamageSourcePair(ctx context.Context, p Profile, m checkpoint.Manife
 		return both(damageSourceStatus(e))
 	}
 	defer unix.Close(jail)
+	identity, _, e := ownershipObjectFD(jail)
+	if e != nil {
+		return both(damageSourceStatus(e))
+	}
+	if identity != prepared.Jail {
+		return both(damageSourceStatus(ErrRecoveryRequired))
+	}
+	var pinned [2]*os.File
+	var stats [2]unix.Stat_t
 	out := []*checkpoint.SourceDiskObservation{&root, &data}
-	for i, disk := range []struct {
+	disks := [...]struct {
 		name     string
 		sealed   ObjectIdentity
 		artifact checkpoint.Artifact
-	}{{"root.ext4", prepared.RootDisk, m.Artifacts.Root}, {"data.ext4", prepared.DataDisk, m.Artifacts.Data}} {
+	}{{"root.ext4", prepared.RootDisk, m.Artifacts.Root}, {"data.ext4", prepared.DataDisk, m.Artifacts.Data}}
+	for i, disk := range disks {
 		f, seal, e := openRetainedDisk(jail, disk.name, prepared.RuntimeUID, disk.artifact.Bytes)
 		if e != nil {
 			*out[i] = damageSourceStatus(e)
@@ -61,7 +71,7 @@ func observeDamageSourcePair(ctx context.Context, p Profile, m checkpoint.Manife
 		if e == nil && (unix.Fstat(int(f.Fd()), &after) != nil || after.Ino != before.Ino || after.Dev != before.Dev || after.Size != before.Size || after.Mtim != before.Mtim || after.Ctim != before.Ctim || n != seal.Bytes) {
 			e = ErrRecoveryRequired
 		}
-		f.Close()
+		defer f.Close()
 		if c := ctx.Err(); c != nil {
 			return root, data, c
 		}
@@ -74,7 +84,35 @@ func observeDamageSourcePair(ctx context.Context, p Profile, m checkpoint.Manife
 		case digest != disk.artifact.SHA256:
 			*out[i] = checkpoint.SourceDiskObservation{Status: checkpoint.SourceDiskDiffers}
 		default:
+			pinned[i], stats[i] = f, after
 			*out[i] = checkpoint.SourceDiskObservation{Status: checkpoint.SourceDiskMatches}
+		}
+	}
+	// Hashing DATA takes time. Reopen the named jail and check each match
+	// against its still-open file before crediting either disk.
+	current, e := openRetainedJail(p.Workspace, prepared.OperationID)
+	if e != nil {
+		return both(damageSourceStatus(e))
+	}
+	defer unix.Close(current)
+	identity, _, e = ownershipObjectFD(current)
+	if e != nil {
+		return both(damageSourceStatus(e))
+	}
+	if identity != prepared.Jail {
+		return both(damageSourceStatus(ErrRecoveryRequired))
+	}
+	for i, f := range pinned {
+		if f == nil {
+			continue
+		}
+		var named, final unix.Stat_t
+		if e := unix.Fstatat(current, disks[i].name, &named, unix.AT_SYMLINK_NOFOLLOW); e != nil {
+			*out[i] = damageSourceStatus(e)
+		} else if e := unix.Fstat(int(f.Fd()), &final); e != nil {
+			*out[i] = damageSourceStatus(e)
+		} else if named.Dev != final.Dev || named.Ino != final.Ino || final.Mtim != stats[i].Mtim || final.Ctim != stats[i].Ctim || final.Size != stats[i].Size || final.Nlink != 1 {
+			*out[i] = damageSourceStatus(ErrRecoveryRequired)
 		}
 	}
 	return root, data, nil

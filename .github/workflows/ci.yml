@@ -707,15 +707,15 @@ jobs:
         env:
           TMPDIR: /tmp/w
         run: go test -count=1 -timeout 40m -v -run "$GUARD_PATTERN" ./internal/hostruntime
-      - name: Verify applied network limits and smoke receipt replay
+      - name: Verify network limits, smoke receipt replay and retained checkpoint disks
         env:
           TMPDIR: /tmp/w
         run: |
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^Test(NetworkReceiptLimits|SmokeLimitMismatchReplay|PoolPolicyDropAccounting)$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestNetworkReceiptLimits{,/legacy,/default,/default_drift,/custom,/missing,/partial,/invalid,/wrong} TestSmokeLimitMismatchReplay TestPoolPolicyDropAccounting; do
+          go test -count=1 -timeout 2m -v -run '^Test(NetworkReceiptLimits|SmokeLimitMismatchReplay|PoolPolicyDropAccounting|CheckpointDamageProbeSourcePair)$' ./internal/hostruntime 2>&1 | tee "$result"
+          for name in TestNetworkReceiptLimits{,/legacy,/default,/default_drift,/custom,/missing,/partial,/invalid,/wrong} TestSmokeLimitMismatchReplay TestPoolPolicyDropAccounting TestCheckpointDamageProbeSourcePair{,/matches,/jail_replaced,/jail_missing,/root_replaced_inode,/data_content_differs,/root_mode,/data_owner,/data_missing}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Verify fleet exclusion before delegated cgroup preparation
