@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -226,7 +227,19 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	if readFirst().Valid {
 		t.Fatal("refusal recorded as authorization")
 	}
-	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at=clock_timestamp(),recovery_recorded_at=clock_timestamp(),recovery_result='{}'::jsonb WHERE recovery_operation_id=$1`, op)
+	// Use a complete receipt so the JSON checks alone would allow this update.
+	unissued := damageStartupReport(t, current, delivered.Recovery, delivered.Recovery.Candidate.IssuedAt)
+	if replay, e := s.recordDamageStartup(ctx, cert, unissued); !errors.Is(e, ErrConflict) || replay {
+		t.Fatal("unissued result", e)
+	}
+	rawResult, e := json.Marshal(unissued)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var guard interface{ SQLState() string }
+	if _, e = db.ExecContext(ctx, `UPDATE checkpoint_damage_fences SET recovery_authorized_at=$2,recovery_recorded_at=clock_timestamp(),recovery_result=$3::jsonb WHERE recovery_operation_id=$1`, op, unissued.Status.StartedAt, string(rawResult)); !errors.As(e, &guard) || guard.SQLState() != "23514" || !strings.Contains(e.Error(), "checkpoint damage fence records are immutable") {
+		t.Fatal("combined authorization and receipt", e)
+	}
 	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at=clock_timestamp()+interval '1 day' WHERE recovery_operation_id=$1`, op)
 	reject(`UPDATE checkpoint_damage_fences SET recovery_authorized_at='-infinity' WHERE recovery_operation_id=$1`, op)
 	refuse(unconfirmedRelease(t, ctx, s, false), cert, op, digest, errReleaseCommit)
@@ -327,7 +340,7 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 	t.Fatal("revoke missed recovery hold")
 }
 
-func checkDamageStartupStorage(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, current Command, c hostruntime.CheckpointDamageRecoveryCommand, at time.Time, lost bool, reject func(string, string)) {
+func damageStartupReport(t *testing.T, current Command, c hostruntime.CheckpointDamageRecoveryCommand, at time.Time) hostruntime.CheckpointDamageRecoveryResult {
 	t.Helper()
 	op, h := c.Candidate.Identity.OperationID, c.SHA256()
 	m := c.Candidate.Fence.Command.Resume().Manifest
@@ -342,6 +355,13 @@ func checkDamageStartupStorage(t *testing.T, s *Store, db *sql.DB, ctx context.C
 	if !r.ValidFor(c) {
 		t.Fatal("startup fixture")
 	}
+	return r
+}
+
+func checkDamageStartupStorage(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, current Command, c hostruntime.CheckpointDamageRecoveryCommand, at time.Time, lost bool, reject func(string, string)) {
+	t.Helper()
+	op := c.Candidate.Identity.OperationID
+	r := damageStartupReport(t, current, c, at)
 	expect := func(store *Store, leaf *x509.Certificate, result hostruntime.CheckpointDamageRecoveryResult, wantReplay bool, want error) {
 		t.Helper()
 		replay, err := store.recordDamageStartup(ctx, leaf, result)
