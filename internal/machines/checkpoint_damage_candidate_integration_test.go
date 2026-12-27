@@ -41,15 +41,32 @@ func checkDamageCandidate(t *testing.T, ctx context.Context, db *sql.DB, current
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	propose := func(hash, pair string, ack bool) (hostruntime.CheckpointDamageCandidate, error) {
-		return checkpointDamageCandidate(ctx, tx, execProject, current.MachineID, hash, pair, ack)
+	propose := func(operation, pair string, ack bool) (hostruntime.CheckpointDamageCandidate, error) {
+		return checkpointDamageCandidate(ctx, tx, "operator", execProject, damageRecoveryRequest{MachineID: current.MachineID, FenceOperationID: operation, Source: pair, AcknowledgeProcessLoss: ack})
 	}
-	pin := receipt.SHA256()
+	pin := receipt.Command.OperationID
+	request := damageRecoveryRequest{MachineID: current.MachineID, FenceOperationID: pin, Source: source, AcknowledgeProcessLoss: true}
+	for _, actor := range []string{"viewer", "admin", "foreign"} {
+		if _, err = checkpointDamageCandidate(ctx, tx, actor, execProject, request); !errors.Is(err, ErrUnauthorized) {
+			t.Fatal("writer required", actor, err)
+		}
+	}
+	missing := request
+	missing.MachineID = strings.Repeat("cf", 16)
+	if _, err = checkpointDamageCandidate(ctx, tx, "operator", execProject, missing); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("foreign machine", err)
+	}
+	if _, err = propose(receipt.SHA256(), source, true); !errors.Is(err, ErrInvalid) {
+		t.Fatal("receipt digest used as operation ID", err)
+	}
+	if _, err = propose(pin, "automatic", true); !errors.Is(err, ErrInvalid) {
+		t.Fatal("automatic disk selection", err)
+	}
 	if _, err = propose(pin, source, false); !errors.Is(err, ErrInvalid) {
 		t.Fatal("missing acknowledgement", err)
 	}
-	if _, err = propose(strings.Repeat("a", 64), source, true); !errors.Is(err, ErrConflict) {
-		t.Fatal("other receipt", err)
+	if _, err = propose(current.OperationID, source, true); !errors.Is(err, ErrConflict) {
+		t.Fatal("other operation", err)
 	}
 	other := checkpoint.DamageSourceOwnerDisks
 	if source == other {
@@ -59,7 +76,7 @@ func checkDamageCandidate(t *testing.T, ctx context.Context, db *sql.DB, current
 		t.Fatal("other pair", err)
 	}
 	c, err := propose(pin, source, true)
-	if err != nil || !c.Valid() || c.Identity.MachineGeneration != current.Generation+1 || c.FenceSHA256 != pin || c.Source != source {
+	if err != nil || !c.Valid() || c.Identity.MachineGeneration != current.Generation+1 || c.FenceSHA256 != receipt.SHA256() || c.Source != source {
 		t.Fatal("proposal", err)
 	}
 	checkDamageRecoveryEnvelope(t, current, c)
@@ -138,7 +155,7 @@ func TestCheckpointDamageCandidateIncident(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		_, e = checkpointDamageCandidate(ctx, probe, execProject, current.MachineID, receipt.SHA256(), checkpoint.DamageSourceOwnerDisks, true)
+		_, e = checkpointDamageCandidate(ctx, probe, "operator", execProject, damageRecoveryRequest{MachineID: current.MachineID, FenceOperationID: receipt.Command.OperationID, Source: checkpoint.DamageSourceOwnerDisks, AcknowledgeProcessLoss: true})
 		probe.Rollback()
 		if !errors.Is(e, ErrNoCapacity) {
 			t.Fatal("inherited maintenance", mode.To, e)
@@ -152,7 +169,7 @@ func TestCheckpointDamageCandidateIncident(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err = checkpointDamageCandidate(ctx, tx, execProject, current.MachineID, receipt.SHA256(), checkpoint.DamageSourceOwnerDisks, true); !errors.Is(err, ErrConflict) {
+	if _, err = checkpointDamageCandidate(ctx, tx, "operator", execProject, damageRecoveryRequest{MachineID: current.MachineID, FenceOperationID: receipt.Command.OperationID, Source: checkpoint.DamageSourceOwnerDisks, AcknowledgeProcessLoss: true}); !errors.Is(err, ErrConflict) {
 		t.Fatal("after deletion request", err)
 	}
 }

@@ -10,14 +10,33 @@ import (
 	"github.com/shapehost/shapebox/internal/hostruntime"
 )
 
+// Only the operation ID from the tenant view crosses the request boundary.
+// Resolve the immutable receipt and disk evidence inside the transaction.
+type damageRecoveryRequest struct {
+	MachineID              string `json:"machine_id"`
+	FenceOperationID       string `json:"fence_operation_id"`
+	Source                 string `json:"source"`
+	AcknowledgeProcessLoss bool   `json:"acknowledge_process_loss"`
+}
+
 // checkpointDamageCandidate checks evidence inside a caller-owned transaction.
 // Lock in cold admission order, then read the current fence and capture.
 // This neither grants admission on a cordoned node nor reserves compute.
 // A future admission must repeat policy and capacity checks in its transaction.
-func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine, fenceHash, source string, acknowledged bool) (hostruntime.CheckpointDamageCandidate, error) {
+func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, actor, project string, request damageRecoveryRequest) (hostruntime.CheckpointDamageCandidate, error) {
 	var zero hostruntime.CheckpointDamageCandidate
-	if !acknowledged || fenceHash == "" || source == "" {
+	machine, source := request.MachineID, request.Source
+	if !request.AcknowledgeProcessLoss || !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !commandID.MatchString(request.FenceOperationID) || (source != checkpoint.DamageSourceOwnerDisks && source != checkpoint.DamageSourceCheckpointDisks) {
 		return zero, ErrInvalid
+	}
+	if err := idleLock(ctx, tx, machine); err != nil {
+		return zero, err
+	}
+	if err := member(ctx, tx, actor, project, true); err != nil {
+		return zero, err
+	}
+	if err := machineInProject(ctx, tx, project, machine); err != nil {
+		return zero, err
 	}
 	var node string
 	var quota Quota
@@ -49,7 +68,7 @@ func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine
 	if err != nil {
 		return zero, err
 	}
-	if f.Result == nil || f.Result.SHA256() != fenceHash || f.Deletion != "" || !f.Notice.DiskDataPreserved {
+	if f.Result == nil || f.OperationID != request.FenceOperationID || f.Deletion != "" || !f.Notice.DiskDataPreserved {
 		return zero, ErrConflict
 	}
 	r, err := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1 FOR UPDATE`, f.CheckpointID))
@@ -118,8 +137,8 @@ func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine
 		return zero, err
 	}
 	candidate := hostruntime.CheckpointDamageCandidate{
-		Version: 1, Fence: *f.Result, FenceSHA256: fenceHash, Source: source, IssuedAt: now.UTC(),
-		ProcessLossAcknowledged: acknowledged, DiskConsistency: hostruntime.CheckpointColdDiskConsistency,
+		Version: 1, Fence: *f.Result, FenceSHA256: f.Result.SHA256(), Source: source, IssuedAt: now.UTC(),
+		ProcessLossAcknowledged: request.AcknowledgeProcessLoss, DiskConsistency: hostruntime.CheckpointColdDiskConsistency,
 		Identity: checkpoint.ResumeIdentity{OperationID: op, AssignmentID: assignment, AssignmentEpoch: 1, MachineGeneration: m.Generation + 1, NodeGenerationSHA256: generation},
 	}
 	if _, err = damageRecoveryFor(old, candidate); err != nil {
