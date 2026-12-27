@@ -27,11 +27,15 @@ import (
 // changed only sbom/control-plane.spdx.json (the fixture README digest).
 // The values below were measured with the revised fixture and the previous
 // builder at 00ae3c272, before tightening the attribution check.
+// The noVNC fixture now declares the reviewed 1.7.0 release and upstream
+// patch identity in place of 9.9.9 and example.test. This changes browser
+// attribution in the signed fixture. Job 161005879458 at b293b6278 measured
+// both digests below with the revised inputs.
 // Existing releases keep verifying with their own tools. The verifier does
 // not compare archives with this fixture.
 const (
-	preU1FixtureArchiveSHA256 = "cfcf6f40ab6db74e86dd704e81bbee723c870c88709430db863de2a6af553ecc"
-	preU1FixtureFilesSHA256   = "bf33e48f1e796e601320cc56a224e48260accec7f4d08b70433d3e33c0de992f"
+	preU1FixtureArchiveSHA256 = "75bba3598cb8e07194575d5ed3c5ae4a9e2b65209ce8694f74424a4110fc7e94"
+	preU1FixtureFilesSHA256   = "48f7af1539ed5b11fbe4e5fbc019ebdb0083840c3a8dab57c243169d9eeb38cd"
 )
 
 func TestBuildWithoutCompatIsByteIdenticalToPreU1(t *testing.T) {
