@@ -71,7 +71,9 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	ownershipMust(t, err)
 	_, err = fmt.Printf("CHALLENGE %s %s\n", a.created.UTC().Format(time.RFC3339Nano), data)
 	ownershipMust(t, err)
-	publish := start.Scenario == "published" || start.Scenario == "completed"
+	exitIntent := start.Scenario == "exit_after_intent"
+	exitTerminal := start.Scenario == "exit_after_terminal"
+	publish := start.Scenario == "published" || start.Scenario == "completed" || exitIntent || exitTerminal
 	var grant executiongrant.Grant
 	wantRouteReads := 2
 	if publish {
@@ -132,7 +134,56 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	}
 	prev := durableHook
 	defer func() { durableHook = prev }()
-	var publication []string
+	var publication, expected []string
+	for _, suffix := range []string{".stop-intent.json", ".stopped.json"} {
+		for _, kind := range []string{"create", "write", "fsync"} {
+			expected = append(expected, kind+" exclusive:"+s.id+suffix)
+		}
+		expected = append(expected, "dirfsync dir:"+persistentJournalName)
+	}
+	// The helper still owns the original session at each completed
+	// directory barrier. Process exit releases its locks without sending
+	// any success response or completing the pending control-plane stop.
+	exitPublication := func() {
+		t.Helper()
+		requireSourcesAndFence()
+		if !a.storageVerified || attempt.Err() != nil || routeReads != wantRouteReads ||
+			strings.Join(publication, ",") != strings.Join(expected[:len(publication)], ",") {
+			t.Fatal("wrong publication exit boundary", publication)
+		}
+		if _, err := persistentLock(m.p.Workspace); err != ErrBusy {
+			t.Fatal("workspace unlocked before helper exit", err)
+		}
+		ownershipMust(t, executiongrant.VerifyStopVerification(start.Public, approval, request, time.Now()))
+		ownershipMust(t, executiongrant.VerifyStopFor(start.Public, grant, start.Command, start.Node, start.Generation, start.Start, stopID, time.Now()))
+		base := filepath.Join(m.p.Workspace, persistentJournalName, s.id)
+		raw, err := os.ReadFile(base + ".stop-intent.json")
+		ownershipMust(t, err)
+		if !bytes.Equal(raw, intent) {
+			t.Fatal("wrong durable intent")
+		}
+		if exitIntent {
+			if _, err = os.Lstat(base + ".stopped.json"); !os.IsNotExist(err) {
+				t.Fatal("unexpected terminal at intent boundary", err)
+			}
+			_, err = fmt.Println("EXIT_AFTER_INTENT")
+			ownershipMust(t, err)
+			os.Exit(84)
+		}
+		raw, err = os.ReadFile(base + ".stopped.json")
+		ownershipMust(t, err)
+		var status PersistentStatus
+		ownershipMust(t, json.Unmarshal(raw, &status))
+		want := running
+		want.State, want.StoppedAt, want.Shutdown = "stopped", status.StoppedAt, &proof
+		want.Evidence.CleanupVerified = true
+		if !status.ValidObservation() || status.StoppedAt == nil || !bytes.Equal(raw, encode(want)) {
+			t.Fatal("wrong durable terminal")
+		}
+		_, err = fmt.Println("EXIT_AFTER_TERMINAL")
+		ownershipMust(t, err)
+		os.Exit(85)
+	}
 	durableHook = func(op durableOp) error {
 		if !allowIO || !a.spent {
 			t.Fatal("unexpected verification I/O", op)
@@ -162,6 +213,9 @@ func TestStopVerificationJointFixture(t *testing.T) {
 					}
 				}
 				publication = append(publication, op.Kind+" "+op.Label)
+				if (exitIntent && len(publication) == 4) || (exitTerminal && len(publication) == 8) {
+					exitPublication()
+				}
 			}
 			return nil
 		}
@@ -270,13 +324,6 @@ func TestStopVerificationJointFixture(t *testing.T) {
 	case "published", "completed":
 		if err != nil || completed != len(barriers) || routeReads != wantRouteReads || routeSyncs != wantRouteReads {
 			t.Fatal("incomplete publication", err, completed, routeReads, routeSyncs)
-		}
-		var expected []string
-		for _, suffix := range []string{".stop-intent.json", ".stopped.json"} {
-			for _, kind := range []string{"create", "write", "fsync"} {
-				expected = append(expected, kind+" exclusive:"+s.id+suffix)
-			}
-			expected = append(expected, "dirfsync dir:"+persistentJournalName)
 		}
 		if strings.Join(publication, ",") != strings.Join(expected, ",") {
 			t.Fatal("wrong publication barriers", publication)

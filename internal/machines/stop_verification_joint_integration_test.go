@@ -32,7 +32,7 @@ func TestStopVerificationJointApproval(t *testing.T) {
 	if !filepath.IsAbs(child) {
 		t.Fatal("expected absolute fixture path")
 	}
-	for _, scenario := range []string{"verified", "published", "completed", "interrupted_work", "failed_route_sync", "rollback_before_ack", "lost_commit_ack", "exit_after_work"} {
+	for _, scenario := range []string{"verified", "published", "completed", "interrupted_work", "failed_route_sync", "rollback_before_ack", "lost_commit_ack", "exit_after_work", "exit_after_intent", "exit_after_terminal"} {
 		t.Run(scenario, func(t *testing.T) { runStopVerificationJoint(t, child, scenario) })
 	}
 }
@@ -44,6 +44,7 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 	if missingAck {
 		childScenario = "verified"
 	}
+	exitCode := map[string]int{"exit_after_work": 83, "exit_after_intent": 84, "exit_after_terminal": 85}[scenario]
 	want := strings.ToUpper(childScenario)
 	if scenario == "completed" {
 		want = "PUBLISHED"
@@ -184,7 +185,7 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 				}
 				requirePendingStopHeld(t, ctx, db, c, stop)
 			}
-			if scenario == "published" || scenario == "completed" {
+			if scenario == "published" || scenario == "completed" || scenario == "exit_after_intent" || scenario == "exit_after_terminal" {
 				// Publication needs a fresh grant issued after the challenge.
 				requirePendingStopHeld(t, ctx, db, c, stop)
 				auth, err := store.AuthorizeStop(ctx, cert, c.OperationID, c.SHA256())
@@ -205,8 +206,8 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 			}
 			in.Close()
 			approved = true
-		case line == "EXIT_AFTER_WORK":
-			if scenario != "exit_after_work" || !approved || exitBoundary || observed || passed {
+		case strings.HasPrefix(line, "EXIT_AFTER_"):
+			if exitCode == 0 || line != want || !approved || exitBoundary || observed || passed {
 				t.Fatal("unexpected process exit boundary")
 			}
 			exitBoundary = true
@@ -221,7 +222,7 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 			}
 			passed = true
 		default:
-			if scenario == "exit_after_work" && (approved || line == "PASS") {
+			if exitCode != 0 && (approved || line == "PASS") {
 				t.Fatal("unexpected output from interrupted process", line)
 			}
 			t.Log(line)
@@ -231,12 +232,12 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 		t.Fatal("incomplete fixture output", lines.Err())
 	}
 	err = cmd.Wait()
-	if scenario == "exit_after_work" {
+	if exitCode != 0 {
 		// A timeout, test failure or Docker error cannot stand in for the
 		// deliberate exit. The original process must never report success.
 		var exit *exec.ExitError
-		if ctx.Err() != nil || !exitBoundary || observed || passed || !errors.As(err, &exit) || exit.ExitCode() != 83 {
-			t.Fatal("missing deliberate exit after work sync", err, ctx.Err(), exitBoundary)
+		if ctx.Err() != nil || !exitBoundary || observed || passed || !errors.As(err, &exit) || exit.ExitCode() != exitCode {
+			t.Fatal("missing deliberate exit at requested sync", err, ctx.Err(), exitBoundary)
 		}
 	} else if err != nil || !passed {
 		t.Fatal("missing expected fixture pass", err)
@@ -291,6 +292,9 @@ func requirePendingStopHeld(t *testing.T, ctx context.Context, db *sql.DB, c Com
 	t.Helper()
 	var held bool
 	err := db.QueryRowContext(ctx, `SELECT m.observed_state='running' AND m.desired_state='stopped'
+ AND s.runtime_receipt IS NULL
+ AND (SELECT count(*) FROM machine_runtime_observations WHERE operation_id=$2)=1
+ AND (SELECT count(*) FROM outbox_events WHERE operation_id=$2 AND event_type='machine.runtime_observed')=1
  AND m.current_operation_id=$2 AND s.completed_at IS NULL AND o.status='pending' AND o.revision=0
  AND r.released_at IS NULL AND r.compute_released_at IS NULL AND r.disk_released_at IS NULL
  AND r.vcpus=$4 AND r.memory_mib=$5 AND r.disk_mib=$6
