@@ -157,6 +157,11 @@ func (p *stopVerificationPin) publicationCurrentLocked(root, dir *os.File, route
 			return false
 		}
 	}
+	// readJournalAt syncs each file. Barrier the same directory after
+	// the last read, then recheck the published names before release.
+	if syncJournalDir(dir) != nil {
+		return false
+	}
 	for name, want := range published {
 		st, err := lstatJournalAt(dir, name)
 		if err != nil || !inventorySameStat(st, want) {
