@@ -213,10 +213,27 @@ func (t *stageTracker) rowsInOrder() []StageTiming {
 	return out
 }
 
+var errPlacement = errors.New("machine placement differs from reviewed Android qualification")
+
+func (d *Driver) matchesTarget(m machines.Machine) bool {
+	if d.Config.ExpectedTargetSHA256 == "" {
+		return true
+	}
+	if m.ProjectID != d.Config.Project || m.TemplateID != d.Config.TemplateID ||
+		!operationID.MatchString(m.NodeID) || !containerID.MatchString(m.NodeGenerationSHA256) {
+		return false
+	}
+	sum := sha256.Sum256([]byte("android-target-v1\n" + m.NodeID + "\n" + m.NodeGenerationSHA256 + "\n"))
+	return hex.EncodeToString(sum[:]) == d.Config.ExpectedTargetSHA256
+}
+
 // awaitReady polls the control plane until the machine runs, then the node
 // observer until the guest's typed staged readiness reports ready.
 func (d *Driver) awaitReady(ctx context.Context, phase string, admission machines.Machine, since time.Time) (machines.Machine, Readiness, *stageTracker, error) {
 	t := newStages(phase)
+	if !d.matchesTarget(admission) {
+		return admission, Readiness{}, t, errPlacement
+	}
 	var m machines.Machine
 	var r Readiness
 	at := func() float64 { return d.Now().Sub(since).Seconds() }
@@ -224,6 +241,9 @@ func (d *Driver) awaitReady(ctx context.Context, phase string, admission machine
 		var e error
 		if m, e = d.API.Machine(ctx, admission.ID); e != nil {
 			return false, "", e
+		}
+		if !d.matchesTarget(m) {
+			return false, "", errPlacement
 		}
 		if phase == "fork" && !sameRuntimeAdmission(admission, m) {
 			return false, "", errors.New("fork inventory identity changed")
@@ -483,9 +503,17 @@ func (d *Driver) Run(ctx context.Context) *Report {
 	d.r.minimumDwell = d.Config.SuspendDwell.Seconds()
 	d.r.ClockToleranceMS = d.Config.ClockTolerance.Milliseconds()
 	for k, v := range d.Identity {
-		if k != "runtime_acceptance_label" {
+		if k != "runtime_acceptance_label" && k != "qualification_target_sha256" {
 			d.r.Identity[k] = v
 		}
+	}
+	if target := d.Config.ExpectedTargetSHA256; target != "" {
+		if !containerID.MatchString(target) {
+			d.fail("config", "configuration", errors.New("invalid Android qualification target digest"))
+			d.r.finish(d.Now())
+			return d.r
+		}
+		d.r.Identity["qualification_target_sha256"] = target
 	}
 	sum := sha256.Sum256(d.Config.APK)
 	if d.Config.Cycles < 1 || len(d.Config.APK) == 0 || hex.EncodeToString(sum[:]) != d.Config.APKSHA256 {
@@ -899,6 +927,9 @@ func (d *Driver) stepStopForkStart(ctx context.Context) error {
 		return errStop
 	}
 	m, e := d.waitMachine(ctx, d.source.ID, "stopped", d.Config.LifecycleTimeout)
+	if e == nil && !d.matchesTarget(m) {
+		e = errPlacement
+	}
 	if !d.check("M6-01.stop", "clean stop", "machine observed stopped", e == nil, errText(e, m.ObservedState)) {
 		return errStop
 	}
@@ -1056,6 +1087,11 @@ func (d *Driver) fork(ctx context.Context, sourceIdentity Identity) {
 	d.r.Identity["fork_restore_operation_id"] = f.Machine.OperationID
 	d.check("M6-03.fork_disclosure", "fork disclosure", "restore response carries the fixed Android fork disclosure", f.Disclosure != nil && reflect.DeepEqual(*f.Disclosure, androidruntime.AndroidForkDisclosure()), fmt.Sprintf("%v", f.Disclosure != nil))
 	fm, r, _, e := d.awaitReady(ctx, "fork", f.Machine, admitted)
+	if errors.Is(e, errPlacement) {
+		// Keep the verified fork and snapshot for teardown. Do not restart the source.
+		d.fail("M6-03.fork_readiness", "fork", e)
+		return
+	}
 	if d.check("M6-03.fork_readiness", "fork", "fork reaches staged readiness 'ready'", e == nil && r.Stage == "ready", errText(e, "stage "+r.Stage)) {
 		d.r.sample("fork_restore_running", d.Now().Sub(admitted).Seconds())
 		res, e := d.describe(ctx, fm.ID)
@@ -1215,6 +1251,9 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	if e == nil {
 		suspended, e = d.waitMachine(ctx, d.source.ID, "suspended", d.Config.CheckpointTimeout)
 	}
+	if e == nil && !d.matchesTarget(suspended) {
+		e = errPlacement
+	}
 	if !d.check("M0-10.suspend", "checkpoint", "checkpoint and machine suspended with a matching source-exit receipt", e == nil && cp.ID != previous.CheckpointID && d.suspendedCheckpoint(admitted, cp, suspended), errText(e, cp.State)) {
 		return errStop
 	}
@@ -1239,7 +1278,10 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 		m, e = d.waitMachine(ctx, d.source.ID, "running", d.Config.CheckpointTimeout)
 	}
 	// The resume must restore this cycle's checkpoint, not another one.
-	warm := d.resumedCheckpoint(admitted, cp, m)
+	if e == nil && !d.matchesTarget(m) {
+		e = errPlacement
+	}
+	warm := e == nil && d.resumedCheckpoint(admitted, cp, m)
 	if !d.check("M0-10.resume", "restore", "warm RAM resume (command v5 machine.resume) of this cycle's manifest reaches running with a matching runtime receipt", e == nil && warm, errText(e, fmt.Sprintf("%s warm=%t", cp.State, warm))) {
 		return errStop
 	}

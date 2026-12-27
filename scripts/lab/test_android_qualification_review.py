@@ -25,7 +25,7 @@ class Review(unittest.TestCase):
         self.verifier.chmod(0o700)
         self.capture = home / 'capture.json'
         self.receipt = 'e'*64
-        self.capture.write_text(json.dumps(dict(receipt_sha256=self.receipt, node='private-node')))
+        self.capture.write_text(json.dumps(dict(receipt_sha256=self.receipt, node='a'*32, generation='b'*64)))
         self.capture.chmod(0o600)
         approval = fixture / 'approval.json'
         target = dict(boot_id='private-boot', machine_id_hash='private-machine',
@@ -52,8 +52,8 @@ class Review(unittest.TestCase):
         self.plan = dict(preflight=dict(snapshot_sha256=tool.v4.build.sha_file(self.snapshot)),
                          service_inputs=dict(smoke_profile_sha256=tool.v4.build.sha_file(self.profile),
                                              services_sha256=tool.v4.build.sha_file(self.services)),
-                         android=android, service_plan={}, restore=True, review_sha256='a'*64,
-                         node=dict(expected_node_id='private-node', artifact=dict(sha256='b'*64)),
+                         android=android, service_plan={}, restore=True, review_sha256='9'*64,
+                         node=dict(expected_node_id='a'*32, artifact=dict(sha256='b'*64)),
                          artifacts=dict(initrd=dict(sha256='c'*64)))
         self.args = ['--fixture', str(fixture), '--approval-sha256', tool.v4.build.sha_file(approval),
                      '--tools', str(home), '--replay-sha256', self.plan['review_sha256'],
@@ -79,6 +79,9 @@ class Review(unittest.TestCase):
                 self.assertEqual(getattr(replay.call_args.args[0], flag.replace('-', '_')), value)
             result = json.loads(out.getvalue())
             self.assertFalse(result['applicable'])
+            self.assertEqual(result['target_sha256'], 'bbd1a9b3041a705fa0baf3ceda086a6877db387ce728c5de5791205513608e65')
+            self.assertNotIn('a'*32, out.getvalue())
+            self.assertNotIn('b'*64, out.getvalue())
             self.assertEqual(result['initrd_sha256'], 'c'*64)
             self.assertEqual(result['receipt_sha256'], self.receipt)
         else:
@@ -90,6 +93,13 @@ class Review(unittest.TestCase):
         self.invoke(True)
         self.args.extend(['--openssl', '/trusted/openssl'])
         self.invoke(True)
+
+    def test_invalid_target(self):
+        for fields in (dict(node='a'*32), dict(node='a'*32, generation='B'*64),
+                       dict(node='f'*32, generation='b'*64)):
+            self.capture.write_text(json.dumps(dict(receipt_sha256=self.receipt, **fields)))
+            self.args[-1] = tool.v4.build.sha_file(self.capture)
+            self.invoke(False)
 
     def test_pinned_input_and_private_projection(self):
         run = self.invoke(True)

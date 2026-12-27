@@ -450,6 +450,7 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 			return os.WriteFile(p, data, 0600)
 		},
 	}
+	d.Config.ExpectedTargetSHA256 = qualification.Target
 	report := d.Run(ctx)
 	acquired := sessions
 	sessions = nil

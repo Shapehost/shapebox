@@ -194,13 +194,14 @@ qualification = root / 'driver-qualification'
 receipt_pin = hashlib.sha256(b'synthetic qualification').hexdigest()
 compared = dict(scope='offline-android-qualification-comparison', applicable=False,
                 capture_sha256=hashlib.sha256(b'capture').hexdigest(), initrd_sha256=hashlib.sha256(b'initrd').hexdigest(),
-                receipt_sha256=receipt_pin, review_sha256=pin)
+                receipt_sha256=receipt_pin, review_sha256=pin,
+                target_sha256=hashlib.sha256(b'android-target-v1\n'+b'a'*32+b'\n'+b'b'*64+b'\n').hexdigest())
 foreign = ('1' if rev[0] == '0' else '0') + rev[1:]
-for case in ('match', 'revision', 'scope', 'applicable', 'review', 'receipt', 'comparison_pin', 'receipt_pin', 'missing'):
+for case in ('match', 'revision', 'scope', 'applicable', 'review', 'receipt', 'target', 'comparison_pin', 'receipt_pin', 'missing'):
     doc = dict(version=1, rev=foreign if case == 'revision' else rev, cycles=2, qualified=False, control_plane_sha256=pin,
                data_disk_sha256=pin, guest_agent_sha256=pin, root_sha256=pin, review_sha256=pin)
     receipt.write_text(json.dumps(doc, sort_keys=True, separators=(',', ':')) + '\n')
-    changes = {'scope': dict(scope='other'), 'applicable': dict(applicable=True),
+    changes = {'target': dict(target_sha256='invalid'), 'scope': dict(scope='other'), 'applicable': dict(applicable=True),
                'review': dict(review_sha256=receipt_pin), 'receipt': dict(receipt_sha256=pin)}
     qualification.write_text(json.dumps(dict(compared, **changes.get(case, {})), sort_keys=True) + '\n')
     comparison_pin = hashlib.sha256(qualification.read_bytes()).hexdigest()

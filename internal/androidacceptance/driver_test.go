@@ -79,6 +79,47 @@ type appState struct {
 	swipe    string
 }
 
+func TestQualificationPlacement(t *testing.T) {
+	// Shared Python comparison vector for a*32 and b*64.
+	const target = "bbd1a9b3041a705fa0baf3ceda086a6877db387ce728c5de5791205513608e65"
+	w := newWorld()
+	w.faults["bound_target"] = -1
+	d := driver(w, 2)
+	d.Config.ExpectedTargetSHA256 = target
+	if r := d.Run(t.Context()); !r.Passed || r.Identity["qualification_target_sha256"] != target {
+		t.Fatalf("matching placement: %v", r.Failures)
+	}
+	for _, tc := range []struct{ fault, phase, assertion string }{
+		{"wrong_node", "cold", "M6-01.cold_readiness"},
+		{"wrong_generation_fork", "fork", "M6-03.fork_readiness"},
+		{"wrong_generation_restart", "restart", "M6-01.cold_restart_readiness"},
+		{"wrong_generation_resume", "resume", "M0-10.resume"},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			w := newWorld()
+			w.faults["bound_target"], w.faults[tc.fault] = -1, -1
+			d := driver(w, 2)
+			d.Config.ExpectedTargetSHA256 = target
+			r := d.Run(t.Context())
+			if r.Passed || !failedIDs(r)[tc.assertion] || w.hits["observed:"+tc.phase] != 0 {
+				t.Fatalf("placement drift: %v %v", r.Failures, w.hits)
+			}
+			if tc.phase == "cold" && w.machines[r.Identity["machine_id"]].m.ObservedState != "deleted" {
+				t.Fatal("misplaced source left behind")
+			}
+			if tc.phase == "fork" && r.Identity["cold_restart_operation_id"] != "" {
+				t.Fatal("restarted source after misplaced fork")
+			}
+		})
+	}
+	w = newWorld()
+	d = driver(w, 2)
+	d.Config.ExpectedTargetSHA256 = "invalid"
+	if r := d.Run(t.Context()); r.Passed || w.hits["create"] != 0 {
+		t.Fatal("invalid target admitted")
+	}
+}
+
 func newWorld() *world {
 	return &world{now: time.Unix(1_800_000_000, 0), faults: map[string]int{}, hits: map[string]int{}, machines: map[string]*fakeMachine{}, cps: map[string]*machines.CheckpointOperation{}, snaps: map[string]*machines.Snapshot{}, evidence: map[string][]byte{}, apks: map[string]fakeAPK{}, uploads: map[string]bool{}}
 }
@@ -173,6 +214,9 @@ func (a fakeAPI) Templates(ctx context.Context) ([]machines.Template, error) {
 func (a fakeAPI) add(container string) *fakeMachine {
 	id := a.w.id()
 	f := &fakeMachine{m: machines.Machine{ID: id, ProjectID: fixtureProject, TemplateID: "tmpl", Generation: 1, AssignmentID: a.w.id(), AssignmentEpoch: 1, NodeGenerationSHA256: hexN(1, 64), OperationID: a.w.id(), NodeID: "node-a", DesiredState: "running", ObservedState: "running", RuntimeCurrent: true}, container: container, packages: map[string]bool{}, data: map[string]int{}}
+	if a.w.on("bound_target") {
+		f.m.NodeID, f.m.NodeGenerationSHA256 = strings.Repeat("a", 32), strings.Repeat("b", 64)
+	}
 	f.m.CurrentOperationID = f.m.OperationID
 	a.w.newBoot(f)
 	f.identity.AndroidID, f.identity.ADBKeys = hexN(99, 64), hexN(98, 64)
@@ -189,6 +233,9 @@ func (a fakeAPI) CreateMachine(ctx context.Context, _, template string) (machine
 	}
 	f := a.add(hexN(4242, 64))
 	f.phase = "cold"
+	if a.w.on("wrong_node") {
+		f.m.NodeID = strings.Repeat("f", 32)
+	}
 	if a.w.on("changed_create_operation") {
 		admission := f.m
 		admission.OperationID = a.w.id()
@@ -249,6 +296,9 @@ func (a fakeAPI) StartMachine(ctx context.Context, name, id string) (machines.Ma
 		f.boot = boot
 	}
 	f.phase = "restart"
+	if a.w.on("wrong_generation_restart") {
+		f.m.NodeGenerationSHA256 = hexN(2, 64)
+	}
 	if a.w.on("cold_data_lost") {
 		f.data = map[string]int{}
 	}
@@ -340,6 +390,9 @@ func (a fakeAPI) CheckpointAction(ctx context.Context, name, action, id string) 
 		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "running", "running", true
 		f.resumes++
 		f.phase = "resume"
+		if a.w.on("wrong_generation_resume") {
+			f.m.NodeGenerationSHA256 = hexN(2, 64)
+		}
 		if a.w.hit("resume_new_boot") {
 			a.w.newBoot(f)
 		}
@@ -493,6 +546,9 @@ func (a fakeAPI) RestoreSnapshot(ctx context.Context, name, snap string) (ForkRe
 	}
 	f := a.add(container)
 	f.phase = "fork"
+	if a.w.on("wrong_generation_fork") {
+		f.m.NodeGenerationSHA256 = hexN(2, 64)
+	}
 	f.installed = src.installed && !a.w.on("fork_app_lost")
 	if !a.w.on("fork_app_lost") {
 		maps.Copy(f.packages, src.packages)
@@ -988,6 +1044,7 @@ func (o fakeObserver) Readiness(ctx context.Context, m MachineRef) (Readiness, e
 	f := o.w.machines[m.ID]
 	progression := []string{"agent", "container", "android", "binder", "ready"}
 	stage := progression[min(f.ready, len(progression)-1)]
+	o.w.hit("observed:" + f.phase)
 	f.ready++
 	if o.w.on("stuck:" + f.phase) {
 		stage = "display"

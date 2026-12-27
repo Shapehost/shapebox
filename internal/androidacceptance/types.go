@@ -142,22 +142,23 @@ type PortProber interface {
 
 // Config is the reviewed run configuration. Durations of zero select defaults.
 type Config struct {
-	Project            string
-	TemplateID         string
-	APK                []byte
-	APKSHA256          string
-	Cycles             int
-	ReadinessTimeout   time.Duration
-	LifecycleTimeout   time.Duration
-	CheckpointTimeout  time.Duration
-	UITimeout          time.Duration
-	PollInterval       time.Duration
-	SuspendDwell       time.Duration
-	ClockTolerance     time.Duration
-	ExternalADBTargets []string
-	PreviewDisabled    bool
-	EvidenceDirectory  string
-	KeepOnFailure      bool
+	Project              string
+	TemplateID           string
+	ExpectedTargetSHA256 string // From the pinned qualification comparison. Empty for development runs.
+	APK                  []byte
+	APKSHA256            string
+	Cycles               int
+	ReadinessTimeout     time.Duration
+	LifecycleTimeout     time.Duration
+	CheckpointTimeout    time.Duration
+	UITimeout            time.Duration
+	PollInterval         time.Duration
+	SuspendDwell         time.Duration
+	ClockTolerance       time.Duration
+	ExternalADBTargets   []string
+	PreviewDisabled      bool
+	EvidenceDirectory    string
+	KeepOnFailure        bool
 	// M604, when set, adds the M6-04 app set, graphics profile and
 	// concurrent viewer steps.
 	M604 *M604
