@@ -17,6 +17,24 @@ class MarkerTests(unittest.TestCase):
         return ('%d\n%d\n%d\n%d\n' % devices + hashlib.sha256(root).hexdigest() + '  /snapshot-root\n' +
                 hashlib.sha256(data).hexdigest() + '  /data/snapshot-data\n')
 
+    def test_restart_checks_both_records_before_writing(self):
+        from paired_snapshot_fixture import diverge_source
+        from unittest.mock import Mock
+        queue = Mock(run_id=RUN)
+        def read_only(script):
+            self.assertNotIn('printf', script)
+            return self.output(data=b'prior-run')
+        with self.assertRaisesRegex(RuntimeError, 'Wrong data marker'):
+            diverge_source(read_only, {}, queue)
+        queue.observe.assert_not_called()
+        queue.observe.side_effect = RuntimeError('wrong queue')
+        def valid(script):
+            self.assertNotIn('printf', script)
+            return self.output()
+        with self.assertRaisesRegex(RuntimeError, 'wrong queue'):
+            diverge_source(valid, {}, queue)
+        queue.observe.assert_called_once_with(valid, 'source_restarted', 'captured')
+
     def test_sync_and_separate_reads(self):
         from paired_snapshot_fixture import observe_markers
         progress = {}

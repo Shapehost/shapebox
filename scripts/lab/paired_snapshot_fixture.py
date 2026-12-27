@@ -229,6 +229,13 @@ sha256sum <upload.bin
                                       upload_sha256=payload, challenge_sha256=challenge))
 
 
+def diverge_source(exec_, progress, queue):
+    observe_markers(exec_, progress, 'source_restarted', run_id=queue.run_id)
+    queue.observe(exec_, 'source_restarted', 'captured')
+    observe_markers(exec_, progress, 'source_changed', diverged=True, write=True, run_id=queue.run_id)
+    queue.observe(exec_, 'source_changed', 'source', write=True)
+
+
 def prepare_initrd(fixture, filename, *, expected_sha256=None):
     path = Path(filename)
     check(path.is_absolute(), 'Initrd must be absolute')
@@ -308,6 +315,7 @@ def run(*, execute, request, wait, state, roots, state_directory, node_id, endpo
         project, first, peer_id, verify_peer, sql, command, progress, initrd_sha,
         publication=None, verify_published_after_delete=None, managed_publication_restore=False, abort_import=None):
     from graceful_shutdown_fixture import GracefulShutdownFixture
+    from publication_import_abort_fixture import record, source_chunk
     progress.update(completed=False, stage='source_identity_setup', durability='local_ready',
                     application_consistency=False, ssh_source_fixture='sentinel_not_running_ssh_server')
     source = first['id']
@@ -387,14 +395,12 @@ cat /etc/hostname
     code, replay = request(endpoint+'/'+source+'/snapshots', {'key':key})
     check(code == 202, 'Capture replay rejected')
     manifest = validate_manifest(ready, source, initrd_sha)
-    from publication_import_abort_fixture import record
     snapshots = Path(roots).parent/'paired-snapshots'
     check_capture(first, stopped, body, ready, replay, node_id, project,
                   record(snapshots/(sid+'.ready.json')), record(snapshots/sid/'seals.json'))
     progress.update(manifest=manifest, manifest_sha256=ready['manifest_sha256'], capture_replay=True, stage='source_divergence')
     expected_import_chunk=None
     if abort_import is not None:
-        from publication_import_abort_fixture import source_chunk
         expected_import_chunk=source_chunk(Path(roots).parent/'paired-snapshots'/sid,ready)
     published = None
     if publication is not None:
@@ -404,9 +410,7 @@ cat /etc/hostname
     check(request(endpoint+'/'+source+'/start', {'key':secrets.token_hex(16)})[0] == 202, 'Source restart rejected')
     current = wait(lambda:state('running',source), 'Source did not restart')
     check(exec_('cat /etc/machine-id; cat /etc/hostname').splitlines() == source_identity, 'Normal cold boot changed source identity')
-    observe_markers(exec_, progress, 'source_changed', diverged=True, write=True, run_id=queue.run_id)
-    queue.observe(exec_, 'source_restarted', 'captured')
-    queue.observe(exec_, 'source_changed', 'source', write=True)
+    diverge_source(exec_, progress, queue)
     progress['source_diverged']=True
     graceful.stop(current, exec_('cat /proc/sys/kernel/random/boot_id').strip(), True)
     # Hold the worker before restore admission: the durable reference must deny
