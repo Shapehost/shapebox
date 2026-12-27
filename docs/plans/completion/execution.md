@@ -15216,3 +15216,30 @@ release fixture hashes after the noVNC metadata update. At `151a7b6c8`
 and `fcb116b55` the release test compares both measured hashes and the
 Android fixture supplies the pending admission status. The production
 decoder and browser provenance checks remain unchanged. Reruns are pending.
+
+### 27 December 2026 · Publication import and retention
+
+At `b46d9235b` the [hosted Python job](https://github.com/Shapehost/shapebox/actions/runs/52067411069/job/160994149523)
+passed seven import abort tests and eleven publication restore tests
+without skips. These tests cover the release binding at `03091bd79`.
+They predate the following changes.
+
+- S23 at `0cd51a080` and `4ff68e3d4` compares the prepared import
+  record with the inbox command and its digest, then rechecks the
+  original bytes after a cold restart.
+- S23 at `17d08d554` and `24e8ff160` requires the frozen command,
+  requested abort replay, ordered drain and release, and a matching
+  removal receipt. A FIFO cannot block the import record open while
+  the node is suspended.
+- S24 at `c0ac71b56` rejects a replacement operation while polling
+  R1 and a disappearing or changed collection start. The
+  [driver pins](../../runbooks/object-store-provider-acceptance.md#pins-of-the-lw9-drivers)
+  cover the revised source and tests.
+
+Hosted regression checks remain pending. A local publication restore
+cannot establish independent provider durability or a second host boot.
+
+At `2d72ee5c6` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52069288589/job/161000133052)
+passed the soak package in 13.604 seconds. That revision includes the
+helper PID and latency checks through `55e3b8bc0`. It predates the
+pressure gap checks. No installed latency or 72-hour result is claimed.

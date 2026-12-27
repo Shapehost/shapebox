@@ -478,11 +478,15 @@ the request began in time.
    /usr/bin/python3 -I "$X/lw9_restore_race.py"`. Pass: exit 0. In the
    receipt: R1 `pending` after the delete returned, R2 refused with
    `conflict` and no machine added, R1 `running` within `WAIT_S`, and the
-   tombstone not started. `missed:restore_finished` means the restore
+   tombstone not started. Every inventory observation of R1 must name
+   its original operation as both owner and current operation.
+   `missed:restore_finished` means the restore
    finished before the delete. The tombstone then stands: leave it, and
    repeat with a new project, a larger disk and a new `RUN` suffix.
 3. After `grace_until`: the same command with `PHASE=after-grace WAIT_S=3600`.
-   Pass: `collected_at` set. Then `obs a8a-observe-1 …`. The manifest and
+   Require `collected_at` to be set. Once observed, the collection start
+   and completion times must remain present and represent the same
+   instants on every subsequent poll. Then `obs a8a-observe-1 …`. The manifest and
    every chunk show a delete marker as current. Every version listed in
    step 1 is still listed: delete markers, not removed versions (A2's rule).
 4. R1's machine still runs from its private disks. Delete it at teardown.
