@@ -39,9 +39,9 @@ BEGIN
 END $$;
 
 -- A recovery may only be added by updating an existing fence.
-CREATE FUNCTION refuse_initial_damage_recovery() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE FUNCTION refuse_initial_damage_recovery() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  RAISE EXCEPTION 'recovery requires a prior fence' USING ERRCODE='23514';
-END $;
+END $$;
 CREATE TRIGGER checkpoint_damage_recovery_requires_fence BEFORE INSERT ON checkpoint_damage_fences
  FOR EACH ROW WHEN (NEW.recovery_operation_id IS NOT NULL) EXECUTE FUNCTION refuse_initial_damage_recovery();
