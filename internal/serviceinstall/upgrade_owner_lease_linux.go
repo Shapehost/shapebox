@@ -224,6 +224,18 @@ func (p *upgradeOwnerLease) retire(l *installedLifetime) bool {
 	return p.intactLocked()
 }
 
+// Keep the supervisor pin occupied after an uncertain launch, including
+// a missing or invalid receipt. Recovery must reconcile the previous
+// attempt before a supervisor can provision a new pin.
+func (p *upgradeOwnerLease) finishLaunch(confirmed bool) error {
+	if !confirmed {
+		p.mu.Lock()
+		p.failed = true
+		p.mu.Unlock()
+	}
+	return p.Close()
+}
+
 func (p *upgradeOwnerLease) Close() error {
 	if p == nil || p.self != p {
 		return ErrRecoveryRequired

@@ -158,9 +158,11 @@ func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, p
 	if err != nil {
 		return terminal, ErrRecoveryRequired
 	}
-	// The lifetime retires first, after Wait and the final receipt read.
+	// Retire the lifetime after Wait and the final receipt read. A clean
+	// process exit alone cannot establish a safe handoff to another plan.
+	confirmed := false
 	defer func() {
-		if lease.Close() != nil {
+		if lease.finishLaunch(confirmed && result == nil) != nil {
 			terminal, result = upgradegrant.Terminal{}, ErrRecoveryRequired
 		}
 	}()
@@ -186,6 +188,7 @@ func launchInstalledUpgrade(owner context.Context, binary, ownerRoot *os.File, p
 	if err != nil || parent.verifyForwardReceipt(witnessed, plan, observation, terminal) != nil {
 		return upgradegrant.Terminal{}, ErrRecoveryRequired
 	}
+	confirmed = true
 	return terminal, nil
 }
 

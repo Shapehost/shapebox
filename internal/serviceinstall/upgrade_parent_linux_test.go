@@ -76,11 +76,11 @@ func TestInstalledParent(t *testing.T) {
 		journalOK(t, stageSend(ctx, client.socket, []byte("client")))
 		_, err = client.exchange(ctx, "probe", 0)
 		journalOK(t, err)
-		if args[1] == "blocked" || args[1] == "lease_downgrade" {
+		if args[1] == "blocked" || args[1] == "lease_downgrade" || args[1] == "lease_unlock" {
 			journalOK(t, stageSend(ctx, client.socket, []byte("waiting")))
 		}
 		journalOK(t, client.close())
-		if args[1] == "blocked" || args[1] == "lease_downgrade" {
+		if args[1] == "blocked" || args[1] == "lease_downgrade" || args[1] == "lease_unlock" {
 			// The parent must reap this process on loss without another packet.
 			time.Sleep(time.Minute)
 			t.Fatal("blocked child survived loss")
@@ -90,7 +90,7 @@ func TestInstalledParent(t *testing.T) {
 		fmt.Println("verified")
 		return
 	}
-	for _, name := range []string{"success", "blocked", "after_wait", "wrong_reply", "lease_downgrade"} {
+	for _, name := range []string{"success", "blocked", "after_wait", "wrong_reply", "lease_downgrade", "lease_unlock"} {
 		t.Run(name, func(t *testing.T) {
 			owner, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -102,7 +102,7 @@ func TestInstalledParent(t *testing.T) {
 			forward := time.Now().Add(15 * time.Second)
 			scope := upgradeLaunchScope{forward: forward, until: forward.Add(upgradeCleanupGrace), reviewed: reviewed, boot: boot}
 			lost := make(chan struct{})
-			blocked := name == "blocked" || name == "lease_downgrade"
+			blocked := name == "blocked" || name == "lease_downgrade" || name == "lease_unlock"
 			served := false
 			checks := 0
 			// The isolated launcher has a read-only root filesystem.
@@ -138,6 +138,13 @@ func TestInstalledParent(t *testing.T) {
 					l.Close()
 				}
 			}()
+			refuseNext := func() {
+				t.Helper()
+				next, e := acquireUpgradeOwnerLease(owner, root, pin, scope, lost, func(ctx context.Context) error { return ctx.Err() })
+				if next != nil || e != ErrRecoveryRequired {
+					t.Fatal("unconfirmed launch admitted a competing child")
+				}
+			}
 			var revoked time.Time
 			pid := 0
 			serve := func(step context.Context, peer installedStagePeer) error {
@@ -166,7 +173,13 @@ func TestInstalledParent(t *testing.T) {
 						t.Fatal("child did not finish its probe", readErr)
 					}
 					revoked = time.Now()
-					if name == "lease_downgrade" {
+					if name == "lease_unlock" {
+						journalOK(t, unix.Flock(int(lease.held.Fd()), unix.LOCK_UN))
+						if leaseBusyAfterWait(t, lock) {
+							t.Fatal("test did not release kernel lock")
+						}
+						refuseNext()
+					} else if name == "lease_downgrade" {
 						// No owner notification or stage request follows.
 						journalOK(t, unix.Flock(int(lease.held.Fd()), unix.LOCK_SH|unix.LOCK_NB))
 					} else {
@@ -201,15 +214,23 @@ func TestInstalledParent(t *testing.T) {
 			if _, err := l.runChild(binary, []string{"unused"}, nil, serve, expected); err == nil {
 				t.Fatal("reused lifetime")
 			}
-			if !leaseBusyAfterWait(t, lock) {
+			if leaseBusyAfterWait(t, lock) != (name != "lease_unlock") {
 				t.Fatal("lease released before retirement")
 			}
 			retired := l.Close()
-			released := lease.Close()
-			if (name == "success" || name == "wrong_reply") && (retired != nil || released != nil) || (blocked || name == "after_wait") && (retired == nil || released == nil) || lease.held != nil || leaseBusyAfterWait(t, lock) {
+			released := lease.finishLaunch(err == nil && retired == nil)
+			if (retired == nil) != (name == "success" || name == "wrong_reply") || (released == nil) != (name == "success") || lease.held != nil || leaseBusyAfterWait(t, lock) {
 				t.Fatal("incorrect lease retirement", retired, released)
 			}
-			if name == "lease_downgrade" {
+			if name != "success" {
+				refuseNext()
+			}
+			if name == "lease_unlock" {
+				if checks != 0 || owner.Err() != nil {
+					t.Fatal("unexpected external owner activity during unlock")
+				}
+				t.Log("lost kernel lock blocked supervisor reuse through child reap")
+			} else if name == "lease_downgrade" {
 				if checks != 0 || owner.Err() != nil {
 					t.Fatal("unexpected external owner activity during revocation")
 				}

@@ -63,7 +63,8 @@ require_pass() {
 
 require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent,/missing_stage,/aliased_stage,/stage_file}
 require_pass TestInstalledPipeProbe{,/success,/wrong_reply}
-require_pass TestInstalledParent{,/success,/blocked,/after_wait,/wrong_reply,/lease_downgrade}
+require_pass TestInstalledParent{,/success,/blocked,/after_wait,/wrong_reply,/lease_downgrade,/lease_unlock}
+grep -q 'lost kernel lock blocked supervisor reuse through child reap$' "$results"
 grep -q 'lease downgrade interrupted blocked child before retirement$' "$results"
 require_pass TestInstalledChildStdio{,/ticket,/response,/no_deadline,/missing_eof,/blocked_output,/disconnected,/fifo,/identity,/unprovisioned,/suffix,/nil_child}
 require_pass TestInventoryReviewSnapshot TestInventoryComparisonSnapshot TestInventoryApplyWindow{,/ordinary,/mixed,/paired}
