@@ -131,7 +131,8 @@ def claim(ws, cid):''')
         index = c.get('host_ifindex')
         outer = [v['ifindex'] for v in veth if v['ifname'] == 'acpo' + cid[:10]]
         if (type(c.get('version')) is not int or c['version'] != 1 or type(index) is not int or index < 1
-                or len(outer) != 1 or type(outer[0]) is not int or outer[0] != index):
+                or len(outer) != 1 or type(outer[0]) is not int or outer[0] != index
+                or sum(v['ifindex'] == index for v in veth) != 1):
             problems.append('claim %s: invalid version or host link' % cid)
         if 'tap_ifindex' in c or 'tap_mac' in c:
             if (type(c.get('tap_ifindex')) is not int or c['tap_ifindex'] < 1 or

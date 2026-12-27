@@ -160,6 +160,17 @@ if [ -f "$FAKE/once" ]; then echo 778; else echo 777; touch "$FAKE/once"; fi
         refused = old.LW6Run.observe(self, f, ids, code=3)
         self.assertIsNone(refused['listing']['workspace'])
 
+    def test_duplicate_outer_index(self):
+        f, profile, _ = self.network_fixture()
+        links = f.fake / 'ns/host/ip_link_show.json'
+        rows = json.loads(links.read_text())
+        rows[2]['ifindex'] = rows[1]['ifindex']
+        links.write_text(json.dumps(rows))
+        path = Path(json.loads(profile.read_text())['workspace']) / 'persistent-network' / (old.ID2 + '.active.json')
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), host_ifindex=rows[1]['ifindex'])))
+        doc = old.LW6Run.observe(self, f, (old.ID1, old.ID2), code=3)
+        self.assertEqual(doc['observation'], 'refused')
+
     def test_network_claim_bindings(self):
         f, profile, _ = self.network_fixture()
         path = Path(json.loads(profile.read_text())['workspace']) / 'persistent-network' / (old.ID1 + '.active.json')
