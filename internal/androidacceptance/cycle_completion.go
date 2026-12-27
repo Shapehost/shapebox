@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/shapehost/shapebox/internal/androidops"
 )
 
 // checkCycleEvidence is the final cross-check on a candidate pass. The
@@ -69,11 +71,13 @@ func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 	for _, a := range r.Assertions {
 		started = started || a.Cycle != 0
 		switch {
-		case strings.HasPrefix(a.ID, "M6-02.input."), strings.HasPrefix(a.ID, "M0-10.cold."),
+		case a.ID == "M6-02.apk_upload", a.ID == "M6-02.apk_install", a.ID == "M6-02.apk_list", a.ID == "M6-02.apk_launch",
+			a.ID == "M0-10.cold_package_retained", a.ID == "M0-10.cold_relaunch",
+			strings.HasPrefix(a.ID, "M6-02.input."), strings.HasPrefix(a.ID, "M0-10.cold."),
 			a.ID == "M0-10.cold_new_boot", a.ID == "M6-04.graphics_script",
 			a.ID == "M6-04.concurrent_same_state", a.ID == "M6-04.concurrent_input_visible":
-			// Two six-step launches, the boot boundary, graphics and two checks per viewer.
-			if started || !a.Passed || len(setup) >= 14+2*MaxConcurrentViewers {
+			// Six APK checks, two six-step launches, the boot boundary, graphics and two checks per viewer.
+			if started || !a.Passed || len(setup) >= 20+2*MaxConcurrentViewers {
 				return "", "", fmt.Errorf("invalid checkpoint setup assertion %s", a.ID)
 			}
 			switch a.ID {
@@ -92,6 +96,24 @@ func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 		setup = setup[1:]
 		return true
 	}
+	// M6-04 may add other packages before the cold restart. Require the
+	// exact probe in each canonical list and its own launcher on each boot.
+	app := func(list, activity string) bool {
+		if len(setup) < 2 || setup[0].ID != list || setup[1].ID != activity || !androidops.ValidActivity(setup[1].Observed, ProbePackage) {
+			return false
+		}
+		packages := strings.SplitN(setup[0].Observed, ",", androidops.MaxPackages+1)
+		if len(packages) > androidops.MaxPackages || !slices.Contains(packages, ProbePackage) {
+			return false
+		}
+		for i, p := range packages {
+			if !androidops.ValidPackage(p) || (i > 0 && packages[i-1] >= p) {
+				return false
+			}
+		}
+		setup = setup[2:]
+		return true
+	}
 	launch := func(prefix string) bool {
 		png := r.Screenshots[prefix+"-after-input"]
 		before := r.Screenshots[prefix+"-initial"]
@@ -103,8 +125,14 @@ func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 			match(prefix+".screenshot", "png sha256 "+png) &&
 			match(prefix+".button_retained", button)
 	}
+	apk := r.Identity["apk_sha256"]
+	if !evidenceDigest.MatchString(apk) || !match("M6-02.apk_upload", "sha256="+apk) ||
+		!match("M6-02.apk_install", ProbePackage+" "+apk) || !app("M6-02.apk_list", "M6-02.apk_launch") {
+		return "", "", fmt.Errorf("inconsistent probe APK installation")
+	}
 	if !evidenceDigest.MatchString(initial) || !evidenceDigest.MatchString(button) || initial == button ||
-		!launch("M6-02.input") || !match("M0-10.cold_new_boot", coldBoot) || !launch("M0-10.cold") {
+		!launch("M6-02.input") || !match("M0-10.cold_new_boot", coldBoot) ||
+		!app("M0-10.cold_package_retained", "M0-10.cold_relaunch") || !launch("M0-10.cold") {
 		return "", "", fmt.Errorf("inconsistent cold probe state")
 	}
 	if slices.Contains(r.TrackerTasks, "M6-04") {
@@ -193,7 +221,7 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 				return fmt.Errorf("invalid initial boot assertion")
 			}
 			initialBoot = match[1]
-		case "M6-02.input.probe_visible":
+		case "M6-02.apk_upload":
 			if initialBoot == "" {
 				return fmt.Errorf("probe observed before initial boot binding")
 			}
