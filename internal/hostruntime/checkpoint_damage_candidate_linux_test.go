@@ -923,6 +923,11 @@ func checkDamageInterruption(t *testing.T, f damageFenceFixture, cmd CheckpointD
 		if _, e := fresh.StartProfile(ctx, id, claim.Target.CommandSHA256, claim.Target.NetworkMode, claim.Target.RuntimeProfile); !errors.Is(e, ErrRecoveryRequired) {
 			t.Fatal("started colliding route", e)
 		}
+		fresh.mu.Lock()
+		defer fresh.mu.Unlock()
+		if _, _, e := fresh.lookup(id); !errors.Is(e, ErrRecoveryRequired) || fresh.managers[id] != nil {
+			t.Fatal("built manager for empty held target", e)
+		}
 	} else if kind == "after_workspace" {
 		if err = os.Mkdir(filepath.Join(target, "persistent"), 0700); err != nil {
 			t.Fatal(err)

@@ -317,6 +317,21 @@ func (f *PersistentFleet) ownerWorkspaceAt(fleet *os.File, owner string) error {
 	if _, err := lstatJournalAt(ws, damageAllocationJournal); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}
+	// An interrupted claim can leave an empty directory before the
+	// allocation journal exists. A conflicting route cannot adopt it.
+	names, err := listJournalAt(ws, 1)
+	if err != nil {
+		return err
+	}
+	if len(names) == 0 {
+		routes, err := f.entriesAt(fleet)
+		if err != nil {
+			return err
+		}
+		if _, _, err = f.damageReservationsAt(fleet, routes); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
