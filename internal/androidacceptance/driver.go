@@ -1277,6 +1277,7 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	if !d.check("M0-10.suspend", "checkpoint", "checkpoint and machine suspended with a matching source-exit receipt", e == nil && cp.ID != previous.CheckpointID && d.suspendedCheckpoint(admitted, cp, suspended), errText(e, cp.State)) {
 		return errStop
 	}
+	c.SourceRuntimeSHA256 = runtimeDigest(cp.SuspendReceipt.SourceExit.Runtime)
 	d.checkpoint.ManifestSHA256 = cp.SuspendReceipt.Manifest.SHA256()
 	c.SuspendSeconds = d.Now().Sub(t).Seconds()
 	d.r.sample("checkpoint_suspend", c.SuspendSeconds)
@@ -1304,6 +1305,7 @@ func (d *Driver) runCycle(ctx context.Context, c *Cycle) error {
 	}
 	d.source = m
 	d.resumedRuntime = cp.ResumeReceipt.Runtime
+	c.ResumeRuntimeSHA256 = runtimeDigest(d.resumedRuntime)
 	c.ResumeOperationID = m.CurrentOperationID
 	c.ResumeSeconds = d.Now().Sub(t).Seconds()
 	d.r.sample("checkpoint_resume", c.ResumeSeconds)

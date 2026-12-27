@@ -30,18 +30,20 @@ type StageTiming struct {
 
 // Cycle is one checkpoint/resume cycle.
 type Cycle struct {
-	Cycle             int      `json:"cycle"`
-	CheckpointID      string   `json:"checkpoint_id,omitempty"`
-	ResumeOperationID string   `json:"resume_operation_id,omitempty"`
-	DwellSeconds      float64  `json:"dwell_seconds,omitempty"`
-	TotalSeconds      float64  `json:"total_seconds,omitempty"`
-	SuspendSeconds    float64  `json:"suspend_seconds,omitempty"`
-	ResumeSeconds     float64  `json:"resume_seconds,omitempty"`
-	VerifySeconds     float64  `json:"verify_seconds,omitempty"`
-	CollectSeconds    float64  `json:"collect_seconds,omitempty"`
-	ClockSkewMS       *int64   `json:"clock_skew_ms,omitempty"`
-	Passed            bool     `json:"passed"`
-	Failures          []string `json:"failures,omitempty"`
+	Cycle               int      `json:"cycle"`
+	CheckpointID        string   `json:"checkpoint_id,omitempty"`
+	ResumeOperationID   string   `json:"resume_operation_id,omitempty"`
+	SourceRuntimeSHA256 string   `json:"source_runtime_sha256,omitempty"`
+	ResumeRuntimeSHA256 string   `json:"resume_runtime_sha256,omitempty"`
+	DwellSeconds        float64  `json:"dwell_seconds,omitempty"`
+	TotalSeconds        float64  `json:"total_seconds,omitempty"`
+	SuspendSeconds      float64  `json:"suspend_seconds,omitempty"`
+	ResumeSeconds       float64  `json:"resume_seconds,omitempty"`
+	VerifySeconds       float64  `json:"verify_seconds,omitempty"`
+	CollectSeconds      float64  `json:"collect_seconds,omitempty"`
+	ClockSkewMS         *int64   `json:"clock_skew_ms,omitempty"`
+	Passed              bool     `json:"passed"`
+	Failures            []string `json:"failures,omitempty"`
 
 	// Older reports recorded only the derived midpoint skew.
 	ClockSample *ClockSample `json:"clock_sample,omitempty"`

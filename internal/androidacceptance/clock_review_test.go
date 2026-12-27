@@ -59,6 +59,17 @@ func TestClockReview(t *testing.T) {
 					t.Fatalf("expected consistency=%t: %v", want, e)
 				}
 			}
+			last := *c
+			c.SourceRuntimeSHA256 = r.Cycles[0].SourceRuntimeSHA256
+			check(false)
+			*c = last
+			c.ResumeRuntimeSHA256 = r.Cycles[0].ResumeRuntimeSHA256
+			check(false)
+			*c = last
+			c.ResumeRuntimeSHA256 = ""
+			check(false)
+			*c = last
+			check(true)
 			// A monotone sequence can still contradict the measured sleep.
 			at := resume.AtSecond
 			resume.AtSecond = suspend.AtSecond + c.DwellSeconds

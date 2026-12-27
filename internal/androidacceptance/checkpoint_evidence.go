@@ -1,11 +1,26 @@
 package androidacceptance
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"slices"
+
+	"github.com/shapehost/shapebox/internal/checkpoint"
 
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 )
+
+// Only retain the digest of the validated receipt identity in the public report.
+func runtimeDigest(runtime checkpoint.RuntimeIdentity) string {
+	raw, err := json.Marshal(runtime)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
 
 // A state label alone does not bind an observation to this run. Check both the
 // outer row and the identities in the runtime receipts.

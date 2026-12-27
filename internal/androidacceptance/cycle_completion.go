@@ -50,7 +50,7 @@ func (r *Report) checkCycleEvidence() error {
 	return r.checkSequence(operations, r.samples["checkpoint_resume_to_frame"], r.minimumDwell)
 }
 
-var buttonDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var evidenceDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func oppositeSwipe(direction string) string {
 	if direction == SwipeRight {
@@ -95,7 +95,7 @@ func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 	launch := func(prefix string) bool {
 		png := r.Screenshots[prefix+"-after-input"]
 		before := r.Screenshots[prefix+"-initial"]
-		return before != png && buttonDigest.MatchString(before) && buttonDigest.MatchString(png) &&
+		return before != png && evidenceDigest.MatchString(before) && evidenceDigest.MatchString(png) &&
 			match(prefix+".probe_visible", "swipe "+SwipeNone+" button "+initial) &&
 			match(prefix+".tap", "button "+button) &&
 			match(prefix+".swipe_left", "swipe "+SwipeLeft+" button "+button) &&
@@ -103,7 +103,7 @@ func (r *Report) checkpointBaseline(coldBoot string) (string, string, error) {
 			match(prefix+".screenshot", "png sha256 "+png) &&
 			match(prefix+".button_retained", button)
 	}
-	if !buttonDigest.MatchString(initial) || !buttonDigest.MatchString(button) || initial == button ||
+	if !evidenceDigest.MatchString(initial) || !evidenceDigest.MatchString(button) || initial == button ||
 		!launch("M6-02.input") || !match("M0-10.cold_new_boot", coldBoot) || !launch("M0-10.cold") {
 		return "", "", fmt.Errorf("inconsistent cold probe state")
 	}
@@ -227,11 +227,21 @@ func (r *Report) checkSequence(operations []string, frames []float64, minimumDwe
 		"display":              "720x1280",
 		"collect":              "retired",
 	}
+	runtimes := make(map[string]bool, len(r.Cycles)+1)
 	cycleTime := 0.0
 	for i, c := range r.Cycles {
 		if c.Cycle != i+1 || !operationID.MatchString(c.CheckpointID) || seen[c.CheckpointID] || !c.Passed || len(c.Failures) != 0 || c.ClockSkewMS == nil {
 			return fmt.Errorf("incomplete or repeated evidence at cycle %d", i+1)
 		}
+		if !evidenceDigest.MatchString(c.SourceRuntimeSHA256) || !evidenceDigest.MatchString(c.ResumeRuntimeSHA256) ||
+			(i > 0 && c.SourceRuntimeSHA256 != r.Cycles[i-1].ResumeRuntimeSHA256) {
+			return fmt.Errorf("unbound source or resume runtime at cycle %d", c.Cycle)
+		}
+		runtimes[c.SourceRuntimeSHA256] = true
+		if runtimes[c.ResumeRuntimeSHA256] {
+			return fmt.Errorf("repeated resume runtime at cycle %d", c.Cycle)
+		}
+		runtimes[c.ResumeRuntimeSHA256] = true
 		runtime := MachineRef{ID: r.Identity["machine_id"], OperationID: r.Identity["source_create_operation_id"], CurrentOperationID: c.ResumeOperationID}
 		if c.ClockSample == nil || runtime.ID == "" || !c.ClockSample.validFor(runtime) {
 			return fmt.Errorf("invalid clock sample at cycle %d", c.Cycle)
