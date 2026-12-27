@@ -180,7 +180,7 @@ func TestRebootInventoryFamilyAuditCoversWriters(t *testing.T) {
 
 		}
 	}
-	for _, family := range []string{fleetRetiredRouteFamily, tenantNetworkReleasedFamily, resumeRetirementRefusalFamily, "restore-prepared.json", "publication-import-prepared.json"} {
+	for _, family := range []string{damageAllocationJournal, fleetRetiredRouteFamily, tenantNetworkReleasedFamily, resumeRetirementRefusalFamily, "restore-prepared.json", "publication-import-prepared.json"} {
 		if !found[family] {
 			t.Errorf("constant-named family %s not found by the source scan", family)
 		}

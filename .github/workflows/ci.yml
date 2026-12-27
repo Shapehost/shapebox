@@ -734,8 +734,8 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 4m -v -run '^TestCheckpointDamageCandidate$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestCheckpointDamageCandidate{,/checkpoint,/legacy,/owner_incident}; do
+          go test -count=1 -timeout 4m -v -run '^Test(CheckpointDamageCandidate|RebootInventoryFamilyAuditCoversWriters|RebootInventoryRefusesColdRecoveryAndFenceUnderQ6)$' ./internal/hostruntime 2>&1 | tee "$result"
+          for name in TestRebootInventoryFamilyAuditCoversWriters TestRebootInventoryRefusesColdRecoveryAndFenceUnderQ6/target-checkpoint-damage-recovery TestCheckpointDamageCandidate{,/checkpoint,/legacy,/owner_incident}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Verify cold clone file and directory identity
