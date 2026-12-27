@@ -232,7 +232,7 @@ def run(env, interrupted):
             events.append({'event': e['event'], 'transfer': summary, 'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
             if not summary or 'id' not in summary or t.get('input') != expected:
                 raise Stop('missing or unrelated transfer')
-            if tid is None and e['event'] == 'admitted':
+            if tid is None and e['event'] == 'admitted' and summary.get('phase') in ('pending_discovery', 'ready'):
                 tid = summary['id']
                 doc['transfer_id'] = tid
             elif (e['event'] == 'partial_sent' and summary['id'] == tid and summary.get('phase') == 'allocated'
@@ -273,11 +273,22 @@ def run(env, interrupted):
         doc.update(verdict='held_and_released', exit=0)
     except Stop as stop:
         doc.update(verdict='STOP', stop=str(stop), exit=4)
-        if c.p.poll() is None:
+        if c.p.poll() is None or not events:
             c.cancel()
-            # A signal can arrive after admission but before the partial
-            # frame. Drain at most that frame and the terminal response.
+            # Timeout can precede the very first event. Only that first
+            # admission can identify our transfer, even during cleanup.
             deadline = time.monotonic() + RELEASE_WAIT_S
+            if not events:
+                first = c.event(max(0, deadline - time.monotonic()))
+                if first:
+                    t = first.get('transfer')
+                    summary = brief(t)
+                    events.append({'event': first['event'], 'transfer': summary})
+                    if (first['event'] == 'admitted' and summary and 'id' in summary
+                            and summary.get('phase') in ('pending_discovery', 'ready') and t.get('input') == expected):
+                        tid = summary['id']
+                        doc['transfer_id'] = tid
+            # Drain at most one queued partial frame and the terminal response.
             for _ in range(2):
                 e = c.event(max(0, deadline - time.monotonic()))
                 if not e:

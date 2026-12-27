@@ -316,7 +316,7 @@ it is sent or run. The tools and their owner questions are described in the
 | `scripts/lab/lw5_lab02/lw5_io_writer.py` (Mac; G1 exec adapter) | `d644de3d59a74c41dae73ceb99f4082cff6172a03bb96ae913b1678e09027702` |
 | `scripts/lab/lw5_lab02/lw5-helper-kill.sh` (mutating; lab fault injection; CF-H1) | `d05a56ea096e6c78ef0a8ee8a4b8b12070d6ab8093217a02b5911c468274ceb2` |
 | `scripts/lab/lw5_lab02/lw5-stale-grant.sh` (mutating; lab fault injection) | `9a9c88a6dabec87f423c0f82371306a9924a25d582143d3887c0946cf8d3d7e2` |
-| `scripts/lab/lw5_lab02/lw5_helper_busy.py` (Mac; lab fault injection) | `1b6374618c788cc9a5f762738fd655440548b463311a002397841e6cca0a2d39` |
+| `scripts/lab/lw5_lab02/lw5_helper_busy.py` (Mac; lab fault injection) | `18d196fa755e82086bd5d8f1d323ec7d354edf0c0ee01ac4cf3ba53cc505f4a5` |
 | `scripts/lab/lw5_lab02/lw5-dm-fsync.sh` (mutating; lab fault injection) | `4d8e7476ee300a95ddcd3f5dfbe7f8a046c6118630d90425ac94c58b7439c7c4` |
-| `scripts/lab/test_lw5_lab02_payloads.py` (tests) | `1884956b2edf0e2477905db24f502570c9a3374c86ed0a5ebb856d878c15ca67` |
+| `scripts/lab/test_lw5_lab02_payloads.py` (tests) | `a1a2851428a30c50c39dd36bf3fa8719cae27ef5c4082f649c872e06890a2a10` |
 | `scripts/lab/test_lw5_dm_fsync_kernel.py` (privileged real-kernel test) | `5956678c2e742990207fbfe0911a1d54ef26b921dcf6da4385e2232b7c02a17a` |

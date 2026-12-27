@@ -994,8 +994,13 @@ class HelperBusy(unittest.TestCase):
         e.update(extra)
         return {k: v for k, v in e.items() if v is not None}
 
-    def go(self, code, hold_scale=True, interrupt_at_admission=False, **extra):
+    def go(self, code, hold_scale=True, interrupt_at_admission=False, late=False, **extra):
         src = text('lw5_helper_busy.py')
+        if late:
+            # Leave every line queued for the bounded cleanup path.
+            line = "e = c.event(max(0.1, OPEN_WAIT_S - (time.monotonic() - t0)))"
+            self.assertEqual(src.count(line), 1)
+            src = src.replace(line, "e = None")
         if interrupt_at_admission:
             # Signal this disposable script at the exact admission boundary.
             line = "doc['transfer_id'] = tid"
@@ -1090,6 +1095,17 @@ class HelperBusy(unittest.TestCase):
         self.assertTrue(out[0]['released_on_stop'])
         self.assertNotIn('release_after_stop', out[0])
         self.assertEqual([e['event'] for e in out[0]['events']], ['admitted', 'partial_sent', 'released'])
+
+    def test_timeout_before_admission_never_claims_a_hold(self):
+        for mode in ('normal', 'wrongname'):
+            with self.subTest(mode=mode):
+                out = self.go(4, late=True, FAKE_CLIENT=mode)
+                self.assertEqual(len(out), 1)
+                self.assertEqual(out[0]['verdict'], 'STOP')
+                self.assertEqual('transfer_id' in out[0], mode == 'normal')
+                self.assertEqual(out[0].get('released_on_stop', False), mode == 'normal')
+                self.assertNotIn('release_after_stop', out[0])
+                shutil.rmtree(str(self.ev / 'k4'))
 
     def interrupt_hold(self, mode):
         src = text('lw5_helper_busy.py')
