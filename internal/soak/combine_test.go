@@ -16,6 +16,7 @@ var t0 = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 // fakeRun is a recorded run for Combine; minutes are offsets from t0.
 type fakeRun struct {
 	explicitStreamEvents    bool
+	explicitDrain           bool
 	sessions                int
 	id                      string
 	started, steady, drain  int
@@ -71,7 +72,7 @@ func writeRun(t *testing.T, r fakeRun) string {
 	}
 	ev := r.events
 	if ev == nil {
-		ev = []Event{{Time: at(r.steady), Phase: PhaseSteady, Action: "create", Outcome: "success", Seconds: 1}}
+		ev = []Event{{Time: at(r.steady), Phase: PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success", Seconds: 1}}
 	}
 	if !r.explicitStreamEvents {
 		for _, s := range r.streams {
@@ -82,8 +83,21 @@ func writeRun(t *testing.T, r fakeRun) string {
 			ev = append(ev, e)
 		}
 	}
+	// Synthetic workload fixtures omit the independent cleanup phase.
+	// Drain tests supply their own rows, including intentional omissions.
+	labels := map[string]bool{}
 	for _, e := range ev {
 		rec.Event(e)
+		if !r.explicitDrain && e.Phase == PhaseSteady && validMachineLabel(e.Machine) {
+			if e.Action == "delete" && e.Outcome == "success" {
+				delete(labels, e.Machine)
+			} else {
+				labels[e.Machine] = true
+			}
+		}
+	}
+	for label := range labels {
+		rec.Event(Event{Time: at(r.drain), Phase: PhaseDrain, Machine: label, Action: "drain_delete", Outcome: "success"})
 	}
 	for _, stream := range r.streams {
 		if err := rec.Stream(stream); err != nil {
@@ -269,7 +283,7 @@ func TestCombineRunLevelChecks(t *testing.T) {
 	a, b := overlapping()
 	a.drainRemaining, b.drainRemaining = 1, 2
 	b.interrupted, b.preserved = true, true
-	a.events = []Event{{Time: at(3), Phase: PhaseSteady, Action: "create", Outcome: "success"}, {Time: at(4), Phase: PhaseSteady, Action: "create", Outcome: "failure", Error: "timeout"}}
+	a.events = []Event{{Time: at(3), Phase: PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success"}, {Time: at(4), Phase: PhaseSteady, Action: "create", Outcome: "failure", Error: "timeout"}}
 	b.events = []Event{{Time: at(6), Phase: PhaseSteady, Action: "create", Outcome: "failure", Error: "timeout"}, {Time: at(15), Phase: PhaseDrain, Action: "drain_delete", Outcome: "failure"}}
 	rep, err := Combine([]string{writeRun(t, a), writeRun(t, b)})
 	if err != nil {
@@ -510,8 +524,8 @@ func TestCombineRefusesRunWithoutOwnSteadyActions(t *testing.T) {
 		"empty":                {},
 		"drain only":           {{Time: at(11), Phase: PhaseDrain, Action: "drain_delete", Outcome: "success"}},
 		"drain labeled steady": {{Time: at(5), Phase: PhaseSteady, Action: "drain_delete", Outcome: "success"}},
-		"wrong phase":          {{Time: at(5), Phase: PhaseBaseline, Action: "create", Outcome: "success"}},
-		"late":                 {{Time: at(11), Phase: PhaseSteady, Action: "create", Outcome: "success"}},
+		"wrong phase":          {{Time: at(5), Phase: PhaseBaseline, Action: "create", Machine: "m00001", Outcome: "success"}},
+		"late":                 {{Time: at(11), Phase: PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success"}},
 		"missing outcome":      {{Time: at(5), Phase: PhaseSteady, Action: "create"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -540,7 +554,7 @@ func TestStreamAttemptsCannotSupplyTenantEvidence(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, b := overlapping()
 			a.finalReserved = a.baselineReserved
-			a.events = []Event{{Time: at(6), Phase: PhaseSteady, Action: "create", Outcome: "success"}}
+			a.events = []Event{{Time: at(6), Phase: PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success"}}
 			a.streams = []StreamRecord{{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: trial}}
 			b.streams = []StreamRecord{{Time: at(6), Phase: PhaseSteady, Worker: 1, Machine: "m00001", Result: good}}
 			da, db := writeRun(t, a), writeRun(t, b)

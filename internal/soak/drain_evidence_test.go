@@ -103,8 +103,9 @@ func TestCleanupEventsBeforeFinal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, b := soakPair()
+			a.explicitDrain = true
 			a.events = []Event{
-				{Time: at(a.steady), Phase: PhaseSteady, Action: "create", Outcome: "success"},
+				{Time: at(a.steady), Phase: PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success"},
 				{Time: at(a.drain + tc.offset), Machine: "m00001", Phase: tc.phase, Action: tc.action, Outcome: tc.outcome},
 			}
 			if tc.action == "drain_resume" {
@@ -117,12 +118,13 @@ func TestCleanupEventsBeforeFinal(t *testing.T) {
 
 func TestDrainResumeNeedsOwnMachineDelete(t *testing.T) {
 	a, b := soakPair()
-	create := Event{Time: at(a.steady), Phase: PhaseSteady, Action: "create", Outcome: "success"}
+	a.explicitDrain, b.explicitDrain = true, true
+	create := Event{Time: at(a.steady), Phase: PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success"}
 	resume := Event{Time: at(a.drain), Phase: PhaseDrain, Machine: "m00001", Action: "drain_resume", Outcome: "success"}
 	del := resume
 	del.Action = "drain_delete"
 	b.events = []Event{
-		{Time: at(b.steady), Phase: PhaseSteady, Action: "create", Outcome: "success"},
+		{Time: at(b.steady), Phase: PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success"},
 		{Time: at(b.drain), Phase: PhaseDrain, Machine: del.Machine, Action: del.Action, Outcome: "success"},
 	}
 	failed, later, other, snapshot, unnamed, malformed := resume, resume, del, del, resume, del
@@ -140,6 +142,9 @@ func TestDrainResumeNeedsOwnMachineDelete(t *testing.T) {
 		{"interleaved equal timestamps", []Event{resume, other, del}, true},
 		{"failed then deleted", []Event{failed, del}, true},
 		{"peer only", []Event{resume}, false},
+		{"both rows omitted", nil, false},
+		{"another machine only", []Event{other}, false},
+		{"snapshot delete only", []Event{snapshot}, false},
 		{"failure without deletion", []Event{failed}, false},
 		{"different machine", []Event{resume, other}, false},
 		{"snapshot only", []Event{resume, snapshot}, false},
@@ -171,6 +176,53 @@ func TestDrainResumeNeedsOwnMachineDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkDrainFiles(t, da, writeRun(t, b), false, false)
+}
+
+func TestDrainKnownMachines(t *testing.T) {
+	info := RunInfo{DrainStart: at(2), Finished: at(3)}
+	work := Event{Time: at(1), Phase: PhaseSteady, Machine: "m00001", Outcome: "failure"}
+	del := Event{Time: at(2), Phase: PhaseDrain, Machine: work.Machine, Action: "drain_delete", Outcome: "success"}
+	for _, action := range []string{"create", "snapshot_restore", "publication_restore", "delete", "suspend", "session"} {
+		work.Action = action
+		if info.drainProblem(nil, []Event{work}) == "" || info.drainProblem(nil, []Event{work, del}) != "" {
+			t.Errorf("lost machine after failed %s", action)
+		}
+	}
+	work.Action, work.Machine = "create", ""
+	if info.drainProblem(nil, []Event{work}) != "" {
+		t.Fatal("rejected admission has no machine")
+	}
+	work.Outcome = "success"
+	if info.drainProblem(nil, []Event{work}) == "" {
+		t.Fatal("successful create lacks label")
+	}
+	work.Machine = del.Machine
+	for _, action := range []string{"create", "publication_restore", "snapshot_restore"} {
+		again := work
+		again.Action = action
+		if info.drainProblem(nil, []Event{work, again, del}) == "" {
+			t.Errorf("accepted reused label for %s", action)
+		}
+	}
+	for _, label := range []string{"", "incorrect"} {
+		if info.drainProblem(nil, []Event{{Action: "stop", Machine: label, Outcome: "success"}}) == "" {
+			t.Error("accepted stop without valid label")
+		}
+	}
+	done := work
+	done.Action = "delete"
+	if info.drainProblem(nil, []Event{work, done}) != "" || info.drainProblem(nil, []Event{work, done, del}) == "" {
+		t.Fatal("steady deletion must retire exactly one machine")
+	}
+	info.PreserveOnFailure, info.PreservedFailure, info.Preserved = true, true, []string{work.Machine}
+	work.Outcome = "failure"
+	if info.drainProblem(nil, []Event{work}) != "" {
+		t.Fatal("preserved machine required cleanup")
+	}
+	work.Machine = "m00002"
+	if info.drainProblem(nil, []Event{work}) == "" {
+		t.Fatal("preservation hid a different machine")
+	}
 }
 
 func TestDrainPreservedResume(t *testing.T) {

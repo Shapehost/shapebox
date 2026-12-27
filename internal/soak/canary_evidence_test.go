@@ -23,7 +23,7 @@ func TestCanaryMustBelongToItsOwnSteadyWorkload(t *testing.T) {
 			b.drain, b.final, b.finished, b.finalReserved = minutes+65, []int{minutes + 67}, minutes+68, 1
 			invalid := valid
 			change(&invalid)
-			a.events = []Event{{Time: at(5), Phase: PhaseSteady, Action: "create", Outcome: "success"}, invalid}
+			a.events = []Event{{Time: at(5), Phase: PhaseSteady, Action: "create", Machine: "m00001", Outcome: "success"}, invalid}
 			b.events = []Event{valid}
 			da, db := writeRun(t, a), writeRun(t, b)
 			single, err := BuildReport(da)

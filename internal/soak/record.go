@@ -464,8 +464,38 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 	failedDeletes := 0
 	// Workers can interleave, but a given machine is drained exactly once.
 	last := make(map[string]Event)
+	// Every labeled workload action identifies a tracked machine, even
+	// when admission succeeded but the wait or guest probe failed.
+	active := make(map[string]bool)
 	for _, e := range events {
 		if !strings.HasPrefix(e.Action, "drain_") {
+			if !validMachineLabel(e.Machine) {
+				if e.Machine != "" {
+					return "invalid workload machine label"
+				}
+				switch e.Action {
+				case "start", "stop", "suspend", "resume", "session", "snapshot_create", "snapshot_delete":
+					return "missing workload machine label"
+				case "create", "publication_restore", "snapshot_restore", "delete":
+					if e.Outcome != "failure" || e.Action == "delete" {
+						return "invalid workload machine label"
+					}
+				}
+				continue
+			}
+			if _, draining := last[e.Machine]; draining {
+				return "workload after machine drain"
+			}
+			if live, seen := active[e.Machine]; seen && !live {
+				return "workload after machine deletion"
+			}
+			if _, seen := active[e.Machine]; seen && e.Outcome == "success" {
+				switch e.Action {
+				case "create", "publication_restore", "snapshot_restore":
+					return "reused workload machine label"
+				}
+			}
+			active[e.Machine] = e.Action != "delete" || e.Outcome != "success"
 			continue
 		}
 		if e.Phase != PhaseDrain || e.Time.Before(info.DrainStart) || e.Time.After(firstFinal) {
@@ -490,6 +520,15 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 		}
 		if e.Outcome == "failure" && (e.Action == "drain_delete" || e.Action == "drain_snapshot_delete") {
 			failedDeletes++
+		}
+	}
+	for machine, live := range active {
+		_, drained := last[machine]
+		if !live && drained {
+			return "drain after machine deletion"
+		}
+		if live && !drained && !(info.PreservedFailure && slices.Contains(info.Preserved, machine)) {
+			return "active machine missing drain delete"
 		}
 	}
 	for machine, e := range last {
