@@ -508,8 +508,8 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradePublicationRestoreAttemptsFrom111|UpgradeCheckpointIncidentCordonFrom112|UpgradeCheckpointDamageRecoveryFrom113)$' ./migrations 2>&1 | tee "$result"
-          for name in TestUpgradePublicationRestoreAttemptsFrom111 TestUpgradeCheckpointIncidentCordonFrom112 TestUpgradeCheckpointDamageRecoveryFrom113; do
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^Test(UpgradePublicationRestoreAttemptsFrom111|UpgradeCheckpointIncidentCordonFrom112|UpgradeCheckpointDamageRecoveryFrom113|UpgradeCheckpointDamageAuthorizationFrom114)$' ./migrations 2>&1 | tee "$result"
+          for name in TestUpgradePublicationRestoreAttemptsFrom111 TestUpgradeCheckpointIncidentCordonFrom112 TestUpgradeCheckpointDamageRecoveryFrom113 TestUpgradeCheckpointDamageAuthorizationFrom114; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Require checkpoint ownership refusal and recovery
