@@ -13991,3 +13991,20 @@ The [G2 review](../../reports/g2-integration-delta-2026-12-27.md)
 accounts for 75 changed rows through `947a585cb`. The [candidate readback](../../reports/android-builder-2026-12-26.md#candidate-identity-and-collection-limits-on-27-december)
 identifies the retained disks and separates the older driver's limits
 from the current collection requirements. Registration remains held.
+
+## Authenticated paired inventory on 27 December
+
+At `890bf087b` the [isolated Linux and PostgreSQL run](https://github.com/Shapehost/shapebox/actions/runs/52034544801/job/160888706698)
+passed the four paired cases using detached approvals. The qualified
+issuer case observed 105 issuer challenges, 38 direct enrollment
+challenges, 14 and 12 plan challenges and 64 qualified challenges.
+These counts precede the new HTTPS case.
+
+At `db58c8afd` and `b32ae3e8b` the new case obtains two separate
+administrator sessions under the parent deadline. It expects one
+session-attributed export, 16 independent approval witness challenges
+and 32 enrollment challenges in addition to the counts above.
+The isolated child reviews the paired inventory and first reopened plan.
+The issuer exercises qualified pre-apply after the child exits. CI must
+confirm the named case and its challenge counts. Installed pre-apply
+under the node's original lock and actual teardown remain outstanding.
