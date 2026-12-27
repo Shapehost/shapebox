@@ -61,8 +61,9 @@ type checkpointProjection struct {
 	// damageFenced holds the CKP-10 S2 damage fence receipts, keyed by the
 	// fenced resume operation. Any fence closes the owner to every legacy
 	// mutation (readCheckpointProjectionBound) and to resume claims.
-	damageFenced map[string]CheckpointDamageFenceResult
-	damageClaim  *damageRecoveryClaim
+	damageFenced       map[string]CheckpointDamageFenceResult
+	damageClaim        *damageRecoveryClaim
+	damageSourceActive bool // compute held independently of the claimed successor
 
 	// suspendAborts and suspendAborted are the CKP-105 S3 abort records of
 	// a suspend that failed after its intent, keyed by the suspend
@@ -1109,6 +1110,7 @@ func readCheckpointAccountingProjectionIn(ctx context.Context, j *checkpointJour
 	g.diskMiB -= released + typedReleased
 	// An unresolved damage target cannot offset an earlier over-release.
 	if claim := g.damageClaim; claim != nil {
+		g.damageSourceActive = g.active
 		g.active = true
 		g.diskMiB += claim.Command.Candidate.Fence.Command.Resume().Manifest.Resources.DiskBudgetMiB()
 	}

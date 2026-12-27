@@ -11,6 +11,27 @@ func (f *PersistentFleet) admitDamageClaim(fleet *os.File, entries map[string]fl
 	if !g.present || g.damageClaim != nil || target.RuntimeProfile == nil || g.active && g.damaged == "" {
 		return ErrRecoveryRequired
 	}
+	return f.damageCapacity(fleet, entries, source, target, g)
+}
+
+// A prepared target already contributes disk usage to the owner projection.
+// Keep any independent source hold without charging the target twice.
+func (f *PersistentFleet) damageCapacity(fleet *os.File, entries map[string]fleetEntry, source, target fleetEntry, g checkpointProjection) error {
+	if target.RuntimeProfile == nil || !g.present {
+		return ErrRecoveryRequired
+	}
+	sourceActive := g.active
+	extraDisk := target.RuntimeProfile.DiskBudgetMiB()
+	if claim := g.damageClaim; claim != nil {
+		if !g.active || !sameFleetEntry(claim.Target, target) || g.diskMiB < extraDisk {
+			return ErrRecoveryRequired
+		}
+		sourceActive = g.damageSourceActive
+		extraDisk = 0
+	}
+	if sourceActive && g.damaged == "" {
+		return ErrRecoveryRequired
+	}
 	if f.checkpointActivities[target.Owner] != nil {
 		return ErrBusy
 	}
@@ -51,12 +72,12 @@ func (f *PersistentFleet) admitDamageClaim(fleet *os.File, entries map[string]fl
 		return err
 	}
 	shape := *target.RuntimeProfile
-	usage.DiskMiB += g.diskMiB + effectiveRuntimeProfile(source.RuntimeProfile).DiskBudgetMiB() + shape.DiskBudgetMiB()
+	usage.DiskMiB += g.diskMiB + effectiveRuntimeProfile(source.RuntimeProfile).DiskBudgetMiB() + extraDisk
 	usage.VCPUs += shape.VCPUs
 	usage.MemoryMiB += shape.MemoryBudgetMiB()
 	// Keep the entire precautionary source hold when capture metadata
 	// is missing. A validated source exit alone cannot release that hold.
-	if g.active {
+	if sourceActive {
 		prior := effectiveRuntimeProfile(source.RuntimeProfile)
 		usage.VCPUs += prior.VCPUs
 		usage.MemoryMiB += prior.MemoryBudgetMiB()

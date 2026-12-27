@@ -63,7 +63,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 	var exit checkpoint.ExitProof
 	var first snapshot
 	id := cmd.Candidate.Identity.OperationID
-	check := func() error {
+	check := func(call context.Context) error {
 		if err := call.Err(); err != nil {
 			return err
 		}
@@ -123,6 +123,11 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 		if err != nil {
 			return err
 		}
+		if handoff != nil {
+			if err = f.damageCapacity(fleet, routes, start, claim.Target, g); err != nil {
+				return err
+			}
+		}
 		dest, err := openPrivateJournalBeneath(fleet, id)
 		if err != nil {
 			return err
@@ -156,7 +161,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 		}
 		return call.Err()
 	}
-	if err = f.withDamageFleetLock(check); err != nil {
+	if err = f.withDamageFleetLock(func() error { return check(call) }); err != nil {
 		return err
 	}
 	current, err := observe(call, m.p)
@@ -182,7 +187,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 				if !ColdCompatibilityMatches(resume.Manifest.Compatibility, live) {
 					return ErrRecoveryRequired
 				}
-				if err = f.withDamageFleetLock(check); err != nil {
+				if err = f.withDamageFleetLock(func() error { return check(ctx) }); err != nil {
 					return err
 				}
 				store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
@@ -243,5 +248,5 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 	if err = verifyPreparedDamageTarget(call, target, cmd, current, first.record); err != nil {
 		return err
 	}
-	return f.withDamageFleetLock(check)
+	return f.withDamageFleetLock(func() error { return check(call) })
 }
