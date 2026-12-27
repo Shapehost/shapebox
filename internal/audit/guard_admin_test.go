@@ -41,6 +41,7 @@ var adminSites = map[string]string{
 
 	"internal/machines/teardown_installation_audit.go qualificationSequence": "read: compare historical ticket issuer and node flags against the assigned enrollment",
 	"internal/machines/teardown_inventory_paired_release.go pairedExportTip": "read: compare both active approvers and the audit tip in a read-only snapshot before and after the separately audited export",
+	"internal/nodeteardown/inventory_paired_revalidation.go observe":         "read: reconstruct the review authority only after matching the witnessed export and verifying a fresh issuer signature",
 	"internal/nodeteardown/inventory_paired_revalidation.go refreshBound":    "read: compare the paired review administrator before challenging the issuer without issuing a command",
 
 	"internal/machines/teardown_inventory_handoff.go checkTeardownApprovers":           "read: verify both recipients before sending the digest, releaseTeardownExportWindow locks both again and records the export",
