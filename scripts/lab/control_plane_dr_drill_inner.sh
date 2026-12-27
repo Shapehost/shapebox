@@ -50,6 +50,8 @@ check_managed() {
     FROM pg_roles r WHERE rolname = current_user")
   [[ $result == t ]] || { echo "managed drill role not confirmed" >&2; return 1; }
 }
+pin=$(sed -n 's/^  "backup_manifest_sha256": "\([a-f0-9]\{64\}\)",$/\1/p' "$d/seed.json")
+[[ $pin =~ ^[0-9a-f]{64}$ ]] || { echo "missing or ambiguous seed manifest pin" >&2; exit 1; }
 t0=$(ts) # disaster declared: source server and schema are gone
 managed_verified=false
 case ${SHAPEBOX_DR_ROLE:-default} in
@@ -66,10 +68,10 @@ $pg/psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE $target_db TEM
 # fenced target, which gets fresh authority keys of its own. OPS-05 K5 Q5a:
 # the source execution key disposition is required; the drill's source key is
 # not compromised.
-$bin/control-plane-recovery verify-key-bundle --backup $d/backups/backup-1 --keys $d/key-custody/keys.bundle \
+$bin/control-plane-recovery verify-key-bundle --backup-manifest-sha256 "$pin" --backup $d/backups/backup-1 --keys $d/key-custody/keys.bundle \
   --wrapping-key $d/key-custody/wrapping.key > $d/key-bundle.json
 t1=$(ts)
-$bin/control-plane-recovery restore --backup $d/backups/backup-1 --target-config $d/target/server.json --postgres-bin $pg \
+$bin/control-plane-recovery restore --backup-manifest-sha256 "$pin" --backup $d/backups/backup-1 --target-config $d/target/server.json --postgres-bin $pg \
   --mode fenced --source-execution-key retained --publication-backend $d/key-custody/publication-backend.json > $d/restore.json
 if [[ ${SHAPEBOX_DR_ROLE:-default} == managed ]]; then
   check_managed "$target_db"

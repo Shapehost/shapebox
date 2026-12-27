@@ -27,7 +27,7 @@ class InnerCollationTest(unittest.TestCase):
         self.d, self.bin, self.pg = self.tmp / 'drill', self.tmp / 'bin', self.tmp / 'pg'
         for p in (self.d / 'backups/backup-1', self.d / 'target', self.bin, self.pg):
             p.mkdir(parents=True)
-        (self.d / 'seed.json').write_text(json.dumps({'schema': 'agents_cloud'}, indent=2) + '\n')
+        (self.d / 'seed.json').write_text(json.dumps({'backup_manifest_sha256': 'a' * 64, 'schema': 'agents_cloud'}, indent=2) + '\n')
         (self.d / 'target/database-url').write_text('postgres://u:p@db:5432/shapebox_restored?search_path=test')
         self.log = self.tmp / 'psql.log'
         self.fake(self.pg / 'psql', 'for a in "$@"; do printf "%%s\\n" "$a"; done >> %s\nprintf -- "--\\n" >> %s\n' % (self.log, self.log))
@@ -243,12 +243,32 @@ docker() {
     return "$RC"
 }
 """
-        for rc, body in [('1', 'partial'), ('0', ''), ('0', '{}')]:
+        pin = 'a' * 64
+        source = {'node_ca_cert_sha256': 'b' * 64, 'node_ca_spki_sha256': 'c' * 64,
+                  'execution_signing_public_key': 'A' * 43}
+        target = {'node_ca_cert_sha256': 'd' * 64, 'node_ca_spki_sha256': 'e' * 64,
+                  'execution_signing_public_key': 'B' * 42 + 'A'}
+        seed = {'backup_manifest_sha256': pin, 'source_keys': source}
+        (self.tmp / 'seed.json').write_text(json.dumps(seed))
+        bundle = {'backup_manifest_sha256': pin, 'key_bundle': 'verified', 'keys': source}
+        receipt = {'backup_manifest_sha256': pin, 'completed': True, 'mode': 'fenced',
+                   'source_execution_key': 'retained', 'source_keys': source, 'keys': target}
+        def document(kb=bundle, restored=receipt):
+            return json.dumps({'seed': seed, 'key_bundle_in_custody': kb, 'restore_receipt': restored})
+        valid = document()
+        bad = ['{}', document(dict(bundle, backup_manifest_sha256='f' * 64)),
+               document({'key_bundle': 'verified', 'keys': source}), document(dict(bundle, keys={})),
+               document(restored=dict(receipt, source_keys=target)),
+               document(restored=dict(receipt, backup_manifest_sha256='f' * 64)),
+               valid.replace('"completed": true', '"completed": false, "completed": true')]
+        for field in target:
+            bad.append(document(restored=dict(receipt, keys={**target, field: source[field]})))
+        for rc, body in [('1', 'partial'), ('0', ''), ('0', valid)] + [('0', item) for item in bad]:
             with self.subTest(rc=rc, body=body):
                 r = subprocess.run([BASH, '-eu', '-c', fake + block], text=True, capture_output=True,
                                    env=dict(PATH='/usr/bin:/bin', work=str(self.tmp), run='fake',
-                                            RC=rc, BODY=body, status='0'), timeout=10)
-                if rc == '0' and body:
+                                            repo=str(INNER.parents[2]), RC=rc, BODY=body, status='0'), timeout=10)
+                if rc == '0' and body == valid:
                     self.assertEqual(r.returncode, 0, r.stderr)
                     self.assertEqual(r.stdout, body)
                 else:
@@ -309,9 +329,18 @@ docker() {
     def test_no_hard_coded_locale_left(self):
         self.assertNotIn("LC_COLLATE 'en_US.utf8'", INNER.read_text())
 
+    def test_missing_manifest_pin_stops_before_provisioning(self):
+        (self.d / 'seed.json').write_text('{"schema": "agents_cloud"}'.replace('{', '{\\n'))
+        r = self.run_inner()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('missing or ambiguous seed manifest pin', r.stderr)
+        self.assertEqual(self.created(), [])
+
     def test_fenced_restore_names_the_source_execution_key(self):
         # OPS-05 K5 Q5a: restore --mode fenced has no default disposition.
         text = INNER.read_text()
+        for action in ('verify-key-bundle', 'restore'):
+            self.assertIn('control-plane-recovery ' + action + ' --backup-manifest-sha256 "$pin"', text)
         restore = text[text.index('control-plane-recovery restore'):]
         restore = restore[:restore.index('> $d/restore.json')]
         self.assertIn('--mode fenced --source-execution-key retained', restore)
