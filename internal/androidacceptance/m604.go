@@ -150,12 +150,16 @@ func (d *Driver) waitDurable(ctx context.Context, v Viewer, want DurableScreen) 
 		settled := located.String() == previous
 		previous = located.String()
 		s = located
-		if !settled || located.Package != want.Package {
+		if located.Package != want.Package {
 			return false, previous, nil
 		}
-		// Never allow an activity restart to hide a confirmed write error.
+		// A single decoded failure from this app invalidates the run.
+		// Waiting for another frame could hide it after activity recreation.
 		if located.State == DurableBad {
 			return false, previous, fmt.Errorf("durable fixture reported failure: %s", previous)
+		}
+		if !settled {
+			return false, previous, nil
 		}
 		// A fresh install must be empty on the first settled observation.
 		// After a tap, allow the previous generation while the write finishes.

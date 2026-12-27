@@ -935,6 +935,9 @@ func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
 		if v.w.on("durable_bad:" + v.f.foreground) {
 			state = DurableBad
 		}
+		if generation == 2 && v.w.hit("single_bad:"+v.f.foreground) {
+			state, generation = DurableBad, 0
+		}
 		if generation == 2 && v.w.on("bad_then_ok:"+v.f.foreground) {
 			v.w.hits["bad_frames"]++
 			if v.w.hits["bad_frames"] <= 2 {
