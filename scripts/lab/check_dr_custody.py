@@ -23,6 +23,19 @@ def read(path):
 def verify(seed, results, role):
     if role not in ('default', 'managed') or results['managed_restore_role_verified'] is not (role == 'managed'):
         raise ValueError()
+    if role == 'managed':
+        scratch = results['scratch_verification']
+        if (set(scratch) != {'scratch_database', 'tables', 'rows', 'duration_ms', 'scratch_database_dropped'}
+                or not re.fullmatch('ac_backup_verify_[a-f0-9]{32}', scratch['scratch_database'])
+                or scratch['scratch_database_dropped'] is not True
+                or type(scratch['duration_ms']) is not int or scratch['duration_ms'] < 0):
+            raise ValueError()
+        for field in ('tables', 'rows'):
+            expected = seed['inventory'][field]
+            if type(expected) is not int or expected < 1 or type(scratch[field]) is not int or scratch[field] != expected:
+                raise ValueError()
+    elif results.get('scratch_verification') is not None:
+        raise ValueError()
     refusals = {
         name: 'refused: restored installation ' + reason
         for reason, probes in (

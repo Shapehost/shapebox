@@ -394,9 +394,21 @@ bash scripts/lab/control_plane_dr_drill.sh drill-managed "$PRIVATE_DIR/new-drill
 The existing `test` and `drill` modes retain the administrator fixture.
 In `drill-managed` the target administrator creates one disposable login
 with `CREATEDB`. The [restore script](../../scripts/lab/control_plane_dr_drill_inner.sh)
-checks that login before creating the database, then checks the role and
-database ownership after restore. The database creation and restore timings
-include their respective checks. The same owner runs the restored control
+checks that login on the isolated target's maintenance database. Before
+creating the target database, it runs a pinned `verify-restore` under that
+login using a temporary private URL file. Only this disposable fixture
+uses the target cluster for scratch. Scratch contains unfenced metadata.
+Keep other clients and database renames excluded. Require
+`scratch_verification.scratch_database_dropped` to be true and both
+table and row counts to match the retained seed inventory. The reported
+`create_target_database` time includes this rehearsal and the custody
+check. Compare timings only across equivalent procedures.
+
+Both drill modes stop before startup if restore reports anything on
+stderr, even with a successful exit and matching receipt. Treat the
+restore as potentially committed and reconcile before retrying. The
+managed fixture checks the role and database ownership after restore.
+The same owner runs the restored control
 plane in this fixture. It does not exercise a separate runtime role.
 
 Require a successful exit, `managed_restore_role_verified: true` and

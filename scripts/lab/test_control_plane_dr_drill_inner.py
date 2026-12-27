@@ -117,7 +117,8 @@ class InnerCollationTest(unittest.TestCase):
                                           "LC_COLLATE 'C.UTF-8' LC_CTYPE 'C.UTF-8'"])
 
     def managed(self, identity='t', after='t', target=None, role='managed',
-                prefix='postgres://drill:private-test-only@127.0.0.1:5433', installed=b'{}\n'):
+                prefix='postgres://drill:private-test-only@127.0.0.1:5433', installed=b'{}\n',
+                scratch=None, warning='', scratch_rc=0):
         self.inventory({'encoding': 'UTF8', 'collation': 'C', 'ctype': 'C'})
         destination = prefix + '/shapebox_restored?search_path=agents_cloud&sslmode=disable'
         (self.d / 'target/database-url').write_text(target or destination)
@@ -136,9 +137,31 @@ esac
 """)
         (self.d / 'target/server.json').write_text('{"recovery_receipt_file":"restore-receipt.json"}')
         (self.d / 'target/restore-receipt.json').write_bytes(installed)
-        self.fake(self.bin / 'control-plane-recovery', 'echo "{}"\n')
+        seed = json.loads((self.d / 'seed.json').read_text())
+        seed['inventory'] = dict(tables=12, rows=34, sequences=0)
+        (self.d / 'seed.json').write_text(json.dumps(seed, indent=2) + '\n')
+        check = dict(scratch_database='ac_backup_verify_' + 'b' * 32, tables=12, rows=34,
+                     duration_ms=15, scratch_database_dropped=True)
+        if scratch is not None:
+            check.update(scratch)
+        self.fake(self.bin / 'control-plane-recovery', r"""
+printf '%s\n' "$1" >> "$LOG.commands"
+case "$1" in
+  verify-restore)
+    [ "$2" = --backup-manifest-sha256 ] && [ "$3" = "$PIN" ] &&
+      [ "$4" = --backup ] && [ "$5" = "$SHAPEBOX_DR_DRILL_DIR/backups/backup-1" ] &&
+      [ "$6" = --scratch-database-url ] && [ "$(cat "$7")" = "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" ] &&
+      [ "$8" = --postgres-bin ] && [ "$9" = "$SHAPEBOX_DR_PG_BIN" ] || exit 33
+    printf '%s\n' "$SCRATCH"
+    exit "$SCRATCH_RC" ;;
+  verify-key-bundle) echo "{}" ;;
+  restore) echo "{}"; printf '%s' "$WARNING" >&2 ;;
+  *) exit 34 ;;
+esac
+""")
         self.fake(self.bin / 'control-plane', 'touch "$LOG.started"\nexit 9\n')
         r = self.run_inner(SHAPEBOX_DR_ROLE=role, LOG=str(self.log), BEFORE=identity, AFTER=after,
+                           PIN='a' * 64, SCRATCH=json.dumps(check, indent=2), WARNING=warning, SCRATCH_RC=str(scratch_rc),
                            SHAPEBOX_TEST_RESTORE_DATABASE_URL=prefix + '/postgres?sslmode=disable')
         self.assertNotIn('private-test-only', r.stdout + r.stderr)
         return r
@@ -148,6 +171,9 @@ esac
         r = self.managed()
         self.assertNotEqual(r.returncode, 0)  # fake control plane stops before serving
         self.assertTrue(Path(str(self.log) + '.started').exists(), r.stderr)
+        self.assertEqual(Path(str(self.log) + '.commands').read_text().splitlines(),
+                         ['verify-restore', 'verify-key-bundle', 'restore'])
+        self.assertFalse(list((self.d / 'target').glob('scratch-url.*')))
         pinned = json.loads((self.d / 'target/server-pinned.json').read_text())
         self.assertEqual(pinned['recovery_receipt_sha256'], hashlib.sha256(b'{}\n').hexdigest())
         self.assertEqual(pinned['recovery_receipt_file'], 'restore-receipt.json')
@@ -157,6 +183,28 @@ esac
         self.assertIn('pg_auth_members', sql)
         self.assertIn('SELECT datdba', sql)
         self.assertEqual(len(self.created()), 1)
+
+    @unittest.skipUnless(BASH, 'bash required')
+    def test_managed_scratch_check_precedes_target_creation(self):
+        for rc, change in [(1, {}), (0, {'scratch_database_dropped': False}), (0, {'tables': 13}),
+                           (0, {'rows': 0}), (0, {'duration_ms': -1}), (0, {'scratch_database': 'postgres'}),
+                           (0, {'extra': 1})]:
+            with self.subTest(rc=rc, change=change):
+                r = self.managed(scratch=change, scratch_rc=rc)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertFalse(self.created())
+                self.assertFalse(Path(str(self.log) + '.started').exists())
+                self.assertFalse(list((self.d / 'target').glob('scratch-url.*')))
+                self.assertEqual(set(Path(str(self.log) + '.commands').read_text().splitlines()), {'verify-restore'})
+
+    @unittest.skipUnless(BASH, 'bash required')
+    def test_postcommit_warning_blocks_startup_even_with_matching_receipt(self):
+        r = self.managed(warning='warning: receipt cleanup sync failed private-test-only')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('keep target offline', r.stderr)
+        self.assertEqual(Path(str(self.log) + '.commands').read_text().splitlines().count('restore'), 1)
+        self.assertFalse(Path(str(self.log) + '.started').exists())
+        self.assertFalse((self.d / 'target/server-pinned.json').exists())
 
     @unittest.skipUnless(BASH, 'bash required')
     def test_different_installed_receipt_stops_before_startup(self):
@@ -256,7 +304,7 @@ docker() {
         target = {'node_ca_cert_sha256': 'd' * 64, 'node_ca_spki_sha256': 'e' * 64,
                   'execution_signing_public_key': 'B' * 42 + 'A'}
         seed = {'backup_manifest_sha256': pin, 'source_keys': source,
-                'schema': 'dr_test', 'snapshot_at': '2026-01-01T00:00:00Z'}
+                'schema': 'dr_test', 'snapshot_at': '2026-01-01T00:00:00Z', 'inventory': dict(tables=1, rows=2)}
         (self.tmp / 'seed.json').write_text(json.dumps(seed))
         bundle = {'backup_manifest_sha256': pin, 'key_bundle': 'verified', 'keys': source}
         fencing = dict(revoked_nodes=1, retired_node_certificates=1, revoked_auth_sessions=1, expired_bootstrap_tokens=1)
@@ -268,9 +316,13 @@ docker() {
         refusals = {name: 'refused: restored installation receipt' for name in
                     ('impersonating_origin', 'tampered_receipt', 'missing_receipt', 'changed_receipt')}
         refusals.update({name: 'refused: restored installation keys' for name in ('source_keys', 'wrong_execution_key')})
-        def document(kb=bundle, restored=receipt, observed=fencing, rows=state, probes=refusals, managed=False):
+        scratch = dict(scratch_database='ac_backup_verify_' + 'a' * 32, tables=1, rows=2,
+                       duration_ms=0, scratch_database_dropped=True)
+        def document(kb=bundle, restored=receipt, observed=fencing, rows=state, probes=refusals,
+                     managed=False, check=scratch):
             return json.dumps({'seed': seed, 'key_bundle_in_custody': kb, 'restore_receipt': restored,
                                'startup_refusals': probes, 'managed_restore_role_verified': managed,
+                               'scratch_verification': check if managed else None,
                                'observed_fencing': observed, 'restored_state': rows, 'pre_backup_project_rows': 1})
         valid = document()
         bad = ['{}', document(probes={}), document(managed=True), document(managed=0),
@@ -295,7 +347,11 @@ docker() {
                 ('1', 'partial', 'default', False), ('0', '', 'default', False),
                 ('0', valid, 'default', True), ('0', valid, 'managed', False),
                 ('0', document(managed=True), 'managed', True), ('0', valid, 'unknown', False),
-        ] + [('0', item, 'default', False) for item in bad]:
+        ] + [('0', item, 'default', False) for item in bad] + [
+                ('0', document(managed=True, check=check), 'managed', False)
+                for check in (None, {}, dict(scratch, tables=True), dict(scratch, rows=1),
+                              dict(scratch, scratch_database_dropped=1), dict(scratch, duration_ms=False),
+                              dict(scratch, scratch_database='postgres'))]:
             with self.subTest(rc=rc, body=body):
                 (self.tmp / 'results.json').unlink(missing_ok=True)
                 r = subprocess.run([BASH, '-eu', '-c', fake + block], text=True, capture_output=True,
@@ -376,6 +432,33 @@ docker() {
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('missing or ambiguous seed manifest pin', r.stderr)
         self.assertEqual(self.created(), [])
+
+    @unittest.skipUnless(BASH and shutil.which('timeout'), 'bash and timeout required')
+    def test_startup_refusals_require_exact_stage_and_output(self):
+        script = INNER.read_text()
+        probe = script[script.index('refusal() {'):script.index("sed 's#restore-receipt.json#tampered-receipt.json#'")]
+        receipt = "control plane failed: restored installation receipt is missing, incomplete or does not match configuration\n"
+        warning = "audit_role_split: off: the control plane's database role owns the audit tables and can disable their triggers; configure database_runtime_role and migration_database_url_file (docs/operator/audit.md#database-role-split)\n"
+        keys = "control plane failed: restored installation keys are missing, do not match the restored metadata, or are the source installation's keys\n"
+        self.fake(self.bin / 'control-plane', """printf '%s' "$OUT"
+printf '%s' "$ERR" >&2
+exit "$STATUS"
+""")
+        for name, message in [('source_keys', warning + keys), ('missing_receipt', receipt)]:
+            for err, out, status, ok in [
+                    (message, '', 1, True), (message.rstrip(), '', 1, False),
+                    (message, 'extra', 1, False), (message, '', 0, False),
+                    (message + 'unexpected private text', '', 1, False),
+                    (keys, '', 1, False), (receipt + keys, '', 1, False)]:
+                with self.subTest(name=name, err=err, out=out, status=status):
+                    env = {'PATH': os.environ['PATH'], 'bin': str(self.bin), 'd': str(self.d),
+                           'ERR': err, 'OUT': out, 'STATUS': str(status)}
+                    r = subprocess.run([BASH, '-ec', probe + 'refusal "$1" unused', 'test', name],
+                                       capture_output=True, text=True, timeout=30, env=env)
+                    self.assertEqual(r.returncode == 0, ok, r.stderr)
+                    self.assertNotIn('unexpected private text', r.stdout + r.stderr)
+                    if not ok:
+                        self.assertEqual(r.stdout, '')
 
     def test_fenced_restore_names_the_source_execution_key(self):
         # OPS-05 K5 Q5a: restore --mode fenced has no default disposition.

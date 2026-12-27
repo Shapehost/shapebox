@@ -54,10 +54,45 @@ pin=$(sed -n 's/^  "backup_manifest_sha256": "\([a-f0-9]\{64\}\)",$/\1/p' "$d/se
 [[ $pin =~ ^[0-9a-f]{64}$ ]] || { echo "missing or ambiguous seed manifest pin" >&2; exit 1; }
 [[ $# == 1 && $pin == "$1" ]] || { echo "retained manifest pin mismatch" >&2; exit 1; }
 t0=$(ts) # disaster declared: source server and schema are gone
+# Only the managed fixture has the exact disposable maintenance URL and
+# login checks below. Scratch metadata is unfenced. No service connects
+# to this temporary database or changes database names during verification.
+verify_scratch() (
+  url=$(mktemp "$d/target/scratch-url.XXXXXXXX")
+  trap 'rm -f -- "$url"' EXIT
+  printf '%s' "$SHAPEBOX_TEST_RESTORE_DATABASE_URL" > "$url"
+  report="$d/scratch.json"
+  "$bin/control-plane-recovery" verify-restore --backup-manifest-sha256 "$pin" \
+    --backup "$d/backups/backup-1" --scratch-database-url "$url" --postgres-bin "$pg" \
+    > "$report" 2> "$d/scratch.err"
+  [[ ! -s $d/scratch.err ]] || return 1
+  # Avoid requiring Python in the runner. Reconstruct the CLI's indented
+  # reply with the original inventory totals and compare down to the LF.
+  scratch=$(sed -n 's/^  "scratch_database": "\(ac_backup_verify_[0-9a-f]\{32\}\)",$/\1/p' "$report")
+  elapsed=$(sed -n 's/^  "duration_ms": \([0-9]*\),$/\1/p' "$report")
+  tables=$(sed -n '/^  "inventory": {$/,/^  }/s/^    "tables": \([0-9]*\),$/\1/p' "$d/seed.json")
+  rows=$(sed -n '/^  "inventory": {$/,/^  }/s/^    "rows": \([0-9]*\),$/\1/p' "$d/seed.json")
+  [[ $scratch =~ ^ac_backup_verify_[0-9a-f]{32}$ && $elapsed =~ ^(0|[1-9][0-9]*)$ &&
+     $tables =~ ^[1-9][0-9]*$ && $rows =~ ^[1-9][0-9]*$ ]] || return 1
+  cmp -s "$report" - <<EOF
+{
+  "scratch_database": "$scratch",
+  "tables": $tables,
+  "rows": $rows,
+  "duration_ms": $elapsed,
+  "scratch_database_dropped": true
+}
+EOF
+)
+scratch_result=null
 managed_verified=false
 case ${SHAPEBOX_DR_ROLE:-default} in
   default) ;;
-  managed) check_managed postgres ;;
+  managed)
+    check_managed postgres
+    verify_scratch
+    scratch_result=$(<"$d/scratch.json")
+    ;;
   *) echo "unknown drill role" >&2; exit 1 ;;
 esac
 
@@ -73,7 +108,13 @@ $bin/control-plane-recovery verify-key-bundle --backup-manifest-sha256 "$pin" --
   --wrapping-key $d/key-custody/wrapping.key > $d/key-bundle.json
 t1=$(ts)
 $bin/control-plane-recovery restore --backup-manifest-sha256 "$pin" --backup $d/backups/backup-1 --target-config $d/target/server.json --postgres-bin $pg \
-  --mode fenced --source-execution-key retained --publication-backend $d/key-custody/publication-backend.json > $d/restore.json
+  --mode fenced --source-execution-key retained --publication-backend $d/key-custody/publication-backend.json > $d/restore.json 2> "$d/restore.err"
+# Cleanup sync failure is a post-commit warning, even with exit status
+# zero and byte-identical receipts. Never retry or start on uncertainty.
+if [[ -s $d/restore.err ]]; then
+  echo "restore emitted a diagnostic, keep target offline and reconcile" >&2
+  exit 1
+fi
 if [[ ${SHAPEBOX_DR_ROLE:-default} == managed ]]; then
   check_managed "$target_db"
   managed_verified=true
@@ -126,8 +167,15 @@ refusal() { # name config
   local rc=0 expected=receipt
   case "$1" in wrong_execution_key|source_keys) expected=keys ;; esac
   timeout 20 $bin/control-plane --config "$2" > $d/neg.out 2> $d/neg.err || rc=$?
-  if [[ $rc != 1 ]] || grep -q 'is serving' $d/neg.out ||
-     ! grep -q "^control plane failed: restored installation $expected " $d/neg.err; then
+  # Receipt checks precede database preparation. The two key checks run
+  # after this fixture's owner-role warning. Reject mixed or partial output.
+  if [[ $expected == keys ]]; then
+    printf '%s\n' "audit_role_split: off: the control plane's database role owns the audit tables and can disable their triggers; configure database_runtime_role and migration_database_url_file (docs/operator/audit.md#database-role-split)" \
+      "control plane failed: restored installation keys are missing, do not match the restored metadata, or are the source installation's keys" > "$d/expected.err"
+  else
+    printf '%s\n' "control plane failed: restored installation receipt is missing, incomplete or does not match configuration" > "$d/expected.err"
+  fi
+  if [[ $rc != 1 || -s $d/neg.out ]] || ! cmp -s "$d/expected.err" "$d/neg.err"; then
     echo "$1: expected restored installation $expected refusal, exit $rc" >&2
     return 1
   fi
@@ -156,6 +204,7 @@ cat > $d/results.json <<JSON
   "managed_restore_role_verified": $managed_verified,
   "pre_backup_project_rows": $original,
   "seed": $(cat $d/seed.json),
+  "scratch_verification": $scratch_result,
   "key_bundle_in_custody": $(cat $d/key-bundle.json),
   "restore_receipt": $(cat $d/restore.json),
   "disaster_declared_unix": $t0,
