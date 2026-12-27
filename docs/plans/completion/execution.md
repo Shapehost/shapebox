@@ -18,6 +18,15 @@ Independent review kept **INS-46 open**. The mixed installation also retained de
 
 ## Snapshots
 
+**27 December · S22.** At `499c50547` invalid success receipts from the
+snapshot manager stop both mutation and historical lookup with HTTP 500.
+A genuine helper refusal remains eligible for independent polling on 409.
+The [installed checks](../../runbooks/m3-05-offline-snapshot-readback.md#independent-capture-and-restore-refusal)
+include a read-only comparison at `93e377106`. The PostgreSQL fixture
+at `d0edfd7b1` exercises its query across two same-key refusals and
+rejects a changed key or charge. Independent static review completed.
+Hosted tests, installed psql execution and the fault window remain pending.
+
 **S22 · `04e4e17b2` and `ee3b197cb`.** The two-machine test reproduced starvation before the fix. The [node](../../../internal/nodeclient/snapshot.go) reports saved receipts first, retries persisted commands and can exclude busy sources for one poll after an operation-specific failure. The [store](../../../internal/machines/snapshot_delivery.go) preserves ordering among eligible operations without releasing reservations. Scheduling hints are transient. Recovery after restart uses the journal.
 
 Review exposed additional cases. Interrupted helper replies now permit independent work, including a truncated HTTP 200. Oversized or malformed complete replies, wrong helper identity, redirects, incomplete control-plane authorization and invalid receipts stop dispatch. A hard failure on an independent operation stays first for retry. Tests cover an older peer, duplicate source, interrupted completion, authorization refusal and restart.
