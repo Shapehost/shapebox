@@ -14686,3 +14686,21 @@ checks local continuity between disclosures. At `3b18007ec` the
 requires both pinned digest maps before either verifier. Both await
 hosted regression results. Original installation records, signing key
 custody and independent backup verification remain outstanding.
+
+## Stop completion and upgrade timing on 27 December
+
+The [documentation job](https://github.com/Shapehost/shapebox/actions/runs/52058416467/job/160965546647)
+at `b954882a1` found four live node client references pointing to blank
+lines. The replacement heads for #1573 through #1577 cite the CA reads,
+trust checks, enrollment issuer selection and SAN comparison. Hosted
+rechecks are pending.
+
+At `7b7ea64d8` seven more private publication cases cover stale session,
+lost flock, displaced journals and equal-byte replacements. Refusal after
+an injected unlock cannot restore the lock. At `9617681a4` the isolated
+child checks shutdown provenance with the inventory reader. At `2fa0a1edf`
+the [completed scenario](../../design/authorized-stop-retry.md#private-publication-exercise)
+adds original running admission, terminal submission and receipt replay.
+At `84bc8a033` the upgrade parent refuses a missing wait observation or
+completion beyond it. These cases await hosted execution. Full reboot
+inventory, installed interruption and upgrade continuity remain open.

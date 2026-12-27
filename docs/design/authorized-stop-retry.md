@@ -724,7 +724,7 @@ before the first file stamp. No product caller invokes this method.
 The fixture cannot prove installed timing, delivery across a helper
 boundary, reboot inventory acceptance or recovery after a lost reply.
 
-The [joint scenario](../../internal/machines/stop_verification_joint_integration_test.go)
+The [published scenario](../../internal/machines/stop_verification_joint_integration_test.go)
 requests a second stop grant after the challenge and obtains the separate
 approval against the pending PostgreSQL stop. The isolated Linux child
 checks each write and sync descriptor, then queries ordinary authorized
@@ -732,3 +732,19 @@ stop history through a fresh manager. It requires the exact timestamp
 and proof on replay and refuses another stop ID. The parent still requires
 a pending operation and all reservations. No terminal report travels to
 the control plane in this scenario.
+
+The completed scenario first submits the original running status from
+the isolated child to PostgreSQL. Only after admission does the parent
+return a stop ID. The child walks the released owner under the fleet
+lock, decodes all four lifecycle records, checks their contents and uses
+the shutdown inventory reader to require both provenance edges. It also
+checks refusal when no terminal accompanies the shutdown records. The
+fixture lacks the pinned runtime binaries needed for full graph validation.
+
+The parent compares the returned terminal to the original running status
+and request, checks the pending reservation, then observes and completes
+the stop twice. The second calls must replay the original receipts.
+The database must show one compute release, retained disk, two transitions
+and two runtime observations with matching event counts. This scenario
+uses a seeded node certificate and fixture pipes. It does not exercise
+live enrollment, the node outbox or a production retry endpoint.

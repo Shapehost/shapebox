@@ -110,6 +110,10 @@ func runStopVerificationJoint(t *testing.T, child, scenario string) {
 			if json.Unmarshal([]byte(strings.TrimPrefix(line, "RUNNING ")), &status) != nil || status.State != "running" || status.GuestBootID != shutdown.GuestBootID || !status.ValidObservation() {
 				t.Fatal("invalid running status")
 			}
+			canonical, marshalErr := json.Marshal(status)
+			if marshalErr != nil || !bytes.Equal(canonical, []byte(strings.TrimPrefix(line, "RUNNING "))) {
+				t.Fatal("noncanonical running status")
+			}
 			running.Status = status
 			running.ObservedAt = time.Now().UTC()
 			var replay bool

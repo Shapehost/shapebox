@@ -1559,8 +1559,11 @@ After child exit it compares the installation, prior attempts, directory
 identity, immutable records and timestamp prefix against the published
 receipt. It checks the marker, acknowledgement absence and linked records,
 then repeats the scan after the owner callback. Any mismatch requires
-recovery. The parent leaves all evidence in place. Later stage times,
-service health and control-plane settlement still need independent proof.
+recovery. The parent leaves all evidence in place. It records UTC
+immediately after waiting for the child, before checking ownership again.
+The last ordered stage must be at or before that observation. A backward
+clock step can require recovery. This upper bound cannot independently
+establish later stage times, service health or control-plane settlement.
 
 ## Parent ownership during launch
 
