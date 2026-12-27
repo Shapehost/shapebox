@@ -14,6 +14,8 @@ docker run --rm --tmpfs /tmp:exec,size=4g \
 
 # No checkout, Docker socket, service manager, database or credentials.
 # The init process ensures the launcher is not PID 1.
+# Require the parent lifecycle here as well as in the unit container.
+# Restrict the opt-in node probe to the in-process parent test below.
 docker run --pull=never --rm --init --read-only --network none \
   --tmpfs /tmp:exec,size=4g,mode=0700 \
   --tmpfs /opt:size=4m,mode=0755 \
@@ -21,11 +23,11 @@ docker run --pull=never --rm --init --read-only --network none \
   --tmpfs /etc/shapebox-services:size=4m,mode=0700 \
   -v "$out/probe:/probe:ro" \
   -v "$GITHUB_WORKSPACE/scripts/ci/check-cpu-only.sh:/check:ro" \
-  -e SHAPEBOX_TEST_STAGE_TRANSPORT=1 -w / "$image" \
+  -e SHAPEBOX_TEST_STAGE_TRANSPORT=1 -e SHAPEBOX_TEST_NODE_PROBE=1 -w / "$image" \
   bash -euo pipefail -c '
     sh /check
-    exec /probe -test.v -test.timeout=3m -test.run="^TestInstalledStageTransport$"' \
+    exec /probe -test.v -test.timeout=3m -test.run="^TestInstalled(StageTransport|Parent)$"' \
   2>&1 | tee "$out/results"
-for name in TestInstalledStageTransport{,/success,/source_mismatch,/node_restarted}; do
+for name in TestInstalledParent{,/success,/blocked,/after_wait,/wrong_reply} TestInstalledStageTransport{,/success,/source_mismatch,/node_restarted}; do
   grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$out/results"
 done
