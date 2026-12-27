@@ -618,6 +618,45 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 	if _, err = os.Stat(filepath.Join(f.root, "fleet", cmd.Candidate.Identity.OperationID)); !os.IsNotExist(err) {
 		t.Fatal("allocated workspace")
 	}
+	// Only mutate disposable fixture records after proving the intact hold.
+	claimPath := filepath.Join(f.journal(), id+damageClaimSuffix)
+	saved, err := os.ReadFile(claimPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture := func(v any) {
+		t.Helper()
+		raw, e := json.Marshal(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(claimPath, raw, 0600); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = read(); e == nil {
+			t.Fatal("accepted substituted claim")
+		}
+	}
+	changed := *after.damageClaim
+	changed.Target.RuntimeGID++
+	writeFixture(changed)
+	changed = *after.damageClaim
+	candidate := &changed.Command.Candidate
+	candidate.Fence.CompletedAt = candidate.Fence.CompletedAt.Add(time.Nanosecond)
+	candidate.IssuedAt = candidate.Fence.CompletedAt
+	candidate.FenceSHA256 = candidate.Fence.SHA256()
+	changed.Target.CommandSHA256 = changed.Command.SHA256()
+	changed.TargetSHA256 = snapshotHash(changed.Target)
+	if !changed.valid() {
+		t.Fatal("invalid alternate fence fixture")
+	}
+	writeFixture(changed)
+	if err = os.WriteFile(claimPath, saved, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = read(); err != nil {
+		t.Fatal("restored claim", err)
+	}
 	if err = os.Remove(filepath.Join(f.journal(), id+checkpointDamageFenceSuffix)); err != nil {
 		t.Fatal(err)
 	}
