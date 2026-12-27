@@ -266,6 +266,11 @@ Known limits of the M6-04 evidence:
    Duplicate or case-variant keys invalidate this observation. Verify
    both binaries in the effective guest before crediting these checks.
    The retained 26 December candidate predates this change.
+   Record the full Docker container inspection byte counts before
+   and after startup in the disposable run. Include trailing whitespace.
+   Startup and guest readiness each allow at most 65,536 bytes.
+   Treat overflow as an incomplete inspection. Retain the byte counts
+   only and keep raw container configuration out of the report.
    The observer compares the VMM thread IDs before and after reading
    their status. A changed set, more than 512 threads or more than 64
    helper cgroup members invalidates the sample. Matching snapshots

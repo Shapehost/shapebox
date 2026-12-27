@@ -1748,3 +1748,26 @@ issuer and pre-apply checks, including a heartbeat during signing. The
 full cold runs still perform the service identity and restoration checks.
 A fixture supervisor creates the disclosures. Independent operator
 custody and installed teardown remain open.
+
+### Original DATA lock during inventory comparison on 27 December
+
+The [read-only comparison](../../internal/nodeteardown/inventory_apply_review_linux.go)
+copies the chosen record, signed bytes, witness keys, generation and
+decision before the lock callback. Host observations receive independent
+copies of the install plan. The signed deadline remains bounded by the
+original selection. The issuer and witnesses must still answer live.
+
+Immediately after preflight the comparison duplicates the installer
+descriptor with close-on-exec. Both descriptors must show the exclusive
+flock at the installation checks. A new exclusive opener on the same
+inode can reuse a descriptor number, but cannot restore the lock on the
+private duplicate. This catches replacement at the sampled checks. It
+cannot rule out unlock and reacquisition through the same open file
+description between observations.
+
+The ordinary fixture attempts to supply a missing record pin during
+lock acquisition and to substitute a newly locked descriptor in the
+first host callback. Neither case may reach authority. The paired
+fixture checks the original descriptor through the pre-apply request,
+reply and final host observations, then requires release. These cases
+do not enable version 1 teardown or permit reuse after the lock closes.

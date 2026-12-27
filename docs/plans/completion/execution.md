@@ -14059,6 +14059,8 @@ acceptance job. These totals do not establish installed service ownership.
 | --- | ---: | ---: | ---: |
 | [b4be24d2a](https://github.com/Shapehost/shapebox/actions/runs/52034429833/job/160888381743) | 3,831 | 209 | 3,622 |
 | [623598dd6](https://github.com/Shapehost/shapebox/actions/runs/52035620204/job/160892220647) | 3,831 | 209 | 3,622 |
+| [a4040f2bd](https://github.com/Shapehost/shapebox/actions/runs/52035625955/job/160892238420) | 3,865 | 211 | 3,654 |
+| [2c26fb1a9](https://github.com/Shapehost/shapebox/actions/runs/52035634547/job/160892267132) | 3,872 | 212 | 3,660 |
 | [37cf5a044](https://github.com/Shapehost/shapebox/actions/runs/52035640989/job/160892324028) | 3,891 | 213 | 3,678 |
 | [890bf087b](https://github.com/Shapehost/shapebox/actions/runs/52034544784/job/160888733147) | 3,891 | 213 | 3,678 |
 
@@ -14077,3 +14079,17 @@ Three new cases await hosted confirmation.
   The [runbook](../../runbooks/android-managed-acceptance.md) requires
   effective guest verification before any installed claim. The older
   disk pins and registration hold remain unchanged.
+
+## Original installation descriptor and Android output on 27 December
+
+At `6d118267e` the [DATA comparison](../../design/teardown-freshness.md#original-data-lock-during-inventory-comparison-on-27-december)
+retains a private duplicate of the original lock. The service tests
+require isolation after the caller reuses buffers and a host callback
+modifies its plan copy. The joint runner requires the ordinary refusal
+and paired descriptor observations. Hosted results remain pending.
+
+At `6aad68fa7` the Android startup command uses a named buffer so pipe
+copy cannot bypass the 65,536-byte limit through a promoted reader.
+The startup pipe and both Docker inspection fixtures cover the limit
+and one extra byte. CI confirmation, actual inspection sizes and fresh
+guest qualification remain outstanding.
