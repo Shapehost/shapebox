@@ -1827,3 +1827,20 @@ canonical request and detached reply cross the supervisor pipe during
 each challenge. The SQL process retains the enrollment and custody
 checks. Reap the worker before restoring the original state, including
 after a failed exchange. This test arrangement grants no installed route.
+
+## Supervisor admission during paired review
+
+One [session](../../internal/machines/teardown_inventory_paired_session.go)
+tracks all eleven nonces. After the first three history checks the
+supervisor admits the plan and the next three checks precede qualified
+review. After review the same plan, selector and original approval must
+be admitted for three final history checks and pre-apply. The joint
+fixture waits for the child's locked review before this second admission.
+The approval arrives separately from the selector and node request.
+
+The private HTTP handlers use the supervisor identity and the earlier
+deadline. A matched request spends its nonce before signing. Admission
+stays locked through signature verification, write and flush. An uncertain
+publication retires the session. A successful flush cannot establish peer
+receipt. The joint relay tests the supervisor sequence separately from the
+HTTP refusal tests. No installed listener or teardown permission follows.

@@ -1561,3 +1561,17 @@ receipt. It checks the marker, acknowledgement absence and linked records,
 then repeats the scan after the owner callback. Any mismatch requires
 recovery. The parent leaves all evidence in place. Later stage times,
 service health and control-plane settlement still need independent proof.
+
+## Parent ownership during launch
+
+The Linux parent opens an existing single-link, empty, root-owned
+`service-owner.lock` with mode 0600 under the pinned root-owned 0700
+directory. It takes an exclusive nonblocking lock and keeps the descriptor
+out of the child across exec. The parent holds the lease through reap and
+terminal receipt checks. Independent owner cancellation and authority
+checks remain mandatory. A lost lease invalidates the outcome.
+
+Only launchers using the same inode participate. Installed acceptance
+still requires evidence that service manager restarts and other launch
+paths cannot bypass the owner, including after interruption. The fixture
+does not provision or activate that control.

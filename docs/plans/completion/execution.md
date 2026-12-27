@@ -14238,7 +14238,16 @@ and restoration. These results precede the service UID TLS relay.
 
 At `aad4466ad` the [HTTPS approval job](https://github.com/Shapehost/shapebox/actions/runs/52039056192/job/160903258152)
 also passed the locked comparison and the demotion and restoration checks.
-Grant expiry during history refresh requires separate machines evidence.
+The [machines job](https://github.com/Shapehost/shapebox/actions/runs/52039056230/job/160903260765)
+passed both the session expiry case during history refresh and the
+upgrade operator flow.
+
+At `e9564de61` the [Python job](https://github.com/Shapehost/shapebox/actions/runs/52039054888/job/160903255583)
+passed all 36 supervisor, six LW7 format 4 and four review exit cases.
+At `89df6d3fc` the [joint inventory job](https://github.com/Shapehost/shapebox/actions/runs/52039054402/job/160903251785)
+passed the locked HTTPS case with 241 issuer and 122 service challenges,
+including demotion and restoration. Both revisions recorded 22 successful
+checks and one skipped infrastructure check.
 
 ## Upgrade grant and Android observer checks
 
@@ -14255,3 +14264,28 @@ copy to that inventory. The [runbook](../../runbooks/android-managed-acceptance.
 requires independent retention of the inventory and verifier digests,
 SSH host verification and a read-only check before each invocation.
 Hosted results remain pending. No candidate disk or qualification changed.
+
+## Supervisor delivery and custody on 27 December
+
+The administrator guard flagged the paired inventory observer in
+[PostgreSQL integration](https://github.com/Shapehost/shapebox/actions/runs/52042257497/job/160913484053).
+Review traced the read to the matching export and fresh signature check.
+The guard now records that specific read-only operation. Replacement
+runs are pending.
+
+The [paired session](../../../internal/machines/teardown_inventory_paired_session.go)
+at `88cf46679` holds admission through HTTP publication. Earlier review
+found that the session could advance before a failed write. The
+`a4900193a` tests require cancellation, failed publication, concurrent
+admission and refusal at missing custody and database boundaries.
+The joint fixture separately carries the original approval through issuer
+restarts and waits for the child's DATA lock observation before pre-apply.
+These paths still need hosted execution and installed supervision.
+
+The [upgrade lease](../../../internal/serviceinstall/upgrade_owner_lease_linux.go)
+at `d6bc7cadf` coordinates participating parents through receipt review.
+At `5d558eb01` the managed Android driver requires a matching comparison
+and independent qualification receipt before login for release-bound runs.
+Hosted checks are pending. Independent observation of the running target,
+fresh registration and installed cycles remain open. No retained disk,
+installed service or release decision changed.
