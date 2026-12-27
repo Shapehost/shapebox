@@ -1462,3 +1462,24 @@ execution authority.
 Keep the target outside ordinary fleet routes. An ordinary start may
 create an absent workspace. Recovery must preserve the original one.
 Manager transfer, restart reconciliation and terminal stop remain open.
+
+### Managing the confirmed process
+
+Use the [dedicated runtime manager](../../internal/hostruntime/checkpoint_damage_replay_linux.go)
+for the original helper's in-memory transfer. Supply the entire startup
+result. A different process with the same command must fail before
+inspection. Command lookup alone stays read only. Repeating the transfer
+checks the live process again and keeps the same manager.
+
+Keep the original attempt slot and locked workspace descriptor. Check
+the process identity again after the source store wait. Under the fleet
+mutex, reopen the target records and check the claim, witness, routes,
+locks and cancellation before replacing the child handle. The returned
+running status comes from the pinned result after matching a live
+inspection. This step grants no stop or control-plane authority.
+
+The [session wrapper](../../internal/hostruntime/checkpoint_damage_attempt_linux.go)
+does not expose ordinary stop. On helper shutdown fence the owned
+process only. Keep the manager and lock on uncertain exit. A successful
+fence produces no terminal report. Authorized shutdown, restart
+reconciliation and installed delivery remain open.

@@ -16359,3 +16359,21 @@ and docscheck passed. At the next check `c507415ca` and `5669f350c`
 each had 23 passes and one skip. Around 15:02 UTC the six approved
 zones all returned empty stock for hourly EM-I220E-NVME. The capacity
 check was read only.
+
+### 27 December 2026 · Recovery process management
+
+Added a [private manager handoff](../../../internal/hostruntime/checkpoint_damage_replay_linux.go)
+bound to the full startup digest. The session wrapper no longer exposes
+ordinary teardown. Linux amd64 compilation and vet, hostruntime source
+guards and 20 race runs of the attempt and accounting tests passed.
+Hosted Linux must still exercise the managed cases in
+`TestCheckpointDamageCandidate` for `launch_boot`,
+`launch_boot_afterstamp` and `launch_boot_missing_manifest`. Require
+refusal of a second process under the same command, cancellation and
+a late workspace change, then repeated live checks and lock retention
+after a failed shutdown fence. The child is simulated. No installed
+startup, authorized stop or disposal is established.
+
+At inspection `c507415ca`, `5669f350c` and `ff15c0cb2` had 23 passes
+and one skip each. The required checks passed at `7510a087e` with
+two other jobs pending.

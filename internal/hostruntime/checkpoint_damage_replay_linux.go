@@ -19,6 +19,34 @@ type confirmedDamageChild struct {
 	route   string
 }
 
+// A manager owns the confirmed process in its existing attempt slot.
+// Keep it out of the ordinary manager cache. Its only shutdown operation
+// fences the process, without publishing a terminal report or freeing disks.
+type damageRuntimeManager struct {
+	child   *confirmedDamageChild
+	startup string
+}
+
+func (m *damageRuntimeManager) stopOwnedProcess() error {
+	return m.child.stopOwnedProcess()
+}
+
+// Take responsibility for the exact startup or re-observe that manager.
+// This local handoff neither establishes control-plane acceptance nor
+// authorizes stop. Never return the backend or a pointer into its evidence.
+func (f *PersistentFleet) manageDamageRuntime(ctx context.Context, startup CheckpointDamageRecoveryResult) (PersistentStatus, error) {
+	digest := startup.SHA256()
+	if digest == "" {
+		return PersistentStatus{}, ErrInvalid
+	}
+	r, err := f.observeHeldDamage(ctx, startup.Status.OperationID, startup.Command.SHA256(), digest)
+	if err != nil {
+		return PersistentStatus{}, err
+	}
+	// The pinned status was compared in full with a fresh inspection.
+	return r.Status, nil
+}
+
 // Re-observe the same held process without a grant, a launch or an ordinary route.
 // A failed observation leaves all evidence and ownership with the fleet.
 func (f *PersistentFleet) lookupHeldDamage(ctx context.Context, cmd CheckpointDamageRecoveryCommand) (CheckpointDamageRecoveryResult, error) {
@@ -29,6 +57,12 @@ func (f *PersistentFleet) lookupHeldDamage(ctx context.Context, cmd CheckpointDa
 // acquire execution authority from disk. The source key is immutable even
 // during launch. Access the child only after reserving that source.
 func (f *PersistentFleet) resolveHeldDamage(ctx context.Context, id, hash string) (CheckpointDamageRecoveryResult, error) {
+	return f.observeHeldDamage(ctx, id, hash, "")
+}
+
+// An empty startup digest selects read-only command replay. Only a
+// separate request bound to the entire result can transfer ownership.
+func (f *PersistentFleet) observeHeldDamage(ctx context.Context, id, hash, startup string) (CheckpointDamageRecoveryResult, error) {
 	var zero CheckpointDamageRecoveryResult
 	if !operationPattern.MatchString(id) || !digestPattern.MatchString(hash) {
 		return zero, ErrInvalid
@@ -48,9 +82,16 @@ func (f *PersistentFleet) resolveHeldDamage(ctx context.Context, id, hash string
 		return zero, err
 	}
 	defer done()
-	child, ok := a.child.(*confirmedDamageChild)
+	manager, _ := a.child.(*damageRuntimeManager)
+	child, _ := a.child.(*confirmedDamageChild)
+	if manager != nil {
+		if manager.startup == "" || startup != "" && manager.startup != startup {
+			return zero, ErrRecoveryRequired
+		}
+		child = manager.child
+	}
 	var cmd CheckpointDamageRecoveryCommand
-	if a != slot || !ok || child == nil || child.command != hash || !child.witness.valid() ||
+	if a != slot || child == nil || child.command != hash || !child.witness.valid() ||
 		decode([]byte(child.route), &cmd) != nil || cmd.SHA256() != hash || cmd.Candidate.Identity.OperationID != id ||
 		cmd.Candidate.Fence.Command.Resume().Manifest.Source.DiskOwnerOperationID != owner {
 		return zero, ErrRecoveryRequired
@@ -93,13 +134,16 @@ func (f *PersistentFleet) resolveHeldDamage(ctx context.Context, id, hash string
 		}
 		return nil
 	}
-	check := func() error {
-		return f.checkHeldDamageAt(call, fleet, ws, a.lock, child, cmd, &result, guard)
+	check := func(finish func() error) error {
+		return f.checkHeldDamageAt(call, fleet, ws, a.lock, child, cmd, &result, guard, finish)
 	}
-	if err = check(); err != nil {
+	if err = check(nil); err != nil {
 		return zero, err
 	}
 	digest := result.SHA256()
+	if digest == "" || startup != "" && digest != startup || manager != nil && digest != manager.startup {
+		return zero, ErrRecoveryRequired
+	}
 	evidence, err := child.Inspect(call)
 	if err != nil {
 		return zero, err
@@ -113,21 +157,31 @@ func (f *PersistentFleet) resolveHeldDamage(ctx context.Context, id, hash string
 	if runtimeID != result.Runtime || !result.MatchesRuntimeObservation(current) || snapshotHash(current) != snapshotHash(result.Status) {
 		return zero, ErrRecoveryRequired
 	}
-	if err = check(); err != nil {
+	// The final scan runs under the fleet mutex after the last live
+	// identity check. Commit only after every pin has been rechecked.
+	err = check(func() error {
+		if result.SHA256() != digest || cmd.SHA256() != hash || f.checkpointActivities[owner] == nil {
+			return ErrRecoveryRequired
+		}
+		if manager != nil {
+			if a.child != manager || manager.child != child || manager.startup != digest {
+				return ErrRecoveryRequired
+			}
+			return nil
+		}
+		if a.child != child {
+			return ErrRecoveryRequired
+		}
+		if startup != "" {
+			if err := call.Err(); err != nil {
+				return err
+			}
+			a.child = &damageRuntimeManager{child: child, startup: digest}
+		}
+		return nil
+	})
+	if err != nil {
 		return zero, err
-	}
-	// Source-store contention can outlast the first process observation.
-	if runtimeID, err = child.CheckpointRuntimeIdentity(call); err != nil {
-		return zero, err
-	}
-	if runtimeID != result.Runtime {
-		return zero, ErrRecoveryRequired
-	}
-	if err = call.Err(); err != nil {
-		return zero, err
-	}
-	if digest == "" || result.SHA256() != digest || cmd.SHA256() != hash {
-		return zero, ErrRecoveryRequired
 	}
 	return result, nil
 }
@@ -135,7 +189,7 @@ func (f *PersistentFleet) resolveHeldDamage(ctx context.Context, id, hash string
 // Keep both lifecycle locks and the source activity. Release the fleet
 // mutex for store operations so shutdown can cancel a blocked reader.
 // The staged exception is restricted to this exact verified target.
-func (f *PersistentFleet) checkHeldDamageAt(ctx context.Context, fleet, ws, root *os.File, child *confirmedDamageChild, cmd CheckpointDamageRecoveryCommand, out *CheckpointDamageRecoveryResult, guard func() error) error {
+func (f *PersistentFleet) checkHeldDamageAt(ctx context.Context, fleet, ws, root *os.File, child *confirmedDamageChild, cmd CheckpointDamageRecoveryCommand, out *CheckpointDamageRecoveryResult, guard, finish func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -199,6 +253,23 @@ func (f *PersistentFleet) checkHeldDamageAt(ctx context.Context, fleet, ws, root
 						return ErrRecoveryRequired
 					}
 				}
+				liveFleet, err := f.pinFleet()
+				if err != nil {
+					return err
+				}
+				defer liveFleet.Close()
+				if !sameColdDirectory(int(liveFleet.Fd()), int(fleet.Fd())) || sameJournalEntry(fleet, source.DiskOwnerOperationID, ws) != nil || sameJournalEntry(ws, checkpointJournalName, j.dir) != nil || sameJournalEntry(fleet, id, root) != nil || checkDamageWitness(ws, child.witness) != nil {
+					return ErrRecoveryRequired
+				}
+				if _, got, e := readDamageRecord(j.dir, claimName); e != nil || got != pin {
+					return ErrRecoveryRequired
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if finish != nil {
+					return finish()
+				}
 			}
 			return nil
 		})
@@ -229,21 +300,19 @@ func (f *PersistentFleet) checkHeldDamageAt(ctx context.Context, fleet, ws, root
 	if err = verifyReservedDamageSource(ctx, store, cmd, suspended.SourceExit); err != nil {
 		return err
 	}
-	if err = scan(&g); err != nil {
-		return err
+	// A store wait can outlast the first process observation. Probe outside
+	// the fleet mutex and validate all target files again in the final scan.
+	if finish != nil {
+		runtimeID, e := child.CheckpointRuntimeIdentity(ctx)
+		if e != nil {
+			return e
+		}
+		if runtimeID != out.Runtime {
+			return ErrRecoveryRequired
+		}
 	}
-	liveFleet, err := f.pinFleet()
-	if err != nil {
-		return err
-	}
-	defer liveFleet.Close()
-	if !sameColdDirectory(int(liveFleet.Fd()), int(fleet.Fd())) || sameJournalEntry(fleet, source.DiskOwnerOperationID, ws) != nil || sameJournalEntry(ws, checkpointJournalName, j.dir) != nil || sameJournalEntry(fleet, id, root) != nil || checkDamageWitness(ws, child.witness) != nil {
-		return ErrRecoveryRequired
-	}
-	if _, got, e := readDamageRecord(j.dir, claimName); e != nil || got != pin {
-		return ErrRecoveryRequired
-	}
-	return ctx.Err()
+	return scan(&g)
+
 }
 
 // Start at the original successful witness pin and follow the binding

@@ -32,7 +32,15 @@ type damageLaunch struct {
 	completed                          bool
 }
 
-func (p heldDamageProcess) launchRecord() LaunchedOwnership { return p.launched }
+func (p heldDamageProcess) launchRecord() LaunchedOwnership { return p.session.launched }
+
+func (p heldDamageProcess) Inspect(ctx context.Context) (Evidence, error) {
+	return p.session.Inspect(ctx)
+}
+
+func (p heldDamageProcess) CheckpointRuntimeIdentity(ctx context.Context) (checkpoint.RuntimeIdentity, error) {
+	return p.session.CheckpointRuntimeIdentity(ctx)
+}
 
 type damageBootChild interface {
 	launchRecord() LaunchedOwnership

@@ -21,13 +21,17 @@ import (
 func (c *damageBootFixtureChild) launchRecord() LaunchedOwnership { return c.launched }
 
 type damageBootFixtureChild struct {
-	onInspect                               func()
+	failFence                               bool
+	onInspect, onIdentity                   func()
 	launched                                LaunchedOwnership
 	startup                                 CheckpointDamageRecoveryResult
 	starts, inspections, identities, fences int
 }
 
 func (c *damageBootFixtureChild) stopOwnedProcess() error {
+	if c.failFence {
+		return ErrRecoveryRequired
+	}
 	c.fences++
 	return nil
 }
@@ -42,6 +46,9 @@ func (c *damageBootFixtureChild) Inspect(ctx context.Context) (Evidence, error) 
 
 func (c *damageBootFixtureChild) CheckpointRuntimeIdentity(ctx context.Context) (checkpoint.RuntimeIdentity, error) {
 	c.identities++
+	if c.onIdentity != nil {
+		c.onIdentity()
+	}
 	return c.startup.Runtime, ctx.Err()
 }
 
@@ -181,6 +188,19 @@ func checkDamageBootClose(t *testing.T, fleet *PersistentFleet, root *os.File, c
 		}
 		t.Fatal("workspace released before close", e)
 	}
+	if child.fences == 0 {
+		id := child.startup.Status.OperationID
+		attempt := fleet.damageAttempts[id]
+		managed, ok := attempt.child.(*damageRuntimeManager)
+		if !ok {
+			t.Fatal("missing managed owner")
+		}
+		child.failFence = true
+		if e := fleet.Close(); !errors.Is(e, ErrRecoveryRequired) || fleet.damageAttempts[id] != attempt || attempt.child != managed || !damageLockHeld(attempt.lock) {
+			t.Fatal("uncertain fence released managed owner", e)
+		}
+		child.failFence = false
+	}
 	if e := fleet.Close(); e != nil {
 		t.Fatal("held boot shutdown", e)
 	}
@@ -251,6 +271,8 @@ func checkHeldDamageReplay(t *testing.T, f damageFenceFixture, cmd CheckpointDam
 	if e != nil || got.Command.SHA256() != cmd.SHA256() || child.inspections != n+1 || child.starts != 1 {
 		t.Fatal("private route", e)
 	}
+	checkDamageManager(t, f.fleet, fresh, got, child)
+	accepted()
 	if kind == "launch_boot_missing_manifest" {
 		extra := filepath.Join(f.dir(), "unexpected")
 		child.onInspect = func() {
@@ -306,4 +328,83 @@ func checkHeldDamageReplay(t *testing.T, f damageFenceFixture, cmd CheckpointDam
 		t.Fatal("missed replay mutation or fenced owned child")
 	}
 	refused(f.fleet, cmd)
+}
+
+func checkDamageManager(t *testing.T, f, fresh *PersistentFleet, r CheckpointDamageRecoveryResult, child *damageBootFixtureChild) {
+	t.Helper()
+	for _, wrapper := range []any{heldDamageProcess{}, &confirmedDamageChild{}, &damageRuntimeManager{}} {
+		if _, ok := wrapper.(interface{ Stop() error }); ok {
+			t.Fatal("ordinary teardown exposed")
+		}
+	}
+	id := r.Status.OperationID
+	a := f.damageAttempts[id]
+	original, ok := a.child.(*confirmedDamageChild)
+	if !ok {
+		t.Fatal("lookup transferred process")
+	}
+	lock := a.lock
+	ctx := t.Context()
+	refused := func(call context.Context, fleet *PersistentFleet, start CheckpointDamageRecoveryResult, want error) {
+		t.Helper()
+		if status, err := fleet.manageDamageRuntime(call, start); !errors.Is(err, want) || status.Version != 0 {
+			t.Fatal("handoff refusal", err)
+		}
+	}
+	refused(ctx, fresh, r, ErrRecoveryRequired)
+	other := r
+	other.Runtime.StartTicks++
+	before := child.inspections
+	refused(ctx, f, other, ErrRecoveryRequired)
+	if child.inspections != before {
+		t.Fatal("different startup reached child")
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	last := child.identities + 2
+	child.onIdentity = func() {
+		if !f.mu.TryLock() {
+			t.Fatal("runtime identity under fleet lock")
+		}
+		f.mu.Unlock()
+		if child.identities == last {
+			cancel()
+		}
+	}
+	refused(canceled, f, r, context.Canceled)
+	child.onIdentity = nil
+	if a.child != original || child.fences != 0 || !damageLockHeld(lock) {
+		t.Fatal("canceled transfer lost ownership")
+	}
+	// Even a successful final process probe must not hide a changed workspace.
+	extra := filepath.Join(f.dir, id, "unexpected")
+	last = child.identities + 2
+	child.onIdentity = func() {
+		if child.identities == last {
+			if err := os.WriteFile(extra, []byte("foreign"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	refused(ctx, f, r, ErrRecoveryRequired)
+	child.onIdentity = nil
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
+	if a.child != original || !damageLockHeld(lock) {
+		t.Fatal("changed target transferred")
+	}
+	var managed *damageRuntimeManager
+	for i := 0; i < 2; i++ {
+		n := child.inspections
+		status, err := f.manageDamageRuntime(ctx, r)
+		m, ok := a.child.(*damageRuntimeManager)
+		if err != nil || !ok || m.child != original || m.startup != r.SHA256() || i > 0 && m != managed ||
+			snapshotHash(status) != snapshotHash(r.Status) || child.inspections != n+1 || child.starts != 1 ||
+			a.lock != lock || !damageLockHeld(lock) || f.managers[id] != nil || f.damageAttempts[id] != a {
+			t.Fatal("manager handoff", err)
+		}
+		managed = m
+	}
+	refused(ctx, f, other, ErrRecoveryRequired)
 }

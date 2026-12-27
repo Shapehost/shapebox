@@ -86,10 +86,10 @@ func (f *PersistentFleet) holdDamageAttempt(ctx context.Context, source, id stri
 
 // Generic Stop would also tear down retained resources. Close only
 // the borrowed process handles and the session's jail descriptor.
-type heldDamageProcess struct{ *persistentSession }
+type heldDamageProcess struct{ session *persistentSession }
 
 func (p heldDamageProcess) stopOwnedProcess() error {
-	s := p.persistentSession
+	s := p.session
 	if err := s.stopOwnedProcess(); err != nil {
 		return err
 	}
