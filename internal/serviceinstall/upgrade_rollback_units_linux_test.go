@@ -36,7 +36,7 @@ func TestRollbackUnits(t *testing.T) {
 	t.Run("forward helper", func(t *testing.T) {
 		active := strings.Replace(record(helperUnitName, helperMemoryCgroup, "enabled", "active", "running", "102"), "MainPID=0", "MainPID=123", 1)
 		const invocation = "0123456789abcdef0123456789abcdef"
-		active += "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
+		active += "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n" + helperPolicyFixture
 		read := func(helper string) (stoppedUpgradeUnits, error) {
 			return readForwardUnits(t.Context(), installed, func(ctx context.Context, unit string) ([]byte, error) {
 				if unit == helperUnitName {
@@ -132,6 +132,7 @@ func TestRollbackUnits(t *testing.T) {
 		}
 		for _, change := range [][2]string{
 			{"Job=", "Job=42"}, {"ControlPID=0", "ControlPID=8"}, {"TriggeredBy=", "TriggeredBy=helper.socket"},
+			{"Delegate=yes", "Delegate=no"}, {"NotifyAccess=main\n", ""},
 			{"Result=success", "Result=exit-code"}, {"NRestarts=0", "NRestarts=1"},
 			{"InvocationID=" + invocation + "\n", ""}, {"ExecMainStartTimestampMonotonic=90\n", ""},
 			{"StateChangeTimestampMonotonic=102\n", ""}, {"MainPID=123", "MainPID=0"}, {helperMemoryCgroup, ""},
