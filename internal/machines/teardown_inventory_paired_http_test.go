@@ -417,3 +417,100 @@ func TestPairedHistoryHandler(t *testing.T) {
 		})
 	}
 }
+
+type pairedReplyRecorder struct {
+	pairedHTTPRecorder
+	mode                     string
+	cancel                   context.CancelFunc
+	headers, writes, flushes int
+}
+
+func (w *pairedReplyRecorder) WriteHeader(code int) {
+	w.headers++
+	w.ResponseRecorder.WriteHeader(code)
+}
+func (w *pairedReplyRecorder) Write(b []byte) (int, error) {
+	w.writes++
+	switch w.mode {
+	case "short":
+		return w.ResponseRecorder.Write(b[:len(b)-1])
+	case "write":
+		return 0, io.ErrClosedPipe
+	}
+	return w.ResponseRecorder.Write(b)
+}
+func (w *pairedReplyRecorder) FlushError() error {
+	w.flushes++
+	switch w.mode {
+	case "flush":
+		return io.ErrClosedPipe
+	case "cancel":
+		w.cancel()
+	}
+	w.ResponseRecorder.Flush()
+	return nil
+}
+
+func TestPairedHTTPPublication(t *testing.T) {
+	final, signer, pair, _ := pairedHTTPFixture(t)
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := teardownproof.PairedChallenge{Expected: final.Expected}
+	nonce := [32]byte{17}
+	raw, err := local.Encode(nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"success", "unprovisioned", "short", "write", "flush", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, closeSession := context.WithTimeout(t.Context(), time.Minute)
+			defer closeSession()
+			session, err := newPairedServiceSession(ctx, local.Expected, final.Client, final.Plan.ResponseKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			step := pairedHTTPExchange{session: session, opening: ctx, client: final.Client, certificate: final.Client.Certificate, local: local, responseKey: final.Plan.ResponseKey, used: new(atomic.Bool),
+				bound: func(_ context.Context, _ serviceReviewBinding, b []byte) (teardownproof.PairedRevalidation, []byte, error) {
+					calls++
+					return local.Expected, ed25519.Sign(signer, b), nil
+				}}
+			if mode == "unprovisioned" {
+				step.session = nil
+			}
+			request, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req := httptest.NewRequestWithContext(request, http.MethodPost, pairedChallengePath, bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/octet-stream")
+			req.Header.Set("Accept", "application/octet-stream")
+			req.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}}}
+			rec := &pairedReplyRecorder{pairedHTTPRecorder: pairedHTTPRecorder{httptest.NewRecorder()}, mode: mode, cancel: cancel}
+			step.serve(rec, req, nil)
+			if rec.headers != 1 {
+				t.Fatal("unexpected header count", rec.headers)
+			}
+			if mode == "unprovisioned" {
+				if rec.Code != http.StatusForbidden || calls != 0 || step.used.Load() || rec.writes != 0 || rec.flushes != 0 {
+					t.Fatal("unprovisioned exchange reached issuer")
+				}
+				return
+			}
+			wantFlush := 1
+			if mode == "short" || mode == "write" {
+				wantFlush = 0
+			}
+			if calls != 1 || !step.used.Load() || session.seen[0] != nonce || rec.Code != http.StatusOK || rec.writes != 1 || rec.flushes != wantFlush {
+				t.Fatal("wrong publication boundary", calls, rec.Code, rec.writes, rec.flushes)
+			}
+			if mode == "success" {
+				if session.failed || session.completed != 1 || !ed25519.Verify(step.responseKey[:], raw, rec.Body.Bytes()) {
+					t.Fatal("missing verified reply")
+				}
+			} else if !session.failed || session.completed != 0 {
+				t.Fatal("uncertain publication advanced session")
+			}
+		})
+	}
+}
