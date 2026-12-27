@@ -214,7 +214,7 @@ func (s *Store) AbortPublicationRestore(ctx context.Context, actor, project, mac
 	if e = publicationRestoreAbortAbsent(ctx, tx, c); e != nil {
 		return z, false, e
 	}
-	v, e := requestPublicationRestoreAbort(ctx, tx, project, machine, key, raw, hash, c, spec)
+	v, e := requestPublicationRestoreAbort(ctx, tx, project, machine, key, raw, hash, c, spec, false)
 	if e != nil {
 		return z, false, e
 	}
@@ -228,7 +228,7 @@ func (s *Store) AbortPublicationRestore(ctx context.Context, actor, project, mac
 // and records the audit event. The terminal failure of SNP-56 (a) requests
 // its abort through this same function, so the drain, helper receipt and
 // completion that release the holds are the user abort's.
-func requestPublicationRestoreAbort(ctx context.Context, tx *sql.Tx, project, machine, key string, raw, hash []byte, c Command, spec hostruntime.PublicationRestoreSpec) (PublicationRestoreAbort, error) {
+func requestPublicationRestoreAbort(ctx context.Context, tx *sql.Tx, project, machine, key string, raw, hash []byte, c Command, spec hostruntime.PublicationRestoreSpec, terminal bool) (PublicationRestoreAbort, error) {
 	var z PublicationRestoreAbort
 	op, e := id()
 	if e != nil {
@@ -240,7 +240,20 @@ func requestPublicationRestoreAbort(ctx context.Context, tx *sql.Tx, project, ma
 	}
 	abort := hostruntime.PublicationImportAbort{Spec: spec, AbortOperationID: op, RequestedAt: now.UTC()}
 	encoded, _ := json.Marshal(abort)
-	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.restore.abort',$3,$4,$5)`, op, project, key, hash, string(raw)); e != nil {
+	// An operator can have used the derived key for another restore.
+	// Keep that operation intact. Only an internal terminal abort may
+	// choose another key, bound to its fresh abort operation ID.
+	const insert = `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.restore.abort',$3,$4,$5)
+ ON CONFLICT (project_id,action,idempotency_key) DO NOTHING RETURNING id`
+	var inserted string
+	e = tx.QueryRowContext(ctx, insert, op, project, key, hash, string(raw)).Scan(&inserted)
+	if errors.Is(e, sql.ErrNoRows) && terminal {
+		e = tx.QueryRowContext(ctx, insert, op, project, key+":"+op, hash, string(raw)).Scan(&inserted)
+	}
+	if errors.Is(e, sql.ErrNoRows) {
+		return z, ErrConflict
+	}
+	if e != nil {
 		return z, e
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO publication_restore_aborts(operation_id,abort_operation_id,machine_id,abort,abort_sha256,requested_at) VALUES($1,$2,$3,$4,$5,$6)`, c.OperationID, op, machine, string(encoded), abort.SHA256(), abort.RequestedAt); e != nil {

@@ -130,6 +130,21 @@ func (s *Store) ReportPublicationRestoreFailure(ctx context.Context, leaf *x509.
 		}
 		return confirmedResult(v, tx.Commit())
 	}
+	// A delayed retry can follow other reported failures. The aggregate's
+	// last ID alone cannot distinguish it from a new failed import.
+	if found {
+		var prior string
+		err := tx.QueryRowContext(ctx, `SELECT class FROM publication_restore_attempts WHERE operation_id=$1 AND attempt_id=$2`, c.OperationID, r.AttemptID).Scan(&prior)
+		if err == nil {
+			if prior != r.Class {
+				return z, ErrConflict
+			}
+			return confirmedResult(v, tx.Commit())
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return z, err
+		}
+	}
 	if v.Terminal {
 		return confirmedResult(v, tx.Commit())
 	}
@@ -163,7 +178,7 @@ func (s *Store) ReportPublicationRestoreFailure(ctx context.Context, leaf *x509.
 		// plane under a key derived from the restore operation.
 		raw, _ := json.Marshal(map[string]string{"machine_id": c.MachineID})
 		hash := sha256.Sum256(raw)
-		abort, e := requestPublicationRestoreAbort(ctx, tx, m.ProjectID, c.MachineID, publicationRestoreTerminalKey(c.OperationID), raw, hash[:], c, spec)
+		abort, e := requestPublicationRestoreAbort(ctx, tx, m.ProjectID, c.MachineID, publicationRestoreTerminalKey(c.OperationID), raw, hash[:], c, spec, true)
 		if e != nil {
 			return z, e
 		}
@@ -177,6 +192,9 @@ func (s *Store) ReportPublicationRestoreFailure(ctx context.Context, leaf *x509.
 		_, e = tx.ExecContext(ctx, `UPDATE publication_restore_failures SET last_class=$2,last_attempt_id=$3,reports=reports+1,terminal_failures=$4,last_reported_at=$5,terminal_class=$6,terminal_at=$7,abort_operation_id=$8 WHERE operation_id=$1`, c.OperationID, r.Class, r.AttemptID, v.TerminalFailures, now, terminalClassArg, terminalAtArg, abortOperation)
 	}
 	if e != nil {
+		return z, e
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO publication_restore_attempts(operation_id,attempt_id,class) VALUES($1,$2,$3)`, c.OperationID, r.AttemptID, r.Class); e != nil {
 		return z, e
 	}
 	if !abortOperation.Valid {
