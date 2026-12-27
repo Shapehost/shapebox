@@ -14545,3 +14545,25 @@ and node restart. This resolves the earlier read-only fixture failure.
 The run predates downgrade and unlock cases, retained supervisor pins and
 the requirement to block reuse after an uncertain exchange. It did not
 exercise an installed service manager or verify rollback on a live node.
+
+## Stop, launch and publication checks on 27 December
+
+The private Linux stop comparison at 4249052f3 keeps disk metadata and the
+start, launch and shutdown records from the original challenge. Delivery
+spends the approval before comparing those observations. The isolated
+fixture changes data without changing length and replaces three records
+with identical bytes. It also unlocks or downgrades each of four retained
+leases while waiting and after the root sync. The identity fixture uses
+a locked directory and cannot verify the production identity pathname.
+The public retry remains disabled. Separate prelaunch tests inject
+cancellation and I/O failure during each clone directory sync and check
+cleanup and retained bytes. The clone uses a test writer.
+
+At 4701cdb42 the node checks saved results first and examines at most three
+pending publications per pass. Only an exact byte backoff response permits
+another probe. Tests cover a successful independent upload, storage refusal,
+lookup failure and resumption after three deferrals. This covers existing
+journal entries. New admission and collection can still wait behind them.
+This does not explain the historical snapshot capture failures in SNP-59.
+Independent review tightened the route controls and CI pass requirements.
+Hosted execution is pending. LNX-24, LNX-25 and installed gates remain open.

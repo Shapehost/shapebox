@@ -58,10 +58,19 @@ func TestStopVerificationFleetRoute(t *testing.T) {
 					if a := s.verification; a == nil || !a.spent || a.route != nil || guest.calls != 1 || !m.unfinishedShutdown {
 						t.Fatal("failed route pin did not retire the attempt")
 					}
-					if name == "unlock_before_challenge" && i == 0 {
+					if i != 0 {
+						continue
+					}
+					// The route fixture has no disks. Isolate refusal from later storage checks.
+					if _, err := f.pinStopRouteLocked(s.verification); err != ErrRecoveryRequired {
+						t.Fatal("initial route unexpectedly valid", err)
+					}
+					if name == "unlock_before_challenge" {
 						check(unix.Flock(int(m.lock.Fd()), unix.LOCK_EX|unix.LOCK_NB))
 					}
 					delete(f.checkpointActivities, id)
+					_, err = f.pinStopRouteLocked(s.verification)
+					check(err)
 				}
 				return
 			}
