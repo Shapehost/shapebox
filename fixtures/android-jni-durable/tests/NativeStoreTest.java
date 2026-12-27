@@ -32,6 +32,9 @@ public final class NativeStoreTest {
             check(read(source).state == DurableModel.NONE, "fresh state");
             check(Native.write(source.toString(), PKG, 2) < 0, "skipped initial generation");
             check(read(source).state == DurableModel.NONE, "created record after refusal");
+            Path empty = Files.createDirectory(root.resolve("empty"));
+            check(read(empty).state == DurableModel.BAD, "incomplete initial write");
+            check(Native.write(empty.toString(), PKG, 1) < 0, "reused empty directory");
             check(Native.write(source.toString(), PKG, 1) == 0, "write generation one");
             verify(source, 1, 220);
             return;
@@ -50,6 +53,7 @@ public final class NativeStoreTest {
         }
         Path tmp = copy.resolve("record.tmp");
         Files.writeString(tmp, "interrupted");
+        check(read(copy).state == DurableModel.BAD, "accepted interrupted write");
         check(Native.write(copy.toString(), PKG, 3) < 0, "overwrote interrupted write");
         check(Files.readString(tmp).equals("interrupted"), "truncated preexisting temporary");
         Files.delete(tmp);

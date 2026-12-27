@@ -32,7 +32,9 @@ final class DurableModel {
         void record(int result) { if (result != 0) failed = true; }
 
         DurableModel read(int packed) {
-            return failed ? new DurableModel(BAD, 0, 0) : decode(packed);
+            DurableModel model = decode(packed);
+            if (model.state == BAD) failed = true;
+            return failed ? new DurableModel(BAD, 0, 0) : model;
         }
     }
 

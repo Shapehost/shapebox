@@ -55,12 +55,16 @@ class MainActivity : Activity() {
         }
         val committed = try {
             val dir = dir()
-            if (!dir.isDirectory && !dir.mkdir()) throw IOException("mkdir")
+            if (next == 1 && !dir.mkdir()) throw IOException("mkdir")
             val tmp = File(dir, "record.tmp")
-            FileOutputStream(tmp).use { out ->
-                out.write(DurableRecord.content(packageName, next))
-                out.fd.sync()
-            }
+            val output = Os.open(tmp.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or
+                OsConstants.O_EXCL or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 384) // 0600
+            try {
+                FileOutputStream(output).use { out ->
+                    out.write(DurableRecord.content(packageName, next))
+                    out.fd.sync()
+                }
+            } finally { Os.close(output) }
             if (!tmp.renameTo(File(dir, "record"))) throw IOException("rename")
             val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
             try { Os.fsync(fd) } finally { Os.close(fd) }

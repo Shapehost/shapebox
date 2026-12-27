@@ -62,7 +62,13 @@ static jint evaluate_at(int dir, const char *pkg) {
 static jint evaluate(const char *dir, const char *pkg) {
     int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (d < 0) return errno == ENOENT ? 0 : BAD;
-    jint result = evaluate_at(d, pkg);
+    struct stat st;
+    jint result = BAD;
+    if (fstatat(d, "record.tmp", &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT) {
+        result = evaluate_at(d, pkg);
+        // Only a missing directory denotes a fresh installation.
+        if (result == 0) result = BAD;
+    }
     return close(d) ? BAD : result;
 }
 
@@ -103,7 +109,7 @@ static jint store(const char *dir, const char *pkg, int generation) {
     if (generation < 1 || generation > MAX_GENERATION) return -EINVAL;
     int n = content(body, sizeof body, pkg, generation);
     if (n < 0) return -ENAMETOOLONG;
-    if (mkdir(dir, 0700) && errno != EEXIST) return -errno;
+    if (generation == 1 && mkdir(dir, 0700)) return -errno;
     int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (d < 0) return -errno;
     jint result = store_at(d, pkg, generation, body, (size_t)n);

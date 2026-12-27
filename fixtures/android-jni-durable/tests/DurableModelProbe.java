@@ -21,6 +21,9 @@ public final class DurableModelProbe {
         check(!clean, "successful write saved as failure");
         check(writes.read((1 << 16) | (1 << 8) | 220).next() == 2, "successful write");
         int renamed = (1 << 16) | (2 << 8) | 115;
+        DurableModel.WriteStatus unreadable = new DurableModel.WriteStatus();
+        check(unreadable.read(2 << 16).state == DurableModel.BAD, "read error");
+        check(unreadable.read(renamed).next() == -1, "read error cleared on resume");
         writes.record(-5); // EIO after rename
         check(writes.read(renamed).state == DurableModel.BAD, "readable after failed fsync");
         check(writes.read(renamed).next() == -1, "failed fsync stays visible on resume");
