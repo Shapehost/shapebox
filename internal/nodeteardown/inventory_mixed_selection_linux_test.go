@@ -2,6 +2,7 @@ package nodeteardown
 
 import (
 	"context"
+	"crypto/ed25519"
 	"io"
 	"testing"
 	"time"
@@ -147,5 +148,51 @@ func TestInventoryComparisonSnapshot(t *testing.T) {
 	}
 	if _, err := env.Facts(t.Context(), original); err != errInventoryPreview || calls != 2 {
 		t.Fatal("changed input reached host callback")
+	}
+}
+
+func TestInventoryReviewSnapshot(t *testing.T) {
+	key := func(value byte) ed25519.PublicKey {
+		k := make(ed25519.PublicKey, ed25519.PublicKeySize)
+		k[0] = value
+		return k
+	}
+	var original ordinaryAssignmentReview
+	original.local.Decision = []byte("decision")
+	original.local.Owners = []inventoryOwnerEvidence{{HeadOperationID: "head"}}
+	original.signed = inventoryExport{Body: []byte("export"), Signature: make([]byte, ed25519.SignatureSize)}
+	original.generation.ResourceEnvelope = &hostruntime.ResourceEnvelope{Cgroups: []hostruntime.ResourceCgroup{{Path: "path"}}}
+	original.review.witness = &inventoryWitness{key: key(1)}
+	original.review.revalidation = &inventoryRevalidation{key: key(2)}
+	original.review.revalidation.expected.Snapshot = 3
+	frozen := original
+	if !freezeAssignmentInputs(&frozen) {
+		t.Fatal("failed to detach assignment inputs")
+	}
+	original.local.Decision[0] = 'x'
+	original.local.Owners[0].HeadOperationID = "changed"
+	original.signed.Body[0] = 'x'
+	original.signed.Signature[0] = 1
+	original.generation.ResourceEnvelope.Cgroups[0].Path = "changed"
+	original.review.witness.key[0] = 4
+	original.review.revalidation.key[0] = 5
+	original.review.revalidation.expected.Snapshot++
+	if string(frozen.local.Decision) != "decision" || frozen.local.Owners[0].HeadOperationID != "head" ||
+		string(frozen.signed.Body) != "export" || frozen.signed.Signature[0] != 0 ||
+		frozen.generation.ResourceEnvelope.Cgroups[0].Path != "path" ||
+		frozen.review.witness.key[0] != 1 || frozen.review.revalidation.key[0] != 2 ||
+		frozen.review.revalidation.expected.Snapshot != 3 {
+		t.Fatal("assignment snapshot changed after caller buffer reuse")
+	}
+	paired := inventoryReview{pairedRefresh: &pairedInventoryRevalidation{key: key(6)}}
+	selected := paired
+	signed := original.signed
+	if !freezeReviewInputs(&selected, &signed) {
+		t.Fatal("failed to detach paired inputs")
+	}
+	paired.pairedRefresh.key[0] = 7
+	paired.pairedRefresh.preApply = true
+	if selected.pairedRefresh.key[0] != 6 || selected.pairedRefresh.preApply {
+		t.Fatal("paired review followed caller mutation")
 	}
 }
