@@ -36,9 +36,15 @@ go test -count=1 -timeout 3m -v -run '^Test(ControlledHeartbeat|RunRefusesStartW
   ln -T "$stage/shapebox" /tmp/shapebox
   cli=/tmp/shapebox
   rm -- "$stage/shapebox"
-  env -i HOME=/root TMPDIR="$private" SHAPEBOX_TEST_NODE_PROBE=1 \
-    "$stage/serviceinstall.test" -test.v -test.timeout=90s \
-    -test.run='^Test(UpgradeLauncher|HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess|UpgradePublicationPeer|InstalledStageBegin|InstalledParent)$' 2>&1 | tee "$private/probes.log"
+  # Start the supervision fixture in a clean process before the other
+  # probes exercise helper and node credentials. Use the same executable,
+  # mount and credentials, and require every case from both invocations.
+  {
+    for selector in '^TestInstalledParent$' '^Test(UpgradeLauncher|HelperNodeProbe|UpgradeGenerationNodeProbe|UpgradeNodeProcess|UpgradePublicationPeer|InstalledStageBegin)$'; do
+      env -i HOME=/root TMPDIR="$private" SHAPEBOX_TEST_NODE_PROBE=1 \
+        "$stage/serviceinstall.test" -test.v -test.timeout=90s -test.run="$selector" || exit 1
+    done
+  } 2>&1 | tee "$private/probes.log"
   if grep -F -- '--- SKIP:' "$private/probes.log"; then exit 1; fi
   cat "$private/probes.log" >> "$results"
 )
