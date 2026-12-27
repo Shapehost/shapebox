@@ -61,6 +61,7 @@ require_pass() {
   done
 }
 
+require_pass TestRebootRecoveryInstallPreservesAndRechecksProtectedDirectories
 require_pass TestUpgradeLauncher{,/live,/bad_digest,/extra_argument,/direct_child,/lost_channel,/other_binary,/wrong_boot,/short_deadline,/canceled,/malformed_order,/wrong_parent,/missing_stage,/aliased_stage,/stage_file}
 require_pass TestInstalledPipeProbe{,/success,/wrong_reply}
 require_pass TestInstalledParent{,/success,/blocked,/after_wait,/wrong_reply,/lease_downgrade,/lease_unlock}

@@ -29,12 +29,21 @@ func TestRebootRecoveryInstallPreservesAndRechecksProtectedDirectories(t *testin
 	if e = verifyRebootRecoveryDirectories(p); e != nil {
 		t.Fatal(e)
 	}
+	if e = os.WriteFile(filepath.Join(parent, "retained"), []byte("existing"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = verifyFreshRebootRecoveryDirectories(p); e != nil {
+		t.Fatal("empty registry with retained parent", e)
+	}
 	marker := filepath.Join(state, "retained-journal")
 	if e = os.WriteFile(marker, []byte("retain"), 0600); e != nil {
 		t.Fatal(e)
 	}
 	if e = verifyRebootRecoveryDirectories(p); e != nil {
 		t.Fatal("replay rejected mutable journal contents", e)
+	}
+	if e = verifyFreshRebootRecoveryDirectories(p); e != ErrRecoveryRequired {
+		t.Fatal("fresh apply accepted a journal added after planning", e)
 	}
 	if _, e = buildRebootRecoveryPlan(p.Config.RebootRecovery); e == nil {
 		t.Fatal("fresh install adopted occupied registry")
@@ -54,6 +63,9 @@ func TestRebootRecoveryInstallPreservesAndRechecksProtectedDirectories(t *testin
 	}
 	if e = verifyRebootRecoveryDirectories(p); e == nil {
 		t.Fatal("replacement registry inode accepted")
+	}
+	if emptyRecoveryRegistry(p.RebootRecovery.State) || verifyFreshRebootRecoveryDirectories(p) != ErrRecoveryRequired {
+		t.Fatal("empty replacement registry accepted")
 	}
 	if e = os.Remove(state); e != nil {
 		t.Fatal(e)
