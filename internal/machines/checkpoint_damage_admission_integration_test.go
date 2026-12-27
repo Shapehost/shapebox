@@ -67,6 +67,10 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 		if err != nil {
 			t.Fatal(err)
 		}
+		platform, err := platformCheckpointDamageUsage(ctx, tx, "f.project_id=$1", execProject)
+		if err != nil || platform != (Quota{}) {
+			t.Fatal("unexpected platform transfer", platform, err)
+		}
 		fleet, err := usageWhere(ctx, tx, "TRUE")
 		if err != nil || p != want || n != want || fleet != want {
 			t.Fatal("recovery holds", p, n, fleet, want, err)
@@ -305,7 +309,9 @@ FROM operations o WHERE id=$1 AND status='pending'`, op).Scan(&events, &audits, 
 	}
 	reject(`UPDATE checkpoint_damage_fences SET deletion_operation_id=operation_id,deletion_requested_at=clock_timestamp() WHERE recovery_operation_id=$1`, op)
 	reject(`INSERT INTO checkpoint_damage_fences SELECT * FROM checkpoint_damage_fences WHERE recovery_operation_id=$1`, op)
+	checkDamageStartupLineage(t, db, ctx, current, delivered.Recovery, false)
 	checkDamageStartupStorage(t, s, db, ctx, cert, current, delivered.Recovery, g.Payload.IssuedAt, lost, reject)
+	checkDamageStartupLineage(t, db, ctx, current, delivered.Recovery, true)
 	refuse(s, cert, op, digest, ErrUnauthorized)
 	if ids, e := s.pendingDamageIDs(ctx, cert, ""); e != nil || len(ids) != 0 {
 		t.Fatal("redelivered startup", e)
@@ -409,5 +415,51 @@ func checkDamageStartupStorage(t *testing.T, s *Store, db *sql.DB, ctx context.C
 	reject(`UPDATE checkpoint_damage_fences SET recovery_recorded_at=recovery_recorded_at+interval '1 microsecond' WHERE recovery_operation_id=$1`, op)
 	if !read().Time.Equal(first.Time) {
 		t.Fatal("receipt replay moved time")
+	}
+}
+
+func checkDamageStartupLineage(t *testing.T, db *sql.DB, parent context.Context, current Command, c hostruntime.CheckpointDamageRecoveryCommand, stored bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	op := c.Candidate.Identity.OperationID
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	v, err := lockDamageStartupLineage(ctx, tx, execProject, op)
+	if !stored {
+		if !errors.Is(err, ErrConflict) || v.source.ID != "" {
+			t.Fatal("lineage before receipt", err)
+		}
+		return
+	}
+	if err != nil || v.source.CurrentOperationID != current.OperationID || !v.successor.validFor(current) ||
+		v.successor.Machine.Valid() || !v.result.ValidFor(c) || v.result.Status.CommandSHA256 != c.SHA256() {
+		t.Fatal("startup lineage", err)
+	}
+	for _, row := range []struct{ query, id string }{
+		{`SELECT 1 FROM machines WHERE id=$1 FOR NO KEY UPDATE NOWAIT`, current.MachineID},
+		{`SELECT 1 FROM operations WHERE id=$1 FOR NO KEY UPDATE NOWAIT`, op},
+		{`SELECT 1 FROM checkpoint_damage_fences WHERE recovery_operation_id=$1 FOR NO KEY UPDATE NOWAIT`, op},
+		{`SELECT 1 FROM machine_reservations WHERE machine_id=$1 FOR NO KEY UPDATE NOWAIT`, current.MachineID},
+		{`SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id=$1 FOR NO KEY UPDATE NOWAIT`, c.Candidate.Fence.Command.Resume().Manifest.CheckpointID},
+	} {
+		var n int
+		var state interface{ SQLState() string }
+		e := db.QueryRowContext(ctx, row.query, row.id).Scan(&n)
+		if !errors.As(e, &state) || state.SQLState() != "55P03" {
+			t.Fatal("unlocked lineage", row.query, e)
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE machine_reservations SET compute_released_at=clock_timestamp() WHERE machine_id=$1`, current.MachineID); err != nil {
+		t.Fatal(err)
+	}
+	if bad, e := lockDamageStartupLineage(ctx, tx, execProject, op); !errors.Is(e, ErrConflict) || bad.source.ID != "" {
+		t.Fatal("missing compute reservation", e)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
 	}
 }
