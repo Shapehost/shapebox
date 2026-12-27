@@ -321,7 +321,7 @@ docker() {
         # Run just the credential assembly with a shell function standing in
         # for the container command. The rest of the runner never executes.
         script = INNER.with_name('control_plane_dr_drill.sh').read_text()
-        block = script[script.index('restore_user=postgres'):script.index('if [ "$mode" = test ]')]
+        block = script[script.index('restore_user=postgres'):script.index('# Probe the private bucket')]
         fake = """
 rand() { printf '%048d' 1; }
 docker() {

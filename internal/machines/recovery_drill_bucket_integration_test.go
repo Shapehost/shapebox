@@ -44,6 +44,9 @@ func TestRecoveryDrillBucket(t *testing.T) {
 		case <-time.After(time.Second):
 		}
 	}
+	if _, err := raw.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket)}); err != nil {
+		t.Fatal("signed bucket listing failed")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/"+bucket+"?list-type=2", nil)
 	if err != nil {
 		t.Fatal("invalid bucket probe")

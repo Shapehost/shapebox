@@ -204,7 +204,9 @@ SHAPEBOX_TEST_S3_ACCESS_KEY=$s3_key
 SHAPEBOX_TEST_S3_SECRET_KEY=$s3_secret
 EOF
 
-docker exec --env-file "$work/secrets/test.env" -e SHAPEBOX_DR_BUCKET_PROBE=1 -w /tmp "$run" /opt/acdr/bin/machines.test \
+# Probe the private bucket without passing either database login.
+grep '^SHAPEBOX_TEST_S3_' "$work/secrets/test.env" > "$work/secrets/bucket.env"
+docker exec --env-file "$work/secrets/bucket.env" -e SHAPEBOX_DR_BUCKET_PROBE=1 -w /tmp "$run" /opt/acdr/bin/machines.test \
   -test.run '^TestRecoveryDrillBucket$' -test.v -test.count=1 -test.timeout=75s 2>&1 | tee -a "$log"
 grep -q '^--- PASS: TestRecoveryDrillBucket ' "$log"
 note "fixtures ready: $(docker exec "$run" $pgbin/pg_dump --version), $(docker exec "$s3" weed version 2>/dev/null | grep -m1 -i version)"
