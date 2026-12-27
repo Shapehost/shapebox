@@ -66,8 +66,9 @@ def check_cancellation(value, original, states, operation=None):
     # original upload identity and outstanding remote cleanup obligation.
     check(isinstance(value, dict) and value.get('state') in states
           and value.get('remote_cleanup_required') is True
-          and all(value.get(field) == original[field]
-                  for field in ('id', 'project_id', 'snapshot_id', 'operation_id')),
+          and all(value.get(field) == original.get(field)
+                  for field in ('id', 'project_id', 'snapshot_id', 'operation_id', 'node_id',
+                                'backend', 'source', 'source_manifest_sha256', 'publication_format')),
           'Cancellation publication identity, state or cleanup debt differs')
     current = value.get('cancel_operation_id')
     check(isinstance(current, str) and HEX32.fullmatch(current)
@@ -83,7 +84,8 @@ def make_callback(*, work, workspace, gateway_pid, observer_binary, request, sql
     runtime = runtime or Runtime(work, workspace, executable, gateway_pid, observer_binary)
 
     def cancel(publication):
-        check(HEX32.fullmatch(publication.get('id', '')) and publication.get('state') == 'pending', 'Invalid cancellation source')
+        check(all(HEX32.fullmatch(publication.get(field, '')) for field in ('id', 'snapshot_id', 'operation_id'))
+              and publication.get('state') == 'pending', 'Invalid cancellation source')
         check(not progress.get('attempted'), 'Cancellation already attempted')
         progress.update(attempted=True, completed=False, stage='observing_chunk')
         peers, configs = runtime.peers(), runtime.configs()

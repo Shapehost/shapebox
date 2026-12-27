@@ -82,6 +82,8 @@ class CancelFixtureTest(unittest.TestCase):
     def test_cancel_identity_state_and_debt_at_each_boundary(self):
         for stage in (1, 2, 'get', 3):
             faults = dict(id='f'*32, operation_id='f'*32, project_id='other', snapshot_id='f'*32,
+                          node_id='other', backend={'scope': 'other'}, source={'Root': {}},
+                          source_manifest_sha256='0'*64, publication_format={'version': 2},
                           cancel_operation_id='b'*32, remote_cleanup_required=False,
                           state='canceling' if stage == 3 else 'pending')
             if stage != 1:
