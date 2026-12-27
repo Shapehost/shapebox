@@ -24,6 +24,7 @@ type serviceReviewBinding struct {
 // can admit either plan phase. There is no apply operation here.
 type pairedServiceSession struct {
 	mu        sync.Mutex
+	self      *pairedServiceSession
 	opening   context.Context
 	expected  teardownproof.PairedRevalidation
 	client    teardownproof.QualifiedClient
@@ -37,6 +38,7 @@ type pairedServiceSession struct {
 
 func newPairedServiceSession(ctx context.Context, e teardownproof.PairedRevalidation, c teardownproof.QualifiedClient, key [32]byte) (*pairedServiceSession, error) {
 	s := &pairedServiceSession{opening: ctx, expected: e, client: c, key: key}
+	s.self = s
 	if !s.live() || !c.Valid() || c.NodeID != e.NodeID || c.GenerationSHA256 != e.GenerationSHA256 || c.ChallengeID != e.QualificationChallengeID || c.ReceiptSHA256 != e.QualificationReceiptSHA256 || key == [32]byte{} || key == e.InventoryKey {
 		return nil, ErrConflict
 	}
@@ -44,11 +46,11 @@ func newPairedServiceSession(ctx context.Context, e teardownproof.PairedRevalida
 }
 
 func (s *pairedServiceSession) live() bool {
-	if s == nil || s.failed || !pairedCustodyLive(s.opening) {
+	if s == nil || s.self != s || s.failed || !pairedCustodyLive(s.opening) {
 		return false
 	}
 	e := s.expected
-	return teardownExportLive(s.opening, e.IssuedAt, e.ExpiresAt, time.Now().Unix()) && e.ExpiresAt-e.IssuedAt <= 300
+	return e.IssuedAt > 0 && e.ExpiresAt > e.IssuedAt && e.ExpiresAt-e.IssuedAt <= 300 && teardownExportLive(s.opening, e.IssuedAt, e.ExpiresAt, time.Now().Unix())
 }
 
 func (s *pairedServiceSession) admit(purpose teardownproof.QualifiedPurpose, b serviceReviewBinding) error {
