@@ -15735,3 +15735,18 @@ membership, both disk charges, the fence and node capacity before and
 after rollback. Hosted execution remains pending. These checks cover
 a proposal only. The tenant action, durable admission, launch and
 recovery after interruption remain open.
+
+### 27 December 2026 · Pending damage recovery
+
+The two command branches at `1ac7b4c87` and `ed919eea7` use the new
+Shapebox format identifier without changing historical identifiers.
+Schema 114 at `9431bbe85`, accounting at `d86994309` and admission at
+`475312cb0` implement the internal [reservation](../../design/checkpoint-damaged-recovery.md#durable-admission).
+Fixtures at `433ff2174` and `2d071d66c` cover D4 and D6, rollback,
+replay, deletion exclusion, upgrade, reapplication and downgrade refusal.
+Independent static review found no blocker. Hosted execution remains
+pending. Neither lab was used. No tenant action or launch is enabled.
+
+Hosted job `161081836296` failed TestDocCitations on two installer
+references. The correction at `abc5a8bcf` also applies to the later
+branches. Await a passing docscheck before counting this as verified.

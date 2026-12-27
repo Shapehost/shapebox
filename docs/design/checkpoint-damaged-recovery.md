@@ -954,3 +954,19 @@ loss. The control plane checks the current operation and obtains the
 receipt digest inside the transaction. No host receipt or manifest
 digest is required from the tenant. A successful proposal does not
 reserve compute, issue a grant or expose a restart action.
+
+### Durable admission
+
+The internal reservation transaction rechecks the proposal, reserves
+compute and the additional source disk, and records the operation and
+private command on the completed fence. The old assignment remains
+suspended. The same project and key replay the same operation after
+authorization. A conflicting request or deletion cannot replace it.
+A lost commit response requires replay with the same key.
+
+The command uses `shapebox/checkpoint-damage-recovery-command/v1`.
+Generic dispatch cannot deliver this pending operation. Tenant submission
+remains disabled until dedicated delivery, grant checks, host verification,
+launch and crash recovery are available. Q10 stays an operator-only hold
+with no automated disposal. Legacy lab summaries of cold recovery alone
+cannot establish the full disk charge for a pending damage recovery.

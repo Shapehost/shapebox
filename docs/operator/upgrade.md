@@ -1342,3 +1342,16 @@ requester or node name. Only a new D4 or D7 completion that moves an active
 node to cordoned records a sequence. A later maintenance transition ends
 that association for recovery purposes. No migration starts a machine,
 lifts a cordon or releases a disk.
+
+### Checkpoint damage recovery admission
+
+Schema 114 adds five nullable fields to checkpoint damage fences. Stop
+older writers and verify a restorable backup before applying 0114.
+Rehearse the table lock, constraints and unique index against representative
+history within the 30 second migration limit. A schema 113 binary rejects
+0114. Roll back with the matching database backup, binary and configuration.
+
+Existing records stay unchanged. A pending recovery keeps both disk
+charges and compute reserved. Preserve the fence, source and checkpoint.
+Do not clear fields, uncordon a node or retry with a different key to
+resolve a pending operation. No installed recovery path is enabled.
