@@ -429,6 +429,22 @@ jobs:
           for name in TestSchedulingLargePoolStalePrefix{,/create,/restore} TestStartGrantWaitsForRunningObservation; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
+      - name: Require publication capacity inventory in enrollment
+        if: matrix.suite == 'enrollment'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestPublicationStorageFullHeartbeatInventory$' ./internal/enrollment 2>&1 | tee "$result"
+          grep -Eq '^--- PASS: TestPublicationStorageFullHeartbeatInventory [(]' "$result"
+      - name: Require publication capacity inventory in httpapi
+        if: matrix.suite == 'httpapi'
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          go test -tags integration -race -count=1 -timeout 3m -v -run '^TestNodeAdminAuthorizationAndUntrustedInventory$' ./internal/httpapi 2>&1 | tee "$result"
+          grep -Eq '^--- PASS: TestNodeAdminAuthorizationAndUntrustedInventory [(]' "$result"
       - name: Require restore history evidence in machines
         if: matrix.suite == 'machines'
         run: |
