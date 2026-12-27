@@ -117,11 +117,33 @@ class ObserverTests(unittest.TestCase):
         with patch.object(observer, 'host_listeners', return_value='LISTEN 0 1 *:22'):
             with self.assertRaisesRegex(RuntimeError, 'Invalid host listener'):
                 observer.exposure(FakeRuntime(outputs), {'prepared': {}})
+        guest_ss = ('/usr/bin/ss', '-H', '-ltn')
+        self.assertEqual(body['guest_listeners'], outputs[guest_ss])
+        with patch.object(observer, 'host_listeners', return_value=''):
+            with self.assertRaisesRegex(RuntimeError, 'Invalid guest listener'):
+                observer.exposure(FakeRuntime({**outputs, guest_ss: outputs[guest_ss] + 'LISTEN 0 1 *:5555'}),
+                                  {'prepared': {}})
         self.assertEqual(body['container_ports'], ports)
         self.assertEqual(body['network_mode'], 'bridge')
         self.assertIs(body['publish_all_ports'], False)
         self.assertEqual(body['guest_interfaces'], ['docker0', 'lo'])
         self.assertEqual(body['runtime_network_mode'], 'isolated_no_nic')
+
+    def test_guest_listeners_reject_partial_output_without_disclosing_diagnostics(self):
+        rt = FakeRuntime({})
+        valid = 'LISTEN 0 1 127.0.0.1:5555 0.0.0.0:*\nLISTEN 0 1 127.0.0.1:5037 0.0.0.0:*\n'
+        result = dict(exit_code=0, timed_out=False, stdout=valid, stderr='private diagnostic')
+        with patch.object(rt, 'command', return_value=result) as command:
+            with self.assertRaisesRegex(RuntimeError, '^Incomplete guest listener scan$'):
+                observer.guest_listeners(rt)
+            command.assert_called_once_with('/usr/bin/ss', '-H', '-ltn')
+        with patch.object(rt, 'command', side_effect=RuntimeError('private diagnostic')):
+            with self.assertRaisesRegex(RuntimeError, '^Incomplete guest listener scan$'):
+                observer.guest_listeners(rt)
+        for raw in ('', valid, 'LISTEN 0 1 *:5555 *:*\n'):
+            with self.subTest(raw=raw):
+                # The driver judges whether the observed sockets satisfy the ADB policy.
+                self.assertEqual(observer.guest_listeners(FakeRuntime({('/usr/bin/ss', '-H', '-ltn'): raw})), raw)
 
     def identity_runtime(self, android_id):
         outputs = {('/usr/bin/cat', '/etc/machine-id'): 'machine\n', ('/usr/bin/cat', '/etc/hostname'): 'host\n',

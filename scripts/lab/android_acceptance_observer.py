@@ -117,6 +117,19 @@ def host_listeners():
     return result.stdout
 
 
+def guest_listeners(rt):
+    # The runtime rejects failed, timed-out, canceled and truncated commands.
+    # Even successful ss can warn about a partial dump.
+    try:
+        result = rt.command('/usr/bin/ss', '-H', '-ltn')
+    except RuntimeError:
+        raise RuntimeError('Incomplete guest listener scan') from None
+    if result['stderr']:
+        raise RuntimeError('Incomplete guest listener scan')
+    adb_listeners(result['stdout'], source='guest')
+    return result['stdout']
+
+
 def exposure(rt, proof):
     try:
         publish_all = inspect_json(rt, '{{json .HostConfig.PublishAllPorts}}')
@@ -127,7 +140,7 @@ def exposure(rt, proof):
     listeners = host_listeners()
     adb_listeners(listeners)  # Reject incomplete host evidence before handing it to the driver.
     return {
-        'guest_listeners': out(rt, '/usr/bin/ss', '-H', '-ltn'),
+        'guest_listeners': guest_listeners(rt),
         'container_ports': inspect_json(rt, '{{json .NetworkSettings.Ports}}') or {},
         'port_bindings': inspect_json(rt, '{{json .HostConfig.PortBindings}}') or {},
         'publish_all_ports': publish_all,
@@ -307,13 +320,13 @@ def listener_port(endpoint, *, peer=False):
     return int(port)
 
 
-def adb_listeners(raw):
+def adb_listeners(raw, *, source='host'):
     found = []
     if raw == '':
         return found
     for line in raw.removesuffix('\n').split('\n'):
         if not re.fullmatch(r'[ -~\t]+', line):
-            raise RuntimeError('Invalid host listener observation')
+            raise RuntimeError(f'Invalid {source} listener observation')
         fields = line.split()
         try:
             if len(fields) != 5 or fields[0] != 'LISTEN' or not all(
@@ -322,7 +335,7 @@ def adb_listeners(raw):
             port = listener_port(fields[3])
             listener_port(fields[4], peer=True)
         except ValueError:
-            raise RuntimeError('Invalid host listener observation') from None
+            raise RuntimeError(f'Invalid {source} listener observation') from None
         if port in ADB_PORTS:
             found.append(fields[3])
     return found
