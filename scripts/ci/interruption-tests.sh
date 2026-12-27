@@ -194,6 +194,7 @@ case "${1:-}" in
               TestPersistentTerminalPublication{,/failed-start,/stop,/failed-inspect})
     pattern+='|^Test(LaunchArtifactCloneDirectorySync|StopVerificationFleetRoute|StopVerificationPublish)$'
     required+=(TestStopVerificationPublish{,/exact,/intent_readback,/terminal_readback}
+              TestStopVerificationPublish/late_{intent,terminal}_{shutdown,launch,disk}
               TestStopVerificationPublish/{intent,terminal}_{create,write,fsync,dirfsync})
     required+=(TestLaunchArtifactCloneDirectorySync TestLaunchArtifactCloneDirectorySync/{root,data}/{cancel,eio}
               TestStopVerificationFleetRoute{,/exact,/unlock_before_challenge,/checkpoint_before_challenge})

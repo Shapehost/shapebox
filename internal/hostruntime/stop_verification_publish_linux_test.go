@@ -24,6 +24,8 @@ func TestStopVerificationPublish(t *testing.T) {
 		"rewrite_intent", "rewrite_terminal", "intent_readback", "terminal_readback",
 		"stale_session", "lost_lock", "displaced_intent", "displaced_terminal",
 		"replace_intent", "replace_prior_intent", "replace_terminal",
+		"late_intent_shutdown", "late_intent_launch", "late_intent_disk",
+		"late_terminal_shutdown", "late_terminal_launch", "late_terminal_disk",
 		"intent_create", "intent_write", "intent_fsync", "intent_dirfsync",
 		"terminal_create", "terminal_write", "terminal_fsync", "terminal_dirfsync",
 	} {
@@ -125,6 +127,26 @@ func TestStopVerificationPublish(t *testing.T) {
 					case "exclusive:" + s.id + ".stopped.json":
 						stage = "terminal"
 					case "dir:" + persistentJournalName:
+						if stage == "" && op.Kind == "dirfsync" && op.Done && readback != "" && !injected {
+							prefix := "late_" + strings.TrimSuffix(readback, "_readback") + "_"
+							switch name {
+							case prefix + "shutdown", prefix + "launch":
+								check(op.Err)
+								path := filepath.Join(m.p.Workspace, persistentShutdownFamily, s.id+".request.json")
+								if name == prefix+"launch" {
+									path = filepath.Join(m.p.Workspace, "persistent-ownership", s.id+".launched.json")
+								}
+								raw, err := os.ReadFile(path)
+								check(err)
+								check(os.WriteFile(path+".new", raw, 0600))
+								check(os.Rename(path+".new", path))
+								injected = true
+							case prefix + "disk":
+								check(op.Err)
+								check(os.Chmod(filepath.Join(s.jail, "data.ext4"), 0400))
+								injected = true
+							}
+						}
 						if stage == "" && op.Kind == "dirfsync" && !op.Done && readback == name {
 							injected = true
 							return unix.EIO
@@ -221,9 +243,11 @@ func TestStopVerificationPublish(t *testing.T) {
 					}
 				}
 				switch name {
-				case "intent_readback", "rewrite_intent", "stale_session", "lost_lock", "displaced_intent", "replace_intent":
+				case "late_intent_shutdown", "late_intent_launch", "late_intent_disk",
+					"intent_readback", "rewrite_intent", "stale_session", "lost_lock", "displaced_intent", "replace_intent":
 					want = 4
-				case "terminal_readback", "rewrite_terminal", "displaced_terminal", "replace_terminal", "replace_prior_intent":
+				case "late_terminal_shutdown", "late_terminal_launch", "late_terminal_disk",
+					"terminal_readback", "rewrite_terminal", "displaced_terminal", "replace_terminal", "replace_prior_intent":
 					want = 8
 				}
 				if want > 0 && !injected {
