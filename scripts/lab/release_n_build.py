@@ -419,7 +419,7 @@ def check_manifest(cfg, hashes):
     directory = cfg.release / 'build-a'
     path = directory / (base + '.manifest.json')
     require(path.is_file(), 'manifest missing: ' + path.name)
-    manifest = json.loads(path.read_text())
+    manifest = migrations.load_json(path)
     require(isinstance(manifest, dict) and isinstance(manifest.get('files'), list), 'manifest layout differs; report the raw keys')
     require(manifest.get('source_commit') == cfg.rev, 'manifest source_commit is not REV')
     require(manifest.get('version') == cfg.version, 'manifest version is not ' + cfg.version)
@@ -540,12 +540,12 @@ def check_release(cfg, run, record_sha256):
             'disposable public key differs from build record')
     fields = {'mac_shapebox_sha256', 'linux_amd64_shapebox_sha256'}
     require(fields.intersection(previous) == {cfg.verifier_field}, 'unexpected verifier profile')
-    out = verify_outputs(cfg, run, previous[cfg.verifier_field], None)
+    out = verify_outputs(cfg, run, previous[cfg.verifier_field], None, previous=previous)
     require(record_text(out).encode() == data, 'release differs from build record')
     return out
 
 
-def verify_outputs(cfg, run, verifier_sha, listing):
+def verify_outputs(cfg, run, verifier_sha, listing, *, previous=None):
     """Steps 6-8 using the host verifier digest from the build or the pinned record."""
     r = cfg.release
     shapebox = cfg.verifier
@@ -559,6 +559,11 @@ def verify_outputs(cfg, run, verifier_sha, listing):
     require(set(builds) == {cfg.base + suffix for suffix in SUFFIXES.values()}, 'unexpected release output names')
     hashes = {name: builds[cfg.base + suffix] for name, suffix in SUFFIXES.items()}
     manifest, files = check_manifest(cfg, hashes)
+    if previous is not None:
+        # Two copies can agree after a substitution. Match both digest maps
+        # before passing any artifact to the bootstrap or release verifier.
+        require(previous.get('build_files') == builds and previous.get('hashes') == hashes,
+                'release artifacts differ from build record')
     upgrade = check_upgrade_dry(r)
     verify = release_verify(cfg, run, shapebox, manifest)
     if listing is None:

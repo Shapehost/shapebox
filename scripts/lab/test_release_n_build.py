@@ -461,6 +461,44 @@ class BuildTests(unittest.TestCase):
                     tool.check_release(cfg, again, pin)
                 self.assertEqual(again.argvs, [])
 
+    def test_matching_substitutions_refused_before_either_verifier(self):
+        for field in tool.SUFFIXES:
+            with self.subTest(field=field), setup() as (cfg, host):
+                pin = sha(tool.record_text(tool.build(cfg, host)).encode())
+                for directory in ('build-a', 'build-b'):
+                    root = cfg.release / directory
+                    path = root / (cfg.base + tool.SUFFIXES[field])
+                    if field == 'manifest':
+                        path.write_bytes(path.read_bytes() + b' ')
+                    else:
+                        changed = b'x' * path.stat().st_size
+                        path.write_bytes(changed)
+                        if field in ('archive', 'companion'):
+                            # Keep the new bytes consistent with both manifests.
+                            manifest = root / (cfg.base + '.manifest.json')
+                            data = json.loads(manifest.read_bytes())
+                            entry = (data['archive'] if field == 'archive' else
+                                     next(item for item in data['files'] if item['path'] == 'bin/shapebox'))
+                            entry['sha256'] = sha(changed)
+                            manifest.write_text(json.dumps(data))
+                again = FakeHost(cfg)
+                with self.assertRaisesRegex(tool.Refused, 'release artifacts differ from build record'):
+                    tool.check_release(cfg, again, pin)
+                self.assertEqual(again.argvs, [])
+
+    def test_build_rejects_repeated_manifest_fields_before_verification(self):
+        with setup() as (cfg, host):
+            name = cfg.base + '.manifest.json'
+            original = release_files(cfg)[name]
+            changed = original.replace(b'"size":', b'"size":0,"size":', 1)
+            self.assertNotEqual(original, changed)
+            host.tar['extra'] = {'./build-' + side + '/' + name: changed for side in 'ab'}
+            with self.assertRaisesRegex(tool.Refused, 'duplicate JSON member'):
+                tool.build(cfg, host)
+            self.assertFalse(host.ran(str(tool.BOOTSTRAP)))
+            self.assertFalse(host.ran('verify'))
+            self.assertFalse((cfg.release / 'release-n-build.json').exists())
+
     def test_check_requires_independent_record_digest_before_execution(self):
         with setup() as (cfg, host):
             args = ['--checkout', str(cfg.checkout), '--rev', REV, '--day', DAY, '--tools', str(cfg.tools),
