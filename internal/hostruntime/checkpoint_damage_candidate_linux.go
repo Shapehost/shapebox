@@ -44,6 +44,10 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 	if !ok || len(g.damageFenced) != 1 || stored.SHA256() != c.FenceSHA256 {
 		return ErrRecoveryRequired
 	}
+	latest, err := currentSuspendedCapture(g)
+	if err != nil || latest == nil || latest.Manifest.SHA256() != resume.ManifestSHA256 {
+		return ErrRecoveryRequired
+	}
 	suspended, err := checkpointDamageFenceAdmissible(m.p, resume, g)
 	if err != nil {
 		return err

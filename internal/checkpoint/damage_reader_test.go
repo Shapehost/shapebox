@@ -349,6 +349,14 @@ func TestDamageRecoverySourceForManifest(t *testing.T) {
 			s, root, m := publishedDamageFixture(t)
 			k.inject(t, root, m)
 			d := diagnose(t, s, m)
+			exit := sourceProof(m)
+			if !DamageSourceExitMatches(d, m, exit) {
+				t.Fatal("original source exit")
+			}
+			exit.ReceiptSHA256 = strings.Repeat("b", 64)
+			if DamageSourceExitMatches(d, m, exit) {
+				t.Fatal("substituted source exit")
+			}
 			if got, ok := DamageRecoverySourceForManifest(d, m); !ok || got != DamageSourceOwnerDisks {
 				t.Fatal("owner pair", got, ok)
 			}
