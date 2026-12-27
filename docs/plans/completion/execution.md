@@ -16201,3 +16201,29 @@ digests. Verify exact capacity, refusal below capacity, retained source
 holds and no route, manager or repeated grant after interruption.
 These tests stop before starting a process. Installed qualification,
 runtime handoff and release gates remain open.
+
+### 27 December 2026 · Startup ownership and shutdown
+
+At `19d7b3e1e` the [private boot path](../../design/checkpoint-damaged-recovery.md#holding-a-contained-startup-through-shutdown)
+retains the workspace lock before launch and records a bounded result.
+Review caught a same-count replacement of preparation evidence and
+the possibility of a complete receipt after directory sync failure.
+The guard now checks each retained record and matches the launched
+executable against the child observation.
+
+`TestDamageAttemptFleetDrain` passed 20 runs under the race detector,
+including a child returned after cancellation, failed termination and
+retry. Linux amd64 hostruntime test compilation and vet, repository
+formatting, local source guards, launch stage checks and docscheck
+passed. The first docscheck run caught a shifted fleet constructor
+citation in the node CA replacement runbook. The corrected range
+covers the constructors through the end of fleet initialization.
+
+Hosted Linux still needs all six `TestDamageAttemptOwnership` cases
+and nine `TestCheckpointDamageCandidate/launch_boot` variants. The
+latter simulate child observations and use disposable files. Verify
+refusal after a changed executable, allocation or containment record,
+reused guest boot and partial startup. Distinguish both sync failures
+from cancellation after the completion stamp. No installed boot or
+gate closure follows. At inspection `54b7f0a06` and `ff15c0cb2`
+passed required checks with other jobs pending.

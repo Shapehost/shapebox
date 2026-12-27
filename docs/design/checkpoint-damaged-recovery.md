@@ -1297,9 +1297,9 @@ the launch hold in force. Never infer permission to retry from absence
 or drain a contained attempt through ordinary transition settlement.
 A damaged journal remains an operator-only hold.
 
-No live recovery caller combines these options yet. Staged executable
-and kernel validation, a fleet projection that recognizes the exact
-held owner, and transfer to the runtime manager remain open.
+The private boot path combines containment and authorization. Its
+staged target stays outside ordinary routing. Live recovery delivery
+and transfer to the runtime manager remain open.
 
 ### Staged files for a contained recovery
 
@@ -1333,3 +1333,35 @@ pair. Keep any separate source compute hold when the manifest is
 missing. This check creates neither a route nor a manager. The lifecycle
 lock and durable result still need to transfer to the runtime owner
 before enabling recovery delivery.
+
+### Holding a contained startup through shutdown
+
+The [private launcher](../../internal/hostruntime/checkpoint_damage_boot_linux.go)
+checks the profile before requesting a grant and checks physical XFS,
+memory and inode headroom before boot. The [fleet attempt](../../internal/hostruntime/checkpoint_damage_attempt_linux.go)
+duplicates the locked workspace descriptor and checks the exclusive
+flock on that duplicate through procfs. A second open of the same
+directory does not suffice. Register the attempt under the source
+activity before calling the constructor. Keep the child even if the
+constructor also reports an error.
+
+A successful spawn must consume the transient marker. Match the guest
+observation, distinct guest boot, process, cgroup and executable to
+this launch and the reserved profile. Verify the original allocation,
+preparation, launch and ownership records across receipt publication.
+The block probe may have written to the disks by now. Their initial
+content hashes apply before spawn.
+
+Check the grant and stamp completion once before writing
+`completed.json`. A later request cancellation cannot invalidate that
+stamp. File sync failure can leave an empty record. A directory sync
+failure can leave a complete record alongside a fenced child. Treat
+either outcome as held. Even a valid receipt proves historical startup
+only. Never infer a live owner or restart authority from it.
+
+On a failed launch, fence only the owned child. Shutdown waits for
+the source activity and retries uncertain termination before releasing
+locks. Keep all locks if any child remains uncertain. Preserve the
+workspaces, network claims, cgroups and journals. Ordinary manager
+transfer, route publication, restart reconciliation and installed
+qualification still precede live delivery.
