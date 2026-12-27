@@ -546,6 +546,21 @@ and independent store. Use only disposable test publications. Obtain
 explicit owner approval for each fault and its repair, including any
 retained versions. Never change retained archives or bypass host pins.
 
+For the same-host paired fixture, stage `publication_import_abort_fixture.py`
+and `publication_crash_fixture.py` with `paired_snapshot_fixture.py`
+even for runs without an abort. The reader compares the local ready
+record and seals to the catalog, including source and captured disk
+hashes and sizes. It does not reread disk bodies. Verify the stopped
+machine, disk owner, command and shutdown evidence against the manifest
+before using that snapshot.
+
+Use a fresh 128-bit challenge for each run. Keep its SHA-256 with the
+queue and marker observations. Verify both original markers and the
+captured queue on source restart before changing either. Check that
+each marker belongs to its expected filesystem and that root and data
+are distinct. Device numbers can change across boots. Same-host reads
+do not establish source loss or independent recovery.
+
 - **Before source loss.** Write and sync distinct synthetic markers on
   the guest root and data disks. Record each path, mount and SHA-256,
   both node IDs, the publication ID and the verified manifest SHA-256.

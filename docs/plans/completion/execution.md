@@ -15330,3 +15330,19 @@ the shared selector. At `4acf6415e` audit coverage follows the paged
 operator read. These checks leave the damaged journal hold intact.
 The updated [release replay](https://github.com/Shapehost/shapebox/actions/runs/52084379051/job/161048342347)
 is pending on `8dbc727fa`.
+
+### 27 December 2026 · Snapshot capture and restart evidence
+
+At `2a2c71051` the [paired fixture](../../runbooks/lw18-two-host-lab.md#m4-02-installed-restore-evidence)
+uses one fresh challenge per run. Previously a coherent marker pair
+from an earlier run could match. At `593659945` the fixture checks
+shutdown identity, manifest digests, local records and catalog replay.
+At `50e245ab2` the restarted source must still contain the original
+marker pair and queue before divergence. CI requires four marker tests
+and a two-image ext4 queue round trip. The Go and Python comparison
+at `2c6f32805` includes twelve altered captures. Hosted results are
+pending. No independent boot or source power interval was observed.
+
+[Unit job 161034528495](https://github.com/Shapehost/shapebox/actions/runs/52080083255/job/161034528495)
+passed both `internal/androidacceptance` and `internal/releasebuild`
+at `fcb116b55`. The historical archive replay remains a separate check.
