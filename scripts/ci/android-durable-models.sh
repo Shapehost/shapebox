@@ -27,3 +27,7 @@ javac -source 8 -target 8 -bootclasspath "$platform" -d "$work/jni" "$jsrc"/*.ja
 kotlinc -no-jdk -no-reflect -jvm-target 1.8 -classpath "$platform" "$ksrc"/*.kt -d "$work/kotlin"
 test -s "$work/jni/com/agentscloud/jnidurable/MainActivity.class"
 test -s "$work/kotlin/com/agentscloud/kotlindurable/MainActivity.class"
+
+# Load the host library in separate JVMs for the initial write and reopen.
+TMPDIR="$work" timeout 60s sh scripts/lab/check_android_jni_store.sh | tee "$work/native.log"
+grep -Fxq 'Host JNI reopen, copy isolation and invalid records PASS' "$work/native.log"

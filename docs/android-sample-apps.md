@@ -171,7 +171,9 @@ One JVM writes generation 1 and exits. A new JVM reads the record,
 copies it to another directory, advances the copy to generation 2 and
 checks the original again. It checks both golden values, rejects writes
 outside 1–255 and verifies that damaged records block the model's next write.
-The test uses temporary files outside the APK build.
+The test uses temporary files outside the APK build. The
+[hosted job](../scripts/ci/android-durable-models.sh) also requires the
+Linux test to finish both JVMs within one minute and print its success line.
 
 ```sh
 JAVA_HOME="$HOME/.local/share/mise/installs/java/temurin-17.0.19+10" \
@@ -180,8 +182,7 @@ JAVA_HOME="$HOME/.local/share/mise/installs/java/temurin-17.0.19+10" \
 
 ## What this does not show
 
-- No app has run on Android. The host test exercises the native file and
-  directory sync calls on the Mac. Android x86_64 JNI loading, guest storage,
+- The host test exercises file and directory sync on the host filesystem. Android x86_64 JNI loading, guest storage,
   Kotlin SharedPreferences and rendering still require the
   [managed acceptance run](runbooks/android-managed-acceptance.md).
   The file copy does not exercise a machine fork.
