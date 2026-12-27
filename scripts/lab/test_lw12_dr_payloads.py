@@ -1276,7 +1276,10 @@ class Record(unittest.TestCase):
                                    'projects_at_snapshot_original': 3, 'nodes_not_revoked': 0, 'unrevoked_sessions': 0},
                 'receipt': {'mode': 'fenced', 'completed': True, 'keys_differ_from_source': True, 'sha256': 'f' * 64,
                             'source_execution_key': 'retained', 'backup_manifest_sha256': msha, 'source_snapshot_at': backup['snapshot_at'],
-                            'total_ms': 1500, 'stages': [],
+                            'total_ms': 1500,
+                            'stages': [{'name': name, 'duration_ms': 100} for name in (
+                                'verify_backup', 'target_configuration', 'keys', 'artifacts', 'target_preflight',
+                                'pg_restore', 'verify_and_fence', 'install_keys')],
                             'artifacts': {'references': 0, 'verified': 0, 'logical_mib': 0, 'duration_ms': 1}},
                 'entry_record': {'manifest_sha256': msha, 'encrypted': backup['encrypted'],
                                  'snapshot_at': '2026-12-14T%02d:03:20+02:00' % (5 - index)},
@@ -1614,7 +1617,9 @@ class Record(unittest.TestCase):
                            ('receipt.source_snapshot_at', '2026-12-14T03:03:20.000000001Z'),
                            ('durations_s.rto_total', 0.5), ('durations_s.rto_total', float('inf')),
                            ('durations_s.rto_total', 31.0001), ('durations_s.startup', 30),
-                           ('durations_s.copy', -0.5), ('durations_s.restore', '1'),
+                           ('durations_s.copy', -0.5), ('durations_s.restore', '1'), ('durations_s.restore', 0),
+                           ('receipt.stages', []), ('receipt.stages', 'omit'), ('receipt.total_ms', 'omit'),
+                           ('receipt.total_ms', 799), ('receipt.total_ms', 10002), ('receipt.total_ms', 1500.0),
                            ('durations_s.unseal', False), ('durations_s.key_bundle_check', None),
                            ('durations_s.provision_target', 'omit')):
             with self.subTest(key=key, value=value):
@@ -1634,6 +1639,26 @@ class Record(unittest.TestCase):
                 self.assertFalse(result['runs'][0]['pass'])
                 self.assertEqual(result['measured']['rto_s']['min'], 32.0)
                 self.assertEqual(result['measured']['drill_rpo_s']['min'], 25003.0)
+
+    def test_restore_stage_clock(self):
+        run = doc_of((self.evidence() / 'r1.json').read_text())
+        receipt = run['receipt']
+        stages = receipt['stages']
+        for total, valid in ((800, True), (10001, True), (10002, False), (799, False)):
+            receipt['total_ms'] = total
+            self.assertEqual(record.consistent_timing(run, 'onhost'), valid)
+        receipt['total_ms'] = 1500
+        for bad in (stages[:-1], stages[::-1], stages + stages[:1], stages[1:2] + stages[1:], [None] + stages[1:]):
+            receipt['stages'] = bad
+            self.assertFalse(record.consistent_timing(run, 'onhost'))
+        receipt['stages'] = stages
+        for value in (False, None, '100', 100.0, -1, 2**63):
+            stages[0]['duration_ms'] = value
+            self.assertFalse(record.consistent_timing(run, 'onhost'))
+        stages[0]['duration_ms'] = 100
+        for duration, valid in ((100, True), (101, False)):
+            receipt['artifacts']['duration_ms'] = duration
+            self.assertEqual(record.consistent_timing(run, 'onhost'), valid)
 
     def test_timing_rounding_and_offhost_custody(self):
         d = self.evidence(key_custody='offhost')

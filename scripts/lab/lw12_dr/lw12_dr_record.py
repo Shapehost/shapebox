@@ -63,6 +63,9 @@ REQUIRED_CHECKS = {'served', 'snapshot_before_t0', 'receipt_complete_fenced', 'f
                    'marker_absent_in_target', 'marker_on_original_after_snapshot', 'older_data_present', 'fencing_complete',
                    'publications_restorable', 'target_stopped', 'startup_refusals_all_refused'}
 RTO_PARTS = ('copy', 'unseal', 'key_bundle_check', 'verify_restore', 'provision_target', 'restore', 'startup')
+# Completed fenced path in internal/cprecovery/restore.go.
+RESTORE_STAGES = ('verify_backup', 'target_configuration', 'keys', 'artifacts', 'target_preflight',
+                  'pg_restore', 'verify_and_fence', 'install_keys')
 MIN_RUNS, MIN_ENTRIES = 3, 2
 # Anything that looks like a credential, URL with credentials or key material.
 SECRET = [re.compile(p) for p in (r'postgres(ql)?://', r'PRIVATE KEY', r'(?i)password', r'(?<![0-9a-f])[0-9a-f]{48}(?![0-9a-f])',
@@ -283,6 +286,32 @@ def verified_before(entries, name, entry):
         return False
 
 
+def consistent_restore_clock(receipt, restore_ms):
+    """The CLI receipt covers part of the outer restore call."""
+    total = receipt.get('total_ms')
+    stages = receipt.get('stages')
+    # Go truncates monotonic milliseconds. Allow one millisecond at the
+    # boundary with the wrapper's independently rounded wall clock.
+    if type(total) is not int or not 0 <= total < 2**63 or total > restore_ms + 1:
+        return False
+    if not isinstance(stages, list) or len(stages) != len(RESTORE_STAGES):
+        return False
+    elapsed = 0
+    for name, stage in zip(RESTORE_STAGES, stages):
+        if not isinstance(stage, dict) or stage.get('name') != name:
+            return False
+        ms = stage.get('duration_ms')
+        if type(ms) is not int or not 0 <= ms < 2**63:
+            return False
+        if name == 'artifacts':
+            duration = receipt['artifacts']['duration_ms']
+            if type(duration) is not int or not 0 <= duration <= ms:
+                return False
+        elapsed += ms
+    # Non-overlapping Go stages all use the same monotonic clock.
+    return elapsed <= total
+
+
 def consistent_timing(run, key_custody):
     try:
         snapshot = instant_ns(run['entry_record']['snapshot_at'])
@@ -298,6 +327,8 @@ def consistent_timing(run, key_custody):
         if not (snapshot < start < serving and rpo > 0 and rto > 0
                 and abs(start - snapshot - rpo * 10**6) <= 10**6
                 and abs(serving - start - rto * 10**6) <= 10**6):
+            return False
+        if not consistent_restore_clock(run['receipt'], milliseconds(durations['restore'])):
             return False
         parts = []
         for name in RTO_PARTS:
