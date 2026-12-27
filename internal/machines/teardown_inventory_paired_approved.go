@@ -5,7 +5,7 @@ package machines
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+
 	"crypto/sha256"
 	"encoding/json"
 	"unicode/utf8"
@@ -92,30 +92,6 @@ func (r *pairedPlanIssuer) answerApproved(issuer, reader *Store, authority teard
 		return zero, nil, err
 	}
 	if !r.matchesApproval(approved, authority, true) {
-		return zero, nil, ErrConflict
-	}
-	return got, sig, nil
-}
-
-// The enclosing one-shot HTTP exchange reserves the request and its nonce.
-func (h *pairedChallengeHandler) issueApproved(ctx context.Context, raw []byte, state pairedRevalidation, review qualifiedPlanReview, responseKey, lockedReview [32]byte) (teardownproof.PairedRevalidation, []byte, error) {
-	var zero teardownproof.PairedRevalidation
-	if h == nil || !pairedCustodyLive(h.opening) || !pairedCustodyLive(ctx) || h.local.Expected != state.expected ||
-		h.local.Client != review.client || h.local.Plan.ResponseKey != responseKey {
-		return zero, nil, ErrConflict
-	}
-	approved, err := pairedSupervisorDigest(state, review, responseKey, lockedReview)
-	if err != nil {
-		return zero, nil, ErrConflict
-	}
-	held, err := h.selection.openQualifiedChallenge(ctx, h.local, raw)
-	if err != nil {
-		return zero, nil, ErrConflict
-	}
-	defer held.close()
-	got, sig, err := held.answerApproved(h.issuer, h.reader, h.authority, h.sign, approved)
-	if err != nil || got != state.expected || !pairedCustodyLive(h.opening) || !pairedCustodyLive(ctx) ||
-		!ed25519.Verify(responseKey[:], raw, sig) {
 		return zero, nil, ErrConflict
 	}
 	return got, sig, nil

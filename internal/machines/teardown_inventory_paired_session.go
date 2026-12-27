@@ -130,3 +130,31 @@ func (s *pairedServiceSession) respond(raw []byte, issue func(context.Context, t
 	s.completed++
 	return reply, nil
 }
+
+// Join request cancellation to the original supervisor context. Never
+// derive requester identity or the purpose from HTTP input.
+func (s *pairedServiceSession) deliver(request context.Context, raw []byte, want teardownproof.PairedChallenge, client teardownproof.QualifiedClient, key [32]byte, issue func(context.Context, serviceReviewBinding, []byte) (teardownproof.PairedRevalidation, []byte, error)) (teardownproof.PairedRevalidation, []byte, error) {
+	var zero teardownproof.PairedRevalidation
+	if s == nil || !pairedCustodyLive(request) || issue == nil || client != s.client || key != s.key {
+		return zero, nil, ErrConflict
+	}
+	sig, err := s.respond(raw, func(parent context.Context, selected teardownproof.PairedChallenge, _ [32]byte, pins serviceReviewBinding, msg []byte) ([]byte, error) {
+		if selected != want || !pairedCustodyLive(request) {
+			return nil, ErrConflict
+		}
+		end, _ := request.Deadline()
+		ctx, cancel := context.WithDeadline(parent, end)
+		defer cancel()
+		stop := context.AfterFunc(request, cancel)
+		defer stop()
+		got, reply, err := issue(ctx, pins, msg)
+		if err != nil || got != selected.Expected || !pairedCustodyLive(ctx) || !pairedCustodyLive(request) {
+			return nil, ErrConflict
+		}
+		return reply, nil
+	})
+	if err != nil || !pairedCustodyLive(request) {
+		return zero, nil, ErrConflict
+	}
+	return s.expected, sig, nil
+}

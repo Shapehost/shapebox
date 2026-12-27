@@ -24,6 +24,7 @@ const pairedChallengePath = "/v1/nodes/teardown-paired-challenge"
 // the original deadline, purpose, node pin and all issuer inputs. Serve on
 // a dedicated listener requiring and verifying client certificates.
 type pairedChallengeHandler struct {
+	session        *pairedServiceSession
 	opening        context.Context
 	local          teardownproof.PairedChallenge
 	selection      pairedIssuerSelection
@@ -34,22 +35,26 @@ type pairedChallengeHandler struct {
 }
 
 func (h *pairedChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.serve(w, r, h.issue)
-}
-
-func (h *pairedChallengeHandler) issue(ctx context.Context, raw []byte) (teardownproof.PairedRevalidation, []byte, error) {
-	held, err := h.selection.openQualifiedChallenge(ctx, h.local, raw)
-	if err != nil {
-		return teardownproof.PairedRevalidation{}, nil, ErrConflict
-	}
-	defer held.close()
-	return held.answer(h.issuer, h.reader, h.authority, h.sign)
+	h.serve(w, r, func(ctx context.Context, raw []byte) (teardownproof.PairedRevalidation, []byte, error) {
+		return h.session.deliver(ctx, raw, h.local, h.local.Client, h.local.Plan.ResponseKey, func(step context.Context, b serviceReviewBinding, msg []byte) (teardownproof.PairedRevalidation, []byte, error) {
+			if b.selector != h.selection.selectorPin || b.approved == [32]byte{} {
+				return teardownproof.PairedRevalidation{}, nil, ErrConflict
+			}
+			held, err := h.selection.openQualifiedChallenge(step, h.local, msg)
+			if err != nil {
+				return teardownproof.PairedRevalidation{}, nil, ErrConflict
+			}
+			defer held.close()
+			return held.answerApproved(h.issuer, h.reader, h.authority, h.sign, b.approved)
+		})
+	})
 }
 
 // History has its own supervisor and no selector, plan or fallback.
 // The certificate, settled client and response key come from independent
 // review. None of these fields is carried by a history challenge.
 type pairedHistoryHandler struct {
+	session        *pairedServiceSession
 	opening        context.Context
 	state          pairedRevalidation
 	review         qualifiedPlanReview
@@ -62,7 +67,12 @@ type pairedHistoryHandler struct {
 }
 
 func (h *pairedHistoryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.serve(w, r, h.issue)
+	h.serve(w, r, func(ctx context.Context, raw []byte) (teardownproof.PairedRevalidation, []byte, error) {
+		local := teardownproof.PairedChallenge{Expected: h.state.expected}
+		return h.session.deliver(ctx, raw, local, h.review.client, h.responseKey, func(step context.Context, _ serviceReviewBinding, msg []byte) (teardownproof.PairedRevalidation, []byte, error) {
+			return h.issue(step, msg)
+		})
+	})
 }
 
 func (h *pairedHistoryHandler) authorized() bool {
