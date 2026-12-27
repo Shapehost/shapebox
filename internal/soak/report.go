@@ -521,7 +521,7 @@ func (c *Capacity) checkInodes(target string, t *targetSamples, add func(Check))
 	var scrapes int
 	observed, valid := false, true
 	for _, s := range t.all {
-		if s.Error == invalidFilesystem {
+		if s.InvalidFilesystem || s.Error == invalidFilesystem {
 			add(Check{Name: "filesystem_inode_evidence", Target: target, Status: "fail", Detail: "duplicate or nonfinite filesystem reading"})
 			return
 		}
