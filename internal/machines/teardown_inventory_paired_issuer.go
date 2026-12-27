@@ -46,6 +46,29 @@ type pairedPlanIssuer struct {
 	request pairedPlanChallenge
 }
 
+// Only the nonce crosses from a matching request into the issuer. The
+// supervisor provides the purpose, plan, settled client and original
+// observation independently. The held files still have to agree.
+func (s pairedIssuerSelection) openQualifiedChallenge(ctx context.Context, local teardownproof.PairedChallenge, raw []byte) (*pairedPlanIssuer, error) {
+	if !pairedCustodyLive(ctx) || s.legacy != nil || local.Purpose == "" || local.Purpose != s.purpose {
+		return nil, errPairedSelector
+	}
+	nonce, err := local.Match(raw)
+	if err != nil {
+		return nil, errPairedSelector
+	}
+	r, err := s.open(ctx, pairedPlanChallenge{purpose: s.purpose, nonce: nonce, plan: local.Plan, client: &local.Client})
+	if err != nil {
+		return nil, err
+	}
+	a := r.files.anchor.pins
+	if a.Expected != local.Expected || a.ResponseKey != local.Plan.ResponseKey || !a.exportLive(ctx) {
+		r.close()
+		return nil, errPairedAnchor
+	}
+	return r, nil
+}
+
 // Open before selecting either database pool. The caller must close the
 // returned review after one exchange, including on setup failure.
 func (s pairedIssuerSelection) open(ctx context.Context, request pairedPlanChallenge) (*pairedPlanIssuer, error) {
