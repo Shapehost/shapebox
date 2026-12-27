@@ -76,11 +76,11 @@ func TestInstalledParent(t *testing.T) {
 		journalOK(t, stageSend(ctx, client.socket, []byte("client")))
 		_, err = client.exchange(ctx, "probe", 0)
 		journalOK(t, err)
-		if args[1] == "blocked" {
+		if args[1] == "blocked" || args[1] == "lease_downgrade" {
 			journalOK(t, stageSend(ctx, client.socket, []byte("waiting")))
 		}
 		journalOK(t, client.close())
-		if args[1] == "blocked" {
+		if args[1] == "blocked" || args[1] == "lease_downgrade" {
 			// The parent must reap this process on loss without another packet.
 			time.Sleep(time.Minute)
 			t.Fatal("blocked child survived loss")
@@ -90,7 +90,7 @@ func TestInstalledParent(t *testing.T) {
 		fmt.Println("verified")
 		return
 	}
-	for _, name := range []string{"success", "blocked", "after_wait", "wrong_reply"} {
+	for _, name := range []string{"success", "blocked", "after_wait", "wrong_reply", "lease_downgrade"} {
 		t.Run(name, func(t *testing.T) {
 			owner, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -102,6 +102,7 @@ func TestInstalledParent(t *testing.T) {
 			forward := time.Now().Add(15 * time.Second)
 			scope := upgradeLaunchScope{forward: forward, until: forward.Add(upgradeCleanupGrace), reviewed: reviewed, boot: boot}
 			lost := make(chan struct{})
+			blocked := name == "blocked" || name == "lease_downgrade"
 			served := false
 			checks := 0
 			dir := rootFixture(t)
@@ -154,13 +155,18 @@ func TestInstalledParent(t *testing.T) {
 					return err
 				}
 				served = true
-				if name == "blocked" {
+				if blocked {
 					ready, readErr := stageReceive(step, peer.socket, pid)
 					if readErr != nil || string(ready) != "waiting" {
 						t.Fatal("child did not finish its probe", readErr)
 					}
 					revoked = time.Now()
-					close(lost)
+					if name == "lease_downgrade" {
+						// No owner notification or stage request follows.
+						journalOK(t, unix.Flock(int(lease.held.Fd()), unix.LOCK_SH|unix.LOCK_NB))
+					} else {
+						close(lost)
+					}
 					select {
 					case <-step.Done():
 					case <-time.After(3 * time.Second):
@@ -177,7 +183,7 @@ func TestInstalledParent(t *testing.T) {
 			if !served || pid <= 1 || (err == nil) != (name == "success") || clean != (name == "success" || name == "after_wait") {
 				t.Fatal("unexpected child result", served, clean, err)
 			}
-			if name == "blocked" && (revoked.IsZero() || time.Since(revoked) > 5*time.Second) {
+			if blocked && (revoked.IsZero() || time.Since(revoked) > 5*time.Second) {
 				t.Fatal("delayed child reaping after loss")
 			}
 			var status unix.WaitStatus
@@ -195,10 +201,17 @@ func TestInstalledParent(t *testing.T) {
 			}
 			retired := l.Close()
 			released := lease.Close()
-			if (name == "success" || name == "wrong_reply") && (retired != nil || released != nil) || (name == "blocked" || name == "after_wait") && (retired == nil || released == nil) || lease.held != nil || leaseBusyAfterWait(t, lock) {
+			if (name == "success" || name == "wrong_reply") && (retired != nil || released != nil) || (blocked || name == "after_wait") && (retired == nil || released == nil) || lease.held != nil || leaseBusyAfterWait(t, lock) {
 				t.Fatal("incorrect lease retirement", retired, released)
 			}
-			t.Log("verified service lease contention across exec and release after reap")
+			if name == "lease_downgrade" {
+				if checks != 0 || owner.Err() != nil {
+					t.Fatal("unexpected external owner activity during revocation")
+				}
+				t.Log("lease downgrade interrupted blocked child before retirement")
+			} else {
+				t.Log("verified service lease contention across exec and release after reap")
+			}
 		})
 	}
 }

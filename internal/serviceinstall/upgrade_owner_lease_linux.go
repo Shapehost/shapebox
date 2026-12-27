@@ -146,6 +146,27 @@ func (p *upgradeOwnerLease) intactLocked() bool {
 	return !p.failed
 }
 
+// Check the local descriptor and path even while an owner callback, stage
+// exchange or child wait is blocked. The independent loss notification is
+// still required: sampling cannot exclude intervening service changes.
+// Never take the lifetime mutex here or call the external owner.
+func (p *upgradeOwnerLease) monitor(ctx context.Context, cancel context.CancelFunc, done chan<- struct{}) {
+	defer close(done)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if !p.intact() {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
 func (p *upgradeOwnerLease) attach(l *installedLifetime) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()

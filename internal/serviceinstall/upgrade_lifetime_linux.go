@@ -36,7 +36,7 @@ type installedLifetime struct {
 	scope               upgradeLaunchScope
 	lost                <-chan struct{}
 	check               func(context.Context) error
-	done                chan struct{}
+	done, monitorDone   chan struct{}
 	mu                  sync.Mutex
 	started, running    bool
 	lease               *upgradeOwnerLease
@@ -64,6 +64,8 @@ func newInstalledLifetime(owner context.Context, scope upgradeLaunchScope, grant
 			return nil, ErrRecoveryRequired
 		}
 		ownerDone = lease.owner.Done()
+		l.monitorDone = make(chan struct{})
+		go lease.monitor(ctx, cancel, l.monitorDone)
 	}
 	// Revocation cannot wait for an observation, an owner check or Wait.
 	go func() {
@@ -136,8 +138,11 @@ func (l *installedLifetime) Close() error {
 	l.stopForward()
 	l.cancel()
 	<-l.done
-	if l.lease != nil && !l.lease.retire(l) {
-		return ErrRecoveryRequired
+	if l.lease != nil {
+		<-l.monitorDone
+		if !l.lease.retire(l) {
+			return ErrRecoveryRequired
+		}
 	}
 	if !ok {
 		return ErrRecoveryRequired

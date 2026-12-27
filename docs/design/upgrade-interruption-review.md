@@ -1571,6 +1571,13 @@ out of the child across exec. The parent holds the lease through reap and
 terminal receipt checks. Independent owner cancellation and authority
 checks remain mandatory. A lost lease invalidates the outcome.
 
+While the lifetime is active a separate goroutine checks the descriptor,
+path and exclusive lock every 100 ms. It can cancel the child and signal
+a blocked owner callback even when the lifetime mutex is held. Retirement
+joins the monitor. A callback must still honor cancellation. Sampling
+can miss a change reversed between checks, so the owner must report
+every loss independently.
+
 Only launchers using the same inode participate. Installed acceptance
 still requires evidence that service manager restarts and other launch
 paths cannot bypass the owner, including after interruption. The fixture

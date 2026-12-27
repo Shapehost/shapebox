@@ -16,7 +16,7 @@ func TestUpgradeOwnerLease(t *testing.T) {
 	for _, name := range []string{
 		"cross_plan", "early_close", "unused", "missing", "mode", "owner", "nonempty", "symlink", "hardlink", "fifo",
 		"directory_mode", "directory_replaced", "file_replaced", "lock_lost", "downgraded", "callback_change",
-		"owner_loss", "owner_cancel", "loss_before", "owner_refused", "copy", "inheritance",
+		"owner_loss", "owner_cancel", "loss_before", "owner_refused", "copy", "inheritance", "monitor_blocked_check",
 	} {
 		t.Run(name, func(t *testing.T) {
 			base := rootFixture(t)
@@ -55,7 +55,21 @@ func TestUpgradeOwnerLease(t *testing.T) {
 			case "loss_before":
 				close(lost)
 			}
+			checks := 0
 			check := func(ctx context.Context) error {
+				checks++
+				if name == "monitor_blocked_check" && checks == 2 {
+					// The lifetime mutex remains held until this callback
+					// returns. Only the monitor can interrupt this wait.
+					journalOK(t, os.Rename(lock, lock+".old"))
+					journalOK(t, os.WriteFile(lock, nil, 0600))
+					select {
+					case <-ctx.Done():
+					case <-time.After(3 * time.Second):
+						t.Fatal("lease replacement did not interrupt blocked owner check")
+					}
+					return nil
+				}
 				if name == "callback_change" {
 					journalOK(t, os.Chmod(lock, 0640))
 				}
@@ -125,12 +139,22 @@ func TestUpgradeOwnerLease(t *testing.T) {
 				busy()
 				journalOK(t, l.intact(l.forward))
 				journalOK(t, l.Close())
+				select {
+				case <-l.monitorDone:
+				default:
+					t.Fatal("lease monitor outlived retirement")
+				}
 				busy()
 				journalOK(t, lease.Close())
 				next, err := competitor()
 				journalOK(t, err)
 				journalOK(t, next.Close())
 				return
+			case "monitor_blocked_check":
+				if l.intact(l.forward) != ErrRecoveryRequired || checks != 2 || owner.Err() != nil ||
+					lease.Close() != ErrRecoveryRequired || !leaseBusyAfterWait(t, lock+".old") {
+					t.Fatal("blocked check lost the original descriptor or retried the owner")
+				}
 			case "file_replaced":
 				journalOK(t, os.Rename(lock, lock+".old"))
 				journalOK(t, os.WriteFile(lock, nil, 0600))
