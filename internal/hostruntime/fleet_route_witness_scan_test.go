@@ -27,6 +27,8 @@ import (
 //	acct accounting by owner route (R9)
 //	self the retired-route reader itself
 var fleetRouteIndexSites = map[string]string{
+	"checkpoint_damage_lookup_linux.go lookupPreparedDamage source.StartOperationID":                "C",
+	"checkpoint_damage_lookup_linux.go lookupPreparedDamage resume.Identity.OperationID":            "C",
 	"fleet_journal.go checkFleetOwnersAt id":                                                        "C",
 	"fleet_damage_reservations.go damageReservationAt source.StartOperationID":                      "C",
 	"checkpoint_damage_claim_linux.go claimDamageSuccessor resume.Manifest.Source.StartOperationID": "C",

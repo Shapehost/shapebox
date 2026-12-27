@@ -26,9 +26,9 @@ import (
 func TestCheckpointDamageAdmissionCallerGuard(t *testing.T) {
 	type site struct{ fn, recv string }
 	steps := map[string][]site{
-		"checkpointDamageProbeManager":     {{"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}},
+		"checkpointDamageProbeManager":     {{"lookupPreparedDamage", "PersistentFleet"}, {"ProbeCheckpointDamage", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentFleet"}, {"LookupCheckpointDamageFence", "PersistentFleet"}, {"verifyDamageCandidate", "PersistentFleet"}},
 		"readCheckpointDamageProjection":   {{"checkpointDamageProbeManager", "PersistentFleet"}, {"lookupCheckpointDamageFence", "PersistentManager"}, {"verifyDamageCandidate", "PersistentFleet"}},
-		"readCheckpointDamageProjectionIn": {{"readCheckpointDamageProjection", ""}, {"claimDamageSuccessor", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentManager"}},
+		"readCheckpointDamageProjectionIn": {{"readCheckpointDamageProjection", ""}, {"lookupPreparedDamage", "PersistentFleet"}, {"claimDamageSuccessor", "PersistentFleet"}, {"fenceCheckpointDamageReceipt", "PersistentManager"}},
 		"checkpointDamageTolerance":        {{"readCheckpointDamageProjectionIn", ""}},
 		"damageTolerated":                  {{"readCheckpointAccountingProjectionIn", ""}},
 		"checkpointDamageProjectionAdmits": {{"readCheckpointDamageProjectionIn", ""}},
