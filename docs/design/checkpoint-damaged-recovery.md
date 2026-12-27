@@ -1501,8 +1501,8 @@ Only a matching stopped observation with cleanup and shutdown evidence
 for that stop may replace it. A saved proof goes directly to reporting.
 An intent alone needs a new grant for the same stop.
 
-Production wiring remains disabled pending the dedicated helper stop,
-terminal journal verification, interruption recovery and installed proof.
+Production scheduling remains disabled pending interruption recovery
+and installed proof.
 
 ### Authorized shutdown of the managed successor
 
@@ -1529,4 +1529,18 @@ fresh authorization and intact evidence. A failed sync, even with a
 readable terminal file, stays on hold. Another helper cannot infer
 success from those files. Preserve the source and both disk allocations.
 Control-plane completion remains responsible for releasing compute.
-The helper transport and restart reconciliation remain open.
+
+### Dedicated helper transport
+
+The node registers a [recovery stop client](../../internal/localhelper/runtime_checkpoint_damage_stop.go)
+on the root helper socket. Send the full accepted startup, signed grant
+and stop operation to `damage-stop`. The handler checks the local node,
+original generation and current or retained verification key. It limits
+the request context to the grant lifetime and passes the fleet a live
+trust lookup. Reject historical mode or an unsupported manager. Never
+fall back to ordinary stop or inspect.
+
+Both endpoints require the startup digest and a matching terminal
+observation with shutdown evidence for this stop. A lost reply leaves
+the node intent pending. Registration alone does not dispatch work.
+Restart reconciliation, scheduling and installed proof remain open.

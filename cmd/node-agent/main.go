@@ -237,6 +237,7 @@ func run(args []string) error {
 		}
 		return s, e
 	}, localhelper.RuntimeInspect, localhelper.RuntimeStop)
+	client.SetRuntimeDamageStop(localhelper.RuntimeDamageStop)
 	client.SetRuntimeAuthorizedStop(func(ctx context.Context, path string, command machines.Command, grant executiongrant.Grant, stopID string) (hostruntime.PersistentStatus, error) {
 		s, _, _, e := helperCall(observability, ctx, "runtime_stop", telemetry.Correlation{Operation: stopID, Machine: command.MachineID, Node: command.NodeID, Generation: command.Generation}, func(ctx context.Context) (hostruntime.PersistentStatus, error) {
 			return localhelper.RuntimeAuthorizedStop(ctx, path, localhelper.RuntimeStopRequest{Command: command, Grant: grant, StopOperationID: stopID})

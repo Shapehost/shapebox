@@ -95,8 +95,9 @@ type damageStopHelper func(context.Context, string, hostruntime.CheckpointDamage
 
 // A full shutdown has a separate budget from the short replay sweep.
 // Select the accepted result locally. An inbox command cannot supply it.
-func (c *Client) deliverDamageStop(ctx context.Context, operation string, helper damageStopHelper) error {
+func (c *Client) deliverDamageStop(ctx context.Context, operation string) error {
 	c.lifecycleMu.Lock()
+	helper := c.runtimeDamageStop
 	defer c.lifecycleMu.Unlock()
 	if helper == nil || c.cfg.HelperSocket == "" || !qualificationHex32.MatchString(operation) {
 		return errors.New("invalid recovery stop configuration")
@@ -229,4 +230,10 @@ func damageStopGrantBound(auth machines.StopAuthorization, r hostruntime.Checkpo
 	return auth.StopOperationID == stop && qualificationHex32.MatchString(stop) && stop != r.Status.OperationID && auth.Grant.Signature != "" &&
 		p == expected && qualificationHex64.MatchString(p.KeyID) && !p.IssuedAt.After(now.Add(5*time.Second)) && p.ExpiresAt.After(p.IssuedAt) &&
 		p.ExpiresAt.Sub(p.IssuedAt) <= executiongrant.MaxLifetime && now.Before(p.ExpiresAt)
+}
+
+// SetRuntimeDamageStop registers the dedicated transport without
+// scheduling recovery work or enabling ordinary stop fallback.
+func (c *Client) SetRuntimeDamageStop(helper damageStopHelper) {
+	c.setLifecycleHook(func() { c.runtimeDamageStop = helper })
 }

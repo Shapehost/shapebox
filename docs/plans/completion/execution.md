@@ -16411,3 +16411,19 @@ same-byte replacement and no adoption by a fresh helper. These are
 simulated sessions. The installed helper and restart gates stay open.
 At inspection `2ea056729` had passed the required checks with three
 additional jobs pending.
+
+### 27 December 2026 · Recovery stop transport
+
+The [helper route](../../../internal/localhelper/runtime_checkpoint_damage_stop.go)
+and node callback now carry the accepted startup and separate stop
+authority. Portable route coverage, body bounds, fuzz seeds and stop
+grant checks passed. The transport and node binding tests passed three
+runs under race. Linux amd64 helper and node tests compiled and vet
+passed for both packages, hostruntime and the node agent.
+
+Hosted Linux must still pass all five `TestDamageStopUnixTransport`
+cases with a root peer and simulated manager. Check valid delivery,
+wrong authority, an unsupported route without fallback, and swapped
+startup digest or stop identity. Scheduling, restart and installed
+qualification remain open. At inspection `2ea056729` had two jobs
+pending after required checks passed.

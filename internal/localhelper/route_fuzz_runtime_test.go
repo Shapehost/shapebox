@@ -673,3 +673,10 @@ func (f *fuzzRuntime) InspectOrdinaryResumeDisposal(context.Context, hostruntime
 	r1 = errFuzzRuntime
 	return
 }
+
+var _ runtimeDamageStopper = (*fuzzRuntime)(nil)
+
+func (f *fuzzRuntime) StopCheckpointDamageRuntime(context.Context, hostruntime.CheckpointDamageRecoveryResult, string, executiongrant.Grant, func() (string, string)) (hostruntime.PersistentStatus, error) {
+	f.reached("StopCheckpointDamageRuntime")
+	return hostruntime.PersistentStatus{}, errFuzzRuntime
+}

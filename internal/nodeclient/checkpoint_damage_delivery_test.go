@@ -143,7 +143,8 @@ func TestDamageStopDelivery(t *testing.T) {
 						return e
 					}
 				}
-				err = c.deliverDamageStop(t.Context(), v.OperationID, helper)
+				c.SetRuntimeDamageStop(helper)
+				err = c.deliverDamageStop(t.Context(), v.OperationID)
 			}()
 			s, exists, e := c.readDamageStop(r, stop)
 			if e != nil || errors.Is(err, fault) != (want.failSync != 0) || (err == nil) != (want.completions != 0) ||

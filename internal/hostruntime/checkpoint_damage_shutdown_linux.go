@@ -208,3 +208,16 @@ func (m *damageRuntimeManager) shutdownHeldDamage(ctx context.Context, root *os.
 	s.status = status
 	return nil
 }
+
+// StopCheckpointDamageRuntime requires the manager's independently
+// confirmed result. A request cannot create or adopt a process. Select
+// the key and node from helper trust on every grant check.
+func (f *PersistentFleet) StopCheckpointDamageRuntime(ctx context.Context, r CheckpointDamageRecoveryResult, id string, g executiongrant.Grant, trust func() (string, string)) (PersistentStatus, error) {
+	if trust == nil {
+		return PersistentStatus{}, ErrInvalid
+	}
+	return f.stopDamageRuntime(ctx, r, id, g, func() damageGrantTrust {
+		public, node := trust()
+		return damageGrantTrust{public, node, r.Command.Candidate.Identity.NodeGenerationSHA256}
+	})
+}
