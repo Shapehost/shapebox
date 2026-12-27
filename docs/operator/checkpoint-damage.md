@@ -243,3 +243,12 @@ plane refuses to start with a value outside the bounds.
 
 Typed damaged collection has no minimum age (Q4a), so it has no key. The D5 rule and the
 spacing act in S1 and S2; the other periods are read by the later slices named above.
+
+## Pending recovery
+
+A node that supports fencing may be unable to recover a machine.
+Current clients omit `checkpoint_damage_recovery`. Never add it manually
+to a heartbeat. The control plane requires numeric version 1 for both
+admission and preparation. A lost capability keeps an admitted operation
+pending with its reservations intact. Keep the existing assignment
+suspended and preserve its records. There is no installed launch action.

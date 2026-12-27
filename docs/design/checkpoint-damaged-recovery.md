@@ -970,3 +970,19 @@ remains disabled until dedicated delivery, grant checks, host verification,
 launch and crash recovery are available. Q10 stays an operator-only hold
 with no automated disposal. Legacy lab summaries of cold recovery alone
 cannot establish the full disk charge for a pending damage recovery.
+
+### Node preparation
+
+An authenticated node can discover its own pending recovery operation
+IDs in pages of 32 in the internal store. Advance past the last ID in
+each page even if an individual lookup fails, and restart on an empty
+page. Each lookup checks the original writer, current assignment,
+completed fence, same boot, incident cordon where applicable, capacity,
+qualification and the numeric recovery capability. It verifies the
+saved command and request under lock and returns the same identity
+after commit. Compute and the extra disk are already charged.
+
+Discovery and preparation grant no execution authority. No production
+client advertises this capability. A future grant must revalidate the
+exact operation and digest before signing. Host verification, launch,
+result handling and recovery across interruption remain open.

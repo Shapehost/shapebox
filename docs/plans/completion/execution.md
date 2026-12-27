@@ -15750,3 +15750,18 @@ pending. Neither lab was used. No tenant action or launch is enabled.
 Hosted job `161081836296` failed TestDocCitations on two installer
 references. The correction at `abc5a8bcf` also applies to the later
 branches. Await a passing docscheck before counting this as verified.
+
+### 27 December 2026 · Snapshot fixtures and recovery preparation
+
+At `d388a4624`, job `161081834745` ran all five paired marker and
+ext4 queue tests successfully. Job `161081834778` passed
+`TestSnapshotCaptureReview`. These fixtures leave installed two-host
+verification open.
+
+CKP-10 internal [node preparation](../../design/checkpoint-damaged-recovery.md#node-preparation)
+at `8f2b89980`, `88537be40`, `ac9bb2c0b` and `d06709c74` separates
+fencing from recovery capability and checks an individual operation
+after discovery. Independent static review found no blocker. Hosted
+checks are pending. The D4 and D6 fixtures exercise a single ID and
+an exhausted cursor. Crossing a full page and continuing past a held
+request still need evidence. No installed activation or lab use.
