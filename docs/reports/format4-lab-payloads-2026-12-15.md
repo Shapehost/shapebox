@@ -135,6 +135,14 @@ only comparison digests. It does not derive fault actions.
 | L06 network | `460debe64b91ab64b387c941af72b8b878371186c840415fc342de4ba3430a29` |
 | L07 memory | `26cb149359aa17c2c0a9a12d2546fb84586f0acc498343ff7fc0dd27b4d5705e` |
 
+On 27 December the revised L06 generator at `9aca0cf32` produced
+`db565068d4e6401a4796bf6bba7c5f1aaa578a44a75205617e38231456ddd105`
+in [hosted job 161034496391](https://github.com/Shapehost/shapebox/actions/runs/52080080666/job/161034496391).
+The export test stopped because this report contained only the earlier
+network digest above. The [updated comparison pins](../runbooks/lw-format4-observer-pins.md)
+cover the revised limit and interface checks. Offline comparison only.
+No dispatch is authorized.
+
 - L04 samples the current helper unit and delegated cgroup. It refuses
   redirects and differing helper PIDs across samples. Nonfinite metrics
   appear as JSON `null` and cannot satisfy a comparison. A repeated
