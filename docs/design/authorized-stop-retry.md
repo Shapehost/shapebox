@@ -713,7 +713,10 @@ one current key. The caller must serialize key rotation with publication.
 The same call must complete disk and source verification before either
 exclusive write. After each directory sync the helper reads back the new
 bytes, checks the earlier records and compares the named directory with
-its held descriptor. Disconnect after intent creation does not cancel
+its held descriptor. After the last readback sync for each write, it
+checks the original launch and shutdown records again, including their
+file identities. It also checks the session, workspace and disk ownership
+before proceeding. Disconnect after intent creation does not cancel
 the remaining barriers. An uncertain outcome keeps the unfinished
 shutdown and original owner. Generic close cannot repeat verified cleanup.
 

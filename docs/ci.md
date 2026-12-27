@@ -965,16 +965,21 @@ The [stop runner](../scripts/lab/stop-verification-joint-test.sh) builds
 the race-enabled parent before the container's 300-second timer starts.
 Before database startup, a separate invocation of the same isolated
 binary checks launch cancellation, guest drain, handoff and torn
-snapshot routes. It requires ten top-level passes and 27 subtest passes
-and rejects skips. The [restart fixture](reports/launch-cancellation-2026-12-16.md#manager-retry-after-disconnect)
+snapshot routes. It requires the named cases in the runner, including
+four cgroup cancellation boundaries, and rejects skips. The [restart fixture](reports/launch-cancellation-2026-12-16.md#manager-retry-after-disconnect)
 stops at profile validation.
 
-The stop runner rejects skips and requires all 40 disk sync cases and
-five joint approval cases. The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
-must leave all five stops pending with reservations held. In addition
-to `verified`, `interrupted_work` and `failed_route_sync`, it requires
-`rollback_before_ack` and `lost_commit_ack`. Both require an empty
-approval on error and a successful retry on the same live challenge.
+The stop runner rejects skips in disk sync, publication and joint approval.
+At each publication readback it tests a replaced shutdown request, a
+replaced launch record and a disk mode change. Each must preserve the
+unfinished shutdown and prevent another cleanup attempt.
+
+The [approval fixture](design/authorized-stop-retry.md#one-approval-across-processes)
+requires ten outcomes. Only `completed` delivers the terminal and releases
+compute. The other cases keep the stop pending and reservations held.
+A fresh helper must read the journal after process exit following intent
+or terminal publication. Both `rollback_before_ack` and `lost_commit_ack`
+require an empty approval on error and a successful retry on the same live challenge.
 The fixture cancels one attempt after syncing the work directory and fails another at the
 final fleet directory sync. Each must refuse replay under a live context. LNX-24 still needs
 installed recovery and a durable terminal result after interruption.

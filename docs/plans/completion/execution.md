@@ -15288,3 +15288,24 @@ driver drops a connection after cancellation. A deterministic test
 covers direct and wrapped connection errors, a live caller and a genuine
 capacity refusal. The PostgreSQL timing and zero-row assertions remain
 unchanged. Hosted regression results are pending.
+
+### 27 December 2026 · Stop journal readback and restored cold starts
+
+At `3c6522cbf` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/52067968442/job/160995922010)
+passed all ten joint approval cases. The log confirms a fresh helper
+verified each journal after exit following intent and terminal publication.
+Cgroup cancellation passed before setup and at the memory, CPU and PID
+limits. These fixtures do not establish installed recovery.
+
+At `d21864585` the [private stop method](../../design/authorized-stop-retry.md#private-publication-exercise)
+rechecks ownership after both readback barriers. Six new cases change the
+shutdown request, launch record or disk mode after a successful sync.
+Both Linux runners require each named pass. Public retry stays disabled.
+
+At `29d695484` and `955f5b8ef` local and publication restore fixtures
+compare the restart admission, running machine and inbox command.
+Generation two must have a fresh assignment and operation while retaining
+the original disk owner and command digest. The qualified node generation
+may change. Guest identity, boot and both marker checks still apply.
+Hosted regressions are pending. The [independent restore](../../runbooks/lw18-two-host-lab.md#m4-02-installed-restore-evidence)
+requires separate source power and target evidence.
