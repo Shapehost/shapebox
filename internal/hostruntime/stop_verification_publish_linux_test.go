@@ -21,7 +21,7 @@ func TestStopVerificationPublish(t *testing.T) {
 	for _, name := range []string{
 		"exact", "missing_key", "other_grant_key", "other_approval_key", "wrong_stop", "wrong_generation",
 		"early_grant", "early_approval", "key_drift", "closed", "canceled", "expired", "cancel_intent",
-		"rewrite_intent", "rewrite_terminal",
+		"rewrite_intent", "rewrite_terminal", "intent_readback", "terminal_readback",
 		"stale_session", "lost_lock", "displaced_intent", "displaced_terminal",
 		"replace_intent", "replace_prior_intent", "replace_terminal",
 		"intent_create", "intent_write", "intent_fsync", "intent_dirfsync",
@@ -86,7 +86,7 @@ func TestStopVerificationPublish(t *testing.T) {
 				previous := durableHook
 				defer func() { durableHook = previous }()
 				var replacement *persistentSession
-				var stage string
+				var stage, readback string
 				var injected, workspace, replay bool
 				var completed []string
 				durableHook = func(op durableOp) error {
@@ -107,12 +107,28 @@ func TestStopVerificationPublish(t *testing.T) {
 							time.Sleep(executiongrant.MaxLifetime)
 						}
 					}
+					if op.Done && op.Kind == "fsync" {
+						switch op.Label {
+						case "read:" + s.id + ".stop-intent.json":
+							if len(completed) == 4 {
+								readback = "intent_readback"
+							}
+						case "read:" + s.id + ".stopped.json":
+							if len(completed) == 8 {
+								readback = "terminal_readback"
+							}
+						}
+					}
 					switch op.Label {
 					case "exclusive:" + s.id + ".stop-intent.json":
 						stage = "intent"
 					case "exclusive:" + s.id + ".stopped.json":
 						stage = "terminal"
 					case "dir:" + persistentJournalName:
+						if stage == "" && op.Kind == "dirfsync" && !op.Done && readback == name {
+							injected = true
+							return unix.EIO
+						}
 						if stage == "" || op.Kind != "dirfsync" {
 							return nil
 						}
@@ -205,9 +221,9 @@ func TestStopVerificationPublish(t *testing.T) {
 					}
 				}
 				switch name {
-				case "rewrite_intent", "stale_session", "lost_lock", "displaced_intent", "replace_intent":
+				case "intent_readback", "rewrite_intent", "stale_session", "lost_lock", "displaced_intent", "replace_intent":
 					want = 4
-				case "rewrite_terminal", "displaced_terminal", "replace_terminal", "replace_prior_intent":
+				case "terminal_readback", "rewrite_terminal", "displaced_terminal", "replace_terminal", "replace_prior_intent":
 					want = 8
 				}
 				if want > 0 && !injected {
