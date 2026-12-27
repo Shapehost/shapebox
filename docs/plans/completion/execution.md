@@ -15595,3 +15595,22 @@ explains how to handle mismatches. Hosted PostgreSQL verification of
 The first test changes the query projection without altering retained
 records. It also checks a valid command for a different assignment, a
 stale epoch and exact receipt replay. Cold restart remains open.
+
+### 27 December 2026 · Restore history and disk preservation
+
+The [PostgreSQL machines job](https://github.com/Shapehost/shapebox/actions/runs/52084377929/job/161048346550)
+on test merge `ad5c645` passed the journal hold test, then failed
+`TestPublicationRestoreFailureAfterUserAbort`. Migration 0112 protects
+the restore aggregate referenced by the four recorded attempts. The
+test tried to delete that aggregate. At `87ab41b83` the test checks all
+four retained IDs and classes after a late report. A separate restore
+starts with no prior failures and must retain no reports after abort.
+Both named results await [replacement CI](https://github.com/Shapehost/shapebox/actions/runs/52094820891/job/161081836531).
+
+CKP-10 at `b5e3f9730` and `90e547632` checks [disk preservation reports](../../operator/checkpoint-damage.md#checking-a-disk-preservation-report)
+against the pinned manifest and validates stored fence summaries. Hosted
+execution is pending for seven published-store cases at `dba165ce1` and
+the PostgreSQL challenge and legacy fence case at `57ba50882`. A valid
+report still requires a separate restart decision, fence verification,
+source rehash and clone verification before launch. No launch or disposal
+is enabled here.

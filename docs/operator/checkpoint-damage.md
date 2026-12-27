@@ -53,6 +53,21 @@ logs `checkpoint_damage_probe` with `outcome=observed` and the class, or
 The diagnosis never changes the delivery's result, the machine, the checkpoint or any
 hold.
 
+### Checking a disk preservation report
+
+The helper prefers the source owner's complete pair. When it cannot use
+that pair, the control plane checks both checkpoint disk observations
+against the pinned manifest before reporting that disk data survived.
+Both files must be distinct, regular, owned by root, mode 0600 and have
+one link. Each size and digest must match. When publication records
+exist, both file identities must also match those records. A legacy D6
+observation supplies only the expected sizes and digests. Never recreate
+missing publication records. D4 and D7 allow only the source owner's pair.
+
+A contradictory fallback report is invalid. The node can send a corrected
+report while the same challenge remains valid. Preserve the records and
+holds. A preservation notice alone gives no authority to restart.
+
 ### Large disks
 
 A diagnosis hashes every publication object and the source owner's disk pair in full,
