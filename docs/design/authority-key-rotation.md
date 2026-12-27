@@ -920,10 +920,10 @@ Items marked **[security design]** decide security properties.
    default to `compromised`, or require the flag? A restore after a compromise that omits it
    keeps the source key as a verify-only retired key. (b) The CP derives that retired key from
    the receipt, so a later suspicion of the source key cannot be acted on by editing
-   `execution_retired_public_keys`; today only a hand edit of the protected receipt drops it.
+   `execution_retired_public_keys`; the protected receipt must change.
    Is a supported way to change the disposition needed? **Decided 2026-12-05 (K5):** (a) the
    flag is required, with no default (built: a fenced restore without it refuses before it
-   reads anything, and the refusal lists both choices); (b) yes, as a later slice.
+   reads anything, and the refusal lists both choices); (b) yes, as a later slice. The [offline procedure](../runbooks/disaster-recovery.md#suspected-source-signer-after-fenced-restore) prepares a one-way change for independent review.
 6. **[security design] Takeover follow-up.** Must a takeover be followed by a rotation of both
    keys, and within what deadline? Is it enforced (the CP refuses new enrollments after the
    deadline) or alerted only (proposed)? **Decided 2026-12-05 (K4): alert only.** K6 reports retained

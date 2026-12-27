@@ -16682,3 +16682,14 @@ and a receipt as the sole source of a retired public key. The
 [restore procedure](../../runbooks/disaster-recovery.md) explains the
 operator inputs. Installed rotation, independent custody and release of
 the receipt pins remain open.
+
+### 27 December 2026 · OPS-05 source signer disposition after restore
+
+The separate-cluster PostgreSQL 16.16 race fixture ran the
+[offline command](../../runbooks/disaster-recovery.md#suspected-source-signer-after-fenced-restore)
+against a pinned retained receipt. The control plane refused the new path
+with the old pin and refused a configuration listing the suspect key.
+With the new pin and the key excluded, it verified the restored database
+and reached TLS readiness. Unit tests checked preservation of both files
+and unrelated retired keys. This synthetic review exercised no production
+receipt, granted no approval and changed no installed trust.

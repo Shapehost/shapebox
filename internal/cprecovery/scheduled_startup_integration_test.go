@@ -134,7 +134,7 @@ type startupTiming struct {
 	refusalChecks                                      time.Duration
 }
 
-func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config, disposition string) startupTiming {
+func scheduledStartup(t *testing.T, binary, recovery string, fresh restoreTarget, db *sql.DB, prior scheduledSourceNode, floor, attempt int, priorReceipt config.Config, disposition string) startupTiming {
 	t.Helper()
 	cfg, roots, now := prepareScheduledStartup(t, fresh)
 	refusalStart := time.Now()
@@ -277,6 +277,34 @@ func scheduledStartup(t *testing.T, binary string, fresh restoreTarget, db *sql.
 		enrolled = time.Now()
 	})
 	checked := time.Now()
+	if attempt == 1 {
+		t.Run("source_compromise", func(t *testing.T) {
+			candidate := filepath.Join(privateDir(t), "review.json")
+			result, err := exec.CommandContext(t.Context(), recovery, "prepare-source-key-compromise", "--config", fresh.configPath, "--output", candidate).Output()
+			var change SourceKeyChange
+			if err != nil || strictJSON(result, &change) != nil || change.PreviousSHA256 != cfg.RecoveryReceiptSHA256 {
+				t.Fatal("receipt preparation", err)
+			}
+			next := cfg
+			next.RecoveryReceiptFile = candidate
+			refuseScheduledStartup(t, binary, next, scheduledReceiptRefusal)
+			next.RecoveryReceiptSHA256 = change.ProposedSHA256
+			r, err := LoadConfiguredReceipt(next)
+			if err != nil || r.SourceExecutionKey != SourceExecutionKeyCompromised || r.CheckDatabase(t.Context(), db) != nil {
+				t.Fatal("replacement receipt", err)
+			}
+			bad := next
+			bad.ExecutionRetiredPublicKeys = []string{r.SourceKeys.ExecutionSigningPublicKey}
+			refuseScheduledStartup(t, binary, bad, warning+"control plane failed: restored installation retired execution keys conflict with the restore receipt\n")
+			path := filepath.Join(privateDir(t), "reviewed.json")
+			raw, err := json.Marshal(next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeSecret(t, path, raw)
+			probeScheduledStartup(t, binary, path, next, roots, time.Now(), floor, func(context.Context, *http.Client, *http.Transport) {})
+		})
+	}
 	t.Run("ca_switch_"+strconv.Itoa(attempt), func(t *testing.T) {
 		scheduledCASwitch(t, binary, fresh, db, prior, original, floor, warning)
 	})

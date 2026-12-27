@@ -267,9 +267,9 @@ latency but not the bytes.
    Without the flag, or with any other value, the restore refuses at once,
    before it opens a backend or reads the backup, with
    `fenced restore requires --source-execution-key: retained (…) or
-   compromised (…)`. There is no supported command for changing
-   the disposition after restore (K5 Q5b). An authorized change to the
-   protected receipt requires separate review and an updated pin. A
+   compromised (…)`. For later suspicion of a retained key, use
+   [the offline receipt procedure](#suspected-source-signer-after-fenced-restore).
+   Changing the receipt requires separate review and an updated pin. A
    takeover adds `--keys /CUSTODY/keys-....bundle --wrapping-key
    /CUSTODY/wrapping.key --attestation FILE` and takes no
    `--source-execution-key`.
@@ -842,3 +842,38 @@ A fenced target must exclude both source CAs, even after re-signing.
 The retained disposition adds only the immediate source execution signer.
 Review any older verification history separately before configuring it
 within the four-key limit. Never add a compromised key.
+
+## Suspected source signer after fenced restore
+
+Use this procedure only for a completed fenced v2 restore that retained
+the original execution signer. The command prepares a new receipt with
+`source_execution_key` changed from `retained` to `compromised`. It cannot
+reverse that decision, rotate an active signer or repair a lost receipt.
+
+1. Keep the installation offline. Preserve its configuration, protected
+   receipt and original independently verified SHA-256 pin. Stop if that
+   evidence is missing. Identify work that still relies on grants signed by
+   the source. Those grants will fail verification after the change.
+2. Use a protected copy of the installation configuration for review.
+   If the source public key is explicitly listed in
+   `execution_retired_public_keys`, remove only that entry from the copy.
+   The original receipt still adds it until the replacement takes effect.
+3. On the stopped target, choose a new protected output path and run
+
+   ```sh
+   control-plane-recovery prepare-source-key-compromise \
+     --config /REVIEW/server.json --output /REVIEW/compromised.json
+   ```
+
+4. Have a separate reviewer check the source execution key ID against the
+   incident record, compare the two receipt hashes with the command output
+   and check that only the disposition changed in the decoded receipts.
+   Preparation checks local keys and receipt data. It leaves the database,
+   installed configuration and original receipt untouched. If output fails,
+   preserve any new file and investigate before proceeding.
+5. After approval, install the reviewed configuration with the new
+   `recovery_receipt_file` and matching `recovery_receipt_sha256` together.
+   Keep the source out of the configured retired keys. Verify normal startup,
+   migration history, readiness and a new backup with refreshed custody
+   evidence before reopening access. On failure stay offline. Preserve
+   both receipts and never restore trust in the suspect signer.
