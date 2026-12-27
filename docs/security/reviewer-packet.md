@@ -32,17 +32,17 @@ outcomes in the [findings register](findings-register.md), the
    - the multi-generation reboot contract, Q1–Q11
      (`docs/design/multi-generation-reboot-contract.md:1112-1130`). Its steps 3
      and later must not merge without them (`:3`);
-   - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6 and Q8
-     (`docs/design/checkpoint-damaged-recovery.md:522-603`; brief S5): the
-     owner decided all four (Q6 on 2026-12-05; Q3, Q5 and Q8 on 2026-12-06),
+   - damaged-checkpoint recovery, CKP-10 Q3, Q5, Q6, Q8 and Q10
+     (`docs/design/checkpoint-damaged-recovery.md:522-625`; brief S5): the
+     owner decided all five (Q6 on 5 December 2026, Q3, Q5 and Q8 on 6 December, Q10 on 27 December),
      so the reviewer confirms or reopens each answer. Q3: a second, distinct
      platform administrator confirms the destructive D4 and D7 disposals.
      Q5: a D4 or D7 opens a security incident and puts the node into
      maintenance mode, while a cold restart from the source owner's pair
      stays allowed. Q6: no old-boot cold recovery until the reboot contract
      review. Q8: a content match authenticates existing checkpoints; a
-     disk-seal digest for new ones is a later slice. Only Q10 (a damaged
-     ownership journal) is still open;
+     disk-seal digest for new ones is a later slice. Q10 requires a separate operator-only hold
+     for a damaged ownership journal with no automated disposal. Preserve existing records and holds.
    - the audit log's security questions (brief K8, `docs/decisions-brief.md:227`;
      [design](../design/audit-log.md)).
 3. A second look at all accepted risks in the live register (§6 below),
@@ -177,7 +177,7 @@ That decision resolves only the separate gateway clause of M7-06.
 **[SEC] decisions in the decisions brief.** The owner decides them. Reviewer
 input is requested where a design asks for it. On 2026-12-05 the owner decided
 all of them as the brief recommends, and S5 Q3, Q5 and Q8 on 2026-12-06
-("Accept all three (Recommended)"); no shared sign-in provider has been chosen. Confirm the preview
+("Accept all three (Recommended)"). The owner decided S5 Q10 on 2026-12-27. No shared sign-in provider has been chosen. Confirm the preview
 site separately for each deployment that enables previews.
 
 | Brief entry | IDs | Line |
@@ -191,7 +191,7 @@ site separately for each deployment that enables previews.
 | K7 Anti-rollback policy | REL-05 Q1–Q6 | `docs/decisions-brief.md:219` |
 | K8 Audit log security design ([Q3b scope confirmed on 14 December 2026](../design/audit-log.md#44-personal-data-and-gdpr-style-deletion)) | SEC-07 Q1b, Q2, Q3, Q3b, Q5, Q8, Q11, Q12 | `docs/decisions-brief.md:227` |
 | S1 Object store contract | D-05, SEC-03, SEC-04, SNP-02, SNP-04, SNP-06/13 Q1 | `docs/decisions-brief.md:242` |
-| S5 Damaged checkpoint security questions (decided 2026-12-05/06) | CKP-10 Q3, Q5, Q6, Q8 | `docs/decisions-brief.md:258` |
+| S5 Damaged checkpoint security questions (decided 5, 6 and 27 December 2026) | CKP-10 Q3, Q5, Q6, Q8, Q10 | `docs/decisions-brief.md:258` |
 | N1 Guest egress model | SEC-06, SEC-25 | `docs/decisions-brief.md:283` |
 | N3 Interrupted-create safety rules | LNX-18, LNX-19, CKP-02 Q2 | `docs/decisions-brief.md:292` |
 | N4 Preview domain checklist | SEC-08, D-04, BRW-01 | `docs/decisions-brief.md:299` |
@@ -284,7 +284,7 @@ This extends the tracker's milestone sign-off template
 - Commands, test names and run IDs, and the observed results:
 - §8 checklist, one line per item: confirmed / changed / rejected, with reason:
 - Reboot contract Q1–Q11: answer for each, or "deferred" with the blocked step:
-- CKP-10 Q3, Q5, Q6, Q8 (decided by the owner): confirm or reopen each:
+- CKP-10 Q3, Q5, Q6, Q8, Q10 (decided by the owner): confirm or reopen each:
 - Audit log security questions (brief K8): answer for each:
 - Accepted risks (all IDs in §6, reconciled against the reviewed register):
   confirm / reopen per row, or per group with the exceptions listed:

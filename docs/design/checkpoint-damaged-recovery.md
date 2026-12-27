@@ -1,7 +1,7 @@
 # Damaged checkpoint recovery and operator disposal (design, CKP-10)
 
 Status: **Accepted, in progress.** Slices S0, S1 and S2 are built (§7.3). Every §6 question
-except Q10 is decided by the owner (2026-12-04 to 2026-12-06, §6); a **HUMAN** mark below
+has an owner decision (2026-12-04 through 2026-12-27). A **HUMAN** mark below
 names a point that one of those answers now settles. Q2 removes slice S7 for beta.
 
 Base: `codex/network-retention-integration` at `3a9bf087`.
@@ -519,7 +519,7 @@ outside the owner root, no grant secrets and no CKP-12 messages.
 
 ## 6. Questions for the human owner
 
-Q3, Q5, Q6 and Q8 are **security-design decisions**: they set who may destroy evidence,
+Q3, Q5, Q6, Q8 and Q10 are **security-design decisions**: they set who may destroy evidence,
 what a tamper signal triggers, and which bytes may boot a tenant's machine. Q1, Q2, Q4
 and Q7 are product, retention and accounting decisions.
 
@@ -528,7 +528,7 @@ and Q7 are product, retention and accounting decisions.
 [CKP-101](../security/findings-register.md#ckp-101)), and Q6 the same day (brief S5,
 batch C). Q3, Q5 and Q8 were decided on 2026-12-06 ("Accept all three (Recommended)",
 brief S5), and Q4(e) the same day ("3 diagnoses, 10 min apart (Recommended)"). Q9 was
-decided on 2026-12-04. Q10 is open. Each answer follows its question below. The Q4
+decided on 2026-12-04. The owner decided Q10 on 2026-12-27. Each answer follows its question below. The Q4
 periods are control-plane configuration with the decided values as defaults
 ([checkpoint damage](../operator/checkpoint-damage.md#configuration)).
 
@@ -621,8 +621,8 @@ periods are control-plane configuration with the decided values as defaults
    paths are those of §3.2 (cold restart from an authentic pair, or operator disposal). For the
    same reason Q8's content-only authentication of a D6 checkpoint copy would also cover a new
    checkpoint whose record was deleted; the diagnosis cannot tell them apart either.
-10. **Damaged ownership journal** (S0 finding). `.ownership.json` damage has no class in §1.2.
-    Should it be a class of its own (operator only), or part of D7?
+10. **Damaged ownership journal** (S0 finding). How should Shapebox handle damage to `.ownership.json`?
+    **Decided 2026-12-27.** Use a separate operator-only hold outside D7 with no automated disposal. Preserve existing records and storage holds. This decision authorizes no deletion or release.
 
 ## 7. Rollout
 
