@@ -15131,3 +15131,13 @@ or recovery. CI requires the connection identity test and each refusal
 case to pass. S20 at `d8d25b4c2` requires a matching owner generation
 and transport opening result for masked HTTP and WebSocket denials.
 Hosted checks, installed recovery and installed revocation remain open.
+
+### 27 December 2026 · Observer age check
+
+The [Python job](https://github.com/Shapehost/shapebox/actions/runs/52068584043/job/160997903209)
+at `b97ce7b1b` measured 94 seconds on both attempts. The pinned fixture
+replaces the fractional second with `.123456789`, which can advance the
+timestamp and leave the measured age below the 95-second minimum.
+At `07d908919` the CI launcher delays just that test when setup would
+start near a second boundary. Scheduling can still delay setup further.
+Hosted confirmation is pending. No installed qualification is inferred.
