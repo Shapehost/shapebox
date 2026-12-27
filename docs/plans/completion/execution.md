@@ -16033,3 +16033,21 @@ At `699917364` all five required checks passed. Unit job
 resume mismatch cases, four cleanup rejection cases and checkpoint
 ordering by ID. These are Android driver fixtures. Installed recovery
 and the 100-cycle run still require matching artifacts and capacity.
+
+### 27 December 2026 · Applying a damage startup once
+
+All five required checks passed on `f712de1b6`. Job `161081854310`
+passed docscheck, `161081854302` ran 41 boot timing tests without skips
+or listed failures and `161081854368` passed the interaction latency
+client package. These do not supply installed timing measurements.
+On `b724a3f0b` 23 checks succeeded and CI infrastructure acceptance
+was skipped.
+
+At `03c212f31` the [private transaction](../../design/checkpoint-damaged-recovery.md#applying-an-accepted-startup-once)
+binds the successor to an accepted generation. Review found that the
+first version could accept a stale running interval and refuse history
+after revocation. Revision `693a2bd85` requires interval advancement
+and separates first admission from replay. Static review passed.
+Hosted checks are pending for rollback, an ambiguous commit, concurrent
+retries, observation time, redacted outcome and retained charges.
+No production caller or installed startup is claimed.

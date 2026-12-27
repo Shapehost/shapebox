@@ -1161,6 +1161,25 @@ recovery. The result is valid only inside that transaction.
 
 The generic dispatcher excludes damage recovery operations even if
 the assignment is pending without a command receipt. Its redacted
-request event cannot reconstruct the private command. Applying the
-successor, recording its running interval and observation, and supporting
-later stops and cleanup still require dedicated handling.
+request event cannot reconstruct the private command. The private
+transaction below is still disconnected from live delivery.
+
+### Applying an accepted startup once
+
+[Startup reconciliation](../../internal/machines/checkpoint_damage_apply.go)
+serializes retries on the node. First application requires the held
+lineage and an accepted qualification on the current Ready generation.
+One transaction inserts the successor incarnation and command receipt,
+advances the machine and running interval, records the startup observation
+and completes the operation with a redacted event. The observation
+uses the original completion time. The checkpoint remains fenced and
+the project keeps both disk charges and the compute reservation.
+
+After a lost acknowledgement, retry the same operation and recovery
+digest. Compare the durable incarnation, command receipt, observation,
+report hash and public outcome. A historical replay never advances
+the running interval or refreshes liveness. A revoked node cannot gain
+a new incarnation. Existing accepted history remains readable.
+
+Production dispatch stays disabled pending helper launch, interruption
+recovery and dedicated handling for observations, stop and cleanup.
