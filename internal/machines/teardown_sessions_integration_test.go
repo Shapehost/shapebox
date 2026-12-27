@@ -164,7 +164,7 @@ func TestTeardownApprovalSessions(t *testing.T) {
 						t.Fatal("sealed one approval round twice")
 					}
 				}
-				out, err := s.releaseTeardownExport(request, pins, review, pair)
+				out, window, err := s.releaseTeardownExportWindow(request, pins, review, pair)
 				if name == "fresh_pair" {
 					if err != nil || out == nil || !bytes.Equal(out.Body, candidate.Body) || !bytes.Equal(out.Signature, candidate.Signature) {
 						t.Fatal("fresh approvals failed to release original inventory", err)
@@ -179,7 +179,7 @@ func TestTeardownApprovalSessions(t *testing.T) {
 					}
 					return
 				}
-				if out != nil || !errors.Is(err, ErrUnauthorized) {
+				if out != nil || window != (teardownReleaseWindow{}) || !errors.Is(err, ErrUnauthorized) {
 					t.Fatal("expected refusal before disclosure", err)
 				}
 				var clean bool
@@ -410,6 +410,37 @@ func TestTeardownSessionHandoff(t *testing.T) {
 				if !changedScope {
 					t.Fatal("missing paired submissions before independent drift")
 				}
+				// Neither the five-minute inventory nor the ordinary reader's
+				// 30-second budget may extend the administrators' approval.
+				// Observe the exact bound at the successor without sleeping.
+				var limit time.Time
+				if review.paired {
+					err := s.db.QueryRowContext(ctx, `UPDATE auth_sessions SET expires_at=clock_timestamp()+interval '2 minutes'
+ WHERE id=$1 RETURNING expires_at`, admins.principals[1].SessionID).Scan(&limit)
+					if err != nil {
+						t.Fatal(err)
+					}
+					admins.principals[1].ExpiresAt = limit
+				} else {
+					var created time.Time
+					if err := s.db.QueryRowContext(ctx, "SELECT created_at FROM auth_sessions WHERE id=$1", admins.principals[0].SessionID).Scan(&created); err != nil {
+						t.Fatal(err)
+					}
+					limit = time.Now().Add(25 * time.Second).Round(0)
+					admins.requests[0] = WithTeardownApprovalAge(admins.requests[0], limit.Sub(created))
+				}
+				fetch := authority.Fetch
+				successorSeen := false
+				authority.Fetch = func(step context.Context, node string, nonce [32]byte) (teardownAssignmentAnchor, []byte, error) {
+					head, sig, err := fetch(step, node, nonce)
+					if err == nil && head.Seq == tip.Seq+1 {
+						successorSeen = true
+						if deadline, ok := step.Deadline(); !ok || !deadline.Equal(limit) {
+							t.Fatalf("successor deadline %v, want %v", deadline, limit)
+						}
+					}
+					return head, sig, err
+				}
 				request = withTeardownApprovalReview(request, review)
 				if history == "authorized" {
 					signed, err := s.reviewTeardownJournal(request, source, sign, time.Now)
@@ -425,6 +456,9 @@ func TestTeardownSessionHandoff(t *testing.T) {
 					if err != nil || out == nil {
 						t.Fatal("session assignment handoff", err)
 					}
+				}
+				if !successorSeen {
+					t.Fatal("handoff skipped the committed successor")
 				}
 				if calls != 1 {
 					t.Fatal("unexpected administrator review count", calls)

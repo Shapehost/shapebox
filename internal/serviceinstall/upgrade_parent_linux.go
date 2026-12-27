@@ -117,24 +117,53 @@ func (l *installedLifetime) exchangeChild(binary *os.File, args []string, input 
 	return raw, nil
 }
 
+// The grant's first ownership check can run arbitrary owner code. Keep the
+// borrowed socket, signer and directory handles, but detach public trust
+// before that check. No issuer, catalog or service operation runs here.
+type installedParent struct {
+	life     *installedLifetime
+	input    installedObservationInput
+	listener UpgradeListener
+}
+
+func newInstalledParent(owner context.Context, scope upgradeLaunchScope, grant *upgradeLaunchGrant, observation string, input installedObservationInput, listener UpgradeListener) (*installedParent, error) {
+	var evidence upgradePlanEvidence
+	if upgradeReviewExpired(owner) || input.stages != nil || input.protected == nil || input.catalog.NodeID != scope.node ||
+		len(observation) > 128<<10 || hash([]byte(observation)) != scope.observation || decode([]byte(observation), &evidence) != nil ||
+		input.trustDigest(evidence.Installed.NodeCA.SHA256) == "" {
+		return nil, ErrRecoveryRequired
+	}
+	input = input.cloneTrust()
+	pinned, err := pinObservationListener(owner, listener, input.enrolled)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	life, err := newInstalledLifetime(owner, scope, grant)
+	if err != nil {
+		return nil, ErrRecoveryRequired
+	}
+	return &installedParent{life: life, input: input, listener: pinned}, nil
+}
+
 // The independent owner retains the grant, listener and image through
 // return. No command handler is registered until both sides are provisioned.
 func launchInstalledUpgrade(owner context.Context, binary *os.File, grant *upgradeLaunchGrant, reviewed, plan, observation string, forward time.Time, input installedObservationInput, protect func(context.Context, bool) error, listener UpgradeListener, ready func(context.Context) error) (terminal upgradegrant.Terminal, result error) {
 	scope, err := installedLaunchScope(reviewed, plan, observation, forward)
-	if err != nil || ready == nil || protect == nil || input.protected == nil || input.stages != nil {
+	if err != nil || ready == nil || protect == nil {
 		return terminal, ErrRecoveryRequired
 	}
-	l, err := newInstalledLifetime(owner, scope, grant)
+	parent, err := newInstalledParent(owner, scope, grant, observation, input, listener)
 	if err != nil {
 		return terminal, ErrRecoveryRequired
 	}
+	l := parent.life
 	defer func() {
 		if l.Close() != nil || upgradeReviewExpired(owner) || !time.Now().Before(scope.forward) {
 			terminal, result = upgradegrant.Terminal{}, ErrRecoveryRequired
 		}
 	}()
 	raw, err := l.exchangeChild(binary, []string{"installed-upgrade-child"}, scope.ticket(), func(ctx context.Context, peer installedStagePeer) error {
-		return serveInstalledObservations(ctx, peer, reviewed, plan, observation, input, protect, listener, ready)
+		return serveInstalledObservations(ctx, peer, reviewed, plan, observation, parent.input, protect, parent.listener, ready)
 	})
 	if err != nil {
 		return terminal, ErrRecoveryRequired

@@ -27,8 +27,17 @@ type upgradeAcknowledgements struct {
 // any checkpoint. An independent review of the exact Plan bytes and the
 // locked history and host checks must still follow.
 func (w upgradeIssuerWitness) projectNext(ctx context.Context, s upgradeCurrentSource, pin upgradeReleasePin, grant, observation string, ack upgradeAcknowledgements, clock func() time.Time) (upgradeProposal, error) {
+	return w.buildUpgradeProjection(ctx, s, pin, grant, observation, ack, clock, time.Time{})
+}
+
+// A live projection must finish within both authority windows. Historical
+// reconstruction checks the recorded instant only and returns no live clock.
+func (w upgradeIssuerWitness) buildUpgradeProjection(ctx context.Context, s upgradeCurrentSource, pin upgradeReleasePin, grant, observation string, ack upgradeAcknowledgements, clock func() time.Time, recorded time.Time) (upgradeProposal, error) {
 	var zero upgradeProposal
-	if upgradeReviewExpired(ctx) || clock == nil || len(grant) > maxJSON || len(observation) > 128<<10 ||
+	if (clock == nil && recorded.IsZero()) || (clock != nil && !recorded.IsZero()) {
+		return zero, ErrRecoveryRequired
+	}
+	if upgradeReviewExpired(ctx) || len(grant) > maxJSON || len(observation) > 128<<10 ||
 		len(s.Initial.RuntimeTrust) > maxJSON || !upgradeID.MatchString(s.NodeID) || len(s.Witness) != ed25519.PublicKeySize || len(w.Key) != ed25519.PublicKeySize ||
 		len(pin.ManifestSHA256) != 64 || !validHash(pin.ManifestSHA256) || len(pin.PublisherID) != 64 || !validHash(pin.PublisherID) {
 		return zero, ErrRecoveryRequired
@@ -56,7 +65,11 @@ func (w upgradeIssuerWitness) projectNext(ctx context.Context, s upgradeCurrentS
 	if !roles.independent(ctx) || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
-	start := clock().Round(0)
+	timer := upgradeReviewClock{clock: clock}
+	start := recorded
+	if clock != nil {
+		start = timer.sample()
+	}
 	raw := []byte(grant)
 	a, err := verifyUpgradeAuthorization(raw, e.RuntimeTrust, s.NodeID, start)
 	if err != nil || a.ManifestSHA256 != pin.ManifestSHA256 || e.Host.ObservedAt.After(start) || upgradeReviewExpired(ctx) {
@@ -93,7 +106,10 @@ func (w upgradeIssuerWitness) projectNext(ctx context.Context, s upgradeCurrentS
 	if err != nil || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
-	end := clock().Round(0)
+	end := recorded
+	if clock != nil {
+		end = timer.sample()
+	}
 	if end.Before(start) || upgradeReviewExpired(ctx) || validateUpgradePlanAuthority(b, raw, e, end) != nil {
 		return zero, ErrRecoveryRequired
 	}
@@ -103,7 +119,13 @@ func (w upgradeIssuerWitness) projectNext(ctx context.Context, s upgradeCurrentS
 	if err != nil || upgradeReviewExpired(ctx) {
 		return zero, ErrRecoveryRequired
 	}
-	return upgradeProposal{Plan: string(plan), Observation: observation, Clock: clock, Review: review}, nil
+	proposal := upgradeProposal{Plan: string(plan), Observation: observation, Clock: clock, Review: review}
+	// Include archive verification, both clock calls and sealing even
+	// when the supplied wall clock stalls. Keep CreatedAt reproducible.
+	if clock != nil && timer.check(ctx, a.ExpiresAt, e.CertificateExpires) != nil {
+		return zero, ErrRecoveryRequired
+	}
+	return proposal, nil
 }
 
 const maxUpgradeReview = 128 << 10
