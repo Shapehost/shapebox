@@ -18,6 +18,7 @@ func TestBrowserVersionEvidence(t *testing.T) {
 		"manifest-trailer", "duplicate-file", "duplicate-field", "wrong-case",
 		"wrong-package", "malformed-version", "extra-file", "large-manifest",
 		"novnc-version", "novnc-source", "dot-alias", "parent-alias", "sibling-payload",
+		"no-patch", "duplicate-patch", "other-patch", "missing-payload", "blank-description", "wrong-upstream-hash", "wrong-patched-hash",
 		"duplicate-provenance", "provenance-trailer", "multiple-pako", "partial-pako", "large-pako",
 		"bare-pako", "wrong-upstream", "missing-period", "prefixed-pako",
 	} {
@@ -79,7 +80,8 @@ func TestBrowserVersionEvidence(t *testing.T) {
 				writeTree(t, dir, map[string]string{"extra.js": read("xterm.js")})
 			case "large-manifest":
 				manifest += strings.Repeat(" ", limit+1-len(manifest))
-			case "novnc-version", "novnc-source", "dot-alias", "parent-alias", "sibling-payload":
+			case "novnc-version", "novnc-source", "dot-alias", "parent-alias", "sibling-payload",
+				"no-patch", "duplicate-patch", "other-patch", "missing-payload", "blank-description", "wrong-upstream-hash", "wrong-patched-hash":
 				var prov novncProvenance
 				if err := json.Unmarshal([]byte(provenance), &prov); err != nil {
 					t.Fatal(err)
@@ -87,6 +89,22 @@ func TestBrowserVersionEvidence(t *testing.T) {
 				// Each extra name resolves to real fixture bytes with a matching
 				// digest, but no such name occurs in the noVNC inventory.
 				switch scenario {
+				case "no-patch":
+					prov.LocalPatches = nil
+				case "duplicate-patch":
+					prov.LocalPatches = append(prov.LocalPatches, prov.LocalPatches[0])
+				case "other-patch":
+					prov.LocalPatches[0].File = "LICENSE.txt"
+					prov.LocalPatches[0].PatchedSHA256 = prov.Files["LICENSE.txt"]
+				case "missing-payload":
+					prov.LocalPatches[0].File = "missing.js"
+					prov.LocalPatches[0].PatchedSHA256 = ""
+				case "blank-description":
+					prov.LocalPatches[0].Description = "  "
+				case "wrong-upstream-hash":
+					prov.LocalPatches[0].UpstreamSHA256 = strings.Repeat("a", 64)
+				case "wrong-patched-hash":
+					prov.LocalPatches[0].PatchedSHA256 = strings.Repeat("b", 64)
 				case "novnc-version":
 					prov.Version = "1.7.1"
 				case "novnc-source":

@@ -333,6 +333,7 @@ const maxBrowserVersionBytes = 64 << 10
 // Review the version, release source and local patch together with the
 // independent source comparison before upgrading the browser client.
 const noVNCVersion = "1.7.0"
+const noVNCUpstreamRFB = "c46dfefbf869eda0c6d06c5dd86c42e96fc8a77c125e91599a2cdf3841261564"
 const noVNCSource = "https://github.com/novnc/noVNC/releases/tag/v" + noVNCVersion
 
 var xtermFiles = map[string]string{
@@ -412,12 +413,16 @@ func vendoredComponents(repo string) ([]*component, error) {
 	}
 	novnc := &component{Kind: kindVendored, Name: "noVNC", Version: prov.Version, Source: prov.Source, PURL: "pkg:github/novnc/novnc@" + prov.Version}
 	novnc.Comment = "Upstream release archive SHA-256 " + prov.ArchiveSHA256 + "."
-	for _, p := range prov.LocalPatches {
-		if prov.Files[p.File] != p.PatchedSHA256 {
-			return fail("local patch record for " + p.File + " does not match the shipped file hash")
-		}
-		novnc.Comment += " Local patch to " + p.File + ": " + p.Description
+	if len(prov.LocalPatches) != 1 {
+		return fail("expected one reviewed noVNC patch")
 	}
+	patch := prov.LocalPatches[0]
+	if patch.File != "core/rfb.js" || strings.TrimSpace(patch.Description) == "" ||
+		patch.UpstreamSHA256 != noVNCUpstreamRFB || patch.PatchedSHA256 == patch.UpstreamSHA256 ||
+		patch.PatchedSHA256 == "" || patch.PatchedSHA256 != prov.Files[patch.File] {
+		return fail("noVNC patch differs from the reviewed scope or shipped file")
+	}
+	novnc.Comment += " Local patch to " + patch.File + ": " + patch.Description
 	pako := &component{Kind: kindVendored, Name: "pako", Source: "https://github.com/nodeca/pako", Comment: "ES6-module translation bundled inside noVNC at vendor/pako."}
 	relNames := make([]string, 0, len(prov.Files))
 	for n := range prov.Files {
