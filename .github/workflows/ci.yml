@@ -792,10 +792,10 @@ jobs:
           export SHAPEBOX_TEST_PLAN_REVIEW="$TMPDIR/release-plan-review"
           go build -o "$SHAPEBOX_TEST_PLAN_REVIEW" ./scripts/lab/release-plan-review
           chmod 700 "$SHAPEBOX_TEST_PLAN_REVIEW"
-          go test -count=1 -v -run '^Test(ReleaseNSmokeProfile|ReleaseNServices|ReleaseNPlanReview|PendingRegistrationPythonStaging|R8CreateTimingReview)$' \
+          go test -count=1 -v -run '^Test(SnapshotCaptureReview|ReleaseNSmokeProfile|ReleaseNServices|ReleaseNPlanReview|PendingRegistrationPythonStaging|R8CreateTimingReview)$' \
             ./internal/hostruntime ./internal/serviceinstall > "$TMPDIR/profiles.log" 2>&1 || { cat "$TMPDIR/profiles.log"; exit 1; }
           cat "$TMPDIR/profiles.log"
-          for name in ReleaseNSmokeProfile ReleaseNServices ReleaseNPlanReview PendingRegistrationPythonStaging R8CreateTimingReview; do
+          for name in SnapshotCaptureReview ReleaseNSmokeProfile ReleaseNServices ReleaseNPlanReview PendingRegistrationPythonStaging R8CreateTimingReview; do
             grep -q "^--- PASS: Test$name " "$TMPDIR/profiles.log"
           done
       - name: TestHostPathInventoryGuard
