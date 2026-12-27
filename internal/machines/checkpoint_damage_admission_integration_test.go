@@ -70,6 +70,9 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 		}
 	}
 	checkUsage(false)
+	if got, e := s.nextDamageRecovery(ctx, cert); e != nil || got != nil {
+		t.Fatal("delivered before admission", e)
+	}
 	reject := func(query, id string) {
 		t.Helper()
 		var pg interface{ SQLState() string }
@@ -117,6 +120,58 @@ func checkReservedDamageRecovery(t *testing.T, s *Store, db *sql.DB, ctx context
 	if e != nil || len(list) != 1 || list[0].CurrentOperationID != current.OperationID || list[0].LifecycleOperationID != op || list[0].CheckpointDamage == nil || list[0].CheckpointDamage.DeleteAvailable || list[0].CheckpointDamage.State != "recovery_pending" {
 		t.Fatal("pending state", e)
 	}
+	if got, e := s.nextDamageRecovery(ctx, nil); !errors.Is(e, ErrUnauthorized) || got != nil {
+		t.Fatal("anonymous delivery", e)
+	}
+	for _, committed := range []bool{false, true} {
+		if got, e := unconfirmedRelease(t, ctx, s, committed).nextDamageRecovery(ctx, cert); !errors.Is(e, errReleaseCommit) || got != nil {
+			t.Fatal("unconfirmed delivery", e)
+		}
+	}
+	setCapability := func(value string) {
+		t.Helper()
+		if _, e := db.ExecContext(ctx, `UPDATE nodes SET capabilities=capabilities||jsonb_build_object($2::text,$3::jsonb) WHERE id=$1`, current.NodeID, CheckpointDamageRecoveryCapability, value); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, value := range []string{"null", "true", `"1"`, "2"} {
+		setCapability(value)
+		if got, e := s.nextDamageRecovery(ctx, cert); !errors.Is(e, ErrNoCapacity) || got != nil {
+			t.Fatal("unsupported recovery", value, e)
+		}
+	}
+	if again, replayed, e := reserve(s); e != nil || !replayed || again != op {
+		t.Fatal("lost capability changed replay", e)
+	}
+	setCapability("1")
+	var original int64
+	if err = db.QueryRowContext(ctx, `SELECT disk_mib FROM node_capacities WHERE node_id=$1`, current.NodeID).Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	setDisk := func(amount int64) {
+		t.Helper()
+		if _, e := db.ExecContext(ctx, `UPDATE node_capacities SET disk_mib=$2 WHERE node_id=$1`, current.NodeID, amount); e != nil {
+			t.Fatal(e)
+		}
+	}
+	const charged = 768 + 1728 + 768
+	setDisk(charged - 1)
+	if got, e := s.nextDamageRecovery(ctx, cert); !errors.Is(e, ErrNoCapacity) || got != nil {
+		t.Fatal("overcommitted recovery", e)
+	}
+	setDisk(charged)
+	var digest string
+	for range 2 {
+		got, e := s.nextDamageRecovery(ctx, cert)
+		if e != nil || got == nil || !got.validFor(current) || got.Machine.OperationID != op || got.Recovery.Candidate.Source != source || got.Recovery.Candidate.FenceSHA256 != receipt.SHA256() {
+			t.Fatal("dedicated delivery", e)
+		}
+		if digest != "" && got.Recovery.SHA256() != digest {
+			t.Fatal("regenerated delivery")
+		}
+		digest = got.Recovery.SHA256()
+	}
+	setDisk(original)
 	var events, audits, owners int
 	var public string
 	err = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM outbox_events WHERE operation_id=o.id AND event_type='operation.requested'),
