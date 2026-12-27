@@ -40,6 +40,7 @@ type fleetEntry struct {
 	ProfileSHA256         string                `json:"profile_sha256"`
 }
 type PersistentFleet struct {
+	damageAttempts                        map[string]*damageAttempt
 	ordinaryDisposalSessions              map[string]*ordinaryResumeDisposalSession
 	ordinaryCleanupSessions               map[string]*ordinaryResumeCleanupSession
 	transitionPredecessorDisposalSessions map[string]*checkpointTransitionPredecessorDisposalSession
@@ -513,7 +514,7 @@ func (f *PersistentFleet) releaseIdle() {
 
 // releaseIdleAt is releaseIdle below the fleet directory the caller holds.
 func (f *PersistentFleet) releaseIdleAt(fleet *os.File) {
-	if f.qualification != nil {
+	if f.qualification != nil || len(f.damageAttempts) != 0 {
 		return
 	}
 	entries, e := f.entriesAt(fleet)
@@ -836,6 +837,9 @@ func (f *PersistentFleet) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var result error
+	for _, attempt := range f.damageAttempts {
+		result = errors.Join(result, attempt.fence())
+	}
 	for _, m := range f.managers {
 		result = errors.Join(result, m.Close())
 	}
@@ -843,6 +847,10 @@ func (f *PersistentFleet) Close() error {
 		result = errors.Join(result, fmt.Errorf("qualification blocked (%s): %w", f.qualification.blockedAt, ErrRecoveryRequired))
 	}
 	if result == nil {
+		for id, attempt := range f.damageAttempts {
+			attempt.lock.Close()
+			delete(f.damageAttempts, id)
+		}
 		if f.runtimeLock != nil {
 			f.runtimeLock.Close()
 			f.runtimeLock = nil

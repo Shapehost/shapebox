@@ -81,7 +81,7 @@ func TestDamageSpawnOwnership(t *testing.T) {
 					}
 				}
 				return nil
-			}, func(held *os.File, pin damageRecordPin) error {
+			}, func(held *os.File, pins [3]damageRecordPin) error {
 				commits++
 				if fault == "valid" {
 					return nil
@@ -107,7 +107,7 @@ func TestDamageSpawnOwnership(t *testing.T) {
 						return nil
 					}
 				}
-				return commitDamageSpawn(root, held, id, pin)
+				return commitDamageSpawn(root, held, id, pins[0])
 			})
 			switch fault {
 			case "valid", "commit", "commit_missing", "commit_replaced", "commit_sync":

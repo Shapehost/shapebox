@@ -22,9 +22,10 @@ func (f *PersistentFleet) lookupPreparedDamage(ctx context.Context, cmd Checkpoi
 }
 
 type preparedDamageHandoff struct {
-	trust   func() damageGrantTrust
-	request damageGrantRequest
-	use     func(context.Context, Profile, *os.File, int, [2]coldDiskPin, func(context.Context) error) error
+	trust     func() damageGrantTrust
+	request   damageGrantRequest
+	preflight func(context.Context, Profile) error
+	use       func(context.Context, *damageLaunch) error
 }
 
 func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd CheckpointDamageRecoveryCommand,
@@ -59,6 +60,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 		fleet, owner, journal, target ObjectIdentity
 		record                        damageRecordPin
 	}
+	var reserved damageRecoveryClaim
 	var target Profile
 	var exit checkpoint.ExitProof
 	var first snapshot
@@ -162,6 +164,7 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 		}
 		if first == (snapshot{}) {
 			first = now
+			reserved = *claim
 			target = f.ownerProfile(claim.Target)
 			exit = suspended.SourceExit
 		} else if first != now || suspended.SourceExit != exit {
@@ -177,7 +180,13 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 		return err
 	}
 	if handoff != nil {
-		return withPinnedPreparedDamageTarget(call, target, cmd, current, first.record, func(root *os.File, jail int, pins [2]coldDiskPin, pinned func(*damageSpawnCheck) error, publish func(time.Time, time.Time) error) error {
+		return withPinnedPreparedDamageTarget(call, target, cmd, current, first.record, func(attempt *damageLaunch, pinned func(*damageSpawnCheck) error, publish func(time.Time, time.Time) error) error {
+			root := attempt.root
+			if handoff.preflight != nil {
+				if err := handoff.preflight(call, target); err != nil {
+					return err
+				}
+			}
 			validate := func(ctx context.Context, spawn *damageSpawnCheck) error {
 				var stage *damageFleetStage
 				if spawn != nil {
@@ -294,8 +303,15 @@ func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd Checkpo
 			if err = authorized(action); err != nil {
 				return err
 			}
-			if err = handoff.use(action, target, root, jail, pins, authorized); err != nil {
+			attempt.claim = reserved
+			attempt.check = authorized
+			attempt.verify = verify
+			if err = handoff.use(action, attempt); err != nil {
 				return err
+			}
+			// CKP-18 decides the deadline before the durable receipt.
+			if attempt.completed {
+				return nil
 			}
 			return action.Err()
 		})

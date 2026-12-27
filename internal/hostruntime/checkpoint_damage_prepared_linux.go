@@ -67,7 +67,7 @@ func verifyPreparedDamageTarget(ctx context.Context, p Profile, cmd CheckpointDa
 
 // Only the private handoff takes the target lifecycle lock. All pins
 // remain borrowed for the duration of the callback.
-type preparedDamageConsumer func(*os.File, int, [2]coldDiskPin, func(*damageSpawnCheck) error, func(time.Time, time.Time) error) error
+type preparedDamageConsumer func(*damageLaunch, func(*damageSpawnCheck) error, func(time.Time, time.Time) error) error
 
 // This is evidence of a possible launch, never proof that a process
 // started or permission to try again. Store no reusable credential.
@@ -108,8 +108,10 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 	if !sameColdDirectory(ws, fds[0]) {
 		return ErrRecoveryRequired
 	}
+	var lock *os.File
 	if use != nil {
-		lock, e := persistentProfileLockAt(root, p)
+		var e error
+		lock, e = persistentProfileLockAt(root, p)
 		if e != nil {
 			return e
 		}
@@ -286,5 +288,13 @@ func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd Checkpoi
 		}
 		return recheck(nil)
 	}
-	return use(root, jail, pins, recheck, publish)
+	attempt := &damageLaunch{root: root, lock: lock, journal: journal, prepared: marker, records: prepared.Records, p: p, jail: jail, pins: pins, compatibility: current}
+	return use(attempt, recheck, func(issued, expires time.Time) error {
+		if err := publish(issued, expires); err != nil {
+			return err
+		}
+		attempt.marker = launch
+		attempt.expires = expires
+		return nil
+	})
 }

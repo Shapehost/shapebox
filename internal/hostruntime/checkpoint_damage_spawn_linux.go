@@ -11,9 +11,12 @@ import (
 
 type damageSpawnKey struct{}
 type damageSpawnCheck struct {
-	files    *damageStage
-	owner    PersistentOwnership
-	lifetime context.Context
+	committed             bool
+	ownershipDir          ObjectIdentity
+	prepared, containment damageRecordPin
+	files                 *damageStage
+	owner                 PersistentOwnership
+	lifetime              context.Context
 }
 
 // Only a guarded, contained boot uses this path. Its workspace belongs
@@ -42,30 +45,42 @@ func (s *persistentSession) guardDamageSpawn(c PersistentContainment, files *dam
 			}
 			return files.current(ctx)
 		}
+		proof := &damageSpawnCheck{files: files, owner: s.ownership}
 		return checkDamageSpawnOwnership(work, *s.unspawnedRecord, s.ownership, c, func() error {
 			if err := files.check(ctx); err != nil {
 				return err
 			}
 			scope, cancel := context.WithCancel(ctx)
 			defer cancel()
-			return guard(context.WithValue(scope, damageSpawnKey{}, &damageSpawnCheck{files, s.ownership, scope}))
-		}, func(dir *os.File, pin damageRecordPin) error {
+			proof.lifetime = scope
+			return guard(context.WithValue(scope, damageSpawnKey{}, proof))
+		}, func(dir *os.File, pins [3]damageRecordPin) error {
+			obj, _, e := ownershipObjectFD(int(dir.Fd()))
+			if e != nil {
+				return e
+			}
+			proof.ownershipDir = obj
+			proof.prepared, proof.containment = pins[1], pins[2]
 			if err := current(); err != nil {
 				return err
 			}
-			if err := commitDamageSpawn(work, dir, s.id, pin); err != nil {
+			if err := commitDamageSpawn(work, dir, s.id, pins[0]); err != nil {
 				return err
 			}
 			// The common release step now has nothing left to consume.
 			s.unspawned = false
-			return current()
+			if err := current(); err != nil {
+				return err
+			}
+			proof.committed = true
+			return nil
 		})
 	}
 }
 
 // Compare with the session's own records, never a reconstructed launch.
 // Replacing even identical bytes while the guard waits loses the pin.
-func checkDamageSpawnOwnership(root *os.File, u persistentUnspawned, p PersistentOwnership, c PersistentContainment, guard func() error, commit func(*os.File, damageRecordPin) error) error {
+func checkDamageSpawnOwnership(root *os.File, u persistentUnspawned, p PersistentOwnership, c PersistentContainment, guard func() error, commit func(*os.File, [3]damageRecordPin) error) error {
 	if guard == nil || commit == nil || !u.validFor(p) || !c.ValidFor(p) {
 		return ErrRecoveryRequired
 	}
@@ -116,7 +131,7 @@ func checkDamageSpawnOwnership(root *os.File, u persistentUnspawned, p Persisten
 	if err = check(false); err != nil {
 		return err
 	}
-	return commit(dir, pins[0])
+	return commit(dir, pins)
 }
 
 // Consume only this attempt's transient unspawned marker, under the

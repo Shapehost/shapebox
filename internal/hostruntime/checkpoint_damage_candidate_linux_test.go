@@ -19,7 +19,7 @@ import (
 )
 
 func TestCheckpointDamageCandidate(t *testing.T) {
-	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest", "launch", "launch_missing_manifest", "launch_staged", "launch_staged_missing_manifest", "launch_file", "launch_directory", "launch_replaced", "after_claim", "after_workspace", "replace_claim", "fake_route"} {
+	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest", "launch", "launch_missing_manifest", "launch_staged", "launch_staged_missing_manifest", "launch_boot", "launch_boot_error", "launch_boot_invalid", "launch_boot_sync", "launch_boot_alloc", "launch_boot_executable", "launch_boot_containment", "launch_boot_dirsync", "launch_boot_afterstamp", "launch_file", "launch_directory", "launch_replaced", "after_claim", "after_workspace", "replace_claim", "fake_route"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			f := newDamageFenceFixture(t, false)
@@ -1093,8 +1093,24 @@ func checkStagedDamageHandoff(t *testing.T, action context.Context, f damageFenc
 
 func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRecoveryCommand, trust func() damageGrantTrust, grant damageGrantRequest, target Profile, kind string) {
 	ctx := t.Context()
-	staged := strings.HasPrefix(kind, "launch_staged")
+	boot := strings.HasPrefix(kind, "launch_boot")
+	staged := boot || strings.HasPrefix(kind, "launch_staged")
 	fleet := f.fleet
+	var child damageBootFixtureChild
+	fault := errors.New("interrupted launch")
+	if boot {
+		fleet.ctx, fleet.cancel = context.WithCancel(ctx)
+		defer fleet.cancel()
+		// fleetTestRoute supplies a route-only peer without lifecycle
+		// goroutines. Give it the same cancellation path as a real manager.
+		for _, peer := range fleet.managers {
+			if peer.cancel == nil {
+				peer.ctx, peer.cancel = context.WithCancel(fleet.ctx)
+				peer.done = make(chan struct{})
+				go peer.closeOnCancel()
+			}
+		}
+	}
 	root, err := os.Open(target.Workspace)
 	if err != nil {
 		t.Fatal(err)
@@ -1122,7 +1138,8 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 			during()
 		}
 		return g, nil
-	}, use: func(action context.Context, p Profile, workspace *os.File, jail int, pins [2]coldDiskPin, check func(context.Context) error) error {
+	}, use: func(action context.Context, launch *damageLaunch) error {
+		p, workspace, jail, pins, check := launch.p, launch.root, launch.jail, launch.pins, launch.check
 		uses++
 		borrowed = pins[0].file
 		raw, e := os.ReadFile(launchPath)
@@ -1159,6 +1176,9 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 		if err := check(action); err != nil || !staged {
 			return err
 		}
+		if boot {
+			return checkDamageBoot(t, action, f, cmd, launch, &child, kind, fault)
+		}
 		return checkStagedDamageHandoff(t, action, f, cmd, p, check)
 	}}
 	run := func(call context.Context, change func(), want error, n int) {
@@ -1170,8 +1190,9 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 		}
 	}
 	if kind != "" {
-		fault := errors.New("interrupted launch")
-		armed := false
+		call, cancel := context.WithCancel(ctx)
+		defer cancel()
+		armed, completed := false, false
 		func() {
 			prior := durableHook
 			defer func() { durableHook = prior }()
@@ -1185,21 +1206,38 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 						return fault
 					}
 				}
+				if armed && op.Kind == "fsync" && op.Label == "exclusive:completed.json" {
+					completed = true
+					switch kind {
+					case "launch_boot_sync":
+						return fault
+					case "launch_boot_afterstamp":
+						cancel()
+					}
+				}
+				if completed && kind == "launch_boot_dirsync" && op.Kind == "dirfsync" && op.Label == "dir:"+damageAllocationJournal {
+					return fault
+				}
 				if armed && kind == "launch_directory" && op.Kind == "dirfsync" && op.Label == "dir:"+damageAllocationJournal {
 					return fault
 				}
 				return nil
 			}
-			err = fleet.inspectPreparedDamage(ctx, cmd, f.sameBoot, h)
+			err = fleet.inspectPreparedDamage(call, cmd, f.sameBoot, h)
 		}()
+		if kind == "launch_boot_afterstamp" && (!completed || !errors.Is(call.Err(), context.Canceled) || ctx.Err() != nil) {
+			t.Fatal("completion barrier did not cancel just the active request")
+		}
 		wantUses := 1
 		var want error
 		switch kind {
 		case "launch_file", "launch_directory":
 			wantUses = 0
 			want = fault
-		case "launch_replaced":
+		case "launch_replaced", "launch_boot_invalid", "launch_boot_alloc", "launch_boot_executable", "launch_boot_containment":
 			want = ErrRecoveryRequired
+		case "launch_boot_error", "launch_boot_sync", "launch_boot_dirsync":
+			want = fault
 		}
 		if !armed || !errors.Is(err, want) || calls != 1 || uses != wantUses {
 			t.Fatal("launch", kind, err, calls, uses, armed)
@@ -1233,6 +1271,12 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 		}
 		if now, e := os.ReadFile(launchPath); e != nil || !bytes.Equal(now, raw) {
 			t.Fatal("changed launch evidence", e)
+		}
+		if boot {
+			// The qualification lane in checkDamageCapacity is a synchronous
+			// fixture, with no background worker to signal completion.
+			close(fleet.qualification.done)
+			checkDamageBootClose(t, fleet, root, &child)
 		}
 		return
 	}
