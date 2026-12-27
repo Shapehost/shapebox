@@ -15215,7 +15215,18 @@ at `b293b6278` exposed a missing Android operation status and changed
 release fixture hashes after the noVNC metadata update. At `151a7b6c8`
 and `fcb116b55` the release test compares both measured hashes and the
 Android fixture supplies the pending admission status. The production
-decoder and browser provenance checks remain unchanged. Reruns are pending.
+decoder and browser provenance checks remain unchanged. The
+[replacement unit job](https://github.com/Shapehost/shapebox/actions/runs/52080083255/job/161034528495)
+on test merge `abcbb84ed` passed both affected packages. Its package
+summaries do not identify each individual test.
+
+The [PostgreSQL machines job](https://github.com/Shapehost/shapebox/actions/runs/52080083255/job/161034528399)
+on that same merge passed `TestTeardownApprovalSessions`,
+`TestCheckpointDamageFenceRequiresSourceExitedRevisionOne` and
+`TestUpgradeOperatorFlow` by name. The full machines suite passed in
+2,350.464 seconds. The PR head `fcb116b55` had 23 successful checks
+and one skipped infrastructure pilot. This precedes the journal hold
+history test and supplies no installed teardown or upgrade evidence.
 
 ### 27 December 2026 · Publication import and retention
 
