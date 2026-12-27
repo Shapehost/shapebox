@@ -8,7 +8,6 @@ import android.system.Os
 import android.system.OsConstants
 import android.view.WindowManager
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 
@@ -42,35 +41,18 @@ class MainActivity : Activity() {
 
     private fun dir(): File = File(filesDir, "ac-durable")
 
-    private fun read(): DurableRecord.Model {
+    private fun read(): DurableRecord.Model = writes.observe(packageName, { dir().toPath() }) {
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val generation = if (prefs.contains(KEY)) prefs.getInt(KEY, -1) else null
-        val file = File(dir(), "record")
-        val bytes: ByteArray? = try {
-            if (file.exists()) readBounded(file) else null
-        } catch (e: IOException) {
-            return DurableRecord.Model(DurableRecord.BAD, 0, 0)
-        }
-        return writes.read(packageName, bytes, generation)
-    }
-
-    private fun readBounded(file: File): ByteArray {
-        FileInputStream(file).use { input ->
-            val buffer = ByteArray(DurableRecord.MAX_RECORD_BYTES + 1)
-            var total = 0
-            while (total < buffer.size) {
-                val n = input.read(buffer, total, buffer.size - total)
-                if (n < 0) break
-                total += n
-            }
-            if (total > DurableRecord.MAX_RECORD_BYTES) throw IOException("record too large")
-            return buffer.copyOf(total)
-        }
+        if (prefs.contains(KEY)) prefs.getInt(KEY, -1) else null
     }
 
     private fun write() {
-        val next = DurableRecord.next(read())
-        if (next < 0) return
+        val current = read()
+        val next = DurableRecord.next(current)
+        if (next < 0) {
+            screen.model = current
+            return
+        }
         val committed = try {
             val dir = dir()
             if (!dir.isDirectory && !dir.mkdir()) throw IOException("mkdir")

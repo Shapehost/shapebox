@@ -1,9 +1,44 @@
 import com.agentscloud.kotlindurable.DurableRecord
+import java.nio.file.AccessDeniedException
+import java.nio.file.Files
 
 private fun check(value: Boolean, what: String) { if (!value) throw AssertionError(what) }
 
+private fun checkStorage(pkg: String) {
+    val root = Files.createTempDirectory("durable-model-")
+    val dir = root.resolve("ac-durable")
+    val path = dir.resolve("record")
+    val tmp = dir.resolve("record.tmp")
+    fun refused(model: DurableRecord.Model, label: String) {
+        check(model.state == DurableRecord.BAD && DurableRecord.next(model) == -1, label)
+    }
+    fun observe(prefs: Int?) = DurableRecord.WriteStatus().observe(pkg, { dir }) { prefs }
+    try {
+        check(observe(null).state == DurableRecord.NONE, "fresh")
+        val denied = DurableRecord.WriteStatus()
+        refused(denied.observe(pkg, { throw AccessDeniedException("fixture") }) { null }, "unreadable directory")
+        refused(denied.observe(pkg, { dir }) { null }, "retry after access failure")
+        Files.createDirectory(dir)
+        refused(observe(null), "missing after directory creation")
+        Files.createSymbolicLink(path, root.resolve("absent"))
+        refused(observe(null), "dangling record")
+        Files.delete(path)
+        Files.write(path, DurableRecord.content(pkg, 1))
+        check(observe(1).state == DurableRecord.OK, "canonical record")
+        refused(DurableRecord.WriteStatus().observe(pkg, { dir }) { throw ClassCastException() }, "wrong preference type")
+        Files.write(tmp, DurableRecord.content(pkg, 2))
+        refused(observe(1), "interrupted second write")
+        Files.delete(tmp)
+        Files.write(path, ByteArray(DurableRecord.MAX_RECORD_BYTES + 1))
+        refused(observe(1), "oversized record")
+    } finally {
+        for (entry in listOf(tmp, path, dir, root)) Files.deleteIfExists(entry)
+    }
+}
+
 fun main() {
     val pkg = "com.agentscloud.kotlindurable"
+    checkStorage(pkg)
     // Golden vectors shared with internal/androidacceptance durable tests.
     check(DurableRecord.content(pkg, 1).toString(Charsets.US_ASCII) == "AC_DURABLE_V1 com.agentscloud.kotlindurable 1\n", "content")
     check(DurableRecord.fnv1a(ByteArray(0)) == 0x811c9dc5.toInt(), "fnv empty")

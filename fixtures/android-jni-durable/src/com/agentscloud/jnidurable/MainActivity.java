@@ -42,8 +42,14 @@ public final class MainActivity extends Activity {
     private DurableModel read() { return writes.read(Native.read(dir(), getPackageName())); }
 
     private void write() {
-        int next = read().next();
-        if (next > 0) writes.record(Native.write(dir(), getPackageName(), next));
+        DurableModel before = read();
+        int next = before.next();
+        if (next <= 0) {
+            // A second read could hide a transient failure on this tap.
+            screen.setModel(before);
+            return;
+        }
+        writes.record(Native.write(dir(), getPackageName(), next));
         screen.setModel(read());
     }
 }
