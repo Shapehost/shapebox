@@ -170,8 +170,12 @@ jobs:
           set -euo pipefail
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
-          go test -count=1 -timeout 2m -v -run '^Test(QualificationPlacement|PythonObserverExposure|ExternalObserverCaptureBounds|ExternalObserverHostListeners|HostListenerRows)$' ./internal/androidacceptance 2>&1 | tee "$result"
-          for name in TestQualificationPlacement{,/wrong_node,/transient_stop_drift,/fork_delete_drift,/wrong_generation_fork,/wrong_generation_restart,/wrong_generation_resume} TestPythonObserverExposure{,/complete,/host_adb,/guest_wildcard,/publish_all,/guest_partial,/host_partial,/guest_warning} TestExternalObserverCaptureBounds{,/exact,/overflow,/warning,/failure} TestExternalObserverHostListeners TestHostListenerRows; do
+          go test -count=1 -timeout 2m -v -run '^Test(ClientForkOperationBinding|QualificationPlacement|PythonObserverExposure|ExternalObserverCaptureBounds|ExternalObserverHostListeners|HostListenerRows)$' ./internal/androidacceptance 2>&1 | tee "$result"
+          for name in TestClientForkOperationBinding TestQualificationPlacement{,/wrong_node,/transient_stop_drift,/fork_delete_drift,/wrong_generation_fork,/wrong_generation_restart,/wrong_generation_resume} TestPythonObserverExposure{,/complete,/host_adb,/guest_wildcard,/publish_all,/guest_partial,/host_partial,/guest_warning} TestExternalObserverCaptureBounds{,/exact,/overflow,/warning,/failure} TestExternalObserverHostListeners TestHostListenerRows; do
+            grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
+          go test -count=1 -timeout 2m -v -run '^Test(ConcurrentFreshLaunch|FreshLaunchRequiresNewRequestAndExplicitDecision)$' ./internal/userclient 2>&1 | tee "$result"
+          for name in TestConcurrentFreshLaunch TestFreshLaunchRequiresNewRequestAndExplicitDecision{,/create,/start,/snapshot-restore,/resume}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
           for pkg in androidruntime guestprotocol; do

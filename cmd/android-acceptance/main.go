@@ -435,7 +435,7 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 		identity["reviewed_initrd_sha256"] = qualification.Initrd
 	}
 	d := androidacceptance.Driver{
-		API:      androidacceptance.ClientAPI{C: operator, Project: cfg.Project},
+		API:      androidacceptance.ClientAPI{C: operator, Project: cfg.Project, RequireFreshLaunch: release.Version == 1},
 		Foreign:  androidacceptance.ClientForeign{C: foreign},
 		Observer: androidacceptance.ExternalObserver{Path: observerPath},
 		Ports:    androidacceptance.NetProber{},

@@ -26,6 +26,9 @@ func TestClientForkOperationBinding(t *testing.T) {
 		case "POST /v1/login":
 			http.SetCookie(w, &http.Cookie{Name: "shapebox-dev", Value: "fixture", Path: "/", HttpOnly: true})
 			enc.Encode(map[string]any{"user": map[string]string{"id": "user"}, "csrf": "fixture", "expires_at": time.Now().Add(time.Hour)})
+		case "POST /v1/projects/project/machines":
+			w.WriteHeader(http.StatusAccepted)
+			enc.Encode(map[string]any{"machine": m, "replayed": true})
 		case "POST /v1/projects/project/machines/source/start":
 			start := m
 			start.ID, start.OperationID, start.CurrentOperationID = "source", "owner", "start"
@@ -61,6 +64,13 @@ func TestClientForkOperationBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := ClientAPI{C: client, Project: "project"}
+	if _, err := a.CreateMachine(t.Context(), "dev-create", "tmpl"); err != nil {
+		t.Fatalf("development replay: %v", err)
+	}
+	a.RequireFreshLaunch = true
+	if got, err := a.CreateMachine(t.Context(), "bound-create", "tmpl"); err == nil || got.ID != "" {
+		t.Fatal("release accepted replayed source")
+	}
 	start, err := a.StartMachine(t.Context(), "start-request", "source")
 	if err != nil || start.OperationID != "owner" || start.CurrentOperationID != "start" || start.AssignmentID != "next" || start.Generation != 2 || start.ObservedState != "pending" {
 		t.Fatalf("start admission %+v: %v", start, err)
@@ -68,6 +78,12 @@ func TestClientForkOperationBinding(t *testing.T) {
 	f, err := a.RestoreSnapshot(t.Context(), "fork-request", "snap")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := a.StartMachine(t.Context(), "start-request", "source"); err == nil {
+		t.Fatal("release accepted cached start")
+	}
+	if _, err := a.RestoreSnapshot(t.Context(), "fork-request", "snap"); err == nil {
+		t.Fatal("release accepted cached restore")
 	}
 	d := Driver{API: a, source: machines.Machine{ID: "source", OperationID: "source-op", AssignmentID: "first"}}
 	s := machines.Snapshot{ID: "snap", ProjectID: m.ProjectID, TemplateID: m.TemplateID, NodeID: m.NodeID}
