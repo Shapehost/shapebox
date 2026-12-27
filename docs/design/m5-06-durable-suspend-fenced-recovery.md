@@ -111,7 +111,7 @@ the independent-host proof.
 | The suspend result carries the source exit proof the CP accepts | `internal/hostruntime/persistent_checkpoint.go:104-110` | The CP already holds proof that the **suspending** runtime exited. Only later authority on the source is open |
 | CP resume admission takes the node from `machines.node_id` and applies the CKP-22 guard first | `internal/machines/checkpoint_resume.go:17-27`, `:146` | Cross-host needs its own admission. Incarnations already record a node per incarnation (`internal/machines/checkpoint_resume.go:275`) |
 | CKP-22 guard: the node compares the observed host stack with a sanctioned baseline on every heartbeat; the CP refuses resumes while it is changed or unverified | `internal/hoststack/hoststack.go:1-10`, `:80-88`; `internal/machines/host_stack.go:58-69` | Reused on the target unchanged |
-| `machines.node_id` is written once, when the machine row is inserted, and never updated (`internal/machines/admission.go:274`, `internal/machines/publication_restore.go:284`, `internal/machines/snapshot_restore.go:152`). `machine_reservations` has primary key `machine_id` and a **non-deferrable** FK `(machine_id,node_id,project_id) → machines(id,node_id,project_id)` (`migrations/0009_machine_admission.sql:13-14`). `machines` has a deferred FK to its current incarnation (`migrations/0014_machine_incarnations.sql:11`). 31 admission sites read `node_id` before they lock the machine (§5.1) | as cited | A machine cannot move to another node in place. The cross-host restore creates a successor machine instead (§5.1) |
+| `machines.node_id` is written once, when the machine row is inserted, and never updated (`internal/machines/admission.go:274`, `internal/machines/publication_restore.go:253`, `internal/machines/snapshot_restore.go:152`). `machine_reservations` has primary key `machine_id` and a **non-deferrable** FK `(machine_id,node_id,project_id) → machines(id,node_id,project_id)` (`migrations/0009_machine_admission.sql:13-14`). `machines` has a deferred FK to its current incarnation (`migrations/0014_machine_incarnations.sql:11`). 31 admission sites read `node_id` before they lock the machine (§5.1) | as cited | A machine cannot move to another node in place. The cross-host restore creates a successor machine instead (§5.1) |
 
 ### 1.2 What the M4 path already gives
 
@@ -1047,7 +1047,7 @@ node:
    - `generation = K.Source.Generation + 1`, and epoch 1;
    - desired `running`, observed `pending`.
 
-   The insert is as `internal/machines/publication_restore.go:284` does, but **without** an
+   The insert is as `internal/machines/publication_restore.go:253` does, but **without** an
    `operation.requested` outbox event: M′ is never a create. T's ordinary create selector picks
    any machine of T that is desired `running` and observed `pending`, excluding only cold
    recoveries (`internal/machines/delivery.go:182`). Left alone, it would pick M′, then fail
