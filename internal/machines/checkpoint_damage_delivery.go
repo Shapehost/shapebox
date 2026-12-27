@@ -111,13 +111,42 @@ func (s *Store) authorizeDamageRecovery(ctx context.Context, leaf *x509.Certific
 	if e.Recovery.SHA256() != hash {
 		return zero, ErrConflict
 	}
+	// lockedDamageRecovery already holds the fence row. A retry may
+	// issue a fresh short grant but must retain the first authorization.
+	var first sql.NullTime
+	err = tx.QueryRowContext(ctx, `SELECT recovery_authorized_at FROM checkpoint_damage_fences
+ WHERE recovery_operation_id=$1 AND recovery_sha256=$2 AND node_id=$3 AND machine_id=$4`, operation, hash, e.Machine.NodeID, e.Machine.MachineID).Scan(&first)
+	if errors.Is(err, sql.ErrNoRows) {
+		return zero, ErrConflict
+	}
+	if err != nil {
+		return zero, err
+	}
 	now, err := damageGrantTime(ctx, tx, leaf, e)
 	if err != nil {
 		return zero, err
 	}
+	if first.Valid && (first.Time.Before(e.Recovery.Candidate.IssuedAt) || first.Time.After(now)) {
+		return zero, ErrConflict
+	}
 	g, err := s.signer.SignCheckpoint(executiongrant.CheckpointDamageRecoveryScope, hash, e.Machine.NodeID, e.Machine.NodeGeneration, operation, now, now.Add(executiongrant.CheckpointMaxLifetime))
 	if err != nil {
 		return zero, err
+	}
+	if !first.Valid {
+		var recorded time.Time
+		err = tx.QueryRowContext(ctx, `UPDATE checkpoint_damage_fences SET recovery_authorized_at=$3
+ WHERE recovery_operation_id=$1 AND recovery_sha256=$2 AND recovery_authorized_at IS NULL
+ RETURNING recovery_authorized_at`, operation, hash, now).Scan(&recorded)
+		if errors.Is(err, sql.ErrNoRows) {
+			return zero, ErrConflict
+		}
+		if err != nil {
+			return zero, err
+		}
+		if !recorded.Equal(g.Payload.IssuedAt) {
+			return zero, ErrConflict
+		}
 	}
 	return confirmedResult(g, tx.Commit())
 }

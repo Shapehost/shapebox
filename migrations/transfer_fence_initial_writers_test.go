@@ -5,7 +5,7 @@ package migrations
 // reservations. Repeated entries are separate statements in the same writer.
 // I, U and D denote insert, update and delete. IU is an upsert.
 var transferInitialWriters = map[string]string{
-	"checkpoint_damage_fences":           "I:FenceCheckpointDamage U:CompleteCheckpointDamageFence U:deleteDamagedCheckpointMachine U:reserveDamageRecovery",
+	"checkpoint_damage_fences":           "I:FenceCheckpointDamage U:CompleteCheckpointDamageFence U:authorizeDamageRecovery U:deleteDamagedCheckpointMachine U:reserveDamageRecovery",
 	"checkpoint_ordinary_cleanup_grants": "I:AuthorizeOrdinaryCleanupRepair I:AuthorizeOrdinaryResumeCleanup",
 	"checkpoint_ordinary_cleanup_repairs": `
  I:RepairOrdinaryResumeCleanup U:PrepareOrdinaryCleanupRepair U:finishOrdinaryCleanupRepairs`,
