@@ -118,10 +118,14 @@ def instant(value):
     return whole, int(fraction[1].ljust(9, '0')) if fraction else 0
 
 
+def same(left, right):
+    return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
+
+
 def check_release(finished, abort):
     receipt = finished.get('receipt') or {}
     check(finished.get('state') == 'released' and finished.get('superseded_at') is None
-          and finished.get('abort') == abort and receipt.get('abort') == abort
+          and same(finished.get('abort'), abort) and same(receipt.get('abort'), abort)
           and type(receipt.get('version')) is int and receipt['version'] == 1, 'Abort terminal receipt differs')
     requested = instant(abort.get('requested_at'))
     check(requested <= instant(finished.get('drained_at')) <= instant(finished.get('released_at'))
@@ -149,13 +153,18 @@ def make_callback(*, work, workspace, gateway_pid, expected_node_sha256, request
             check(frozen==observed,'Frozen import boundary differs')
             code,body=request(path,{'key':key});intent=body.get('abort',{});a=intent.get('abort',{})
             check(code==202 and intent.get('state')=='requested' and a.get('spec',{}).get('restore',{}).get('operation_id')==operation and HEX32.fullmatch(a.get('abort_operation_id','')),'Import abort admission rejected')
-            check(a['spec'].get('source') == expected_origin, 'Import abort release binding differs')
+            restore_command = intent.get('command') or {}
+            check(same(a['spec'].get('source'), expected_origin)
+                  and restore_command.get('operation_id') == operation
+                  and restore_command.get('machine_id') == machine
+                  and same(restore_command.get('publication_restore'), expected_origin),
+                  'Import abort release binding differs')
             abort_op=a['abort_operation_id']
             check(body.get('replayed') is False and abort_op != operation
                   and a['spec']['restore'].get('command_sha256') == frozen['command_sha256'],
                   'Abort does not match frozen command')
             code,replay=request(path,{'key':key})
-            check(code==202 and replay.get('replayed') is True and replay.get('abort',{}).get('abort')==a,'Abort replay changed identity')
+            check(code==202 and replay.get('replayed') is True and same(replay.get('abort'), intent),'Abort replay changed identity')
             sql("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM publication_restore_references WHERE operation_id='"+operation+"' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id='"+machine+"' AND released_at IS NULL) OR NOT EXISTS(SELECT 1 FROM snapshot_publication_reservations WHERE publication_id='"+publication+"' AND remote_released_at IS NULL) THEN RAISE EXCEPTION 'abort released holds before cleanup'; END IF; END $$")
             progress.update(abort_operation_id=abort_op,admission_replay=True,holds_retained_before_drain=True,observation=observed,frozen_observation=frozen,stage='draining')
         finally:
@@ -165,6 +174,7 @@ def make_callback(*, work, workspace, gateway_pid, expected_node_sha256, request
         wait(lambda:state('deleted',machine),'Import abort did not complete',seconds=180)
         code,body=request(path,{'key':key});finished=body.get('abort',{})
         check(code == 202 and body.get('replayed') is True, 'Abort terminal replay differs')
+        check(same(finished.get('command'), restore_command), 'Abort restore command changed')
         check_release(finished, a)
         check(runtime.node()==old and runtime.peers()==peers and runtime.configs()==configs,'Abort changed owned node/helper/gateway')
         owned=Path(workspace)/'fleet'/operation
