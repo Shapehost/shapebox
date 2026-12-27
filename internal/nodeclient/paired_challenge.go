@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -32,7 +34,8 @@ func (c *Client) PairedChallenge(ctx context.Context, raw []byte) ([]byte, error
 	defer c.identityMu.Unlock()
 	// Close and rotation take identityMu. Do not retain mu over the wire.
 	c.mu.Lock()
-	if !c.pairedIdentityReady() {
+	var identity pairedIdentityPin
+	if !c.pairedIdentityReady(&identity) {
 		c.mu.Unlock()
 		return nil, errPairedChallenge
 	}
@@ -71,14 +74,19 @@ func (c *Client) PairedChallenge(ctx context.Context, raw []byte) ([]byte, error
 	sig, err := io.ReadAll(io.LimitReader(resp.Body, ed25519.SignatureSize+1))
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err != nil || len(sig) != ed25519.SignatureSize || len(resp.Trailer) != 0 || !c.pairedIdentityReady() || !live() {
+	if err != nil || len(sig) != ed25519.SignatureSize || len(resp.Trailer) != 0 || !c.pairedIdentityReady(&identity) || !live() {
 		return nil, errPairedChallenge
 	}
 	return sig, nil
 }
 
+type pairedIdentityPin struct {
+	dev, ino uint64
+	digest   [32]byte
+}
+
 // Called under mu. Historical opens can otherwise bypass the marker.
-func (c *Client) pairedIdentityReady() bool {
+func (c *Client) pairedIdentityReady(pin *pairedIdentityPin) bool {
 	if c.lock == nil || c.revoked || c.trust == nil || c.unconfirmed != nil || c.state.Pending != nil ||
 		!validNodeID(c.state.NodeID) || c.cfg.ServerURL != c.state.ServerURL || c.cfg.Validate() != nil ||
 		c.validateIssued(c.installedIdentity(c.state.NodeID), c.state.KeyPEM) != nil {
@@ -103,7 +111,30 @@ func (c *Client) pairedIdentityReady() bool {
 		named, err := lstatJournalAt(root, "lock")
 		return err == nil && named.Dev == held.Dev && named.Ino == held.Ino
 	}
-	return intact() && c.checkRevocationMarkerAt(root) == nil && intact()
+	if !intact() || c.checkRevocationMarkerAt(root) != nil {
+		return false
+	}
+	before, err := lstatJournalAt(root, "identity.json")
+	if err != nil || before.Nlink != 1 {
+		return false
+	}
+	data, err := readStateSecretAt(root, "identity.json")
+	defer clear(data)
+	if err != nil {
+		return false
+	}
+	canonical, err := json.Marshal(c.state)
+	defer clear(canonical)
+	if err != nil || !bytes.Equal(data, canonical) {
+		return false
+	}
+	current := pairedIdentityPin{uint64(before.Dev), uint64(before.Ino), sha256.Sum256(data)}
+	if *pin != (pairedIdentityPin{}) && *pin != current {
+		return false
+	}
+	*pin = current
+	after, err := lstatJournalAt(root, "identity.json")
+	return err == nil && after.Dev == before.Dev && after.Ino == before.Ino && after.Nlink == 1 && c.checkRevocationMarkerAt(root) == nil && intact()
 }
 
 // A trusted HTTPS server might omit CertificateRequest. Require the

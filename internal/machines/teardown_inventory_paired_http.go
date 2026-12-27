@@ -3,6 +3,7 @@
 package machines
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -137,7 +138,7 @@ func (h *pairedChallengeHandler) serve(w http.ResponseWriter, r *http.Request, i
 		refuse()
 		return
 	}
-	got, sig, err := issue(ctx, raw)
+	got, sig, err := issue(ctx, bytes.Clone(raw))
 	if err != nil || got != h.local.Expected || len(sig) != ed25519.SignatureSize ||
 		!ed25519.Verify(h.local.Plan.ResponseKey[:], raw, sig) || !pairedCustodyLive(ctx) || !h.live(r) {
 		refuse()

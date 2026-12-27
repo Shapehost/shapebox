@@ -156,7 +156,7 @@ func TestPairedChallengeHandlerRefusals(t *testing.T) {
 	for _, name := range []string{
 		"no deadline", "canceled", "expired", "no tls", "tls12", "no chain", "pin", "spiffe", "method", "query",
 		"authorization", "encoding", "duplicate", "accept", "trailer", "chunked", "too large", "long", "short",
-		"purpose", "bad signature", "changed observation", "issuer error", "late cancellation", "missing custody",
+		"purpose", "changed request", "bad signature", "changed observation", "issuer error", "late cancellation", "missing custody",
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -211,7 +211,7 @@ func TestPairedChallengeHandlerRefusals(t *testing.T) {
 				req.Body = io.NopCloser(bytes.NewReader(raw[:len(raw)-1]))
 			case "purpose":
 				h.selection.purpose = teardownproof.QualifiedReview
-			case "bad signature", "changed observation", "issuer error", "late cancellation":
+			case "changed request", "bad signature", "changed observation", "issuer error", "late cancellation":
 				want = 1
 			}
 			rec := pairedHTTPRecorder{httptest.NewRecorder()}
@@ -222,10 +222,13 @@ func TestPairedChallengeHandlerRefusals(t *testing.T) {
 					t.Fatal("valid request did not reach issuer")
 				}
 			} else {
-				h.serve(rec, req, func(context.Context, []byte) (teardownproof.PairedRevalidation, []byte, error) {
+				h.serve(rec, req, func(_ context.Context, message []byte) (teardownproof.PairedRevalidation, []byte, error) {
 					calls++
 					got := local.Expected
-					sig := ed25519.Sign(signer, raw)
+					if name == "changed request" {
+						message[len(message)-1] ^= 1
+					}
+					sig := ed25519.Sign(signer, message)
 					switch name {
 					case "bad signature":
 						sig[0] ^= 1

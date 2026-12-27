@@ -143,7 +143,7 @@ func TestPairedChallenge(t *testing.T) {
 }
 
 func TestPairedChallengeStateContinuity(t *testing.T) {
-	for _, fault := range []string{"busy", "new_root", "new_lock", "late_root", "late_lock", "late_marker"} {
+	for _, fault := range []string{"busy", "new_identity", "late_identity", "late_copy", "new_root", "new_lock", "late_root", "late_lock", "late_marker"} {
 		t.Run(fault, func(t *testing.T) {
 			var calls atomic.Int32
 			var dir string
@@ -170,6 +170,25 @@ func TestPairedChallengeStateContinuity(t *testing.T) {
 					if err := os.WriteFile(lock, nil, 0600); err != nil {
 						t.Error(err)
 					}
+				case "new_identity", "late_identity", "late_copy":
+					path := filepath.Join(dir, "identity.json")
+					data, err := os.ReadFile(path)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					defer clear(data)
+					if fault == "late_copy" {
+						if err := os.Rename(path, path+".old"); err != nil {
+							t.Error(err)
+							return
+						}
+					} else {
+						data[0] ^= 1
+					}
+					if err := os.WriteFile(path, data, 0600); err != nil {
+						t.Error(err)
+					}
 				case "late_marker":
 					if err := os.WriteFile(filepath.Join(dir, revocationFile), []byte("uncertain"), 0600); err != nil {
 						t.Error(err)
@@ -192,7 +211,7 @@ func TestPairedChallengeStateContinuity(t *testing.T) {
 			case "busy":
 				c.identityMu.Lock()
 				defer c.identityMu.Unlock()
-			case "new_lock", "new_root":
+			case "new_lock", "new_root", "new_identity":
 				disturb()
 			default:
 				want = 1
