@@ -288,6 +288,11 @@ The source comparison requires the producer's SPDX data licence
 The builder uses `sourceInfo` for programs and Go module hashes. The
 standard library, browser packages and browser files must omit that field.
 An empty string or explicit null also fails review.
+Only the program and shipped browser files carry SPDX `checksums`.
+Dependency packages must omit the field, including empty lists and null.
+Both the builder and source checker require the noVNC release page and
+GitHub archive URL to identify the reviewed version. This comparison
+does not fetch or independently authenticate an upstream archive.
 
 Each document must match the current producer's source statements in both
 `creationInfo.comment` and the binary package's `sourceInfo`. A second

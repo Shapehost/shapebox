@@ -15267,3 +15267,24 @@ For L06 the [revised network digest](../../reports/format4-lab-payloads-2026-12-
 matched an independent reconstruction from the committed substitutions
 and the value in job 161034496391. The three historical inputs and the
 other two derived digests were unchanged. The export rerun is pending.
+
+### 27 December 2026 · Route coverage and placement cancellation
+
+At `26442a5ed` the HTTP API job requires four authorization tests,
+five named subtests and both route summaries. Skips and known defects
+fail this step. Compare the logged checkout revision with the candidate
+before using these results in [owner review](human-review.md#start-here).
+A hosted pass cannot supply the owner's verdict.
+
+At `6bf8ce381` S09 compares the upstream archive URL and rejects
+additional package checksums. The [migration replay](https://github.com/Shapehost/shapebox/actions/runs/52081989805/job/161040707293)
+stays on its original review branch. Its results are pending.
+
+[Job 160994148380](https://github.com/Shapehost/shapebox/actions/runs/52067410501/job/160994148380)
+at `613790a6d` returned a bad connection during the caller deadline
+case. The test stopped before checking the retry budget and partial
+admission. At `0b6322190` placement retains both causes when the
+driver drops a connection after cancellation. A deterministic test
+covers direct and wrapped connection errors, a live caller and a genuine
+capacity refusal. The PostgreSQL timing and zero-row assertions remain
+unchanged. Hosted regression results are pending.

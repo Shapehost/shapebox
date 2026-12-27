@@ -31,10 +31,15 @@ observations. The exact build, review date and verdict are still unset.
    storage operators under S1. Keep remote suspend off and require encryption
    before any real guest memory upload. Keep unauthenticated metrics local
    or protected (B11). Which remaining risks would make you stop the beta?
-4. **Can a new feature bypass access checks?** The browser and node route
-   tests (`TestAuthzMatrixCoversEveryDispatcherRoute` and
-   `TestAuthzNodeMatrixCoversEveryNodeRoute`) check coverage. Require a
-   passing run for the reviewed changes. Is any route missing?
+4. **Can a new feature bypass access checks?** In the PostgreSQL 16
+   integration (httpapi) job, open “Verify browser and node authorization
+   coverage”. Compare its first revision with the candidate under review.
+   A pull request may test a temporary merge. Look for both route counts,
+   the browser and node coverage tests, and `methods-match-dispatcher`.
+   They check that the tests cover the routes and HTTP methods the server
+   handles. The project and cross-node cases exercise access decisions.
+   Check any missing or skipped result before deciding. Are the access
+   rules themselves right for your customers?
 5. **Can one customer crowd out another?** Defaults allocate up to 25% of
    stream capacity per user and 50% per project. Desktop and file transfers
    each allow two simultaneous streams per user. Login attempts also have
