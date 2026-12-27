@@ -297,6 +297,9 @@ grep -Fq 'restarted issuers withheld signed replies after either administrator d
 # The parent requires the child to pass after both locked SQL comparisons
 # and the two position-specific refusals. A skipped parent cannot qualify.
 grep -Eq '^--- PASS: TestTeardownEnrolledRetainedPair [(]' "$tmp/result"
+for fault in missing plan decision data current_decision; do
+  grep -Fq -- "--- PASS: TestTeardownRetainedPairChild/original_$fault (" "$tmp/result"
+done
 # Each cold handoff must finish its own isolated Linux observer.
 for name in TestAssignmentStream/{verified,max_node,zero,short,empty_node,bad_node,long_node,missing_request_eof,refusal,bad_head,short_signature,late_cancel,cancel,missing_reply_eof,oversize,malformed,duplicate,trailing,wrong_node,wrong_key,replay,invalid_signature} \
   TestAssignmentExchange/{verified,missing,duplicate,wrong_node,late_pin,peer_failure,late_cancel} \

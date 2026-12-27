@@ -13,6 +13,31 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Both the original verification and subsequent witness review require
+// independently retained inputs for every installation in the prefix.
+func cloneRetainedInstallations(originals []retainedInstallation) []retainedInstallation {
+	// At most 32 installations. Own each plan and decision before any
+	// filesystem or witness callback can change the caller's buffers.
+	originals = slices.Clone(originals)
+	for i, v := range originals {
+		if len(v.plan) > maxConfigFile || len(v.decision) > MaxDecisionBytes {
+			return nil
+		}
+		originals[i].plan = bytes.Clone(v.plan)
+		originals[i].decision = bytes.Clone(v.decision)
+	}
+	return originals
+}
+
+func retainedInstallationsMatch(host Host, pins []retainedPin, journals []retainedJournal, originals []retainedInstallation, held func() bool) bool {
+	for _, v := range originals {
+		if !held() || !v.expected.matchesRetainedPlan(host, v.plan) {
+			return false
+		}
+	}
+	return retainedDecisionsMatch(host, pins, journals, originals) && held()
+}
+
 // Private read-only review. The caller independently authenticates the
 // current host, original verification records and retained witness key.
 // The DATA lock spans both nonce exchanges and all local observations.
@@ -23,23 +48,12 @@ func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root
 	}
 	prior = slices.Clone(prior)
 	w.key = bytes.Clone(w.key)
-	// At most 32 installations. Own each plan and decision before any
-	// filesystem or witness callback can change the caller's buffers.
-	originals = slices.Clone(originals)
-	for i, v := range originals {
-		if len(v.plan) > maxConfigFile || len(v.decision) > MaxDecisionBytes {
-			return false
-		}
-		originals[i].plan = bytes.Clone(v.plan)
-		originals[i].decision = bytes.Clone(v.decision)
+	originals = cloneRetainedInstallations(originals)
+	if originals == nil {
+		return false
 	}
 	return withRetainedLock(ctx, env, root, host, o, func(ctx context.Context, fs *fsys, data int, held func() bool, o retainedObservation) bool {
-		for _, v := range originals {
-			if !held() || !v.expected.matchesRetainedPlan(host, v.plan) {
-				return false
-			}
-		}
-		if !retainedDecisionsMatch(host, prior, o.Journals, originals) || !held() {
+		if !retainedInstallationsMatch(host, prior, o.Journals, originals, held) {
 			return false
 		}
 		fetch := w.fetch

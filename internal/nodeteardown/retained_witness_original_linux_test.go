@@ -116,7 +116,8 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 	must(err)
 	witnessPub, witnessKey, err := ed25519.GenerateKey(nil)
 	must(err)
-	if bad, ok := originalObservation(ctx, incomplete, root, plan.Host, pins, local); ok || bad.Report.Status != "" {
+	originals := []retainedInstallation{{expected: expected, plan: installBytes, decision: decisionBytes}}
+	if bad, ok := originalObservation(ctx, incomplete, root, plan.Host, pins, local, originals); ok || bad.Report.Status != "" {
 		t.Fatal("attested failed verification")
 	}
 	t.Run("journal changed during original verification", func(t *testing.T) {
@@ -143,12 +144,12 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 			}
 			return f.env.Units(ctx, name)
 		}
-		bad, ok := originalObservation(ctx, probe, root, plan.Host, pins, local)
+		bad, ok := originalObservation(ctx, probe, root, plan.Host, pins, local, originals)
 		if !changed || ok || bad.Report.Status != "" {
 			t.Fatal("missed receipt replacement")
 		}
 	})
-	original, ok := originalObservation(ctx, f.env, root, plan.Host, pins, local)
+	original, ok := originalObservation(ctx, f.env, root, plan.Host, pins, local, originals)
 	if !ok || original.Host != plan.Host || original.NodeID != fxNodeID || original.InstallPlanSHA256 != initial.InstallPlan.Digest || !slices.Equal(original.Prefix, pins) || original.Report.Checked != report.Checked {
 		t.Fatal("original observation does not match applied teardown")
 	}
@@ -275,7 +276,7 @@ func TestRetainedWitnessOriginalVerify(t *testing.T) {
 		!slices.Contains(repeated.Problems, "unit_present:"+serviceinstall.HelperUnitName) {
 		t.Fatalf("old receipt did not detect reused paths: %+v, %v", repeated, err)
 	}
-	if bad, ok := originalObservation(ctx, f.env, root, plan.Host, pins, local); ok || bad.Report.Status != "" {
+	if bad, ok := originalObservation(ctx, f.env, root, plan.Host, pins, local, originals); ok || bad.Report.Status != "" {
 		t.Fatal("reconstructed original verification after reuse")
 	}
 	blocked, err := Build(ctx, f.env, next)

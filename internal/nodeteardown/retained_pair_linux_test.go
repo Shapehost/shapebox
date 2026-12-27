@@ -145,7 +145,37 @@ func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
 		for _, x := range r.Archived {
 			saved.History.Targets[x.To] = x.Identity
 		}
-		statement, ok := originalObservation(ctx, f.env, root, host, saved.Pins, saved.History)
+		if i == 1 {
+			// A valid final receipt must not hide a missing or substituted
+			// earlier installation. Refuse before probing the current units.
+			for _, fault := range []string{"missing", "plan", "decision", "data", "current_decision"} {
+				t.Run("original_"+fault, func(t *testing.T) {
+					inputs := slices.Clone(originals)
+					switch fault {
+					case "missing":
+						inputs = inputs[1:]
+					case "plan":
+						inputs[0].plan = inputs[1].plan
+					case "decision":
+						inputs[0].decision = inputs[1].decision
+					case "data":
+						inputs[0].expected.DataIdentity[0] ^= 1
+					case "current_decision":
+						inputs[1].decision = inputs[0].decision
+					}
+					probe := f.env
+					probe.Units = func(context.Context, string) (serviceinstall.ServiceState, error) {
+						t.Fatal("unit probe before original inputs matched")
+						return serviceinstall.ServiceState{}, nil
+					}
+					bad, ok := originalObservation(t.Context(), probe, root, host, saved.Pins, saved.History, inputs)
+					if ok || bad.Report.Status != "" || bad.NodeID != "" || len(bad.Prefix) != 0 {
+						t.Fatal("issued candidate for inconsistent original inputs")
+					}
+				})
+			}
+		}
+		statement, ok := originalObservation(ctx, f.env, root, host, saved.Pins, saved.History, originals)
 		if !ok || statement.NodeID != node || !slices.Equal(statement.Prefix, saved.Pins) {
 			t.Fatal("original verification failed", node)
 		}

@@ -97,7 +97,8 @@ func runEnrolledDirectoryChild(t *testing.T, cold bool) {
 		InstallPlanDigest: ip.Digest, Enrollment: EnrollmentEnrolled, NodeID: node, WorkloadTeardown: WorkloadTeardownCompleted,
 		Reason: "disposable fixture", DecidedBy: "reviewer", Reference: "test",
 	}
-	in := Input{InstallPlan: ip, InstallPlanFileSHA256: FileSHA256(raw), Decision: &decision, DecisionSHA256: FileSHA256(dvJSON(t, decision))}
+	rawDecision := dvJSON(t, decision)
+	in := Input{InstallPlan: ip, InstallPlanFileSHA256: FileSHA256(raw), Decision: &decision, DecisionSHA256: FileSHA256(rawDecision)}
 	before, err := Build(ctx, f.env, in)
 	must(err)
 	if before.Applicable == cold || before.Install != expected.Journal {
@@ -169,7 +170,7 @@ func runEnrolledDirectoryChild(t *testing.T, cold bool) {
 		if err != nil || refused != 0 || !reflect.DeepEqual(plan, Plan{}) {
 			t.Fatal("unexpected preview result before fixture teardown", err)
 		}
-		jointRetainedDirectory(t, ctx, f, in, before, raw, expected, baseline, receive)
+		jointRetainedDirectory(t, ctx, f, in, before, raw, rawDecision, expected, baseline, receive)
 		return
 	}
 	if err != errInventoryPreview || refused < 2 || ctx.Err() != nil || !reflect.DeepEqual(plan, Plan{}) {
@@ -183,7 +184,7 @@ func runEnrolledDirectoryChild(t *testing.T, cold bool) {
 // Only this disposable lab fixture creates an archive. Its workspace is
 // synthetic. The comparison links the original installation to a historical
 // disclosure, without treating that disclosure as permission to tear down.
-func jointRetainedDirectory(t *testing.T, ctx context.Context, f *fixture, in Input, before Plan, raw []byte, expected installationObservation, baseline teardownproof.Installation, receive func() string) {
+func jointRetainedDirectory(t *testing.T, ctx context.Context, f *fixture, in Input, before Plan, raw, rawDecision []byte, expected installationObservation, baseline teardownproof.Installation, receive func() string) {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -238,7 +239,8 @@ func jointRetainedDirectory(t *testing.T, ctx context.Context, f *fixture, in In
 	for _, a := range r.Archived {
 		history.Targets[a.To] = a.Identity
 	}
-	original, ok := originalObservation(ctx, env, root, plan.Host, pins, history)
+	inputs := []retainedInstallation{{expected: expected, plan: raw, decision: rawDecision}}
+	original, ok := originalObservation(ctx, env, root, plan.Host, pins, history, inputs)
 	if !ok || original.NodeID != baseline.NodeID || original.InstallPlanSHA256 != baseline.PlanDigest || !reflect.DeepEqual(original.Report, report) {
 		t.Fatal("fixture original verification mismatch")
 	}
@@ -282,7 +284,6 @@ func jointRetainedDirectory(t *testing.T, ctx context.Context, f *fixture, in In
 		return receive() == "accepted"
 	}
 	client := retainedWitness{key: witness, fetch: responder.reply}
-	inputs := []retainedInstallation{{expected: expected, plan: raw, decision: dvJSON(t, in.Decision)}}
 	if !client.reviewLocked(ctx, env, root, plan.Host, pins, history, inputs, check) || checks != 1 || signatures != 2 {
 		t.Fatal("incomplete retained review", checks, signatures)
 	}
