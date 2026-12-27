@@ -107,6 +107,8 @@ func activeUnitPolicy(name string, values map[string]string) bool {
 	// after the next exit and which processes would survive a stop.
 	if values["Group"] != "61002" || values["Restart"] != "on-failure" ||
 		values["RestartUSec"] != "10s" || values["KillMode"] != "control-group" ||
+		values["KillSignal"] != "15" || values["RestartKillSignal"] != "15" ||
+		values["FinalKillSignal"] != "9" || values["SendSIGHUP"] != "no" ||
 		values["SendSIGKILL"] != "yes" || values["RemainAfterExit"] != "no" {
 		return false
 	}

@@ -258,7 +258,7 @@ func logActivationFields(t *testing.T, raw []byte) {
 			continue
 		}
 		switch key {
-		case "OOMPolicy", "SendSIGKILL", "RemainAfterExit", "TimeoutStopUSec", "SuccessExitStatus", "RestartPreventExitStatus", "RestartForceExitStatus", "Restart", "RestartUSec", "KillMode", "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
+		case "OOMPolicy", "SendSIGKILL", "KillSignal", "RestartKillSignal", "FinalKillSignal", "SendSIGHUP", "RemainAfterExit", "TimeoutStopUSec", "SuccessExitStatus", "RestartPreventExitStatus", "RestartForceExitStatus", "Restart", "RestartUSec", "KillMode", "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
 			"ExecMainCode", "ExecMainStatus", "Result", "NRestarts", "Job", "JobType", "Id", "Unit", "ControlPID", "MainPID", "ControlGroup", "InvocationID", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
 			t.Logf("%s=%q", key, value)
 		}

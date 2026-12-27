@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const lifecyclePolicyFixture = "SendSIGKILL=yes\nRemainAfterExit=no\nRestart=on-failure\nRestartUSec=10s\nKillMode=control-group\nRestartForceExitStatus=\n"
+const lifecyclePolicyFixture = "SendSIGKILL=yes\nKillSignal=15\nRestartKillSignal=15\nFinalKillSignal=9\nSendSIGHUP=no\nRemainAfterExit=no\nRestart=on-failure\nRestartUSec=10s\nKillMode=control-group\nRestartForceExitStatus=\n"
 const helperPolicyFixture = lifecyclePolicyFixture + "OOMPolicy=continue\nTimeoutStopUSec=40s\nSuccessExitStatus=\nRestartPreventExitStatus=\nType=notify\nNotifyAccess=main\nUser=root\nGroup=61002\nDelegate=yes\n"
 const nodePolicyFixture = lifecyclePolicyFixture + "TimeoutStopUSec=30s\nSuccessExitStatus=77\nRestartPreventExitStatus=77\nType=simple\nNotifyAccess=none\nUser=61002\nGroup=61002\nDelegate=no\n"
 
@@ -30,6 +30,11 @@ func TestRunningUpgradeUnits(t *testing.T) {
 		"node_restart_delay":    {"RestartUSec=10s", "RestartUSec=1s"},
 		"node_stop_timeout":     {"TimeoutStopUSec=30s", "TimeoutStopUSec=infinity"},
 		"node_stop_missing":     {"TimeoutStopUSec=30s\n", ""},
+		"node_kill_signal":      {"KillSignal=15", "KillSignal=9"},
+		"node_restart_signal":   {"RestartKillSignal=15", "RestartKillSignal=9"},
+		"node_final_signal":     {"FinalKillSignal=9", "FinalKillSignal=15"},
+		"node_sighup":           {"SendSIGHUP=no", "SendSIGHUP=yes"},
+		"node_final_missing":    {"FinalKillSignal=9\n", ""},
 		"node_survivors":        {"SendSIGKILL=yes", "SendSIGKILL=no"},
 		"node_remain":           {"RemainAfterExit=no", "RemainAfterExit=yes"},
 		"node_kill_mode":        {"KillMode=control-group", "KillMode=process"},
@@ -258,6 +263,11 @@ func TestActiveHelperPin(t *testing.T) {
 		"helper_restart_delay":    {"RestartUSec=10s", "RestartUSec=0"},
 		"helper_stop_timeout":     {"TimeoutStopUSec=40s", "TimeoutStopUSec=infinity"},
 		"helper_stop_missing":     {"TimeoutStopUSec=40s\n", ""},
+		"helper_kill_signal":      {"KillSignal=15", "KillSignal=9"},
+		"helper_restart_signal":   {"RestartKillSignal=15", "RestartKillSignal=9"},
+		"helper_final_signal":     {"FinalKillSignal=9", "FinalKillSignal=15"},
+		"helper_sighup":           {"SendSIGHUP=no", "SendSIGHUP=yes"},
+		"helper_final_missing":    {"FinalKillSignal=9\n", ""},
 		"helper_survivors":        {"SendSIGKILL=yes", "SendSIGKILL=no"},
 		"helper_remain":           {"RemainAfterExit=no", "RemainAfterExit=yes"},
 		"helper_kill_mode":        {"KillMode=control-group", "KillMode=mixed"},
