@@ -20,8 +20,9 @@ func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine
 		return zero, ErrInvalid
 	}
 	var node string
-	var locked int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&locked); err != nil {
+	var quota Quota
+	var capacity Capacity
+	if err := tx.QueryRowContext(ctx, `SELECT vcpus,memory_mib,disk_mib FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&quota.VCPUs, &quota.MemoryMiB, &quota.DiskMiB); err != nil {
 		return zero, err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1 AND project_id=$2`, machine, project).Scan(&node); err != nil {
@@ -31,7 +32,7 @@ func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine
 		return zero, err
 	}
 	var maintenance, drain bool
-	if err := tx.QueryRowContext(ctx, `SELECT maintenance,drain_only FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&maintenance, &drain); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT maintenance,drain_only,vcpus,memory_mib,disk_mib FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&maintenance, &drain, &capacity.VCPUs, &capacity.MemoryMiB, &capacity.DiskMiB); err != nil {
 		return zero, err
 	}
 	m, err := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND project_id=$2 FOR UPDATE`, machine, project))
@@ -77,6 +78,33 @@ func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine
 	if err = lockSuspendedReservations(ctx, tx, r, *r.ResumeCommand); err != nil {
 		return zero, err
 	}
+	var busy bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1) OR EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled'))`, machine).Scan(&busy); err != nil {
+		return zero, err
+	}
+	if busy {
+		return zero, ErrConflict
+	}
+	if err = snapshotCaptureAbsent(ctx, tx, machine); err != nil {
+		return zero, err
+	}
+	// Compute was released at the fence. The source and checkpoint disk
+	// holds remain charged while a complete new owner is materialized.
+	pu, err := usage(ctx, tx, "project_id", project)
+	if err != nil {
+		return zero, err
+	}
+	nu, err := usage(ctx, tx, "node_id", node)
+	if err != nil {
+		return zero, err
+	}
+	old := *r.ResumeCommand
+	if old.ReservedVCPUs > quota.VCPUs-pu.VCPUs || old.ReservedMemoryMiB > quota.MemoryMiB-pu.MemoryMiB || old.ReservedDiskMiB > quota.DiskMiB-pu.DiskMiB {
+		return zero, ErrQuotaExceeded
+	}
+	if old.ReservedVCPUs > capacity.VCPUs-nu.VCPUs || old.ReservedMemoryMiB > capacity.MemoryMiB-nu.MemoryMiB || old.ReservedDiskMiB > capacity.DiskMiB-nu.DiskMiB {
+		return zero, ErrNoCapacity
+	}
 	op, err := id()
 	if err != nil {
 		return zero, err
@@ -94,8 +122,8 @@ func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine
 		ProcessLossAcknowledged: acknowledged, DiskConsistency: hostruntime.CheckpointColdDiskConsistency,
 		Identity: checkpoint.ResumeIdentity{OperationID: op, AssignmentID: assignment, AssignmentEpoch: 1, MachineGeneration: m.Generation + 1, NodeGenerationSHA256: generation},
 	}
-	if !candidate.Valid() {
-		return zero, ErrConflict
+	if _, err = damageRecoveryFor(old, candidate); err != nil {
+		return zero, err
 	}
 	if maintenance {
 		if drain || source != checkpoint.DamageSourceOwnerDisks {
@@ -104,6 +132,11 @@ func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, project, machine
 		if err = checkpointIncidentCordonCurrent(ctx, tx, f); err != nil {
 			return zero, err
 		}
+		if err = checkpointIncidentQualified(ctx, tx, old); err != nil {
+			return zero, err
+		}
+	} else if err = checkpointLaunchEligible(ctx, tx, old, false); err != nil {
+		return zero, err
 	}
 	return candidate, nil
 }
@@ -127,4 +160,36 @@ func checkpointIncidentCordonCurrent(ctx context.Context, tx *sql.Tx, f Checkpoi
 		return ErrNoCapacity
 	}
 	return nil
+}
+
+// Match checkpointLaunchEligible on the locked incident node. This
+// path requires a hard cordon and never grants a drain exception.
+func checkpointIncidentQualified(ctx context.Context, tx *sql.Tx, c Command) error {
+	var generation string
+	err := tx.QueryRowContext(ctx, `SELECT n.reported_generation FROM nodes n
+ JOIN node_inventory v ON v.id=n.id
+ JOIN node_qualifications q ON q.id=n.qualification_id
+ JOIN node_artifact_policies p ON p.id=$2
+ JOIN node_capacities cap ON cap.node_id=n.id
+ JOIN project_quotas quota ON quota.project_id=$5
+ WHERE n.id=$1 AND n.pool=$3 AND quota.pool=$3 AND cap.maintenance AND NOT cap.drain_only
+ AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND p.revoked_at IS NULL
+ AND p.manifest=$4::jsonb AND q.receipt->'host_generation'->'artifacts'=p.manifest
+ FOR SHARE OF p`, c.NodeID, c.Template.ArtifactPolicyID, c.Template.Pool, string(c.Artifacts), c.CheckpointResume.Manifest.Source.ProjectID).Scan(&generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNoCapacity
+	}
+	if err != nil {
+		return err
+	}
+	if generation != c.NodeGeneration {
+		return ErrNoCapacity
+	}
+	if err = qualifiedRuntimeProfile(ctx, tx, c.NodeID, c.Template); err != nil {
+		return err
+	}
+	if err = qualifiedNetwork(ctx, tx, c.NodeID, c.Template.NetworkMode); err != nil {
+		return err
+	}
+	return checkpointNetworkQualified(ctx, tx, c)
 }
