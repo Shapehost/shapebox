@@ -263,6 +263,23 @@ esac
         self.assertFalse(self.log.exists(), r.stderr)
 
     @unittest.skipUnless(BASH, 'bash required')
+    def test_serving_time_requires_successful_https_probe(self):
+        script = INNER.read_text()
+        block = script[script.index('env -i SHAPEBOX_DR_PROBE='):script.index('marker=$(q ')]
+        passed = '--- PASS: TestRecoveryDrillHTTPS (0.01s)'
+        for line, rc, ok in [(passed, 0, True), (passed, 1, False), ('', 0, False),
+                             ('--- SKIP: TestRecoveryDrillHTTPS (0.00s)', 0, False)]:
+            with self.subTest(line=line, rc=rc):
+                self.fake(self.bin / 'machines.test',
+                          '[ "$SHAPEBOX_DR_PROBE" = 1 ] && [ -z "$PGPASSWORD" ] || exit 9\n'
+                          f"echo '{line}'\nexit {rc}\n")
+                result = subprocess.run([BASH, '-eu', '-c', 'ts() { echo measured; }\n' + block + 'echo "$t3"'],
+                                        env=dict(PATH='/usr/bin:/bin', d=str(self.d), bin=str(self.bin),
+                                                 PGPASSWORD='test-only'), text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode == 0, ok)
+                self.assertEqual(result.stdout, 'measured\n' if ok else '')
+
+    @unittest.skipUnless(BASH, 'bash required')
     def test_bad_restored_state_never_publishes_success_evidence(self):
         # Exercise only the state queries and evidence gate. No listener or
         # service is needed. The fake exits successfully for an exact match.
@@ -327,9 +344,11 @@ docker() {
         refusals.update({name: 'refused: restored installation keys' for name in ('source_keys', 'wrong_execution_key')})
         scratch = dict(scratch_database='ac_backup_verify_' + 'a' * 32, tables=1, rows=2,
                        duration_ms=0, scratch_database_dropped=True)
+        api = dict(healthz='serving', readyz='ready')
         def document(kb=bundle, restored=receipt, observed=fencing, rows=state, probes=refusals,
-                     managed=False, check=scratch):
+                     managed=False, check=scratch, https=api):
             return json.dumps({'seed': seed, 'key_bundle_in_custody': kb, 'restore_receipt': restored,
+                               'restored_https': https,
                                'startup_refusals': probes, 'managed_restore_role_verified': managed,
                                'scratch_verification': check if managed else None,
                                'observed_fencing': observed, 'restored_state': rows, 'pre_backup_project_rows': 1})
@@ -340,6 +359,9 @@ docker() {
                document(restored=dict(receipt, source_keys=target)),
                document(restored=dict(receipt, backup_manifest_sha256='f' * 64)),
                valid.replace('"completed": true', '"completed": false, "completed": true')]
+        bad.extend(document(https=value) for value in (None, {}, {'healthz': 'serving'},
+                                                      dict(api, readyz='database_unavailable'),
+                                                      dict(api, healthz=True), dict(api, extra='ready')))
         bad.extend([document(restored=dict(receipt, schema='other')),
                     document(restored=dict(receipt, source_snapshot_at='other')),
                     document(restored=dict(receipt, artifacts=dict(references=1, verified=True))),

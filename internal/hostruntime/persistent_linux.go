@@ -121,6 +121,40 @@ func startContainedPreparedPersistentSession(ctx context.Context, p Profile, id,
 func startPersistentSessionContainedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool) (result persistentBackend, err error) {
 	return startPersistentSessionGuardedBoot(ctx, p, id, commandSHA, prepared, restore, containment, nil)
 }
+func (s *persistentSession) prepareLaunchWorkspace(ctx context.Context, prepared bool) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	parent := filepath.Dir(s.work)
+	if e := os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
+		return e
+	}
+	st, e := os.Lstat(parent)
+	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
+		return ErrRecoveryRequired
+	}
+	paths := []string{s.cg, s.ns}
+	if !prepared {
+		paths = append(paths, s.work)
+	} else if e = preparedWorkSafe(s.p, s.id); e != nil {
+		return e
+	}
+	for _, path := range paths {
+		if e = absent(path); e != nil {
+			return e
+		}
+	}
+	if !prepared {
+		if e = ctx.Err(); e != nil {
+			return e
+		}
+		if e = os.Mkdir(s.work, 0700); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, commandSHA string, prepared bool, restore *checkpoint.Manifest, containment bool, beforeSpawn func(context.Context) error) (result persistentBackend, err error) {
 	launch := DefaultLaunchStageMetrics.begin(restore != nil, nil)
 	// Registered first so the timer sees the final error after cleanup (OPS-10).
@@ -147,29 +181,8 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		}
 	}
 	stage = launch.enter("runtime_workspace")
-	parent := filepath.Dir(s.work)
-	if e = os.Mkdir(parent, 0700); e != nil && !os.IsExist(e) {
+	if e = s.prepareLaunchWorkspace(ctx, prepared); e != nil {
 		return nil, e
-	}
-	st, e := os.Lstat(parent)
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
-		return nil, ErrRecoveryRequired
-	}
-	paths := []string{s.cg, s.ns}
-	if !prepared {
-		paths = append(paths, s.work)
-	} else if e = preparedWorkSafe(p, id); e != nil {
-		return nil, e
-	}
-	for _, path := range paths {
-		if e = absent(path); e != nil {
-			return nil, e
-		}
-	}
-	if !prepared {
-		if e = os.Mkdir(s.work, 0700); e != nil {
-			return nil, e
-		}
 	}
 	defer func() {
 		if err != nil {
@@ -324,6 +337,9 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		return nil, e
 	}
 	stage = launch.enter("runtime_preparation")
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
 	cgFile, created, createErr := createRuntimeCgroup(persistentCgroup, id, p.RuntimeShape())
 	s.cgOwned = created
 	if createErr != nil {

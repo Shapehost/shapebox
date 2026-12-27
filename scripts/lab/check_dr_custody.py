@@ -44,6 +44,8 @@ def verify(seed, results, role):
         )
         for name in probes
     }
+    if results['restored_https'] != {'healthz': 'serving', 'readyz': 'ready'}:
+        raise ValueError()
     if results['startup_refusals'] != refusals:
         raise ValueError()
     pin = seed['backup_manifest_sha256']

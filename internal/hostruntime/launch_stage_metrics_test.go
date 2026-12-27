@@ -119,6 +119,13 @@ func TestPersistentBootEntersEveryLaunchStage(t *testing.T) {
 	if !bytes.HasSuffix(beforeCopy, []byte("launch.artifact(artifactCopy, item.role)\n\t\tif e = ")) {
 		t.Fatal("each executable copy must start its own timed interval")
 	}
+	if !strings.Contains(src, `stage = launch.enter("runtime_preparation")
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
+	cgFile, created, createErr := createRuntimeCgroup(`) {
+		t.Fatal("recheck the launch deadline after stage entry before creating the cgroup")
+	}
 	if !strings.Contains(src, `if e = os.MkdirAll(s.jail, 0700); e != nil {
 		return nil, e
 	}

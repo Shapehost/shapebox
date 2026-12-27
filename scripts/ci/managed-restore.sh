@@ -47,6 +47,7 @@ if sys.argv[2] != '0' or type(cleanup.get('exit_status')) is not int or cleanup[
     sys.exit('Managed restore failed ' + stage)
 PYTHON
 grep -q '^--- PASS: TestRecoveryDrillBucket ' "$work/drill.log"
+grep -q '^--- PASS: TestRecoveryDrillHTTPSRefusals ' "$work/drill.log"
 grep -q '^--- PASS: TestControlPlaneDisasterRecoveryDrillSeed ' "$work/drill.log"
 python3 -IB scripts/lab/check_dr_custody.py "$work/seed.json" "$work/results.json" managed
-echo 'Verified managed CLI recovery, authority replacement, fenced state and six startup refusals'
+echo 'Verified managed CLI recovery, restored HTTPS health and database readiness, authority replacement, fenced state and six startup refusals'

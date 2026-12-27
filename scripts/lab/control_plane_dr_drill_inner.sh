@@ -142,9 +142,12 @@ cp=$!
 trap 'kill "$cp" 2>/dev/null || true; wait "$cp" 2>/dev/null || true' EXIT
 for _ in $(seq 600); do grep -q 'is serving' $d/cp.out && break; kill -0 $cp 2>/dev/null || break; sleep 0.05; done
 grep -q 'is serving' $d/cp.out
+# Include verified TLS and database-backed readiness in the serving time.
+# Pass no source, target or bucket credentials to the probe.
+env -i SHAPEBOX_DR_PROBE=1 "$bin/machines.test" \
+  -test.run '^TestRecoveryDrillHTTPS$' -test.v -test.count=1 -test.timeout=20s > "$d/api.log" 2>&1
+grep -q '^--- PASS: TestRecoveryDrillHTTPS ' "$d/api.log"
 t3=$(ts)
-exec 3<>/dev/tcp/127.0.0.1/9443
-exec 3>&- # listener accepts connections
 
 marker=$(q "SELECT count(*) FROM projects WHERE id='dr-after-backup'")
 original=$(q "SELECT count(*) FROM projects WHERE id='project'")
@@ -205,6 +208,7 @@ done
 cat > $d/results.json <<JSON
 {
   "managed_restore_role_verified": $managed_verified,
+  "restored_https": {"healthz": "serving", "readyz": "ready"},
   "pre_backup_project_rows": $original,
   "seed": $(cat $d/seed.json),
   "scratch_verification": $scratch_result,

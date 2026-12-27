@@ -217,6 +217,11 @@ if [ "$mode" = test ]; then
   exit "${PIPESTATUS[0]}"
 fi
 
+# Exercise the TLS probe and refusal cases before the measured recovery.
+docker exec -w /tmp "$run" /opt/acdr/bin/machines.test \
+  -test.run '^TestRecoveryDrillHTTPSRefusals$' -test.v -test.count=1 -test.timeout=45s 2>&1 | tee -a "$log"
+grep -q '^--- PASS: TestRecoveryDrillHTTPSRefusals ' "$log"
+
 # The drill seeds the source through the product flows and leaves the source
 # installation files in /drill/source; the test exits before its cleanup.
 docker exec --env-file "$work/secrets/test.env" -e SHAPEBOX_DR_DRILL_DIR=/drill -w /tmp "$run" /opt/acdr/bin/machines.test \
