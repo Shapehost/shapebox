@@ -113,7 +113,7 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
 			released = *out
 			successor = refresh.expected.Successor
 			recheck = func() {
-				checkHTTPSRevalidation(t, f.Owner, pool, authority, pins, source, nonces, refresh.expected, refresh.answer)
+				checkHTTPSRevalidation(t, f.Owner, pool, authority, pins, source, nonces, refresh.expected.ExpiresAt, refresh.expected, refresh.answer)
 			}
 		} else {
 			out, err := s.reviewAndReleaseTeardownAssignments(request, reader, authority, pins, source, sign, nil)
@@ -123,7 +123,7 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
 			released = out.inventory
 			successor = out.revalidation.expected.Successor.Anchor
 			recheck = func() {
-				checkHTTPSRevalidation(t, f.Owner, pool, authority, pins, source, nonces, out.revalidation.expected, out.revalidation.answer)
+				checkHTTPSRevalidation(t, f.Owner, pool, authority, pins, source, nonces, out.revalidation.expected.ExpiresAt, out.revalidation.expected, out.revalidation.answer)
 			}
 		}
 		if successor.Seq != tip.Seq+1 || calls != 1 || !ed25519.Verify(scope.Key[:], released.Body, released.Signature) {
@@ -154,7 +154,7 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
 func checkHTTPSRevalidation[T interface {
 	comparable
 	Message([32]byte) ([]byte, error)
-}](t *testing.T, owner, pool *sql.DB, authority teardownAssignmentAuthority, pins teardownExportPins, source teardownReviewSource, nonces map[[32]byte]bool, want T,
+}](t *testing.T, owner, pool *sql.DB, authority teardownAssignmentAuthority, pins teardownExportPins, source teardownReviewSource, nonces map[[32]byte]bool, expires int64, want T,
 	answer func(context.Context, *Store, *Store, teardownAssignmentAuthority, teardownReviewSource, [32]byte, teardownReviewSigner, [32]byte) (T, []byte, error)) {
 	t.Helper()
 	ctx := t.Context()
@@ -181,6 +181,10 @@ func checkHTTPSRevalidation[T interface {
 		nonce := [32]byte{sequence}
 		before, signs := len(nonces), 0
 		sign := func(step context.Context, raw []byte) ([]byte, error) {
+			deadline, bounded := step.Deadline()
+			if !bounded || deadline.After(time.Unix(expires, 0)) || !time.Now().Before(deadline) {
+				t.Fatal(name, "response outside signed deadline")
+			}
 			if step.Err() != nil || signs != 0 || owner.Stats().InUse != 0 || pool.Stats().InUse != 0 {
 				t.Fatal(name, "unexpected response signing state")
 			}

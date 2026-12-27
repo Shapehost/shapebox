@@ -13945,3 +13945,23 @@ the intersection of session windows beyond audit commit. At `803031e92`
 the read-only node comparison checks the independent signed bounds after
 the last locked observations. Boundary fixtures simulate expiry. These
 changes grant no installed apply, upgrade or marker removal authority.
+
+## Authenticated export and private installer checks on 27 December
+
+At `b4be24d2a` the [unit run](https://github.com/Shapehost/shapebox/actions/runs/52034429833/job/160888381743)
+verified 3,831 required passes including all four supervised parent cases.
+At `890bf087b` the [PostgreSQL other job](https://github.com/Shapehost/shapebox/actions/runs/52034544784/job/160888733278)
+also passed, including the documentation package. This covers all three
+jobs that failed at `4380aec40`.
+
+At `97ea2fb9f` the HTTPS approval fixture keeps each export successor and
+uses a new issuer and reader without the login contexts. For each history
+it expects three signed responses and six refusals across administrator
+demotion, restoration and an audit change. The signer must also stay within
+the signed deadline. The [G2 comparison](human-review.md#g2-selection-on-27-december)
+records the changed A3 sample. GOV-01 remains open.
+
+At `1797c3c24` and `daf96da1f` the private child adapter checks exact ticket
+bytes and EOF, descriptor separation and canonical output. Only anonymous
+pipes qualify. Hosted tests are pending for both additions. The writer
+fixture uses a synthetic receipt. No installed command is registered.
