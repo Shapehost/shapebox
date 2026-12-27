@@ -174,18 +174,28 @@ func checkpointDamageEligible(ctx context.Context, tx *sql.Tx, r CheckpointOpera
 	return o, true, false, nil
 }
 
+// The checkpoint row is locked before a grant, first completion or
+// transfer of quota attribution. A matching operation ID alone does not
+// prove that the fence was issued for this assignment.
+func checkpointDamageFenceBound(ctx context.Context, tx *sql.Tx, r CheckpointOperation, f CheckpointDamageFenceOperation) error {
+	c := r.ResumeCommand
+	if c == nil || !c.Valid() || c.Version != 5 || c.CheckpointResume == nil ||
+		f.CheckpointID != r.ID || f.MachineID != r.MachineID || f.NodeID != r.NodeID ||
+		f.Command.Resume().Manifest.Source.ProjectID != r.ProjectID || !sameCheckpointJSON(f.Command.Resume(), c.CheckpointResume) {
+		return ErrConflict
+	}
+	return checkpointJournalClear(ctx, tx, r.ID)
+}
+
 // checkpointDamageFenceCurrent is checkpointPrelaunchCurrent for a fencing
 // row: the machine still runs nothing and holds its pre-claim compute.
 func checkpointDamageFenceCurrent(ctx context.Context, tx *sql.Tx, r CheckpointOperation, f CheckpointDamageFenceOperation) (Machine, error) {
 	var zero Machine
 	c := r.ResumeCommand
-	if c == nil || !c.Valid() || c.Version != 5 || c.CheckpointResume == nil || r.ResumeReceipt != nil || r.SuspendReceipt == nil || r.CleanupCommand != nil || r.AbortCommand != nil || r.RefusalObservation != nil || r.State != "damage_fencing" {
+	if r.ResumeReceipt != nil || r.SuspendReceipt == nil || r.CleanupCommand != nil || r.AbortCommand != nil || r.RefusalObservation != nil || r.State != "damage_fencing" {
 		return zero, ErrConflict
 	}
-	if f.CheckpointID != r.ID || f.MachineID != r.MachineID || f.NodeID != r.NodeID || f.Command.Resume().Manifest.Source.ProjectID != r.ProjectID || !sameCheckpointJSON(f.Command.Resume(), c.CheckpointResume) {
-		return zero, ErrConflict
-	}
-	if err := checkpointJournalClear(ctx, tx, r.ID); err != nil {
+	if err := checkpointDamageFenceBound(ctx, tx, r, f); err != nil {
 		return zero, err
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1`, r.MachineID))
@@ -565,7 +575,10 @@ func (s *Store) deleteDamagedCheckpointMachine(ctx context.Context, tx *sql.Tx, 
 	if e != nil {
 		return zero, "", e
 	}
-	if r.State != "damage_fenced" || r.MachineID != m.ID {
+	if err := checkpointDamageFenceBound(ctx, tx, r, f); err != nil {
+		return zero, "", err
+	}
+	if r.State != "damage_fenced" || r.MachineID != m.ID || r.ProjectID != project || f.Notice.DiskDataPreserved != (m.ObservedState == "checkpoint_damaged") {
 		return zero, "", ErrConflict
 	}
 	op, e := id()

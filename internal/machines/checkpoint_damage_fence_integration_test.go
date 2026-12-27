@@ -646,6 +646,11 @@ func TestCheckpointDamageFenceStoredBinding(t *testing.T) {
 	}
 	other := f
 	other.Command.Observation.Probe.Resume.Identity.AssignmentID = strings.Repeat("a", 32)
+	other.Command.Observation.RequestSHA256 = other.Command.Observation.Probe.SHA256()
+	other.CommandSHA256 = other.Command.SHA256()
+	if other.CommandSHA256 == "" || other.CommandSHA256 == f.CommandSHA256 {
+		t.Fatal("expected a distinct valid fence for another assignment")
+	}
 	if _, err = checkpointDamageFenceCurrent(ctx, tx, r, other); !errors.Is(err, ErrConflict) {
 		t.Fatal("wrong resume", err)
 	}
