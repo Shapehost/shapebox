@@ -106,12 +106,18 @@ func observeDamageSourcePair(ctx context.Context, p Profile, m checkpoint.Manife
 		if f == nil {
 			continue
 		}
-		var named, final unix.Stat_t
-		if e := unix.Fstatat(current, disks[i].name, &named, unix.AT_SYMLINK_NOFOLLOW); e != nil {
+		named, seal, e := openRetainedDisk(current, disks[i].name, prepared.RuntimeUID, disks[i].artifact.Bytes)
+		if e != nil {
 			*out[i] = damageSourceStatus(e)
-		} else if e := unix.Fstat(int(f.Fd()), &final); e != nil {
+			continue
+		}
+		named.Close()
+		var final unix.Stat_t
+		if e := unix.Fstat(int(f.Fd()), &final); e != nil {
 			*out[i] = damageSourceStatus(e)
-		} else if named.Dev != final.Dev || named.Ino != final.Ino || final.Mtim != stats[i].Mtim || final.Ctim != stats[i].Ctim || final.Size != stats[i].Size || final.Nlink != 1 {
+		} else if seal.Device != uint64(final.Dev) || seal.Inode != final.Ino ||
+			final.Uid != prepared.RuntimeUID || final.Gid != prepared.RuntimeGID || final.Mode&07777 != 0600 ||
+			final.Mtim != stats[i].Mtim || final.Ctim != stats[i].Ctim || final.Size != stats[i].Size || final.Nlink != 1 {
 			*out[i] = damageSourceStatus(ErrRecoveryRequired)
 		}
 	}

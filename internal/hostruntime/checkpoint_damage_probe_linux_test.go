@@ -235,6 +235,11 @@ func TestCheckpointDamageProbeSourcePair(t *testing.T) {
 				t.Fatal(e)
 			}
 		}},
+		{"data group", checkpoint.SourceDiskMatches, checkpoint.SourceDiskDiffers, func(t *testing.T, jail string) {
+			if e := os.Chown(filepath.Join(jail, "data.ext4"), -1, 61002); e != nil {
+				t.Fatal(e)
+			}
+		}},
 		{"data owner", checkpoint.SourceDiskMatches, checkpoint.SourceDiskDiffers, func(t *testing.T, jail string) {
 			if e := os.Chown(filepath.Join(jail, "data.ext4"), 61002, 61001); e != nil {
 				t.Fatal(e)

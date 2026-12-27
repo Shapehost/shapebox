@@ -715,7 +715,7 @@ jobs:
           result=$(mktemp)
           trap 'rm -f -- "$result"' EXIT
           go test -count=1 -timeout 2m -v -run '^Test(NetworkReceiptLimits|SmokeLimitMismatchReplay|PoolPolicyDropAccounting|CheckpointDamageProbeSourcePair)$' ./internal/hostruntime 2>&1 | tee "$result"
-          for name in TestNetworkReceiptLimits{,/legacy,/default,/default_drift,/custom,/missing,/partial,/invalid,/wrong} TestSmokeLimitMismatchReplay TestPoolPolicyDropAccounting TestCheckpointDamageProbeSourcePair{,/matches,/jail_replaced,/jail_missing,/root_replaced_inode,/data_content_differs,/root_mode,/data_owner,/data_missing}; do
+          for name in TestNetworkReceiptLimits{,/legacy,/default,/default_drift,/custom,/missing,/partial,/invalid,/wrong} TestSmokeLimitMismatchReplay TestPoolPolicyDropAccounting TestCheckpointDamageProbeSourcePair{,/matches,/jail_replaced,/jail_missing,/root_replaced_inode,/data_content_differs,/root_mode,/data_owner,/data_group,/data_missing}; do
             grep -Eq "^[[:space:]]*--- PASS: $name [(]" "$result"
           done
       - name: Verify fleet exclusion before delegated cgroup preparation
