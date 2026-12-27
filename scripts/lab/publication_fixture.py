@@ -40,11 +40,13 @@ def _publication(value, ready, project):
     }
     check(value.get('source') == expected_source, 'Publication pair or source binding differs')
     backend = value.get('backend', {})
-    check(backend.get('scope') == 'local' and
+    check(isinstance(backend, dict) and backend.get('scope') == 'local' and
+          re.fullmatch(r'[A-Za-z0-9_-]{1,128}', backend.get('id', '')) and
           HEX64.fullmatch(backend.get('config_sha256', '')) is not None,
           'Local fixture backend binding differs')
     total = ready['manifest']['root']['bytes'] + ready['manifest']['data']['bytes']
-    check(value.get('remote_mib') == (total + 1048575)//1048576 and
+    check(type(value.get('remote_mib')) is int and type(value.get('staging_mib')) is int and
+          value['remote_mib'] == (total + 1048575)//1048576 and
           value.get('staging_mib') == 40, 'Publication accounting differs')
     return value
 
@@ -81,19 +83,28 @@ def run(*, ready, request, wait, sql, command, project, progress,
     command('systemctl', 'stop', NODE_SERVICE)
     try:
         code, body = request(catalog+'/publications', {'key': key})
-        check(code == 202, 'Publication admission rejected')
+        check(code == 202 and body.get('replayed') is False, 'Publication admission rejected')
         publication = _publication(body.get('publication'), ready, project)
         check(publication.get('state') == 'pending' and
               publication.get('dispatch_started_at') is None,
               'Stopped worker publication unexpectedly dispatched')
         pid = publication['id']
+
+        def same_publication(value):
+            current = _publication(value, ready, project)
+            check(all(current.get(field) == publication.get(field)
+                      for field in ('id', 'operation_id', 'backend', 'publication_format')),
+                  'Publication identity changed during execution')
+            return current
+
         progress.update(publication_id=pid, operation_id=publication['operation_id'],
                         source_manifest_sha256=ready['manifest_sha256'],
                         backend=publication['backend'], remote_mib=remote_mib,
                         staging_mib=40)
         code, replay = request(catalog+'/publications', {'key': key})
         check(code == 202 and replay.get('replayed') is True and
-              _publication(replay.get('publication'), ready, project)['id'] == pid,
+              same_publication(replay.get('publication')).get('state') == 'pending' and
+              replay['publication'].get('dispatch_started_at') is None,
               'Publication replay changed identity')
         check(request(catalog+'/delete', {'key': secrets.token_hex(16)})[0] == 409,
               'Publication transfer reference did not fence snapshot deletion')
@@ -120,9 +131,8 @@ def run(*, ready, request, wait, sql, command, project, progress,
         evidence = cancel_upload(publication)
         check(isinstance(evidence, dict) and evidence.get('completed') is True,
               'Publication cancellation did not verify drainage')
-        result = _publication(evidence.get('publication'), ready, project)
-        check(result['id'] == pid and result['operation_id'] == publication['operation_id'] and
-              result.get('state') == 'canceled_dispatched' and result.get('remote_cleanup_required') is True,
+        result = same_publication(evidence.get('publication'))
+        check(result.get('state') == 'canceled_dispatched' and result.get('remote_cleanup_required') is True,
               'Canceled publication identity or cleanup debt differs')
         progress.update(completed=True, stage='canceled_dispatched', cancellation=evidence,
                         cancellation_tested=True, source_reference_released=True, staging_released=True,
@@ -134,9 +144,7 @@ def run(*, ready, request, wait, sql, command, project, progress,
         status, value = request(path)
         if status != 200:
             return None
-        value = _publication(value, ready, project)
-        check(value['id'] == pid and value['operation_id'] == publication['operation_id'],
-              'Publication identity changed during execution')
+        value = same_publication(value)
         return value if value.get('state') == 'released' else None
     result = wait(released, 'Managed publication did not reach released state',
                   seconds=timeout_seconds)
@@ -152,8 +160,8 @@ def run(*, ready, request, wait, sql, command, project, progress,
         "END IF; END $$")
     code, replay = request(catalog+'/publications', {'key': key})
     check(code == 202 and replay.get('replayed') is True and
-          replay.get('publication', {}).get('id') == pid and
-          replay['publication'].get('state') == 'released',
+          same_publication(replay.get('publication')).get('state') == 'released' and
+          replay['publication'].get('dispatch_started_at') == result['dispatch_started_at'],
           'Completed publication replay changed state or identity')
     progress.update(completed=True, stage='released', exact_identity_recovered=True,
                     source_reference_released=True, staging_released=True,

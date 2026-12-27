@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from publication_fixture import _publication
+from publication_fixture import _publication, run
 
 
 class PublicationWireEvidenceTests(unittest.TestCase):
@@ -22,9 +22,54 @@ class PublicationWireEvidenceTests(unittest.TestCase):
                        'SourceManifestSHA256': 'b' * 64,
                        'Root': {'Bytes': 2 << 30, 'SHA256': 'c' * 64},
                        'Data': {'Bytes': 1 << 30, 'SHA256': 'd' * 64}},
-            'backend': {'scope': 'local', 'config_sha256': '1' * 64},
+            'backend': {'id': 'lab', 'scope': 'local', 'config_sha256': '1' * 64},
             'remote_mib': 3072, 'staging_mib': 40,
         }
+
+    def exercise(self, stage=None, change=None):
+        calls = []
+        services = []
+        progress = {}
+
+        def request(path, body=None):
+            if path.startswith('/v1/publication-quotas/'):
+                return 204, {}
+            if path.endswith('/delete'):
+                return 409, {}
+            step = ('admit', 'pending', 'get', 'released')[len(calls)]
+            calls.append(step)
+            value = dict(self.publication, state='pending')
+            if step in ('get', 'released'):
+                value.update(state='released', dispatch_started_at='2026-12-27T00:00:00Z')
+            if stage == step:
+                value.update(change)
+            if step == 'get':
+                return 200, value
+            return 202, dict(publication=value, replayed=step != 'admit')
+
+        def command(_, action, service, **kwargs):
+            services.append(action)
+            return 0
+
+        try:
+            run(ready=dict(self.ready, state='ready'), request=request, wait=lambda fn, *a, **kw: fn(),
+                sql=lambda _: None, command=command, project='project-lab', progress=progress)
+        finally:
+            self.assertEqual(services, ['is-active', 'stop', 'start'])
+            self.assertEqual(progress.get('exact_identity_recovered', False), stage is None)
+
+    def test_publication_replays(self):
+        self.exercise()
+        for stage in ('pending', 'get', 'released'):
+            for change in (dict(operation_id='9'*32), dict(backend=dict(self.publication['backend'], id='other')),
+                           dict(backend=dict(self.publication['backend'], config_sha256='0'*64)),
+                           dict(publication_format={'version': 2}), dict(staging_mib=40.0),
+                           dict(source={}), dict(id='0'*32)):
+                with self.subTest(stage=stage, change=change), self.assertRaises(RuntimeError):
+                    self.exercise(stage, change)
+        for stage in ('pending', 'released'):
+            with self.subTest(stage=stage), self.assertRaises(RuntimeError):
+                self.exercise(stage, dict(dispatch_started_at='changed'))
 
     def test_accepts_established_go_response(self):
         self.assertIs(_publication(self.publication, self.ready, 'project-lab'), self.publication)
