@@ -16519,3 +16519,13 @@ The frozen G5 observer covers cold source disks. The updated source
 parity test also checks the recovery charge in product accounting.
 The test file awaits its reviewed merge pin. The migration references
 now name the functions and constants that enforce schema compatibility.
+
+### 27 December 2026 · Recovery exchange verification
+
+The [in-memory socket tests](../../../internal/localhelper/runtime_checkpoint_damage_exchange_test.go)
+cover existing results, boot alone and preparation then boot. They
+exercise malformed frames, changed identities, interrupted replies,
+repeated phases, a replayed preparation grant and stalled writes.
+These tests do not establish installed helper behavior or release
+readiness. Both labs remain off. At 16:24 UTC all six approved zones
+reported empty hourly EM-I220E-NVME stock. No server was rented.

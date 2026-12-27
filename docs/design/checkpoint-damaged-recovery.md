@@ -1659,3 +1659,26 @@ scope, identifiers and time window. The helper must independently check
 the signature and live generation before use. Production scheduling and
 capability advertisement remain disabled pending the helper exchange,
 interruption recovery and dedicated cleanup.
+
+### Private helper grant exchange
+
+The [frame protocol](../../internal/localhelper/runtime_checkpoint_damage_exchange.go)
+uses a four-byte big-endian length and one canonical JSON object per
+frame. The helper accepts at most 4096 bytes for a reply. The node
+allows the bounded startup result plus 1024 bytes for its envelope.
+Both ends check the operation and full recovery command digest. A
+challenge contains neither a grant nor a result.
+
+An existing observation can return immediately. A prepared workspace
+can request boot directly. A fresh preparation requires another grant
+for boot with a strictly later issue time. The 30-second budget covers
+the grant response write too. The phase controls message ordering.
+It is unsigned and cannot establish ownership, prove freshness across
+connections or authorize a runtime action. The helper must independently
+verify the signature and local generation and enforce the durable
+owner journal at every transition. Lost replies require observation.
+A damaged ownership journal stays on the separate operator-only hold.
+
+The exchange has no public route yet. Before enabling it, bind the
+socket peer and upgrade to the command, reconcile transport size limits
+with the startup receipt bound and qualify interruption handling.
