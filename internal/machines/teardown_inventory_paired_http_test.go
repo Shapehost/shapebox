@@ -1,0 +1,247 @@
+//go:build unix
+
+package machines
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/nodepki"
+	"github.com/shapehost/shapebox/internal/teardownproof"
+)
+
+func pairedHTTPFixture(t *testing.T) (teardownproof.PairedChallenge, ed25519.PrivateKey, tls.Certificate, *x509.CertPool) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, anchor := qualifiedSelectorFixture(t)
+	e := anchor.Expected
+	now := time.Now()
+	e.IssuedAt, e.ExpiresAt = now.Unix()-1, now.Unix()+120
+	ca, key, err := nodepki.GenerateCA()
+	must(err)
+	issuer, err := nodepki.LoadIssuer(ca, key)
+	must(err)
+	priv, raw, err := nodepki.GenerateAgentCSR()
+	must(err)
+	csr, err := nodepki.ParseCSR(raw)
+	must(err)
+	cert, _, err := issuer.Issue(csr, e.NodeID, "lab")
+	must(err)
+	pair, err := tls.X509KeyPair(cert, priv)
+	must(err)
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(ca) {
+		t.Fatal("invalid node CA")
+	}
+	public, signer, err := ed25519.GenerateKey(nil)
+	must(err)
+	local := teardownproof.PairedChallenge{
+		Expected: e, Purpose: teardownproof.QualifiedPreApply,
+		Plan: teardownproof.PairedPlan{
+			Plan: [32]byte{1}, Signature: [32]byte{2}, PlanFile: [32]byte{3}, Intent: [32]byte{4},
+			Complete: [32]byte{5}, DataIdentity: [32]byte{6}, Request: [32]byte{7}, Graph: [32]byte{8}, ResponseKey: [32]byte(public),
+		},
+		Client: teardownproof.QualifiedClient{
+			NodeID: e.NodeID, ChallengeID: e.QualificationChallengeID, ReceiptSHA256: e.QualificationReceiptSHA256, GenerationSHA256: e.GenerationSHA256,
+			Certificate: sha256.Sum256(pair.Certificate[0]), CSR: sha256.Sum256(csr.Raw), RequestKeySHA256: [32]byte{1}, Sequence: 1, Epoch: 1,
+			IssuedMicros: now.Add(-time.Minute).UnixMicro(), AcceptedMicros: now.UnixMicro(),
+			ExpiresMicros: now.Add(time.Minute).UnixMicro(), ValidUntilMicros: now.Add(10 * time.Minute).UnixMicro(),
+		},
+	}
+	return local, signer, pair, roots
+}
+
+func TestPairedChallengeHandlerTLS(t *testing.T) {
+	local, signer, pair, roots := pairedHTTPFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	end, _ := ctx.Deadline()
+	raw, err := local.Encode([32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &pairedChallengeHandler{opening: ctx, local: local, selection: pairedIssuerSelection{purpose: local.Purpose}}
+	var calls atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.serve(w, r, func(step context.Context, b []byte) (teardownproof.PairedRevalidation, []byte, error) {
+			calls.Add(1)
+			deadline, ok := step.Deadline()
+			if !ok || deadline.After(end) || !bytes.Equal(b, raw) {
+				return teardownproof.PairedRevalidation{}, nil, ErrConflict
+			}
+			return local.Expected, ed25519.Sign(signer, b), nil
+		})
+	}))
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}
+	server.StartTLS()
+	defer server.Close()
+	client := server.Client()
+	tr := client.Transport.(*http.Transport)
+	tr.TLSClientConfig.Certificates = []tls.Certificate{pair}
+	tr.DisableCompression = true
+	for _, name := range []string{"credential", "wrong purpose", "valid", "replay"} {
+		b := raw
+		if name == "wrong purpose" {
+			other := local
+			other.Purpose = teardownproof.QualifiedReview
+			b, err = other.Encode([32]byte{1})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+pairedChallengePath, bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Close = true
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("Accept", "application/octet-stream")
+		if name == "credential" {
+			req.Header.Set("Cookie", "session=fixture")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatal(name, err)
+		}
+		if name == "valid" {
+			if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/octet-stream" ||
+				resp.ContentLength != ed25519.SignatureSize || !ed25519.Verify(local.Plan.ResponseKey[:], raw, body) {
+				t.Fatal("missing verified signature", resp.StatusCode)
+			}
+		} else if resp.StatusCode != http.StatusForbidden || len(body) != 0 {
+			t.Fatal("unexpected response", name, resp.StatusCode)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatal("expected one issuer invocation", calls.Load())
+	}
+}
+
+type pairedHTTPRecorder struct{ *httptest.ResponseRecorder }
+
+func (pairedHTTPRecorder) SetReadDeadline(time.Time) error  { return nil }
+func (pairedHTTPRecorder) SetWriteDeadline(time.Time) error { return nil }
+
+func TestPairedChallengeHandlerRefusals(t *testing.T) {
+	local, signer, pair, _ := pairedHTTPFixture(t)
+	raw, err := local.Encode([32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		"no deadline", "canceled", "expired", "no tls", "tls12", "no chain", "pin", "spiffe", "method", "query",
+		"authorization", "encoding", "duplicate", "accept", "trailer", "chunked", "too large", "long", "short",
+		"purpose", "bad signature", "changed observation", "issuer error", "late cancellation", "missing custody",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			h := &pairedChallengeHandler{opening: ctx, local: local, selection: pairedIssuerSelection{purpose: local.Purpose}}
+			req := httptest.NewRequest(http.MethodPost, pairedChallengePath, bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/octet-stream")
+			req.Header.Set("Accept", "application/octet-stream")
+			req.Header.Set("Content-Length", strconv.Itoa(len(raw)))
+			cert := *leaf
+			req.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{&cert}, VerifiedChains: [][]*x509.Certificate{{&cert}}}
+			want := 0
+			switch name {
+			case "no deadline":
+				h.opening = context.Background()
+			case "canceled":
+				cancel()
+			case "expired":
+				h.local.Expected.ExpiresAt = time.Now().Unix()
+			case "no tls":
+				req.TLS = nil
+			case "tls12":
+				req.TLS.Version = tls.VersionTLS12
+			case "no chain":
+				req.TLS.VerifiedChains = nil
+			case "pin":
+				h.local.Client.Certificate[0] ^= 1
+			case "spiffe":
+				cert.URIs = nil
+			case "method":
+				req.Method = http.MethodGet
+			case "query":
+				req.URL.RawQuery = "extra=1"
+			case "authorization":
+				req.Header.Set("Authorization", "Bearer fixture")
+			case "encoding":
+				req.Header.Set("Accept-Encoding", "gzip")
+			case "duplicate":
+				req.Header.Add("Content-Type", "application/octet-stream")
+			case "accept":
+				req.Header.Del("Accept")
+			case "trailer":
+				req.Trailer = http.Header{"Extra": {"value"}}
+			case "chunked":
+				req.TransferEncoding = []string{"chunked"}
+			case "too large":
+				req.ContentLength = teardownproof.MaxPairedChallengeBytes + 1
+				req.Header.Set("Content-Length", strconv.FormatInt(req.ContentLength, 10))
+			case "long":
+				req.Body = io.NopCloser(bytes.NewReader(append(bytes.Clone(raw), 1)))
+			case "short":
+				req.Body = io.NopCloser(bytes.NewReader(raw[:len(raw)-1]))
+			case "purpose":
+				h.selection.purpose = teardownproof.QualifiedReview
+			case "bad signature", "changed observation", "issuer error", "late cancellation":
+				want = 1
+			}
+			rec := pairedHTTPRecorder{httptest.NewRecorder()}
+			calls := 0
+			if name == "missing custody" {
+				h.ServeHTTP(rec, req)
+				if !h.used.Load() {
+					t.Fatal("valid request did not reach issuer")
+				}
+			} else {
+				h.serve(rec, req, func(context.Context, []byte) (teardownproof.PairedRevalidation, []byte, error) {
+					calls++
+					got := local.Expected
+					sig := ed25519.Sign(signer, raw)
+					switch name {
+					case "bad signature":
+						sig[0] ^= 1
+					case "changed observation":
+						got.Successor.Seq++
+					case "issuer error":
+						return got, sig, ErrConflict
+					case "late cancellation":
+						cancel()
+					}
+					return got, sig, nil
+				})
+			}
+			if calls != want || rec.Code != http.StatusForbidden || rec.Body.Len() != 0 {
+				t.Fatal("unexpected exchange", calls, rec.Code, rec.Body.Len())
+			}
+		})
+	}
+}
