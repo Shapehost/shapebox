@@ -30,6 +30,13 @@ def database_allowed(value):
         return False
 
 
+def unique(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("duplicate receipt field")
+    return data
+
+
 def verified(work, name, output):
     result = work / "fixture-result.json"
     passes = [line for line in output.splitlines() if line.startswith("--- PASS: ")]
@@ -37,12 +44,28 @@ def verified(work, name, output):
             or "--- SKIP:" in output or "--- FAIL:" in output
             or list(work.iterdir()) != [result] or result.is_symlink()):
         return False
-    data = json.loads(result.read_bytes())
-    return isinstance(data, dict) and all(data.get(k) is True for k in (
-        "completed", "schema_cleanup_completed", "credential_cleanup_completed"))
+    try:
+        data = json.loads(result.read_bytes(), object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(data, dict) or not all(data.get(k) is True for k in (
+            "completed", "schema_cleanup_completed", "credential_cleanup_completed")):
+        return False
+    if name == "TestIdleBrowserFixture":
+        return (all(data.get(k) is True for k in ("sessions_revoked", "policy_verified", "refused_terminals_absent"))
+                and type(data.get("leases_released")) is int and data["leases_released"] > 0)
+    if name == "TestOIDCBrowserFixture":
+        return data.get("session_audit_verified") is True
+    if name == "TestAccountRecoveryBrowserFixture":
+        return (data.get("memberships_preserved") is True and data.get("other_user_preserved") is True
+                and all(type(data.get(k)) is int and data[k] == 1 for k in ("audit_self_service", "audit_local_administrator")))
+    return (name == "TestSnapshotRecoveryBrowserFixture" and data.get("seeded_control_plane_only") is True
+            and data.get("runtime_exercised") is False and data.get("off_host_durable") is False)
 
 
-def exercise(directory, case, module, database):
+def exercise(directory, case, module, database, binaries=None):
+    cli = (binaries or directory) / "shapebox"
+    fixture = binaries / "httpapi.test" if binaries else directory / "http.test"
     short, prefix, driver = case
     name = f"Test{short}BrowserFixture"
     work = directory / short
@@ -51,18 +74,18 @@ def exercise(directory, case, module, database):
     drivers = ROOT / "scripts" / ("ci" if short == "SnapshotRecovery" else "lab")
     args = ["node", str(drivers / (driver + ".mjs")), "--handoff", str(handoff)]
     if short == "AccountRecovery":
-        args.extend(["--cli", str(directory / "shapebox")])
+        args.extend(["--cli", str(cli)])
     if short == "SnapshotRecovery":
         screenshots = directory / "screenshots"
         screenshots.mkdir(mode=0o700)
-        args.extend(["--vmctl", str(directory / "shapebox"), "--output", str(screenshots)])
+        args.extend(["--vmctl", str(cli), "--output", str(screenshots)])
     if module:
         args.extend(["--playwright", module])
     env = dict(os.environ, SHAPEBOX_TEST_DATABASE_URL=database, SHAPEBOX_BROWSER_RUNNER="1")
     env[f"SHAPEBOX_{prefix}_BROWSER_DIR"] = str(work)
     # Keep private diagnostics out of the parent terminal and CI logs.
     with tempfile.TemporaryFile(dir=directory) as log:
-        proc = subprocess.Popen([str(directory / "http.test"), "-test.v", "-test.count=1",
+        proc = subprocess.Popen([str(fixture), "-test.v", "-test.count=1",
                                  "-test.timeout=5m", "-test.run=^" + name + "$"],
                                 env=env, cwd=ROOT / "internal/httpapi", stdout=log, stderr=log)
         try:
@@ -95,6 +118,7 @@ def exercise(directory, case, module, database):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--playwright", help="absolute path to an installed Playwright module")
+    parser.add_argument("--binaries", type=Path, help="directory with the trusted shapebox and httpapi.test builds")
     args = parser.parse_args()
     if args.playwright and not Path(args.playwright).is_absolute():
         parser.error("--playwright must be absolute")
@@ -103,13 +127,19 @@ def main():
         parser.error("set SHAPEBOX_TEST_DATABASE_URL to an isolated loopback shapebox_test URL")
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp).resolve()
-        subprocess.run(["go", "build", "-o", directory / "shapebox", "./cmd/shapebox"],
-                       cwd=ROOT, check=True, timeout=300)
-        subprocess.run(["go", "test", "-c", "-race", "-tags", "integration", "-o",
-                        directory / "http.test", "./internal/httpapi"], cwd=ROOT, check=True, timeout=300)
+        if args.binaries:
+            for name in ("shapebox", "httpapi.test"):
+                binary = args.binaries / name
+                if not binary.is_absolute() or binary.is_symlink() or not binary.is_file() or not os.access(binary, os.X_OK):
+                    parser.error("missing executable in absolute build directory")
+        else:
+            subprocess.run(["go", "build", "-o", directory / "shapebox", "./cmd/shapebox"],
+                           cwd=ROOT, check=True, timeout=300)
+            subprocess.run(["go", "test", "-c", "-race", "-tags", "integration", "-o",
+                            directory / "http.test", "./internal/httpapi"], cwd=ROOT, check=True, timeout=300)
         for case in CASES:
             print("Running", case[0], flush=True)
-            exercise(directory, case, args.playwright, database)
+            exercise(directory, case, args.playwright, database, args.binaries)
 
 
 if __name__ == "__main__":

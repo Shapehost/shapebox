@@ -742,7 +742,7 @@ jobs:
     name: Node tests (dashboard and lab tooling)
     if: ${{ !inputs.pilot_check || inputs.pilot_check == 'normal' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     services:
@@ -792,6 +792,25 @@ jobs:
           SHAPEBOX_PLAYWRIGHT_MODULE: ${{ github.workspace }}/scripts/lab/node_modules/playwright/index.mjs
           SHAPEBOX_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/shapebox_test?sslmode=disable
         run: bash scripts/ci/customer-preview-browser.sh "$RUNNER_TEMP/preview/httpapi.test"
+      - name: Verify idle policy, OIDC, account and snapshot recovery in Chromium
+        env:
+          TMPDIR: ${{ runner.temp }}
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          SHAPEBOX_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/shapebox_test?sslmode=disable
+        run: |
+          set -euo pipefail
+          umask 077
+          check_schemas() {
+            local remaining
+            remaining=$(docker exec "$PG_CONTAINER" psql -X -w -U postgres -d shapebox_test -At -v ON_ERROR_STOP=1 \
+              -c "SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('public','information_schema') AND left(nspname,3)<>'pg_'")
+            [[ "$remaining" == 0 ]]
+          }
+          check_schemas
+          python3 -IB scripts/ci/dashboard_browser.py --binaries "$RUNNER_TEMP/preview" \
+            --playwright "$GITHUB_WORKSPACE/scripts/lab/node_modules/playwright/index.mjs"
+          check_schemas
+          echo 'Verified no residual dashboard fixture schemas'
       - name: node:test on every Node test file
         env:
           TMPDIR: ${{ runner.temp }}
