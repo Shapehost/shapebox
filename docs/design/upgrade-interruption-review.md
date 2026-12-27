@@ -1606,7 +1606,13 @@ the controllers or prove exclusive service ownership.
 
 The effective stop timeout must match the installed unit, 30 seconds
 for the node and 40 seconds for the helper. Require `SendSIGKILL=yes`
-and `RemainAfterExit=no`. Checking the kill mode alone could accept a
+and `RemainAfterExit=no`. Stop and restart must send SIGTERM (15)
+without an additional SIGHUP. The final signal must be SIGKILL (9).
+A different final signal can leave an unresponsive process alive.
+Both process descriptors remain open across the health and executable
+checks. After the final helper query, poll both descriptors together.
+An exit invalidates the sample even if the earlier node query succeeded.
+The sample cannot exclude an exit after the poll. Checking the kill mode alone could accept a
 unit with no final kill or an unlimited stop timeout. A stop request
 still needs independent confirmation.
 

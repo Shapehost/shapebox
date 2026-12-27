@@ -15329,7 +15329,13 @@ checks the Ready generation in both callers and the locked result in
 the shared selector. At `4acf6415e` audit coverage follows the paged
 operator read. These checks leave the damaged journal hold intact.
 The updated [release replay](https://github.com/Shapehost/shapebox/actions/runs/52084379051/job/161048342347)
-is pending on `8dbc727fa`.
+passed on `8dbc727fa`. All three invocations of
+`TestBuildWithoutCompatIsByteIdenticalToPreU1` passed. The job verified
+the relocated 19-file release, refused an extra file and rejected a
+wrong guest agent digest in the offline ext4 fixture. The later migration
+overlay has its own replay. The [replacement unit run](https://github.com/Shapehost/shapebox/actions/runs/52084377017/job/161048433870)
+on `58344e911` passed the machines and audit packages. This revision
+precedes the paged operator read guard.
 
 ### 27 December 2026 · Snapshot capture and restart evidence
 
@@ -15457,3 +15463,20 @@ on both targets. All four effective rules matched ruleset 29519131,
 including the five strict Actions checks. Main remained at `5840dc061`
 and the integration branch at `338161069`. Neither branch had advanced
 since the last review. No bypass or rejected push was attempted.
+
+### 27 December 2026 · Audit tables and running upgrade observations
+
+At `d452d0049` the [audit reader](../../operator/audit.md#verifying-the-chain)
+checks inheritance before accepting evidence. A child could contribute
+rows outside the checked tables. `TestDetachedCheckpointsPostgreSQL`
+adds a child to each table separately and requires both checkpoint and
+retention review to refuse it. Removing the fixture child must restore
+verification. Retention enforcement and hold review remain open.
+
+At `671741cdd` a node exit during the final helper query invalidates
+the [upgrade observation](../../design/upgrade-interruption-review.md).
+At `f7cd2b8ae` the effective stop and restart signals must also match.
+The [Linux job](../../../scripts/ci/service-lock-tests.sh) requires both
+process exit cases, cancellation, a live pair and signal drift checks.
+Hosted PostgreSQL, unit and service manager results are pending.
+Installed ownership and restart exclusion remain unverified.
