@@ -105,7 +105,10 @@ func TestInstalledParent(t *testing.T) {
 			blocked := name == "blocked" || name == "lease_downgrade"
 			served := false
 			checks := 0
-			dir := rootFixture(t)
+			// The isolated launcher has a read-only root filesystem.
+			// Use its private tmpfs and enforce the lease directory mode.
+			dir := t.TempDir()
+			journalOK(t, os.Chmod(dir, 0700))
 			lock := dir + "/" + upgradeOwnerLockName
 			journalOK(t, os.WriteFile(lock, nil, 0600))
 			root, err := os.Open(dir)
