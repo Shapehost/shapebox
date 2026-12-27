@@ -149,6 +149,11 @@ func TestDamageStartupJournal(t *testing.T) {
 	if c.saveDamageStartupLocked(r, bad) == nil {
 		t.Fatal("unapplied")
 	}
+	bad = a
+	bad.ResultSHA256 = r.Status.CommandSHA256
+	if c.saveDamageStartupLocked(r, bad) == nil {
+		t.Fatal("command digest accepted as result")
+	}
 	fault := errors.New("sync interrupted")
 	for _, file := range []bool{true, false} {
 		func() {
