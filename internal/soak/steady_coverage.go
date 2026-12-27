@@ -117,14 +117,15 @@ func (info RunInfo) coverageBetween(samples []Sample, start, end time.Time, dist
 // ObservationWindow intersects the workload scheduling intervals. Waiting
 // for a last in-flight action can delay DrainStart past the workload timer.
 type ObservationWindow struct {
-	Start         time.Time         `json:"start"`
-	End           time.Time         `json:"end"`
-	Shared        time.Duration     `json:"shared_ns"`
-	Longest       time.Duration     `json:"longest_gap_ns"`
-	MaxGap        time.Duration     `json:"required_max_gap_ns,omitempty"`
-	Targets       []SteadyCoverage  `json:"targets"`
-	Browser       []BrowserCoverage `json:"browser,omitempty"`
-	SnapshotWaits []SnapshotWaits   `json:"snapshot_waits,omitempty"`
+	Pressure      []PressureCoverage `json:"pressure,omitempty"`
+	Start         time.Time          `json:"start"`
+	End           time.Time          `json:"end"`
+	Shared        time.Duration      `json:"shared_ns"`
+	Longest       time.Duration      `json:"longest_gap_ns"`
+	MaxGap        time.Duration      `json:"required_max_gap_ns,omitempty"`
+	Targets       []SteadyCoverage   `json:"targets"`
+	Browser       []BrowserCoverage  `json:"browser,omitempty"`
+	SnapshotWaits []SnapshotWaits    `json:"snapshot_waits,omitempty"`
 }
 
 func observationWindow(runs []recordedRun) *ObservationWindow {
@@ -160,10 +161,28 @@ func observationWindow(runs []recordedRun) *ObservationWindow {
 		}
 		o.Targets = append(o.Targets, rows...)
 		o.Browser = append(o.Browser, browserCoverage(r, o.Start, o.End)...)
-		if r.info.Mix.Snapshot > 0 || r.info.Mix.SnapshotRestore > 0 {
+		snapshots := r.info.Mix.Snapshot > 0 || r.info.Mix.SnapshotRestore > 0
+		if snapshots || r.info.Mix.StoragePressure > 0 {
 			from := o.Start.Sub(r.info.SteadyStart).Nanoseconds()
 			to := o.End.Sub(r.info.SteadyStart).Nanoseconds()
-			o.SnapshotWaits = append(o.SnapshotWaits, snapshotWaitsBetween(r.info, r.events, from, to))
+			var pressure *PressureCoverage
+			if r.info.Mix.StoragePressure > 0 {
+				pressure = &PressureCoverage{RunID: r.info.RunID, SizeChecked: r.info.PressureSizeCheck}
+			}
+			waits := timedWorkload(r.info, r.events, from, to, pressure)
+			if pressure != nil {
+				if waits.Status != "measured" {
+					*pressure = PressureCoverage{RunID: r.info.RunID, SizeChecked: r.info.PressureSizeCheck}
+				}
+				pressure.Status = waits.Status
+				o.Pressure = append(o.Pressure, *pressure)
+			}
+			if snapshots {
+				if waits.Status == "measured" && waits.Waits == 0 {
+					waits = snapshotWaitsBetween(r.info, r.events, from, to)
+				}
+				o.SnapshotWaits = append(o.SnapshotWaits, waits)
+			}
 		}
 	}
 	return o

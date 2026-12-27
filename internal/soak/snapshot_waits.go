@@ -34,6 +34,12 @@ func snapshotWaits(info RunInfo, events []Event) SnapshotWaits {
 // as offsets from its steady start. Validate ownership even outside that
 // window so clipping cannot repair contradictory evidence.
 func snapshotWaitsBetween(info RunInfo, events []Event, from, to int64) SnapshotWaits {
+	return timedWorkload(info, events, from, to, nil)
+}
+
+// Check the same worker, slot and machine claims for both kinds of
+// evidence. Pressure-only workloads do not require a snapshot operation.
+func timedWorkload(info RunInfo, events []Event, from, to int64, pressure *PressureCoverage) SnapshotWaits {
 	// At a shared boundary release the previous claim before reusing it.
 	const (
 		release = iota
@@ -99,7 +105,7 @@ func snapshotWaitsBetween(info RunInfo, events []Event, from, to int64) Snapshot
 			edges = append(edges, edge{w.Start, beginWait, e})
 		}
 	}
-	if len(ops) == 0 {
+	if len(ops) == 0 && pressure == nil {
 		return missing
 	}
 	sort.Slice(edges, func(i, j int) bool {
@@ -111,6 +117,7 @@ func snapshotWaitsBetween(info RunInfo, events []Event, from, to int64) Snapshot
 	})
 	machines, workers := map[string]bool{}, map[int]bool{}
 	waits, captures := 0, 0
+	previous := from
 	var last int64
 	for _, v := range edges {
 		// The active set describes the half-open span before this edge.
@@ -140,6 +147,12 @@ func snapshotWaitsBetween(info RunInfo, events []Event, from, to int64) Snapshot
 			if e.Action == "snapshot_create" {
 				waits--
 				captures--
+			} else if pressure != nil && v.at >= from && v.at < to {
+				if pressure.Completions == 0 || v.at != previous {
+					pressure.Completions++
+					pressure.gap(info.SteadyStart, previous, v.at)
+					previous = v.at
+				}
 			}
 			continue
 		}
@@ -159,6 +172,9 @@ func snapshotWaitsBetween(info RunInfo, events []Event, from, to int64) Snapshot
 		if slots > info.MaxMachines {
 			return invalid
 		}
+	}
+	if pressure != nil {
+		pressure.gap(info.SteadyStart, previous, to)
 	}
 	return out
 }
