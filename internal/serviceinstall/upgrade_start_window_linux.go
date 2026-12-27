@@ -145,7 +145,7 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 		return now, nil
 	}
 	// A legacy helper that never contacts the gate cannot obtain the
-	// installer-held lease. Pin both the process and invocation before
+	// installer-held lease. Pin the process, invocation and job before
 	// releasing it, then prove ownership before delegated setup.
 	startHelper := func(step context.Context, expected string, stamp upgradeJournalStamp, dispatched *bool) error {
 		return fleet.start(step, func(current context.Context, release func(context.Context) error) error {
@@ -153,30 +153,26 @@ func runInstalledUpgradeStart(ctx context.Context, roots *upgradeServiceRoots, p
 			if err != nil {
 				return ErrRecoveryRequired
 			}
-			var selected upgradeHelperProcess
-			var id string
-			before := func(c context.Context, pid int) error {
-				p, inv, err := observeActivatingHelper(c, pid, expected, proof.Generation.BootID)
-				if err != nil || p.executable != stamp || release(c) != nil {
-					return ErrRecoveryRequired
-				}
-				selected, id = p, inv
-				return nil
-			}
-			after := func(c context.Context, pid int) error {
-				p, inv, err := observeActivatingHelper(c, pid, expected, proof.Generation.BootID)
-				if err != nil || p != selected || inv != id || !p.pinned() || fleet.held {
-					return ErrRecoveryRequired
-				}
-				holder, invocation = p, inv
-				return fleet.check(c)
+			handoff := activationHandoff{
+				stamp:   stamp,
+				release: release,
+				observe: func(c context.Context, pid int) (upgradeHelperProcess, activatingHelper, error) {
+					return observeActivatingHelper(c, pid, expected, proof.Generation.BootID)
+				},
+				accept: func(c context.Context, p upgradeHelperProcess, inv string) error {
+					if fleet.held {
+						return ErrRecoveryRequired
+					}
+					holder, invocation = p, inv
+					return fleet.check(c)
+				},
 			}
 			if dispatched != nil {
 				*dispatched = true
 			}
-			return dispatchGatedHelper(current, gate, func(c context.Context) error {
+			return handoff.dispatch(current, gate, func(c context.Context) error {
 				return runUpgradeUnitJob(c, "start", helperUnitName)
-			}, before, after)
+			})
 		})
 	}
 	exclusive = fleet.check
