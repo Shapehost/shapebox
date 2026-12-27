@@ -240,5 +240,8 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 	if !targets[0].current(int(dest.Fd())) || !targets[1].current(int(dest.Fd())) {
 		return zero, ErrRecoveryRequired
 	}
-	return prepared.Disks, ctx.Err()
+	if err = ctx.Err(); err != nil {
+		return zero, err
+	}
+	return prepared.Disks, nil
 }

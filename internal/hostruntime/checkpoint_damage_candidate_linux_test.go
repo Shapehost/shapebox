@@ -101,6 +101,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			}); err != nil || !used {
 				t.Fatal("pinned fixture clone", err)
 			}
+			t.Run("prepared_restart", func(t *testing.T) { checkDamagePreparedRestart(t, dest, recovery) })
 			if kind == "checkpoint" {
 				err = f.fleet.withAuthorizedDamagePair(ctx, recovery, f.sameBoot, trust, grant, func(call context.Context, dir int, pins [2]coldDiskPin, authorized func() error) error {
 					return interruptedDamageAllocation(t, call, dir, pins, recovery, authorized)
@@ -330,8 +331,92 @@ func interruptedDamageAllocation(t *testing.T, ctx context.Context, dir int, pin
 	if _, e = os.Lstat(filepath.Join(jail, checkpoint.DataFileName)); !os.IsNotExist(e) {
 		t.Fatal("allocated DATA after refusal", e)
 	}
+	if e = verifyPreparedDamageTarget(ctx, p, cmd, cmd.Candidate.Fence.Command.Resume().Manifest.Compatibility); e == nil {
+		t.Fatal("interrupted target verified")
+	}
 	if _, e = allocateDamageDisks(ctx, p, ws, cmd, dir, pins, authorized); !errors.Is(e, ErrRecoveryRequired) {
 		t.Fatal("adopted interrupted target", e)
 	}
 	return nil
+}
+
+// Reopen after every descriptor used by the allocator has been closed.
+func checkDamagePreparedRestart(t *testing.T, dest string, cmd CheckpointDamageRecoveryCommand) {
+	t.Helper()
+	id := cmd.Candidate.Identity.OperationID
+	m := cmd.Candidate.Fence.Command.Resume().Manifest
+	shape := m.Resources
+	p := Profile{Workspace: filepath.Join(dest, id), UID: 61011, GID: 61012, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256()}
+	check := func(want bool) {
+		t.Helper()
+		if err := verifyPreparedDamageTarget(t.Context(), p, cmd, m.Compatibility); (err == nil) != want {
+			t.Fatal("prepared target", want, err)
+		}
+	}
+	check(true)
+	other := m.Compatibility
+	other.HostBootID = "fedcba98-7654-3210-fedc-ba9876543210"
+	if !other.Valid() || other.HostBootID == m.Compatibility.HostBootID || verifyPreparedDamageTarget(t.Context(), p, cmd, other) == nil {
+		t.Fatal("old boot")
+	}
+	changed := cmd
+	changed.MachineCommandSHA256 = strings.Repeat("b", 64)
+	if !changed.Valid() || verifyPreparedDamageTarget(t.Context(), p, changed, m.Compatibility) == nil {
+		t.Fatal("changed command")
+	}
+	changedProfile := p
+	changedProfile.GID++
+	if verifyPreparedDamageTarget(t.Context(), changedProfile, cmd, m.Compatibility) == nil {
+		t.Fatal("changed profile")
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := verifyPreparedDamageTarget(cancelled, p, cmd, m.Compatibility); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled verification", err)
+	}
+	journal := filepath.Join(p.Workspace, damageAllocationJournal)
+	jail := filepath.Join(p.Workspace, filepath.Join(coldDiskComponents(id)...))
+	held := filepath.Join(dest, "held")
+	move := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prepared := filepath.Join(journal, "prepared.json")
+	move(prepared, held)
+	check(false)
+	if _, err := os.Lstat(prepared); !os.IsNotExist(err) {
+		t.Fatal("reconstructed missing marker", err)
+	}
+	move(held, prepared)
+	for _, name := range []string{filepath.Join(journal, "launch.json"), filepath.Join(jail, "unexpected"), filepath.Join(p.Workspace, "foreign")} {
+		if err := os.WriteFile(name, []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		check(false)
+		if err := os.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{filepath.Join(journal, "directories.json"), filepath.Join(journal, "root.ext4.created.json"), filepath.Join(jail, checkpoint.DataFileName)} {
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		move(name, held)
+		if err = os.WriteFile(name, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Dir(name) == jail {
+			if err = os.Chown(name, int(p.UID), int(p.GID)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check(false)
+		move(held, name)
+	}
+	check(true)
+	changeIntegrityByte(t, filepath.Join(jail, checkpoint.RootFileName))
+	check(false)
 }
