@@ -384,6 +384,29 @@ jobs:
             /root/.cache/go-build
           key: go-pg-${{ matrix.suite }}-${{ hashFiles('go.sum') }}
           restore-keys: go-pg-${{ matrix.suite }}-
+      - name: Verify browser and node authorization coverage
+        if: matrix.suite == 'httpapi'
+        env:
+          SHAPEBOX_KNOWN_DEFECTS: fail
+        run: |
+          set -euo pipefail
+          result=$(mktemp)
+          trap 'rm -f -- "$result"' EXIT
+          git rev-parse HEAD
+          go test -tags integration -count=1 -timeout 5m -v \
+            -run '^Test(AuthzMatrixCoversEveryDispatcherRoute|AuthzNodeMatrixCoversEveryNodeRoute|AuthorizationMatrixEveryBrowserAndNodeRoute|AuthorizationMatrixCrossNode)$' \
+            ./internal/httpapi >"$result" 2>&1 || {
+              grep -E '^[[:space:]]*--- (FAIL|SKIP):' "$result" || true
+              exit 1
+            }
+          for name in TestAuthzMatrixCoversEveryDispatcherRoute TestAuthzNodeMatrixCoversEveryNodeRoute \
+            TestAuthorizationMatrixEveryBrowserAndNodeRoute{,/methods-match-dispatcher,/project-isolation,/authorized-probes} \
+            TestAuthorizationMatrixCrossNode{,/other-node-names-victim-records,/victim-revoked}; do
+            grep -E "^[[:space:]]*--- PASS: $name [(]" "$result"
+          done
+          if grep -E '^[[:space:]]*--- SKIP:' "$result"; then exit 1; fi
+          grep -E 'routes: [1-9][0-9]* browser .* [1-9][0-9]* node; cases ' "$result"
+          grep -E 'cross-node matrix: [1-9][0-9]* node routes, cases by phase ' "$result"
       - name: Require inventory continuation and replay operations across API restarts
         if: matrix.suite == 'httpapi'
         run: |
