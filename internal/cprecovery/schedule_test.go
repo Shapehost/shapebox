@@ -1078,11 +1078,33 @@ func TestScheduledCopyStatusEvidence(t *testing.T) {
 	// Use a v1 record without the optional custody or restore check fields.
 	const prior = `{"format":"%s","finished_at":"2026-11-02T03:00:00Z","offsite":{"configured":true,"result":"failed","last_success_at":"2026-11-02T02:00:00Z"}}`
 	valid := fmt.Sprintf(prior, statusFormat)
+	state := func(fields string) string {
+		return strings.Replace(valid, `"configured":true,"result":"failed"`, fields, 1)
+	}
 	for _, tc := range []struct {
 		name, raw string
 		keep      bool
 	}{
 		{"prior v1", valid, true},
+		{"hook success", state(`"configured":true,"result":"succeeded","duration_ms":1`), true},
+		{"killed hook", state(`"configured":true,"result":"failed","exit_code":-1`), true},
+		{"failed hook", state(`"configured":true,"result":"failed","exit_code":14`), true},
+		{"timeout", state(`"configured":true,"result":"timed_out","duration_ms":15`), true},
+		{"skipped", state(`"configured":true,"result":"skipped"`), true},
+		{"disabled", state(`"configured":false,"result":"not_configured"`), true},
+		{"missing result", state(`"configured":true`), false},
+		{"unknown result", state(`"configured":true,"result":"copied"`), false},
+		{"null result", state(`"configured":true,"result":null`), false},
+		{"disabled success", state(`"configured":false,"result":"succeeded"`), false},
+		{"missing configured", state(`"result":"not_configured"`), false},
+		{"null configured", state(`"configured":null,"result":"not_configured"`), false},
+		{"failed exit on success", state(`"configured":true,"result":"succeeded","exit_code":1`), false},
+		{"null exit", state(`"configured":true,"result":"succeeded","exit_code":null`), false},
+		{"invalid exit", state(`"configured":true,"result":"failed","exit_code":256`), false},
+		{"negative duration", state(`"configured":true,"result":"failed","duration_ms":-1`), false},
+		{"null duration", state(`"configured":true,"result":"failed","duration_ms":null`), false},
+		{"timed skip", state(`"configured":true,"result":"skipped","duration_ms":1`), false},
+		{"success before start", strings.Replace(state(`"configured":true,"result":"succeeded"`), `"finished_at":`, `"started_at":"2026-11-02T02:30:00Z","finished_at":`, 1), false},
 		{"duplicate timestamp", strings.Replace(valid, `"last_success_at":`, `"last_success_at":null,"last_success_at":`, 1), false},
 		{"wrong case", strings.Replace(valid, "last_success_at", "Last_success_at", 1), false},
 		{"invalid UTF-8", strings.Replace(valid, "failed", "fail\xffed", 1), false},
