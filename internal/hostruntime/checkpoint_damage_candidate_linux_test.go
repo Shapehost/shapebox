@@ -1026,7 +1026,7 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 	live := func() damageGrantTrust {
 		v := trust()
 		if revoked {
-			v.generation = strings.Repeat("0", 64)
+			v.generation = ""
 		}
 		return v
 	}
@@ -1091,6 +1091,20 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 	run(canceled, cancel, context.Canceled, 1)
 	run(ctx, func() { fleet.limits.DiskMiB-- }, ErrBusy, 1)
 	fleet.limits.DiskMiB++
+	// Even an unchanged disk inode and byte stream cannot hide a write
+	// during the wait. Change only the timestamp on this fixture.
+	jail := filepath.Join(target.Workspace, filepath.Join(coldDiskComponents(cmd.Candidate.Identity.OperationID)...))
+	disk := filepath.Join(jail, checkpoint.DataFileName)
+	st, err := os.Stat(disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(ctx, func() {
+		later := st.ModTime().Add(time.Minute)
+		if err := os.Chtimes(disk, later, later); err != nil {
+			t.Fatal(err)
+		}
+	}, ErrRecoveryRequired, 1)
 	marker := filepath.Join(target.Workspace, damageAllocationJournal, "prepared.json")
 	raw, err := os.ReadFile(marker)
 	if err != nil {
