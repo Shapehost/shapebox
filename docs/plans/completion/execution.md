@@ -13851,3 +13851,25 @@ predates these checks. Preserve that build and its original pins.
 Stage the new observer with a matching driver and fresh hashes before
 attempting L15. Independent verification of the vantage point, the
 node's routes and the managed guest boundary remains required.
+
+## Hosted evidence and Linux admission on 27 December
+
+At `53c4fb7f1` the [PostgreSQL HTTP job](https://github.com/Shapehost/shapebox/actions/runs/52028601351/job/160869344873)
+passed both `TestSnapshotForkAdmissionHTTP` and
+`TestAndroidSnapshotForkAdmissionHTTP`. They check replay, disclosure,
+durable admission and disk pair binding. The Android case also checks
+the profile, kernel and early boot identity gate. Neither boots the fork.
+
+At `1ae9daaf3` the [node client job](https://github.com/Shapehost/shapebox/actions/runs/52029240058/job/160871421707)
+passed all 20 cases in `TestSecurityFloorPendingUpgradeDefersRaise`
+and `TestSecurityFloorLateUpgrade`. This covers local floor decisions.
+Installed upgrade supervision and release approval remain open.
+
+At `fc2adea46` Linux admission requires one usable MemAvailable reading
+and preserves 256 MiB beyond the reservation. At `f3f93f5a7` the
+[soak report](../../runbooks/soak.md#accounting-evidence) distinguishes
+unmeasured inode headroom from a complete series. At `80f95a153` the
+[isolation fixture](../../security/threat-model.md#linux-isolation-rechecks)
+reuses prior evidence across 14 synthetic cases. These changes await CI.
+The [placement matrix](../../runbooks/lw18-two-host-lab.md#m2-placement-and-contention-lnx-05)
+still requires an authorized pair. No installed assignment changed.

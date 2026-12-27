@@ -10,8 +10,8 @@ SEC-08,high,open,S21,L17,G7,../../security/findings-register.md#sec-08,offline o
 SEC-09,medium,fixed,G7,,G7,../../security/findings-register.md#sec-09,verify on impact,
 SEC-10,medium,fixed,G7,,G7,../../security/findings-register.md#sec-10,verify on impact,
 SEC-11,medium,fixed,G7,,G7,../../security/findings-register.md#sec-11,verify on impact,
-SEC-12,medium,open,S16,L07,G7,../../security/findings-register.md#sec-12,pending,
-SEC-13,medium,open,S37,L06,G7,../../security/findings-register.md#sec-13,pending,
+SEC-12,medium,open,S16,L07,G7,../../security/findings-register.md#sec-12,Inode evidence checks prepared. Installed pressure and recovery remain open.,../../runbooks/soak.md#accounting-evidence
+SEC-13,medium,open,S37,L06,G7,../../security/findings-register.md#sec-13,Active Linux inspections recheck isolation. Interval decision and installed observations remain open.,../../security/threat-model.md#linux-isolation-rechecks
 SEC-15,medium,open,S33,L13,G7,../../security/findings-register.md#sec-15,Modeled helper restart tests passed. Real reboot expiry and checkpoint refusal remain open.,../../reports/sec-15-grant-replay-restart-2026-11-27.md
 SEC-16,medium,fixed,G7,,G7,../../security/findings-register.md#sec-16,verify on impact,
 SEC-65,low,fixed,G7,,G7,../../security/findings-register.md#sec-65,verify on impact,

@@ -135,7 +135,7 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 
 | STRIDE | Threat | Status | Mitigation / evidence |
 |---|---|---|---|
-| E | VMM escape amplified by host privileges | P | Jailer, per-VM UID/GID, seccomp mode 2, cgroup limits and netns are recorded as runtime evidence (`hostruntime.Evidence`). Verification runs in lab qualification, not continuously in production |
+| E | VMM escape amplified by host privileges | P | Jailer, per-VM UID/GID, seccomp mode 2, cgroup limits and netns are recorded as runtime evidence (`hostruntime.Evidence`). [Active Linux session lookup](#linux-isolation-rechecks) repeats these checks when reconciliation reaches the session. The interval per VM is unbounded |
 | D | Guest exhausts host CPU/memory/disk/pids | P | cgroup `memory.max`, `cpu.max`, `pids.max`; node memory policy (`docs/node-memory-policy.md`). Disk/IO bandwidth and inode exhaustion untested under adversarial load |
 
 ### B6 Host ↔ guest vsock (guest untrusted)
@@ -498,3 +498,36 @@ on 2026-12-05. For this document:
   `SECURITY.md` with the G5 policy, and `LICENSE`/`NOTICE` (G4). None of them is a
   review. The G5 channel is live since 2026-12-10 (public, private reporting enabled).
 
+
+## Linux isolation rechecks
+
+[SEC-13](findings-register.md#sec-13) remains open. After an accepted
+heartbeat the [agent](../../cmd/node-agent/main.go) runs lifecycle or runtime
+reconciliation if configured. The [lifecycle worker](../../internal/nodeclient/lifecycle.go)
+rotates through a bounded ordinary batch. Retries, contention and missed
+heartbeats can extend the gap for a particular assignment.
+
+For an active session the [lookup handler](../../internal/localhelper/runtime.go)
+uses [manager inspection](../../internal/hostruntime/persistent.go).
+The [Linux session](../../internal/hostruntime/persistent_linux.go) checks the
+pidfd before and after inspection and requires the expected running VMM.
+The [isolation verifier](../../internal/hostruntime/runner_support_linux.go)
+rereads seccomp mode 2 and all four UID and GID fields of each enumerated
+thread, compares jail and network namespace identities, excludes the host
+network namespace and checks CPU, memory and PID limits and cgroup membership.
+A boundary mismatch prevents a fresh successful live lookup. A heartbeat,
+a replayed report or a historical record cannot demonstrate a new inspection.
+
+The [fixture](../../internal/hostruntime/runtime_isolation_linux_test.go)
+changes ordinary files between verifier calls. It cannot prove the identity
+of a loaded filter, continuous coverage or automatic quarantine.
+For L06, correlate two fresh successful lookups of the same installed
+assignment with host observations of the boot, VMM start, tasks and boundaries.
+Record the elapsed gap and reconciliation settings. Count only complete
+observations. Treat a missing lookup or uncertain ownership as inconclusive
+and follow the [window stop conditions](../runbooks/lw6-hostile-guest-network.md#stop-conditions).
+Do not weaken isolation on a running guest to induce a failure.
+
+The security review still needs to decide whether these conditional checks
+suffice or whether a maximum observation age and a response to stale
+evidence are required. No such bound or response is assumed here.
