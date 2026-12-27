@@ -148,7 +148,7 @@ async function bindLogin({origin, foreign_user_id, foreign_project_id, project_i
       body: ticket ? JSON.stringify(terminal ? {mode: 'control'} : {}) : undefined
     });
     // Never return a successful response or ticket to the caller.
-    if (![403, 404].includes(response.status) || response.url !== origin + path ||
+    if (response.status !== 403 || response.url !== origin + path ||
         response.headers.get('content-type') !== 'application/json') throw Error();
     const reader = response.body.getReader();
     const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
@@ -165,6 +165,7 @@ async function bindLogin({origin, foreign_user_id, foreign_project_id, project_i
     } finally {
       await reader.cancel();
     }
+    if (body !== '{"error":"unauthorized"}' && body !== '{"error":"unauthorized"}\n') throw Error();
     return {status: response.status, content_type: response.headers.get('content-type'), body};
   };
   return unchanged;
@@ -197,7 +198,20 @@ async function observe(page, scope, capture, readUpgrade) {
             const response = await handle.evaluate((check, req) => check.capture(req), request);
             if (request.protocol) {
               requireMatch(response === null);
-              row = structuredClone(await readUpgrade(page, {...request}));
+              const stop = new AbortController();
+              let timer;
+              try {
+                const deadline = new Promise((_, reject) => {
+                  timer = setTimeout(() => { reject(); stop.abort(); }, 5000);
+                });
+                row = structuredClone(await Promise.race([
+                  readUpgrade(page, {...request}, stop.signal), deadline
+                ]));
+                requireMatch(row.status === 403);
+              } finally {
+                clearTimeout(timer);
+                stop.abort();
+              }
             } else {
               row = {...request, origin: scope.origin, receipt_id: scope.receipt_id,
                 user_id: scope.foreign_user_id, foreign_project_id: scope.foreign_project_id,

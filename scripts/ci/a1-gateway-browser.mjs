@@ -2,7 +2,6 @@
 // handler independently checks the HTTP denials hidden by the WebSocket API.
 import assert from 'node:assert/strict';
 import {loadBrowser} from '../lab/snapshot_recovery_browser.mjs';
-
 import {observeNativeA1Denials} from '../lab/m3_fm_a1_observer.mjs';
 
 let browser, stage = 'fixture';
