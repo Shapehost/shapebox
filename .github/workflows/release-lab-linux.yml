@@ -24,6 +24,8 @@ on:
       - cmd/guest-bootstrap/**
       - cmd/control-plane/**
       - internal/releasebuild/**
+      - go.mod
+      - go.sum
       - scripts/lab/android_release_readback.py
       - scripts/lab/test_android_release_readback.py
       - scripts/lab/android_observer_inventory.py

@@ -153,7 +153,7 @@ With `continue`, the dead VMM is handled only by the helper. Its session classif
 - `stop` for the same unit without `Delegate=`;
 - `stop` for an explicit `OOMPolicy=stop` (the control).
 
-The explicit line therefore closes a latent case, not an observed one: a host or drop-in that changes `Delegate=`, or a future systemd default. It also makes `systemctl show -p OOMPolicy` a property this installer sets, rather than one it relies on systemd to derive. The [OOM drill](runbooks/lw7-oom-drill.md) still has to observe the unit surviving a real VMM OOM kill.
+The explicit setting protects against changes in the manager default. Fresh completion and replay now read the effective helper policy, main PID and control group from systemd even without a memory limit. Upgrade observations require `OOMPolicy=continue` while the helper activates and while it runs. The optional limit still requires separate kernel and supervisor checks. The [OOM drill](runbooks/lw7-oom-drill.md) still has to observe the unit surviving a real VMM OOM kill.
 
 **Parsing.** `systemd-analyze verify` of the rendered helper units (minimal, M5-shaped with forwarding, and opted in with `MemoryMax`) printed nothing on systemd 255.4 (Ubuntu 24.04) and 257.13 (Debian trixie). As a control, `OOMPolicy=contine` and `OOMPolicy=Continue` each printed `Failed to parse`.
 

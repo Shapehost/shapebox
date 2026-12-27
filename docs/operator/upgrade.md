@@ -47,8 +47,8 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
     supported drop-in: replay refuses any drop-in on the owned units. On
     systemd 243 and later (Ubuntu 24.04 has 255), the earlier unit's implicit
     policy already resolves to `continue` because the unit sets `Delegate=`.
-    Check with `systemctl show shapebox-helper.service -p OOMPolicy`. A
-    fresh installation of this release makes the line explicit.
+    Fresh completion and replay require `OOMPolicy=continue` even without
+    a memory limit. Check `systemctl show shapebox-helper.service -p OOMPolicy`.
 - Helper-only changes on the same host and boot have a separate, explicit
   **checkpoint transition** protocol
   ([design](../checkpoint-helper-upgrade-compatibility-design.md),

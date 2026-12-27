@@ -80,8 +80,9 @@ with the release bootstrap. The workflow also places the release agent
 in an unmounted 4 GiB ext4 fixture, checks the embedded bytes and
 requires refusal of a wrong agent digest. This exercises the readback
 tool without building an Android candidate. Only disposable signing is allowed. No guest runs and
-the workflow uploads no artifacts. A stamped driver reads synthetic
-receipts. Only the development invocation reaches the empty credential
+the workflow uploads no artifacts. Two builds of the stamped Android
+driver on this VM must match byte for byte with separate build caches.
+The driver then reads synthetic receipts. Only the development invocation reaches the empty credential
 input. With matching offline receipts the release invocation must reject
 the substitute launcher. The private reviewed APK remains outside CI.
 

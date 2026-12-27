@@ -15414,3 +15414,30 @@ findings register point to the current instructions. The historical
 revision citation is unchanged. The [replacement check](https://github.com/Shapehost/shapebox/actions/runs/52087109499/job/161057028341)
 and the [archive replay](https://github.com/Shapehost/shapebox/actions/runs/52087106809/job/161056991521)
 at `913ce0672` await results.
+
+### 27 December 2026 · Helper OOM policy and matched Android builds
+
+At `ad7058392` and `2cf4ae711`, fresh completion and replay check
+[the effective helper policy](../../ins-04-oom-capacity.md#oompolicycontinue-on-every-helper-unit-ins-37)
+even when the optional memory limit is absent. Previously the verifier
+returned early. Helper activation and running observations also require
+`continue`. CI requires default and limited checks, including refusal
+of stop, kill, missing and repeated properties. The hosted probe reads
+the policy on a temporary helper. The installed LW7 drill remains open.
+
+The [Linux rehearsal](https://github.com/Shapehost/shapebox/actions/runs/52080083398/job/161034498016)
+on `fcb116b55157e78fc4c7b2703057068705384a6f` verified the guest agent
+in an offline ext4 fixture, refused a wrong digest and rejected the
+synthetic launcher before login. Its release record digest was
+`34a2a3227c91c475193d81eb7b9834366751d228a9aa5622cff67ff2b984d0fb`.
+The [two-runner comparison](https://github.com/Shapehost/shapebox/actions/runs/52080083273/job/161038713277)
+tested merge `abcbb84edecc4d39bac3fb59971c28b5c2951321`. Its archive
+digest was `fb1f6595667ece2a644d514875630317693874da309d0343231b73236195b31f`
+and its companion digest was
+`0f39603b9e3194bf9671ed6f4baa5760893611da295a07b9a4f793ef0da69b20`.
+
+At `77bdaf497` the [Android driver](../../runbooks/android-managed-acceptance.md#commands)
+requires the release compiler and trimmed paths in release mode.
+The same-host rebuild comparison and the new helper checks await CI.
+The earlier rehearsal cannot establish these results, installed
+qualification or production signing custody.

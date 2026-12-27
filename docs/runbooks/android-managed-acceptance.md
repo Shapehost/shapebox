@@ -394,12 +394,20 @@ tool and inventory. Compare only builds of the same revision and toolchain.
 A disposable key and synthetic refusal probe cannot qualify a disk or
 authorize a campaign. Verify the actual installed inputs separately.
 
-From the clean reviewed checkout on the Linux amd64 vantage host:
+The rehearsal compares two driver builds on the same VM with fresh Go
+build caches. It uses the baseline amd64 instruction set. Release mode
+checks the compiler against the release builder, requires trimmed paths
+and verifies the clean revision. These checks cannot authenticate a
+binary. Compare the full driver digest with the independently reviewed
+build before entering credentials.
+
+Use the clean reviewed checkout on the Linux amd64 vantage host.
 
 ```sh
-export GOTOOLCHAIN=local
+export GOTOOLCHAIN=local GOENV=off GOWORK=off GOFLAGS='' GOAMD64=v1
+test "$(go version)" = 'go version go1.27.3 linux/amd64' || exit 1
 go test ./internal/androidacceptance ./cmd/android-acceptance ./internal/userclient
-CGO_ENABLED=0 go build -buildvcs=true -trimpath -o /ABS/PRIVATE/bin/android-acceptance ./cmd/android-acceptance
+CGO_ENABLED=0 go build -mod=readonly -buildvcs=true -trimpath -o /ABS/PRIVATE/bin/android-acceptance ./cmd/android-acceptance
 sha256sum /ABS/PRIVATE/bin/android-acceptance scripts/lab/android_acceptance_observer.py
 ```
 
