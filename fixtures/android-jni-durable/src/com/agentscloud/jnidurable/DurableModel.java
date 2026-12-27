@@ -17,9 +17,17 @@ final class DurableModel {
     }
 
     // A rename can make a record readable even when directory fsync fails.
-    // Keep that failure visible across subsequent reads in this activity.
+    // Share only the failure flag across activities on the main thread.
+    // Generation and check bytes must always come from storage.
+    static final WriteStatus PROCESS_WRITES = new WriteStatus();
+
     static final class WriteStatus {
         private boolean failed;
+
+        boolean failed() { return failed; }
+
+        // An older activity can restore a clean snapshot after a failure.
+        void restoreFailure(boolean saved) { if (saved) failed = true; }
 
         void record(int result) { if (result != 0) failed = true; }
 

@@ -20,13 +20,19 @@ import java.io.IOException
  */
 class MainActivity : Activity() {
     private lateinit var screen: DurableScreen
-    private val writes = DurableRecord.WriteStatus()
+    private val writes = DurableRecord.processWrites
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
+        writes.restoreFailure(saved?.getBoolean(WRITE_FAILED, false) == true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         screen = DurableScreen(this, IDENTITY, "Kotlin durable: tap the top band to write") { write() }
         setContentView(screen)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(WRITE_FAILED, writes.failed)
     }
 
     override fun onResume() {
@@ -85,6 +91,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        private const val WRITE_FAILED = "write_failed"
         const val PREFS = "ac_durable"
         const val KEY = "generation"
         val IDENTITY = Color.rgb(150, 110, 210)

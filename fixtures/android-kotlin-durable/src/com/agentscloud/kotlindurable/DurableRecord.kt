@@ -18,9 +18,18 @@ object DurableRecord {
     }
 
     // SharedPreferences can return the new value even when commit fails.
-    // A matching read must not erase a write failure on resume.
+    // Share only the failure flag across activities on the main thread.
+    // Generation and check bytes must always come from storage.
+    val processWrites = WriteStatus()
+
     class WriteStatus {
-        private var failed = false
+        var failed = false
+            private set
+
+        // An older activity can restore a clean snapshot after a failure.
+        fun restoreFailure(saved: Boolean) {
+            if (saved) failed = true
+        }
 
         fun record(committed: Boolean) {
             if (!committed) failed = true
