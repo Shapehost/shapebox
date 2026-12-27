@@ -26,7 +26,15 @@ func TestInstalledChildAdmission(t *testing.T) {
 	}
 	key := func(v byte) ed25519.PublicKey { return bytes.Repeat([]byte{v}, ed25519.PublicKeySize) }
 	manifest := proposal.Binding.ManifestSHA256
-	for _, name := range []string{"refused", "history_drift", "channel_drift", "short_parent", "missing_pin", "replay"} {
+	_, listener := witnessExchangeFixture(t)
+	confirm, _ := witnessExchangeFixture(t)
+	custody, _ := witnessExchangeFixture(t)
+	channels := witnessChannels{
+		listener: listener, confirmation: confirm, custody: custody, enrolled: [32]byte{1},
+		operatorCustody: [2][32]byte{{2}, {3}}, confirmationCustody: [2][32]byte{{4}, {5}},
+		invocationObserver: [2][32]byte{{6}, {7}}, node: scope.node, plan: reviewed,
+	}
+	for _, name := range []string{"refused", "shared_peer", "unrelated_enrollment", "history_drift", "channel_drift", "short_parent", "missing_pin", "replay"} {
 		t.Run(name, func(t *testing.T) {
 			parent := scope.until.Add(time.Minute)
 			if name == "short_parent" {
@@ -34,7 +42,7 @@ func TestInstalledChildAdmission(t *testing.T) {
 			}
 			ctx, cancel := context.WithDeadline(t.Context(), parent)
 			defer cancel()
-			in := installedObservationInput{
+			in := installedObservationInput{enrolled: channels.enrolled,
 				witness: upgradeIssuerWitness{Key: key(1), Fetch: func(context.Context, string, string, [32]byte) (upgradeIssuerHead, []byte, error) {
 					t.Fatal("issuer fetch before admission")
 					return upgradeIssuerHead{}, nil, ErrRecoveryRequired
@@ -51,7 +59,7 @@ func TestInstalledChildAdmission(t *testing.T) {
 				protected: func(context.Context) error { t.Fatal("observer before admission"); return ErrRecoveryRequired },
 			}
 			observer := &installerObservation{
-				channels: witnessChannels{plan: reviewed, node: scope.node}, input: in.cloneTrust(),
+				channels: channels, input: in.cloneTrust(),
 				protect: func(context.Context, bool) error { t.Fatal("stage before admission"); return ErrRecoveryRequired },
 			}
 			var pins [5]*os.File
@@ -84,6 +92,10 @@ func TestInstalledChildAdmission(t *testing.T) {
 				want = 1
 			case "history_drift":
 				observer.input.rows[0] += " "
+			case "shared_peer":
+				observer.channels.confirmation.Peer = observer.channels.custody.Peer
+			case "unrelated_enrollment":
+				observer.input.enrolled = [32]byte{8}
 			case "channel_drift":
 				observer.channels.plan = hash(nil)
 			case "missing_pin":

@@ -27,10 +27,10 @@ type witnessChannels struct {
 type confirmationRead = func(context.Context) (upgradegrant.RollbackHeartbeatConfirmation, error)
 type confirmationBinding = func(upgradegrant.RollbackHeartbeatRegistration) (confirmationRead, error)
 
-// Freeze both clients before shutdown. The restored cgroup and registration
-// are known only later, so defer binding the read until independent review.
-func (w witnessChannels) prepare(ctx context.Context) (rollbackWitnessArchive, confirmationBinding, error) {
-	var zero rollbackWitnessArchive
+// Copy public TLS material before invoking owner callbacks. This step
+// neither contacts the peers nor opens the custody archive.
+func (w witnessChannels) freeze(ctx context.Context) (witnessChannels, [][32]byte, error) {
+	var zero witnessChannels
 	cfg, err := w.listener.config(upgradegrant.OperatorALPN)
 	if err != nil || upgradeReviewExpired(ctx) || w.enrolled == ([32]byte{}) {
 		return zero, nil, ErrRecoveryRequired
@@ -52,6 +52,21 @@ func (w witnessChannels) prepare(ctx context.Context) (rollbackWitnessArchive, c
 		return zero, nil, ErrRecoveryRequired
 	}
 	reserved = append(reserved, w.custody.Peer, sha256.Sum256(w.custody.Identity.Certificate[0]))
+	w.listener.Identity, w.listener.Roots = cfg.Certificates[0], cfg.ClientCAs
+	if upgradeReviewExpired(ctx) {
+		return zero, nil, ErrRecoveryRequired
+	}
+	return w, reserved, nil
+}
+
+// Freeze both clients before shutdown. The restored cgroup and registration
+// are known only later, so defer binding the read until independent review.
+func (w witnessChannels) prepare(ctx context.Context) (rollbackWitnessArchive, confirmationBinding, error) {
+	var zero rollbackWitnessArchive
+	w, reserved, err := w.freeze(ctx)
+	if err != nil {
+		return zero, nil, ErrRecoveryRequired
+	}
 	client := WitnessPinClient{Node: w.node, Plan: w.plan, Open: w.custody.OpenCustody}
 	archive := client.archive(w.dir)
 	if !archive.ready(ctx) {

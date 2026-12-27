@@ -79,6 +79,11 @@ func (c *installedChild) run(ctx context.Context, ticket []byte, image, control,
 	witness.Key = slices.Clone(witness.Key)
 	observation := *a.observation
 	observation.input = observation.input.cloneTrust()
+	channels, _, err := observation.channels.freeze(step)
+	if err != nil || channels.enrolled != observation.input.enrolled {
+		return zero, ErrRecoveryRequired
+	}
+	observation.channels = channels
 	a.observation = &observation
 	if upgradeReviewExpired(step) || a.exclusive(step) != nil || upgradeReviewExpired(step) {
 		return zero, ErrRecoveryRequired
