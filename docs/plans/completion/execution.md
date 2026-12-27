@@ -15614,3 +15614,20 @@ the PostgreSQL challenge and legacy fence case at `57ba50882`. A valid
 report still requires a separate restart decision, fence verification,
 source rehash and clone verification before launch. No launch or disposal
 is enabled here.
+
+### 27 December 2026 · Cold recovery disk allocation
+
+CKP-10 at `e7d3ed352` and `3e393e6a0` tightens [disk verification](../../design/checkpoint-damaged-recovery.md#23-authentic-disk-pair)
+on the existing abort-based path. The source pair stays open during
+cloning. The targets must match the creation receipts and both live
+directory paths must still name the verified objects. The late check
+at `0b1d7a8c2` repeats the source check after writing the creation intent.
+
+Hosted verification is pending for the normal clone, seven file and
+directory replacements, three allocation changes and the DATA change
+during intent sync at `3317f44f6`. The test copy fallback cannot prove
+production reflink support. The installed partial preparation fixture
+at `3ce8e3170` waits for the root allocation, checks the command and
+inode, and refuses a late fault. Its offline checks and an installed
+rehearsal remain separate. No installed run or damage-fenced launch
+occurred. Both labs remain off.

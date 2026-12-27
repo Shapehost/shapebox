@@ -241,12 +241,12 @@ Two candidates exist, tried in this order:
    (when root and data are readable). With provenance, the identity must also equal the
    provenance inode. Without it (D6), content alone authenticates.
 
-The clone follows the existing cold recovery exactly: the source is hashed through the
-pinned FD, reflinked from that same FD, and the **copy** is re-hashed and must equal the
-manifest digest before it is sealed (`internal/hostruntime/checkpoint_cold_linux.go:66`,
-`:96`, `:111-117`). Authentication therefore binds the bytes the fresh owner boots, not
-the candidate path, and a write to the candidate after the hash cannot reach the new
-owner.
+The existing cold recovery pins and hashes both sources before creating the first
+target (`internal/hostruntime/checkpoint_cold_linux.go:53`). It reflinks each pinned
+file (`:104`) and verifies the copy against the allocated inode and manifest (`:117`,
+`:220-238`). It reopens live directories and verifies the pair again before launch
+(`:140`, `:184-201`). A second file with identical content cannot replace an allocated
+disk. S3 still needs its separate damage fence admission before using these checks.
 
 This is the same trust root the existing cold recovery uses, a signed manifest digest, but
 applied to a named candidate instead of only the checkpoint copy. A content match proves
