@@ -2,7 +2,7 @@ import copy
 import json
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from service_split_smoke import validate_generation_metrics, capture_generation_metrics
 
@@ -32,6 +32,9 @@ class GenerationCaptureTests(unittest.TestCase):
             before = capture_generation_metrics('a' * 64)
             capture_generation_metrics('a' * 64, before)
             script = run.call_args.args[0][2]
+            for call in run.call_args_list:
+                self.assertEqual(call.args[0][3:], ['12'])
+                self.assertIn('read_metrics(connection, int(sys.argv[1]))', call.args[0][2])
             self.assertIn("request('GET','/v1/linux-smoke/generation-metrics')", script)
             self.assertNotIn("request('GET','/v1/linux-smoke/generation')", script)
             self.assertEqual(run.call_args.kwargs['timeout'], 15)
@@ -115,6 +118,42 @@ class GenerationConnectTests(unittest.TestCase):
         namespace = dict(socket=types.SimpleNamespace(socket=lambda *_: Client(), AF_UNIX=1, SOCK_STREAM=1), errno=errno, time=types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda duration: clock.__setitem__(0, clock[0] + duration)))
         exec(GENERATION_METRICS_CONNECT, namespace)
         return lambda: namespace['connect_metrics'](wait), sockets, clock
+
+    def test_metrics_read_is_bound_to_the_expected_root_helper(self):
+        import errno
+        import struct
+        import sys
+        from service_split_smoke import GENERATION_METRICS_CONNECT
+        # The helper unit runs as root with the node group. Supply the Linux
+        # socket constants here so these synthetic tests also work on macOS.
+        socket = types.SimpleNamespace(SOL_SOCKET=1, SO_PEERCRED=17)
+        namespace = dict(socket=socket, struct=struct, sys=sys)
+        exec(GENERATION_METRICS_CONNECT, namespace)
+        read = namespace['read_metrics']
+        for name, peer, error in (
+                ('same_helper', struct.pack('=iII', 12, 0, 61002), None),
+                ('different_process', struct.pack('=iII', 13, 0, 61002), SystemExit),
+                ('different_uid', struct.pack('=iII', 12, 61002, 61002), SystemExit),
+                ('short', bytes(11), struct.error),
+                ('refused', OSError(errno.ECONNREFUSED, 'fixture'), OSError)):
+            with self.subTest(name=name):
+                connection = Mock()
+                connection.sock.getsockopt.side_effect = [peer]
+                if error is None:
+                    response = connection.getresponse.return_value
+                    response.status = 200
+                    response.read.return_value = b'{}'
+                    response.getheader.return_value = 'no-store'
+                    self.assertEqual(read(connection, 12), b'{}')
+                    connection.request.assert_called_once_with('GET', '/v1/linux-smoke/generation-metrics')
+                    self.assertFalse(connection.auto_open)
+                else:
+                    with self.assertRaises(error):
+                        read(connection, 12)
+                    connection.request.assert_not_called()
+                    connection.getresponse.assert_not_called()
+                connection.sock.getsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                connection.close.assert_called_once_with()
 
     def test_initial_transients_retry_then_success_closes_failed_sockets(self):
         import errno

@@ -78,6 +78,10 @@ case "${1:-}" in
     pattern='^TestExclusiveFlockHeld$'
     required=(TestExclusiveFlockHeld{,/exclusive,/duplicate,/missing,/shared,/other_holder,/released,/closed,/wrong_inode})
     ;;
+  guestfilestreambridge)
+    pattern='^TestFileStreamBridgeMalformedUploadActualEngine$'
+    required=(TestFileStreamBridgeMalformedUploadActualEngine{,/wrong_digest,/wrong_final_offset,/missing_final_frame})
+    ;;
   guestfilestream)
     pattern='^TestRecoveryProcess(Interrupted|Refused)Put$'
     required=(TestRecoveryProcessInterruptedPut{,/before_publish,/before_receipt,/receipt_renamed} TestRecoveryProcessRefusedPut{,/before_refusal,/before_unlink,/before_release})
