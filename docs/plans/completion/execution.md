@@ -16227,3 +16227,22 @@ reused guest boot and partial startup. Distinguish both sync failures
 from cancellation after the completion stamp. No installed boot or
 gate closure follows. At inspection `54b7f0a06` and `ff15c0cb2`
 passed required checks with other jobs pending.
+
+### 27 December 2026 · Held startup history
+
+At `fa9774864` the [target binding](../../design/checkpoint-damaged-recovery.md#matching-startup-history-to-a-held-child)
+checks manager history against the completed launch before and after
+writing the binding. Review identified missing inode demand, so the
+preflight now counts ownership, completion, history and binding records.
+Linux amd64 test compilation and vet for hostruntime passed, along with
+repository formatting, local hostruntime guards and docscheck.
+
+Hosted Linux must run all twelve simulated `launch_boot` cases,
+including failed binding sync and missing or identically replaced
+started records. Source acknowledgement, live ownership, routing,
+restart and installed proof remain open. No release gate changed.
+
+At inspection `a33d44431` and `c2592e2c0` each had 23 successful
+checks and one skip. Required checks passed on `2fcaf73af` with
+one other job pending. Replacement heads `6153c79aa`, `fb6f59f75`
+and `15b5c15c8` still had pending checks.
