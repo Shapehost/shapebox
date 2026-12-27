@@ -202,6 +202,39 @@ func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
 		return records, archives
 	}
 	before, anchors := snapshotFiles(t)
+	for _, fault := range []string{"short_prefix", "wrong_receipt", "swapped_pins", "missing_target"} {
+		t.Run(fault, func(t *testing.T) {
+			pins := slices.Clone(saved.Pins)
+			a := saved.History.Anchors
+			targets := maps.Clone(saved.History.Targets)
+			inputs := originals
+			switch fault {
+			case "short_prefix":
+				pins = pins[:1]
+				a = a[:4]
+				inputs = inputs[:1]
+			case "wrong_receipt":
+				pins[1].ReceiptSHA256 = FileSHA256([]byte("other"))
+			case "swapped_pins":
+				pins[0], pins[1] = pins[1], pins[0]
+			case "missing_target":
+				for name := range targets {
+					delete(targets, name)
+					break
+				}
+			}
+			client := retainedWitness{key: witnessPub, fetch: func(context.Context, Host, [32]byte) ([]byte, []byte, error) {
+				t.Fatal("unexpected witness call")
+				return nil, nil, nil
+			}}
+			if client.reviewDiskLocked(t.Context(), f.env, root, host, pins, a, targets, inputs, func(context.Context, teardownproof.RetainedRequest) bool {
+				t.Fatal("unexpected disclosure")
+				return false
+			}) {
+				t.Fatal("accepted inconsistent disk history")
+			}
+		})
+	}
 	for _, tc := range []struct {
 		name                string
 		signatures, reviews int
@@ -275,7 +308,7 @@ func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
 				return accepted
 			}
 			client := retainedWitness{key: witnessPub, fetch: w.reply}
-			got := client.reviewLocked(t.Context(), f.env, root, host, saved.Pins, saved.History, inputs, check)
+			got := client.reviewDiskLocked(t.Context(), f.env, root, host, saved.Pins, saved.History.Anchors, saved.History.Targets, inputs, check)
 			wantHeads, wantObservations := 4*tc.signatures, 2*tc.signatures
 			if tc.name == "missing proof" {
 				wantHeads, wantObservations = 1, 1

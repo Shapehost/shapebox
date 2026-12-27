@@ -43,6 +43,23 @@ func retainedInstallationsMatch(host Host, pins []retainedPin, journals []retain
 // The DATA lock spans both nonce exchanges and all local observations.
 // A match authorizes no installation, journal change or checkpoint update.
 func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, originals []retainedInstallation, check teardownproof.RetainedDisclosureCheck) bool {
+	return w.reviewHistoryLocked(ctx, env, root, host, prior, o, originals, check, false)
+}
+
+// The caller supplies independent archive identities, never local journal
+// bytes. Retain the same lock through both witness exchanges.
+func (w retainedWitness) reviewDiskLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, anchors []Anchor, targets map[string]Identity, originals []retainedInstallation, check teardownproof.RetainedDisclosureCheck) bool {
+	if !retainedWitnessPins(prior) || len(targets) == 0 {
+		return false
+	}
+	o := retainedObservation{Journals: make([]retainedJournal, len(prior)), Anchors: anchors, Targets: targets}
+	for i, pin := range prior {
+		o.Journals[i].Name = pin.PlanSHA256
+	}
+	return w.reviewHistoryLocked(ctx, env, root, host, prior, o, originals, check, true)
+}
+
+func (w retainedWitness) reviewHistoryLocked(ctx context.Context, env Environment, root *fsys, host Host, prior []retainedPin, o retainedObservation, originals []retainedInstallation, check teardownproof.RetainedDisclosureCheck, fromDisk bool) bool {
 	if check == nil || w.fetch == nil || !inventoryKeyPresent(w.key) || !retainedWitnessPins(prior) || len(originals) != len(prior) {
 		return false
 	}
@@ -53,6 +70,13 @@ func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root
 		return false
 	}
 	return withRetainedLock(ctx, env, root, host, o, func(ctx context.Context, fs *fsys, data int, held func() bool, o retainedObservation) bool {
+		var initial []retainedJournalStamp
+		if fromDisk {
+			initial = readRetainedPrefix(ctx, data, host, prior, o, held)
+			if initial == nil {
+				return false
+			}
+		}
 		if !retainedInstallationsMatch(host, prior, o.Journals, originals, held) {
 			return false
 		}
@@ -69,7 +93,7 @@ func (w retainedWitness) reviewLocked(ctx context.Context, env Environment, root
 		}
 		// Pin local identities before the first challenge. Matching bytes
 		// alone cannot show whether a file survived either exchange.
-		journals := inspectRetainedJournals(ctx, data, host, prior, o)
+		journals := inspectRetainedAfterRead(ctx, data, host, prior, o, initial)
 		if journals == nil || !held() {
 			return false
 		}
