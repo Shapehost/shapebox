@@ -15395,3 +15395,22 @@ No installed cycle was measured.
 [Unit job 161034526098](https://github.com/Shapehost/shapebox/actions/runs/52080083776/job/161034526098)
 at `151a7b6c8` passed `internal/releasebuild`. This does not cover the
 separate historical archive replay.
+
+### 27 December 2026 · Upgrade stop policy and recovery citations
+
+At `5e49f280a` the [upgrade reviewer](../../design/upgrade-interruption-review.md#effective-launch-policy-on-27-december)
+checks effective stop deadlines, final kill and exit behavior.
+The temporary helper probe at `5c4d71a36` and `604c511bd` checks
+service state and cgroup membership across stop. The stop command
+has a 50-second budget within independent cleanup. CI requires the
+activation and running policy refusals. Hosted checks remain pending.
+This fixture does not establish exclusive service ownership or installed
+rollback.
+
+[Documentation job 161048339387](https://github.com/Shapehost/shapebox/actions/runs/52084376010/job/161048339387)
+found three blank citation endpoints after the recovery procedure
+expanded. At `20285bc8a` the design notes, verification report and
+findings register point to the current instructions. The historical
+revision citation is unchanged. The [replacement check](https://github.com/Shapehost/shapebox/actions/runs/52087109499/job/161057028341)
+and the [archive replay](https://github.com/Shapehost/shapebox/actions/runs/52087106809/job/161056991521)
+at `913ce0672` await results.
