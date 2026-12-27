@@ -133,7 +133,7 @@ func privateRead(path string, limit int64) ([]byte, error) {
 	if !cleanAbs(path) {
 		return nil, errors.New(path + ": absolute clean path required")
 	}
-	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if e != nil {
 		return nil, fmt.Errorf("%s: %w", path, e)
 	}
@@ -276,6 +276,9 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	stateDir := flags.String("state-dir", "", "new absolute private directory for client sessions")
 	outDir := flags.String("output", "", "new absolute directory for report.json, report.md and screenshots")
 	keep := flags.Bool("keep-on-failure", false, "skip teardown after a failed step to retain state for investigation")
+	readbackPath := flags.String("release-readback", "", "private offline Android release receipt")
+	readbackPin := flags.String("release-readback-sha256", "", "independently retained release receipt digest")
+	reviewPin := flags.String("review-sha256", "", "independent format 4 review digest")
 	if e := flags.Parse(args); e != nil {
 		return e
 	}
@@ -289,6 +292,21 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	for _, d := range []string{*stateDir, *outDir} {
 		if _, e = os.Lstat(d); !errors.Is(e, os.ErrNotExist) {
 			return errors.New(d + ": must not exist; every run uses fresh state and output")
+		}
+	}
+	var release releaseReadback
+	if *readbackPath != "" || *readbackPin != "" || *reviewPin != "" {
+		info, ok := debug.ReadBuildInfo()
+		if !ok || !cleanAbs(*readbackPath) || !hex64.MatchString(*readbackPin) || !hex64.MatchString(*reviewPin) {
+			return errReleaseReadback
+		}
+		raw, err := privateRead(*readbackPath, 4096)
+		if err != nil {
+			return errReleaseReadback
+		}
+		release, err = verifyReleaseReadback(raw, *readbackPin, *reviewPin, cfg.Cycles, info)
+		if err != nil {
+			return err
 		}
 	}
 	operatorPassword, foreignPassword, e := readPasswords(stdin)
@@ -336,6 +354,14 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	rand.Read(id[:])
 	runID := "android-accept-" + hex.EncodeToString(id[:6])
 	identity := map[string]string{"origin": cfg.Origin, "project": cfg.Project, "template_id": cfg.TemplateID, "apk_sha256": cfg.APKSHA256, "observer_sha256": cfg.ObserverSHA256, "driver_revision": revision()}
+	if release.Version == 1 {
+		identity["release_readback_sha256"] = *readbackPin
+		identity["release_review_sha256"] = release.Review
+		identity["reviewed_control_plane_sha256"] = release.ControlPlane
+		identity["reviewed_root_sha256"] = release.Root
+		identity["reviewed_data_disk_sha256"] = release.Data
+		identity["reviewed_guest_agent_sha256"] = release.Agent
+	}
 	d := androidacceptance.Driver{
 		API:      androidacceptance.ClientAPI{C: operator, Project: cfg.Project},
 		Foreign:  androidacceptance.ClientForeign{C: foreign},
