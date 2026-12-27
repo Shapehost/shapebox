@@ -15844,3 +15844,18 @@ case also starts a separate test process to reopen a prepared target
 and refuse a missing marker. Static review passed. Hosted tests are
 pending. Fixture boot data cannot prove installed restart behavior.
 Neither lab was used.
+
+### 27 December 2026 · Effective service start limits
+
+At `7ba675a9b` all five required checks passed. Job `161081836457`
+passed eight paired marker and queue tests, including DATA-only restore,
+alias refusal, mixed disks, a coherent wrong generation and recovery
+using two ext4 images. Installed two-host recovery remains open.
+The full machines job `161081836531` was still running.
+
+At `17c39810b` the service reviewer requires five starts per five
+minutes for both units. Static review passed. Hosted checks remain
+pending. The inactive node exercises the production limits directly.
+The temporary helper retains its one-start cap and the test changes
+only a parser sample after checking refusal. INS-01 S08 still requires
+installed confirmation.

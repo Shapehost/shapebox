@@ -1594,7 +1594,9 @@ group and delegation policy. The helper uses notify, main, root, group
 61002 and delegation. The node uses simple, no notification access,
 UID and GID 61002 and no delegation. Missing or conflicting fields
 invalidate the observation. Both units must report `Restart=on-failure`,
-`RestartUSec=10s` and `KillMode=control-group`. A zero restart count
+`RestartUSec=10s` and `KillMode=control-group`. Require the effective
+five starts per five minutes on both units (`StartLimitBurst=5` and
+`StartLimitIntervalUSec=5min`). A zero restart count
 only describes the period already observed. The restart delay and stop
 scope govern subsequent behavior. The node must also report exit code 77 alone in
 `SuccessExitStatus` and `RestartPreventExitStatus`. The helper reports
@@ -1617,8 +1619,10 @@ unit with no final kill or an unlimited stop timeout. A stop request
 still needs independent confirmation.
 
 The hosted probe loads a temporary inactive node unit to check systemd
-defaults without starting a process under the node UID. A separate
-helper probe uses a sleeper awaiting readiness. It checks a populated,
+the five-start policy without starting a process under the node UID. A separate
+helper probe uses a sleeper awaiting readiness. It keeps a one-start cap,
+checks that production policy refuses it, then substitutes five only in
+the parser sample. The live helper probe checks a populated,
 thawed cgroup before stopping the unit. After stop it checks for
 inactive and dead state, no main or control PID, no pending job and
 zero restarts. The cgroup must be unpopulated and thawed or absent
