@@ -136,23 +136,46 @@ func stopBindingForFleet(t *testing.T, f *PersistentFleet, commandAtChallenge bo
 	check(writeExclusive(start, s.id+".started.json", m.active))
 	e := ShutdownEvidence{Version: 1, StartOperationID: s.id, StartCommandSHA256: m.active.CommandSHA256, GuestBootID: m.active.GuestBootID, StopOperationID: stop}
 	check(m.recordShutdown("intent", e))
-	guest := &authorizedShutdownFake{}
-	proof, err := guest.Shutdown(t.Context(), e, m.recordShutdown)
-	check(err)
+	backend := &postExitStopBackend{}
+	backend.err = ErrPersistentSourceTimeout
+	guest := &backend.authorizedShutdownFake
 	command := s.command
 	if !commandAtChallenge {
 		s.command = nil
 	}
-	challenge := s.challengeStopVerificationLocked
+	var handoff func(shutdownBackend, ShutdownEvidence, error)
 	if f != nil {
-		challenge = f.challengeStopStorageLocked
+		handoff = f.stopTimeoutHandoffLocked(t.Context(), m, node, generation, stop)
 	}
-	request, err := challenge(m, node, generation, stop, proof, ErrPersistentSourceTimeout)
+	proof, failure := m.shutdownOriginalLocked(t.Context(), backend, e, handoff)
+	if failure != ErrPersistentSourceTimeout || backend.stops != 1 || guest.calls != 1 {
+		t.Fatal("lost original post-exit timeout")
+	}
+	if handoff != nil {
+		// A different backend cannot stand in for the captured Linux session,
+		// even if its simulated guest result and timeout are otherwise valid.
+		if s.verification != nil {
+			t.Fatal("accepted foreign shutdown backend")
+		}
+		// Model the original session returning these values without a live VM.
+		handoff(s, proof, failure)
+	}
+	var request executiongrant.StopVerificationRequest
+	if f == nil {
+		request, err = s.challengeStopVerificationLocked(m, node, generation, stop, proof, failure)
+	} else if s.verification == nil || s.verification.spent {
+		err = ErrRecoveryRequired
+	} else {
+		request = s.verification.request
+		if s.verification.route == nil || s.verification.storage == nil || request.ShutdownRequestSHA256 != proof.RequestSHA256 {
+			t.Fatal("missing original shutdown binding")
+		}
+	}
 	if !commandAtChallenge {
 		s.command = command
 		for i := 0; i < 2; i++ {
 			if i > 0 {
-				request, err = challenge(m, node, generation, stop, proof, ErrPersistentSourceTimeout)
+				request, err = f.challengeStopStorageLocked(m, node, generation, stop, proof, failure)
 			}
 			if err != ErrRecoveryRequired || request != (executiongrant.StopVerificationRequest{}) || s.verification == nil || !s.verification.spent || s.verification.storage != nil || guest.calls != 1 || !m.unfinishedShutdown {
 				t.Fatal("missing challenge command did not permanently retire slot", i, err)

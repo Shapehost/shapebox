@@ -192,6 +192,8 @@ case "${1:-}" in
               TestStopVerificationFleetRoute{,/exact,/unlock_before_challenge,/checkpoint_before_challenge})
     pattern+='|^TestSnapshotCaptureUsesQualificationLaneProfile$'
     required+=(TestSnapshotCaptureUsesQualificationLaneProfile{,/legacy,/qualification-lane})
+    pattern+='|^TestOriginalShutdownTimeoutHandoff$'
+    required+=(TestOriginalShutdownTimeoutHandoff{,/exact,/joined,/wrapped,/caller_deadline,/canceled,/success})
     required+=(TestTeardownInventoryInstallerLock TestGenerationHelperDigest TestGenerationHelperReadFailure TestLaunchArtifactCancelPartialCopy TestLaunchArtifactCancelPartialCopy/{firecracker,jailer,vmlinux,initrd}/{before_read,before_write})
     ;;
   *) exit 2 ;;
