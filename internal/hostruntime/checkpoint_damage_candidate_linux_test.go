@@ -729,6 +729,59 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("restart_lookup", func(t *testing.T) {
+		ctx := t.Context()
+		fresh := func() *PersistentFleet {
+			return &PersistentFleet{p: f.fleet.p, limits: f.fleet.limits, dir: f.fleet.dir, ctx: ctx, managers: map[string]*PersistentManager{}}
+		}
+		before := strictDamageTree(t, f.root)
+		if e := fresh().lookupPreparedDamage(ctx, cmd, f.sameBoot); e != nil {
+			t.Fatal("lookup", e)
+		}
+		other := cmd
+		other.MachineCommandSHA256 = strings.Repeat("b", 64)
+		if !other.Valid() || fresh().lookupPreparedDamage(ctx, other, f.sameBoot) == nil {
+			t.Fatal("different command")
+		}
+		if e := fresh().lookupPreparedDamage(ctx, cmd, func(context.Context, Profile) (checkpoint.Compatibility, error) {
+			c := f.resume.Manifest.Compatibility
+			c.HostBootID = "fedcba98-7654-3210-fedc-ba9876543210"
+			return c, nil
+		}); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("different boot", e)
+		}
+		stop, cancel := context.WithCancel(ctx)
+		cancel()
+		if e := fresh().lookupPreparedDamage(stop, cmd, f.sameBoot); !errors.Is(e, context.Canceled) {
+			t.Fatal("canceled", e)
+		}
+		after := strictDamageTree(t, f.root)
+		if len(before) != len(after) {
+			t.Fatal("lookup changed file count")
+		}
+		for i := range before {
+			if before[i] != after[i] && !strings.HasSuffix(before[i].path, ".lock") {
+				t.Fatal("lookup changed", before[i].path)
+			}
+		}
+		changed := false
+		e := fresh().lookupPreparedDamage(ctx, cmd, func(call context.Context, p Profile) (checkpoint.Compatibility, error) {
+			if e := os.WriteFile(claimPath+".new", saved, 0600); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.Rename(claimPath+".new", claimPath); e != nil {
+				t.Fatal(e)
+			}
+			changed = true
+			return f.sameBoot(call, p)
+		})
+		if !changed || !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("claim changed during verification", e)
+		}
+		if e = fresh().lookupPreparedDamage(ctx, cmd, f.sameBoot); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("accepted replaced claim after restart", e)
+		}
+	})
 	refuseIdentity := func() {
 		t.Helper()
 		f.fleet.mu.Lock()
@@ -924,6 +977,9 @@ func checkDamageInterruption(t *testing.T, f damageFenceFixture, cmd CheckpointD
 	}
 	if _, ok := routes[id]; ok {
 		t.Fatal("published held target")
+	}
+	if e := fresh.lookupPreparedDamage(ctx, cmd, f.sameBoot); e == nil {
+		t.Fatal("verified interrupted target")
 	}
 	if e := fresh.claimDamageSuccessor(ctx, cmd, f.sameBoot, trust, sign, nil); e == nil || requests != 1 {
 		t.Fatal("retried held claim", e, requests)
