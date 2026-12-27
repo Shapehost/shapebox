@@ -14341,3 +14341,22 @@ clear another node. At `1dca5e41f` a change during fork deletion also
 blocks restart. The hosted job requires six drift cases at `a985f83c9`.
 No candidate was repinned. Fresh qualification, registration, independent
 guest observation and the two-cycle trial remain open.
+
+## Direct supervised HTTP exchange on 27 December
+
+At `26d4887f8` the [machines job](https://github.com/Shapehost/shapebox/actions/runs/52039057414/job/160903280349)
+passed the upgrade operator forward, rollback, observer loss and readiness
+refusal cases. That revision finished with 22 successful checks and one
+skipped infrastructure check.
+
+Earlier joint tests terminated TLS before invoking the supervisor.
+At `ad40f6535` and `b059db03c` the locked HTTPS fixture forwards
+the original service connection to the private HTTP handlers. Both
+sides limit the exchange to 20 seconds. At `dd86089c9` the supervisor
+also bounds pipe reads and writes and compares the signing input with
+the authenticated request. The [joint job](../../../scripts/lab/teardown-joint-test.sh)
+must report nine history replies and both qualified replies, 241 issuer
+and 122 service challenges, demotion refusal and restoration. Separate
+cases retain issuer restart coverage. Hosted results are pending.
+No installed provisioning, recovery authority or removal of retained
+records follows from this fixture.
