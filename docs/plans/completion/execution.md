@@ -15678,3 +15678,13 @@ Only the tests supply a consumer. Hosted Linux execution is pending.
 The test copy fallback cannot establish installed reflink support.
 Production damage recovery still requires a separate command, grant,
 workspace, durable intent and crash handling before launch.
+
+### 27 December 2026 · Paired teardown publication
+
+S04 at `0d5836cb4` requires the [supervisor record](../../design/teardown-freshness.md#supervisor-record-and-reservation-lifetime)
+before reserving a slot and through response publication. Static review
+checked the fixture paths and post-flush refusal. Hosted verification
+is pending for missing and co-located records, loss during flush and
+retention of the spent marker. Recipient confirmation remains a separate
+HTTPS fixture assertion. No installed teardown was attempted. Both labs
+remain off and all 32 retained markers stay in place.
