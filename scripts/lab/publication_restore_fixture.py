@@ -9,7 +9,7 @@ import re
 import secrets
 import stat
 
-from paired_snapshot_fixture import check_initial_restore, fork_record, observe_markers, read_fork_command, read_fork_identity, restore_binding
+from paired_snapshot_fixture import check_fork_restart, check_initial_restore, fork_record, observe_markers, read_fork_identity, restore_binding
 
 HEX32 = re.compile(r'^[0-9a-f]{32}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
@@ -169,16 +169,10 @@ def run(*, queue, published, ready, request, wait, state, execute, endpoint, pro
                     publication_manifest_sha256=origin['publication_manifest_sha256'], stage='cold_restart')
     boot = exec_('cat /proc/sys/kernel/random/boot_id').strip()
     graceful.stop(restored, boot, True)
-    check(request(endpoint+'/'+rid+'/start', {'key': secrets.token_hex(16)})[0] == 202,
-          'Managed restore cold start rejected')
+    code, admission = request(endpoint+'/'+rid+'/start', {'key': secrets.token_hex(16)})
+    check(code == 202, 'Managed restore cold start rejected')
     restarted = wait(lambda: state('running', rid), 'Managed restore cold start did not run', seconds=240)
-    current = restarted.get('current_operation_id', '')
-    check(HEX32.fullmatch(current) and current != operation and restarted.get('generation') == 2,
-          'Managed restore cold start did not create a new incarnation')
-    restart_command = read_fork_command(directory, current)
-    check(restart_command.get('version') == 2 and restart_command.get('publication_restore') == origin and
-          restart_command.get('restore_identity') == initial_command.get('restore_identity'),
-          'Cold start lost publication origin or changed bootstrap identity')
+    current = check_fork_restart(directory, initial_command, command_sha, restored, admission, restarted)
     restart_journal = directory/'publication-restores'/(current+'.json')
     check(not restart_journal.exists() and not restart_journal.is_symlink() and
           prepared_import(journal_path, uid, initial_command, command_sha) == journal_sha,

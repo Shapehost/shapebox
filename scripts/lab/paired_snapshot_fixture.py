@@ -73,6 +73,42 @@ def read_fork_command(directory, operation):
     return fork_record(directory/'command-inbox'/(operation+'.command.json'), directory.stat().st_uid)[0]
 
 
+def check_fork_restart(directory, initial, initial_sha, restored, admission, running):
+    # The original operation stays on the machine. Only the current
+    # incarnation, assignment and qualified node generation may advance.
+    machine, operation = initial['machine_id'], initial['operation_id']
+    check_initial_restore(restored, machine, operation)
+    current = running.get('current_operation_id')
+    assignment = running.get('assignment_id')
+    generation = running.get('node_generation_sha256')
+    check(admission.get('replayed') is False and running.get('observed_state') == 'running'
+          and isinstance(current, str) and re.fullmatch('[0-9a-f]{32}', current) and current != operation
+          and isinstance(assignment, str) and re.fullmatch('[0-9a-f]{32}', assignment)
+          and assignment != initial['assignment_id']
+          and isinstance(generation, str) and re.fullmatch('[0-9a-f]{64}', generation),
+          'Expected a fresh running restore incarnation')
+    expected = dict(initial, version=2, action='machine.start', generation=2, operation_id=current,
+                    assignment_id=assignment, node_generation_sha256=generation,
+                    previous_operation_id=operation, previous_command_sha256=initial_sha,
+                    disk_owner_operation_id=operation)
+    for record, command, number in ((restored, initial, 1), (admission.get('machine'), expected, 2),
+                                    (running, expected, 2)):
+        check(isinstance(record, dict) and record.get('id') == machine
+              and record.get('project_id') == initial['restore_project_id']
+              and record.get('operation_id') == operation
+              and record.get('current_operation_id') == command['operation_id']
+              and type(record.get('generation')) is int and record['generation'] == number
+              and type(command.get('generation')) is int and command['generation'] == number
+              and type(record.get('assignment_epoch')) is int and record['assignment_epoch'] == 1
+              and type(command.get('assignment_epoch')) is int and command['assignment_epoch'] == 1
+              and all(record.get(k) == command[k] for k in ('node_id', 'node_generation_sha256', 'assignment_id')),
+              'Restore incarnation disagrees with command')
+    actual = read_fork_command(directory, current)
+    check(json.dumps(actual, sort_keys=True, allow_nan=False) == json.dumps(expected, sort_keys=True, allow_nan=False),
+          'Cold start differs from the original restore command')
+    return current
+
+
 def check_initial_restore(restored, machine_id, operation):
     check(restored.get('id') == machine_id and restored.get('observed_state') == 'running'
           and type(restored.get('generation')) is int and restored['generation'] == 1
@@ -329,7 +365,8 @@ cat /etc/hostname
         command('systemctl','start','shapebox-node.service')
     restored = wait(lambda:state('running',rid), 'Restored machine did not run', seconds=240)
     check_initial_restore(restored, rid, operation)
-    initial = read_fork_command(Path(state_directory), operation)
+    directory = Path(state_directory)
+    initial, initial_sha = fork_record(directory/'command-inbox'/(operation+'.command.json'), directory.stat().st_uid)
     binding = restore_binding(initial, publication=False, project=project, manifest_sha256=ready['manifest_sha256'],
                               machine_id=rid, snapshot_id=sid, operation_id=operation)
     def fork_exec(script):
@@ -354,8 +391,10 @@ cat /etc/hostname
     graceful.stop(source_current,exec_('cat /proc/sys/kernel/random/boot_id').strip(),True)
     progress['source_divergence_preserved_after_restore']=True
     verify_peer('source_verified_after_restore')
-    check(request(endpoint+'/'+rid+'/start', {'key':secrets.token_hex(16)})[0]==202, 'Restored cold start rejected')
-    wait(lambda:state('running',rid), 'Restored cold start failed')
+    code, admission = request(endpoint+'/'+rid+'/start', {'key': secrets.token_hex(16)})
+    check(code == 202, 'Restored cold start rejected')
+    running = wait(lambda:state('running',rid), 'Restored cold start failed')
+    check_fork_restart(directory, initial, initial_sha, restored, admission, running)
     check(identity()==(instance,values), 'Restored cold start regenerated identities')
     check(exec_('cat /proc/sys/kernel/random/boot_id',rid).strip()!=boot, 'Restored cold start reused guest')
     observe_markers(fork_exec, progress, 'local_restarted')
