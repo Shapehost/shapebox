@@ -388,6 +388,7 @@ grep -Fq 'cold probe witnesses issuer=105 direct=38 first=14 second=12 qualified
 grep -Eq '^--- PASS: TestTeardownJointHTTPSLockedInventory [(]' "$tmp/result"
 grep -Fq 'independent cold plan enrollment first=144 second=144 service=72 for TestTeardownJointHTTPSLockedInventory' "$tmp/result"
 grep -Fq 'service pre-apply refused after demotion and verified after restoration for TestTeardownJointHTTPSLockedInventory' "$tmp/result"
+grep -q 'supervised HTTP delivered nine history replies and both qualified replies for TestTeardownJointHTTPSLockedInventory$' "$tmp/result"
 grep -Fq 'HTTPS export completed locked service comparison with 241 issuer and 122 service challenges' "$tmp/result"
 for scenario in selector_custody qualified_issuer; do
   [[ $(grep -c "cold pair released with detached approvals for TestTeardownJointPairedInventory/$scenario$" "$tmp/result") == 1 ]]

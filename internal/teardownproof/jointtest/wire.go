@@ -134,3 +134,13 @@ type LockedServiceReview struct {
 	Installation teardownproof.Installation
 	Record       [32]byte
 }
+
+// ServiceTransport selects the fixture path once before service review.
+type ServiceTransport struct{ Direct bool }
+
+// Exchange opaque TLS bytes until server EOF, then acknowledge the
+// signature received by the reaped client. Never send private keys.
+type ServiceFrame struct {
+	Data []byte
+	Done bool
+}
