@@ -49,6 +49,11 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 		return zero, ErrRecoveryRequired
 	}
 	var journal *os.File
+	type evidence struct {
+		stamp unix.Stat_t
+		raw   []byte
+	}
+	records := make(map[string]evidence, 6)
 	chain := []*os.File{ws}
 	components := coldDiskComponents(id)
 	check := func() error {
@@ -69,8 +74,25 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 				return ErrRecoveryRequired
 			}
 		}
-		if journal != nil && sameJournalEntry(ws, damageAllocationJournal, journal) != nil {
-			return ErrRecoveryRequired
+		if journal != nil {
+			st, e := journalStat(journal)
+			if e != nil || !journalPrivateDirectory(st) || sameJournalEntry(ws, damageAllocationJournal, journal) != nil {
+				return ErrRecoveryRequired
+			}
+			names, e := listJournalAt(journal, len(records)+1)
+			if e != nil || len(names) != len(records) {
+				return ErrRecoveryRequired
+			}
+			for name, want := range records {
+				raw, e := readJournalAt(journal, name, false)
+				if e != nil || !bytes.Equal(raw, want.raw) {
+					return ErrRecoveryRequired
+				}
+				named, e := lstatJournalAt(journal, name)
+				if e != nil || named.Ino != want.stamp.Ino || named.Dev != want.stamp.Dev || named.Nlink != 1 || named.Ctim != want.stamp.Ctim || named.Mtim != want.stamp.Mtim {
+					return ErrRecoveryRequired
+				}
+			}
 		}
 		return ctx.Err()
 	}
@@ -110,19 +132,12 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 		if e := writeExclusivePinnedAt(journal, name, v, &stamp); e != nil {
 			return e
 		}
-		raw, e := readJournalAt(journal, name, false)
+		want, e := json.Marshal(v)
 		if e != nil {
 			return e
 		}
-		want, e := json.Marshal(v)
-		if e != nil || !bytes.Equal(raw, want) {
-			return ErrRecoveryRequired
-		}
-		named, e := lstatJournalAt(journal, name)
-		if e != nil || named.Ino != stamp.Ino || named.Dev != stamp.Dev || named.Nlink != 1 {
-			return ErrRecoveryRequired
-		}
-		return nil
+		records[name] = evidence{stamp, want}
+		return check()
 	}
 	workspaceID, _, err := ownershipObjectFD(int(ws.Fd()))
 	if err != nil {
@@ -182,10 +197,10 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 		if e = record(name+".created.json", receipt); e != nil {
 			return zero, e
 		}
-		if e = check(); e != nil {
+		if e = authorized(); e != nil {
 			return zero, e
 		}
-		if e = authorized(); e != nil {
+		if e = check(); e != nil {
 			return zero, e
 		}
 		targets[i], e = clonePinnedColdDisk(ctx, p, dir, sources[i], int(dest.Fd()), file, receipt)
@@ -194,10 +209,10 @@ func allocateDamageDisks(ctx context.Context, p Profile, ws *os.File, cmd Checkp
 		}
 		defer targets[i].file.Close()
 	}
-	if err = authorized(); err != nil {
+	if err = syncJournalDir(dest); err != nil {
 		return zero, err
 	}
-	if err = syncJournalDir(dest); err != nil {
+	if err = authorized(); err != nil {
 		return zero, err
 	}
 	if err = check(); err != nil {
