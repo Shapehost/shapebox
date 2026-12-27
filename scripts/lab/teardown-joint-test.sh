@@ -46,7 +46,7 @@ for name in fresh replayed_response wrong_purpose v1_response different_certific
 done
 grep -Eq '^[[:space:]]+--- PASS: TestPairedInventoryQualifiedPlanResponse/pre_apply/unqualified [(]' "$tmp/identity"
 grep -q '^--- PASS: TestPairedInventoryRevalidation (' "$tmp/identity"
-for name in valid changed_admin changed_approval changed_audit_tip demotion final_authority_outage final_signed_error; do
+for name in valid direct direct_outage direct_replay direct_changed_successor direct_wrong_qualification direct_shared_key direct_missing_issuer direct_ambiguous changed_admin changed_approval changed_audit_tip demotion final_authority_outage final_signed_error; do
   grep -Eq "^[[:space:]]+--- PASS: TestPairedInventoryRevalidation/$name [(]" "$tmp/identity"
 done
 for name in private_key CSR leaf_node CA server_URL server_CA duplicate_node sequence node_CA_hash trailing_certificate trailing_key; do

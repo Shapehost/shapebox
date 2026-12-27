@@ -14109,3 +14109,16 @@ At `da9a6b7d5` the hosted check supplies synthetic Python receipts for a
 matching and a foreign revision to a Linux driver with empty standard
 input. CI is pending. No new disk, live acceptance or installation is
 claimed. The existing candidate and all gate decisions remain unchanged.
+
+## Paired inventory authority
+
+At `cdb860da2` the [paired reader](../../../internal/nodeteardown/inventory_paired_revalidation.go)
+derives authority from the verified issuer reply on each walk. The
+qualification challenge and execution key remain independently pinned.
+The final locked comparison uses the last verified observation. The joint
+fixture exercises this path without supplying cached administrator state.
+The runner requires all eight direct reader cases including refusal of
+ambiguous sources, replay, outage and successor change. Static review found
+no increase in expected challenge counts. Hosted verification is pending.
+This provides no installed transport or permission to apply a plan.
+Keep the version 1 refusal and retained installation unchanged.
