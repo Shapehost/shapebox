@@ -261,6 +261,11 @@ Known limits of the M6-04 evidence:
    For M6-05, Docker must return an explicit boolean for
    `PublishAllPorts`. An enabled flag fails the exposure check. A missing
    or malformed value cannot establish that publication is disabled.
+   In the guest startup and readiness paths, require one `HostConfig`
+   with one explicit `PublishAllPorts: false` in the Docker inspection.
+   Duplicate or case-variant keys invalidate this observation. Verify
+   both binaries in the effective guest before crediting these checks.
+   The retained 26 December candidate predates this change.
    The observer compares the VMM thread IDs before and after reading
    their status. A changed set, more than 512 threads or more than 64
    helper cgroup members invalidates the sample. Matching snapshots

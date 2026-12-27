@@ -14047,3 +14047,33 @@ pipe tests cover exact limits and one extra byte. The Python fixture
 checks partial rows and warning output. See the [collection limits](../../reports/android-builder-2026-12-26.md#candidate-identity-and-collection-limits-on-27-december)
 before using the retained build. Hosted verification and installed
 qualification remain open.
+
+## Parent regression results and additional acceptance cases on 27 December
+
+The hosted unit logs include the blocked, after-wait and wrong-reply
+cases in `TestInstalledParent`. The table gives distinct required passes
+from the service suite. Each run also skipped the separate infrastructure
+acceptance job. These totals do not establish installed service ownership.
+
+| Revision | Required passes | Top-level tests | Subtests |
+| --- | ---: | ---: | ---: |
+| [b4be24d2a](https://github.com/Shapehost/shapebox/actions/runs/52034429833/job/160888381743) | 3,831 | 209 | 3,622 |
+| [623598dd6](https://github.com/Shapehost/shapebox/actions/runs/52035620204/job/160892220647) | 3,831 | 209 | 3,622 |
+| [37cf5a044](https://github.com/Shapehost/shapebox/actions/runs/52035640989/job/160892324028) | 3,891 | 213 | 3,678 |
+| [890bf087b](https://github.com/Shapehost/shapebox/actions/runs/52034544784/job/160888733147) | 3,891 | 213 | 3,678 |
+
+Three new cases await hosted confirmation.
+
+- S04 at `24adf8143` sends the review or pre-apply purpose explicitly
+  from the Linux caller. The fixture issuer checks it against its own
+  expected step before signing. An incomplete, unknown or switched
+  purpose must fail. Version 1 still refuses inventory-based teardown.
+- U2 at `d98b61e1d` holds the audit head while the session exceeds the
+  authentication age limit. The same PostgreSQL backend must be waiting
+  on both sides of the deadline. The caller must receive no grant and
+  the transaction must retain no new head, outcome or audit event.
+- M6-05 at `aa81efa56` exercises both guest inspection paths and the
+  Python observer through the Go driver with synthetic command replies.
+  The [runbook](../../runbooks/android-managed-acceptance.md) requires
+  effective guest verification before any installed claim. The older
+  disk pins and registration hold remain unchanged.

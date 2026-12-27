@@ -649,6 +649,14 @@ Client preflight uses PostgreSQL 16 binaries and simulated version
 mismatches. The scheduled copy test restores from another local directory
 after retention removes the original. It cannot establish off-site durability.
 
+The unit job requires the Android Python observer to process simulated
+command replies and the Go driver to judge its output. It checks a complete
+observation, a host ADB listener, a wildcard guest binding, automatic
+publication, two incomplete tables and a guest warning. Only the expected
+Python refusal for each malformed capture satisfies the test. The two
+guest inspection paths also require separate passes for ambiguous Docker
+publication data. These tests run without an Android installation.
+
 Three Android qualification replays use separate synthetic records
 and real psql reads. Each must reject stale and future heartbeats.
 The retained publisher test checks recovery after a lost acknowledgement
