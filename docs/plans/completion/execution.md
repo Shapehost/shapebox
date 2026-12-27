@@ -15872,3 +15872,26 @@ retirement checks and installed proof remain open.
 
 At 11:56 UTC all six approved zones still reported no hourly
 EM-I220E-NVME capacity. No rental or lab action followed.
+
+### 27 December 2026 · Inventory timer and source reservation
+
+For #1597, unit job `161081836811` passed on `f428856de` after the
+administrator path moved to the shared page reader and the generation
+guard began checking the locked placement selector. All five required
+checks passed. The PostgreSQL suites were still running at review.
+
+On #1604 job `161081844121`, Docker reported the approval container
+missing during both final node reviews. The suite took 880.689 seconds.
+The original 900 second timer started before database preparation and
+compilation, while the tests alone allowed 960 seconds. At `6153c79aa`
+and `a2946db2a` the timer includes four additional minutes. The cleanup
+trap and individual approval deadlines remain unchanged. Both named
+reviews must pass. Job `161116635117` remains pending.
+
+Static review of the [source reservation](../../design/checkpoint-damaged-recovery.md#source-reservation-after-a-damage-fence)
+covered the retired route check at `480529972` and `3a58d7f63`,
+the pinned claim at `b9515be4d`, the route guard at `c55bcd766`
+and the substitution cases at `6224225c3`. Hosted checks remain pending
+for interruption with and without a manifest, accounting, duplicate
+requests, changed target, changed fence and orphan refusal. No installed
+route, launch, disposal or release gate is confirmed.

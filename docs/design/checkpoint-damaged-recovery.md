@@ -1044,3 +1044,26 @@ manifest resources and network mode. No route or workspace is created.
 Before publication the helper still needs to check retired IDs, history
 and resource budgets, persist a unique claim under the source lock and
 ensure ordinary starts cannot use the recovery route.
+
+### Source reservation after a damage fence
+
+The internal Linux trial checks the proposed operation against retired
+routes. Within the authorized disk check it opens the source journal
+beneath the pinned fleet, verifies the exact current fence and capture,
+then rechecks authority after the directory barrier. An exclusive
+`<resume>.damage-recovery-claim.json` binds the recovery command and
+proposed target. The reader permits one claim and one matching fence.
+Refuse before writing if the record exceeds 64 KiB or the directory
+would exceed 8,192 entries.
+
+After interruption, account for active compute and an extra disk
+budget after checking prior releases. A second request, even with the
+same command, stops before signing. An orphaned claim blocks resume
+and Q6 reboot inventory. A damaged ownership journal still requires
+the separate Q10 operator hold. No automatic disposal is permitted.
+
+The trial stops at the source claim. A proposed UID can still be taken
+by another fleet operation. Before allocating a workspace the helper
+must serialize fleet admission, recheck history, identity and capacity,
+and distinguish recovery routes from ordinary starts. Never use a claim
+as authority to start a guest or to release a predecessor.
