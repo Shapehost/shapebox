@@ -61,6 +61,14 @@ func readDamageRecord(j *os.File, name string) ([]byte, damageRecordPin, error) 
 // Reopen all names after a helper restart. An incomplete target never
 // acquires a prepared marker here. No returned value authorizes launch.
 func verifyPreparedDamageTarget(ctx context.Context, p Profile, cmd CheckpointDamageRecoveryCommand, current checkpoint.Compatibility, claim damageRecordPin) error {
+	return withPinnedPreparedDamageTarget(ctx, p, cmd, current, claim, nil)
+}
+
+// Only the private handoff takes the target lifecycle lock. All pins
+// remain borrowed for the duration of the callback.
+type preparedDamageConsumer func(*os.File, int, [2]coldDiskPin, func() error) error
+
+func withPinnedPreparedDamageTarget(ctx context.Context, p Profile, cmd CheckpointDamageRecoveryCommand, current checkpoint.Compatibility, claim damageRecordPin, use preparedDamageConsumer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -85,6 +93,13 @@ func verifyPreparedDamageTarget(ctx context.Context, p Profile, cmd CheckpointDa
 	defer root.Close()
 	if !sameColdDirectory(ws, fds[0]) {
 		return ErrRecoveryRequired
+	}
+	if use != nil {
+		lock, e := persistentProfileLockAt(root, p)
+		if e != nil {
+			return e
+		}
+		defer lock.Close()
 	}
 	journal, err := openPrivateJournalBeneath(root, damageAllocationJournal)
 	if err != nil {
@@ -204,11 +219,17 @@ func verifyPreparedDamageTarget(ctx context.Context, p Profile, cmd CheckpointDa
 			return ErrRecoveryRequired
 		}
 	}
-	if err = check(); err != nil {
+	recheck := func() error {
+		if err := check(); err != nil {
+			return err
+		}
+		if !pins[0].current(jail) || !pins[1].current(jail) {
+			return ErrRecoveryRequired
+		}
+		return ctx.Err()
+	}
+	if err := recheck(); err != nil || use == nil {
 		return err
 	}
-	if !pins[0].current(jail) || !pins[1].current(jail) {
-		return ErrRecoveryRequired
-	}
-	return ctx.Err()
+	return use(root, jail, pins, recheck)
 }

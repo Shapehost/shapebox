@@ -5,6 +5,10 @@ package hostruntime
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/shapehost/shapebox/internal/executiongrant"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
 	"golang.org/x/sys/unix"
@@ -14,6 +18,20 @@ import (
 // route, adopt an incomplete target or return boot authority.
 func (f *PersistentFleet) lookupPreparedDamage(ctx context.Context, cmd CheckpointDamageRecoveryCommand,
 	observe func(context.Context, Profile) (checkpoint.Compatibility, error)) error {
+	return f.inspectPreparedDamage(ctx, cmd, observe, nil)
+}
+
+type preparedDamageHandoff struct {
+	trust   func() damageGrantTrust
+	request damageGrantRequest
+	use     func(context.Context, Profile, *os.File, int, [2]coldDiskPin, func() error) error
+}
+
+func (f *PersistentFleet) inspectPreparedDamage(ctx context.Context, cmd CheckpointDamageRecoveryCommand,
+	observe func(context.Context, Profile) (checkpoint.Compatibility, error), handoff *preparedDamageHandoff) error {
+	if handoff != nil && (handoff.trust == nil || handoff.request == nil || handoff.use == nil) {
+		return ErrInvalid
+	}
 	hash := cmd.SHA256()
 	if hash == "" || observe == nil {
 		return ErrInvalid
@@ -42,6 +60,7 @@ func (f *PersistentFleet) lookupPreparedDamage(ctx context.Context, cmd Checkpoi
 		record                        damageRecordPin
 	}
 	var target Profile
+	var exit checkpoint.ExitProof
 	var first snapshot
 	id := cmd.Candidate.Identity.OperationID
 	check := func() error {
@@ -100,7 +119,8 @@ func (f *PersistentFleet) lookupPreparedDamage(ctx context.Context, cmd Checkpoi
 		if err != nil || latest == nil || latest.Manifest.SHA256() != resume.ManifestSHA256 {
 			return ErrRecoveryRequired
 		}
-		if _, err = checkpointDamageFenceAdmissible(m.p, resume, g); err != nil {
+		suspended, err := checkpointDamageFenceAdmissible(m.p, resume, g)
+		if err != nil {
 			return err
 		}
 		dest, err := openPrivateJournalBeneath(fleet, id)
@@ -130,7 +150,8 @@ func (f *PersistentFleet) lookupPreparedDamage(ctx context.Context, cmd Checkpoi
 		if first == (snapshot{}) {
 			first = now
 			target = f.ownerProfile(claim.Target)
-		} else if first != now {
+			exit = suspended.SourceExit
+		} else if first != now || suspended.SourceExit != exit {
 			return ErrRecoveryRequired
 		}
 		return call.Err()
@@ -141,6 +162,83 @@ func (f *PersistentFleet) lookupPreparedDamage(ctx context.Context, cmd Checkpoi
 	current, err := observe(call, m.p)
 	if err != nil {
 		return err
+	}
+	if handoff != nil {
+		return withPinnedPreparedDamageTarget(call, target, cmd, current, first.record, func(root *os.File, jail int, pins [2]coldDiskPin, pinned func() error) error {
+			validate := func(ctx context.Context) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := recoveryAdmissionFence(m.p); err != nil {
+					return err
+				}
+				if err := recoveryAdmissionFence(target); err != nil {
+					return err
+				}
+				live, err := observe(ctx, m.p)
+				if err != nil {
+					return err
+				}
+				if !ColdCompatibilityMatches(resume.Manifest.Compatibility, live) {
+					return ErrRecoveryRequired
+				}
+				if err = f.withDamageFleetLock(check); err != nil {
+					return err
+				}
+				store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+				if err != nil {
+					return err
+				}
+				defer store.Close()
+				if err = store.VerifyDamageSourceExit(checkpoint.ReadOnlyContext(ctx), resume.Manifest, cmd.Candidate.Fence.Diagnosis, exit); err != nil {
+					return err
+				}
+				if err = pinned(); err != nil {
+					return err
+				}
+				return ctx.Err()
+			}
+			if err := validate(call); err != nil {
+				return err
+			}
+			wait, cancel := context.WithTimeout(call, executiongrant.CheckpointMaxLifetime)
+			defer cancel()
+			grant, err := handoff.request(wait, id, hash)
+			if err != nil {
+				return err
+			}
+			if err = wait.Err(); err != nil {
+				return err
+			}
+			verify := func() error {
+				trust := handoff.trust()
+				if cmd.SHA256() != hash {
+					return ErrRecoveryRequired
+				}
+				return cmd.VerifyGrant(trust.public, trust.node, trust.generation, grant, time.Now().UTC())
+			}
+			if err = verify(); err != nil {
+				return err
+			}
+			action, stop := context.WithDeadline(call, grant.Payload.ExpiresAt)
+			defer stop()
+			authorized := func() error {
+				if err := validate(action); err != nil {
+					return err
+				}
+				if err := verify(); err != nil {
+					return err
+				}
+				return action.Err()
+			}
+			if err = authorized(); err != nil {
+				return err
+			}
+			if err = handoff.use(action, target, root, jail, pins, authorized); err != nil {
+				return err
+			}
+			return action.Err()
+		})
 	}
 	if err = verifyPreparedDamageTarget(call, target, cmd, current, first.record); err != nil {
 		return err
