@@ -834,7 +834,7 @@ func qualifiedPlacement(fn *ast.FuncDecl, _ guardAliases, insert ast.Node, funcs
 				success, _ = branch.Body.List[0].(*ast.ReturnStmt)
 			}
 		case *ast.ReturnStmt:
-			if stmt != success && (len(stmt.Results) != 3 || types.ExprString(stmt.Results[0]) != "\"\"" || types.ExprString(stmt.Results[1]) != "\"\"" || types.ExprString(stmt.Results[2]) == "nil") {
+			if stmt != success && (len(stmt.Results) != 3 || types.ExprString(stmt.Results[0]) != `""` || types.ExprString(stmt.Results[1]) != `""` || types.ExprString(stmt.Results[2]) == "nil") {
 				valid = false
 			}
 		}
@@ -842,7 +842,9 @@ func qualifiedPlacement(fn *ast.FuncDecl, _ guardAliases, insert ast.Node, funcs
 	})
 	// The caller must pass the same closure that performs the Ready scan.
 	bindings := guardWrites(fn, []string{"fits", "selectPlacement"})
-	return valid && success != nil && len(bindings) == 1 && bindings[0].pos < insert.Pos() && strings.HasPrefix(bindings[0].text, "fits := func")
+	calls := guardCalls(fn.Body, func(c *ast.CallExpr) bool { return guardCallee(c) == "selectPlacement" })
+	return valid && success != nil && len(bindings) == 1 && len(calls) == 1 &&
+		bindings[0].pos < calls[0].Pos() && calls[0].Pos() < insert.Pos()
 }
 
 // readyClosureReturns: create selects its node through the fits closure,
