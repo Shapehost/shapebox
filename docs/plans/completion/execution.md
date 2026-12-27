@@ -16113,3 +16113,23 @@ Hosted execution is pending for `TestDamageStartupJournal`, the reopened
 These cover file and directory sync interruptions, assignment mismatch,
 a different process, ambiguous commit and historical receipt replay.
 The sweep and receipt remain private. No installed owner or gate changed.
+
+### 27 December 2026 · Placement inventory and preparation handoff
+
+Unit job `161100651843` on `f675fd603` found 32 placement readers
+against 31 documented. The damage candidate reads placement before
+the machine lock and checks it again under lock. All 32 names from the
+failed job matched the corrected [inventory](../../design/m5-06-durable-suspend-fenced-recovery.md#51-cp-admission)
+at `15b5c15c8`. Replacement unit job `161146085415` was queued.
+Branches 575 through 603 now name their respective readers
+`checkpointDamageCandidate`, `lockedDamageCandidate` or
+`validateDamageCandidate`. All 29 replacement revisions had pending
+checks at inspection. S7a still requires its PostgreSQL refusal matrix.
+
+The [preparation handoff](../../design/checkpoint-damaged-recovery.md#rechecking-prepared-disks-during-authorization)
+at `cc20eafa2` passed independent static review. Hosted CI must run
+`prepared_handoff` under both claim fixtures. Check exact capacity,
+busy target, cancellation, lost generation trust, reduced disk capacity,
+changed disk timestamp, replaced marker and descriptor closure.
+The earlier read-only lookup still grants no authority. Launch, route
+publication and installed verification remain open.

@@ -1241,3 +1241,24 @@ requires the exact assignment and current operation before replaying
 a saved stop. It supplies no helper authority. The caller must bound
 the pass and separately handle missing proof. Production scheduling,
 initial startup delivery and admission capacity checks remain open.
+
+### Rechecking prepared disks during authorization
+
+The [private preparation handoff](../../internal/hostruntime/checkpoint_damage_lookup_linux.go)
+holds the source lifecycle lock and takes the target workspace lock
+without waiting. Rehash both disks before requesting a fresh grant.
+Keep their descriptors, parent directories, allocation records and
+prepared marker pinned across the request. Release the fleet lock before
+waiting for the signer. Check both reboot fences, host compatibility,
+the original source exit, reservation and claim, live trust and grant
+deadline again before passing the descriptors to the consumer.
+
+The [capacity check](../../internal/hostruntime/checkpoint_damage_capacity_linux.go)
+counts the prepared disk pair once. The projection preserves any separate
+source compute hold when capture metadata is missing. Recheck peer
+usage and host capacity after the wait. The check reserves no route.
+
+This callback is valid only for the unchanged prepared layout. A launch
+needs separate checks for the additional files, a durable interruption
+record and a route that accounts for the held workspace. No descriptor
+or grant remains usable through this interface after the callback.
