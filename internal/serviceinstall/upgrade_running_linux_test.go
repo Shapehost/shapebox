@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -354,6 +355,60 @@ func TestRunningUpgradeGroups(t *testing.T) {
 				}
 			} else if err != ErrRecoveryRequired || o != before {
 				t.Fatal("accepted uncertain running group", err)
+			}
+		})
+	}
+}
+
+func TestRunningUpgradeProcessLifetime(t *testing.T) {
+	for _, gone := range []string{"neither", "node", "helper", "cancel"} {
+		t.Run(gone, func(t *testing.T) {
+			child := func() *exec.Cmd {
+				cmd := exec.Command("/bin/sleep", "60")
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if cmd.ProcessState == nil {
+						_ = cmd.Process.Kill()
+						_ = cmd.Wait()
+					}
+				})
+				return cmd
+			}
+			node, helper := child(), child()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			want := runningUpgradeUnits{bootID: "observed"}
+			called := false
+			got, err := withRunningProcesses(ctx, node.Process.Pid, helper.Process.Pid, func() (runningUpgradeUnits, error) {
+				called = true
+				if gone == "cancel" {
+					cancel()
+				}
+				if gone == "node" || gone == "helper" {
+					victim := node
+					if gone == "helper" {
+						victim = helper
+					}
+					if err := victim.Process.Kill(); err != nil {
+						t.Fatal(err)
+					}
+					if victim.Wait() == nil || victim.ProcessState == nil {
+						t.Fatal("child did not exit on signal")
+					}
+				}
+				return want, nil
+			})
+			if !called {
+				t.Fatal("process observation did not run", err)
+			}
+			if gone == "neither" {
+				if err != nil || got != want {
+					t.Fatal("live pair refused", err)
+				}
+			} else if err != ErrRecoveryRequired || got != (runningUpgradeUnits{}) {
+				t.Fatal("returned an invalid observation", err)
 			}
 		})
 	}

@@ -108,21 +108,47 @@ func observeRunningUpgrade(ctx context.Context, installed Plan, digest string) (
 	if err != nil {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
-	health, err := inspectHealthy(ctx, installed, "")
-	if err != nil {
+	return withRunningProcesses(ctx, first.node.MainPID, first.helper.MainPID, func() (runningUpgradeUnits, error) {
+		health, err := inspectHealthy(ctx, installed, "")
+		if err != nil {
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		fd := int(releases.Fd())
+		helper, err := observeUpgradeHelper(ctx, fd, first.helper.MainPID, digest)
+		if err != nil {
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		node, err := observeUpgradeProcess(ctx, fd, first.node.MainPID, digest, UID)
+		if err != nil {
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		confirmed, err := confirmRunningUpgrade(ctx, first, digest, health, helper, node, read)
+		if err != nil || pinActiveHelper(ctx, confirmed.helper) != nil {
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		return confirmed, nil
+	})
+}
+
+// The executable checks each hold their own pidfd only while hashing.
+// Keep both identities live through the last blocking systemd query, even
+// if the node exits while the helper is being checked.
+func withRunningProcesses(ctx context.Context, node, helper int, observe func() (runningUpgradeUnits, error)) (runningUpgradeUnits, error) {
+	if upgradeReviewExpired(ctx) || observe == nil || node <= 1 || helper <= 1 || node == helper || node > 1<<31-1 || helper > 1<<31-1 {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
-	fd := int(releases.Fd())
-	helper, err := observeUpgradeHelper(ctx, fd, first.helper.MainPID, digest)
-	if err != nil {
-		return runningUpgradeUnits{}, ErrRecoveryRequired
+	var pair [2]unix.PollFd
+	for i, pid := range []int{node, helper} {
+		fd, err := unix.PidfdOpen(pid, 0)
+		if err != nil {
+			return runningUpgradeUnits{}, ErrRecoveryRequired
+		}
+		defer unix.Close(fd)
+		pair[i] = unix.PollFd{Fd: int32(fd), Events: unix.POLLIN}
 	}
-	node, err := observeUpgradeProcess(ctx, fd, first.node.MainPID, digest, UID)
-	if err != nil {
-		return runningUpgradeUnits{}, ErrRecoveryRequired
-	}
-	confirmed, err := confirmRunningUpgrade(ctx, first, digest, health, helper, node, read)
-	if err != nil || pinActiveHelper(ctx, confirmed.helper) != nil {
+	confirmed, err := observe()
+	n, pollErr := unix.Poll(pair[:], 0)
+	if err != nil || pollErr != nil || n != 0 || upgradeReviewExpired(ctx) {
 		return runningUpgradeUnits{}, ErrRecoveryRequired
 	}
 	return confirmed, nil
