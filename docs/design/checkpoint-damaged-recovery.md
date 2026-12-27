@@ -1423,3 +1423,22 @@ and its evidence still matches. Guest boot, disk probe and network
 probe data come from startup. The live checks cover the process,
 Firecracker state and isolation. This does not publish a route,
 reconstruct a lost process handle or authorize another launch.
+
+### Accounting for the reserved successor
+
+Count a held recovery target once across all source aliases. The
+checkpoint projection already includes its disk budget. Add its CPU
+and memory separately and keep the source's independent compute hold,
+including any pending route. A reservation is one retained owner even
+before it has a live route. Refuse collisions with live identities or
+other reservations. Accounting cannot create a successor manager.
+
+Only a verified claim and matching fence for a missing manifest can
+select the [missing manifest check](../../internal/checkpoint/damage_reader.go).
+Require the source exit, unchanged ownership and provenance, original
+directory and four payload identities, with no manifest or extra names.
+This checks metadata without hashing the large payloads. Keep the extra
+source copy and compute hold. An unreadable or substituted ownership
+journal leaves accounting unresolved and requires operator review.
+The general checkpoint reader remains strict. Never retry a failed
+strict read as a missing manifest.

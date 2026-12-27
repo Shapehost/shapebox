@@ -79,6 +79,22 @@ func (f *PersistentFleet) damageReservationAt(fleet *os.File, owner string, entr
 		return nil, err
 	}
 	defer j.Close()
+	claim, err := f.damageReservationIn(j, owner, entries)
+	if err != nil {
+		return nil, err
+	}
+	if sameJournalEntry(fleet, owner, ws) != nil {
+		return nil, ErrRecoveryRequired
+	}
+	return claim, nil
+}
+
+// Select a reservation from an already pinned journal before reading
+// the capture. An unrelated read error must never trigger tolerance.
+func (f *PersistentFleet) damageReservationIn(j *checkpointJournal, owner string, entries map[string]fleetEntry) (*damageRecoveryClaim, error) {
+	if j.root == nil {
+		return nil, nil
+	}
 	names, err := j.names(8192)
 	if err != nil || len(names) > 8192 {
 		return nil, ErrRecoveryRequired
@@ -96,11 +112,11 @@ func (f *PersistentFleet) damageReservationAt(fleet *os.File, owner string, entr
 			name = n
 		}
 	}
-	if sameJournalEntry(fleet, owner, ws) != nil || (j.exists() && sameJournalEntry(ws, checkpointJournalName, j.dir) != nil) {
+	if j.exists() && sameJournalEntry(j.root, checkpointJournalName, j.dir) != nil {
 		return nil, ErrRecoveryRequired
 	}
 	if name == "" {
-		if _, err := lstatJournalAt(ws, damageWitnessName); !os.IsNotExist(err) {
+		if _, err := lstatJournalAt(j.root, damageWitnessName); !os.IsNotExist(err) {
 			return nil, ErrRecoveryRequired
 		}
 		return nil, nil
@@ -120,7 +136,7 @@ func (f *PersistentFleet) damageReservationAt(fleet *os.File, owner string, entr
 	raw, err = j.read(resume.Identity.OperationID+checkpointDamageFenceSuffix, true)
 	var fence CheckpointDamageFenceResult
 	if err != nil || decode(raw, &fence) != nil || fence.SHA256() != c.Command.Candidate.FenceSHA256 ||
-		sameJournalEntry(fleet, owner, ws) != nil || sameJournalEntry(ws, checkpointJournalName, j.dir) != nil {
+		sameJournalEntry(j.root, checkpointJournalName, j.dir) != nil {
 		return nil, ErrRecoveryRequired
 	}
 	return &c, nil

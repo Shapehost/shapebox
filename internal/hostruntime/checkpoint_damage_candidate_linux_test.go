@@ -646,6 +646,29 @@ func checkDamageClaim(t *testing.T, f damageFenceFixture, cmd CheckpointDamageRe
 		after.diskMiB != before.diskMiB+shape.DiskBudgetMiB() || after.damaged != before.damaged {
 		t.Fatal("claim accounting", err, after.diskMiB)
 	}
+	t.Run("fleet_accounting", func(t *testing.T) {
+		f.fleet.managers[f.owner] = &PersistentManager{ctx: t.Context(), p: p}
+		defer delete(f.fleet.managers, f.owner)
+		active, retained, usage, e := f.fleet.resourceUsage(entries)
+		want := fleetResources{2, 1536, 3456}
+		if missing {
+			want = fleetResources{3, 2304, 4032}
+		}
+		if e != nil || active != want.VCPUs || retained != 3 || usage != want {
+			t.Fatal("held accounting", active, retained, usage, want, e)
+		}
+		if _, ok := f.fleet.managers[after.damageClaim.Target.Owner]; ok {
+			t.Fatal("created target manager")
+		}
+		// An unresolved reservation cannot coexist with a live identity.
+		target := after.damageClaim.Target
+		entries[target.Owner] = target
+		defer delete(entries, target.Owner)
+		var reservations damageReservationsUsage
+		if !errors.Is(reservations.add(entries, target), ErrRecoveryRequired) {
+			t.Fatal("target collision")
+		}
+	})
 	t.Run("startup_result", func(t *testing.T) { checkDamageStartupResult(t, f.fleet, *after.damageClaim) })
 	t.Run("reopened_fleet", func(t *testing.T) {
 		fresh := &PersistentFleet{p: f.fleet.p, limits: f.fleet.limits, dir: f.fleet.dir, ctx: t.Context(), managers: map[string]*PersistentManager{}}

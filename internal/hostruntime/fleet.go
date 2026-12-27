@@ -246,6 +246,7 @@ func (f *PersistentFleet) resourceUsageWith(entries map[string]fleetEntry, manag
 		return 0, 0, fleetResources{}, abortErr
 	}
 	checkpointOwners := map[string]checkpointProjection{}
+	var held damageReservationsUsage
 	checkpointDisk := int64(0)
 	active := map[string]bool{}
 	retained := map[string]bool{}
@@ -300,9 +301,16 @@ func (f *PersistentFleet) resourceUsageWith(entries map[string]fleetEntry, manag
 		graph, seen := checkpointOwners[v.Owner]
 		if !seen {
 			var err error
-			graph, err = readCheckpointAccountingProjection(f.ctx, m.p)
+			graph, err = f.fleetCheckpointUsage(entries, v.Owner, m.p)
 			if err != nil {
 				return 0, 0, fleetResources{}, err
+			}
+			if claim := graph.damageClaim; claim != nil {
+				if err = held.add(entries, claim.Target); err != nil {
+					return 0, 0, fleetResources{}, err
+				}
+				// Restore the source compute bit on this accounting copy only.
+				graph.active = graph.damageSourceActive
 			}
 			checkpointOwners[v.Owner] = graph
 			if graph.present {
@@ -317,6 +325,9 @@ func (f *PersistentFleet) resourceUsageWith(entries map[string]fleetEntry, manag
 					return 0, 0, fleetResources{}, err
 				}
 				if completed {
+					if graph.damageClaim != nil {
+						return 0, 0, fleetResources{}, ErrRecoveryRequired
+					}
 					deleted[v.Owner] = true
 				} else {
 					checkpointDisk += graph.diskMiB
@@ -412,7 +423,9 @@ func (f *PersistentFleet) resourceUsageWith(entries map[string]fleetEntry, manag
 		}
 	}
 	resources.DiskMiB += snapshots + exports + checkpointDisk
-	return int64(len(active)), int64(len(retained)), resources, nil
+	resources.VCPUs += held.compute.VCPUs
+	resources.MemoryMiB += held.compute.MemoryMiB
+	return int64(len(active) + len(held.ids)), int64(len(retained) + len(held.ids)), resources, nil
 }
 
 // admission is the admission of an operation that holds no fleet directory:

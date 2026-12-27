@@ -37,7 +37,7 @@ var readerMethods = []string{
 	// orphan sweep (TestDamageReaderLeavesOrphanTemporaries).
 	"DiagnoseDamage",
 	// Recheck the journal after waiting for a grant, also without a sweep.
-	"VerifyDamageSourceExit",
+	"VerifyDamageSourceExit", "VerifyMissingManifestHold",
 	"Close", "InspectDiskRecovery", "LookupTransitionOwnership", "Ownership", "OwnershipDiskRecovery",
 	// PublicationTrace (CKP-105 S0) only stats and reads; it does not even
 	// sweep (TestPublicationTraceRefusesForeignObjectsAndChangesNothing).
