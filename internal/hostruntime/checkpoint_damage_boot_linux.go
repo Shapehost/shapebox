@@ -16,18 +16,18 @@ import (
 // Borrowed from one prepared handoff. Only a duplicate of lock may
 // survive the callback. The result remains private until route promotion.
 type damageLaunch struct {
-	root, lock, journal *os.File
-	jail                int
-	pins                [2]coldDiskPin
-	p                   Profile
-	claim               damageRecoveryClaim
-	compatibility       checkpoint.Compatibility
-	marker, prepared    damageRecordPin
-	records             map[string]damageRecordPin
-	expires             time.Time
-	check               func(context.Context) error
-	verify              func() error
-	completed           bool
+	root, lock, journal     *os.File
+	jail                    int
+	pins                    [2]coldDiskPin
+	p                       Profile
+	claim                   damageRecoveryClaim
+	compatibility           checkpoint.Compatibility
+	marker, prepared, bound damageRecordPin
+	records                 map[string]damageRecordPin
+	expires                 time.Time
+	check                   func(context.Context) error
+	verify                  func() error
+	completed               bool
 }
 
 func (p heldDamageProcess) launchRecord() LaunchedOwnership { return p.launched }
@@ -82,7 +82,10 @@ func (f *PersistentFleet) bootPreparedDamage(ctx context.Context, cmd Checkpoint
 	var result CheckpointDamageRecoveryResult
 	handoff := &preparedDamageHandoff{trust: trust, request: request, preflight: validateProfile}
 	handoff.use = func(action context.Context, l *damageLaunch) error {
-		if err := persistentAdmission(l.p, 0, persistentBootInodes(l.p, true)); err != nil {
+		// Ownership directory plus three records (launched replaces
+		// unspawned), completion, history directory and pair, binding.
+		const journalInodes = 4 + 1 + 3 + 1
+		if err := persistentAdmission(l.p, 0, persistentBootInodes(l.p, true)+journalInodes); err != nil {
 			return err
 		}
 		var err error
@@ -204,6 +207,9 @@ func (f *PersistentFleet) runDamageBoot(action context.Context, l *damageLaunch,
 	}
 	if again, e := proof.launchedRecord(l.root, runtimeID, original); e != nil || again != launched {
 		return zero, ErrRecoveryRequired
+	}
+	if err = l.bindStartup(out, proof, original, launched, damagePin(stamp, raw)); err != nil {
+		return zero, err
 	}
 	l.completed = true
 	return out, nil

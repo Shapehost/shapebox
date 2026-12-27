@@ -110,6 +110,23 @@ func checkDamageBoot(t *testing.T, action context.Context, f damageFenceFixture,
 			result.Status.GuestBootID != child.startup.Status.GuestBootID {
 			t.Fatal("invalid or prematurely fenced startup", err, child.fences)
 		}
+		bound, pin, e := readDamageRecord(launch.journal, "bound.json")
+		var b damageStartupBinding
+		if e != nil || decode(bound, &b) != nil || pin != launch.bound || !pin.valid() || b.ResultSHA256 != result.SHA256() || b.Started.SHA256 != snapshotHash(result.Status) || b.Intent.SHA256 != snapshotHash(damageHistoryIntent(result.Status)) {
+			t.Fatal("unbound history", e)
+		}
+		history, e := openPrivateJournalBeneath(launch.root, persistentJournalName)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer history.Close()
+		manager := &PersistentManager{p: launch.p}
+		if _, e = manager.historyAt(history, result.Status.OperationID); e != nil {
+			t.Fatal("manager cannot read projected startup", e)
+		}
+		if _, e = manager.historyAt(history, ""); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal("ownerless startup admitted", e)
+		}
 		want, marshalErr := json.Marshal(result)
 		if readErr != nil || marshalErr != nil || !bytes.Equal(raw, want) {
 			t.Fatal("completed receipt mismatch", readErr, marshalErr)
@@ -119,7 +136,10 @@ func checkDamageBoot(t *testing.T, action context.Context, f damageFenceFixture,
 	if err == nil || result.Version != 0 || child.fences != 1 {
 		t.Fatalf("failed boot version=%d fences=%d err=%v", result.Version, child.fences, err)
 	}
-	if kind == "launch_boot_dirsync" {
+	if launch.bound.valid() || launch.completed {
+		t.Fatal("accepted ambiguous binding")
+	}
+	if kind == "launch_boot_dirsync" || kind == "launch_boot_bound_sync" || kind == "launch_boot_missing_started" || kind == "launch_boot_replaced_started" {
 		var stored CheckpointDamageRecoveryResult
 		if readErr != nil || decode(raw, &stored) != nil || !f.fleet.damageResultMatchesClaim(stored, launch.claim) ||
 			stored.Runtime != child.startup.Runtime || stored.Status.GuestBootID != child.startup.Status.GuestBootID {

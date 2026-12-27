@@ -19,7 +19,7 @@ import (
 )
 
 func TestCheckpointDamageCandidate(t *testing.T) {
-	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest", "launch", "launch_missing_manifest", "launch_staged", "launch_staged_missing_manifest", "launch_boot", "launch_boot_error", "launch_boot_invalid", "launch_boot_sync", "launch_boot_alloc", "launch_boot_executable", "launch_boot_containment", "launch_boot_dirsync", "launch_boot_afterstamp", "launch_file", "launch_directory", "launch_replaced", "after_claim", "after_workspace", "replace_claim", "fake_route"} {
+	for _, kind := range []string{"checkpoint", "legacy", "owner_incident", "claim", "claim_missing_manifest", "launch", "launch_missing_manifest", "launch_staged", "launch_staged_missing_manifest", "launch_boot", "launch_boot_error", "launch_boot_invalid", "launch_boot_sync", "launch_boot_alloc", "launch_boot_executable", "launch_boot_containment", "launch_boot_dirsync", "launch_boot_afterstamp", "launch_boot_bound_sync", "launch_boot_missing_started", "launch_boot_replaced_started", "launch_file", "launch_directory", "launch_replaced", "after_claim", "after_workspace", "replace_claim", "fake_route"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			f := newDamageFenceFixture(t, false)
@@ -1215,6 +1215,29 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 						cancel()
 					}
 				}
+				if completed && op.Kind == "fsync" && op.Label == "exclusive:bound.json" {
+					switch kind {
+					case "launch_boot_bound_sync":
+						return fault
+					case "launch_boot_missing_started", "launch_boot_replaced_started":
+						path := filepath.Join(target.Workspace, persistentJournalName, cmd.Candidate.Identity.OperationID+".started.json")
+						raw, e := os.ReadFile(path)
+						if e != nil {
+							t.Fatal(e)
+						}
+						if e = os.Rename(path, path+".old"); e != nil {
+							t.Fatal(e)
+						}
+						if kind == "launch_boot_replaced_started" {
+							if e = os.WriteFile(path, raw, 0600); e != nil {
+								t.Fatal(e)
+							}
+						}
+						if e = os.Remove(path + ".old"); e != nil {
+							t.Fatal(e)
+						}
+					}
+				}
 				if completed && kind == "launch_boot_dirsync" && op.Kind == "dirfsync" && op.Label == "dir:"+damageAllocationJournal {
 					return fault
 				}
@@ -1234,9 +1257,9 @@ func checkDamageHandoff(t *testing.T, f damageFenceFixture, cmd CheckpointDamage
 		case "launch_file", "launch_directory":
 			wantUses = 0
 			want = fault
-		case "launch_replaced", "launch_boot_invalid", "launch_boot_alloc", "launch_boot_executable", "launch_boot_containment":
+		case "launch_boot_missing_started", "launch_boot_replaced_started", "launch_replaced", "launch_boot_invalid", "launch_boot_alloc", "launch_boot_executable", "launch_boot_containment":
 			want = ErrRecoveryRequired
-		case "launch_boot_error", "launch_boot_sync", "launch_boot_dirsync":
+		case "launch_boot_bound_sync", "launch_boot_error", "launch_boot_sync", "launch_boot_dirsync":
 			want = fault
 		}
 		if !armed || !errors.Is(err, want) || calls != 1 || uses != wantUses {

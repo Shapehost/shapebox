@@ -1365,3 +1365,23 @@ locks. Keep all locks if any child remains uncertain. Preserve the
 workspaces, network claims, cgroups and journals. Ordinary manager
 transfer, route publication, restart reconciliation and installed
 qualification still precede live delivery.
+
+### Matching startup history to a held child
+
+The pre-spawn intent is `launch.json`. After the completion file and
+directory sync succeed, create a fresh `persistent` directory and
+project the startup into the manager's intent and started records.
+Both use the same start time and dedicated recovery command digest.
+Never fill gaps in a partially written history.
+
+The target's `bound.json` pins both records, the workspace and journal
+directories, the preparation and launch records, the three ownership
+records and the completed result. Check the original grant interval
+against the recorded events. Recheck the pins after publication,
+including the identity of files whose contents have not changed.
+A failed check leaves the target held and fences the owned child.
+
+A complete target record can survive a failed sync. Publication still
+requires a separate source record identifying that exact target record,
+a current source claim and a fresh observation of the owned child.
+A restarted helper must never infer ownership from history alone.
