@@ -15141,3 +15141,23 @@ timestamp and leave the measured age below the 95-second minimum.
 At `07d908919` the CI launcher delays just that test when setup would
 start near a second boundary. Scheduling can still delay setup further.
 Hosted confirmation is pending. No installed qualification is inferred.
+
+### 27 December 2026 · Android deadlines and stop publication coverage
+
+S31 at `90b1f6fc3` bounds all seven polling callbacks and checks the
+deadline after each read. A ready reply at the deadline used to pass.
+At `37742ba15` the separate M6-04 loop rejects cancellation, late return
+and exact-deadline confirmation before it records a swipe window.
+The simulated clock cases await hosted execution. The retained Android
+pair still needs replacement for installed credit. The guest at
+`24de56d5d` predates the listener validation at `84046d5c2`, explicit
+Docker publication policy at `d9cbad015` and inspection limits at
+`6aad68fa7`. Rebuild from one reviewed revision and verify the same
+guest executable for startup and readiness before the two-cycle pilot.
+
+The [hostruntime job](https://github.com/Shapehost/shapebox/actions/runs/52065336443/job/160987619491)
+passed at `57c27ba7f` without a named `TestStopVerificationPublish`
+pass. The same publication source is present at `d456c7198`. At
+`ee032f89a` CI requires the expanded fixture, including intent and
+terminal readback errors and each write barrier. Execution is pending.
+Fixture success alone cannot establish installed shutdown safety.
