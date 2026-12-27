@@ -318,5 +318,5 @@ it is sent or run. The tools and their owner questions are described in the
 | `scripts/lab/lw5_lab02/lw5-stale-grant.sh` (mutating; lab fault injection) | `9a9c88a6dabec87f423c0f82371306a9924a25d582143d3887c0946cf8d3d7e2` |
 | `scripts/lab/lw5_lab02/lw5_helper_busy.py` (Mac; lab fault injection) | `1b6374618c788cc9a5f762738fd655440548b463311a002397841e6cca0a2d39` |
 | `scripts/lab/lw5_lab02/lw5-dm-fsync.sh` (mutating; lab fault injection) | `4d8e7476ee300a95ddcd3f5dfbe7f8a046c6118630d90425ac94c58b7439c7c4` |
-| `scripts/lab/test_lw5_lab02_payloads.py` (tests) | `88be9a35974538eba0bb5989cd528e2dfcef7954d8299c979a6896ea9229dda2` |
+| `scripts/lab/test_lw5_lab02_payloads.py` (tests) | `1884956b2edf0e2477905db24f502570c9a3374c86ed0a5ebb856d878c15ca67` |
 | `scripts/lab/test_lw5_dm_fsync_kernel.py` (privileged real-kernel test) | `5956678c2e742990207fbfe0911a1d54ef26b921dcf6da4385e2232b7c02a17a` |

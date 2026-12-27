@@ -949,9 +949,6 @@ if mode == 'release':
 data['name'] = a[a.index('-name') + 1]
 if behave == 'wrongname':
     data['name'] += '-other'
-if behave == 'earlystop':
-    import signal
-    os.kill(os.getppid(), signal.SIGTERM)
 t = {'id': 'f' * 32, 'phase': 'ready', 'input': data}
 emit({'event': 'admitted', 'transfer': t})
 if behave == 'noopen':
@@ -997,8 +994,13 @@ class HelperBusy(unittest.TestCase):
         e.update(extra)
         return {k: v for k, v in e.items() if v is not None}
 
-    def go(self, code, hold_scale=True, **extra):
+    def go(self, code, hold_scale=True, interrupt_at_admission=False, **extra):
         src = text('lw5_helper_busy.py')
+        if interrupt_at_admission:
+            # Signal this disposable script at the exact admission boundary.
+            line = "doc['transfer_id'] = tid"
+            self.assertEqual(src.count(line), 1)
+            src = src.replace(line, line + "; signal.raise_signal(signal.SIGTERM)")
         if hold_scale:
             src = src.replace("while time.monotonic() - t1 < v['hold_s']:", "while time.monotonic() - t1 < v['hold_s'] / 20.0:")
         script = self.d / 'busy.py'
@@ -1082,7 +1084,7 @@ class HelperBusy(unittest.TestCase):
         self.assertIn('not released', d['stop'])
 
     def test_interruption_before_partial_drains_the_release(self):
-        out = self.go(4, FAKE_CLIENT='earlystop')
+        out = self.go(4, interrupt_at_admission=True)
         self.assertEqual(len(out), 1)
         self.assertIn('interrupted SIGTERM', out[0]['stop'])
         self.assertTrue(out[0]['released_on_stop'])
