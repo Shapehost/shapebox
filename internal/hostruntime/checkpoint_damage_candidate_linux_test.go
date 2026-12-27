@@ -3,9 +3,12 @@
 package hostruntime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -354,6 +357,7 @@ func checkDamagePreparedRestart(t *testing.T, dest string, cmd CheckpointDamageR
 		}
 	}
 	check(true)
+	checkDamageChild(t, p.Workspace, cmd, true)
 	other := m.Compatibility
 	other.HostBootID = "fedcba98-7654-3210-fedc-ba9876543210"
 	if !other.Valid() || other.HostBootID == m.Compatibility.HostBootID || verifyPreparedDamageTarget(t.Context(), p, cmd, other) == nil {
@@ -386,6 +390,7 @@ func checkDamagePreparedRestart(t *testing.T, dest string, cmd CheckpointDamageR
 	prepared := filepath.Join(journal, "prepared.json")
 	move(prepared, held)
 	check(false)
+	checkDamageChild(t, p.Workspace, cmd, false)
 	if _, err := os.Lstat(prepared); !os.IsNotExist(err) {
 		t.Fatal("reconstructed missing marker", err)
 	}
@@ -430,4 +435,49 @@ func checkDamagePreparedRestart(t *testing.T, dest string, cmd CheckpointDamageR
 	default:
 		t.Fatal("unknown recovery fixture")
 	}
+}
+
+func checkDamageChild(t *testing.T, workspace string, cmd CheckpointDamageRecoveryCommand, want bool) {
+	t.Helper()
+	raw, err := json.Marshal(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDamagePreparedReaderChild$", "-test.v")
+	child.Env = append(os.Environ(), "SHAPEBOX_DAMAGE_READER_WORKSPACE="+workspace)
+	child.Stdin = bytes.NewReader(raw)
+	out, err := child.CombinedOutput()
+	result := "damage-target-held"
+	if want {
+		result = "damage-target-verified"
+	}
+	if err != nil || !bytes.Contains(out, []byte(result)) {
+		t.Fatalf("fresh reader: %v %s", err, out)
+	}
+}
+
+// The child receives only the candidate command and the fixture directory.
+// It cannot rely on any parent descriptors or the allocator's memory.
+func TestDamagePreparedReaderChild(t *testing.T) {
+	workspace := os.Getenv("SHAPEBOX_DAMAGE_READER_WORKSPACE")
+	if workspace == "" {
+		return
+	}
+	var cmd CheckpointDamageRecoveryCommand
+	if err := json.NewDecoder(os.Stdin).Decode(&cmd); err != nil || !cmd.Valid() {
+		t.Fatal("child command", err)
+	}
+	m := cmd.Candidate.Fence.Command.Resume().Manifest
+	shape := m.Resources
+	p := Profile{Workspace: workspace, UID: 61011, GID: 61012, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256()}
+	if err := verifyPreparedDamageTarget(t.Context(), p, cmd, m.Compatibility); err != nil {
+		if !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatal(err)
+		}
+		t.Log("damage-target-held")
+		return
+	}
+	t.Log("damage-target-verified")
 }
