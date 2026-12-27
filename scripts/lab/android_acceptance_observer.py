@@ -175,18 +175,22 @@ def android_data_inode(rt, container):
             or bind.get('RW') is not True):
         raise RuntimeError('Unexpected Android writable bind')
     # stat without -L also distinguishes a symlink from a directory or device.
-    raw = out(rt, '/usr/bin/stat', '-c', '%f %r %d %i', '/dev/vda', '/dev/vdb', '/', '/data', '/data/android')
+    # Mirror androidruntime.StoragePaths on both the source and the running fork.
+    paths = ('/data', '/data/android', '/data/runtime', '/data/runtime/docker',
+             '/data/runtime/containerd', '/data/import')
+    raw = out(rt, '/usr/bin/stat', '-c', '%f %r %d %i', '/dev/vda', '/dev/vdb', '/', *paths)
     rows = raw.splitlines()
     # Linux modes fit in 16 bits. Bound all fields before integer conversion.
-    if len(rows) != 5 or any(not re.fullmatch(r'[0-9a-f]{4}(?: [0-9]{1,20}){3}', row) for row in rows):
+    if len(rows) != 3 + len(paths) or any(not re.fullmatch(r'[0-9a-f]{4}(?: [0-9]{1,20}){3}', row) for row in rows):
         raise RuntimeError('Malformed Android disk observation')
     values = [(int(mode, 16), int(rdev), int(dev), int(ino)) for mode, rdev, dev, ino in
               (row.split() for row in rows)]
     root, data = values[0][1], values[1][1]
     if (not root or not data or root == data or not all(stat.S_ISBLK(row[0]) for row in values[:2])
             or not all(stat.S_ISDIR(row[0]) for row in values[2:])
-            or [row[2] for row in values[2:]] != [root, data, data]
-            or values[2][3] != 2 or values[3][3] != 2 or values[4][3] <= 2):
+            or [row[2] for row in values[2:]] != [root] + [data] * len(paths)
+            or values[2][3] != 2 or values[3][3] != 2 or any(row[3] <= 2 for row in values[4:])
+            or len({row[3] for row in values[3:]}) != len(paths)):
         raise RuntimeError('Android paths differ from the ext4 snapshot disks')
     inode = values[4][3]
     # Use the same explicit Toybox applet and UID as internal/androidtext.

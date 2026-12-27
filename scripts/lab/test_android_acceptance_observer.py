@@ -53,10 +53,12 @@ INSPECT = ('/usr/bin/timeout', '8', '/usr/bin/docker', 'inspect', '--format', '{
 
 
 MOUNTS = ('/usr/bin/docker', 'inspect', '--format', '{{json .Mounts}}', CONTAINER)
-DISKS = ('/usr/bin/stat', '-c', '%f %r %d %i', '/dev/vda', '/dev/vdb', '/', '/data', '/data/android')
+DISKS = ('/usr/bin/stat', '-c', '%f %r %d %i', '/dev/vda', '/dev/vdb', '/', '/data', '/data/android',
+         '/data/runtime', '/data/runtime/docker', '/data/runtime/containerd', '/data/import')
 ANDROID = ('/usr/bin/docker', 'exec', '--user', '0', CONTAINER, '/system/bin/toybox', 'stat', '-c', '%d %i', '/data')
 BIND = dict(Type='bind', Source='/data/android', Destination='/data', Propagation='rprivate', RW=True)
 STATS = '61b0 64768 5 1\n61b0 64784 5 2\n41ed 0 64768 2\n41ed 0 64784 2\n41f9 0 64784 1234\n'
+STATS += ''.join(f'41ed 0 64784 {ino}\n' for ino in range(1235, 1239))
 STORAGE = {MOUNTS: json.dumps([BIND]), DISKS: STATS, ANDROID: '64784 1234\n'}
 
 
@@ -266,6 +268,14 @@ class ObserverTests(unittest.TestCase):
             self.assertEqual(raw, f'{observed.st_mode:x} {observed.st_rdev} {observed.st_dev} {observed.st_ino}\n')
             raw = subprocess.check_output([binary, '-c', '%r', '/dev/null'], text=True)
             self.assertEqual(raw, f"{Path('/dev/null').stat().st_rdev}\n")
+
+    def test_runtime_directories_are_distinct_on_the_data_disk(self):
+        for i in range(5, 9):
+            for replacement in ('41ed 0 64768 900', 'a1ff 0 64784 900', '41ed 0 64784 1234', '41ed 0 64784 2'):
+                rows = STATS.splitlines()
+                rows[i] = replacement
+                with self.subTest(path=DISKS[i + 3], row=replacement), self.assertRaises(RuntimeError):
+                    observer.android_data_inode(FakeRuntime({**STORAGE, DISKS: '\n'.join(rows)}), CONTAINER)
 
     def test_data_mount_refuses_foreign_units(self):
         for raw in (STATS.replace('61b0', '25008'), STATS.replace('64784', 'fd10'),
