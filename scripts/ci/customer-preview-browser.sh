@@ -27,3 +27,11 @@ for name in TestOperationSSENativeBrowserReplay TestOperationSSEDashboardReplay;
     exit 1
   }
 done
+
+# A1 native WSS refusals use the same local-only PostgreSQL guard and binary.
+SHAPEBOX_A1_BROWSER=1 TMPDIR="$tmp" "$1" -test.v -test.timeout=3m \
+  -test.run='^TestA1GatewayBrowser$' | tee "$tmp/a1"
+grep -Eq '^--- PASS: TestA1GatewayBrowser [(]' "$tmp/a1" || {
+  echo "Missing native A1 gateway browser pass" >&2
+  exit 1
+}
