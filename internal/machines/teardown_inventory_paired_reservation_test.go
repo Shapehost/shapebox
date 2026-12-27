@@ -41,6 +41,96 @@ type reservationFixture struct {
 	Client    teardownproof.QualifiedClient
 }
 
+func reservedPairedSession(t *testing.T, ctx context.Context, e teardownproof.PairedRevalidation, client teardownproof.QualifiedClient, key [32]byte) (*pairedServiceSession, error) {
+	t.Helper()
+	pin := provisionPairedReservation(t, e)
+	s, held, err := pin.reserve(ctx, e, client, key)
+	if err == nil {
+		t.Cleanup(held.close)
+	}
+	return s, err
+}
+
+func TestPairedRequestSigner(t *testing.T) {
+	final, key, _, _ := pairedHTTPFixture(t)
+	history := teardownproof.PairedChallenge{Expected: final.Expected}
+	raw, err := history.Encode([32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"once", "changed", "foreign", "before", "during", "canceled", "error"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			s, err := reservedPairedSession(t, ctx, final.Expected, final.Client, final.Plan.ResponseKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			lose := func() {
+				t.Helper()
+				if err := os.Remove(s.reservation.file.Name()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reply, err := s.respond(raw, func(step context.Context, _ teardownproof.PairedChallenge, _ [32]byte, _ serviceReviewBinding, msg []byte) ([]byte, error) {
+				sign := s.requestSigner(msg, func(_ context.Context, input []byte) ([]byte, error) {
+					calls++
+					if !bytes.Equal(input, raw) {
+						t.Fatal("sent a substituted request to the signer")
+					}
+					sig := ed25519.Sign(key, input)
+					switch name {
+					case "during":
+						lose()
+					case "canceled":
+						cancel()
+					case "error":
+						return sig, ErrConflict
+					}
+					return sig, nil
+				})
+				// Simulate custody work between HTTP admission and signing.
+				switch name {
+				case "changed":
+					msg[0] ^= 1
+				case "foreign":
+					e := final.Expected
+					e.ExportSHA256 = fmt.Sprintf("%064x", 1234567)
+					other, err := reservedPairedSession(t, ctx, e, final.Client, final.Plan.ResponseKey)
+					if err != nil {
+						t.Fatal(err)
+					}
+					s.reservation = other.reservation
+				case "before":
+					lose()
+				}
+				sig, err := sign(step, msg)
+				if again, bad := sign(step, raw); bad != ErrConflict || again != nil {
+					t.Fatal("reused a signing attempt")
+				}
+				if name != "once" && (err != ErrConflict || sig != nil) {
+					t.Fatal("signature escaped the request guard")
+				}
+				return sig, err
+			})
+			if name == "once" {
+				if err != nil || calls != 1 || s.completed != 1 || !ed25519.Verify(final.Plan.ResponseKey[:], raw, reply) {
+					t.Fatal("missing verified signature")
+				}
+				return
+			}
+			want := 1
+			if name == "changed" || name == "foreign" || name == "before" {
+				want = 0
+			}
+			if err != ErrConflict || calls != want || reply != nil || !s.failed || s.completed != 0 {
+				t.Fatal("wrong signing boundary", calls, err)
+			}
+		})
+	}
+}
+
 func TestPairedReservationRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()

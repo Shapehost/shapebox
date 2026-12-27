@@ -20,6 +20,23 @@ import (
 
 const pairedChallengePath = "/v1/nodes/teardown-paired-challenge"
 
+// SQL history and custody reads can outlive the reservation checked at
+// admission. Spend the signing attempt even on mismatch or signer failure.
+func (s *pairedServiceSession) requestSigner(raw []byte, sign teardownReviewSigner) teardownReviewSigner {
+	want := bytes.Clone(raw)
+	var used atomic.Bool
+	return func(ctx context.Context, message []byte) ([]byte, error) {
+		if used.Swap(true) || sign == nil || !bytes.Equal(message, want) || !s.reserved() || !pairedCustodyLive(ctx) {
+			return nil, ErrConflict
+		}
+		sig, err := sign(ctx, bytes.Clone(want))
+		if err != nil || !s.reserved() || !pairedCustodyLive(ctx) {
+			return nil, ErrConflict
+		}
+		return sig, nil
+	}
+}
+
 // One independently provisioned qualified comparison. The supervisor owns
 // the original deadline, purpose, node pin and all issuer inputs. Serve on
 // a dedicated listener requiring and verifying client certificates.
@@ -42,12 +59,13 @@ func (h *pairedChallengeHandler) issueApprovedStep(step context.Context, b servi
 	if b.selector != h.selection.selectorPin || b.approved == [32]byte{} {
 		return teardownproof.PairedRevalidation{}, nil, ErrConflict
 	}
+	sign := h.session.requestSigner(msg, h.sign)
 	held, err := h.selection.openQualifiedChallenge(step, h.local, msg)
 	if err != nil {
 		return teardownproof.PairedRevalidation{}, nil, ErrConflict
 	}
 	defer held.close()
-	return held.answerApproved(h.issuer, h.reader, h.authority, h.sign, b.approved)
+	return held.answerApproved(h.issuer, h.reader, h.authority, sign, b.approved)
 }
 
 // History has its own supervisor and no selector, plan or fallback.
@@ -83,7 +101,7 @@ func (h *pairedHistoryHandler) authorized() bool {
 		h.state.validResponseKey(h.responseKey)
 }
 
-func (h *pairedHistoryHandler) issue(ctx context.Context, raw []byte) (teardownproof.PairedRevalidation, []byte, error) {
+func (h *pairedHistoryHandler) issueWithSigner(ctx context.Context, raw []byte, sign teardownReviewSigner) (teardownproof.PairedRevalidation, []byte, error) {
 	if !h.authorized() || !pairedCustodyLive(ctx) {
 		return teardownproof.PairedRevalidation{}, nil, ErrConflict
 	}
@@ -93,7 +111,7 @@ func (h *pairedHistoryHandler) issue(ctx context.Context, raw []byte) (teardownp
 		return teardownproof.PairedRevalidation{}, nil, ErrConflict
 	}
 	review := h.review
-	return h.state.answerChecked(ctx, h.issuer, h.reader, h.authority, h.source, h.responseKey, h.sign, nonce, nil, nil, nil, false, &review)
+	return h.state.answerChecked(ctx, h.issuer, h.reader, h.authority, h.source, h.responseKey, sign, nonce, nil, nil, nil, false, &review)
 }
 
 type pairedHTTPExchange struct {
@@ -117,7 +135,7 @@ func (h *pairedHistoryHandler) serve(w http.ResponseWriter, r *http.Request, iss
 	step := pairedHTTPExchange{
 		session: h.session, client: h.review.client,
 		bound: func(ctx context.Context, _ serviceReviewBinding, msg []byte) (teardownproof.PairedRevalidation, []byte, error) {
-			return h.issue(ctx, msg)
+			return h.issueWithSigner(ctx, msg, h.session.requestSigner(msg, h.sign))
 		},
 		opening: h.opening, local: teardownproof.PairedChallenge{Expected: h.state.expected},
 		certificate: h.review.client.Certificate, responseKey: h.responseKey, used: &h.used,
@@ -204,7 +222,7 @@ func pairedChallengeRequest(r *http.Request) bool {
 // can reach the issuer, even if its reply is lost.
 func (h *pairedHTTPExchange) serve(w http.ResponseWriter, r *http.Request, issue pairedHTTPIssuer) {
 	refuse := func() { refusePairedChallenge(w) }
-	if !h.live(r) || !pairedChallengeRequest(r) || h.used == nil || h.used.Load() || (issue == nil && (h.bound == nil || h.session == nil)) {
+	if !h.live(r) || !pairedChallengeRequest(r) || h.used == nil || h.used.Load() || (issue == nil && (h.bound == nil || !h.session.reserved())) {
 		refuse()
 		return
 	}
@@ -238,11 +256,11 @@ func (h *pairedHTTPExchange) serve(w http.ResponseWriter, r *http.Request, issue
 	if issue == nil {
 		started := false
 		_, _, err := h.session.deliver(ctx, raw, h.local, h.client, h.responseKey, h.bound, func(sig []byte) error {
-			if !h.live(r) || !pairedCustodyLive(ctx) {
+			if !h.live(r) || !h.session.reserved() || !pairedCustodyLive(ctx) {
 				return ErrConflict
 			}
 			started = true
-			if writePairedReply(w, sig) != nil || control.Flush() != nil || !h.live(r) {
+			if writePairedReply(w, sig) != nil || !h.session.reserved() || control.Flush() != nil || !h.session.reserved() || !h.live(r) {
 				return ErrConflict
 			}
 			return nil

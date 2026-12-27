@@ -40,14 +40,19 @@ type pairedServiceSession struct {
 func newPairedServiceSession(ctx context.Context, e teardownproof.PairedRevalidation, c teardownproof.QualifiedClient, key [32]byte) (*pairedServiceSession, error) {
 	s := &pairedServiceSession{opening: ctx, expected: e, client: c, key: key}
 	s.self = s
-	if !s.live() || !c.Valid() || c.NodeID != e.NodeID || c.GenerationSHA256 != e.GenerationSHA256 || c.ChallengeID != e.QualificationChallengeID || c.ReceiptSHA256 != e.QualificationReceiptSHA256 || key == [32]byte{} || key == e.InventoryKey {
+	if !s.windowLive() || !c.Valid() || c.NodeID != e.NodeID || c.GenerationSHA256 != e.GenerationSHA256 || c.ChallengeID != e.QualificationChallengeID || c.ReceiptSHA256 != e.QualificationReceiptSHA256 || key == [32]byte{} || key == e.InventoryKey {
 		return nil, ErrConflict
 	}
 	return s, nil
 }
 
 func (s *pairedServiceSession) live() bool {
-	if s == nil || s.self != s || s.failed || (s.reservation != nil && !s.reservation.intact()) || !pairedCustodyLive(s.opening) {
+	return s != nil && !s.failed && s.reserved()
+}
+
+// Checked before creating the permanent marker as well as during service.
+func (s *pairedServiceSession) windowLive() bool {
+	if s == nil || s.self != s || !pairedCustodyLive(s.opening) {
 		return false
 	}
 	e := s.expected

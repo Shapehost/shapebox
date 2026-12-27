@@ -51,7 +51,7 @@ func (a pairedReservationAuthority) reserve(ctx context.Context, e teardownproof
 	defer unix.Close(fd)
 	var st unix.Stat_t
 	if unix.Fstat(fd, &st) != nil || uint64(st.Dev) != a.Device || uint64(st.Ino) != a.Inode ||
-		st.Ctim != a.Changed || st.Mode != unix.S_IFDIR|0700 || st.Uid != uint32(os.Geteuid()) || !s.live() {
+		st.Ctim != a.Changed || st.Mode != unix.S_IFDIR|0700 || st.Uid != uint32(os.Geteuid()) || !s.windowLive() {
 		return nil, nil, ErrConflict
 	}
 	name := "spent-" + a.Export
@@ -64,7 +64,7 @@ func (a pairedReservationAuthority) reserve(ctx context.Context, e teardownproof
 	var marker unix.Stat_t
 	ok := writeErr == nil && n == len(a.Export) && f.Sync() == nil && unix.Fstat(out, &marker) == nil
 	closeErr := f.Close()
-	if unix.Fsync(fd) != nil || !ok || closeErr != nil || !s.live() {
+	if unix.Fsync(fd) != nil || !ok || closeErr != nil || !s.windowLive() {
 		return nil, nil, ErrConflict
 	}
 	held, err := openPairedPrivate(ctx, filepath.Join(a.Path, name), int64(n), int64(n))
@@ -72,10 +72,31 @@ func (a pairedReservationAuthority) reserve(ctx context.Context, e teardownproof
 		return nil, nil, ErrConflict
 	}
 	if held.parent.dev != a.Device || held.parent.ino != a.Inode || held.record != pairedStamp(marker) ||
-		!held.intact() || !s.live() {
+		!held.intact() || !s.windowLive() {
 		held.close()
 		return nil, nil, ErrConflict
 	}
 	s.reservation = held
+	if !s.live() {
+		held.close()
+		return nil, nil, ErrConflict
+	}
 	return s, held, nil
+}
+
+// The session mutex is already held during issuance and publication.
+// Those operations deliberately set failed until the entire step succeeds.
+// Check the pinned marker independently without reopening it by name.
+func (s *pairedServiceSession) reserved() bool {
+	if !s.windowLive() || !s.reservation.intact() {
+		return false
+	}
+	export := s.expected.ExportSHA256
+	marker := s.reservation
+	var body [64]byte
+	if len(export) != len(body) || marker.record.size != int64(len(body)) || filepath.Base(marker.file.Name()) != "spent-"+export {
+		return false
+	}
+	n, err := marker.file.ReadAt(body[:], 0)
+	return err == nil && n == len(body) && string(body[:]) == export && marker.intact() && s.windowLive()
 }

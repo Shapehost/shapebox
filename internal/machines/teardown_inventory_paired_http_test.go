@@ -22,6 +22,11 @@ import (
 	"github.com/shapehost/shapebox/internal/teardownproof"
 )
 
+// Only the separate restart fixture already owns the session claim.
+func (h *pairedHistoryHandler) issue(ctx context.Context, raw []byte) (teardownproof.PairedRevalidation, []byte, error) {
+	return h.issueWithSigner(ctx, raw, h.sign)
+}
+
 func pairedHTTPFixture(t *testing.T) (teardownproof.PairedChallenge, ed25519.PrivateKey, tls.Certificate, *x509.CertPool) {
 	t.Helper()
 	must := func(err error) {
@@ -148,7 +153,7 @@ func (pairedHTTPRecorder) SetWriteDeadline(time.Time) error { return nil }
 // actual pre-apply request handled by ServeHTTP.
 func pairedHTTPPreApplySession(t *testing.T, ctx context.Context, final teardownproof.PairedChallenge, signer ed25519.PrivateKey, selector [32]byte) *pairedServiceSession {
 	t.Helper()
-	session, err := newPairedServiceSession(ctx, final.Expected, final.Client, final.Plan.ResponseKey)
+	session, err := reservedPairedSession(t, ctx, final.Expected, final.Client, final.Plan.ResponseKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +378,7 @@ func TestPairedHistoryHandler(t *testing.T) {
 				}
 				rec := pairedHTTPRecorder{httptest.NewRecorder()}
 				if name == "missing database" {
-					session, err := newPairedServiceSession(ctx, local.Expected, local.Client, local.Plan.ResponseKey)
+					session, err := reservedPairedSession(t, ctx, local.Expected, local.Client, local.Plan.ResponseKey)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -463,11 +468,11 @@ func TestPairedHTTPPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"success", "unprovisioned", "short", "write", "flush", "cancel"} {
+	for _, mode := range []string{"success", "unprovisioned", "unreserved", "short", "write", "flush", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, closeSession := context.WithTimeout(t.Context(), time.Minute)
 			defer closeSession()
-			session, err := newPairedServiceSession(ctx, local.Expected, final.Client, final.Plan.ResponseKey)
+			session, err := reservedPairedSession(t, ctx, local.Expected, final.Client, final.Plan.ResponseKey)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -479,6 +484,11 @@ func TestPairedHTTPPublication(t *testing.T) {
 				}}
 			if mode == "unprovisioned" {
 				step.session = nil
+			} else if mode == "unreserved" {
+				step.session, err = newPairedServiceSession(ctx, local.Expected, final.Client, final.Plan.ResponseKey)
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 			request, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -491,7 +501,7 @@ func TestPairedHTTPPublication(t *testing.T) {
 			if rec.headers != 1 {
 				t.Fatal("unexpected header count", rec.headers)
 			}
-			if mode == "unprovisioned" {
+			if mode == "unprovisioned" || mode == "unreserved" {
 				if rec.Code != http.StatusForbidden || calls != 0 || step.used.Load() || rec.writes != 0 || rec.flushes != 0 {
 					t.Fatal("unprovisioned exchange reached issuer")
 				}

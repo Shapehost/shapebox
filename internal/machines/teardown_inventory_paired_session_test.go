@@ -23,7 +23,7 @@ func TestPairedServiceSession(t *testing.T) {
 			binding := serviceReviewBinding{plan: final.Plan, selector: [32]byte{41}, approved: [32]byte{42}}
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			session, err := newPairedServiceSession(ctx, final.Expected, final.Client, final.Plan.ResponseKey)
+			session, err := reservedPairedSession(t, ctx, final.Expected, final.Client, final.Plan.ResponseKey)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -194,7 +194,7 @@ func TestPairedServiceDelivery(t *testing.T) {
 			actor := audit.Request{UserID: final.Expected.Actor, AuthnMethod: audit.AuthnSession, AuthSessionID: final.Client.ChallengeID}
 			opening, closeSession := context.WithTimeout(audit.WithRequest(t.Context(), actor), time.Minute)
 			defer closeSession()
-			session, err := newPairedServiceSession(opening, final.Expected, final.Client, final.Plan.ResponseKey)
+			session, err := reservedPairedSession(t, opening, final.Expected, final.Client, final.Plan.ResponseKey)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -304,7 +304,7 @@ func TestPairedDeliveryAdmissionDuringPublication(t *testing.T) {
 	final, signer, _, _ := pairedHTTPFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	session, err := newPairedServiceSession(ctx, final.Expected, final.Client, final.Plan.ResponseKey)
+	session, err := reservedPairedSession(t, ctx, final.Expected, final.Client, final.Plan.ResponseKey)
 	if err != nil {
 		t.Fatal(err)
 	}
