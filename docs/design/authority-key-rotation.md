@@ -286,7 +286,7 @@ without a restart would therefore keep the generation, the checkpoints and the q
 |---|---|
 | `KeyIdentity` holds one node CA certificate SHA-256, its `NotAfter`, and one execution public key | `internal/cprecovery/keys.go:41-46` |
 | The wrapped bundle holds the node CA certificate and key and the execution private key, AES-256-GCM under a separately held wrapping key | `internal/cprecovery/keys.go:51-55`, `:200-279` |
-| Every backup manifest records the live key identity, including the scheduled backups of #682 | `internal/cprecovery/backup.go:189`, `:215`; `docs/runbooks/control-plane-backup-schedule.md:22` |
+| Every backup manifest records the live key identity, including the scheduled backups of #682 | `internal/cprecovery/backup.go:185`, `:224`; `docs/runbooks/control-plane-backup-schedule.md:22` |
 | Restore refuses a bundle whose identity differs from the manifest | `internal/cprecovery/keys.go:397-399` |
 | A fenced restore must use a different `external_origin` | `internal/cprecovery/restore.go:207-208` |
 | Fencing revokes all sessions and unconsumed tickets. Fenced mode also revokes every node and retires every node certificate | `internal/cprecovery/restore.go:310-336` |

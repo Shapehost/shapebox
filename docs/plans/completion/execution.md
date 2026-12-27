@@ -15114,3 +15114,20 @@ test and all seven Python observer exposure cases. This revision includes
 `b9a3b3fb5` and `39698d47f`. It predates the new pilot stop and complete
 cleanup checks. Independent provider readback, installed fork behavior
 and the 100-cycle run remain unverified.
+
+### 27 December 2026 · Recovery targets and browser controls
+
+At `1ab92358d` both `./internal/soak` and `./cmd/soak-harness` passed
+locally under Go 1.27.3 with `-count=1 -p 1 -timeout 3m`. These package
+tests leave the 72-hour workload open.
+
+The [integration job](https://github.com/Shapehost/shapebox/actions/runs/52071749235/job/161007950117)
+at `1d2020cf3` failed both citation tests. The restore references now
+point to the scoped lookup, inserts and audit commit. Hosted reruns
+against the corrected documents remain pending.
+
+S32 at `72874ed4e` checks the driver and client targets before backup
+or recovery. CI requires the connection identity test and each refusal
+case to pass. S20 at `d8d25b4c2` requires a matching owner generation
+and transport opening result for masked HTTP and WebSocket denials.
+Hosted checks, installed recovery and installed revocation remain open.

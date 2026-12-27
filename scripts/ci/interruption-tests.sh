@@ -7,9 +7,10 @@ case "${1:-}" in
     required=(TestInitializationCanceledWithRealOwnership{,/database,/config})
     ;;
   cprecovery)
-    pattern='^Test(RetentionNeverDeletesNewestVerified|PruneRefusesReplacementDuringDeletion|PruneIncompleteEntryWithMultipleFiles)$'
+    pattern='^Test(RecoveryConnectionIdentity|RetentionNeverDeletesNewestVerified|PruneRefusesReplacementDuringDeletion|PruneIncompleteEntryWithMultipleFiles)$'
     newest=TestRetentionNeverDeletesNewestVerified
     required=(
+      TestRecoveryConnectionIdentity{,/ambient_port,/socket_port,/socket_list,/empty_host,/connection_name}
       "$newest"
       "$newest/alone_over_the_size_bound"
       "$newest/size_bound_removes_older_kept_entries_only"

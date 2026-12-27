@@ -81,6 +81,15 @@ VM memory are not part of a control-plane backup (see objectives below).
 
 ## Backup procedure
 
+Use a single PostgreSQL endpoint and specify the port explicitly for
+nondefault TCP connections. Clear conflicting PGPORT settings before
+running recovery. The preflight compares the driver host, port, user
+and database with the target passed to the PostgreSQL tools. Every
+fallback must use the same host and port. Empty host overrides, socket
+directory lists and database names containing an equals sign are refused.
+Still verify that the endpoint routes to the intended cluster, especially
+when using a proxy or a hostname with multiple addresses.
+
 Use the release whose embedded migrations equal the installation's
 `schema_migrations`; the tool refuses any version or checksum drift. The
 PostgreSQL client tools must live in a real (non-symlink) directory owned by
