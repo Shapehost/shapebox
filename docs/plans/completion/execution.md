@@ -16160,3 +16160,20 @@ vet. Hosted Linux must run the launch, missing manifest, file sync,
 directory sync and replacement cases. Two broader nodeclient exit
 reporting tests require Linux openat2 and failed on macOS. No installed
 boot, live recovery delivery, route transition or gate closure is claimed.
+
+### 27 December 2026 · Contained recovery ownership
+
+Review identified a gap between the final authorization callback and
+ordinary spawn commit. Reopening by path could accept a missing marker.
+The [contained guard](../../design/checkpoint-damaged-recovery.md#ownership-immediately-before-a-contained-spawn)
+at `331eaa373` keeps the ownership directory pinned through commit
+and refuses absence or replacement. The ordinary transition path
+retains its own settlement rules.
+
+Linux amd64 hostruntime test compilation and vet passed. The local
+hostruntime tests matching `Guard|Scan|Classified` and full docscheck
+passed. Hosted Linux must run all twelve `TestDamageSpawnOwnership`
+cases, including identical replacement during authorization and commit,
+loss before commit and directory sync failure after unlink. These
+fixtures exercise the journal without starting a process. No live
+launch, installed evidence, journal disposal or gate change follows.
