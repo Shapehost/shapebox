@@ -388,7 +388,7 @@ require_pass TestUpgradeOrphanAcknowledgement TestUpgradeOrphanAcknowledgement/{
 require_pass TestUpgradeNodeHealthAck TestUpgradeNodeHealthAck/{stable,missing,torn,whitespace,duplicate,node,invocation,generation,sequence,authorization,plan,invalid_expected,missing_pending,changed_pending,terminal_pending,ack_mode,pending_mode,wrong_owner,wrong_group,hard_link,symlink,fifo,temporary,state_mode,shared_lock,replaced_ack,replaced_pending,replaced_state,late_temporary,changed_bytes,mode_drift,lock_lost,inspection_error,canceled,sync_error,sync_exchange}
 require_pass TestRunningUpgradeGroups{,/stable,/node_extra,/supervisor_extra,/helper_extra,/node_child,/supervisor_child,/helper_child,/slice_freezing,/helper_frozen,/node_empty,/supervisor_threaded,/node_link}
 require_pass TestRunningUpgradeUnits/{node_replaced,supervisor_replaced}
-require_pass TestUpgradeActivatingHelper
+require_pass TestUpgradeActivatingHelper TestNodeUnitStopsCleanlyOnRevocation
 require_pass TestHelperPolicyWithoutMemoryLimit{,/continue,/stop,/kill,/missing,/duplicate,/other_pid,/other_group,/unexpected_limit,/truncated}
 require_pass TestVerifyHelperMemoryValues TestHelperUnitRendersOOMPolicyContinueByDefault TestOOMPolicyDefaultKeepsOptedInPlans
 require_pass TestActiveHelperPin/{helper_oom_stop,helper_oom_kill,helper_oom_missing,helper_oom_duplicate}

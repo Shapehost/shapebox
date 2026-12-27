@@ -19,7 +19,7 @@ import (
 	"github.com/shapehost/shapebox/internal/nodeclient"
 )
 
-// Only the disposable hosted VM runs these transient units. Use the runner`s
+// Only the disposable hosted VM runs these transient units. Use the runner's
 // unprivileged UID and a private loopback issuer, never installed node state.
 func TestRevokedAgentSystemd(t *testing.T) {
 	const opt = "SHAPEBOX_TEST_REVOKED_SERVICE"
@@ -40,18 +40,19 @@ func TestRevokedAgentSystemd(t *testing.T) {
 	var prior []byte
 	var identity os.FileInfo
 	var firstInvocation string
+
+	var token [16]byte
+	rand.Read(token[:])
+	name := "shapebox-revocation-" + hex.EncodeToString(token[:]) + ".service"
 	for attempt := 1; attempt <= 2; attempt++ {
-		var token [16]byte
-		rand.Read(token[:])
-		name := "shapebox-revocation-" + hex.EncodeToString(token[:]) + ".service"
-		// The stop observer inherits only this transient unit`s unprivileged
+		// The stop observer inherits only this transient unit's unprivileged
 		// credentials. One record per invocation detects unexpected restarts.
 		ctx, cancel := context.WithTimeout(t.Context(), 80*time.Second)
 		cmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "/usr/bin/systemd-run", "--unit="+name, "--wait", "--collect", "--pipe", "--quiet",
 			"--uid="+strconv.Itoa(os.Geteuid()), "--gid="+strconv.Itoa(os.Getegid()),
 			"-p", "Type=simple", "-p", "Restart=on-failure", "-p", "RestartSec=10s",
 			"-p", "SuccessExitStatus=77", "-p", "RestartPreventExitStatus=77",
-			"-p", "NoNewPrivileges=yes", "-p", "UMask=0077", "-p", "RuntimeMaxSec=25s",
+			"-p", "NoNewPrivileges=yes", "-p", "UMask=0077", "-p", "RuntimeMaxSec=15s",
 			"-p", "StartLimitIntervalSec=300", "-p", "StartLimitBurst=2", "-p", "TimeoutStopSec=5s",
 			"-p", "ExecStopPost=/usr/bin/printenv SERVICE_RESULT EXIT_CODE EXIT_STATUS INVOCATION_ID",
 			"--", binary, "run", "--ensure-enrolled", "--config", cp.config)
@@ -61,11 +62,11 @@ func TestRevokedAgentSystemd(t *testing.T) {
 		out, err := cmd.Output()
 		cancel()
 		if err != nil {
-			t.Fatalf("systemd invocation %d: %v", attempt, err)
+			t.Fatalf("systemd invocation %d: %v (stdout=%d bytes, stderr=%d bytes)", attempt, err, len(out), log.Len())
 		}
 		fields := strings.Split(string(out), "\n")
 		if len(fields) != 5 || fields[0] != "success" || fields[1] != "exited" || fields[2] != "77" || !regexp.MustCompile("^[0-9a-f]{32}$").MatchString(fields[3]) || fields[3] == firstInvocation || fields[4] != "" || log.String() != nodeclient.RevokedMessage+"\n" {
-			t.Fatalf("invocation %d lacks one clean exit 77 and one revocation message", attempt)
+			t.Fatalf("invocation %d lacks one clean exit 77 and one revocation message (lines=%d, stderr bytes=%d)", attempt, strings.Count(string(out), "\n"), log.Len())
 		}
 		firstInvocation = fields[3]
 		path := filepath.Join(cp.state, "revoked.json")
@@ -87,6 +88,16 @@ func TestRevokedAgentSystemd(t *testing.T) {
 			cp.answer(200, "{}")
 		} else if !os.SameFile(identity, info) || !bytes.Equal(raw, prior) {
 			t.Fatal("revocation marker replaced or changed")
+		}
+		// Reuse the name only after the transient unit has been collected.
+		// The request counters also span three restart delays.
+		time.Sleep(30 * time.Second)
+		check, finish := context.WithTimeout(t.Context(), 5*time.Second)
+		units, err := exec.CommandContext(check, "/usr/bin/systemctl", "list-units", "--all", "--output=json", "--no-pager", name).Output()
+		finish()
+		var rows []json.RawMessage
+		if err != nil || json.Unmarshal(units, &rows) != nil || rows == nil || len(rows) != 0 {
+			t.Fatal("transient unit collection unconfirmed")
 		}
 		if cp.redeemed.Load() != 1 || cp.heartbeats.Load() != 1 {
 			t.Fatal("unexpected enrollment or heartbeat count")
