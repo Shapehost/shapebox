@@ -15346,3 +15346,27 @@ pending. No independent boot or source power interval was observed.
 [Unit job 161034528495](https://github.com/Shapehost/shapebox/actions/runs/52080083255/job/161034528495)
 passed both `internal/androidacceptance` and `internal/releasebuild`
 at `fcb116b55`. The historical archive replay remains a separate check.
+
+### 27 December 2026 · Queue integrity and hosted results
+
+At `45e40f0b1` the paired guest syncs both records and their
+directories. It checks paths, link counts and device assignments
+before rewriting existing files. The host compares the expected
+digests of the fixed upload and index. The former checksum command
+could follow an entry supplied by a restored index. At `35bbf1023`
+Linux CI requires rejection of a changed index, mixed generations
+and linked files. The ext4 test extracts both trees onto one filesystem.
+It cannot prove distinct live mounts or exclude concurrent path changes.
+Hosted results remain pending.
+
+[Python attempt two](https://github.com/Shapehost/shapebox/actions/runs/52068584043/job/161041061173)
+at `b97ce7b1b` passed with no file retries. The runner reported 4,008
+tests, 93 skips and 11 listed failures. The observer file ran 104 tests
+with one listed failure. This rerun predates the scheduling change.
+[Machine integration](https://github.com/Shapehost/shapebox/actions/runs/52069931224/job/161002192649)
+at `aa5294241` passed the PostgreSQL suite in 1,981.953 seconds.
+
+The 50 milestone IDs match the baseline at `5840dc061`. Restored
+the original tracker lines for M2-03, M4-02, M7-03 and M7-05 after
+batch numbers replaced them. M6-02 keeps the revised native RFB
+acceptance text. No task or gate changed state.
