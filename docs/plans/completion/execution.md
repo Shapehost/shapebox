@@ -14644,3 +14644,23 @@ The synthetic fixture exercises a foreign backend refusal and models
 the matching session return separately. Public callers request no
 handoff. Approval delivery, terminal publication and installed recovery
 remain outstanding. All new tests await hosted execution.
+
+## Private publication and recovery readiness on 27 December
+
+At `d6d1889b7` the replacement [upgrade transport job](https://github.com/Shapehost/shapebox/actions/runs/52052873648/job/160947819990)
+passed TestInstalledStageTransport including success, source mismatch
+and node restart. The five required checks passed. This isolated job
+does not establish installed upgrade continuity.
+
+At `ca0e56e12` the managed recovery runner requires verified TLS health
+and database readiness at the restored origin before recording recovery
+time. The [probe](../../../internal/machines/recovery_drill_https_integration_test.go)
+uses loopback and the target certificate. L12 still requires an independent
+installed guest. Launch cancellation now precedes workspace creation and
+cgroup acquisition. Both changes await hosted execution.
+
+At `7aa7436b0` the [private publication exercise](../../design/authorized-stop-retry.md#private-publication-exercise)
+adds exact readback after independent review found a same-inode change
+could precede the first file stamp. The isolated runner requires 23
+named outcomes including refusal of both rewritten records. Hosted
+execution is pending. The public retry remains disabled.

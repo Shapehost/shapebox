@@ -68,6 +68,10 @@ func (f *PersistentFleet) verifyAndPublishStopLocked(ctx context.Context, m *Per
 			return ErrRecoveryRequired
 		}
 	}
+	names, err := listJournalAt(dir, persistentJournalEntries)
+	if err != nil || len(names) > persistentJournalEntries-2 {
+		return ErrRecoveryRequired
+	}
 	if m.guestExecPending() || recoveryAdmissionFence(m.p) != nil || checkpointLifecycleFence(m.p.Workspace) != nil || restartNotDeletedAt(root, s.id) != nil ||
 		route.recheckLocked() != nil || !s.stopResourcesAbsent(ctx) || currentKey() != public || p.recheckLocked() != nil || !route.namedLocked() || !a.original.matchesLocked(s) || !authorized() {
 		return ErrRecoveryRequired
@@ -159,6 +163,6 @@ func (p *stopVerificationPin) publicationCurrentLocked(root, dir *os.File, route
 			return false
 		}
 	}
-	after, err := lstatJournalAt(root, persistentJournalName)
-	return err == nil && inventorySameStat(before, after) && route.namedLocked() && p.currentLocked()
+	after, err := journalStat(dir)
+	return err == nil && inventorySameStat(before, after) && sameJournalEntry(root, persistentJournalName, dir) == nil && route.namedLocked() && p.currentLocked()
 }
