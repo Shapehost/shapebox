@@ -60,7 +60,7 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
 			scope.Actor, requester.SessionID, pins.SecondAdmin).Scan(&loggedIn); err != nil || !loggedIn {
 			t.Fatal("expected two audited administrator logins with live sessions", err)
 		}
-		authority, tip, _ := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
+		authority, tip, nonces := testAssignmentAuthority(t, f.Owner, pool, ctx, scope)
 		pins.Tip = tip
 		request := audit.WithRequest(ctx, audit.Request{UserID: scope.Actor, AuthnMethod: audit.AuthnSession, AuthSessionID: requester.SessionID})
 		var expected [2]string
@@ -99,6 +99,8 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
 			return ed25519.Sign(key, raw), nil
 		}
 		var released teardownSignedReview
+		var successor teardownAssignmentAnchor
+		var recheck func()
 		if history == "authorized" {
 			signed, err := s.reviewTeardownJournal(request, source, sign, time.Now)
 			if err != nil {
@@ -109,14 +111,22 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
 				t.Fatal("authenticated paired handoff", err)
 			}
 			released = *out
+			successor = refresh.expected.Successor
+			recheck = func() {
+				checkHTTPSRevalidation(t, f.Owner, pool, authority, pins, source, nonces, refresh.expected, refresh.answer)
+			}
 		} else {
 			out, err := s.reviewAndReleaseTeardownAssignments(request, reader, authority, pins, source, sign, nil)
 			if err != nil || out == nil {
 				t.Fatal("authenticated assignment handoff", err)
 			}
 			released = out.inventory
+			successor = out.revalidation.expected.Successor.Anchor
+			recheck = func() {
+				checkHTTPSRevalidation(t, f.Owner, pool, authority, pins, source, nonces, out.revalidation.expected, out.revalidation.answer)
+			}
 		}
-		if calls != 1 || !ed25519.Verify(scope.Key[:], released.Body, released.Signature) {
+		if successor.Seq != tip.Seq+1 || calls != 1 || !ed25519.Verify(scope.Key[:], released.Body, released.Signature) {
 			t.Fatal("expected one review of a signed inventory")
 		}
 		sum := sha256.Sum256(released.Body)
@@ -125,12 +135,98 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
  e.seq=$1 AND e.prev_hash=$2 AND e.actor_id=$3 AND e.platform_admin AND e.authn_method='session'
  AND e.auth_session_id=$4 AND e.details->>'second_admin_id'=$5 AND e.target_id=$6
  AND e.operation_id=$7 AND e.details->>'inventory_sha256'=$8 AND e.details->>'approval_sha256'=$9 AND e.outcome='succeeded'
- AND h.seq=e.seq AND h.row_hash=e.row_hash)=1
+ AND h.seq=e.seq AND h.row_hash=e.row_hash AND h.row_hash=$10)=1
  FROM audit_events e CROSS JOIN audit_chain_head h WHERE e.action='node.inventory.export'`,
 			tip.Seq+1, tip.Hash[:], scope.Actor, requester.SessionID, pins.SecondAdmin, scope.NodeID,
-			scope.Challenge, hex.EncodeToString(sum[:]), expected[0]).Scan(&ok)
+			scope.Challenge, hex.EncodeToString(sum[:]), expected[0], successor.Hash[:]).Scan(&ok)
 		if err != nil || !ok {
 			t.Fatal("expected one export attributed to the authenticated requester", err)
 		}
+		recheck()
+		if calls != 1 {
+			t.Fatal("refresh requested another approval round")
+		}
 	})
+}
+
+// The issuer gets neither the login contexts nor the approval collector.
+// Exercise the same post-export checks for each signed response format.
+func checkHTTPSRevalidation[T interface {
+	comparable
+	Message([32]byte) ([]byte, error)
+}](t *testing.T, owner, pool *sql.DB, authority teardownAssignmentAuthority, pins teardownExportPins, source teardownReviewSource, nonces map[[32]byte]bool, want T,
+	answer func(context.Context, *Store, *Store, teardownAssignmentAuthority, teardownReviewSource, [32]byte, teardownReviewSigner, [32]byte) (T, []byte, error)) {
+	t.Helper()
+	ctx := t.Context()
+	authority.Retained = pins.Tip
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(private)
+	setRole := func(actor string, active bool) {
+		t.Helper()
+		result, err := owner.ExecContext(ctx, "UPDATE auth_users SET platform_admin=$2 WHERE id=$1 AND platform_admin<>$2", actor, active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			t.Fatal("expected one administrator transition", n, err)
+		}
+	}
+	var sequence byte
+	probe := func(name string, accept bool, during func()) {
+		t.Helper()
+		sequence++
+		nonce := [32]byte{sequence}
+		before, signs := len(nonces), 0
+		sign := func(step context.Context, raw []byte) ([]byte, error) {
+			if step.Err() != nil || signs != 0 || owner.Stats().InUse != 0 || pool.Stats().InUse != 0 {
+				t.Fatal(name, "unexpected response signing state")
+			}
+			signs++
+			sig := ed25519.Sign(private, raw)
+			if during != nil {
+				during()
+			}
+			return sig, nil
+		}
+		got, sig, err := answer(ctx, NewStore(owner), NewStore(pool), authority, source, [32]byte(public), sign, nonce)
+		if !accept {
+			var zero T
+			if err != ErrConflict || ctx.Err() != nil || got != zero || sig != nil || (signs == 1) != (during != nil) {
+				t.Fatal(name, "unexpected revalidation result", signs, err)
+			}
+			return
+		}
+		message, msgErr := want.Message(nonce)
+		other, replayErr := want.Message([32]byte{sequence, 1})
+		if err != nil || got != want || signs != 1 || len(nonces) != before+4 || msgErr != nil || replayErr != nil ||
+			!ed25519.Verify(public, message, sig) || ed25519.Verify(public, other, sig) {
+			t.Fatal(name, "missing fresh witnessed response", err, msgErr, replayErr)
+		}
+	}
+	probe("authenticated export", true, nil)
+	for _, actor := range []string{pins.Scope.Actor, pins.SecondAdmin} {
+		probe("demotion during signing", false, func() { setRole(actor, false) })
+		probe("demoted before signing", false, nil)
+		setRole(actor, true)
+		probe("restored administrator", true, nil)
+	}
+	probe("audit advance during signing", false, func() {
+		tx, err := owner.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		event := audit.Admin(pins.Scope.Actor, "node.revoke", audit.OutcomeSucceeded).Target("", "other").With("previous_state", "Validating")
+		if err := audit.RecordAndCommit(ctx, tx, event); err != nil {
+			t.Fatal(err)
+		}
+	})
+	probe("superseded export", false, nil)
+	var exports int
+	if err := owner.QueryRowContext(ctx, "SELECT count(*) FROM audit_events WHERE action='node.inventory.export'").Scan(&exports); err != nil || exports != 1 {
+		t.Fatal("refresh changed the export count", exports, err)
+	}
 }

@@ -352,9 +352,11 @@ action or installed evidence.
    current source. The [Linux build rehearsal](execution.md#linux-release-rehearsal-on-26-december)
    [passed on a hosted runner](../../reports/android-qualification-2026-12-26.md#linux-release-and-plan-replay).
    The [guest export](../../reports/android-qualification-2026-12-26.md#linux-guest-export-and-restore-readback)
-   verified the agent and bootstrap. It retained no release. Arrange
-   independent retention before building fresh disks. The Amsterdam
-   receipt cannot be reused.
+   verified the agent and bootstrap. The [26 December builder](../../reports/android-builder-2026-12-26.md)
+   retained both candidate disks and six staged files after independent
+   readback. Keep the driver paired with the matching control plane.
+   The Amsterdam receipt cannot be reused. A later matched build is
+   needed for per-swipe graphics measurements.
 
 The release owner still needs to establish offline signing custody and
 independent verification. The [G0 decisions](../../reports/g0-decision-inputs-2026-12-16.md)
@@ -582,7 +584,7 @@ replacement has been authorized for dispatch.
 | Second compute host | Limit the [two-host window](../../runbooks/lw18-two-host-lab.md#0-human-gates) to 24 hours including cleanup. Confirm independent physical hosts, CPU compatibility, storage headroom, fencing and host identity. A sibling VM can test coordination only. |
 | Storage, witness and recovery | Prepare the agreed MinIO environment, a distinct recovery target, independent witness, disposable test credentials and wrapped off-host custody. Keep production credentials outside agent briefs. |
 | Identity and preview | Keep local sign-in available. Verify MFA after provider selection. Check [the preview base](../../runbooks/preview-domain.md), certificate and public suffix plan separately for each deployment. No external exposure during preparation. |
-| Release and governance | Confirm measured D-06 objectives, enforcement of [audit retention](../../design/audit-log.md#44-personal-data-and-gdpr-style-deletion), and human security review. [G1 protection](../../ci.md#enabling-required-checks-and-branch-protection-human-step) was verified on both branches on 15 December. The [G2 source review](../../reports/g2-integration-delta-2026-12-15.md#review-selection-at-the-qualification-change) maps 39 mandatory and 90 sampled fixes. [Seven reports](../../reports/g2-integration-delta-2026-12-15.md#dispositions-at-the-same-revision) cover the 225 non-fixed entries at `d11f934e6`. The [LNX-24 review](../../reports/g2-lnx24-2026-12-15.md) covers the additional open entry at `07de4a3a5`. The [LNX-25 review](../../reports/g2-lnx25-2026-12-15.md) covers the failed launch and brings the total to 227 non-fixed entries. Complete the [G2 review record](../../ci.md#integration-review-still-open) for GOV-01. Track egress and encryption requirements before wider release. |
+| Release and governance | Confirm measured D-06 objectives, enforcement of [audit retention](../../design/audit-log.md#44-personal-data-and-gdpr-style-deletion), and human security review. The [26 December G1 check](../../ci.md#enforcement-through-pr-1292) covered both protected branches and main merges through #1292. The [G2 source review](../../reports/g2-integration-delta-2026-12-15.md#review-selection-at-the-qualification-change) maps 39 mandatory and 90 sampled fixes. [Seven reports](../../reports/g2-integration-delta-2026-12-15.md#dispositions-at-the-same-revision) cover the 225 non-fixed entries at `d11f934e6`. The [LNX-24 review](../../reports/g2-lnx24-2026-12-15.md) covers the additional open entry at `07de4a3a5`. The [LNX-25 review](../../reports/g2-lnx25-2026-12-15.md) brought the historical total to 227 non-fixed entries. The [27 December G2 comparison](human-review.md#g2-selection-on-27-december) identifies 226 dispositions and a change to the A3 sample. Complete the [G2 review record](../../ci.md#integration-review-still-open) for GOV-01. Track egress and encryption requirements before wider release. |
 
 **Time planning.** Use actual throughput after the first two review batches for forecasts. Re-estimate when candidate or hardware changes. Do not set a completion date until an independent host, Android capacity and uninterrupted testing windows are available. Use the runbook durations as preliminary estimates.
 
