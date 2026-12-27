@@ -352,7 +352,7 @@ func run(args []string, stdin *os.File, stdout io.Writer) (result error) {
 		if err != nil {
 			return errReleaseReadback
 		}
-		release, err = verifyReleaseReadback(raw, *readbackPin, *reviewPin, cfg.Cycles, info)
+		release, err = verifyReleaseReadback(raw, *readbackPin, *reviewPin, cfg.APKSHA256, cfg.Cycles, info)
 		if err != nil {
 			return err
 		}

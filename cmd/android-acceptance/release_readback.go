@@ -24,10 +24,15 @@ type releaseReadback struct {
 	Version      int    `json:"version"`
 }
 
+// loadConfig already checked the APK bytes against the configuration.
+// Release runs also require the launcher from the reviewed feb90b5 bundle.
+const releaseProbeSHA256 = "9f7b65df0bb61c78a4a0a6891d5670e1a6d56c2565e6a870bd3d8e3170a17f2b"
+
+var errReleaseProbe = errors.New("Android launcher APK differs from the reviewed acceptance bundle")
 var errReleaseReadback = errors.New("Android release readback does not match review, driver or cycle budget")
 var releaseCommit = regexp.MustCompile("^[0-9a-f]{40}$")
 
-func verifyReleaseReadback(raw []byte, pin, review string, cycles int, info *debug.BuildInfo) (releaseReadback, error) {
+func verifyReleaseReadback(raw []byte, pin, review, probe string, cycles int, info *debug.BuildInfo) (releaseReadback, error) {
 	var r, zero releaseReadback
 	digest := sha256.Sum256(raw)
 	if len(raw) > 4096 || hex.EncodeToString(digest[:]) != pin || !hex64.MatchString(review) ||
@@ -57,6 +62,9 @@ func verifyReleaseReadback(raw []byte, pin, review string, cycles int, info *deb
 		if !seen {
 			return zero, errReleaseReadback
 		}
+	}
+	if probe != releaseProbeSHA256 {
+		return zero, errReleaseProbe
 	}
 	return r, nil
 }

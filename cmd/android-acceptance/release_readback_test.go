@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"os"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -11,6 +12,26 @@ import (
 )
 
 func TestReleaseReadback(t *testing.T) {
+	bundle, err := os.ReadFile("../../docs/reports/evidence/android-acceptance-feb90b5/acceptance-receipt.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipt struct {
+		Files map[string]string `json:"files"`
+	}
+	if err := json.Unmarshal(bundle, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	probe := receipt.Files["acceptance-inputs/android-api-probe.apk"]
+	if !hex64.MatchString(probe) || probe != releaseProbeSHA256 {
+		t.Fatal("release probe pin differs from the acceptance bundle")
+	}
+	// A self-consistent substitute remains valid for development runs.
+	cfg, apk, err := loadConfig(fixture(t, nil))
+	if err != nil || cfg.APKSHA256 != sum(apk) || cfg.APKSHA256 == probe {
+		t.Fatal("invalid development probe fixture", err)
+	}
+
 	rev := strings.Repeat("a1", 20)
 	review := sum([]byte("independent format 4 review"))
 	info := &debug.BuildInfo{
@@ -52,7 +73,10 @@ func TestReleaseReadback(t *testing.T) {
 	}
 	for _, cycles := range []int{2, 100} {
 		raw := change("cycles", cycles)
-		got, err := verifyReleaseReadback(raw, sum(raw), review, cycles, info)
+		if got, err := verifyReleaseReadback(raw, sum(raw), review, cfg.APKSHA256, cycles, info); err != errReleaseProbe || got != (releaseReadback{}) {
+			t.Fatal("release accepted a substituted probe", cycles, err)
+		}
+		got, err := verifyReleaseReadback(raw, sum(raw), review, probe, cycles, info)
 		if err != nil {
 			t.Fatal("refused canonical readback", cycles, err)
 		}
@@ -67,7 +91,7 @@ func TestReleaseReadback(t *testing.T) {
 	reject := func(name string, body []byte, pin, witness string, cycles int, build *debug.BuildInfo) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
-			if _, err := verifyReleaseReadback(body, pin, witness, cycles, build); err == nil {
+			if _, err := verifyReleaseReadback(body, pin, witness, probe, cycles, build); err == nil {
 				t.Fatal("accepted invalid release readback")
 			}
 		})

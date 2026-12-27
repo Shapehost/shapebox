@@ -202,6 +202,67 @@ func runRetainedPairLocked(t *testing.T, hooks *retainedPairHooks) {
 		return records, archives
 	}
 	before, anchors := snapshotFiles(t)
+	// Cancel inside the original DATA descriptor lookup, after the
+	// context check on entry to held. Exercise the full local review
+	// without requesting any extra SQL disclosures in the joint fixture.
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"before_second_disclosure", 1},
+		{"final_lock", 2},
+	} {
+		t.Run("cancel_"+tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			body, err := json.Marshal(retainedStatement{Host: host, Pins: saved.Pins})
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, reviews := 0, 0
+			client := retainedWitness{key: witnessPub, fetch: func(_ context.Context, _ Host, nonce [32]byte) ([]byte, []byte, error) {
+				calls++
+				msg := append([]byte(retainedWitnessDomain), nonce[:]...)
+				return body, ed25519.Sign(witnessKey, append(msg, body...)), nil
+			}}
+			check := func(_ context.Context, request teardownproof.RetainedRequest) bool {
+				if request.Index != reviews || calls != 1 {
+					t.Fatal("unexpected disclosure order")
+				}
+				reviews++
+				return true
+			}
+			lookup := mountIDAt
+			defer func() { mountIDAt = lookup }()
+			data, checks := -1, 0
+			mountIDAt = func(fd int, entry string) (uint64, error) {
+				id, err := lookup(fd, entry)
+				if err == nil && calls == tc.want && reviews == tc.want {
+					// The journal walk finishes by checking its root by
+					// name under DATA. The next held check closes that
+					// walk. The following one gates disclosure or success.
+					if entry == JournalDirName {
+						data = fd
+					} else if entry == "" && fd == data {
+						checks++
+						if checks == 2 {
+							cancel()
+						}
+					}
+				}
+				return id, err
+			}
+			ok := client.reviewDiskLocked(ctx, f.env, root, host, saved.Pins, saved.History.Anchors, saved.History.Targets, originals, check)
+			mountIDAt = lookup
+			if ok || checks != 2 || ctx.Err() != context.Canceled || calls != tc.want || reviews != tc.want {
+				t.Fatalf("accepted=%v DATA checks=%d witness calls=%d disclosures=%d", ok, checks, calls, reviews)
+			}
+			after, current := snapshotFiles(t)
+			if !slices.Equal(before, after) || !maps.Equal(anchors, current) {
+				t.Fatal("canceled review changed retained records")
+			}
+		})
+	}
 	for _, fault := range []string{"short_prefix", "wrong_receipt", "swapped_pins", "missing_target"} {
 		t.Run(fault, func(t *testing.T) {
 			pins := slices.Clone(saved.Pins)
