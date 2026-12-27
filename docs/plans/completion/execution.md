@@ -13921,3 +13921,27 @@ at `2cf734afb` reached the inherited descriptor check and stopped before
 the supervision acknowledgement in all four cases. At `890bf087b`
 the driver shares the Android runtime constants and the parent fixture
 starts in its own unit process. Verification is pending.
+
+## Supervision and inventory windows on 27 December
+
+At `53c4fb7f1` the [machines run](https://github.com/Shapehost/shapebox/actions/runs/52028601351/job/160869344846)
+passed both ordinary and authorized session handoff and HTTPS approval
+cases with delivery acknowledgement changes. The [unit run](https://github.com/Shapehost/shapebox/actions/runs/52028601351/job/160869344804)
+still failed all four parent cases. At `1ae9daaf3` the teardown decision
+checks also refused an invalid direct decision and non-lab use.
+
+At `890bf087b` the [unit job](https://github.com/Shapehost/shapebox/actions/runs/52034544784/job/160888733147)
+verified 3,891 distinct required passes, including all four supervised
+parent cases in their own process. The [format, vet and documentation job](https://github.com/Shapehost/shapebox/actions/runs/52034544784/job/160888732834)
+passed. The earlier failure mechanism remains unconfirmed. The same
+fixture change is under review at `623598dd6`, `a4040f2bd`, `2c26fb1a9`
+and `37cf5a044`.
+
+S03, S04 and S08 have further source changes awaiting hosted tests.
+At `8e0219c52` and `b134ecfa2` both sides copy trust before owner callbacks.
+Live projections count elapsed time through sealing. Historical review
+still reconstructs at the recorded instant. Both inventory handoffs carry
+the intersection of session windows beyond audit commit. At `803031e92`
+the read-only node comparison checks the independent signed bounds after
+the last locked observations. Boundary fixtures simulate expiry. These
+changes grant no installed apply, upgrade or marker removal authority.
