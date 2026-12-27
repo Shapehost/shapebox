@@ -92,6 +92,79 @@ func rfbServer(t *testing.T, conn net.Conn, width, height int, pixelFormat []byt
 	}
 }
 
+func TestRFBViewerGeometryBounds(t *testing.T) {
+	for _, size := range [][2]int{{0, 1}, {1, 0}, {1281, 1}, {1, 1281}} {
+		w, h := size[0], size[1]
+		t.Run(fmt.Sprintf("%dx%d", w, h), func(t *testing.T) {
+			client, server := net.Pipe()
+			defer client.Close()
+			go rfbServer(t, server, w, h, serverPixelFormat, nil)
+			if _, err := NewRFBViewer(client, w, h, nil); err == nil {
+				t.Fatal("accepted out-of-bounds display")
+			}
+		})
+	}
+}
+
+func TestRFBViewerFrameCoverage(t *testing.T) {
+	const width, height = 65, 2
+	update := func(x, w int, value byte) []byte {
+		msg := make([]byte, 16+w*height*4)
+		msg[3] = 1 // one raw rectangle
+		binary.BigEndian.PutUint16(msg[4:6], uint16(x))
+		binary.BigEndian.PutUint16(msg[8:10], uint16(w))
+		binary.BigEndian.PutUint16(msg[10:12], height)
+		for i := 16; i < len(msg); i += 4 {
+			msg[i] = value
+		}
+		return msg
+	}
+	for _, name := range []string{"missing_column", "late_column"} {
+		t.Run(name, func(t *testing.T) {
+			client, server := net.Pipe()
+			v := &RFBViewer{conn: client, width: width, height: height, fb: make([]byte, width*height*4), now: time.Now}
+			defer v.Close()
+			go func() {
+				defer server.Close()
+				var req [10]byte
+				if _, err := io.ReadFull(server, req[:]); err != nil {
+					return
+				}
+				server.Write(update(0, width, 1))
+				if _, err := io.ReadFull(server, req[:]); err != nil {
+					return
+				}
+				// Column 32 arrives twice. Column 64 still holds the old frame.
+				server.Write(update(0, 33, 2))
+				server.Write(update(32, 32, 3))
+				if name == "late_column" {
+					server.Write(update(64, 1, 4))
+				}
+			}()
+			first, err := v.Frame(t.Context())
+			if err != nil || first.Pix[64*4] != 1 {
+				t.Fatal("baseline frame", err)
+			}
+			got, err := v.Frame(t.Context())
+			if name == "missing_column" {
+				if !errors.Is(err, io.EOF) || got != nil {
+					t.Fatal("incomplete frame accepted or wrong error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for y := 0; y < height; y++ {
+				row := got.Pix[y*width*4:]
+				if row[0] != 2 || row[32*4] != 3 || row[64*4] != 4 {
+					t.Fatalf("row %d missing current pixels", y)
+				}
+			}
+		})
+	}
+}
+
 func TestRFBViewerHandshakeFrameAndInput(t *testing.T) {
 	client, server := net.Pipe()
 	inputs := make(chan []byte, 64)

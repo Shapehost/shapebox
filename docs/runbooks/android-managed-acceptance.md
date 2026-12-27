@@ -105,7 +105,11 @@ installed candidate, browser version, host profile and run identifiers.
   and observed viewer rate. For consecutive complete frames in one continuous
   window, divide the number of intervals by their elapsed seconds. Record
   the frame count and duration. Exclude gaps between scripts or connections.
-  Application FPS remains unknown.
+  Application FPS remains unknown. The native driver requires fresh coverage
+  of every pixel for each full-frame request. Overlapping rectangles count
+  once. A missing region still contains old pixels and cannot finish a
+  measurement until the remaining update arrives. Record an interrupted
+  or timed-out request as incomplete and exclude it from the frame count.
 - Review whether the observed delays allow the tested interactions. Record
   the result and any missed actions or timeouts. There is no automatic
   performance threshold. A first frame alone leaves acceptance open.
