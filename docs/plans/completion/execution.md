@@ -15802,3 +15802,16 @@ static review found no migration blocker. The existing checkpoint scope
 check in `validPayload` applies the 30 second ceiling before the general
 grant lifetime check. The migration and machines jobs still need hosted
 results. No execution or release is claimed.
+
+### 27 December 2026 · Pinned source and grant handoff
+
+The internal [host verification path](../../design/checkpoint-damaged-recovery.md#9-s3-verification-before-launch)
+at `d477fb810` and `b00361dc9` holds both original disk descriptors
+while requesting a short grant. The Linux fixtures cover scope,
+stale grants, cancellation, a moved directory and a changed journal.
+Review found a missing read-only method classification, corrected
+and independently rechecked at `15aff649c`. CI at `3500bd5ca` also
+requires the identical-content replacement and no-sweep checks.
+Hosted execution remains pending. The fixture clone does not establish
+installed reflink, target allocation, a launch or crash recovery.
+A damaged journal remains on operator hold with no automated disposal.

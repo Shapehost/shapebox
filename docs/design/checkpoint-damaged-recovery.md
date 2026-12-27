@@ -924,9 +924,19 @@ the diagnosis on the same host boot and hashes both selected disks while
 holding them open. A different pair requires a new decision. A damaged
 journal stays on the separate operator hold without automated disposal.
 
-The check closes its descriptors before returning. Its result cannot be
-used as a launch grant. A future launcher must repeat verification under
-the lock, clone through the verified descriptors and verify both copies.
+The public check closes its descriptors before returning. Its result
+cannot be used as a launch grant. An internal helper path keeps the
+lifecycle lock and both descriptors through a bounded grant request
+after the initial hashes. It rereads the completed fence, suspension
+and ownership journal, checks the live directory and both disk names,
+then verifies the grant against the current trusted key, node and
+generation. A byte-identical replacement journal still fails identity
+verification. The consumer receives a context bounded by grant expiry.
+
+Only disposable fixture copies use this path today. A production
+launcher still needs durable target allocation, verified copies and
+a final authority check at launch. Long target preparation must not
+extend the execution grant.
 
 ### Successor command and execution grant
 
