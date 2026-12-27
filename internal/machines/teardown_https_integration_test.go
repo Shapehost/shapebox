@@ -38,10 +38,9 @@ func TestTeardownJointHTTPSQualifiedInventory(t *testing.T) {
 
 // Each run gets two fresh clients, administrator sessions and delivery
 // acknowledgements. Only the issuer test process handles login material.
-func teardownHTTPSLogin(t *testing.T) func(db *sql.DB, actors [2]string, keys [2]ed25519.PrivateKey) (auth.Principal, [2]machines.TeardownFixtureDelivery, machines.TeardownSessionCollector) {
+func teardownHTTPSLogin(t *testing.T) func(ctx context.Context, db *sql.DB, actors [2]string, keys [2]ed25519.PrivateKey) (auth.Principal, [2]machines.TeardownFixtureDelivery, machines.TeardownSessionCollector) {
 	t.Helper()
-	return func(db *sql.DB, actors [2]string, keys [2]ed25519.PrivateKey) (auth.Principal, [2]machines.TeardownFixtureDelivery, machines.TeardownSessionCollector) {
-		ctx := t.Context()
+	return func(ctx context.Context, db *sql.DB, actors [2]string, keys [2]ed25519.PrivateKey) (auth.Principal, [2]machines.TeardownFixtureDelivery, machines.TeardownSessionCollector) {
 		svc := auth.NewService(db)
 		server := httptest.NewUnstartedServer(nil)
 		t.Cleanup(server.Close)

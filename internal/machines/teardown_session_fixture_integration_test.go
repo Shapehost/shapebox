@@ -25,7 +25,7 @@ type TeardownFixtureDelivery = teardownDelivery
 // issuer paths without exposing their inventory or authority to the client.
 // Like the assignment reader fixture, it borrows the suite database factory
 // and must run serially.
-func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB, [2]string, [2]ed25519.PrivateKey) (auth.Principal, [2]TeardownFixtureDelivery, TeardownSessionCollector)) {
+func RunTeardownSessionFixture(t *testing.T, history string, login jointHTTPSLogin) {
 	t.Helper()
 	if login == nil || (history != "ordinary assignment" && history != "authorized") {
 		t.Fatal("expected an authenticated assignment or paired review")
@@ -49,7 +49,7 @@ func RunTeardownSessionFixture(t *testing.T, history string, login func(*sql.DB,
 		// Both successful logins append to the chain. Capture the witnessed
 		// predecessor only after those writes have completed.
 		actors := [2]string{scope.Actor, pins.SecondAdmin}
-		requester, recipients, collect := login(f.Owner, actors, keys)
+		requester, recipients, collect := login(ctx, f.Owner, actors, keys)
 		if recipients[0] == nil || recipients[1] == nil || collect == nil || !requester.User.PlatformAdmin || requester.User.ID != scope.Actor || !commandID.MatchString(requester.SessionID) {
 			t.Fatal("missing authenticated teardown requester")
 		}

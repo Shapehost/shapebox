@@ -156,7 +156,7 @@ func jointInventoryRun(t *testing.T, child string, mode jointInventoryMode, star
 	jointInventoryWithLogin(t, child, mode, nil, starts...)
 }
 
-type jointHTTPSLogin func(*sql.DB, [2]string, [2]ed25519.PrivateKey) (auth.Principal, [2]TeardownFixtureDelivery, TeardownSessionCollector)
+type jointHTTPSLogin func(context.Context, *sql.DB, [2]string, [2]ed25519.PrivateKey) (auth.Principal, [2]TeardownFixtureDelivery, TeardownSessionCollector)
 
 // RunTeardownJointHTTPSQualifiedInventory uses a fresh cold disclosure.
 // Only the external integration test imports the HTTPS server and clients.
@@ -460,7 +460,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				keys[i], pins.Keys[i] = private, [32]byte(public)
 				defer clear(private)
 			}
-			requester, deliver, collect = login(db, [2]string{scope.Actor, pins.SecondAdmin}, keys)
+			requester, deliver, collect = login(ctx, db, [2]string{scope.Actor, pins.SecondAdmin}, keys)
 			if collect == nil || !requester.User.PlatformAdmin || requester.User.ID != scope.Actor || !commandID.MatchString(requester.SessionID) {
 				t.Fatal("missing authenticated cold inventory requester")
 			}
