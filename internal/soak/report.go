@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/machines"
+	"github.com/shapehost/shapebox/internal/metrics"
 )
 
 // Check is one leak or health assertion.
@@ -818,7 +819,12 @@ func evaluate(info RunInfo, targets map[string]*targetSamples, phases map[string
 	sort.Strings(names)
 	rep.Capacity = capacity(names, targets)
 	for _, n := range names {
-		rep.Latencies = append(rep.Latencies, latencies(n, targets[n])...)
+		rows, ok := latencies(n, targets[n])
+		if !ok {
+			rep.Checks = append(rep.Checks, Check{Name: "latency_evidence", Target: n, Status: "fail", Detail: "inconsistent retained histogram endpoints"})
+		} else {
+			rep.Latencies = append(rep.Latencies, rows...)
+		}
 		rep.Trends = append(rep.Trends, trends(n, targets[n], info)...)
 	}
 	add := func(c Check) { rep.Checks = append(rep.Checks, c) }
@@ -1014,66 +1020,85 @@ func actionStats(events []Event) []ActionStats {
 
 // latencies computes per-series histogram quantiles from the bucket delta
 // between the first baseline sample and the last successful sample.
-func latencies(target string, t *targetSamples) []LatencyStats {
+func latencies(target string, t *targetSamples) ([]LatencyStats, bool) {
 	if t.firstBaseline == nil || t.lastObserved == nil || t.firstBaseline == t.lastObserved {
-		return nil
+		return nil, true
 	}
-	type hist struct {
+	base, end := t.firstBaseline.Values, t.lastObserved.Values
+	// Bucket retention is configurable. Count and sum alone do not imply
+	// that the operator requested quantiles for a family.
+	type histogram struct {
 		family string
 		labels map[string]string
-		bounds map[float64]float64
-		count  float64
-		sum    float64
+		keys   map[float64]string
 	}
-	hists := map[string]*hist{}
-	get := func(family string, labels map[string]string) *hist {
-		k := family + "|" + labelsKey(labels, "le")
-		h := hists[k]
-		if h == nil {
-			l := map[string]string{}
-			for a, b := range labels {
-				if a != "le" {
-					l[a] = b
-				}
+	hists := map[string]*histogram{}
+	for _, values := range []map[string]float64{base, end} {
+		for key := range values {
+			name, _, _ := strings.Cut(key, "{")
+			family, keep := strings.CutSuffix(name, "_bucket")
+			if !keep {
+				continue
 			}
-			h = &hist{family: family, labels: l, bounds: map[float64]float64{}}
-			hists[k] = h
-		}
-		return h
-	}
-	for key, end := range t.lastObserved.Values {
-		s := parseKey(key)
-		start := t.firstBaseline.Values[key]
-		delta := end - start
-		switch {
-		case strings.HasSuffix(s.name, "_bucket"):
-			le, err := strconv.ParseFloat(s.labels["le"], 64)
-			if s.labels["le"] == "+Inf" {
-				le, err = math.Inf(1), nil
+			labels := parseKey(key).labels
+			le := labels["le"]
+			b, err := strconv.ParseFloat(le, 64)
+			if err != nil || b < 0 || math.IsNaN(b) || (math.IsInf(b, 1) && le != "+Inf") || metrics.SeriesKey(name, labels) != key {
+				return nil, false
 			}
-			if err == nil {
-				get(strings.TrimSuffix(s.name, "_bucket"), s.labels).bounds[le] = delta
+			delete(labels, "le")
+			id := metrics.SeriesKey(family, labels)
+			h := hists[id]
+			if h == nil {
+				h = &histogram{family, labels, map[float64]string{}}
+				hists[id] = h
 			}
-		case strings.HasSuffix(s.name, "_count"):
-			get(strings.TrimSuffix(s.name, "_count"), s.labels).count = delta
-		case strings.HasSuffix(s.name, "_sum"):
-			get(strings.TrimSuffix(s.name, "_sum"), s.labels).sum = delta
+			if prior, ok := h.keys[b]; ok && prior != key {
+				return nil, false
+			}
+			h.keys[b] = key
 		}
 	}
 	var out []LatencyStats
 	for _, h := range hists {
-		if len(h.bounds) == 0 || h.count <= 0 {
-			continue
+		countKey, sumKey := metrics.SeriesKey(h.family+"_count", h.labels), metrics.SeriesKey(h.family+"_sum", h.labels)
+		start, seen := base[countKey]
+		initial, haveSum := base[sumKey]
+		total, haveCount := end[countKey]
+		sum, ok := end[sumKey]
+		if !ok || !haveCount || seen != haveSum || initial < 0 || sum < initial || math.IsNaN(sum-initial) || math.IsInf(sum, 0) || len(h.keys) < 2 || h.keys[math.Inf(1)] == "" {
+			return nil, false
 		}
-		bounds := make([]float64, 0, len(h.bounds))
-		for b := range h.bounds {
+		bounds := make([]float64, 0, len(h.keys))
+		for b := range h.keys {
 			bounds = append(bounds, b)
 		}
 		sort.Float64s(bounds)
+		var previous, added float64
+		deltas := make(map[float64]float64, len(bounds))
+		for _, b := range bounds {
+			key := h.keys[b]
+			v, present := base[key]
+			w, exists := end[key]
+			if present != seen || !exists || v < previous || w-v < added || math.Trunc(v) != v || math.Trunc(w) != w || w >= 1<<53 {
+				return nil, false
+			}
+			previous, added = v, w-v
+			deltas[b] = added
+		}
+		if previous != start || previous+added != total {
+			return nil, false
+		}
+		if added == 0 {
+			if sum != initial {
+				return nil, false
+			}
+			continue
+		}
 		q := func(p float64) (float64, bool) {
-			want := p * h.count
+			want := p * added
 			for _, b := range bounds {
-				if h.bounds[b] >= want {
+				if deltas[b] >= want {
 					if math.IsInf(b, 1) && len(bounds) > 1 {
 						return bounds[len(bounds)-2], true
 					}
@@ -1082,7 +1107,7 @@ func latencies(target string, t *targetSamples) []LatencyStats {
 			}
 			return bounds[len(bounds)-1], false
 		}
-		row := LatencyStats{Target: target, Family: h.family, Labels: h.labels, Count: h.count, Mean: h.sum / h.count}
+		row := LatencyStats{Target: target, Family: h.family, Labels: h.labels, Count: added, Mean: (sum - initial) / added}
 		row.P50, row.P50Overflow = q(0.5)
 		row.P90, row.P90Overflow = q(0.9)
 		row.P99, row.P99Overflow = q(0.99)
@@ -1094,7 +1119,7 @@ func latencies(target string, t *targetSamples) []LatencyStats {
 		}
 		return labelsKey(out[i].Labels, "") < labelsKey(out[j].Labels, "")
 	})
-	return out
+	return out, true
 }
 
 var trendMetrics = []string{"shapebox_process_resident_memory_bytes", "shapebox_go_heap_objects_bytes", "shapebox_go_goroutines", "shapebox_process_open_fds", "shapebox_node_helper_cgroup_pids", "shapebox_node_helper_cgroup_memory_bytes"}

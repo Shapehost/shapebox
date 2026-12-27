@@ -79,8 +79,8 @@ func TestServerLatencyOverflowRanks(t *testing.T) {
 		{50, "| 30.000 | >30.000 | >30.000 |"},
 		{49, "| >30.000 | >30.000 | >30.000 |"},
 	} {
-		rows := latencies("cp", &targetSamples{firstBaseline: sample(100, 100), lastObserved: sample(100+tc.finite, 200)})
-		if len(rows) != 1 || rows[0].P50 != 30 || rows[0].P90 != 30 || rows[0].P99 != 30 {
+		rows, ok := latencies("cp", &targetSamples{firstBaseline: sample(100, 100), lastObserved: sample(100+tc.finite, 200)})
+		if !ok || len(rows) != 1 || rows[0].P50 != 30 || rows[0].P90 != 30 || rows[0].P99 != 30 {
 			t.Fatalf("unexpected rank boundaries: %+v", rows)
 		}
 		raw, err := json.Marshal(rows[0])
@@ -100,5 +100,33 @@ func TestServerLatencyOverflowRanks(t *testing.T) {
 		if !strings.Contains(Markdown(Report{Latencies: rows}), tc.row) {
 			t.Errorf("missing overflow row %s", tc.row)
 		}
+	}
+}
+
+func TestRejectInconsistentServerLatency(t *testing.T) {
+	const finite = `helper_seconds_bucket{le="30"}`
+	const infinity = `helper_seconds_bucket{le="+Inf"}`
+	const count = "helper_seconds_count"
+	const sum = "helper_seconds_sum"
+	for name, edit := range map[string]func(map[string]float64, map[string]float64){
+		"missing sum":        func(_, end map[string]float64) { delete(end, sum) },
+		"missing infinity":   func(_, end map[string]float64) { delete(end, infinity) },
+		"count disagreement": func(_, end map[string]float64) { end[count]++ },
+		"reset":              func(_, end map[string]float64) { end[finite] = 1 },
+		"bucket delta":       func(_, end map[string]float64) { end[finite] = 6 },
+		"fraction":           func(_, end map[string]float64) { end[finite] = 3.5 },
+		"infinite only":      func(base, end map[string]float64) { delete(base, finite); delete(end, finite) },
+		"partial baseline":   func(base, _ map[string]float64) { delete(base, finite) },
+		"disappeared":        func(_, end map[string]float64) { clear(end) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := map[string]float64{finite: 2, infinity: 4, count: 4, sum: 90}
+			end := map[string]float64{finite: 4, infinity: 6, count: 6, sum: 100}
+			edit(base, end)
+			rep := Evaluate(RunInfo{}, []Sample{{Target: "node", Phase: PhaseBaseline, OK: true, Values: base}, {Target: "node", Phase: PhaseFinal, OK: true, Values: end}}, nil)
+			if c := check(rep, "latency_evidence"); c == nil || c.Status != "fail" || len(rep.Latencies) != 0 || rep.Pass {
+				t.Fatal(rep.Checks)
+			}
+		})
 	}
 }
