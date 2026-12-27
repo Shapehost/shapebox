@@ -238,8 +238,8 @@ row: "mTLS client certificate verified against node CA and current DB identity"
 | The issued leaf must then verify under a root pool built from **every** certificate in the pinned file | `internal/nodeclient/rotation.go:122-126` at `9da8dd7f` |
 | Expired-certificate recovery requires the pinned CA to be currently valid, and a completed recovery's CA to equal the pin | `internal/nodeclient/certificate_recovery.go:80-81` at `9da8dd7f`, `:199-200` at `9da8dd7f` |
 | The agent rotates within 15 minutes of expiry. The old leaf overlaps for at most five minutes | `internal/nodeclient/rotation.go:285`; `internal/enrollment/rotation.go:197`; `docs/operator/nodes.md:267-271` |
-| The installer pins `node-ca.pem` and `server-ca.pem` in the plan, passes them as systemd credentials, and replay compares their hashes | `internal/serviceinstall/apply.go:419`, `:338-339`; `internal/serviceinstall/units.go:26-27`; `internal/serviceinstall/replay.go:289-291` |
-| `service-apply` refuses a host with any existing installation path, so no product command changes an installed node's inputs | `internal/serviceinstall/apply.go:181-185`, `:301-304` |
+| The installer pins `node-ca.pem` and `server-ca.pem` in the plan, passes them as systemd credentials, and replay compares their hashes | `internal/serviceinstall/apply.go:460-461`, `:366-367`; `internal/serviceinstall/units.go:26-27`; `internal/serviceinstall/replay.go:293-296` |
+| `service-apply` refuses a host with any existing installation path, so no product command changes an installed node's inputs | `internal/serviceinstall/apply.go:183-185`, `:329-331` |
 
 The node's node-CA pin is a **self-check** on what the CP hands it. It is not the boundary
 that protects the node from a false CP; the server CA and the execution key are. Changing the
