@@ -71,6 +71,9 @@ func (f *PersistentFleet) claimDamageSuccessor(ctx context.Context, cmd Checkpoi
 				return ErrRecoveryRequired
 			}
 
+			if err = f.admitDamageClaim(fleet, entries, source, target, g); err != nil {
+				return err
+			}
 			if err = f.rootHistoryAdmission(); err != nil {
 				return err
 			}
