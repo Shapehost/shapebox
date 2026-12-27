@@ -89,7 +89,7 @@ func (s *Store) CheckpointDamageProbe(ctx context.Context, leaf *x509.Certificat
 	if e != nil {
 		return q, grant, e
 	}
-	if _, e = checkpointPrelaunchCurrent(ctx, tx, r); e != nil {
+	if _, e = checkpointDiagnosisCurrent(ctx, tx, r); e != nil {
 		return q, grant, e
 	}
 	if r.State != "resuming" || r.ResumeCommand.SHA256() != hash || r.RefusalObservation != nil {
@@ -173,7 +173,7 @@ func (s *Store) ObserveCheckpointDamage(ctx context.Context, leaf *x509.Certific
 	if !errors.Is(e, sql.ErrNoRows) {
 		return zero, false, e
 	}
-	m, e := checkpointPrelaunchCurrent(ctx, tx, r)
+	m, e := checkpointDiagnosisCurrent(ctx, tx, r)
 	if e != nil {
 		return zero, false, e
 	}
@@ -374,4 +374,17 @@ func (s *Store) checkpointDamagePage(ctx context.Context, actor, machine string,
 		return CheckpointDamageReport{}, e
 	}
 	return out, nil
+}
+
+// Call under the checkpoint row lock. A later diagnosis cannot restore
+// ownership. Only read-only damage observations may bypass this check.
+func checkpointJournalClear(ctx context.Context, tx *sql.Tx, id string) error {
+	var held bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkpoint_damage_diagnoses WHERE checkpoint_id=$1 AND class=$2)`, id, checkpoint.DamageUnclassified).Scan(&held); err != nil {
+		return err
+	}
+	if held {
+		return ErrConflict
+	}
+	return nil
 }

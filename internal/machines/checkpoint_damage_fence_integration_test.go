@@ -557,3 +557,47 @@ func usageFor(ctx context.Context, db *sql.DB, column, key string) (Quota, error
 	defer tx.Rollback()
 	return usage(ctx, tx, column, key)
 }
+
+func TestCheckpointJournalHoldBlocksDelayedResume(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, receipt := warmCleanupResumeAttempt(t, s, ctx, cert, start, "attempt")
+	id := current.CheckpointResume.Manifest.CheckpointID
+	next, e := s.NextCheckpoint(ctx, cert)
+	if e != nil || next == nil || next.ID != id {
+		t.Fatal("missing initial delivery", e)
+	}
+	rq, _, e := s.CheckpointRefusalProbe(ctx, cert, current.OperationID, current.SHA256())
+	if e != nil {
+		t.Fatal(e)
+	}
+	compat := rq.Resume.CurrentCompatibility
+	compat.CPUFingerprintSHA256 = strings.Repeat("f", 64)
+	refused := hostruntime.CheckpointResumeRefusalResult{Version: 1, Probe: rq, RequestSHA256: rq.SHA256(), CurrentCompatibility: compat, SourceExit: next.SuspendReceipt.SourceExit, OwnershipRevision: 1, ObservedAt: rq.IssuedAt, Classification: hostruntime.CheckpointResumeRefusalClassification}
+	if !refused.ValidFor(rq) {
+		t.Fatal("invalid refusal fixture")
+	}
+	for _, kind := range []string{"journal", "d1"} {
+		o := recordDamage(t, s, db, ctx, cert, current, kind)
+		if _, replay, err := s.ObserveCheckpointDamage(ctx, cert, o); err != nil || !replay {
+			t.Fatal("diagnosis replay", kind, err)
+		}
+		if next, err := s.NextCheckpoint(ctx, cert); err != nil || next != nil {
+			t.Fatal("held command redelivered", kind, err)
+		}
+		if _, err := s.AuthorizeResume(ctx, cert, id, current.SHA256()); !errors.Is(err, ErrConflict) {
+			t.Fatal("resume grant", kind, err)
+		}
+		if _, _, err := s.CompleteResume(ctx, cert, receipt); !errors.Is(err, ErrConflict) {
+			t.Fatal("late resume", kind, err)
+		}
+		if _, _, err := s.ObserveCheckpointRefusal(ctx, cert, refused); !errors.Is(err, ErrConflict) {
+			t.Fatal("late refusal", kind, err)
+		}
+		if _, _, err := s.CheckpointRefusalProbe(ctx, cert, current.OperationID, current.SHA256()); !errors.Is(err, ErrConflict) {
+			t.Fatal("refusal probe", kind, err)
+		}
+		if got := damageMachineState(t, ctx, db, current.MachineID); got != "running/resuming/resuming/false/true/1" {
+			t.Fatal("state or reservations changed", kind, got)
+		}
+	}
+}
