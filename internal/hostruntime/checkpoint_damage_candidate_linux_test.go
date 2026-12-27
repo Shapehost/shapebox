@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shapehost/shapebox/internal/checkpoint"
+	"golang.org/x/sys/unix"
 )
 
 func TestCheckpointDamageCandidate(t *testing.T) {
@@ -63,8 +64,16 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 				t.Fatal("candidate", cmd.Observation.Diagnosis.Class, checkpoint.DamageRecoverySource(cmd.Observation.Diagnosis))
 			}
 			before := strictDamageTree(t, f.root)
-			if err = f.fleet.verifyDamageCandidate(ctx, c, f.sameBoot); err != nil {
+			if err = f.fleet.verifyDamageCandidate(ctx, c, f.sameBoot, nil); err != nil {
 				t.Fatal("verification", err)
+			}
+			dest := t.TempDir()
+			used := false
+			if err = f.fleet.verifyDamageCandidate(ctx, c, f.sameBoot, func(call context.Context, dir int, pins [2]coldDiskPin) error {
+				used = true
+				return cloneDamageFixture(call, dir, pins, dest, c)
+			}); err != nil || !used {
+				t.Fatal("pinned fixture clone", err)
 			}
 			after := strictDamageTree(t, f.root)
 			if len(after) != len(before) {
@@ -99,7 +108,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			other.Fence.CompletedAt = other.Fence.CompletedAt.Add(time.Nanosecond)
 			other.IssuedAt = other.Fence.CompletedAt
 			other.FenceSHA256 = other.Fence.SHA256()
-			if !other.Valid() || !errors.Is(f.fleet.verifyDamageCandidate(ctx, other, f.sameBoot), ErrRecoveryRequired) {
+			if !other.Valid() || !errors.Is(f.fleet.verifyDamageCandidate(ctx, other, f.sameBoot, nil), ErrRecoveryRequired) {
 				t.Fatal("substituted receipt")
 			}
 			reboot := func(context.Context, Profile) (checkpoint.Compatibility, error) {
@@ -107,7 +116,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 				host.HostBootID = "fedcba98-7654-3210-fedc-ba9876543210"
 				return host, nil
 			}
-			if !errors.Is(f.fleet.verifyDamageCandidate(ctx, c, reboot), ErrRecoveryRequired) {
+			if !errors.Is(f.fleet.verifyDamageCandidate(ctx, c, reboot, nil), ErrRecoveryRequired) {
 				t.Fatal("other host boot")
 			}
 			if kind == "legacy" {
@@ -115,7 +124,7 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			} else {
 				changeIntegrityByte(t, disk)
 			}
-			if err = f.fleet.verifyDamageCandidate(ctx, c, f.sameBoot); err == nil {
+			if err = f.fleet.verifyDamageCandidate(ctx, c, f.sameBoot, nil); err == nil {
 				t.Fatal("changed disk or ownership journal")
 			}
 			if f.fleet.checkpointActivities[f.owner] != nil {
@@ -123,4 +132,40 @@ func TestCheckpointDamageCandidate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Disposable files outside the owner tree. No command, journal, grant or
+// production target workspace is fabricated by this test.
+func cloneDamageFixture(ctx context.Context, dir int, pins [2]coldDiskPin, dest string, c CheckpointDamageCandidate) error {
+	d, err := os.Open(dest)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	fd := int(d.Fd())
+	target := Profile{UID: 61011, GID: 61012}
+	m := c.Fence.Command.Resume().Manifest
+	var copies [2]coldDiskPin
+	for i, artifact := range []checkpoint.Artifact{m.Artifacts.Root, m.Artifacts.Data} {
+		name := checkpoint.DamageObjectNames[i]
+		file, e := os.OpenFile(filepath.Join(dest, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if e != nil {
+			return e
+		}
+		defer file.Close()
+		obj, st, e := ownershipObjectFD(int(file.Fd()))
+		if e != nil {
+			return e
+		}
+		a := checkpointColdFileAllocation{Name: name, Artifact: artifact, Object: obj, UID: st.Uid, GID: st.Gid}
+		copies[i], e = clonePinnedColdDisk(ctx, target, dir, pins[i], fd, file, a)
+		if e != nil {
+			return e
+		}
+		defer copies[i].file.Close()
+	}
+	if !copies[0].current(fd) || !copies[1].current(fd) {
+		return ErrRecoveryRequired
+	}
+	return nil
 }

@@ -14,10 +14,14 @@ import (
 // durable receipt under the fleet activity and lifecycle lock. Never return
 // descriptors or reusable authority to the caller.
 func (f *PersistentFleet) VerifyCheckpointDamageCandidate(ctx context.Context, c CheckpointDamageCandidate) error {
-	return f.verifyDamageCandidate(ctx, c, CurrentCheckpointCompatibility)
+	return f.verifyDamageCandidate(ctx, c, CurrentCheckpointCompatibility, nil)
 }
 
-func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c CheckpointDamageCandidate, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) error {
+// A consumer must finish before the lifecycle lock and pins are released.
+// Public verification never supplies a consumer.
+type pinnedDamagePairConsumer func(context.Context, int, [2]coldDiskPin) error
+
+func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c CheckpointDamageCandidate, observe func(context.Context, Profile) (checkpoint.Compatibility, error), use pinnedDamagePairConsumer) error {
 	if !c.Valid() {
 		return ErrInvalid
 	}
@@ -66,12 +70,12 @@ func (f *PersistentFleet) verifyDamageCandidate(ctx context.Context, c Checkpoin
 	if !checkpoint.DamageSourceExitMatches(fresh, resume.Manifest, suspended.SourceExit) || !checkpoint.SameDamageObservations(fresh, stored.Diagnosis) {
 		return ErrRecoveryRequired
 	}
-	return verifyDamageCandidatePair(call, m.p, c)
+	return verifyDamageCandidatePair(call, m.p, c, use)
 }
 
 // Never combine disks from different pairs or substitute another source
 // when the selected one has changed. Rehash both even after a cached probe.
-func verifyDamageCandidatePair(ctx context.Context, p Profile, c CheckpointDamageCandidate) error {
+func verifyDamageCandidatePair(ctx context.Context, p Profile, c CheckpointDamageCandidate, use pinnedDamagePairConsumer) error {
 	m := c.Fence.Command.Resume().Manifest
 	var expected [2]ObjectIdentity
 	var gids [2]uint32
@@ -130,13 +134,23 @@ func verifyDamageCandidatePair(ctx context.Context, p Profile, c CheckpointDamag
 		}
 		defer pins[i].file.Close()
 	}
-	live, err := open()
-	if err != nil {
+	current := func() error {
+		live, err := open()
+		if err != nil {
+			return err
+		}
+		defer unix.Close(live)
+		if !sameColdDirectory(dir, live) || !pins[0].current(live) || !pins[1].current(live) {
+			return ErrRecoveryRequired
+		}
+		return ctx.Err()
+	}
+
+	if err = current(); err != nil || use == nil {
 		return err
 	}
-	defer unix.Close(live)
-	if !sameColdDirectory(dir, live) || !pins[0].current(live) || !pins[1].current(live) {
-		return ErrRecoveryRequired
+	if err = use(ctx, dir, pins); err != nil {
+		return err
 	}
-	return ctx.Err()
+	return current()
 }
