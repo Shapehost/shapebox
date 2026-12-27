@@ -15631,3 +15631,14 @@ at `3ce8e3170` waits for the root allocation, checks the command and
 inode, and refuses a late fault. Its offline checks and an installed
 rehearsal remain separate. No installed run or damage-fenced launch
 occurred. Both labs remain off.
+
+### 27 December 2026 · Read-only damage recovery candidate
+
+CKP-10 [S3 verification](../../design/checkpoint-damaged-recovery.md#9-s3-verification-before-launch)
+at `d2bcbaa8f`, `8f5f4128b`, `5ee00140a` and `c25d2a8a7` requires
+explicit process-loss acknowledgement, the durable fence, a unique current
+capture and matching source exit evidence. Static review checked the exact
+journal encoding. Hosted Linux verification remains pending for the
+checkpoint pair, missing provenance, retained owner disks during an
+incident and refusal after substitution. No launch, disposal, release
+or installed acceptance follows from this check. Both labs remain off.

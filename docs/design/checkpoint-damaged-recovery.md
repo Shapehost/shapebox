@@ -914,3 +914,16 @@ killed by a named test. At least these:
 - [multi-generation-reboot-contract.md](multi-generation-reboot-contract.md) §3: a cold
   restart from S3 is a cold recovery for that contract's Q4 (`generation_straddle_untyped`
   when it lands on a newer helper generation). It adds no new straddle class.
+
+## 9. S3 verification before launch
+
+The helper can check a proposed successor under the owner lock. It requires
+one current suspend receipt and the matching completed fence on disk. It
+compares the canonical source exit journal with the suspend receipt, repeats
+the diagnosis on the same host boot and hashes both selected disks while
+holding them open. A different pair requires a new decision. A damaged
+journal stays on the separate operator hold without automated disposal.
+
+The check closes its descriptors before returning. Its result cannot be
+used as a launch grant. A future launcher must repeat verification under
+the lock, clone through the verified descriptors and verify both copies.
