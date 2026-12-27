@@ -15174,3 +15174,19 @@ by the number and size of Raw rectangles and the client test exercises
 a failed receipt write. At `1fc6f3cb5` the boot receipt hashes the bytes
 it parsed even if the profile path changes during input validation.
 Hosted verification and dedicated host measurements remain open.
+
+### 27 December 2026 · Hosted recovery and earlier Python fixtures
+
+At `f7feab4ed` the [separate-cluster job](https://github.com/Shapehost/shapebox/actions/runs/52067409506/job/161010633591)
+passed scheduled fenced disk recovery, disaster recovery and publication
+restore from disposable S3. The managed CLI drill confirmed HTTPS health,
+database readiness, authority replacement, fenced state, six startup
+refusals and cleanup of its containers, network and volumes. This covers
+the probe introduced at `ca0e56e12`. It predates the new custody parser
+at `1408473b9` and does not establish installed recovery.
+
+At `cec5e830d` the [Python rerun](https://github.com/Shapehost/shapebox/actions/runs/52065334933/job/161020830448)
+reported 39 boot timing tests, 62 LW12 payload tests and three LW12 pin
+tests with no skips or listed failures in those files. The 104 observer
+tests included one listed shell-version failure on Linux. This run
+predates the boot profile changes at `1fc6f3cb5`.
