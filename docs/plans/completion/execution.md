@@ -14512,3 +14512,24 @@ Pending hosted verification on the newer branch:
   retired certificates, revoked nodes, expired bootstrap, one verified
   publication and all six startup refusals. Verify cleanup independently
   of the drill result. A successful fixture cannot close installed L12.
+
+## Hosted issuer evidence and dashboard selection on 27 December
+
+At `27ea5fe71` the [isolated Linux job](https://github.com/Shapehost/shapebox/actions/runs/52046926923/job/160928715588)
+required eight mutual TLS interoperability cases, nine state continuity
+cases and twenty transport cases under the race detector. At
+`d6d1889b7` the [joint job](https://github.com/Shapehost/shapebox/actions/runs/52052873767/job/160947907274)
+passed the detached, extended and HTTPS locked inventory scenarios.
+Each matched nine history and two purpose-bound service requests.
+These revisions predate the retained supervisor record.
+
+The [combined dashboard fixtures](../../../scripts/ci/README.md#dashboard_browserpy)
+were absent from the hosted Node job. Changes at `925bdd337`,
+`463558bb3`, `6e3a3d029` and `6df6f10df` require four explicit
+browser passes with independent cleanup and scenario checks. The OIDC
+fixture checks a committed revocation and preserves the unrelated
+bootstrap session. The snapshot browser waits for the response it just
+requested even when the previous page had identical rows. Hosted
+execution is pending. This uses static builds, a synthetic issuer
+and seeded control-plane data. Installed wake, off-host recovery and
+organizational provider deployment remain separate.

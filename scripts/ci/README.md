@@ -88,6 +88,24 @@ and requires both native EventSource and dashboard reconnect tests. It also sets
 [native gateway test](../../internal/httpapi/gateway_browser_integration_test.go).
 Keep the test database separate from any installed service.
 
+## dashboard_browser.py
+
+Run the [combined suite](../../docs/reports/s39-dashboard-suite-2026-12-14.md)
+only against a disposable loopback `shapebox_test`. The default builds
+the CLI and a race-enabled HTTP test binary. Hosted CI supplies
+`--binaries "$RUNNER_TEMP/preview"` to reuse the static `shapebox` and
+`httpapi.test` built for the preview step. The same builds exercise
+[idle gateway revocation](../../internal/httpapi/gateway_browser_membership_integration_test.go)
+in the preceding step.
+
+Require each named test to pass and report schema and credential removal.
+Idle policy needs released leases and revoked sessions. OIDC needs the
+issuer exchange, ordered session audit and logout. Account recovery must
+preserve memberships and the other user. Snapshot recovery uses seeded
+rows only. The hosted job checks the service database for residual
+schemas even after a failed fixture. Do not retain handoffs, raw logs or
+screenshots in CI.
+
 ## node-tests.sh
 
 Runs every tracked Node test file (`*_test.mjs`, `*.test.mjs`, `test_*.mjs`); it is the hosted job `node-tests` ([docs/ci.md](../../docs/ci.md#node-tests)). Install the browser dependencies first.

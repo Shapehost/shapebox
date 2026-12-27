@@ -807,10 +807,12 @@ jobs:
             [[ "$remaining" == 0 ]]
           }
           check_schemas
+          rc=0
           python3 -IB scripts/ci/dashboard_browser.py --binaries "$RUNNER_TEMP/preview" \
-            --playwright "$GITHUB_WORKSPACE/scripts/lab/node_modules/playwright/index.mjs"
+            --playwright "$GITHUB_WORKSPACE/scripts/lab/node_modules/playwright/index.mjs" || rc=$?
           check_schemas
           echo 'Verified no residual dashboard fixture schemas'
+          exit "$rc"
       - name: node:test on every Node test file
         env:
           TMPDIR: ${{ runner.temp }}
