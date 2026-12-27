@@ -15190,3 +15190,29 @@ reported 39 boot timing tests, 62 LW12 payload tests and three LW12 pin
 tests with no skips or listed failures in those files. The 104 observer
 tests included one listed shell-version failure on Linux. This run
 predates the boot profile changes at `1fc6f3cb5`.
+
+### 27 December 2026 · Joint Linux campaign review
+
+At `f7feab4ed` the [Python job](https://github.com/Shapehost/shapebox/actions/runs/52067408847/job/160994142760)
+passed 95 tests across seven files with zero skips and no listed failures.
+These covered boot staging (23), disk progress (14), historical collection
+(13), network cycle counts (21), witness control (8), XFS measurements
+(5) and the managed checkpoint fixture (11). The historical fixture
+rejected backing aliases and foreign ownership. The results do not
+establish ownership on a historical installed run.
+
+At `f11cff9e0` joint replay checks both copies of the resume identity
+against the observed assignment, epoch and generation. Machine and node
+placement must stay consistent through cleanup. Both two-cycle and
+100-cycle synthetic reports exercise the checks. At `d5323c748` the
+isolated Linux job also requires the root-owned disk and network bundle
+fixtures without skips. Hosted execution remains pending. Regenerate
+the source inventory before staging. L08N and independent host proof
+remain open.
+
+The [unit job](https://github.com/Shapehost/shapebox/actions/runs/52071094686/job/161005879458)
+at `b293b6278` exposed a missing Android operation status and changed
+release fixture hashes after the noVNC metadata update. At `151a7b6c8`
+and `fcb116b55` the release test compares both measured hashes and the
+Android fixture supplies the pending admission status. The production
+decoder and browser provenance checks remain unchanged. Reruns are pending.
