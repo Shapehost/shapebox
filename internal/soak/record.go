@@ -462,6 +462,9 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 		}
 	}
 	failedDeletes := 0
+	// Runner.drain finishes all snapshot deletes serially before launching
+	// any machine workers. Only those workers may complete out of order.
+	snapshotEnd := info.DrainStart
 	// Workers can interleave, but a given machine is drained exactly once.
 	last := make(map[string]Event)
 	// Every labeled workload action identifies a tracked machine, even
@@ -507,7 +510,19 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 		if e.Action != "drain_resume" && e.Action != "drain_delete" && e.Action != "drain_snapshot_delete" {
 			return "unknown drain action"
 		}
-		if e.Action != "drain_snapshot_delete" {
+		if e.Time.Before(snapshotEnd) {
+			return "drain action predates preceding snapshot cleanup"
+		}
+		if e.Action == "drain_snapshot_delete" {
+			if len(last) != 0 {
+				return "snapshot cleanup after machine drain began"
+			}
+			// The owner is omitted by default and may already be gone.
+			if e.Machine != "" && !validMachineLabel(e.Machine) {
+				return "invalid snapshot drain owner label"
+			}
+			snapshotEnd = e.Time
+		} else {
 			if !validMachineLabel(e.Machine) {
 				return "invalid drain machine label"
 			}
@@ -518,7 +533,8 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 			}
 			last[e.Machine] = e
 		}
-		if e.Outcome == "failure" && (e.Action == "drain_delete" || e.Action == "drain_snapshot_delete") {
+		if e.Outcome == "failure" && (e.Action == "drain_delete" || e.Action == "drain_snapshot_delete") &&
+			!(info.PreservedFailure && e.Machine != "" && slices.Contains(info.Preserved, e.Machine)) {
 			failedDeletes++
 		}
 	}
@@ -538,7 +554,7 @@ func (info RunInfo) drainProblem(samples []Sample, events []Event) string {
 	}
 	// Failed resumes can be followed by successful deletes. Preserved
 	// resources are excluded from the count and fail a separate check.
-	if !info.PreservedFailure && failedDeletes > info.DrainRemaining {
+	if failedDeletes > info.DrainRemaining {
 		return "failed drain deletes exceed drain_remaining"
 	}
 	return ""
