@@ -21,7 +21,7 @@ type retainedPairedRecord struct {
 	decision                []byte
 }
 
-type qualifiedPlanFetch func(context.Context, [32]byte, teardownproof.PairedPlan, teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error)
+type qualifiedPlanFetch func(context.Context, teardownproof.QualifiedPurpose, [32]byte, teardownproof.PairedPlan, teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error)
 
 // Reconstruct the blocked plan and its history without carrying a planner,
 // candidate or descriptor from record creation into the new comparison.

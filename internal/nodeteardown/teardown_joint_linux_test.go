@@ -714,13 +714,13 @@ func jointComparator(t *testing.T, history jointHistory) {
 						acceptance = scope.acceptance
 
 						qualified := func() error {
-							return p.confirmQualifiedPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, got teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+							return p.confirmQualifiedPairedPlan(ctx, host, installPath, recordPath, suppliedPin, originalInstall, *review.pairedRefresh, authority, func(step context.Context, purpose teardownproof.QualifiedPurpose, nonce [32]byte, binding teardownproof.PairedPlan, got teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
 								locked()
 								if got != *supplied.Qualified || refreshes != 17 || step.Err() != nil {
 									t.Fatal("unexpected qualified challenge")
 								}
 								refreshes++
-								send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &got})
+								send(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &got, Purpose: purpose})
 								var response jointtest.PairedRefreshResponse
 								receive(&response)
 								return response.Observation, response.Signature, nil

@@ -7,6 +7,15 @@ import (
 	"time"
 )
 
+// QualifiedPurpose selects a response domain for one observation. The
+// verifier selects its expected domain locally, independent of the reply.
+type QualifiedPurpose string
+
+const (
+	QualifiedReview   QualifiedPurpose = "review"
+	QualifiedPreApply QualifiedPurpose = "pre-apply"
+)
+
 // QualifiedClient is the public intersection of a settled Linux client
 // and its control-plane records. Times are PostgreSQL Unix microseconds.
 // A saved sequence alone is not proof of an accepted heartbeat.

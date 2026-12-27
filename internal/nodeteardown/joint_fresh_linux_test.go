@@ -127,12 +127,12 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 	}}
 	var record retainedPairedRecord
 	var want teardownproof.PairedPlan
-	fetch := func(step context.Context, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
+	fetch := func(step context.Context, purpose teardownproof.QualifiedPurpose, nonce [32]byte, binding teardownproof.PairedPlan, client teardownproof.QualifiedClient) (teardownproof.PairedRevalidation, []byte, error) {
 		answers++
 		if step.Err() != nil || binding != want || client != r.client || answers > 2 || reads != 3+3*answers || walks != reads {
 			t.Fatal("unexpected fresh plan challenge")
 		}
-		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &client})
+		return exchange(jointtest.Challenge{Nonce: nonce, Refresh: true, Plan: &binding, Qualified: &client, Purpose: purpose})
 	}
 	// Reusing DATA and the install plan does not transfer a prior review.
 	// Change only one independently supplied journal digest at a time.

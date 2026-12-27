@@ -45,7 +45,30 @@ func TestTeardownJointMixedAssignmentInventory(t *testing.T) {
 	jointInventory(t, jointInventoryChild(t), jointtest.Start{Fork: true}, jointtest.Start{})
 }
 
+func checkJointChallengePurpose(t *testing.T) {
+	plan, client := new(teardownproof.PairedPlan), new(teardownproof.QualifiedClient)
+	for _, want := range []teardownproof.QualifiedPurpose{teardownproof.QualifiedReview, teardownproof.QualifiedPreApply} {
+		c := jointtest.Challenge{Plan: plan, Qualified: client, Refresh: true, Purpose: want}
+		if !c.MatchesPurpose(want) || c.MatchesPurpose("") {
+			t.Fatal("wrong qualified challenge selection", want)
+		}
+		for _, bad := range []teardownproof.QualifiedPurpose{"", "unknown", teardownproof.QualifiedReview, teardownproof.QualifiedPreApply} {
+			changed := c
+			changed.Purpose = bad
+			if bad != want && changed.MatchesPurpose(want) || bad == "unknown" && changed.MatchesPurpose(bad) {
+				t.Fatal("accepted substituted purpose", want, bad)
+			}
+		}
+		noPlan, noClient, noRefresh := c, c, c
+		noPlan.Plan, noClient.Qualified, noRefresh.Refresh = nil, nil, false
+		if noPlan.MatchesPurpose(want) || noClient.MatchesPurpose(want) || noRefresh.MatchesPurpose(want) || noClient.MatchesPurpose("") {
+			t.Fatal("accepted incomplete qualified challenge", want)
+		}
+	}
+}
+
 func TestTeardownJointPairedInventory(t *testing.T) {
+	t.Run("challenge_purpose", checkJointChallengePurpose)
 	child := jointInventoryChild(t)
 	// The additional fault probes exceed one key's replay budget. Run
 	// the complete Linux exchange on a separate database and export.
@@ -625,12 +648,12 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 			}
 		}
 		setAdmin := func(active bool) { setRole(demote, active) }
-		nextChallenge := func() jointtest.Challenge {
+		nextChallenge := func(want teardownproof.QualifiedPurpose) jointtest.Challenge {
 			t.Helper()
 			var c jointtest.Challenge
 			receive(&c)
-			if !c.Refresh || c.Nonce == [32]byte{} || seen[c.Nonce] {
-				t.Fatal("missing or repeated paired challenge")
+			if !c.MatchesPurpose(want) || !c.Refresh || c.Nonce == [32]byte{} || seen[c.Nonce] {
+				t.Fatal("wrong purpose, missing or repeated paired challenge")
 			}
 			seen[c.Nonce] = true
 			return c
@@ -747,7 +770,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				answerServiceWalks := func() {
 					t.Helper()
 					for walk := range 3 {
-						c := nextChallenge()
+						c := nextChallenge("")
 						if c.Plan != nil || c.Qualified != nil {
 							t.Fatal("unexpected service review challenge", walk)
 						}
@@ -794,13 +817,13 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				operator.check(t, 6, 12, 6)
 				answerServiceWalks()
 				t.Log("three additional history walks completed for the independent service plan review")
-				c := nextChallenge()
+				c := nextChallenge(teardownproof.QualifiedReview)
 				if c.Plan == nil || *c.Plan != selected.Plan || c.Qualified == nil || *c.Qualified != *selected.Qualified {
 					t.Fatal("service challenge differs from retained plan or client")
 				}
 				selected.Challenge = c.Nonce
 				before := len(nonces)
-				sig := exchangePairedChallenge(t, ctx, selected, authority, refreshSigner, "answer")
+				sig := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", string(c.Purpose))
 				if len(sig) != ed25519.SignatureSize || len(nonces) != before+10 {
 					t.Fatal("missing witnessed service plan response")
 				}
@@ -812,13 +835,13 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				// The separate DATA lock requires another three walks. Only
 				// this final exchange uses the pre-apply signing domain.
 				answerServiceWalks()
-				final := nextChallenge()
+				final := nextChallenge(teardownproof.QualifiedPreApply)
 				if final.Plan == nil || *final.Plan != selected.Plan || final.Qualified == nil || *final.Qualified != *selected.Qualified {
 					t.Fatal("pre-apply challenge differs from retained plan or client")
 				}
 				before = len(nonces)
 				selected.Challenge = final.Nonce
-				proof := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", restartPreApply)
+				proof := exchangeForPurpose(t, ctx, selected, authority, refreshSigner, "answer", string(final.Purpose))
 				reviewMessage, err := selected.Expected.QualifiedPlanMessage(selected.Plan, *selected.Qualified, final.Nonce)
 				if err != nil || len(proof) != ed25519.SignatureSize || len(nonces) != before+10 ||
 					ed25519.Verify(refreshKey, reviewMessage, proof) {
@@ -831,7 +854,12 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 				send(jointtest.PairedRefreshResponse{Observation: selected.Expected, Signature: proof})
 				t.Log("fresh pre-apply issuer completed six custody processes and ten witness comparisons")
 			}
-			challenge := nextChallenge()
+			qualified := cold && i == 17
+			var purpose teardownproof.QualifiedPurpose
+			if qualified {
+				purpose = teardownproof.QualifiedReview
+			}
+			challenge := nextChallenge(purpose)
 			if !probeOnly && i == total-1 {
 				setAdmin(false)
 			}
@@ -841,8 +869,7 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 			if (challenge.Plan != nil) != (i >= 6 && (probeOnly || i < total-2)) {
 				t.Fatal("wrong paired challenge type", i)
 			}
-			qualified := cold && i == 17
-			if (challenge.Qualified != nil) != qualified || qualified && (review.Qualified == nil || *challenge.Qualified != *review.Qualified) {
+			if qualified && (review.Qualified == nil || *challenge.Qualified != *review.Qualified) {
 				t.Fatal("wrong qualified client challenge", i)
 			}
 			if challenge.Plan != nil {
@@ -1669,7 +1696,7 @@ WHERE id=$1 AND platform_admin AND (disabled_at IS NULL)=$2`, actor, disabled)
 				}
 				var challenge jointtest.Challenge
 				receive(&challenge)
-				if challenge.Qualified != nil || challenge.Plan != nil || challenge.Refresh != (kind == 'R') || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
+				if !challenge.MatchesPurpose("") || challenge.Plan != nil || challenge.Refresh != (kind == 'R') || challenge.Nonce == [32]byte{} || seen[challenge.Nonce] {
 					t.Fatal("unexpected challenge", i)
 				}
 				seen[challenge.Nonce] = true

@@ -386,6 +386,7 @@ for history in Warm FourOwner; do
   grep -q "paired Linux review used 125 witness processes for TestTeardownJoint${history}Fixture$" "$tmp/result"
   grep -q "paired custody checks used 225 witness processes for TestTeardownJoint${history}Fixture$" "$tmp/result"
 done
+grep -Eq '^[[:space:]]+--- PASS: TestTeardownJointPairedInventory/challenge_purpose [(]' "$tmp/result"
 grep -q '^--- PASS: TestTeardownJointPairedInventory (' "$tmp/result"
 grep -q 'fresh service identity plan verified after prior selector refusal$' "$tmp/result"
 grep -q 'both qualified plans refused after administrator demotion$' "$tmp/result"
