@@ -1144,3 +1144,6 @@ The [LNX-24](reports/g2-lnx24-2026-12-15.md) and
 to 702 findings. The [16 December comparison](reports/g2-integration-delta-2026-12-16.md)
 checks 31 changed register entries and records further regression runs.
 It leaves the owner decision open.
+The [27 December comparison](reports/g2-integration-delta-2026-12-27.md)
+separates citation updates from eight changed descriptions and reconciles
+the A3 sample change.
