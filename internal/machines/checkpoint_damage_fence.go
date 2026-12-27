@@ -82,18 +82,19 @@ type CheckpointDamageFenceOperation struct {
 	Result        *hostruntime.CheckpointDamageFenceResult `json:"result,omitempty"`
 	Notice        checkpoint.DamageTenantNotice            `json:"notice"`
 	// OperatorDisposal: the held bytes wait for a platform operator (S5).
-	OperatorDisposal bool   `json:"operator_disposal"`
-	Deletion         string `json:"deletion_operation_id,omitempty"`
+	OperatorDisposal  bool   `json:"operator_disposal"`
+	Deletion          string `json:"deletion_operation_id,omitempty"`
+	recoveryOperation string
 }
 
-const checkpointDamageFenceColumns = "checkpoint_id,machine_id,node_id,project_id,resume_operation_id,challenge_id,class,operation_id,command_sha256,command,receipt,reason,disk_data_preserved,operator_disposal,COALESCE(deletion_operation_id,'')"
+const checkpointDamageFenceColumns = "checkpoint_id,machine_id,node_id,project_id,resume_operation_id,challenge_id,class,operation_id,command_sha256,command,receipt,reason,disk_data_preserved,operator_disposal,COALESCE(deletion_operation_id,''),COALESCE(recovery_operation_id,'')"
 
 func scanCheckpointDamageFence(row scanner, extra ...any) (CheckpointDamageFenceOperation, error) {
 	var f CheckpointDamageFenceOperation
 	var project, resumeID, challenge, class string
 	var command []byte
 	var receipt []byte
-	dest := []any{&f.CheckpointID, &f.MachineID, &f.NodeID, &project, &resumeID, &challenge, &class, &f.OperationID, &f.CommandSHA256, &command, &receipt, &f.Notice.Reason, &f.Notice.DiskDataPreserved, &f.OperatorDisposal, &f.Deletion}
+	dest := []any{&f.CheckpointID, &f.MachineID, &f.NodeID, &project, &resumeID, &challenge, &class, &f.OperationID, &f.CommandSHA256, &command, &receipt, &f.Notice.Reason, &f.Notice.DiskDataPreserved, &f.OperatorDisposal, &f.Deletion, &f.recoveryOperation}
 	if e := row.Scan(append(dest, extra...)...); e != nil {
 		return f, e
 	}
@@ -579,7 +580,7 @@ func (s *Store) deleteDamagedCheckpointMachine(ctx context.Context, tx *sql.Tx, 
 	if e != nil {
 		return zero, "", e
 	}
-	if f.Result == nil || f.Deletion != "" || !f.OperatorDisposal || m.DesiredState != "suspended" || (m.ObservedState != "checkpoint_damaged" && m.ObservedState != "checkpoint_lost") {
+	if f.Result == nil || f.Deletion != "" || f.recoveryOperation != "" || !f.OperatorDisposal || m.DesiredState != "suspended" || (m.ObservedState != "checkpoint_damaged" && m.ObservedState != "checkpoint_lost") {
 		return zero, "", ErrConflict
 	}
 	r, e := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1 FOR UPDATE`, f.CheckpointID))
@@ -630,6 +631,9 @@ func (s *Store) checkpointDamageView(ctx context.Context, tx *sql.Tx, m *Machine
 		operator := f.OperatorDisposal
 		v := &MachineCheckpointDamage{State: "fencing", Reason: f.Notice.Reason, DiskDataPreserved: f.Notice.DiskDataPreserved, OperatorDisposal: operator, QuotaAttribution: "project", FenceOperationID: f.OperationID}
 		switch {
+		case f.recoveryOperation != "":
+			v.State = "recovery_pending"
+			m.LifecycleOperationID = f.recoveryOperation
 		case f.Deletion != "":
 			v.State, v.QuotaAttribution = "awaiting_operator_disposal", "platform"
 			m.LifecycleOperationID = f.Deletion

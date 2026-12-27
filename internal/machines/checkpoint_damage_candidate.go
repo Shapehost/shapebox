@@ -68,7 +68,7 @@ func checkpointDamageCandidate(ctx context.Context, tx *sql.Tx, actor, project s
 	if err != nil {
 		return zero, err
 	}
-	if f.Result == nil || f.OperationID != request.FenceOperationID || f.Deletion != "" || !f.Notice.DiskDataPreserved {
+	if f.Result == nil || f.OperationID != request.FenceOperationID || f.Deletion != "" || f.recoveryOperation != "" || !f.Notice.DiskDataPreserved {
 		return zero, ErrConflict
 	}
 	r, err := scanCheckpoint(tx.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1 FOR UPDATE`, f.CheckpointID))
