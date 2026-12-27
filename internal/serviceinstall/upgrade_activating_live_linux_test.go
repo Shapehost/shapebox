@@ -31,12 +31,19 @@ func probeServicePolicy(t *testing.T, service string) {
 	rand.Read(nonce[:])
 	name := "notifyprobe" + hex.EncodeToString(nonce[:]) + ".service"
 	path := "/run/systemd/system/" + name
-	unit := `[Service]
+	// Limit the temporary helper to one start even if the test process
+	// disappears while the manager is waiting for readiness.
+	unit := `[Unit]
+StartLimitIntervalSec=5min
+StartLimitBurst=1
+[Service]
 Type=notify
 NotifyAccess=main
 Delegate=cpu memory pids
 User=root
 Group=61002
+Restart=on-failure
+RestartSec=10s
 ExecStart=/usr/bin/sleep 60
 TimeoutStartSec=45s
 TimeoutStopSec=5s
@@ -50,6 +57,8 @@ WantedBy=multi-user.target
 Type=simple
 User=61002
 Group=61002
+Restart=on-failure
+RestartSec=10s
 ExecStart=/usr/bin/sleep 60
 `
 	}
@@ -113,7 +122,7 @@ ExecStart=/usr/bin/sleep 60
 		t.Fatal("temporary unit is not the expected inactive fragment")
 	}
 	if service == nodeUnitName {
-		raw, err := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=Id,FragmentPath,ActiveState,Job,Type,NotifyAccess,User,Group,Delegate")
+		raw, err := command(ctx, ctl, "show", name, "--all", "--no-pager", "--property=Id,FragmentPath,ActiveState,Job,Type,NotifyAccess,User,Group,Delegate,Restart,RestartUSec,KillMode")
 		values := make(map[string]string)
 		for line := range strings.SplitSeq(strings.TrimSuffix(string(raw), "\n"), "\n") {
 			key, value, ok := strings.Cut(line, "=")
@@ -122,7 +131,7 @@ ExecStart=/usr/bin/sleep 60
 			}
 			values[key] = value
 		}
-		if err != nil || !owned() || len(values) != 9 || values["Id"] != name || values["FragmentPath"] != path || values["ActiveState"] != "inactive" || !hasActivationField(raw, "Job=") || !activeUnitPolicy(nodeUnitName, values) {
+		if err != nil || !owned() || len(values) != 12 || values["Id"] != name || values["FragmentPath"] != path || values["ActiveState"] != "inactive" || !hasActivationField(raw, "Job=") || !activeUnitPolicy(nodeUnitName, values) {
 			logActivationFields(t, raw)
 			t.Fatal("unexpected systemd node launch policy")
 		}
@@ -199,7 +208,7 @@ func logActivationFields(t *testing.T, raw []byte) {
 			continue
 		}
 		switch key {
-		case "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
+		case "Restart", "RestartUSec", "KillMode", "User", "Group", "Delegate", "Type", "NotifyAccess", "ActiveState", "SubState", "UnitFileState",
 			"ExecMainCode", "ExecMainStatus", "Result", "NRestarts", "Job", "JobType", "Id", "Unit", "ControlPID", "MainPID", "ControlGroup", "InvocationID", "State", "StateChangeTimestampMonotonic", "ExecMainStartTimestampMonotonic":
 			t.Logf("%s=%q", key, value)
 		}

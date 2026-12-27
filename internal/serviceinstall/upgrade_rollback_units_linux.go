@@ -89,7 +89,10 @@ func parseUpgradeUnit(raw []byte, name string) (upgradeUnitObservation, error) {
 // Check the effective systemd launch policy at activation and again while
 // running. A matching unit file and process alone cannot attest delegation.
 func activeUnitPolicy(name string, values map[string]string) bool {
-	if values["Group"] != "61002" {
+	// NRestarts describes the past. Check what the manager would do
+	// after the next exit and which processes would survive a stop.
+	if values["Group"] != "61002" || values["Restart"] != "on-failure" ||
+		values["RestartUSec"] != "10s" || values["KillMode"] != "control-group" {
 		return false
 	}
 	switch name {

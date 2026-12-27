@@ -11,13 +11,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const helperPolicyFixture = "Type=notify\nNotifyAccess=main\nUser=root\nGroup=61002\nDelegate=yes\n"
-const nodePolicyFixture = "Type=simple\nNotifyAccess=none\nUser=61002\nGroup=61002\nDelegate=no\n"
+const lifecyclePolicyFixture = "Restart=on-failure\nRestartUSec=10s\nKillMode=control-group\n"
+const helperPolicyFixture = lifecyclePolicyFixture + "Type=notify\nNotifyAccess=main\nUser=root\nGroup=61002\nDelegate=yes\n"
+const nodePolicyFixture = lifecyclePolicyFixture + "Type=simple\nNotifyAccess=none\nUser=61002\nGroup=61002\nDelegate=no\n"
 
 func TestRunningUpgradeUnits(t *testing.T) {
 	const invocation = "0123456789abcdef0123456789abcdef"
 	const properties = "Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n"
 	invalid := map[string][2]string{
+		"node_restart_policy":   {"Restart=on-failure", "Restart=always"},
+		"node_restart_delay":    {"RestartUSec=10s", "RestartUSec=1s"},
+		"node_kill_mode":        {"KillMode=control-group", "KillMode=process"},
+		"node_kill_missing":     {"KillMode=control-group\n", ""},
 		"node_type":             {"Type=simple", "Type=notify"},
 		"node_notify":           {"NotifyAccess=none", "NotifyAccess=main"},
 		"node_user":             {"User=61002", "User=root"},
@@ -230,6 +235,10 @@ func TestActiveHelperPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string][2]string{
+		"helper_restart_policy":   {"Restart=on-failure", "Restart=no"},
+		"helper_restart_delay":    {"RestartUSec=10s", "RestartUSec=0"},
+		"helper_kill_mode":        {"KillMode=control-group", "KillMode=mixed"},
+		"helper_restart_missing":  {"Restart=on-failure\n", ""},
 		"helper_type":             {"Type=notify", "Type=simple"},
 		"helper_notify":           {"NotifyAccess=main", "NotifyAccess=all"},
 		"helper_user":             {"User=root", "User=61002"},

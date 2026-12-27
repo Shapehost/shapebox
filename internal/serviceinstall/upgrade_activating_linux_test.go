@@ -11,7 +11,7 @@ func TestUpgradeActivatingHelper(t *testing.T) {
 		"FragmentPath=" + unitPath(helperUnitName) + "\nDropInPaths=\nMainPID=123\nUnitFileState=enabled\n" +
 		"ControlPID=0\nJob=87\nTriggeredBy=\nControlGroup=" + helperMemoryCgroup + "\nStateChangeTimestampMonotonic=100\n" +
 		"Result=success\nNRestarts=0\nInvocationID=" + invocation + "\nExecMainStartTimestampMonotonic=90\n" +
-		"Type=notify\nNotifyAccess=main\nUser=root\nGroup=61002\nDelegate=yes\n"
+		helperPolicyFixture
 	before, err := parseActivatingHelper([]byte(good), 123)
 	if err != nil || before.job != "87" || before.unit.invocation != invocation || before.unit.MainPID != 123 {
 		t.Fatal("valid activation refused", err)
@@ -28,6 +28,8 @@ func TestUpgradeActivatingHelper(t *testing.T) {
 	for _, change := range [][2]string{
 		{"Job=87", "Job="}, {"Job=87", "Job=0"}, {"Job=87", "Job=087"}, {"Job=87", "Job=4294967296"},
 		{"Job=87", "Job=87\nJob=87"}, {"Job=87\n", ""}, {"Job=87", "Job=--all"},
+		{"Restart=on-failure", "Restart=always"}, {"RestartUSec=10s", "RestartUSec=1s"},
+		{"KillMode=control-group", "KillMode=process"}, {"RestartUSec=10s\n", ""},
 		{"User=root", "User=61002"}, {"Group=61002", "Group=0"}, {"Delegate=yes", "Delegate=no"},
 		{"Type=notify", "Type=simple"}, {"NotifyAccess=main", "NotifyAccess=all"}, {"User=root\n", ""},
 		{"User=root", "User=root\nUser=root"}, {"ControlPID=0", "ControlPID=33"}, {"TriggeredBy=", "TriggeredBy=other.socket"},
