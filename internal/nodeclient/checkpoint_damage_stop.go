@@ -2,10 +2,12 @@ package nodeclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"time"
 
+	"github.com/shapehost/shapebox/internal/executiongrant"
 	"github.com/shapehost/shapebox/internal/hostruntime"
 	"github.com/shapehost/shapebox/internal/machines"
 )
@@ -78,7 +80,7 @@ func (c *Client) retryDamageStopsLocked(ctx context.Context) error {
 		id := ids[(start+i)%len(ids)]
 		c.damageStopCursor = id
 		attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
-		err = c.retryDamageStopLocked(attempt, records[id])
+		err = c.reconcileDamageStopLocked(attempt, records[id], nil)
 		cancel()
 		if err != nil {
 			failures = append(failures, err)
@@ -87,7 +89,32 @@ func (c *Client) retryDamageStopsLocked(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-func (c *Client) retryDamageStopLocked(ctx context.Context, r hostruntime.CheckpointDamageRecoveryResult) error {
+// The helper must independently verify the signed grant against live
+// trust and match the original managed child before committing a stop.
+type damageStopHelper func(context.Context, string, hostruntime.CheckpointDamageRecoveryResult, executiongrant.Grant, string) (hostruntime.PersistentStatus, error)
+
+// A full shutdown has a separate budget from the short replay sweep.
+// Select the accepted result locally. An inbox command cannot supply it.
+func (c *Client) deliverDamageStop(ctx context.Context, operation string, helper damageStopHelper) error {
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
+	if helper == nil || c.cfg.HelperSocket == "" || !qualificationHex32.MatchString(operation) {
+		return errors.New("invalid recovery stop configuration")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 140*time.Second)
+	defer cancel()
+	records, err := c.readDamageStartupsLocked()
+	if err != nil {
+		return err
+	}
+	r, ok := records[operation]
+	if !ok {
+		return errors.New("missing accepted recovery")
+	}
+	return c.reconcileDamageStopLocked(ctx, r, helper)
+}
+
+func (c *Client) reconcileDamageStopLocked(ctx context.Context, r hostruntime.CheckpointDamageRecoveryResult, helper damageStopHelper) error {
 	source := r.Command.Candidate.Fence.Command.Resume().Manifest.Source
 	status := r.Status
 	var d machines.DesiredState
@@ -109,5 +136,97 @@ func (c *Client) retryDamageStopLocked(ctx context.Context, r hostruntime.Checkp
 	if d.DesiredState != "stopped" {
 		return errors.New("unexpected recovery lifecycle state")
 	}
-	return c.flushDamageStopLocked(ctx, r, d.StopOperationID)
+	stop := d.StopOperationID
+	if helper != nil {
+		if err := c.prepareDamageStopLocked(ctx, r, stop, helper); err != nil {
+			return err
+		}
+	}
+	return c.flushDamageStopLocked(ctx, r, stop)
+}
+
+// Persist intent before the first helper call and proof before reporting.
+// An interrupted intent requires a fresh grant and the same stop identity.
+func (c *Client) prepareDamageStopLocked(ctx context.Context, r hostruntime.CheckpointDamageRecoveryResult, stop string, helper damageStopHelper) error {
+	saved, exists, err := c.readDamageStop(r, stop)
+	if err != nil {
+		return err
+	}
+	if exists && saved.Status != nil {
+		return nil
+	}
+	v := r.Status
+	intent := stopState{Version: 2, RecoveryResultSHA256: r.SHA256(), OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, StopOperationID: stop}
+	var auth machines.StopAuthorization
+	if err = c.post(ctx, "/v1/nodes/commands/authorize-stop", map[string]string{"operation_id": v.OperationID, "command_sha256": v.CommandSHA256}, &auth, true); err != nil {
+		return err
+	}
+	if !damageStopGrantBound(auth, r, stop, time.Now()) {
+		return errors.New("invalid recovery stop authorization")
+	}
+	if !exists {
+		if err = c.createDamageStopIntent(intent); err != nil {
+			return err
+		}
+	}
+	confirm := func() error {
+		current, ok, e := c.readDamageStop(r, stop)
+		if e != nil {
+			return e
+		}
+		if !ok || current != intent {
+			return errors.New("changed recovery stop intent")
+		}
+		return nil
+	}
+	if err = confirm(); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if !time.Now().Before(auth.Grant.Payload.ExpiresAt) {
+		return executiongrant.ErrInvalid
+	}
+	status, err := helper(ctx, c.cfg.HelperSocket, r, auth.Grant, stop)
+	if err != nil {
+		return err
+	}
+	proof := intent
+	proof.Status = &status
+	if !validDamageStopState(proof, r, stop) {
+		return errors.New("invalid recovered shutdown proof")
+	}
+	// Never replace a different or lost intent after a slow helper call.
+	if err = confirm(); err != nil {
+		return err
+	}
+	return c.saveStop(proof)
+}
+
+// Refuse to replace another writer's record if it appeared during authorization.
+func (c *Client) createDamageStopIntent(intent stopState) error {
+	dir, err := c.ensureCommandJournal("runtime-stops")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err = boundedStopDirectoryAt(dir, intent.OperationID); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(intent)
+	if err != nil {
+		return err
+	}
+	return publishDamageRecordAt(dir, intent.OperationID+".json", raw)
+}
+
+// Check the complete envelope here. Only the helper has the trusted
+// verification keys and can authorize action on the owned process.
+func damageStopGrantBound(auth machines.StopAuthorization, r hostruntime.CheckpointDamageRecoveryResult, stop string, now time.Time) bool {
+	p := auth.Grant.Payload
+	expected := executiongrant.Payload{Version: 1, Scope: executiongrant.StopScope, KeyID: p.KeyID, CommandSHA256: r.Status.CommandSHA256, NodeID: r.Command.Candidate.Fence.Command.Resume().Manifest.Source.NodeID, NodeGenerationSHA256: r.Command.Candidate.Identity.NodeGenerationSHA256, OperationID: r.Status.OperationID, StopOperationID: stop, IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt}
+	return auth.StopOperationID == stop && qualificationHex32.MatchString(stop) && stop != r.Status.OperationID && auth.Grant.Signature != "" &&
+		p == expected && qualificationHex64.MatchString(p.KeyID) && !p.IssuedAt.After(now.Add(5*time.Second)) && p.ExpiresAt.After(p.IssuedAt) &&
+		p.ExpiresAt.Sub(p.IssuedAt) <= executiongrant.MaxLifetime && now.Before(p.ExpiresAt)
 }

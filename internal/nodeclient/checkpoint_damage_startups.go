@@ -114,6 +114,12 @@ func (c *Client) saveDamageStartupLocked(r hostruntime.CheckpointDamageRecoveryR
 	if count+2 > 1024 || total+2*len(raw) > damageStartupLimit {
 		return errors.New("recovery startup retention required")
 	}
+	return publishDamageRecordAt(dir, op+"."+receipt.ResultSHA256+".json", raw)
+}
+
+// Both startup and initial stop intent require a complete file before
+// publication, with no replacement of an existing record.
+func publishDamageRecordAt(dir *os.File, name string, raw []byte) error {
 	pending, f, err := createPendingAt(dir)
 	if err != nil {
 		return err
@@ -132,7 +138,7 @@ func (c *Client) saveDamageStartupLocked(r hostruntime.CheckpointDamageRecoveryR
 		return err
 	}
 	// Publish only the complete, synced file. Never replace another owner.
-	if err = linkJournalAt(dir, pending, op+"."+receipt.ResultSHA256+".json"); err != nil {
+	if err = linkJournalAt(dir, pending, name); err != nil {
 		return err
 	}
 	return syncJournal(dir)

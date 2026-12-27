@@ -1483,3 +1483,23 @@ does not expose ordinary stop. On helper shutdown fence the owned
 process only. Keep the manager and lock on uncertain exit. A successful
 fence produces no terminal report. Authorized shutdown, restart
 reconciliation and installed delivery remain open.
+
+### Initial stop delivery for an accepted recovery
+
+The [node delivery path](../../internal/nodeclient/checkpoint_damage_stop.go)
+selects an accepted startup by operation under the lifecycle lock.
+Check current desired state and assignment before requesting a stop
+grant. Bind both stop IDs, the recovery digest, node and generation.
+Only the helper can verify the signature against live trust and check
+the managed process. The short retry sweep never invokes a helper.
+
+Recovery stop records use version 2 and pin the full startup digest.
+Ordinary stops stay on version 1. Preserve and refuse unbound recovery
+records. Publish the initial intent by linking a synced file without
+replacement. Recheck the intent before and after the helper call.
+Only a matching stopped observation with cleanup and shutdown evidence
+for that stop may replace it. A saved proof goes directly to reporting.
+An intent alone needs a new grant for the same stop.
+
+Production wiring remains disabled pending the dedicated helper stop,
+terminal journal verification, interruption recovery and installed proof.

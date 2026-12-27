@@ -235,7 +235,7 @@ func TestDamageStopJournal(t *testing.T) {
 	c, v := r.Command, r.Status
 	id, m := c.Candidate.Identity, c.Candidate.Fence.Command.Resume().Manifest
 	stop := strings.Repeat("de", 16)
-	s := stopState{Version: 1, OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, StopOperationID: stop}
+	s := stopState{Version: 2, RecoveryResultSHA256: r.SHA256(), OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, StopOperationID: stop}
 	if !validDamageStopState(s, r, stop) || validDamageStopState(s, r, id.AssignmentID) {
 		t.Fatal("intent")
 	}
@@ -246,6 +246,7 @@ func TestDamageStopJournal(t *testing.T) {
 	}
 	end := r.CompletedAt.Add(time.Second)
 	v.State, v.StoppedAt, v.Evidence.CleanupVerified = "stopped", &end, true
+	v.Shutdown = damageStopShutdown(v, stop)
 	s.Status = &v
 	if !validDamageStopState(s, r, stop) {
 		t.Fatal("status")

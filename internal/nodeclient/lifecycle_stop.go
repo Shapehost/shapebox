@@ -15,19 +15,20 @@ import (
 )
 
 type stopState struct {
-	Version         int                           `json:"version"`
-	OperationID     string                        `json:"operation_id"`
-	CommandSHA256   string                        `json:"command_sha256"`
-	StopOperationID string                        `json:"stop_operation_id"`
-	Status          *hostruntime.PersistentStatus `json:"status,omitempty"`
-	Completion      *machines.StopCompletion      `json:"completion,omitempty"`
+	RecoveryResultSHA256 string                        `json:"recovery_result_sha256,omitempty"`
+	Version              int                           `json:"version"`
+	OperationID          string                        `json:"operation_id"`
+	CommandSHA256        string                        `json:"command_sha256"`
+	StopOperationID      string                        `json:"stop_operation_id"`
+	Status               *hostruntime.PersistentStatus `json:"status,omitempty"`
+	Completion           *machines.StopCompletion      `json:"completion,omitempty"`
 }
 
 func validStopCompletion(r machines.StopCompletion, s stopState, c machines.Command) bool {
 	return r.MachineID == c.MachineID && r.OperationID == s.StopOperationID && r.CreateOperationID == c.OperationID && r.NodeID == c.NodeID && r.CommandSHA256 == c.SHA256() && r.ObservedState == "stopped" && r.ReservationsHeld && !r.CompletedAt.IsZero()
 }
 func validStopState(s stopState, c machines.Command) bool {
-	if s.Version != 1 || s.OperationID != c.OperationID || s.CommandSHA256 != c.SHA256() || !qualificationHex32.MatchString(s.StopOperationID) {
+	if s.Version != 1 || s.RecoveryResultSHA256 != "" || s.OperationID != c.OperationID || s.CommandSHA256 != c.SHA256() || !qualificationHex32.MatchString(s.StopOperationID) {
 		return false
 	}
 	// A saved status replaces helper lookup on every retry. Reject a
@@ -46,11 +47,11 @@ func validStopState(s stopState, c machines.Command) bool {
 // A recovered owner has no ordinary inbox command. Validate each stage
 // against the accepted disk boot and the independently supplied stop ID.
 func validDamageStopState(s stopState, r hostruntime.CheckpointDamageRecoveryResult, stop string) bool {
-	if s.Version != 1 || !qualificationHex32.MatchString(stop) || s.StopOperationID != stop || stop == s.OperationID ||
-		!r.ValidFor(r.Command) || s.OperationID != r.Status.OperationID || s.CommandSHA256 != r.Status.CommandSHA256 {
+	if s.Version != 2 || s.RecoveryResultSHA256 == "" || s.RecoveryResultSHA256 != r.SHA256() || !qualificationHex32.MatchString(stop) || s.StopOperationID != stop || stop == s.OperationID ||
+		s.OperationID != r.Status.OperationID || s.CommandSHA256 != r.Status.CommandSHA256 {
 		return false
 	}
-	if v := s.Status; v != nil && (v.State != "stopped" || !r.MatchesRuntimeObservation(*v) || v.Shutdown != nil && v.Shutdown.StopOperationID != stop) {
+	if v := s.Status; v != nil && (v.State != "stopped" || !r.MatchesRuntimeObservation(*v) || v.Shutdown == nil || v.Shutdown.StopOperationID != stop) {
 		return false
 	}
 	d := s.Completion

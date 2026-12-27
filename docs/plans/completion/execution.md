@@ -16377,3 +16377,19 @@ startup, authorized stop or disposal is established.
 At inspection `c507415ca`, `5669f350c` and `ff15c0cb2` had 23 passes
 and one skip each. The required checks passed at `7510a087e` with
 two other jobs pending.
+
+### 27 December 2026 · Delivering a recovered stop
+
+Added [initial stop delivery](../../../internal/nodeclient/checkpoint_damage_stop.go)
+with the exact accepted startup digest in the intent, proof and completion.
+The node checks the grant envelope. The helper must still verify the
+signature and manage shutdown. No ordinary command fallback is enabled.
+
+The local binding test passed with and without race detection. Local
+journal tests reached the Linux openat2 requirement on macOS. The
+[interruption suite](../../../scripts/ci/interruption-tests.sh) now
+requires both binding and delivery. The latter uses a test helper and
+reopens the client for eleven attempts covering bad grants, sync failures,
+lost replies, wrong evidence and durable replay. Require nine grant
+requests, five helper calls, two reports and one completion. These are
+expected counts pending Linux execution. No installed stop is claimed.

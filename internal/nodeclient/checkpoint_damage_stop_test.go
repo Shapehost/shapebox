@@ -24,7 +24,8 @@ func TestDamageStopReplay(t *testing.T) {
 	end := r.CompletedAt.Add(time.Second)
 	v := r.Status
 	v.State, v.StoppedAt, v.Evidence.CleanupVerified = "stopped", &end, true
-	s := stopState{Version: 1, OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, StopOperationID: stop, Status: &v}
+	v.Shutdown = damageStopShutdown(v, stop)
+	s := stopState{Version: 2, RecoveryResultSHA256: r.SHA256(), OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, StopOperationID: stop, Status: &v}
 	report, _ := json.Marshal(machines.RuntimeObservation{ReportKey: stop, OperationID: v.OperationID, CommandSHA256: v.CommandSHA256, ObservedAt: end, Status: v})
 	result, _ := json.Marshal(machines.StopResult{StopOperationID: stop, CommandSHA256: v.CommandSHA256, Status: v})
 	var observations, completions atomic.Int32
