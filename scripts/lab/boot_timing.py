@@ -165,7 +165,7 @@ def _artifact(v, what, require_world_read, trusted_uid, extra=frozenset()):
     if not isinstance(v, dict) or not {'path', 'sha256'} <= set(v) <= {'path', 'sha256'} | extra:
         raise Refusal(what + ': unexpected keys')
     p, h = v.get('path'), v.get('sha256')
-    if not isinstance(p, str) or not p.startswith('/') or '..' in Path(p).parts or not isinstance(h, str) or not HEX.match(h):
+    if not isinstance(p, str) or not p.startswith('/') or '..' in Path(p).parts or not isinstance(h, str) or not HEX.fullmatch(h):
         raise Refusal(what + ': path must be absolute and sha256 64 lowercase hex')
     try:
         st = os.lstat(p)
@@ -181,13 +181,20 @@ def _artifact(v, what, require_world_read, trusted_uid, extra=frozenset()):
 
 
 def load_profile(path, trusted_uid=0):
+    def unique_fields(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise Refusal('duplicate profile key')
+        return obj
+
     try:
-        prof = json.loads(Path(path).read_text())
+        raw = Path(path).read_bytes()
+        prof = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_fields)
     except (OSError, ValueError):
         raise Refusal('profile unreadable or not JSON')
-    if not isinstance(prof, dict) or set(prof) - PROFILE_KEYS or prof.get('version') != 1:
+    if not isinstance(prof, dict) or set(prof) - PROFILE_KEYS or type(prof.get('version')) is not int or prof['version'] != 1:
         raise Refusal('profile must be a version 1 object with known keys')
-    if not isinstance(prof.get('name'), str) or not NAME.match(prof['name']):
+    if not isinstance(prof.get('name'), str) or not NAME.fullmatch(prof['name']):
         raise Refusal('profile name invalid')
     out = {'name': prof['name']}
     out['kernel'] = _artifact(prof.get('kernel'), 'kernel', True, trusted_uid)
@@ -199,7 +206,7 @@ def load_profile(path, trusted_uid=0):
     for d in drives:
         if not isinstance(d, dict) or d.get('mode') not in ('clone', 'shared-ro'):
             raise Refusal('drive mode must be clone or shared-ro')
-        if not isinstance(d.get('id'), str) or not NAME.match(d['id']) or d['id'] in seen:
+        if not isinstance(d.get('id'), str) or not NAME.fullmatch(d['id']) or d['id'] in seen:
             raise Refusal('drive ids must be unique names')
         if 'root' in d and d['root'] is not True:
             raise Refusal('drive root must be true or absent')
@@ -222,7 +229,7 @@ def load_profile(path, trusted_uid=0):
         raise Refusal('marks must list 1..8 [name, literal] pairs')
     names, literals = set(), set()
     for m in marks:
-        if not (isinstance(m, list) and len(m) == 2 and isinstance(m[0], str) and NAME.match(m[0]) and m[0] not in names
+        if not (isinstance(m, list) and len(m) == 2 and isinstance(m[0], str) and NAME.fullmatch(m[0]) and m[0] not in names
                 and isinstance(m[1], str) and m[1] not in literals and 1 <= len(m[1]) <= 64 and all(32 <= ord(c) < 127 for c in m[1])):
             raise Refusal('each mark is a unique [name, printable literal]')
         names.add(m[0])
@@ -231,7 +238,7 @@ def load_profile(path, trusted_uid=0):
     if type(deadline) is not int or not 5 <= deadline <= 600:
         raise Refusal('deadline_seconds must be 5..600')
     out.update(boot_args=args, vcpu_count=vcpu, mem_size_mib=mem, marks=[tuple(m) for m in marks], deadline=deadline,
-               sha256=digest(path), path=str(path))
+               sha256=hashlib.sha256(raw).hexdigest(), path=str(path))
     return out
 
 
