@@ -88,7 +88,9 @@ func TestUpgradeOwnerLease(t *testing.T) {
 				}
 				return
 			}
-			l, err := newInstalledLifetime(owner, scope, lease.grant)
+			lifetimeOwner, stopLifetime := context.WithDeadline(t.Context(), scope.until.Add(time.Minute))
+			defer stopLifetime()
+			l, err := newInstalledLifetime(lifetimeOwner, scope, lease.grant)
 			if name == "owner_refused" || name == "callback_change" {
 				if err != ErrRecoveryRequired || l != nil || lease.Close() != ErrRecoveryRequired || lease.held != nil {
 					t.Fatal("uncertain check admitted or leaked a lease")

@@ -47,6 +47,8 @@ func TestPairedSupervisorApproval(t *testing.T) {
 	if _, err := hex.Decode(local.Client.CSR[:], []byte(selector.Enrollment.CSRSHA256)); err != nil {
 		t.Fatal(err)
 	}
+	install := anchor.Pins.Scope.Installation
+	local.Plan.PlanFile, local.Plan.Intent, local.Plan.Complete, local.Plan.DataIdentity = install.PlanFile, install.Intent, install.Complete, install.DataIdentity
 	local.Plan.ResponseKey = anchor.ResponseKey
 	local.Plan.Signature = sha256.Sum256(inventory.Signature)
 	review := qualifiedPlanReview{pin: selector.Enrollment, client: local.Client}
@@ -95,9 +97,9 @@ func TestPairedSupervisorApproval(t *testing.T) {
 			case "locked review":
 				locked[0] ^= 1
 			case "response key":
-				key[0] ^= 1
+				key[31] ^= 1
 			case "witness":
-				other.witness[0] ^= 1
+				other.witness[31] ^= 1
 			case "admin":
 				other.pins.Keys[1][0] ^= 1
 				other.pins.Keys[1][1] = 2

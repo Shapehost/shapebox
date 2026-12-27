@@ -436,6 +436,8 @@ func (r jointFreshReview) compare(t *testing.T, ctx context.Context) {
 			held = owner.(*os.File)
 			fd = held.Fd()
 			r.locked()
+			r.send(jointtest.LockedServiceReview{Installation: record.original, Record: record.pin})
+			r.locked()
 			return held, nil
 		}
 		var replied, beforeHost, afterHost, beforeUUID, afterUUID bool

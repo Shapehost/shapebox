@@ -874,7 +874,14 @@ func jointInventoryWithLogin(t *testing.T, child string, mode jointInventoryMode
 
 				// The separate DATA lock requires another three walks. Only
 				// this final exchange uses the pre-apply signing domain.
+				var acquired jointtest.LockedServiceReview
+				receive(&acquired)
+				if acquired.Installation != plan || acquired.Record != fresh.Record {
+					t.Fatal("pre-apply lock associated with another installation or review")
+				}
 				admit(teardownproof.QualifiedPreApply)
+				retained := session.binding
+				serviceInput.supervised = &retained
 				answerServiceWalks()
 				before = len(nonces)
 

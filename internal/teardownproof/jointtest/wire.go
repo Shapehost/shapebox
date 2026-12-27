@@ -126,3 +126,11 @@ type FreshReview struct {
 	Record, Commitment [32]byte
 	Plan               teardownproof.PairedPlan
 }
+
+// Sent only by the isolated comparator after it verifies the original
+// pre-apply descriptor and exclusive lock. This is a synchronization
+// point for the fixture, never a remote attestation of lock ownership.
+type LockedServiceReview struct {
+	Installation teardownproof.Installation
+	Record       [32]byte
+}

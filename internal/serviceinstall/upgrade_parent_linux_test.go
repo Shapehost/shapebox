@@ -195,7 +195,7 @@ func TestInstalledParent(t *testing.T) {
 			}
 			retired := l.Close()
 			released := lease.Close()
-			if name == "success" && (retired != nil || released != nil) || (name == "blocked" || name == "after_wait") && (retired == nil || released == nil) || lease.held != nil || leaseBusyAfterWait(t, lock) {
+			if (name == "success" || name == "wrong_reply") && (retired != nil || released != nil) || (name == "blocked" || name == "after_wait") && (retired == nil || released == nil) || lease.held != nil || leaseBusyAfterWait(t, lock) {
 				t.Fatal("incorrect lease retirement", retired, released)
 			}
 			t.Log("verified service lease contention across exec and release after reap")
