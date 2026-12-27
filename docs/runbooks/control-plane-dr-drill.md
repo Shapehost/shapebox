@@ -80,7 +80,8 @@ Record every time in UTC from a clock, not an estimate.
 5. **Restore check**: `control-plane-recovery verify-restore` against a
    scratch server. Record duration and the table/row counts.
 6. **Restore**: inside custody, `control-plane-recovery verify-key-bundle`
-   with the entry, the key bundle and the wrapping key, to prove the bundle
+   with the entry, the independent `--backup-manifest-sha256` pin,
+   the key bundle and the wrapping key, to prove the bundle
    could still serve a takeover. Then, on the recovery host,
    `control-plane-recovery restore --mode fenced --source-execution-key
    retained` (required since OPS-05 K5; a drill's source key is not
@@ -227,7 +228,12 @@ directory. Every step with a `LAB_CONFIRM` names exactly what it changes.
       the two binary hashes from `pins`, and
       `LAB_CONFIRM=--lab-confirm=restore:<RUN>:<N>:<ENTRY>` → `r<N>.json`.
       `offhost`: also save the custody-side `verify-key-bundle` output for
-      that entry as `key-bundle-r<N>.json`.
+      that entry as `key-bundle-r<N>.json`. Pass the independently retained
+      digest with `--backup-manifest-sha256` and save stdout directly as one
+      JSON document. The evaluator checks the returned manifest digest
+      and requires the public CA certificate hash and execution identity.
+      An unpinned success cannot identify this recovery point. Keep the
+      bundle and wrapping key inside custody.
       Exit 0 is a passing run; 5 is a run whose checks failed; 4 is a stop
       condition (a step failed or a signal came; the target is stopped).
    3. **R.3 Read after.** `lw12-dr-observe.sh` → `observe-after-r<N>.json`:
@@ -345,7 +351,12 @@ The [offline timing check](../reports/s32-recovery-timing-2026-12-14.md)
 matches the selected backup's snapshot to the restore receipt and checks
 both elapsed times against the recorded instants. It allows one millisecond
 for independent rounding. All seven duration fields must be present. With
-off-host custody, `key_bundle_check` must be null. A failed timing check
+off-host custody, `key_bundle_check` must be null. A completed fenced
+receipt must contain all eight stages in the order emitted by
+[restore](../../internal/cprecovery/restore.go). Artifact verification
+must fit its stage and the sum of stage durations must fit `total_ms`.
+The wrapper measures the restore separately. Allow one millisecond
+between the outer duration and the receipt for rounding. A failed timing check
 disqualifies the run, excludes it from measured ranges and leaves objectives
 unjudged. Preserve the original records when a discrepancy needs review.
 
@@ -375,10 +386,10 @@ it is sent or run.
 | --- | --- |
 | `scripts/lab/lw12_dr/lw12-dr-observe.sh` (read-only) | `a39baa8cee6f026085eab2d9a49a43e721e4d3a6c105f4643acb7c51b47c98d8` |
 | `scripts/lab/lw12_dr/lw12-dr-scratch-pg.sh` (mutating) | `1430852ace66b70ed9b77f869860bb1300ca7c7e314dd3826e4f0aaa0d33d689` |
-| `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `ce0cdf63ea927407ec07019ac6e1fffd1dd2d6f184d1f9cec903b92028039d55` |
+| `scripts/lab/lw12_dr/lw12-dr-restore.sh` (mutating) | `831e59f4999407d973d21be2ac2d60c9aff4084bc4f3e8f0a56f3ee5e1ca7f70` |
 | `scripts/lab/lw12_dr/lw12-dr-cleanup.sh` (mutating) | `3ec55d4d00eac461e2a0826ce728b5ee38808e48c1f884fc31e3ede87640e93c` |
-| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `947c939d8a95dcff13c456ab8a9a4d9d752c89af29cf8832dc1525e5504251e1` |
-| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `655e1120b5daf3faefac5cf601f6f0c7602545aa0e4def6cfa0c6247291b4d74` |
+| `scripts/lab/lw12_dr/lw12_dr_record.py` (Mac-side) | `0a21bccb5f2e224280a9eb7ab813eada6c76c497e2bbac9d05e477a765c41365` |
+| `scripts/lab/test_lw12_dr_payloads.py` (tests) | `099fc5bceed937d0ec621cf12a3cbd7798e6f05571d2e1c2d43fcde6daa242f9` |
 
 ## Disposable local comparison
 

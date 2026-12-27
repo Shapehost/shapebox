@@ -14933,3 +14933,23 @@ endpoints, including the elapsed sum against the bucket deltas.
 A reset between endpoints can remain invisible. Hosted tests are pending.
 OPS-01 and OPS-02 still require measured reference capacity, the reviewed
 smoke and an uninterrupted installed soak with drain evidence.
+
+### Recovery receipts and hosted Linux results on 27 December
+
+At `aa62bbbf6` the [scheduler](../../runbooks/control-plane-backup-schedule.md)
+checks the previous hook result before retaining a success timestamp.
+The [LW12a procedure](../../runbooks/control-plane-dr-drill.md) remains
+on hold. At `bd1bea738` the evaluator checks the eight ordered restore
+stages against the receipt and outer wall clock. At `0aa83be7d` and
+`1408473b9` both custody paths require the selected manifest digest.
+The off-host path reads one direct CLI document. A public identity
+and matching digest alone cannot establish independent custody.
+Hosted tests pending. No installed RPO or RTO measurement was taken.
+
+At `6c0589f7b` the [Linux inventory job](https://github.com/Shapehost/shapebox/actions/runs/52065335588/job/160987613467)
+passed all eight joint stop approval cases including `completed`, both
+`intent_readback` and `terminal_readback` in the publication test, and
+`TestLaunchWorkspaceCancellation`. This predates the new process reopen
+and cgroup limit cases. L04 still needs installed interruption evidence.
+The [format, vet and documentation job](https://github.com/Shapehost/shapebox/actions/runs/52060980813/job/160973733793)
+passed at `023e6d94b`.
