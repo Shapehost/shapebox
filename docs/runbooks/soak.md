@@ -734,6 +734,7 @@ integer on every successful scrape. Zero means the control plane has
 never completed a database snapshot. Check the
 [database freshness alert](alerts.md#shapeboxdatabasesnapshotstale)
 separately. A positive timestamp alone does not establish freshness.
+
 A node-agent build identity or helper cgroup metric identifies a node
 target for PID checks. A missing PID count cannot establish an idle
 helper. Confirm target identity independently when both signals are absent.
