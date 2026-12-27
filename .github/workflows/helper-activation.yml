@@ -10,6 +10,8 @@ on:
       - internal/serviceinstall/upgrade_rollback_units_linux.go
       - internal/serviceinstall/upgrade_running_linux.go
       - internal/serviceinstall/units.go
+      - cmd/node-agent/**
+      - internal/nodeclient/revocation.go
 
 permissions:
   contents: read
@@ -33,6 +35,12 @@ jobs:
           image=mirror.gcr.io/library/golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e
           docker run --rm -v "$PWD:/src:ro" -w /src -v "$tmp:/out" -e CGO_ENABLED=0 "$image" \
             go test -buildvcs=false -mod=readonly -c -o /out/activation ./internal/serviceinstall
+          docker run --rm -v "$PWD:/src:ro" -w /src -v "$tmp:/out" -e CGO_ENABLED=0 "$image" \
+            sh -ec 'go build -buildvcs=false -mod=readonly -o /out/node-agent ./cmd/node-agent
+                    go test -buildvcs=false -mod=readonly -c -o /out/revocation.test ./cmd/node-agent'
+          SHAPEBOX_TEST_REVOKED_SERVICE=github-hosted-ubuntu-24.04 \
+            "$tmp/revocation.test" -test.v -test.timeout=200s -test.run '^TestRevokedAgentSystemd$' | tee "$tmp/revocation.log"
+          grep -q '^--- PASS: TestRevokedAgentSystemd (' "$tmp/revocation.log"
           # Installed helpers have a provisioned numeric group. Refuse an
           # occupied ID or name on this fresh runner.
           group=notifyprobe61002
